@@ -41,7 +41,7 @@ const productItems: NavItem[] = [
     icon: Globe,
     title: "Features",
     description: "Everything Loreum can do",
-    href: "/about",
+    href: "/features",
   },
   {
     icon: Sparkles,
@@ -62,37 +62,37 @@ const productFeatures: NavItem[] = [
     icon: Bot,
     title: "AI / MCP",
     description: "Read and write world data from any AI",
-    href: "/about#mcp",
+    href: "/features/mcp",
   },
   {
     icon: PenTool,
     title: "Style Guide",
     description: "Voice, tone, POV, character voices",
-    href: "/about#style-guide",
+    href: "/features/style-guide",
   },
   {
     icon: Users,
     title: "Entities",
     description: "Characters, locations, orgs, custom types",
-    href: "/about#entities",
+    href: "/features/entities",
   },
   {
     icon: Network,
     title: "Knowledge Graph",
     description: "Visual relationship editor",
-    href: "/about#knowledge-graph",
+    href: "/features/knowledge-graph",
   },
   {
     icon: Clock,
     title: "Timeline & Gantt",
     description: "Events, eras, custom calendars",
-    href: "/about#timeline",
+    href: "/features/timeline",
   },
   {
     icon: ScrollText,
     title: "Change History",
     description: "Revert any change, by you or AI",
-    href: "/about#change-history",
+    href: "/features/change-history",
   },
 ];
 

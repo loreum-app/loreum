@@ -338,7 +338,7 @@ export default function Home() {
                 title="The rest of the canon, in the same record."
               />
               <Link
-                href="/about"
+                href="/features"
                 className="mt-6 inline-block text-sm font-medium underline decoration-signal decoration-2 underline-offset-4"
               >
                 Read the full feature guide
