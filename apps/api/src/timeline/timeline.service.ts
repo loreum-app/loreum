@@ -1,6 +1,12 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
+import { Tx } from "../audit/record-snapshot";
+import { resolveEntitySlugs } from "../common/utils/resolve-slugs";
 import { AuditContext } from "../audit/audit.types";
 import { CreateTimelineEventDto } from "./dto/create-timeline-event.dto";
 import { UpdateTimelineEventDto } from "./dto/update-timeline-event.dto";
@@ -33,42 +39,47 @@ export class TimelineService {
     dto: CreateTimelineEventDto,
     audit?: AuditContext,
   ) {
-    const entityIds = await this.resolveEntitySlugs(projectId, dto.entitySlugs);
-    const eraId = await this.resolveEraSlug(projectId, dto.eraSlug);
-
-    const created = await this.prisma.timelineEvent.create({
-      data: {
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const entityIds = await resolveEntitySlugs(
+        tx,
         projectId,
-        name: dto.name,
-        description: dto.description,
-        date: dto.date,
-        dateValue: dto.dateValue,
-        endDate: dto.endDate,
-        endDateValue: dto.endDateValue,
-        sortOrder: dto.sortOrder,
-        periodStart: dto.periodStart,
-        periodEnd: dto.periodEnd,
-        significance: dto.significance ?? "moderate",
-        eraId,
-        entities: {
-          create: entityIds.map((entityId) => ({ entityId })),
-        },
-      },
-      include: eventInclude,
-    });
+        dto.entitySlugs,
+        "entitySlugs",
+      );
+      const eraId = dto.eraSlug
+        ? await this.resolveEraSlug(tx, projectId, dto.eraSlug)
+        : undefined;
 
-    if (audit) {
-      await this.auditLedger.append({
+      const created = await tx.timelineEvent.create({
+        data: {
+          projectId,
+          name: dto.name,
+          description: dto.description,
+          date: dto.date,
+          dateValue: dto.dateValue,
+          endDate: dto.endDate,
+          endDateValue: dto.endDateValue,
+          sortOrder: dto.sortOrder,
+          periodStart: dto.periodStart,
+          periodEnd: dto.periodEnd,
+          significance: dto.significance ?? "moderate",
+          eraId,
+          entities: {
+            create: entityIds.map((entityId) => ({ entityId })),
+          },
+        },
+        include: eventInclude,
+      });
+
+      await ledger.record({
         projectId,
         operation: "CREATE",
-        targetModel: "TimelineEvent",
+        model: "TimelineEvent",
         targetId: created.id,
-        afterData: this.snapshot(created),
-        actor: audit,
       });
-    }
 
-    return created;
+      return created;
+    });
   }
 
   async findAllByProject(
@@ -94,8 +105,8 @@ export class TimelineService {
     });
   }
 
-  async findById(projectId: string, id: string) {
-    const event = await this.prisma.timelineEvent.findFirst({
+  async findById(projectId: string, id: string, db: Tx = this.prisma) {
+    const event = await db.timelineEvent.findFirst({
       where: { id, projectId },
       include: eventInclude,
     });
@@ -113,118 +124,88 @@ export class TimelineService {
     dto: UpdateTimelineEventDto,
     audit?: AuditContext,
   ) {
-    const event = await this.findById(projectId, id);
-    const beforeSnapshot = audit ? this.snapshot(event) : undefined;
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const event = await this.findById(projectId, id, tx);
+      const before = await ledger.capture(projectId, "TimelineEvent", event.id);
 
-    const data: Record<string, unknown> = {};
-    if (dto.name !== undefined) data.name = dto.name;
-    if (dto.description !== undefined) data.description = dto.description;
-    if (dto.date !== undefined) data.date = dto.date;
-    if (dto.sortOrder !== undefined) data.sortOrder = dto.sortOrder;
-    if (dto.periodStart !== undefined) data.periodStart = dto.periodStart;
-    if (dto.periodEnd !== undefined) data.periodEnd = dto.periodEnd;
-    if (dto.significance !== undefined) data.significance = dto.significance;
-    if (dto.dateValue !== undefined) data.dateValue = dto.dateValue;
-    if (dto.endDate !== undefined) data.endDate = dto.endDate;
-    if (dto.endDateValue !== undefined) data.endDateValue = dto.endDateValue;
+      const data: Record<string, unknown> = {};
+      if (dto.name !== undefined) data.name = dto.name;
+      if (dto.description !== undefined) data.description = dto.description;
+      if (dto.date !== undefined) data.date = dto.date;
+      if (dto.sortOrder !== undefined) data.sortOrder = dto.sortOrder;
+      if (dto.periodStart !== undefined) data.periodStart = dto.periodStart;
+      if (dto.periodEnd !== undefined) data.periodEnd = dto.periodEnd;
+      if (dto.significance !== undefined) data.significance = dto.significance;
+      if (dto.dateValue !== undefined) data.dateValue = dto.dateValue;
+      if (dto.endDate !== undefined) data.endDate = dto.endDate;
+      if (dto.endDateValue !== undefined) data.endDateValue = dto.endDateValue;
 
-    if (dto.eraSlug !== undefined) {
-      data.eraId = await this.resolveEraSlug(projectId, dto.eraSlug);
-    }
+      if (dto.eraSlug !== undefined) {
+        data.eraId = dto.eraSlug
+          ? await this.resolveEraSlug(tx, projectId, dto.eraSlug)
+          : null;
+      }
 
-    if (dto.entitySlugs !== undefined) {
-      const entityIds = await this.resolveEntitySlugs(
-        projectId,
-        dto.entitySlugs,
-      );
-      data.entities = {
-        deleteMany: {},
-        create: entityIds.map((entityId) => ({ entityId })),
-      };
-    }
+      if (dto.entitySlugs !== undefined) {
+        const entityIds = await resolveEntitySlugs(
+          tx,
+          projectId,
+          dto.entitySlugs,
+          "entitySlugs",
+        );
+        data.entities = {
+          deleteMany: {},
+          create: entityIds.map((entityId) => ({ entityId })),
+        };
+      }
 
-    const updated = await this.prisma.timelineEvent.update({
-      where: { id: event.id },
-      data,
-      include: eventInclude,
-    });
+      const updated = await tx.timelineEvent.update({
+        where: { id: event.id },
+        data,
+        include: eventInclude,
+      });
 
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "UPDATE",
-        targetModel: "TimelineEvent",
+        model: "TimelineEvent",
         targetId: updated.id,
-        beforeData: beforeSnapshot,
-        afterData: this.snapshot(updated),
-        actor: audit,
+        before,
       });
-    }
 
-    return updated;
+      return updated;
+    });
   }
 
   async delete(projectId: string, id: string, audit?: AuditContext) {
-    const event = await this.findById(projectId, id);
-    const beforeSnapshot = audit ? this.snapshot(event) : undefined;
+    await this.auditLedger.transact(audit, async (tx, ledger) => {
+      const event = await this.findById(projectId, id, tx);
+      const before = await ledger.capture(projectId, "TimelineEvent", event.id);
 
-    await this.prisma.timelineEvent.delete({
-      where: { id: event.id },
-    });
+      await tx.timelineEvent.delete({ where: { id: event.id } });
 
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "DELETE",
-        targetModel: "TimelineEvent",
+        model: "TimelineEvent",
         targetId: event.id,
-        beforeData: beforeSnapshot,
-        actor: audit,
+        before,
       });
-    }
-  }
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generic snapshot for JSON column
-  private snapshot(event: any): object {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- intentionally stripping internal fields
-    const { projectId, createdAt, ...rest } = event;
-    const clean = { ...rest };
-    if (clean.entities) {
-      clean.entitySlugs = clean.entities
-        .map((e: { entity?: { slug?: string } }) => e.entity?.slug)
-        .filter(Boolean);
-      delete clean.entities;
-    }
-    if (clean.era) {
-      clean.eraSlug = clean.era.slug;
-      delete clean.era;
-    }
-    return clean;
+    });
   }
 
   private async resolveEraSlug(
+    db: Tx,
     projectId: string,
-    slug?: string,
-  ): Promise<string | undefined> {
-    if (!slug) return undefined;
-    const era = await this.prisma.era.findUnique({
+    slug: string,
+  ): Promise<string> {
+    const era = await db.era.findUnique({
       where: { projectId_slug: { projectId, slug } },
       select: { id: true },
     });
-    return era?.id;
-  }
-
-  private async resolveEntitySlugs(
-    projectId: string,
-    slugs?: string[],
-  ): Promise<string[]> {
-    if (!slugs?.length) return [];
-
-    const entities = await this.prisma.entity.findMany({
-      where: { projectId, slug: { in: slugs } },
-      select: { id: true },
-    });
-
-    return entities.map((e) => e.id);
+    if (!era) {
+      throw new BadRequestException(`eraSlug "${slug}" matches no era.`);
+    }
+    return era.id;
   }
 }

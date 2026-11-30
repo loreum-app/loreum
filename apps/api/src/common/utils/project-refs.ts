@@ -1,5 +1,5 @@
 import { BadRequestException } from "@nestjs/common";
-import { PrismaService } from "../../prisma/prisma.service";
+import { Prisma } from "../../../generated/prisma/client";
 
 /**
  * Guards against cross-project references. Several DTOs accept raw ids
@@ -13,7 +13,7 @@ function reject(field: string): never {
 }
 
 export async function assertTimelineEventInProject(
-  prisma: PrismaService,
+  prisma: Prisma.TransactionClient,
   projectId: string,
   id: string | null | undefined,
 ): Promise<void> {
@@ -26,7 +26,7 @@ export async function assertTimelineEventInProject(
 }
 
 export async function assertSceneInProject(
-  prisma: PrismaService,
+  prisma: Prisma.TransactionClient,
   projectId: string,
   id: string | null | undefined,
 ): Promise<void> {
@@ -39,7 +39,7 @@ export async function assertSceneInProject(
 }
 
 export async function assertItemTypeInProject(
-  prisma: PrismaService,
+  prisma: Prisma.TransactionClient,
   projectId: string,
   id: string | null | undefined,
 ): Promise<void> {
@@ -52,7 +52,7 @@ export async function assertItemTypeInProject(
 }
 
 export async function assertMapInProject(
-  prisma: PrismaService,
+  prisma: Prisma.TransactionClient,
   projectId: string,
   id: string | null | undefined,
 ): Promise<void> {
@@ -65,7 +65,7 @@ export async function assertMapInProject(
 }
 
 export async function assertOrganizationInProject(
-  prisma: PrismaService,
+  prisma: Prisma.TransactionClient,
   projectId: string,
   entityId: string | null | undefined,
 ): Promise<void> {

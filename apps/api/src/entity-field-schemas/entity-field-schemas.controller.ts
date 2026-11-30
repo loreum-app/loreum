@@ -14,6 +14,8 @@ import { AuthUser } from "../auth/types/jwt.types";
 import { ProjectsService } from "../projects/projects.service";
 import { EntityFieldSchemasService } from "./entity-field-schemas.service";
 import { EntityType } from "../../generated/prisma/client";
+import { auditContextFromUser } from "../audit/audit.types";
+import { UpsertFieldSchemaDto } from "./field-schema";
 
 const CONFIGURABLE_TYPES = new Set<string>([
   "CHARACTER",
@@ -61,7 +63,7 @@ export class EntityFieldSchemasController {
     @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
     @Param("entityType") entityTypeParam: string,
-    @Body() body: { fieldSchema: unknown[] },
+    @Body() body: UpsertFieldSchemaDto,
   ) {
     const project = await this.projectsService.findBySlug(projectSlug, user.id);
     const entityType = validateEntityType(entityTypeParam);
@@ -69,6 +71,7 @@ export class EntityFieldSchemasController {
       project.id,
       entityType,
       body.fieldSchema,
+      auditContextFromUser(user),
     );
   }
 }

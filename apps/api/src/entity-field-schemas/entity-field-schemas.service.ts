@@ -1,31 +1,56 @@
 import { Injectable } from "@nestjs/common";
 import { EntityType, Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { AuditLedgerService } from "../audit/audit-ledger.service";
+import { AuditContext } from "../audit/audit.types";
+import { assertValidFieldSchema, FieldDefinition } from "./field-schema";
 
 @Injectable()
 export class EntityFieldSchemasService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private auditLedger: AuditLedgerService,
+  ) {}
 
-  async getSchema(projectId: string, entityType: EntityType) {
-    const schema = await this.prisma.entityFieldSchema.findUnique({
+  async getSchema(
+    projectId: string,
+    entityType: EntityType,
+    db: Prisma.TransactionClient = this.prisma,
+  ): Promise<FieldDefinition[]> {
+    const schema = await db.entityFieldSchema.findUnique({
       where: { projectId_entityType: { projectId, entityType } },
     });
-    return schema?.fieldSchema ?? [];
+    return (schema?.fieldSchema as FieldDefinition[] | undefined) ?? [];
   }
 
   async upsertSchema(
     projectId: string,
     entityType: EntityType,
-    fieldSchema: unknown[],
+    fieldSchema: FieldDefinition[],
+    audit?: AuditContext,
   ) {
-    return this.prisma.entityFieldSchema.upsert({
-      where: { projectId_entityType: { projectId, entityType } },
-      create: {
+    assertValidFieldSchema(fieldSchema);
+    const value = fieldSchema.map((f) => ({ ...f })) as Prisma.InputJsonValue;
+
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const before = await ledger.capture(
         projectId,
+        "EntityFieldSchema",
         entityType,
-        fieldSchema: fieldSchema as Prisma.InputJsonValue,
-      },
-      update: { fieldSchema: fieldSchema as Prisma.InputJsonValue },
+      );
+      const saved = await tx.entityFieldSchema.upsert({
+        where: { projectId_entityType: { projectId, entityType } },
+        create: { projectId, entityType, fieldSchema: value },
+        update: { fieldSchema: value },
+      });
+      await ledger.record({
+        projectId,
+        operation: before ? "UPDATE" : "CREATE",
+        model: "EntityFieldSchema",
+        targetId: entityType,
+        before,
+      });
+      return saved;
     });
   }
 }

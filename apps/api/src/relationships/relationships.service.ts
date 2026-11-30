@@ -1,5 +1,7 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
+import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { Tx } from "../audit/record-snapshot";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import { EntitiesService } from "../entities/entities.service";
@@ -38,41 +40,42 @@ export class RelationshipsService {
     dto: CreateRelationshipDto,
     audit?: AuditContext,
   ) {
-    const source = await this.entitiesService.findBySlug(
-      projectId,
-      dto.sourceEntitySlug,
-    );
-    const target = await this.entitiesService.findBySlug(
-      projectId,
-      dto.targetEntitySlug,
-    );
-
-    const created = await this.prisma.relationship.create({
-      data: {
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const source = await this.entitiesService.findBySlug(
         projectId,
-        sourceEntityId: source.id,
-        targetEntityId: target.id,
-        label: dto.label,
-        description: dto.description,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Prisma JSON field
-        ...(dto.metadata && { metadata: dto.metadata as any }),
-        bidirectional: dto.bidirectional ?? false,
-      },
-      include: entityInclude,
-    });
+        dto.sourceEntitySlug,
+        tx,
+      );
+      const target = await this.entitiesService.findBySlug(
+        projectId,
+        dto.targetEntitySlug,
+        tx,
+      );
 
-    if (audit) {
-      await this.auditLedger.append({
+      const created = await tx.relationship.create({
+        data: {
+          projectId,
+          sourceEntityId: source.id,
+          targetEntityId: target.id,
+          label: dto.label,
+          description: dto.description,
+          ...(dto.metadata && {
+            metadata: dto.metadata as Prisma.InputJsonValue,
+          }),
+          bidirectional: dto.bidirectional ?? false,
+        },
+        include: entityInclude,
+      });
+
+      await ledger.record({
         projectId,
         operation: "CREATE",
-        targetModel: "Relationship",
+        model: "Relationship",
         targetId: created.id,
-        afterData: this.snapshot(created),
-        actor: audit,
       });
-    }
 
-    return created;
+      return created;
+    });
   }
 
   async findAllByProject(projectId: string, filters?: { entity?: string }) {
@@ -92,8 +95,8 @@ export class RelationshipsService {
     });
   }
 
-  async findById(projectId: string, id: string) {
-    const relationship = await this.prisma.relationship.findFirst({
+  async findById(projectId: string, id: string, db: Tx = this.prisma) {
+    const relationship = await db.relationship.findFirst({
       where: { id, projectId },
       include: entityInclude,
     });
@@ -111,60 +114,58 @@ export class RelationshipsService {
     dto: UpdateRelationshipDto,
     audit?: AuditContext,
   ) {
-    const relationship = await this.findById(projectId, id);
-    const beforeSnapshot = audit ? this.snapshot(relationship) : undefined;
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const relationship = await this.findById(projectId, id, tx);
+      const before = await ledger.capture(
+        projectId,
+        "Relationship",
+        relationship.id,
+      );
 
-    const data: Record<string, unknown> = {};
-    if (dto.label !== undefined) data.label = dto.label;
-    if (dto.description !== undefined) data.description = dto.description;
-    if (dto.bidirectional !== undefined) data.bidirectional = dto.bidirectional;
-    if (dto.metadata !== undefined) data.metadata = dto.metadata;
+      const data: Prisma.RelationshipUpdateInput = {};
+      if (dto.label !== undefined) data.label = dto.label;
+      if (dto.description !== undefined) data.description = dto.description;
+      if (dto.bidirectional !== undefined)
+        data.bidirectional = dto.bidirectional;
+      if (dto.metadata !== undefined)
+        data.metadata = dto.metadata as Prisma.InputJsonValue;
 
-    const updated = await this.prisma.relationship.update({
-      where: { id: relationship.id },
-      data,
-      include: entityInclude,
-    });
+      const updated = await tx.relationship.update({
+        where: { id: relationship.id },
+        data,
+        include: entityInclude,
+      });
 
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "UPDATE",
-        targetModel: "Relationship",
+        model: "Relationship",
         targetId: updated.id,
-        beforeData: beforeSnapshot,
-        afterData: this.snapshot(updated),
-        actor: audit,
+        before,
       });
-    }
 
-    return updated;
+      return updated;
+    });
   }
 
   async delete(projectId: string, id: string, audit?: AuditContext) {
-    const relationship = await this.findById(projectId, id);
-    const beforeSnapshot = audit ? this.snapshot(relationship) : undefined;
+    await this.auditLedger.transact(audit, async (tx, ledger) => {
+      const relationship = await this.findById(projectId, id, tx);
+      const before = await ledger.capture(
+        projectId,
+        "Relationship",
+        relationship.id,
+      );
 
-    await this.prisma.relationship.delete({
-      where: { id: relationship.id },
-    });
+      await tx.relationship.delete({ where: { id: relationship.id } });
 
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "DELETE",
-        targetModel: "Relationship",
+        model: "Relationship",
         targetId: relationship.id,
-        beforeData: beforeSnapshot,
-        actor: audit,
+        before,
       });
-    }
-  }
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generic snapshot for JSON column
-  private snapshot(record: any): object {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- intentionally stripping internal fields
-    const { projectId, createdAt, ...rest } = record;
-    return rest;
+    });
   }
 }

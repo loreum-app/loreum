@@ -5,6 +5,8 @@ import {
 } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
+import { Tx } from "../audit/record-snapshot";
+import { resolveEntitySlugs } from "../common/utils/resolve-slugs";
 import { AuditContext } from "../audit/audit.types";
 import { CreateLoreArticleDto } from "./dto/create-lore-article.dto";
 import { UpdateLoreArticleDto } from "./dto/update-lore-article.dto";
@@ -47,55 +49,64 @@ export class LoreService {
     dto: CreateLoreArticleDto,
     audit?: AuditContext,
   ) {
-    const slug = await generateUniqueSlug(
-      this.prisma,
-      "loreArticle",
-      dto.title,
-      projectId,
-    );
-
-    const entityIds = await this.resolveEntitySlugs(projectId, dto.entitySlugs);
-
-    const tagIds = await this.resolveTagNames(projectId, dto.tags);
-
-    let parentArticleId: string | undefined;
-    if (dto.parentArticleSlug) {
-      const parent = await this.prisma.loreArticle.findFirst({
-        where: { projectId, slug: dto.parentArticleSlug },
-      });
-      if (parent) parentArticleId = parent.id;
-    }
-
-    const created = await this.prisma.loreArticle.create({
-      data: {
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const slug = await generateUniqueSlug(
+        tx,
+        "loreArticle",
+        dto.title,
         projectId,
-        title: dto.title,
-        slug,
-        content: dto.content,
-        category: dto.category,
-        parentArticleId,
-        entities: {
-          create: entityIds.map((entityId) => ({ entityId })),
-        },
-        loreArticleTags: {
-          create: tagIds.map((tagId) => ({ tagId })),
-        },
-      },
-      include: articleInclude,
-    });
+      );
+      const entityIds = await resolveEntitySlugs(
+        tx,
+        projectId,
+        dto.entitySlugs,
+        "entitySlugs",
+      );
+      const tagIds = await this.resolveTagNames(tx, projectId, dto.tags);
+      const parentArticleId = dto.parentArticleSlug
+        ? (await this.findParent(tx, projectId, dto.parentArticleSlug)).id
+        : undefined;
 
-    if (audit) {
-      await this.auditLedger.append({
+      const created = await tx.loreArticle.create({
+        data: {
+          projectId,
+          title: dto.title,
+          slug,
+          content: dto.content,
+          category: dto.category,
+          parentArticleId,
+          entities: {
+            create: entityIds.map((entityId) => ({ entityId })),
+          },
+          loreArticleTags: {
+            create: tagIds.map((tagId) => ({ tagId })),
+          },
+        },
+        include: articleInclude,
+      });
+
+      await ledger.record({
         projectId,
         operation: "CREATE",
-        targetModel: "LoreArticle",
+        model: "LoreArticle",
         targetId: created.id,
-        afterData: this.snapshot(created),
-        actor: audit,
       });
-    }
 
-    return created;
+      return created;
+    });
+  }
+
+  private async findParent(db: Tx, projectId: string, slug: string) {
+    const parent = await db.loreArticle.findUnique({
+      where: { projectId_slug: { projectId, slug } },
+      select: { id: true },
+    });
+    if (!parent) {
+      throw new BadRequestException(
+        `parentArticleSlug "${slug}" matches no lore article.`,
+      );
+    }
+    return parent;
   }
 
   async findAllByProject(
@@ -133,8 +144,8 @@ export class LoreService {
     });
   }
 
-  async findBySlug(projectId: string, slug: string) {
-    const article = await this.prisma.loreArticle.findUnique({
+  async findBySlug(projectId: string, slug: string, db: Tx = this.prisma) {
+    const article = await db.loreArticle.findUnique({
       where: { projectId_slug: { projectId, slug } },
       include: articleInclude,
     });
@@ -152,121 +163,126 @@ export class LoreService {
     dto: UpdateLoreArticleDto,
     audit?: AuditContext,
   ) {
-    const article = await this.findBySlug(projectId, slug);
-    const beforeSnapshot = audit ? this.snapshot(article) : undefined;
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const article = await this.findBySlug(projectId, slug, tx);
+      const before = await ledger.capture(projectId, "LoreArticle", article.id);
 
-    const data: Record<string, unknown> = {};
-    if (dto.content !== undefined) data.content = dto.content;
-    if (dto.category !== undefined) data.category = dto.category;
+      const data: Record<string, unknown> = {};
+      if (dto.content !== undefined) data.content = dto.content;
+      if (dto.category !== undefined) data.category = dto.category;
 
-    if (dto.title !== undefined) {
-      data.title = dto.title;
-      data.slug = await generateUniqueSlug(
-        this.prisma,
-        "loreArticle",
-        dto.title,
-        projectId,
-        article.id,
-      );
-    }
-
-    if (dto.entitySlugs !== undefined) {
-      const entityIds = await this.resolveEntitySlugs(
-        projectId,
-        dto.entitySlugs,
-      );
-      data.entities = {
-        deleteMany: {},
-        create: entityIds.map((entityId) => ({ entityId })),
-      };
-    }
-
-    if (dto.tags !== undefined) {
-      const tagIds = await this.resolveTagNames(projectId, dto.tags);
-      data.loreArticleTags = {
-        deleteMany: {},
-        create: tagIds.map((tagId) => ({ tagId })),
-      };
-    }
-
-    if (dto.parentArticleSlug !== undefined) {
-      if (dto.parentArticleSlug === null) {
-        data.parentArticleId = null;
-      } else {
-        const parent = await this.prisma.loreArticle.findFirst({
-          where: { projectId, slug: dto.parentArticleSlug },
-        });
-        if (parent) {
-          // Prevent self-reference
-          if (parent.id === article.id) {
-            throw new BadRequestException(
-              "An article cannot be its own parent",
-            );
-          }
-          // Prevent cycles: walk up from the proposed parent
-          let current: string | null = parent.id;
-          const visited = new Set<string>();
-          while (current) {
-            if (current === article.id) {
-              throw new BadRequestException("Circular hierarchy detected");
-            }
-            if (visited.has(current)) break;
-            visited.add(current);
-            const ancestor: { parentArticleId: string | null } | null =
-              await this.prisma.loreArticle.findUnique({
-                where: { id: current },
-                select: { parentArticleId: true },
-              });
-            current = ancestor?.parentArticleId ?? null;
-          }
-          data.parentArticleId = parent.id;
-        }
+      if (dto.title !== undefined) {
+        data.title = dto.title;
+        data.slug = await generateUniqueSlug(
+          tx,
+          "loreArticle",
+          dto.title,
+          projectId,
+          article.id,
+        );
       }
-    }
 
-    const updated = await this.prisma.loreArticle.update({
-      where: { id: article.id },
-      data,
-      include: articleInclude,
-    });
+      if (dto.entitySlugs !== undefined) {
+        const entityIds = await resolveEntitySlugs(
+          tx,
+          projectId,
+          dto.entitySlugs,
+          "entitySlugs",
+        );
+        data.entities = {
+          deleteMany: {},
+          create: entityIds.map((entityId) => ({ entityId })),
+        };
+      }
 
-    if (audit) {
-      await this.auditLedger.append({
+      if (dto.tags !== undefined) {
+        const tagIds = await this.resolveTagNames(tx, projectId, dto.tags);
+        data.loreArticleTags = {
+          deleteMany: {},
+          create: tagIds.map((tagId) => ({ tagId })),
+        };
+      }
+
+      if (dto.parentArticleSlug !== undefined) {
+        data.parentArticleId =
+          dto.parentArticleSlug === null
+            ? null
+            : await this.parentWithoutCycle(
+                tx,
+                projectId,
+                article.id,
+                dto.parentArticleSlug,
+              );
+      }
+
+      const updated = await tx.loreArticle.update({
+        where: { id: article.id },
+        data,
+        include: articleInclude,
+      });
+
+      await ledger.record({
         projectId,
         operation: "UPDATE",
-        targetModel: "LoreArticle",
+        model: "LoreArticle",
         targetId: updated.id,
-        beforeData: beforeSnapshot,
-        afterData: this.snapshot(updated),
-        actor: audit,
+        before,
       });
-    }
 
-    return updated;
+      return updated;
+    });
+  }
+
+  /** The new parent's id, refusing self-parenting and cycles. */
+  private async parentWithoutCycle(
+    db: Tx,
+    projectId: string,
+    articleId: string,
+    parentSlug: string,
+  ): Promise<string> {
+    const parent = await this.findParent(db, projectId, parentSlug);
+    if (parent.id === articleId) {
+      throw new BadRequestException("An article cannot be its own parent");
+    }
+    // Walk up from the proposed parent; reaching this article means a cycle.
+    let current: string | null = parent.id;
+    const visited = new Set<string>();
+    while (current) {
+      if (current === articleId) {
+        throw new BadRequestException("Circular hierarchy detected");
+      }
+      if (visited.has(current)) break;
+      visited.add(current);
+      const ancestor: { parentArticleId: string | null } | null =
+        await db.loreArticle.findUnique({
+          where: { id: current },
+          select: { parentArticleId: true },
+        });
+      current = ancestor?.parentArticleId ?? null;
+    }
+    return parent.id;
   }
 
   async delete(projectId: string, slug: string, audit?: AuditContext) {
-    const article = await this.findBySlug(projectId, slug);
-    const beforeSnapshot = audit ? this.snapshot(article) : undefined;
+    await this.auditLedger.transact(audit, async (tx, ledger) => {
+      const article = await this.findBySlug(projectId, slug, tx);
+      const before = await ledger.capture(projectId, "LoreArticle", article.id);
 
-    await this.prisma.loreArticle.delete({
-      where: { id: article.id },
-    });
+      await tx.loreArticle.delete({ where: { id: article.id } });
 
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "DELETE",
-        targetModel: "LoreArticle",
+        model: "LoreArticle",
         targetId: article.id,
-        beforeData: beforeSnapshot,
-        actor: audit,
+        before,
       });
-    }
+    });
   }
 
   /** Resolve tag names to ids, creating tags that do not exist yet. */
   private async resolveTagNames(
+    db: Tx,
     projectId: string,
     names?: string[],
   ): Promise<string[]> {
@@ -274,56 +290,22 @@ export class LoreService {
       ...new Set((names ?? []).map((n) => n.trim()).filter(Boolean)),
     ];
     if (!wanted.length) return [];
-    const existing = await this.prisma.tag.findMany({
+    const existing = await db.tag.findMany({
       where: { projectId, name: { in: wanted } },
       select: { name: true },
     });
     const known = new Set(existing.map((t) => t.name));
     const missing = wanted.filter((n) => !known.has(n));
     if (missing.length) {
-      await this.prisma.tag.createMany({
+      await db.tag.createMany({
         data: missing.map((name) => ({ projectId, name })),
         skipDuplicates: true,
       });
     }
-    const tags = await this.prisma.tag.findMany({
+    const tags = await db.tag.findMany({
       where: { projectId, name: { in: wanted } },
       select: { id: true },
     });
     return tags.map((t) => t.id);
-  }
-
-  private async resolveEntitySlugs(
-    projectId: string,
-    slugs?: string[],
-  ): Promise<string[]> {
-    if (!slugs?.length) return [];
-
-    const entities = await this.prisma.entity.findMany({
-      where: { projectId, slug: { in: slugs } },
-      select: { id: true },
-    });
-
-    return entities.map((e) => e.id);
-  }
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generic snapshot for JSON column
-  private snapshot(article: any): object {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- intentionally stripping internal fields
-    const { projectId, searchVector, createdAt, updatedAt, ...rest } = article;
-    const clean = { ...rest };
-    if (clean.entities) {
-      clean.entitySlugs = clean.entities
-        .map((e: { entity?: { slug?: string } }) => e.entity?.slug)
-        .filter(Boolean);
-      delete clean.entities;
-    }
-    if (clean.loreArticleTags) {
-      clean.tags = clean.loreArticleTags
-        .map((lt: { tag?: { name?: string } }) => lt.tag?.name)
-        .filter(Boolean);
-      delete clean.loreArticleTags;
-    }
-    return clean;
   }
 }

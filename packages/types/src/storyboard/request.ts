@@ -18,7 +18,7 @@ export interface CreatePlotPointRequest {
   title: string;
   description?: string;
   label?: string;
-  sequenceNumber: number;
+  sequenceNumber?: number;
   sceneId?: string;
   timelineEventId?: string;
   entitySlugs?: string[];

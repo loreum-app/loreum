@@ -117,7 +117,10 @@ export function registerStoryboardTools(
           .number()
           .int()
           .min(0)
-          .describe("Position within the plotline (1, 2, 3…)"),
+          .optional()
+          .describe(
+            "Position within the plotline (1, 2, 3…); defaults to after the last point",
+          ),
         description: z.string().optional(),
         label: z
           .string()

@@ -1,4 +1,4 @@
-import { PrismaService } from "../../prisma/prisma.service";
+import { Prisma } from "../../../generated/prisma/client";
 
 /**
  * Sanitizes a string into a URL-safe slug.
@@ -18,7 +18,7 @@ export function slugify(input: string): string {
  * Checks for collisions and appends a counter or random suffix.
  */
 export async function generateUniqueSlug(
-  prisma: PrismaService,
+  prisma: Prisma.TransactionClient,
   table: string,
   name: string,
   projectId: string,
@@ -50,7 +50,7 @@ export async function generateUniqueSlug(
  * Generates a unique username from a display name.
  */
 export async function generateUniqueUsername(
-  prisma: PrismaService,
+  prisma: Prisma.TransactionClient,
   name: string,
 ): Promise<string> {
   const baseUsername = slugify(name || "user");

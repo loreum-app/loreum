@@ -7,6 +7,11 @@ import { EntityType, Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
+import { Tx } from "../audit/record-snapshot";
+import {
+  FieldDefinition,
+  mergeCustomFields,
+} from "../entity-field-schemas/field-schema";
 import { CreateEntityDto } from "./dto/create-entity.dto";
 import { UpdateEntityDto } from "./dto/update-entity.dto";
 import { generateUniqueSlug } from "../common/utils/slug";
@@ -79,6 +84,14 @@ const hubInclude = {
   },
 } as const;
 
+type ExtensionKey = "character" | "location" | "organization";
+
+const EXTENSION_TYPE: Record<ExtensionKey, EntityType> = {
+  character: "CHARACTER",
+  location: "LOCATION",
+  organization: "ORGANIZATION",
+};
+
 @Injectable()
 export class EntitiesService {
   constructor(
@@ -87,13 +100,14 @@ export class EntitiesService {
   ) {}
 
   private async assertReferences(
+    db: Tx,
     projectId: string,
     dto: CreateEntityDto | UpdateEntityDto,
   ) {
-    await assertItemTypeInProject(this.prisma, projectId, dto.item?.itemTypeId);
-    await assertMapInProject(this.prisma, projectId, dto.location?.mapId);
+    await assertItemTypeInProject(db, projectId, dto.item?.itemTypeId);
+    await assertMapInProject(db, projectId, dto.location?.mapId);
     await assertOrganizationInProject(
-      this.prisma,
+      db,
       projectId,
       dto.organization?.parentOrgId,
     );
@@ -107,13 +121,14 @@ export class EntitiesService {
    * custom type form their own group.
    */
   private async assertNameAvailable(
+    db: Tx,
     projectId: string,
     type: EntityType,
     name: string,
     itemTypeId: string | null,
     excludeEntityId?: string,
   ) {
-    const clash = await this.prisma.entity.findFirst({
+    const clash = await db.entity.findFirst({
       where: {
         projectId,
         type,
@@ -131,119 +146,140 @@ export class EntitiesService {
     }
   }
 
-  async create(projectId: string, dto: CreateEntityDto, audit?: AuditContext) {
-    await this.assertReferences(projectId, dto);
-    await this.assertNameAvailable(
-      projectId,
-      dto.type,
-      dto.name,
-      dto.item?.itemTypeId ?? null,
-    );
-    const slug = await generateUniqueSlug(
-      this.prisma,
-      "entity",
-      dto.name,
-      projectId,
-    );
+  /**
+   * Extension fields for a create or update, with custom field values checked
+   * against the project's schema and merged over the current values by key.
+   */
+  private async extensionData(
+    db: Tx,
+    projectId: string,
+    key: ExtensionKey,
+    fields: { customFields?: Record<string, unknown> },
+    currentCustomFields: unknown,
+  ): Promise<Record<string, unknown>> {
+    const { customFields, ...rest } = fields;
+    if (customFields === undefined) return rest;
 
-    // Create base entity first
-    const entity = await this.prisma.entity.create({
-      data: {
-        projectId,
-        type: dto.type,
-        name: dto.name,
-        slug,
-        summary: dto.summary,
-        description: dto.description,
-        backstory: dto.backstory,
-        secrets: dto.secrets,
-        notes: dto.notes,
-        imageUrl: dto.imageUrl,
+    const schemaRow = await db.entityFieldSchema.findUnique({
+      where: {
+        projectId_entityType: { projectId, entityType: EXTENSION_TYPE[key] },
       },
     });
+    const schema = (schemaRow?.fieldSchema as FieldDefinition[] | null) ?? [];
+    const merged = mergeCustomFields(
+      schema,
+      (currentCustomFields as Record<string, unknown> | null) ?? {},
+      customFields,
+    );
+    return { ...rest, customFields: merged as Prisma.InputJsonValue };
+  }
 
-    // Create extension record
-    switch (dto.type) {
-      case "CHARACTER": {
-        const { customFields: charCf, ...charRest } = dto.character ?? {};
-        await this.prisma.character.create({
-          data: {
-            entityId: entity.id,
-            ...charRest,
-            ...(charCf !== undefined
-              ? { customFields: charCf as Prisma.InputJsonValue }
-              : {}),
-          },
-        });
-        break;
-      }
-      case "LOCATION": {
-        const { customFields: locCf, ...locRest } = dto.location ?? {};
-        await this.prisma.location.create({
-          data: {
-            entityId: entity.id,
-            ...locRest,
-            ...(locCf !== undefined
-              ? { customFields: locCf as Prisma.InputJsonValue }
-              : {}),
-          },
-        });
-        break;
-      }
-      case "ORGANIZATION": {
-        const { customFields: orgCf, ...orgRest } = dto.organization ?? {};
-        await this.prisma.organization.create({
-          data: {
-            entityId: entity.id,
-            ...orgRest,
-            ...(orgCf !== undefined
-              ? { customFields: orgCf as Prisma.InputJsonValue }
-              : {}),
-          },
-        });
-        break;
-      }
-      case "ITEM":
-        await this.prisma.item.create({
-          data: {
-            entityId: entity.id,
-            itemTypeId: dto.item?.itemTypeId,
+  async create(projectId: string, dto: CreateEntityDto, audit?: AuditContext) {
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      await this.assertReferences(tx, projectId, dto);
+      await this.assertNameAvailable(
+        tx,
+        projectId,
+        dto.type,
+        dto.name,
+        dto.item?.itemTypeId ?? null,
+      );
+      const slug = await generateUniqueSlug(tx, "entity", dto.name, projectId);
 
-            fields: (dto.item?.fields ?? {}) as Prisma.InputJsonValue,
-          },
-        });
-        break;
-    }
-
-    const tagIds = await this.resolveTagNames(projectId, dto.tags);
-    if (tagIds.length) {
-      await this.prisma.entityTag.createMany({
-        data: tagIds.map((tagId) => ({ entityId: entity.id, tagId })),
-        skipDuplicates: true,
+      const entity = await tx.entity.create({
+        data: {
+          projectId,
+          type: dto.type,
+          name: dto.name,
+          slug,
+          summary: dto.summary,
+          description: dto.description,
+          backstory: dto.backstory,
+          secrets: dto.secrets,
+          notes: dto.notes,
+          imageUrl: dto.imageUrl,
+        },
       });
-    }
 
-    const created = await this.prisma.entity.findUniqueOrThrow({
-      where: { id: entity.id },
-      include: listInclude,
-    });
+      switch (dto.type) {
+        case "CHARACTER":
+          await tx.character.create({
+            data: {
+              entityId: entity.id,
+              ...(await this.extensionData(
+                tx,
+                projectId,
+                "character",
+                dto.character ?? {},
+                {},
+              )),
+            },
+          });
+          break;
+        case "LOCATION":
+          await tx.location.create({
+            data: {
+              entityId: entity.id,
+              ...(await this.extensionData(
+                tx,
+                projectId,
+                "location",
+                dto.location ?? {},
+                {},
+              )),
+            },
+          });
+          break;
+        case "ORGANIZATION":
+          await tx.organization.create({
+            data: {
+              entityId: entity.id,
+              ...(await this.extensionData(
+                tx,
+                projectId,
+                "organization",
+                dto.organization ?? {},
+                {},
+              )),
+            },
+          });
+          break;
+        case "ITEM":
+          await tx.item.create({
+            data: {
+              entityId: entity.id,
+              itemTypeId: dto.item?.itemTypeId,
+              fields: (dto.item?.fields ?? {}) as Prisma.InputJsonValue,
+            },
+          });
+          break;
+      }
 
-    if (audit) {
-      await this.auditLedger.append({
+      const tagIds = await this.resolveTagNames(tx, projectId, dto.tags);
+      if (tagIds.length) {
+        await tx.entityTag.createMany({
+          data: tagIds.map((tagId) => ({ entityId: entity.id, tagId })),
+          skipDuplicates: true,
+        });
+      }
+
+      await ledger.record({
         projectId,
         operation: "CREATE",
-        targetModel: "Entity",
-        targetId: created.id,
-        afterData: this.snapshot(created),
-        actor: audit,
+        model: "Entity",
+        targetId: entity.id,
       });
-    }
 
-    return created;
+      return tx.entity.findUniqueOrThrow({
+        where: { id: entity.id },
+        include: listInclude,
+      });
+    });
   }
 
   /** Resolve tag names to ids, creating tags that do not exist yet. */
   private async resolveTagNames(
+    db: Tx,
     projectId: string,
     names?: string[],
   ): Promise<string[]> {
@@ -251,19 +287,19 @@ export class EntitiesService {
       ...new Set((names ?? []).map((n) => n.trim()).filter(Boolean)),
     ];
     if (!wanted.length) return [];
-    const existing = await this.prisma.tag.findMany({
+    const existing = await db.tag.findMany({
       where: { projectId, name: { in: wanted } },
       select: { id: true, name: true },
     });
     const known = new Set(existing.map((t) => t.name));
     const missing = wanted.filter((n) => !known.has(n));
     if (missing.length) {
-      await this.prisma.tag.createMany({
+      await db.tag.createMany({
         data: missing.map((name) => ({ projectId, name })),
         skipDuplicates: true,
       });
     }
-    const all = await this.prisma.tag.findMany({
+    const all = await db.tag.findMany({
       where: { projectId, name: { in: wanted } },
       select: { id: true },
     });
@@ -299,8 +335,8 @@ export class EntitiesService {
     });
   }
 
-  async findBySlug(projectId: string, slug: string) {
-    const entity = await this.prisma.entity.findUnique({
+  async findBySlug(projectId: string, slug: string, db: Tx = this.prisma) {
+    const entity = await db.entity.findUnique({
       where: { projectId_slug: { projectId, slug } },
       include: listInclude,
     });
@@ -331,187 +367,172 @@ export class EntitiesService {
     dto: UpdateEntityDto,
     audit?: AuditContext,
   ) {
-    const entity = await this.findBySlug(projectId, slug);
-    const beforeSnapshot = audit ? this.snapshot(entity) : undefined;
-    await this.assertReferences(projectId, dto);
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const entity = await this.findBySlug(projectId, slug, tx);
+      const before = await ledger.capture(projectId, "Entity", entity.id);
+      await this.assertReferences(tx, projectId, dto);
 
-    const data: Record<string, unknown> = {};
-    if (dto.summary !== undefined) data.summary = dto.summary;
-    if (dto.description !== undefined) data.description = dto.description;
-    if (dto.backstory !== undefined) data.backstory = dto.backstory;
-    if (dto.secrets !== undefined) data.secrets = dto.secrets;
-    if (dto.notes !== undefined) data.notes = dto.notes;
-    if (dto.imageUrl !== undefined) data.imageUrl = dto.imageUrl;
+      const data: Record<string, unknown> = {};
+      if (dto.summary !== undefined) data.summary = dto.summary;
+      if (dto.description !== undefined) data.description = dto.description;
+      if (dto.backstory !== undefined) data.backstory = dto.backstory;
+      if (dto.secrets !== undefined) data.secrets = dto.secrets;
+      if (dto.notes !== undefined) data.notes = dto.notes;
+      if (dto.imageUrl !== undefined) data.imageUrl = dto.imageUrl;
 
-    // Moving an item to another type can collide there just as a rename can,
-    // so the check runs whenever either side of (name, type) changes.
-    const nextItemTypeId =
-      dto.item?.itemTypeId !== undefined
-        ? dto.item.itemTypeId
-        : (entity.item?.itemTypeId ?? null);
-    const typeChanged =
-      entity.type === "ITEM" &&
-      nextItemTypeId !== (entity.item?.itemTypeId ?? null);
+      // Moving an item to another type can collide there just as a rename
+      // can, so the check runs whenever either side of (name, type) changes.
+      const nextItemTypeId =
+        dto.item?.itemTypeId !== undefined
+          ? dto.item.itemTypeId
+          : (entity.item?.itemTypeId ?? null);
+      const typeChanged =
+        entity.type === "ITEM" &&
+        nextItemTypeId !== (entity.item?.itemTypeId ?? null);
 
-    if (dto.name !== undefined || typeChanged) {
-      await this.assertNameAvailable(
-        projectId,
-        entity.type,
-        dto.name ?? entity.name,
-        nextItemTypeId,
-        entity.id,
-      );
-    }
+      if (dto.name !== undefined || typeChanged) {
+        await this.assertNameAvailable(
+          tx,
+          projectId,
+          entity.type,
+          dto.name ?? entity.name,
+          nextItemTypeId,
+          entity.id,
+        );
+      }
 
-    if (dto.name !== undefined) {
-      data.name = dto.name;
-      data.slug = await generateUniqueSlug(
-        this.prisma,
-        "entity",
-        dto.name,
-        projectId,
-        entity.id,
-      );
-    }
+      if (dto.name !== undefined) {
+        data.name = dto.name;
+        data.slug = await generateUniqueSlug(
+          tx,
+          "entity",
+          dto.name,
+          projectId,
+          entity.id,
+        );
+      }
 
-    const updated = await this.prisma.entity.update({
-      where: { id: entity.id },
-      data,
-    });
+      await tx.entity.update({ where: { id: entity.id }, data });
 
-    if (dto.tags !== undefined) {
-      const tagIds = await this.resolveTagNames(projectId, dto.tags);
-      await this.prisma.entityTag.deleteMany({
-        where: { entityId: entity.id },
-      });
-      if (tagIds.length) {
-        await this.prisma.entityTag.createMany({
-          data: tagIds.map((tagId) => ({ entityId: entity.id, tagId })),
-          skipDuplicates: true,
+      if (dto.tags !== undefined) {
+        const tagIds = await this.resolveTagNames(tx, projectId, dto.tags);
+        await tx.entityTag.deleteMany({ where: { entityId: entity.id } });
+        if (tagIds.length) {
+          await tx.entityTag.createMany({
+            data: tagIds.map((tagId) => ({ entityId: entity.id, tagId })),
+            skipDuplicates: true,
+          });
+        }
+      }
+
+      if (dto.character) {
+        const charData = await this.extensionData(
+          tx,
+          projectId,
+          "character",
+          dto.character,
+          entity.character?.customFields,
+        );
+        await tx.character.upsert({
+          where: { entityId: entity.id },
+          create: { entityId: entity.id, ...charData },
+          update: charData,
         });
       }
-    }
+      if (dto.location) {
+        const locData = await this.extensionData(
+          tx,
+          projectId,
+          "location",
+          dto.location,
+          entity.location?.customFields,
+        );
+        await tx.location.upsert({
+          where: { entityId: entity.id },
+          create: { entityId: entity.id, ...locData },
+          update: locData,
+        });
+      }
+      if (dto.organization) {
+        const orgData = await this.extensionData(
+          tx,
+          projectId,
+          "organization",
+          dto.organization,
+          entity.organization?.customFields,
+        );
+        await tx.organization.upsert({
+          where: { entityId: entity.id },
+          create: { entityId: entity.id, ...orgData },
+          update: orgData,
+        });
+      }
+      if (dto.item) {
+        await tx.item.upsert({
+          where: { entityId: entity.id },
+          create: {
+            entityId: entity.id,
+            itemTypeId: dto.item.itemTypeId,
+            fields: (dto.item.fields ?? {}) as Prisma.InputJsonValue,
+          },
+          update: {
+            itemTypeId: dto.item.itemTypeId,
+            ...(dto.item.fields !== undefined
+              ? { fields: (dto.item.fields ?? {}) as Prisma.InputJsonValue }
+              : {}),
+          },
+        });
+      }
 
-    // Extension table upserts
-    if (dto.character) {
-      const { customFields: charCf, ...charRest } = dto.character;
-      const charData = {
-        ...charRest,
-        ...(charCf !== undefined
-          ? { customFields: charCf as Prisma.InputJsonValue }
-          : {}),
-      };
-      await this.prisma.character.upsert({
-        where: { entityId: entity.id },
-        create: { entityId: entity.id, ...charData },
-        update: charData,
-      });
-    }
-    if (dto.location) {
-      const { customFields: locCf, ...locRest } = dto.location;
-      const locData = {
-        ...locRest,
-        ...(locCf !== undefined
-          ? { customFields: locCf as Prisma.InputJsonValue }
-          : {}),
-      };
-      await this.prisma.location.upsert({
-        where: { entityId: entity.id },
-        create: { entityId: entity.id, ...locData },
-        update: locData,
-      });
-    }
-    if (dto.organization) {
-      const { customFields: orgCf, ...orgRest } = dto.organization;
-      const orgData = {
-        ...orgRest,
-        ...(orgCf !== undefined
-          ? { customFields: orgCf as Prisma.InputJsonValue }
-          : {}),
-      };
-      await this.prisma.organization.upsert({
-        where: { entityId: entity.id },
-        create: { entityId: entity.id, ...orgData },
-        update: orgData,
-      });
-    }
-    if (dto.item) {
-      await this.prisma.item.upsert({
-        where: { entityId: entity.id },
-        create: {
-          entityId: entity.id,
-          itemTypeId: dto.item.itemTypeId,
-
-          fields: (dto.item.fields ?? {}) as Prisma.InputJsonValue,
-        },
-        update: {
-          itemTypeId: dto.item.itemTypeId,
-
-          ...(dto.item.fields !== undefined
-            ? { fields: (dto.item.fields ?? {}) as Prisma.InputJsonValue }
-            : {}),
-        },
-      });
-    }
-
-    const result = await this.prisma.entity.findUniqueOrThrow({
-      where: { id: updated.id },
-      include: hubInclude,
-    });
-
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "UPDATE",
-        targetModel: "Entity",
-        targetId: result.id,
-        beforeData: beforeSnapshot,
-        afterData: this.snapshot(result),
-        actor: audit,
+        model: "Entity",
+        targetId: entity.id,
+        before,
       });
-    }
 
-    return result;
+      return tx.entity.findUniqueOrThrow({
+        where: { id: entity.id },
+        include: hubInclude,
+      });
+    });
   }
 
   async delete(projectId: string, slug: string, audit?: AuditContext) {
-    const entity = await this.findBySlug(projectId, slug);
-    const beforeSnapshot = audit ? this.snapshot(entity) : undefined;
+    await this.auditLedger.transact(audit, async (tx, ledger) => {
+      const entity = await this.findBySlug(projectId, slug, tx);
+      const before = await ledger.capture(projectId, "Entity", entity.id);
 
-    await this.prisma.entity.delete({
-      where: { id: entity.id },
-    });
+      await tx.entity.delete({ where: { id: entity.id } });
 
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "DELETE",
-        targetModel: "Entity",
+        model: "Entity",
         targetId: entity.id,
-        beforeData: beforeSnapshot,
-        actor: audit,
+        before,
       });
-    }
+    });
   }
 
-  async addOrgMember(
+  private async findMembership(
+    db: Tx,
     projectId: string,
     orgSlug: string,
     characterSlug: string,
-    role?: string,
-    audit?: AuditContext,
   ) {
-    const org = await this.findBySlug(projectId, orgSlug);
+    const org = await this.findBySlug(projectId, orgSlug, db);
     if (org.type !== "ORGANIZATION") {
       throw new NotFoundException("Entity is not an organization");
     }
 
-    const character = await this.findBySlug(projectId, characterSlug);
+    const character = await this.findBySlug(projectId, characterSlug, db);
     if (character.type !== "CHARACTER") {
       throw new NotFoundException("Entity is not a character");
     }
 
-    const existing = await this.prisma.orgMember.findUnique({
+    const member = await db.orgMember.findUnique({
       where: {
         characterId_organizationId: {
           characterId: character.id,
@@ -519,35 +540,50 @@ export class EntitiesService {
         },
       },
     });
-    if (existing) {
-      throw new ConflictException("Character is already a member");
-    }
+    return { org, character, member };
+  }
 
-    await this.prisma.orgMember.create({
-      data: {
-        characterId: character.id,
-        organizationId: org.id,
-        role: role || null,
-      },
-    });
+  /** Membership is part of the organization's state, recorded as its UPDATE. */
+  async addOrgMember(
+    projectId: string,
+    orgSlug: string,
+    characterSlug: string,
+    role?: string,
+    audit?: AuditContext,
+  ) {
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const { org, character, member } = await this.findMembership(
+        tx,
+        projectId,
+        orgSlug,
+        characterSlug,
+      );
+      if (member) {
+        throw new ConflictException("Character is already a member");
+      }
+      const before = await ledger.capture(projectId, "Entity", org.id);
 
-    const result = await this.prisma.entity.findUniqueOrThrow({
-      where: { id: org.id },
-      include: hubInclude,
-    });
+      await tx.orgMember.create({
+        data: {
+          characterId: character.id,
+          organizationId: org.id,
+          role: role || null,
+        },
+      });
 
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "UPDATE",
-        targetModel: "Entity",
+        model: "Entity",
         targetId: org.id,
-        afterData: { action: "addMember", character: character.name, role },
-        actor: audit,
+        before,
       });
-    }
 
-    return result;
+      return tx.entity.findUniqueOrThrow({
+        where: { id: org.id },
+        include: hubInclude,
+      });
+    });
   }
 
   async removeOrgMember(
@@ -556,71 +592,39 @@ export class EntitiesService {
     characterSlug: string,
     audit?: AuditContext,
   ) {
-    const org = await this.findBySlug(projectId, orgSlug);
-    if (org.type !== "ORGANIZATION") {
-      throw new NotFoundException("Entity is not an organization");
-    }
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const { org, character, member } = await this.findMembership(
+        tx,
+        projectId,
+        orgSlug,
+        characterSlug,
+      );
+      if (!member) {
+        throw new NotFoundException("Character is not a member");
+      }
+      const before = await ledger.capture(projectId, "Entity", org.id);
 
-    const character = await this.findBySlug(projectId, characterSlug);
-    if (character.type !== "CHARACTER") {
-      throw new NotFoundException("Entity is not a character");
-    }
-
-    const member = await this.prisma.orgMember.findUnique({
-      where: {
-        characterId_organizationId: {
-          characterId: character.id,
-          organizationId: org.id,
+      await tx.orgMember.delete({
+        where: {
+          characterId_organizationId: {
+            characterId: character.id,
+            organizationId: org.id,
+          },
         },
-      },
-    });
-    if (!member) {
-      throw new NotFoundException("Character is not a member");
-    }
+      });
 
-    await this.prisma.orgMember.delete({
-      where: {
-        characterId_organizationId: {
-          characterId: character.id,
-          organizationId: org.id,
-        },
-      },
-    });
-
-    const result = await this.prisma.entity.findUniqueOrThrow({
-      where: { id: org.id },
-      include: hubInclude,
-    });
-
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "UPDATE",
-        targetModel: "Entity",
+        model: "Entity",
         targetId: org.id,
-        beforeData: {
-          action: "removeMember",
-          character: character.name,
-          role: member.role,
-        },
-        actor: audit,
+        before,
       });
-    }
 
-    return result;
-  }
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generic snapshot for JSON column
-  private snapshot(entity: any): object {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- intentionally stripping internal fields
-    const { projectId, searchVector, createdAt, updatedAt, ...rest } = entity;
-    const clean = { ...rest };
-    if (clean.entityTags) {
-      clean.tags = clean.entityTags
-        .map((et: { tag?: { name?: string } }) => et.tag?.name)
-        .filter(Boolean);
-      delete clean.entityTags;
-    }
-    return clean;
+      return tx.entity.findUniqueOrThrow({
+        where: { id: org.id },
+        include: hubInclude,
+      });
+    });
   }
 }

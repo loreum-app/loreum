@@ -22,55 +22,43 @@ export class StyleGuideService {
     dto: UpdateStyleGuideDto,
     audit?: AuditContext,
   ) {
-    const existing = await this.prisma.styleGuide.findUnique({
-      where: { projectId },
-    });
+    // undefined leaves a field unchanged; null clears it.
+    const data = Object.fromEntries(
+      Object.entries({
+        pov: dto.pov,
+        tense: dto.tense,
+        voice: dto.voice,
+        tone: dto.tone,
+        pacing: dto.pacing,
+        dialogueRules: dto.dialogueRules,
+        proseStyle: dto.proseStyle,
+        vocabulary: dto.vocabulary,
+        customRules: dto.customRules,
+      }).filter(([, v]) => v !== undefined),
+    );
 
-    const beforeSnapshot =
-      audit && existing ? this.snapshot(existing) : undefined;
-
-    const data = {
-      pov: dto.pov,
-      tense: dto.tense,
-      voice: dto.voice,
-      tone: dto.tone,
-      pacing: dto.pacing,
-      dialogueRules: dto.dialogueRules,
-      proseStyle: dto.proseStyle,
-      vocabulary: dto.vocabulary,
-      customRules: dto.customRules,
-    };
-
-    const stripUndefined = (obj: Record<string, unknown>) =>
-      Object.fromEntries(
-        Object.entries(obj).filter(([, v]) => v !== undefined),
-      );
-
-    const result = await this.prisma.styleGuide.upsert({
-      where: { projectId },
-      create: { projectId, ...stripUndefined(data) },
-      update: stripUndefined(data),
-    });
-
-    if (audit) {
-      await this.auditLedger.append({
-        projectId,
-        operation: existing ? "UPDATE" : "CREATE",
-        targetModel: "StyleGuide",
-        targetId: projectId,
-        beforeData: beforeSnapshot,
-        afterData: this.snapshot(result),
-        actor: audit,
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const before = await ledger.capture(projectId, "StyleGuide", projectId);
+      const existed = await tx.styleGuide.findUnique({
+        where: { projectId },
+        select: { projectId: true },
       });
-    }
 
-    return result;
-  }
+      const result = await tx.styleGuide.upsert({
+        where: { projectId },
+        create: { projectId, ...data },
+        update: data,
+      });
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generic snapshot for JSON column
-  private snapshot(guide: any): object {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- intentionally stripping internal fields
-    const { projectId, createdAt, updatedAt, ...rest } = guide;
-    return rest;
+      await ledger.record({
+        projectId,
+        operation: existed ? "UPDATE" : "CREATE",
+        model: "StyleGuide",
+        targetId: projectId,
+        before,
+      });
+
+      return result;
+    });
   }
 }
