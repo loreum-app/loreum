@@ -520,10 +520,10 @@ async function main() {
       item: {
         create: {
           itemTypeId: weaponType.id,
-          fields: JSON.stringify({
+          fields: {
             weapon_type: "superweapon",
             affiliation: "Galactic Empire",
-          }),
+          },
         },
       },
     },
@@ -544,10 +544,10 @@ async function main() {
       item: {
         create: {
           itemTypeId: vehicleType.id,
-          fields: JSON.stringify({
+          fields: {
             ship_class: "freighter",
             manufacturer: "Corellian Engineering Corporation",
-          }),
+          },
         },
       },
     },
