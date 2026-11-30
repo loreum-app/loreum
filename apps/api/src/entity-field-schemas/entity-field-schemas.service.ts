@@ -29,7 +29,6 @@ export class EntityFieldSchemasService {
     fieldSchema: FieldDefinition[],
     audit?: AuditContext,
   ) {
-    assertValidFieldSchema(fieldSchema);
     const value = fieldSchema.map((f) => ({ ...f })) as Prisma.InputJsonValue;
 
     return this.auditLedger.transact(audit, async (tx, ledger) => {
@@ -37,7 +36,10 @@ export class EntityFieldSchemasService {
         projectId,
         "EntityFieldSchema",
         entityType,
+        "update",
       );
+      const stored = await this.getSchema(projectId, entityType, tx);
+      assertValidFieldSchema(fieldSchema, new Set(stored.map((f) => f.key)));
       const saved = await tx.entityFieldSchema.upsert({
         where: { projectId_entityType: { projectId, entityType } },
         create: { projectId, entityType, fieldSchema: value },

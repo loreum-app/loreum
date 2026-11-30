@@ -120,6 +120,7 @@ export class RelationshipsService {
         projectId,
         "Relationship",
         relationship.id,
+        "update",
       );
 
       const data: Prisma.RelationshipUpdateInput = {};
@@ -155,6 +156,7 @@ export class RelationshipsService {
         projectId,
         "Relationship",
         relationship.id,
+        "delete",
       );
 
       await tx.relationship.delete({ where: { id: relationship.id } });

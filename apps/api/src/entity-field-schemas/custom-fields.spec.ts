@@ -109,6 +109,53 @@ describe("Custom field schemas and values (integration)", () => {
     });
   });
 
+  describe("existing schemas", () => {
+    async function storeLegacySchema() {
+      const project = await prisma.project.findUniqueOrThrow({
+        where: { slug: projectSlug },
+      });
+      await prisma.entityFieldSchema.create({
+        data: {
+          projectId: project.id,
+          entityType: "CHARACTER",
+          fieldSchema: [{ key: "eyeColor", label: "Eye color", type: "text" }],
+        },
+      });
+    }
+
+    it("saves a schema that keeps a stored key in an older format alongside a new key", async () => {
+      await storeLegacySchema();
+
+      await call("put", "/entity-schemas/character", {
+        fieldSchema: [
+          { key: "eyeColor", label: "Eye colour", type: "text" },
+          { key: "home_port", label: "Home port", type: "text" },
+        ],
+      }).expect(200);
+
+      const res = await call("get", "/entity-schemas/character").expect(200);
+      expect(res.body).toEqual([
+        { key: "eyeColor", label: "Eye colour", type: "text" },
+        { key: "home_port", label: "Home port", type: "text" },
+      ]);
+    });
+
+    it("rejects a newly added key that doesn't follow the key format", async () => {
+      await storeLegacySchema();
+
+      const res = await call("put", "/entity-schemas/character", {
+        fieldSchema: [
+          { key: "eyeColor", label: "Eye color", type: "text" },
+          { key: "homePort", label: "Home port", type: "text" },
+        ],
+      }).expect(400);
+
+      expect(res.body.message).toBe(
+        'Field key "homePort" must be lowercase letters, digits and single underscores (e.g. eye_color).',
+      );
+    });
+  });
+
   describe("values", () => {
     beforeEach(async () => {
       await call("put", "/entity-schemas/character", {
@@ -158,6 +205,38 @@ describe("Custom field schemas and values (integration)", () => {
         'Invalid custom fields: Height (height_cm) must be a number, got a string; Allegiance (allegiance) "Pirates" is not one of the options (Crown, Rebels); Languages (languages) "Orcish" is not among the options (Common, Elvish, Dwarvish); "favourite_food" is not a custom field for this entity type.',
       );
       expect(await prisma.entity.count()).toBe(0);
+    });
+
+    it("clears a stored value whose key is no longer in the schema when it is sent as null", async () => {
+      const mira = (
+        await call("post", "/entities", {
+          type: "CHARACTER",
+          name: "Mira",
+          character: { customFields: { eye_color: "grey" } },
+        }).expect(201)
+      ).body;
+      await prisma.character.update({
+        where: { entityId: mira.id },
+        data: { customFields: { eye_color: "grey", retired_field: "" } },
+      });
+
+      const res = await call("patch", "/entities/mira", {
+        character: { customFields: { retired_field: null } },
+      }).expect(200);
+
+      expect(res.body.character.customFields).toEqual({ eye_color: "grey" });
+    });
+
+    it("rejects a numeric string for a number field instead of converting it", async () => {
+      const res = await call("post", "/entities", {
+        type: "CHARACTER",
+        name: "Mira",
+        character: { customFields: { height_cm: "172" } },
+      }).expect(400);
+
+      expect(res.body.message).toBe(
+        "Invalid custom fields: Height (height_cm) must be a number, got a string.",
+      );
     });
 
     it("changes only the sent keys on update and removes keys sent as null", async () => {

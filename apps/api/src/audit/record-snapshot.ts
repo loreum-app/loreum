@@ -374,228 +374,259 @@ async function pointersTo(
 // ── Capture, one function per model ───────────────────────────────────────
 
 type Captured = Omit<RecordSnapshot, "labels" | "model" | "targetId">;
+type Dependents = Pick<Captured, "cascade" | "pointers">;
 
-async function captureEntity(tx: Tx, id: string): Promise<Captured | null> {
-  const [entity] = await rowsWhere(tx, "entity", { id });
-  if (!entity) return null;
+const EXTENSION_TABLE: Record<string, Table> = {
+  CHARACTER: "character",
+  LOCATION: "location",
+  ORGANIZATION: "organization",
+  ITEM: "item",
+};
 
-  const extension: Table | null =
-    (
-      {
-        CHARACTER: "character",
-        LOCATION: "location",
-        ORGANIZATION: "organization",
-        ITEM: "item",
-      } as const
-    )[entity.type as string] ?? null;
-  const isOrg = entity.type === "ORGANIZATION";
-  const isCharacter = entity.type === "CHARACTER";
-
-  const rows: TableRows = {
-    entity: [entity],
-    entityTag: await rowsWhere(tx, "entityTag", { entityId: id }),
-  };
-  if (extension) {
-    rows[extension] = await rowsWhere(tx, extension, { entityId: id });
-  }
-  if (isOrg) {
-    rows.orgMember = await rowsWhere(tx, "orgMember", { organizationId: id });
-  }
-
-  const cascade: TableRows = {
-    relationship: await rowsWhere(tx, "relationship", {
-      OR: [{ sourceEntityId: id }, { targetEntityId: id }],
-    }),
-    timelineEventEntity: await rowsWhere(tx, "timelineEventEntity", {
-      entityId: id,
-    }),
-    loreArticleEntity: await rowsWhere(tx, "loreArticleEntity", {
-      entityId: id,
-    }),
-    plotPointEntity: await rowsWhere(tx, "plotPointEntity", { entityId: id }),
-    sceneCharacter: await rowsWhere(tx, "sceneCharacter", { entityId: id }),
-  };
-  if (isCharacter) {
-    cascade.orgMember = await rowsWhere(tx, "orgMember", { characterId: id });
-  }
-
-  const pointers = [
-    ...(await pointersTo(tx, "scene", "locationId", id)),
-    ...(await pointersTo(tx, "plotPoint", "locationId", id)),
-    ...(isOrg ? await pointersTo(tx, "organization", "parentOrgId", id) : []),
-  ];
-
-  return { rows, cascade, pointers };
-}
-
-async function captureSingle(
+/** The record's own rows: main row, 1:1 extension and the links it owns. */
+async function captureOwnRows(
   tx: Tx,
-  table: Table,
-  where: Row,
-  extra?: (row: Row) => Promise<Partial<Captured>>,
-): Promise<Captured | null> {
-  const [row] = await rowsWhere(tx, table, where);
-  if (!row) return null;
-  const more = extra ? await extra(row) : {};
-  return {
-    rows: { [table]: [row], ...more.rows },
-    cascade: more.cascade ?? {},
-    pointers: more.pointers ?? [],
+  ref: RecordRef,
+): Promise<TableRows | null> {
+  const id = ref.targetId;
+  const single = async (
+    table: Table,
+    where: Row,
+    owned?: () => Promise<TableRows>,
+  ): Promise<TableRows | null> => {
+    const [row] = await rowsWhere(tx, table, where);
+    if (!row) return null;
+    return { [table]: [row], ...(owned ? await owned() : {}) };
   };
+
+  switch (ref.model) {
+    case "Entity": {
+      const [entity] = await rowsWhere(tx, "entity", { id });
+      if (!entity) return null;
+      const rows: TableRows = {
+        entity: [entity],
+        entityTag: await rowsWhere(tx, "entityTag", { entityId: id }),
+      };
+      const extension = EXTENSION_TABLE[String(entity.type)];
+      if (extension) {
+        rows[extension] = await rowsWhere(tx, extension, { entityId: id });
+      }
+      if (entity.type === "ORGANIZATION") {
+        rows.orgMember = await rowsWhere(tx, "orgMember", {
+          organizationId: id,
+        });
+      }
+      return rows;
+    }
+    case "Relationship":
+      return single("relationship", { id });
+    case "LoreArticle":
+      return single("loreArticle", { id }, async () => ({
+        loreArticleEntity: await rowsWhere(tx, "loreArticleEntity", {
+          loreArticleId: id,
+        }),
+        loreArticleTag: await rowsWhere(tx, "loreArticleTag", {
+          loreArticleId: id,
+        }),
+      }));
+    case "TimelineEvent":
+      return single("timelineEvent", { id }, async () => ({
+        timelineEventEntity: await rowsWhere(tx, "timelineEventEntity", {
+          timelineEventId: id,
+        }),
+      }));
+    case "Era":
+      return single("era", { id });
+    case "Plotline":
+      return single("plotline", { id });
+    case "PlotPoint":
+      return single("plotPoint", { id }, async () => ({
+        plotPointEntity: await rowsWhere(tx, "plotPointEntity", {
+          plotPointId: id,
+        }),
+      }));
+    case "Work":
+      return single("work", { id });
+    case "Chapter":
+      return single("chapter", { id });
+    case "Scene":
+      return single("scene", { id }, async () => ({
+        sceneCharacter: await rowsWhere(tx, "sceneCharacter", { sceneId: id }),
+      }));
+    case "ItemType":
+      return single("itemType", { id });
+    case "Tag":
+      return single("tag", { id });
+    case "StyleGuide":
+      return single("styleGuide", { projectId: id });
+    case "EntityFieldSchema":
+      return single("entityFieldSchema", {
+        projectId: ref.projectId,
+        entityType: id,
+      });
+    case "Project": {
+      const rows = await single("project", { id });
+      // The graph layout is unlogged view state; restoring an old project row
+      // must not move the user's nodes back.
+      if (rows) delete rows.project?.[0]?.graphLayout;
+      return rows;
+    }
+  }
 }
 
-async function scenesCascade(tx: Tx, sceneIds: string[]) {
-  const cascade: TableRows = {
-    sceneCharacter: sceneIds.length
-      ? await rowsWhere(tx, "sceneCharacter", { sceneId: { in: sceneIds } })
-      : [],
-  };
+async function scenesCascade(tx: Tx, sceneIds: string[]): Promise<Dependents> {
   const pointers: PointerRestore[] = [];
   for (const sceneId of sceneIds) {
     pointers.push(...(await pointersTo(tx, "plotPoint", "sceneId", sceneId)));
   }
-  return { cascade, pointers };
+  return {
+    cascade: {
+      sceneCharacter: sceneIds.length
+        ? await rowsWhere(tx, "sceneCharacter", { sceneId: { in: sceneIds } })
+        : [],
+    },
+    pointers,
+  };
 }
 
-async function captureRows(tx: Tx, ref: RecordRef): Promise<Captured | null> {
+/**
+ * What deleting the record would take with it: other records' rows removed
+ * by cascade, and pointers set to null. Only deletes and the undo of a
+ * creation need this.
+ */
+async function captureDependents(
+  tx: Tx,
+  ref: RecordRef,
+  own: TableRows,
+): Promise<Dependents> {
   const id = ref.targetId;
   switch (ref.model) {
-    case "Entity":
-      return captureEntity(tx, id);
-
-    case "Relationship":
-      return captureSingle(tx, "relationship", { id });
-
+    case "Entity": {
+      const type = own.entity?.[0]?.type;
+      const cascade: TableRows = {
+        relationship: await rowsWhere(tx, "relationship", {
+          OR: [{ sourceEntityId: id }, { targetEntityId: id }],
+        }),
+        timelineEventEntity: await rowsWhere(tx, "timelineEventEntity", {
+          entityId: id,
+        }),
+        loreArticleEntity: await rowsWhere(tx, "loreArticleEntity", {
+          entityId: id,
+        }),
+        plotPointEntity: await rowsWhere(tx, "plotPointEntity", {
+          entityId: id,
+        }),
+        sceneCharacter: await rowsWhere(tx, "sceneCharacter", { entityId: id }),
+      };
+      if (type === "CHARACTER") {
+        cascade.orgMember = await rowsWhere(tx, "orgMember", {
+          characterId: id,
+        });
+      }
+      return {
+        cascade,
+        pointers: [
+          ...(await pointersTo(tx, "scene", "locationId", id)),
+          ...(await pointersTo(tx, "plotPoint", "locationId", id)),
+          ...(type === "ORGANIZATION"
+            ? await pointersTo(tx, "organization", "parentOrgId", id)
+            : []),
+        ],
+      };
+    }
     case "LoreArticle":
-      return captureSingle(tx, "loreArticle", { id }, async () => ({
-        rows: {
-          loreArticleEntity: await rowsWhere(tx, "loreArticleEntity", {
-            loreArticleId: id,
-          }),
-          loreArticleTag: await rowsWhere(tx, "loreArticleTag", {
-            loreArticleId: id,
-          }),
-        },
+      return {
+        cascade: {},
         pointers: await pointersTo(tx, "loreArticle", "parentArticleId", id),
-      }));
-
+      };
     case "TimelineEvent":
-      return captureSingle(tx, "timelineEvent", { id }, async () => ({
-        rows: {
-          timelineEventEntity: await rowsWhere(tx, "timelineEventEntity", {
-            timelineEventId: id,
-          }),
-        },
+      return {
+        cascade: {},
         pointers: [
           ...(await pointersTo(tx, "scene", "timelineEventId", id)),
           ...(await pointersTo(tx, "plotPoint", "timelineEventId", id)),
         ],
-      }));
-
+      };
     case "Era":
-      return captureSingle(tx, "era", { id }, async () => ({
+      return {
+        cascade: {},
         pointers: await pointersTo(tx, "timelineEvent", "eraId", id),
-      }));
-
-    case "Plotline":
-      return captureSingle(tx, "plotline", { id }, async () => {
-        const plotPoints = await rowsWhere(tx, "plotPoint", { plotlineId: id });
-        return {
-          cascade: {
-            plotPoint: plotPoints,
-            plotPointEntity: plotPoints.length
-              ? await rowsWhere(tx, "plotPointEntity", {
-                  plotPointId: { in: plotPoints.map((p) => p.id) },
-                })
-              : [],
-          },
-          pointers: [
-            ...(await pointersTo(tx, "plotline", "parentPlotlineId", id)),
-            ...(await pointersTo(tx, "scene", "plotlineId", id)),
-          ],
-        };
-      });
-
-    case "PlotPoint":
-      return captureSingle(tx, "plotPoint", { id }, async () => ({
-        rows: {
-          plotPointEntity: await rowsWhere(tx, "plotPointEntity", {
-            plotPointId: id,
-          }),
+      };
+    case "Plotline": {
+      const plotPoints = await rowsWhere(tx, "plotPoint", { plotlineId: id });
+      return {
+        cascade: {
+          plotPoint: plotPoints,
+          plotPointEntity: plotPoints.length
+            ? await rowsWhere(tx, "plotPointEntity", {
+                plotPointId: { in: plotPoints.map((p) => p.id) },
+              })
+            : [],
         },
-      }));
-
-    case "Work":
-      return captureSingle(tx, "work", { id }, async () => {
-        const chapters = await rowsWhere(tx, "chapter", { workId: id });
-        const scenes = chapters.length
-          ? await rowsWhere(tx, "scene", {
-              chapterId: { in: chapters.map((c) => c.id) },
-            })
-          : [];
-        const sceneParts = await scenesCascade(
-          tx,
-          scenes.map((s) => String(s.id)),
-        );
-        return {
-          cascade: { chapter: chapters, scene: scenes, ...sceneParts.cascade },
-          pointers: sceneParts.pointers,
-        };
-      });
-
-    case "Chapter":
-      return captureSingle(tx, "chapter", { id }, async () => {
-        const scenes = await rowsWhere(tx, "scene", { chapterId: id });
-        const sceneParts = await scenesCascade(
-          tx,
-          scenes.map((s) => String(s.id)),
-        );
-        return {
-          cascade: { scene: scenes, ...sceneParts.cascade },
-          pointers: sceneParts.pointers,
-        };
-      });
-
+        pointers: [
+          ...(await pointersTo(tx, "plotline", "parentPlotlineId", id)),
+          ...(await pointersTo(tx, "scene", "plotlineId", id)),
+        ],
+      };
+    }
+    case "Work": {
+      const chapters = await rowsWhere(tx, "chapter", { workId: id });
+      const scenes = chapters.length
+        ? await rowsWhere(tx, "scene", {
+            chapterId: { in: chapters.map((c) => c.id) },
+          })
+        : [];
+      const parts = await scenesCascade(
+        tx,
+        scenes.map((s) => String(s.id)),
+      );
+      return {
+        cascade: { chapter: chapters, scene: scenes, ...parts.cascade },
+        pointers: parts.pointers,
+      };
+    }
+    case "Chapter": {
+      const scenes = await rowsWhere(tx, "scene", { chapterId: id });
+      const parts = await scenesCascade(
+        tx,
+        scenes.map((s) => String(s.id)),
+      );
+      return {
+        cascade: { scene: scenes, ...parts.cascade },
+        pointers: parts.pointers,
+      };
+    }
     case "Scene":
-      return captureSingle(tx, "scene", { id }, async () => ({
-        rows: {
-          sceneCharacter: await rowsWhere(tx, "sceneCharacter", {
-            sceneId: id,
-          }),
-        },
+      return {
+        cascade: {},
         pointers: await pointersTo(tx, "plotPoint", "sceneId", id),
-      }));
-
+      };
     case "ItemType":
-      return captureSingle(tx, "itemType", { id }, async () => ({
+      return {
+        cascade: {},
         pointers: await pointersTo(tx, "item", "itemTypeId", id),
-      }));
-
+      };
     case "Tag":
-      return captureSingle(tx, "tag", { id }, async () => ({
+      return {
         cascade: {
           entityTag: await rowsWhere(tx, "entityTag", { tagId: id }),
           loreArticleTag: await rowsWhere(tx, "loreArticleTag", { tagId: id }),
         },
-      }));
-
-    case "StyleGuide":
-      return captureSingle(tx, "styleGuide", { projectId: id });
-
-    case "EntityFieldSchema":
-      return captureSingle(tx, "entityFieldSchema", {
-        projectId: ref.projectId,
-        entityType: id,
-      });
-
-    case "Project": {
-      const captured = await captureSingle(tx, "project", { id });
-      // The graph layout is unlogged view state; restoring an old project row
-      // must not move the user's nodes back.
-      if (captured) delete captured.rows.project?.[0]?.graphLayout;
-      return captured;
-    }
+        pointers: [],
+      };
+    default:
+      return { cascade: {}, pointers: [] };
   }
+}
+
+/**
+ * Serialises writes and undos on one record for the rest of the transaction.
+ * Without it, an undo can pass its "changed since?" check while an edit is in
+ * flight and then overwrite that edit once it commits.
+ */
+export async function lockRecord(tx: Tx, ref: RecordRef): Promise<void> {
+  const key = `${ref.model}:${ref.projectId}:${ref.targetId}`;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
 }
 
 // ── Labels ────────────────────────────────────────────────────────────────
@@ -662,9 +693,13 @@ async function collectLabels(
 export async function captureRecord(
   tx: Tx,
   ref: RecordRef,
+  options: { dependents: boolean },
 ): Promise<RecordSnapshot | null> {
-  const captured = await captureRows(tx, ref);
-  if (!captured) return null;
+  const rows = await captureOwnRows(tx, ref);
+  if (!rows) return null;
+  const captured: Captured = options.dependents
+    ? { rows, ...(await captureDependents(tx, ref, rows)) }
+    : { rows, cascade: {}, pointers: [] };
   return {
     model: ref.model,
     targetId: ref.targetId,
@@ -823,6 +858,115 @@ async function assertDependencies(
   }
 }
 
+// Self-referencing parents the domain keeps acyclic.
+const HIERARCHIES: { table: Table; key: string; parent: string }[] = [
+  { table: "loreArticle", key: "id", parent: "parentArticleId" },
+  { table: "plotline", key: "id", parent: "parentPlotlineId" },
+  { table: "organization", key: "entityId", parent: "parentOrgId" },
+];
+
+const ENTITY_NOUN: Record<string, string> = {
+  CHARACTER: "character",
+  LOCATION: "location",
+  ORGANIZATION: "organization",
+  ITEM: "item",
+};
+
+async function recordName(
+  tx: Tx,
+  table: Table,
+  id: string,
+  toWrite: TableRows,
+): Promise<string> {
+  const [source, field] = NAME_SOURCE[table]!;
+  const inBatch = toWrite[source]?.find((r) => r.id === id);
+  if (inBatch) return String(inBatch[field]);
+  const [row] = await db(tx, source).findMany({
+    where: { id },
+    select: { [field]: true },
+  });
+  return String(row?.[field] ?? id);
+}
+
+/**
+ * The parent links a restore would write, together with the ones already
+ * stored, must not form a loop (an article inside its own descendant).
+ */
+async function assertNoCycles(
+  tx: Tx,
+  toWrite: TableRows,
+  pointers: PointerRestore[],
+): Promise<void> {
+  for (const h of HIERARCHIES) {
+    const planned = new Map<string, string | null>();
+    for (const row of toWrite[h.table] ?? []) {
+      planned.set(String(row[h.key]), (row[h.parent] as string | null) ?? null);
+    }
+    for (const p of pointers) {
+      if (p.table !== h.table || p.field !== h.parent) continue;
+      for (const key of p.keys) planned.set(key, p.value);
+    }
+    if (!planned.size) continue;
+
+    const stored = new Map<string, string | null>();
+    const parentOf = async (id: string): Promise<string | null> => {
+      if (planned.has(id)) return planned.get(id)!;
+      if (!stored.has(id)) {
+        const [row] = await db(tx, h.table).findMany({
+          where: { [h.key]: id },
+          select: { [h.parent]: true },
+        });
+        stored.set(id, (row?.[h.parent] as string | null) ?? null);
+      }
+      return stored.get(id)!;
+    };
+
+    for (const node of planned.keys()) {
+      const seen = new Set<string>();
+      let current = await parentOf(node);
+      while (current && !seen.has(current)) {
+        if (current === node) {
+          const name = await recordName(tx, h.table, node, toWrite);
+          throw new ConflictException(
+            `This change can't be undone: it would make the ${NOUN[h.table][0]} "${name}" its own ancestor.`,
+          );
+        }
+        seen.add(current);
+        current = await parentOf(current);
+      }
+    }
+  }
+}
+
+/**
+ * Entity names are unique per type (and per custom type for items), ignoring
+ * case, so a list never shows two entries a person cannot tell apart.
+ */
+async function assertNamesAvailable(tx: Tx, toWrite: TableRows): Promise<void> {
+  const entities = toWrite.entity ?? [];
+  const restoringIds = entities.map((e) => String(e.id));
+  for (const entity of entities) {
+    const itemTypeId =
+      (toWrite.item?.find((i) => i.entityId === entity.id)?.itemTypeId as
+        string | null | undefined) ?? null;
+    const clash = await tx.entity.findFirst({
+      where: {
+        projectId: String(entity.projectId),
+        type: entity.type as Prisma.EntityWhereInput["type"],
+        name: { equals: String(entity.name).trim(), mode: "insensitive" },
+        id: { notIn: restoringIds },
+        ...(entity.type === "ITEM" && { item: { is: { itemTypeId } } }),
+      },
+      select: { name: true },
+    });
+    if (clash) {
+      throw new ConflictException(
+        `This change can't be undone: another ${ENTITY_NOUN[String(entity.type)] ?? "entity"} is already called "${clash.name}". Rename it first.`,
+      );
+    }
+  }
+}
+
 async function insertRows(tx: Tx, rows: TableRows): Promise<void> {
   for (const table of INSERT_ORDER) {
     const list = rows[table];
@@ -880,6 +1024,8 @@ export async function restoreDeleted(
 
   const toWrite = mergeRows(snapshot.rows, snapshot.cascade);
   await assertDependencies(tx, toWrite, snapshot.labels);
+  await assertNoCycles(tx, toWrite, snapshot.pointers);
+  await assertNamesAvailable(tx, toWrite);
   await insertRows(tx, toWrite);
 
   for (const pointer of snapshot.pointers) {
@@ -903,6 +1049,8 @@ export async function restoreUpdated(
   const sets = ownedSets(snapshot.model, snapshot.targetId);
 
   await assertDependencies(tx, snapshot.rows, snapshot.labels);
+  await assertNoCycles(tx, snapshot.rows, []);
+  await assertNamesAvailable(tx, snapshot.rows);
 
   for (const table of INSERT_ORDER) {
     const rows = snapshot.rows[table];
@@ -980,4 +1128,67 @@ export async function deleteCreated(
   await db(tx, main).deleteMany({
     where: keyWhere(main, mainRowOf(current)),
   });
+}
+
+// ── Storage ───────────────────────────────────────────────────────────────
+
+/**
+ * Restore data as stored on a ledger entry. Fields of single rows whose value
+ * already appears unchanged in the entry's beforeData view are left out and
+ * listed in fromView, so long text is stored once rather than twice.
+ */
+export interface StoredRestore extends RecordSnapshot {
+  fromView?: Partial<Record<Table, string[]>>;
+}
+
+export function compactForStorage(
+  snapshot: RecordSnapshot,
+  view: Row | null,
+): StoredRestore {
+  if (!view) return snapshot;
+  const sets = ownedSets(snapshot.model, snapshot.targetId);
+  const rows: TableRows = {};
+  const fromView: Partial<Record<Table, string[]>> = {};
+
+  for (const [name, list] of Object.entries(snapshot.rows)) {
+    const table = name as Table;
+    if (!list || table in sets || list.length !== 1) {
+      rows[table] = list;
+      continue;
+    }
+    const row = { ...list[0] };
+    const moved: string[] = [];
+    for (const [field, value] of Object.entries(row)) {
+      if (TABLE_KEY[table].includes(field) || !(field in view)) continue;
+      if (JSON.stringify(view[field]) === JSON.stringify(value)) {
+        delete row[field];
+        moved.push(field);
+      }
+    }
+    rows[table] = [row];
+    if (moved.length) fromView[table] = moved;
+  }
+  return { ...snapshot, rows, fromView };
+}
+
+export function expandStored(
+  stored: StoredRestore,
+  view: Row | null,
+): RecordSnapshot {
+  if (!stored.fromView) return stored;
+  const rows: TableRows = { ...stored.rows };
+  for (const [name, fields] of Object.entries(stored.fromView)) {
+    const table = name as Table;
+    const row = { ...rows[table]![0] };
+    for (const field of fields ?? []) {
+      if (!view || !(field in view)) {
+        throw new Error(`Ledger entry is missing "${field}" in its beforeData`);
+      }
+      row[field] = view[field];
+    }
+    rows[table] = [row];
+  }
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- fromView is storage-only
+  const { fromView, ...snapshot } = stored;
+  return { ...snapshot, rows };
 }

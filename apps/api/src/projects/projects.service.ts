@@ -196,7 +196,12 @@ export class ProjectsService {
     }
 
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const before = await ledger.capture(project.id, "Project", project.id);
+      const before = await ledger.capture(
+        project.id,
+        "Project",
+        project.id,
+        "update",
+      );
       const updated = await tx.project.update({
         where: { id: project.id },
         data,
@@ -237,7 +242,12 @@ export class ProjectsService {
     const project = await this.findBySlug(slug, userId);
 
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const before = await ledger.capture(project.id, "Project", project.id);
+      const before = await ledger.capture(
+        project.id,
+        "Project",
+        project.id,
+        "update",
+      );
       const updated = await tx.project.update({
         where: { id: project.id },
         data: {

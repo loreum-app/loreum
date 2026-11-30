@@ -165,7 +165,12 @@ export class LoreService {
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const article = await this.findBySlug(projectId, slug, tx);
-      const before = await ledger.capture(projectId, "LoreArticle", article.id);
+      const before = await ledger.capture(
+        projectId,
+        "LoreArticle",
+        article.id,
+        "update",
+      );
 
       const data: Record<string, unknown> = {};
       if (dto.content !== undefined) data.content = dto.content;
@@ -266,7 +271,12 @@ export class LoreService {
   async delete(projectId: string, slug: string, audit?: AuditContext) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
       const article = await this.findBySlug(projectId, slug, tx);
-      const before = await ledger.capture(projectId, "LoreArticle", article.id);
+      const before = await ledger.capture(
+        projectId,
+        "LoreArticle",
+        article.id,
+        "delete",
+      );
 
       await tx.loreArticle.delete({ where: { id: article.id } });
 

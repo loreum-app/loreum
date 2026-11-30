@@ -1,10 +1,7 @@
 import { z } from "zod";
 import { EntitiesService } from "../../entities/entities.service";
 import { EntityFieldSchemasService } from "../../entity-field-schemas/entity-field-schemas.service";
-import {
-  FIELD_KEY_PATTERN,
-  FIELD_TYPES,
-} from "../../entity-field-schemas/field-schema";
+import { FIELD_TYPES } from "../../entity-field-schemas/field-schema";
 import { CreateEntityDto } from "../../entities/dto/create-entity.dto";
 import { UpdateEntityDto } from "../../entities/dto/update-entity.dto";
 import { McpAuthContext } from "../../oauth/oauth.types";
@@ -17,7 +14,7 @@ const customFieldsSchema = z
   .record(z.string(), z.unknown())
   .optional()
   .describe(
-    "Values for project-defined custom fields, keyed by field key (get_entity_field_schema for keys and types: number fields take numbers, boolean fields true/false, multi_select a list of options, others text). On update, only the keys you send change; send null for a key to clear it.",
+    'Values for project-defined custom fields, keyed by field key (get_entity_field_schema for keys and types). Values must match the field type exactly: number fields take JSON numbers (the string "172" is rejected), boolean fields true/false, multi_select a list of its options, select one of its options, others text. On update, only the keys you send change; send null for a key to remove it, including keys no longer in the schema.',
   );
 
 const characterFields = z
@@ -304,10 +301,10 @@ export function registerEntityTools(
               z.object({
                 key: z
                   .string()
-                  .regex(FIELD_KEY_PATTERN)
+                  .min(1)
                   .max(64)
                   .describe(
-                    "Unique field identifier: lowercase letters, digits and single underscores (e.g. eye_color)",
+                    "Unique field identifier. New keys must be lowercase letters, digits and single underscores (e.g. eye_color); keys already in the schema are kept as they are.",
                   ),
                 label: z.string().min(1).describe("Display label"),
                 type: z.enum(FIELD_TYPES).describe("Field type"),

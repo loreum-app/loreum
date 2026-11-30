@@ -74,7 +74,7 @@ export class ErasService {
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const era = await this.findBySlug(projectId, slug, tx);
-      const before = await ledger.capture(projectId, "Era", era.id);
+      const before = await ledger.capture(projectId, "Era", era.id, "update");
 
       let newSlug = slug;
       if (dto.name && dto.name !== era.name) {
@@ -110,7 +110,7 @@ export class ErasService {
   async delete(projectId: string, slug: string, audit?: AuditContext) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
       const era = await this.findBySlug(projectId, slug, tx);
-      const before = await ledger.capture(projectId, "Era", era.id);
+      const before = await ledger.capture(projectId, "Era", era.id, "delete");
 
       await tx.era.delete({ where: { id: era.id } });
 

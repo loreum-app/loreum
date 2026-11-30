@@ -55,7 +55,7 @@ export class TagsService {
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const tag = await this.findByName(projectId, name, tx);
-      const before = await ledger.capture(projectId, "Tag", tag.id);
+      const before = await ledger.capture(projectId, "Tag", tag.id, "update");
 
       const data: Record<string, unknown> = {};
       if (dto.name !== undefined) data.name = dto.name;
@@ -77,7 +77,7 @@ export class TagsService {
   async delete(projectId: string, name: string, audit?: AuditContext) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
       const tag = await this.findByName(projectId, name, tx);
-      const before = await ledger.capture(projectId, "Tag", tag.id);
+      const before = await ledger.capture(projectId, "Tag", tag.id, "delete");
 
       await tx.tag.delete({ where: { id: tag.id } });
 

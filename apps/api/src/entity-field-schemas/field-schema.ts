@@ -8,7 +8,6 @@ import {
   IsIn,
   IsOptional,
   IsString,
-  Matches,
   MaxLength,
   MinLength,
   ValidateIf,
@@ -28,7 +27,11 @@ export const FIELD_TYPES = [
 ] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
 
-/** Keys as the web editor derives them from labels: lowercase, digits, underscores. */
+/**
+ * Format for newly added keys, as the web editor derives them from labels.
+ * Keys already stored keep their original spelling: entity values are keyed
+ * by them, so rejecting them would make the schema unsaveable.
+ */
 export const FIELD_KEY_PATTERN = /^[a-z0-9]+(?:_[a-z0-9]+)*$/;
 
 export interface FieldDefinition {
@@ -46,10 +49,7 @@ function hasOptions(type: string): boolean {
 
 export class FieldDefinitionDto implements FieldDefinition {
   @IsString()
-  @Matches(FIELD_KEY_PATTERN, {
-    message:
-      "key must be lowercase letters, digits and single underscores (e.g. eye_color)",
-  })
+  @MinLength(1)
   @MaxLength(64)
   key!: string;
 
@@ -88,11 +88,17 @@ export class UpsertFieldSchemaDto {
   fieldSchema!: FieldDefinitionDto[];
 }
 
-/** Same rules as the DTO, for callers (MCP) that validate with zod first. */
-export function assertValidFieldSchema(fields: FieldDefinition[]): void {
+/**
+ * Rules shared by REST and MCP: unique keys, options for select types, and the
+ * key format for keys not already in the stored schema.
+ */
+export function assertValidFieldSchema(
+  fields: FieldDefinition[],
+  storedKeys: ReadonlySet<string>,
+): void {
   const seen = new Set<string>();
   for (const field of fields) {
-    if (!FIELD_KEY_PATTERN.test(field.key)) {
+    if (!storedKeys.has(field.key) && !FIELD_KEY_PATTERN.test(field.key)) {
       throw new BadRequestException(
         `Field key "${field.key}" must be lowercase letters, digits and single underscores (e.g. eye_color).`,
       );
@@ -153,7 +159,9 @@ function checkValue(field: FieldDefinition, value: unknown): string | null {
 /**
  * Validates custom field values against the project's schema for the entity
  * type and merges them over the current values by key. A null value removes
- * the key, so a caller can change one field without resending the others.
+ * the key, whether or not the schema still has it, so a caller can change one
+ * field without resending the others and can clear values of retired fields.
+ * Non-null values must match the field type exactly; "172" is not a number.
  */
 export function mergeCustomFields(
   schema: FieldDefinition[],
@@ -165,13 +173,13 @@ export function mergeCustomFields(
   const merged = { ...current };
 
   for (const [key, value] of Object.entries(changes)) {
+    if (value === null) {
+      delete merged[key];
+      continue;
+    }
     const field = byKey.get(key);
     if (!field) {
       problems.push(`"${key}" is not a custom field for this entity type`);
-      continue;
-    }
-    if (value === null) {
-      delete merged[key];
       continue;
     }
     const problem = checkValue(field, value);

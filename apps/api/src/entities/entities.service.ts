@@ -368,8 +368,14 @@ export class EntitiesService {
     audit?: AuditContext,
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const entity = await this.findBySlug(projectId, slug, tx);
-      const before = await ledger.capture(projectId, "Entity", entity.id);
+      const { id } = await this.findBySlug(projectId, slug, tx);
+      const before = await ledger.capture(projectId, "Entity", id, "update");
+      // Read again under the lock: custom field merging and the name check
+      // must see the latest committed state, not one an undo just replaced.
+      const entity = await tx.entity.findUniqueOrThrow({
+        where: { id },
+        include: listInclude,
+      });
       await this.assertReferences(tx, projectId, dto);
 
       const data: Record<string, unknown> = {};
@@ -502,7 +508,12 @@ export class EntitiesService {
   async delete(projectId: string, slug: string, audit?: AuditContext) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
       const entity = await this.findBySlug(projectId, slug, tx);
-      const before = await ledger.capture(projectId, "Entity", entity.id);
+      const before = await ledger.capture(
+        projectId,
+        "Entity",
+        entity.id,
+        "delete",
+      );
 
       await tx.entity.delete({ where: { id: entity.id } });
 
@@ -552,7 +563,19 @@ export class EntitiesService {
     audit?: AuditContext,
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const { org, character, member } = await this.findMembership(
+      const { org } = await this.findMembership(
+        tx,
+        projectId,
+        orgSlug,
+        characterSlug,
+      );
+      const before = await ledger.capture(
+        projectId,
+        "Entity",
+        org.id,
+        "update",
+      );
+      const { character, member } = await this.findMembership(
         tx,
         projectId,
         orgSlug,
@@ -561,7 +584,6 @@ export class EntitiesService {
       if (member) {
         throw new ConflictException("Character is already a member");
       }
-      const before = await ledger.capture(projectId, "Entity", org.id);
 
       await tx.orgMember.create({
         data: {
@@ -593,7 +615,19 @@ export class EntitiesService {
     audit?: AuditContext,
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const { org, character, member } = await this.findMembership(
+      const { org } = await this.findMembership(
+        tx,
+        projectId,
+        orgSlug,
+        characterSlug,
+      );
+      const before = await ledger.capture(
+        projectId,
+        "Entity",
+        org.id,
+        "update",
+      );
+      const { character, member } = await this.findMembership(
         tx,
         projectId,
         orgSlug,
@@ -602,7 +636,6 @@ export class EntitiesService {
       if (!member) {
         throw new NotFoundException("Character is not a member");
       }
-      const before = await ledger.capture(projectId, "Entity", org.id);
 
       await tx.orgMember.delete({
         where: {

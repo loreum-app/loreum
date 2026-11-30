@@ -11,12 +11,16 @@ import { EntitlementsService } from "../billing/entitlements.service";
 import { AuditContext } from "./audit.types";
 import {
   captureRecord,
+  compactForStorage,
   deleteCreated,
+  expandStored,
   isReversible,
   LedgerModel,
+  lockRecord,
   RecordSnapshot,
   restoreDeleted,
   restoreUpdated,
+  StoredRestore,
   Tx,
   viewOf,
 } from "./record-snapshot";
@@ -36,15 +40,22 @@ export interface LedgerRecordInput {
 
 /**
  * Bound to one database transaction. Without an audit context (internal
- * calls), capture returns null and record does nothing, so callers can use the
- * same code path either way.
+ * calls), capture still locks the record but returns null, and record does
+ * nothing, so callers can use the same code path either way.
  */
 export interface LedgerWriter {
   readonly enabled: boolean;
+  /**
+   * Locks the record until the transaction ends, then snapshots it. Call it
+   * before reading anything the write depends on, so a concurrent undo of the
+   * same record runs either entirely before or entirely after this write.
+   * "delete" also captures what the delete takes with it.
+   */
   capture(
     projectId: string,
     model: LedgerModel,
     targetId: string,
+    purpose: "update" | "delete",
   ): Promise<RecordSnapshot | null>;
   record(input: LedgerRecordInput): Promise<void>;
 }
@@ -81,8 +92,14 @@ export class AuditLedgerService {
     const result = await this.prisma.$transaction(async (tx) => {
       const ledger: LedgerWriter = {
         enabled: audit !== undefined,
-        capture: async (projectId, model, targetId) =>
-          audit ? captureRecord(tx, { projectId, model, targetId }) : null,
+        capture: async (projectId, model, targetId, purpose) => {
+          const ref = { projectId, model, targetId };
+          await lockRecord(tx, ref);
+          if (!audit) return null;
+          return captureRecord(tx, ref, {
+            dependents: purpose === "delete",
+          });
+        },
         record: async (input) => {
           if (!audit) return;
           await this.appendEntry(tx, input, audit);
@@ -107,12 +124,17 @@ export class AuditLedgerService {
         ? input.after
         : input.operation === "DELETE"
           ? null
-          : await captureRecord(tx, {
-              projectId: input.projectId,
-              model: input.model,
-              targetId: input.targetId,
-            });
+          : await captureRecord(
+              tx,
+              {
+                projectId: input.projectId,
+                model: input.model,
+                targetId: input.targetId,
+              },
+              { dependents: false },
+            );
     const before = input.before ?? null;
+    const beforeView = viewOf(before);
     const reversible =
       isReversible(input.model, input.operation) &&
       (input.operation === "CREATE" || before !== null);
@@ -123,9 +145,9 @@ export class AuditLedgerService {
         operation: input.operation,
         targetModel: input.model,
         targetId: input.targetId,
-        beforeData: json(viewOf(before)),
+        beforeData: json(beforeView),
         afterData: json(viewOf(after)),
-        restoreData: restoreDataFor(input.operation, before),
+        restoreData: restoreDataFor(input.operation, before, beforeView),
         reversible,
         actorType: actor.type,
         actorId: actor.id,
@@ -169,10 +191,20 @@ export class AuditLedgerService {
    */
   async undo(projectId: string, entryId: string, actor: AuditContext) {
     return this.transact(actor, async (tx) => {
-      const entry = await tx.ledgerEntry.findFirst({
+      const found = await tx.ledgerEntry.findFirst({
+        where: { id: entryId, projectId },
+        select: { targetModel: true, targetId: true },
+      });
+      if (!found) throw new NotFoundException("Ledger entry not found");
+      const model = found.targetModel as LedgerModel;
+      const ref = { projectId, model, targetId: found.targetId };
+
+      // Waits for any write or undo in flight on this record, so the checks
+      // below see its committed result.
+      await lockRecord(tx, ref);
+      const entry = await tx.ledgerEntry.findFirstOrThrow({
         where: { id: entryId, projectId },
       });
-      if (!entry) throw new NotFoundException("Ledger entry not found");
       if (entry.operation === "UNDO") {
         throw new BadRequestException("An undo can't itself be undone.");
       }
@@ -202,9 +234,9 @@ export class AuditLedgerService {
         );
       }
 
-      const model = entry.targetModel as LedgerModel;
-      const ref = { projectId, model, targetId: entry.targetId };
-      const current = await captureRecord(tx, ref);
+      const current = await captureRecord(tx, ref, {
+        dependents: entry.operation === "CREATE",
+      });
 
       const undoEntry = await tx.ledgerEntry.create({
         data: {
@@ -230,7 +262,13 @@ export class AuditLedgerService {
         throw new ConflictException("This change has already been undone.");
       }
 
-      const restore = entry.restoreData as unknown as RecordSnapshot | null;
+      const stored = entry.restoreData as unknown as StoredRestore | null;
+      const restore =
+        stored &&
+        expandStored(
+          stored,
+          entry.beforeData as Record<string, unknown> | null,
+        );
       switch (entry.operation) {
         case "CREATE":
           await deleteCreated(tx, current);
@@ -245,7 +283,11 @@ export class AuditLedgerService {
 
       return tx.ledgerEntry.update({
         where: { id: undoEntry.id },
-        data: { afterData: json(viewOf(await captureRecord(tx, ref))) },
+        data: {
+          afterData: json(
+            viewOf(await captureRecord(tx, ref, { dependents: false })),
+          ),
+        },
         omit: { restoreData: true },
       });
     });
@@ -298,11 +340,13 @@ export class AuditLedgerService {
 function restoreDataFor(
   operation: LedgerChange,
   before: RecordSnapshot | null,
+  beforeView: Record<string, unknown> | null,
 ): Prisma.InputJsonValue | typeof Prisma.DbNull {
   if (operation === "CREATE" || !before) return Prisma.DbNull;
-  const snapshot =
-    operation === "UPDATE" ? { ...before, cascade: {}, pointers: [] } : before;
-  return snapshot as unknown as Prisma.InputJsonValue;
+  return compactForStorage(
+    before,
+    beforeView,
+  ) as unknown as Prisma.InputJsonValue;
 }
 
 function json(

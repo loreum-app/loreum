@@ -126,7 +126,12 @@ export class TimelineService {
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const event = await this.findById(projectId, id, tx);
-      const before = await ledger.capture(projectId, "TimelineEvent", event.id);
+      const before = await ledger.capture(
+        projectId,
+        "TimelineEvent",
+        event.id,
+        "update",
+      );
 
       const data: Record<string, unknown> = {};
       if (dto.name !== undefined) data.name = dto.name;
@@ -180,7 +185,12 @@ export class TimelineService {
   async delete(projectId: string, id: string, audit?: AuditContext) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
       const event = await this.findById(projectId, id, tx);
-      const before = await ledger.capture(projectId, "TimelineEvent", event.id);
+      const before = await ledger.capture(
+        projectId,
+        "TimelineEvent",
+        event.id,
+        "delete",
+      );
 
       await tx.timelineEvent.delete({ where: { id: event.id } });
 

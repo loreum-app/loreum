@@ -204,7 +204,12 @@ export class StoryboardService {
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const plotline = await this.findPlotlineBySlug(projectId, slug, tx);
-      const before = await ledger.capture(projectId, "Plotline", plotline.id);
+      const before = await ledger.capture(
+        projectId,
+        "Plotline",
+        plotline.id,
+        "update",
+      );
 
       let newSlug = slug;
       if (dto.name && dto.name !== plotline.name) {
@@ -246,7 +251,12 @@ export class StoryboardService {
   async deletePlotline(projectId: string, slug: string, audit?: AuditContext) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
       const plotline = await this.findPlotlineBySlug(projectId, slug, tx);
-      const before = await ledger.capture(projectId, "Plotline", plotline.id);
+      const before = await ledger.capture(
+        projectId,
+        "Plotline",
+        plotline.id,
+        "delete",
+      );
 
       await tx.plotline.delete({ where: { id: plotline.id } });
 
@@ -338,7 +348,7 @@ export class StoryboardService {
         select: { id: true },
       });
       if (!point) throw new NotFoundException("Plot point not found");
-      const before = await ledger.capture(projectId, "PlotPoint", id);
+      const before = await ledger.capture(projectId, "PlotPoint", id, "update");
       await assertSceneInProject(tx, projectId, dto.sceneId);
       await assertTimelineEventInProject(tx, projectId, dto.timelineEventId);
 
@@ -399,7 +409,7 @@ export class StoryboardService {
         select: { id: true },
       });
       if (!point) throw new NotFoundException("Plot point not found");
-      const before = await ledger.capture(projectId, "PlotPoint", id);
+      const before = await ledger.capture(projectId, "PlotPoint", id, "delete");
 
       await tx.plotPoint.delete({ where: { id } });
 
@@ -474,7 +484,7 @@ export class StoryboardService {
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const work = await this.findWorkBySlug(projectId, slug, tx);
-      const before = await ledger.capture(projectId, "Work", work.id);
+      const before = await ledger.capture(projectId, "Work", work.id, "update");
 
       let newSlug = slug;
       if (dto.title && dto.title !== work.title) {
@@ -506,7 +516,7 @@ export class StoryboardService {
   async deleteWork(projectId: string, slug: string, audit?: AuditContext) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
       const work = await this.findWorkBySlug(projectId, slug, tx);
-      const before = await ledger.capture(projectId, "Work", work.id);
+      const before = await ledger.capture(projectId, "Work", work.id, "delete");
 
       await tx.work.delete({ where: { id: work.id } });
 
@@ -568,7 +578,7 @@ export class StoryboardService {
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       await this.findChapter(tx, projectId, id);
-      const before = await ledger.capture(projectId, "Chapter", id);
+      const before = await ledger.capture(projectId, "Chapter", id, "update");
 
       const updated = await tx.chapter.update({
         where: { id },
@@ -597,7 +607,7 @@ export class StoryboardService {
   async deleteChapter(projectId: string, id: string, audit?: AuditContext) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
       await this.findChapter(tx, projectId, id);
-      const before = await ledger.capture(projectId, "Chapter", id);
+      const before = await ledger.capture(projectId, "Chapter", id, "delete");
 
       await tx.chapter.delete({ where: { id } });
 
@@ -747,7 +757,7 @@ export class StoryboardService {
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       await this.assertSceneExists(tx, projectId, id);
-      const before = await ledger.capture(projectId, "Scene", id);
+      const before = await ledger.capture(projectId, "Scene", id, "update");
       await assertTimelineEventInProject(tx, projectId, dto.timelineEventId);
 
       const data: Record<string, unknown> = {};
@@ -841,7 +851,7 @@ export class StoryboardService {
   async deleteScene(projectId: string, id: string, audit?: AuditContext) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
       await this.assertSceneExists(tx, projectId, id);
-      const before = await ledger.capture(projectId, "Scene", id);
+      const before = await ledger.capture(projectId, "Scene", id, "delete");
 
       await tx.scene.delete({ where: { id } });
 

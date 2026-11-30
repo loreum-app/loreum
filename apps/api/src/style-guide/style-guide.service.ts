@@ -38,7 +38,12 @@ export class StyleGuideService {
     );
 
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const before = await ledger.capture(projectId, "StyleGuide", projectId);
+      const before = await ledger.capture(
+        projectId,
+        "StyleGuide",
+        projectId,
+        "update",
+      );
       const existed = await tx.styleGuide.findUnique({
         where: { projectId },
         select: { projectId: true },
