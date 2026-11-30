@@ -6,6 +6,12 @@ import {
 } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
+import {
+  absorbCascade,
+  captureRecord,
+  lockRecord,
+  Tx,
+} from "../audit/record-snapshot";
 import { AuditContext } from "../audit/audit.types";
 import { CreateEntityTypeDto } from "./dto/create-entity-type.dto";
 import { UpdateEntityTypeDto } from "./dto/update-entity-type.dto";
@@ -23,32 +29,30 @@ export class EntityTypesService {
     dto: CreateEntityTypeDto,
     audit?: AuditContext,
   ) {
-    const slug = await this.generateUniqueSlug(projectId, dto.name);
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const slug = await this.generateUniqueSlug(tx, projectId, dto.name);
 
-    const created = await this.prisma.itemType.create({
-      data: {
-        projectId,
-        name: dto.name,
-        slug,
-        description: dto.description?.trim() || null,
-        icon: dto.icon,
-        color: dto.color,
-        fieldSchema: dto.fieldSchema?.map((f) => ({ ...f })) ?? [],
-      },
-    });
+      const created = await tx.itemType.create({
+        data: {
+          projectId,
+          name: dto.name,
+          slug,
+          description: dto.description?.trim() || null,
+          icon: dto.icon,
+          color: dto.color,
+          fieldSchema: dto.fieldSchema?.map((f) => ({ ...f })) ?? [],
+        },
+      });
 
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "CREATE",
-        targetModel: "ItemType",
+        model: "ItemType",
         targetId: created.id,
-        afterData: this.snapshot(created),
-        actor: audit,
       });
-    }
 
-    return created;
+      return created;
+    });
   }
 
   async findAllByProject(projectId: string) {
@@ -59,8 +63,8 @@ export class EntityTypesService {
     });
   }
 
-  async findBySlug(projectId: string, slug: string) {
-    const itemType = await this.prisma.itemType.findUnique({
+  async findBySlug(projectId: string, slug: string, db: Tx = this.prisma) {
+    const itemType = await db.itemType.findUnique({
       where: { projectId_slug: { projectId, slug } },
       include: { _count: { select: { items: true } } },
     });
@@ -78,45 +82,49 @@ export class EntityTypesService {
     dto: UpdateEntityTypeDto,
     audit?: AuditContext,
   ) {
-    const itemType = await this.findBySlug(projectId, slug);
-    const beforeSnapshot = audit ? this.snapshot(itemType) : undefined;
-
-    const data: Record<string, unknown> = {};
-    if (dto.description !== undefined)
-      data.description = dto.description.trim() || null;
-    if (dto.icon !== undefined) data.icon = dto.icon;
-    if (dto.color !== undefined) data.color = dto.color;
-    if (dto.fieldSchema !== undefined)
-      data.fieldSchema = dto.fieldSchema.map((f) => ({ ...f }));
-
-    if (dto.name !== undefined) {
-      data.name = dto.name;
-      data.slug = await this.generateUniqueSlug(
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const itemType = await this.findBySlug(projectId, slug, tx);
+      const before = await ledger.capture(
         projectId,
-        dto.name,
+        "ItemType",
         itemType.id,
+        "update",
       );
-    }
 
-    const updated = await this.prisma.itemType.update({
-      where: { id: itemType.id },
-      data,
-      include: { _count: { select: { items: true } } },
-    });
+      const data: Record<string, unknown> = {};
+      if (dto.description !== undefined)
+        data.description = dto.description.trim() || null;
+      if (dto.icon !== undefined) data.icon = dto.icon;
+      if (dto.color !== undefined) data.color = dto.color;
+      if (dto.fieldSchema !== undefined)
+        data.fieldSchema = dto.fieldSchema.map((f) => ({ ...f }));
 
-    if (audit) {
-      await this.auditLedger.append({
+      if (dto.name !== undefined) {
+        data.name = dto.name;
+        data.slug = await this.generateUniqueSlug(
+          tx,
+          projectId,
+          dto.name,
+          itemType.id,
+        );
+      }
+
+      const updated = await tx.itemType.update({
+        where: { id: itemType.id },
+        data,
+        include: { _count: { select: { items: true } } },
+      });
+
+      await ledger.record({
         projectId,
         operation: "UPDATE",
-        targetModel: "ItemType",
+        model: "ItemType",
         targetId: updated.id,
-        beforeData: beforeSnapshot,
-        afterData: this.snapshot(updated),
-        actor: audit,
+        before,
       });
-    }
 
-    return updated;
+      return updated;
+    });
   }
 
   /**
@@ -193,102 +201,91 @@ export class EntityTypesService {
     disposition?: { entities?: "move" | "delete"; to?: string },
     audit?: AuditContext,
   ) {
-    const itemType = await this.findBySlug(projectId, slug);
-    const beforeSnapshot = audit ? this.snapshot(itemType) : undefined;
-    const count = itemType._count.items;
-
-    if (count === 0) {
-      await this.prisma.itemType.delete({ where: { id: itemType.id } });
-
-      if (audit) {
-        await this.auditLedger.append({
-          projectId,
-          operation: "DELETE",
-          targetModel: "ItemType",
-          targetId: itemType.id,
-          beforeData: beforeSnapshot,
-          actor: audit,
-        });
-      }
-      return;
-    }
-
-    const mode = disposition?.entities;
-    if (!mode) {
-      throw new ConflictException(
-        `"${itemType.name}" still has ${count} ${count === 1 ? "entity" : "entities"}. ` +
-          "Move them to another type or delete them along with it.",
+    await this.auditLedger.transact(audit, async (tx, ledger) => {
+      const itemType = await this.findBySlug(projectId, slug, tx);
+      const before = await ledger.capture(
+        projectId,
+        "ItemType",
+        itemType.id,
+        "delete",
       );
-    }
+      const count = itemType._count.items;
+      const mode = count === 0 ? undefined : disposition?.entities;
 
-    if (mode === "move") {
-      if (!disposition.to) {
-        throw new BadRequestException(
-          "A destination type slug is required to move the entities.",
+      if (count > 0 && !mode) {
+        throw new ConflictException(
+          `"${itemType.name}" still has ${count} ${count === 1 ? "entity" : "entities"}. ` +
+            "Move them to another type or delete them along with it.",
         );
       }
-      if (disposition.to === slug) {
-        throw new BadRequestException(
-          "The entities cannot be moved to the type being deleted.",
-        );
-      }
-      const destination = await this.findBySlug(projectId, disposition.to);
 
-      await this.prisma.$transaction([
-        this.prisma.item.updateMany({
+      if (mode === "move") {
+        if (!disposition?.to) {
+          throw new BadRequestException(
+            "A destination type slug is required to move the entities.",
+          );
+        }
+        if (disposition.to === slug) {
+          throw new BadRequestException(
+            "The entities cannot be moved to the type being deleted.",
+          );
+        }
+        const destination = await this.findBySlug(
+          projectId,
+          disposition.to,
+          tx,
+        );
+        await tx.item.updateMany({
           where: { itemTypeId: itemType.id },
           data: { itemTypeId: destination.id },
-        }),
-        this.prisma.itemType.delete({ where: { id: itemType.id } }),
-      ]);
-
-      if (audit) {
-        await this.auditLedger.append({
-          projectId,
-          operation: "DELETE",
-          targetModel: "ItemType",
-          targetId: itemType.id,
-          beforeData: beforeSnapshot,
-          actor: audit,
         });
+        // Undo moves the items back: they now point at the destination.
+        for (const pointer of before?.pointers ?? []) {
+          if (pointer.table === "item") pointer.expect = destination.id;
+        }
       }
-      return;
-    }
 
-    // Deleting the entities cascades to their relationships, timeline and lore
-    // links, tags, and scene appearances; the type goes with them.
-    const entityIds = (
-      await this.prisma.item.findMany({
-        where: { itemTypeId: itemType.id },
-        select: { entityId: true },
-      })
-    ).map((i) => i.entityId);
+      if (mode === "delete") {
+        // Deleting the entities cascades to their relationships, timeline and
+        // lore links, tags, and scene appearances; the type goes with them.
+        const entityIds = (
+          await tx.item.findMany({
+            where: { itemTypeId: itemType.id },
+            select: { entityId: true },
+          })
+        ).map((i) => i.entityId);
 
-    await this.prisma.$transaction([
-      this.prisma.entity.deleteMany({ where: { id: { in: entityIds } } }),
-      this.prisma.itemType.delete({ where: { id: itemType.id } }),
-    ]);
+        if (before) {
+          before.pointers = before.pointers.filter((p) => p.table !== "item");
+        }
+        for (const entityId of entityIds) {
+          const ref = {
+            projectId,
+            model: "Entity" as const,
+            targetId: entityId,
+          };
+          await lockRecord(tx, ref);
+          if (!before) continue;
+          const entity = await captureRecord(tx, ref, { dependents: true });
+          if (entity) absorbCascade(before, entity);
+        }
+        await tx.entity.deleteMany({ where: { id: { in: entityIds } } });
+      }
 
-    if (audit) {
-      await this.auditLedger.append({
+      await tx.itemType.delete({ where: { id: itemType.id } });
+
+      await ledger.record({
         projectId,
         operation: "DELETE",
-        targetModel: "ItemType",
+        model: "ItemType",
         targetId: itemType.id,
-        beforeData: beforeSnapshot,
-        actor: audit,
+        before,
       });
-    }
-  }
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generic snapshot for JSON column
-  private snapshot(record: any): object {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- intentionally stripping internal fields
-    const { projectId, createdAt, updatedAt, _count, ...rest } = record;
-    return rest;
+    });
   }
 
   private async generateUniqueSlug(
+    db: Tx,
     projectId: string,
     name: string,
     excludeId?: string,
@@ -298,7 +295,7 @@ export class EntityTypesService {
     let counter = 0;
 
     while (true) {
-      const existing = await this.prisma.itemType.findUnique({
+      const existing = await db.itemType.findUnique({
         where: { projectId_slug: { projectId, slug } },
         select: { id: true },
       });

@@ -16,6 +16,7 @@ import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
 import { ProjectsService } from "../projects/projects.service";
 import { TagsService } from "./tags.service";
+import { auditContextFromUser } from "../audit/audit.types";
 import { CreateTagDto } from "./dto/create-tag.dto";
 import { UpdateTagDto } from "./dto/update-tag.dto";
 
@@ -37,7 +38,7 @@ export class TagsController {
     @Body() dto: CreateTagDto,
   ) {
     const project = await this.projectsService.findBySlug(projectSlug, user.id);
-    return this.tagsService.create(project.id, dto);
+    return this.tagsService.create(project.id, dto, auditContextFromUser(user));
   }
 
   @Get()
@@ -70,7 +71,12 @@ export class TagsController {
     @Body() dto: UpdateTagDto,
   ) {
     const project = await this.projectsService.findBySlug(projectSlug, user.id);
-    return this.tagsService.update(project.id, name, dto);
+    return this.tagsService.update(
+      project.id,
+      name,
+      dto,
+      auditContextFromUser(user),
+    );
   }
 
   @Delete(":name")
@@ -82,6 +88,10 @@ export class TagsController {
     @Param("name") name: string,
   ) {
     const project = await this.projectsService.findBySlug(projectSlug, user.id);
-    return this.tagsService.delete(project.id, name);
+    return this.tagsService.delete(
+      project.id,
+      name,
+      auditContextFromUser(user),
+    );
   }
 }

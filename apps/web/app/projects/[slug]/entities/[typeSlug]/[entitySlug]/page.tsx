@@ -22,6 +22,7 @@ import {
   mergeRelationships,
 } from "../../_components/entity-sections";
 import { HistorySection } from "@/components/history-section";
+import { LoadFailure } from "@/components/load-failure";
 import { DetailPageHeader } from "@/components/detail-page-header";
 
 /** Select needs a non-empty value, so "untyped" stands in for a null type. */
@@ -104,6 +105,10 @@ export default function ItemDetailPage() {
   const router = useRouter();
   const [entity, setEntity] = useState<EntityHub | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [notFound, setNotFound] = useState(false);
+  // Bumped after a save so the history list shows the new entry.
+  const [historyKey, setHistoryKey] = useState(0);
   // Bumped to refetch after a relationship is edited or deleted.
   const [reloadKey, setReloadKey] = useState(0);
   const [editing, setEditing] = useState(false);
@@ -140,8 +145,18 @@ export default function ItemDetailPage() {
           return;
         }
         setEntity(data);
+        setLoadError(null);
+        setNotFound(false);
       })
-      .catch(() => setEntity(null))
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 404) {
+          setNotFound(true);
+        } else {
+          setLoadError(
+            err instanceof ApiError ? err.message : "Couldn't load this entity",
+          );
+        }
+      })
       .finally(() => setLoading(false));
   }, [params.slug, params.entitySlug, router, reloadKey]);
 
@@ -195,6 +210,7 @@ export default function ItemDetailPage() {
       );
       setEntity(updated);
       setEditing(false);
+      setHistoryKey((k) => k + 1);
       // Moving the item to another type moves its page too.
       const nextTypeSlug = updated.item?.itemType?.slug ?? UNTYPED_TYPE_SLUG;
       if (
@@ -218,8 +234,8 @@ export default function ItemDetailPage() {
         method: "DELETE",
       });
       router.push(`/projects/${params.slug}/entities/${params.typeSlug}`);
-    } catch {
-      setError("Failed to delete");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to delete");
     }
   };
 
@@ -229,7 +245,17 @@ export default function ItemDetailPage() {
         <p className="text-muted-foreground">Loading...</p>
       </div>
     );
-  if (!entity)
+  if (loadError && !entity)
+    return (
+      <LoadFailure
+        message={loadError}
+        onRetry={() => {
+          setLoading(true);
+          setReloadKey((k) => k + 1);
+        }}
+      />
+    );
+  if (notFound || !entity)
     return (
       <div className="flex items-center justify-center py-24">
         <p className="text-muted-foreground">Item not found</p>
@@ -412,6 +438,8 @@ export default function ItemDetailPage() {
           projectSlug={params.slug}
           targetModel="Entity"
           targetId={entity.id}
+          reloadKey={historyKey}
+          onUndone={() => setReloadKey((k) => k + 1)}
         />
       </div>
     </div>

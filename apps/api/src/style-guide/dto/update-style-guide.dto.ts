@@ -15,46 +15,46 @@ export class UpdateStyleGuideDto implements UpdateStyleGuideRequest {
   @IsOptional()
   @IsString()
   @IsIn(POV_VALUES)
-  pov?: string;
+  pov?: string | null;
 
   @ApiPropertyOptional({ enum: TENSE_VALUES })
   @IsOptional()
   @IsString()
   @IsIn(TENSE_VALUES)
-  tense?: string;
+  tense?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  voice?: string;
+  voice?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  tone?: string;
+  tone?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  pacing?: string;
+  pacing?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  dialogueRules?: string;
+  dialogueRules?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  proseStyle?: string;
+  proseStyle?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  vocabulary?: string;
+  vocabulary?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  customRules?: string;
+  customRules?: string | null;
 }

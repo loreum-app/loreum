@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Textarea } from "@loreum/ui/textarea";
@@ -165,8 +165,8 @@ export default function PlotlineDetailPage() {
           `/projects/${params.slug}/storyboard/plotlines/${updated.slug}`,
         );
       }
-    } catch {
-      setError("Failed to save");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to save");
     } finally {
       setSaving(false);
     }
@@ -180,8 +180,8 @@ export default function PlotlineDetailPage() {
         { method: "DELETE" },
       );
       router.push(`/projects/${params.slug}/storyboard`);
-    } catch {
-      setError("Failed to delete");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to delete");
     }
   };
 
@@ -201,7 +201,6 @@ export default function PlotlineDetailPage() {
               newPointEntitySlugs.length > 0 ? newPointEntitySlugs : undefined,
             locationSlug: newPointLocationSlug || undefined,
             timelineEventId: newPointTimelineEventId || undefined,
-            sequenceNumber: plotline.plotPoints.length + 1,
           }),
         },
       );
@@ -216,8 +215,10 @@ export default function PlotlineDetailPage() {
       setNewPointLocationSlug("");
       setNewPointTimelineEventId("");
       setAddingPoint(false);
-    } catch {
-      setError("Failed to add plot point");
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Failed to add plot point",
+      );
     } finally {
       setCreatingPoint(false);
     }
@@ -257,8 +258,10 @@ export default function PlotlineDetailPage() {
         ),
       });
       setEditingPointId(null);
-    } catch {
-      setError("Failed to save plot point");
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Failed to save plot point",
+      );
     }
   };
 
@@ -272,8 +275,10 @@ export default function PlotlineDetailPage() {
         ...plotline,
         plotPoints: plotline.plotPoints.filter((p) => p.id !== pointId),
       });
-    } catch {
-      setError("Failed to delete plot point");
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Failed to delete plot point",
+      );
     }
   };
 

@@ -1,12 +1,21 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
+import { Tx } from "../audit/record-snapshot";
 import { generateUniqueSlug } from "../common/utils/slug";
 import {
   assertSceneInProject,
   assertTimelineEventInProject,
 } from "../common/utils/project-refs";
+import {
+  resolveEntitySlug,
+  resolveEntitySlugs,
+} from "../common/utils/resolve-slugs";
 import { CreatePlotlineDto } from "./dto/create-plotline.dto";
 import { CreatePlotPointDto } from "./dto/create-plot-point.dto";
 import { CreateWorkDto } from "./dto/create-work.dto";
@@ -27,6 +36,26 @@ const plotPointInclude = {
     },
   },
   location: { select: { id: true, name: true, slug: true, type: true } },
+};
+
+const sceneInclude = {
+  plotline: { select: { id: true, name: true, slug: true } },
+  characters: {
+    select: {
+      entityId: true,
+      role: true,
+      isPov: true,
+      entity: { select: { id: true, name: true, slug: true } },
+    },
+  },
+  location: { select: { id: true, name: true, slug: true } },
+};
+
+const workInclude = {
+  chapters: {
+    orderBy: { sequenceNumber: "asc" as const },
+    include: { _count: { select: { scenes: true } } },
+  },
 };
 
 @Injectable()
@@ -68,6 +97,28 @@ export class StoryboardService {
     return { plotlines, works };
   }
 
+  // ── Slug resolution ──
+
+  private async plotlineIdBySlug(
+    db: Tx,
+    projectId: string,
+    slug: string,
+    field: string,
+  ): Promise<string> {
+    const plotline = await db.plotline.findUnique({
+      where: { projectId_slug: { projectId, slug } },
+      select: { id: true },
+    });
+    if (!plotline) {
+      throw new BadRequestException(`${field} "${slug}" matches no plotline.`);
+    }
+    return plotline.id;
+  }
+
+  private locationIdBySlug(db: Tx, projectId: string, slug: string) {
+    return resolveEntitySlug(db, projectId, slug, "locationSlug", "LOCATION");
+  }
+
   // ── Plotlines ──
 
   async createPlotline(
@@ -75,46 +126,43 @@ export class StoryboardService {
     dto: CreatePlotlineDto,
     audit?: AuditContext,
   ) {
-    const slug = await generateUniqueSlug(
-      this.prisma,
-      "plotline",
-      dto.name,
-      projectId,
-    );
-
-    let parentPlotlineId: string | undefined;
-    if (dto.parentPlotlineSlug) {
-      const parent = await this.findPlotlineBySlug(
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const slug = await generateUniqueSlug(
+        tx,
+        "plotline",
+        dto.name,
         projectId,
-        dto.parentPlotlineSlug,
       );
-      parentPlotlineId = parent.id;
-    }
+      const parentPlotlineId = dto.parentPlotlineSlug
+        ? await this.plotlineIdBySlug(
+            tx,
+            projectId,
+            dto.parentPlotlineSlug,
+            "parentPlotlineSlug",
+          )
+        : undefined;
 
-    const created = await this.prisma.plotline.create({
-      data: {
-        projectId,
-        name: dto.name,
-        slug,
-        description: dto.description,
-        thematicStatement: dto.thematicStatement,
-        parentPlotlineId,
-      },
-      include: { childPlotlines: true },
-    });
+      const created = await tx.plotline.create({
+        data: {
+          projectId,
+          name: dto.name,
+          slug,
+          description: dto.description,
+          thematicStatement: dto.thematicStatement,
+          parentPlotlineId,
+        },
+        include: { childPlotlines: true },
+      });
 
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "CREATE",
-        targetModel: "Plotline",
+        model: "Plotline",
         targetId: created.id,
-        afterData: this.snapshot(created),
-        actor: audit,
       });
-    }
 
-    return created;
+      return created;
+    });
   }
 
   async findAllPlotlines(projectId: string) {
@@ -128,8 +176,12 @@ export class StoryboardService {
     });
   }
 
-  async findPlotlineBySlug(projectId: string, slug: string) {
-    const plotline = await this.prisma.plotline.findUnique({
+  async findPlotlineBySlug(
+    projectId: string,
+    slug: string,
+    db: Tx = this.prisma,
+  ) {
+    const plotline = await db.plotline.findUnique({
       where: { projectId_slug: { projectId, slug } },
       include: {
         childPlotlines: true,
@@ -150,68 +202,72 @@ export class StoryboardService {
     dto: UpdatePlotlineDto,
     audit?: AuditContext,
   ) {
-    const plotline = await this.findPlotlineBySlug(projectId, slug);
-    const beforeSnapshot = audit ? this.snapshot(plotline) : undefined;
-
-    let newSlug = slug;
-    if (dto.name && dto.name !== plotline.name) {
-      newSlug = await generateUniqueSlug(
-        this.prisma,
-        "plotline",
-        dto.name,
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const plotline = await this.findPlotlineBySlug(projectId, slug, tx);
+      const before = await ledger.capture(
         projectId,
+        "Plotline",
+        plotline.id,
+        "update",
       );
-    }
 
-    const updated = await this.prisma.plotline.update({
-      where: { id: plotline.id },
-      data: {
-        ...(dto.name !== undefined && { name: dto.name, slug: newSlug }),
-        ...(dto.description !== undefined && { description: dto.description }),
-        ...(dto.thematicStatement !== undefined && {
-          thematicStatement: dto.thematicStatement,
-        }),
-      },
-      include: {
-        childPlotlines: true,
-        plotPoints: {
-          orderBy: { sequenceNumber: "asc" },
-          include: plotPointInclude,
+      let newSlug = slug;
+      if (dto.name && dto.name !== plotline.name) {
+        newSlug = await generateUniqueSlug(tx, "plotline", dto.name, projectId);
+      }
+
+      const updated = await tx.plotline.update({
+        where: { id: plotline.id },
+        data: {
+          ...(dto.name !== undefined && { name: dto.name, slug: newSlug }),
+          ...(dto.description !== undefined && {
+            description: dto.description,
+          }),
+          ...(dto.thematicStatement !== undefined && {
+            thematicStatement: dto.thematicStatement,
+          }),
         },
-      },
-    });
+        include: {
+          childPlotlines: true,
+          plotPoints: {
+            orderBy: { sequenceNumber: "asc" },
+            include: plotPointInclude,
+          },
+        },
+      });
 
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "UPDATE",
-        targetModel: "Plotline",
+        model: "Plotline",
         targetId: updated.id,
-        beforeData: beforeSnapshot,
-        afterData: this.snapshot(updated),
-        actor: audit,
+        before,
       });
-    }
 
-    return updated;
+      return updated;
+    });
   }
 
   async deletePlotline(projectId: string, slug: string, audit?: AuditContext) {
-    const plotline = await this.findPlotlineBySlug(projectId, slug);
-    const beforeSnapshot = audit ? this.snapshot(plotline) : undefined;
+    await this.auditLedger.transact(audit, async (tx, ledger) => {
+      const plotline = await this.findPlotlineBySlug(projectId, slug, tx);
+      const before = await ledger.capture(
+        projectId,
+        "Plotline",
+        plotline.id,
+        "delete",
+      );
 
-    await this.prisma.plotline.delete({ where: { id: plotline.id } });
+      await tx.plotline.delete({ where: { id: plotline.id } });
 
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "DELETE",
-        targetModel: "Plotline",
+        model: "Plotline",
         targetId: plotline.id,
-        beforeData: beforeSnapshot,
-        actor: audit,
+        before,
       });
-    }
+    });
   }
 
   // ── Plot Points ──
@@ -222,60 +278,62 @@ export class StoryboardService {
     dto: CreatePlotPointDto,
     audit?: AuditContext,
   ) {
-    const plotline = await this.findPlotlineBySlug(projectId, plotlineSlug);
-    await assertSceneInProject(this.prisma, projectId, dto.sceneId);
-    await assertTimelineEventInProject(
-      this.prisma,
-      projectId,
-      dto.timelineEventId,
-    );
-
-    let locationId: string | undefined;
-    if (dto.locationSlug) {
-      const location = await this.prisma.entity.findFirst({
-        where: { projectId, slug: dto.locationSlug },
-      });
-      if (location) locationId = location.id;
-    }
-
-    const entityIds: string[] = [];
-    if (dto.entitySlugs?.length) {
-      const found = await this.prisma.entity.findMany({
-        where: { projectId, slug: { in: dto.entitySlugs } },
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const plotline = await tx.plotline.findUnique({
+        where: { projectId_slug: { projectId, slug: plotlineSlug } },
         select: { id: true },
       });
-      entityIds.push(...found.map((e) => e.id));
-    }
+      if (!plotline) throw new NotFoundException("Plotline not found");
+      await assertSceneInProject(tx, projectId, dto.sceneId);
+      await assertTimelineEventInProject(tx, projectId, dto.timelineEventId);
 
-    const created = await this.prisma.plotPoint.create({
-      data: {
-        plotlineId: plotline.id,
-        sequenceNumber: dto.sequenceNumber,
-        title: dto.title,
-        description: dto.description,
-        label: dto.label,
-        sceneId: dto.sceneId,
-        timelineEventId: dto.timelineEventId,
-        locationId,
-        entities: {
-          create: entityIds.map((entityId) => ({ entityId })),
+      const locationId = dto.locationSlug
+        ? await this.locationIdBySlug(tx, projectId, dto.locationSlug)
+        : undefined;
+      const entityIds = await resolveEntitySlugs(
+        tx,
+        projectId,
+        dto.entitySlugs,
+        "entitySlugs",
+      );
+
+      // Without an explicit position the point goes after the current last
+      // one; counting points would reuse a number after a deletion.
+      let sequenceNumber = dto.sequenceNumber;
+      if (sequenceNumber === undefined) {
+        const last = await tx.plotPoint.aggregate({
+          where: { plotlineId: plotline.id },
+          _max: { sequenceNumber: true },
+        });
+        sequenceNumber = (last._max.sequenceNumber ?? 0) + 1;
+      }
+
+      const created = await tx.plotPoint.create({
+        data: {
+          plotlineId: plotline.id,
+          sequenceNumber,
+          title: dto.title,
+          description: dto.description,
+          label: dto.label,
+          sceneId: dto.sceneId,
+          timelineEventId: dto.timelineEventId,
+          locationId,
+          entities: {
+            create: entityIds.map((entityId) => ({ entityId })),
+          },
         },
-      },
-      include: plotPointInclude,
-    });
+        include: plotPointInclude,
+      });
 
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "CREATE",
-        targetModel: "PlotPoint",
+        model: "PlotPoint",
         targetId: created.id,
-        afterData: this.snapshot(created),
-        actor: audit,
       });
-    }
 
-    return created;
+      return created;
+    });
   }
 
   async updatePlotPoint(
@@ -284,96 +342,85 @@ export class StoryboardService {
     dto: UpdatePlotPointDto,
     audit?: AuditContext,
   ) {
-    const point = await this.prisma.plotPoint.findFirst({
-      where: { id, plotline: { projectId } },
-      include: plotPointInclude,
-    });
-    if (!point) throw new NotFoundException("Plot point not found");
-    const beforeSnapshot = audit ? this.snapshot(point) : undefined;
-    await assertSceneInProject(this.prisma, projectId, dto.sceneId);
-    await assertTimelineEventInProject(
-      this.prisma,
-      projectId,
-      dto.timelineEventId,
-    );
-
-    const data: Record<string, unknown> = {};
-    if (dto.title !== undefined) data.title = dto.title;
-    if (dto.description !== undefined) data.description = dto.description;
-    if (dto.label !== undefined) data.label = dto.label;
-    if (dto.sequenceNumber !== undefined)
-      data.sequenceNumber = dto.sequenceNumber;
-    if (dto.sceneId !== undefined) data.sceneId = dto.sceneId;
-    if (dto.timelineEventId !== undefined)
-      data.timelineEventId = dto.timelineEventId;
-
-    if (dto.entitySlugs !== undefined) {
-      await this.prisma.plotPointEntity.deleteMany({
-        where: { plotPointId: id },
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const point = await tx.plotPoint.findFirst({
+        where: { id, plotline: { projectId } },
+        select: { id: true },
       });
-      if (dto.entitySlugs.length > 0) {
-        const found = await this.prisma.entity.findMany({
-          where: { projectId, slug: { in: dto.entitySlugs } },
-          select: { id: true },
-        });
-        await this.prisma.plotPointEntity.createMany({
-          data: found.map((e) => ({ plotPointId: id, entityId: e.id })),
-        });
+      if (!point) throw new NotFoundException("Plot point not found");
+      const before = await ledger.capture(projectId, "PlotPoint", id, "update");
+      await assertSceneInProject(tx, projectId, dto.sceneId);
+      await assertTimelineEventInProject(tx, projectId, dto.timelineEventId);
+
+      const data: Record<string, unknown> = {};
+      if (dto.title !== undefined) data.title = dto.title;
+      if (dto.description !== undefined) data.description = dto.description;
+      if (dto.label !== undefined) data.label = dto.label;
+      if (dto.sequenceNumber !== undefined)
+        data.sequenceNumber = dto.sequenceNumber;
+      if (dto.sceneId !== undefined) data.sceneId = dto.sceneId;
+      if (dto.timelineEventId !== undefined)
+        data.timelineEventId = dto.timelineEventId;
+
+      if (dto.locationSlug !== undefined) {
+        data.locationId =
+          dto.locationSlug === null
+            ? null
+            : await this.locationIdBySlug(tx, projectId, dto.locationSlug);
       }
-    }
 
-    if (dto.locationSlug !== undefined) {
-      if (dto.locationSlug === null) {
-        data.locationId = null;
-      } else {
-        const location = await this.prisma.entity.findFirst({
-          where: { projectId, slug: dto.locationSlug },
-        });
-        data.locationId = location?.id ?? null;
+      if (dto.entitySlugs !== undefined) {
+        const entityIds = await resolveEntitySlugs(
+          tx,
+          projectId,
+          dto.entitySlugs,
+          "entitySlugs",
+        );
+        await tx.plotPointEntity.deleteMany({ where: { plotPointId: id } });
+        if (entityIds.length) {
+          await tx.plotPointEntity.createMany({
+            data: entityIds.map((entityId) => ({ plotPointId: id, entityId })),
+          });
+        }
       }
-    }
 
-    const updated = await this.prisma.plotPoint.update({
-      where: { id },
-      data,
-      include: plotPointInclude,
-    });
+      const updated = await tx.plotPoint.update({
+        where: { id },
+        data,
+        include: plotPointInclude,
+      });
 
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "UPDATE",
-        targetModel: "PlotPoint",
-        targetId: updated.id,
-        beforeData: beforeSnapshot,
-        afterData: this.snapshot(updated),
-        actor: audit,
+        model: "PlotPoint",
+        targetId: id,
+        before,
       });
-    }
 
-    return updated;
+      return updated;
+    });
   }
 
   async deletePlotPoint(projectId: string, id: string, audit?: AuditContext) {
-    const point = await this.prisma.plotPoint.findFirst({
-      where: { id, plotline: { projectId } },
-      include: plotPointInclude,
-    });
-    if (!point) throw new NotFoundException("Plot point not found");
-    const beforeSnapshot = audit ? this.snapshot(point) : undefined;
+    await this.auditLedger.transact(audit, async (tx, ledger) => {
+      const point = await tx.plotPoint.findFirst({
+        where: { id, plotline: { projectId } },
+        select: { id: true },
+      });
+      if (!point) throw new NotFoundException("Plot point not found");
+      const before = await ledger.capture(projectId, "PlotPoint", id, "delete");
 
-    await this.prisma.plotPoint.delete({ where: { id } });
+      await tx.plotPoint.delete({ where: { id } });
 
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "DELETE",
-        targetModel: "PlotPoint",
-        targetId: point.id,
-        beforeData: beforeSnapshot,
-        actor: audit,
+        model: "PlotPoint",
+        targetId: id,
+        before,
       });
-    }
+    });
   }
 
   // ── Works ──
@@ -383,38 +430,31 @@ export class StoryboardService {
     dto: CreateWorkDto,
     audit?: AuditContext,
   ) {
-    const slug = await generateUniqueSlug(
-      this.prisma,
-      "work",
-      dto.title,
-      projectId,
-    );
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const slug = await generateUniqueSlug(tx, "work", dto.title, projectId);
 
-    const created = await this.prisma.work.create({
-      data: {
-        projectId,
-        title: dto.title,
-        slug,
-        chronologicalOrder: dto.chronologicalOrder,
-        releaseOrder: dto.releaseOrder,
-        synopsis: dto.synopsis,
-        status: dto.status ?? "concept",
-      },
-      include: { chapters: { orderBy: { sequenceNumber: "asc" } } },
-    });
+      const created = await tx.work.create({
+        data: {
+          projectId,
+          title: dto.title,
+          slug,
+          chronologicalOrder: dto.chronologicalOrder,
+          releaseOrder: dto.releaseOrder,
+          synopsis: dto.synopsis,
+          status: dto.status ?? "concept",
+        },
+        include: { chapters: { orderBy: { sequenceNumber: "asc" } } },
+      });
 
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "CREATE",
-        targetModel: "Work",
+        model: "Work",
         targetId: created.id,
-        afterData: this.snapshot(created),
-        actor: audit,
       });
-    }
 
-    return created;
+      return created;
+    });
   }
 
   async findAllWorks(projectId: string) {
@@ -427,17 +467,10 @@ export class StoryboardService {
     });
   }
 
-  async findWorkBySlug(projectId: string, slug: string) {
-    const work = await this.prisma.work.findUnique({
+  async findWorkBySlug(projectId: string, slug: string, db: Tx = this.prisma) {
+    const work = await db.work.findUnique({
       where: { projectId_slug: { projectId, slug } },
-      include: {
-        chapters: {
-          orderBy: { sequenceNumber: "asc" },
-          include: {
-            _count: { select: { scenes: true } },
-          },
-        },
-      },
+      include: workInclude,
     });
     if (!work) throw new NotFoundException("Work not found");
     return work;
@@ -449,65 +482,52 @@ export class StoryboardService {
     dto: UpdateWorkDto,
     audit?: AuditContext,
   ) {
-    const work = await this.findWorkBySlug(projectId, slug);
-    const beforeSnapshot = audit ? this.snapshot(work) : undefined;
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const work = await this.findWorkBySlug(projectId, slug, tx);
+      const before = await ledger.capture(projectId, "Work", work.id, "update");
 
-    let newSlug = slug;
-    if (dto.title && dto.title !== work.title) {
-      newSlug = await generateUniqueSlug(
-        this.prisma,
-        "work",
-        dto.title,
-        projectId,
-      );
-    }
+      let newSlug = slug;
+      if (dto.title && dto.title !== work.title) {
+        newSlug = await generateUniqueSlug(tx, "work", dto.title, projectId);
+      }
 
-    const updated = await this.prisma.work.update({
-      where: { id: work.id },
-      data: {
-        ...(dto.title !== undefined && { title: dto.title, slug: newSlug }),
-        ...(dto.synopsis !== undefined && { synopsis: dto.synopsis }),
-        ...(dto.status !== undefined && { status: dto.status }),
-      },
-      include: {
-        chapters: {
-          orderBy: { sequenceNumber: "asc" },
-          include: { _count: { select: { scenes: true } } },
+      const updated = await tx.work.update({
+        where: { id: work.id },
+        data: {
+          ...(dto.title !== undefined && { title: dto.title, slug: newSlug }),
+          ...(dto.synopsis !== undefined && { synopsis: dto.synopsis }),
+          ...(dto.status !== undefined && { status: dto.status }),
         },
-      },
-    });
+        include: workInclude,
+      });
 
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "UPDATE",
-        targetModel: "Work",
+        model: "Work",
         targetId: updated.id,
-        beforeData: beforeSnapshot,
-        afterData: this.snapshot(updated),
-        actor: audit,
+        before,
       });
-    }
 
-    return updated;
+      return updated;
+    });
   }
 
   async deleteWork(projectId: string, slug: string, audit?: AuditContext) {
-    const work = await this.findWorkBySlug(projectId, slug);
-    const beforeSnapshot = audit ? this.snapshot(work) : undefined;
+    await this.auditLedger.transact(audit, async (tx, ledger) => {
+      const work = await this.findWorkBySlug(projectId, slug, tx);
+      const before = await ledger.capture(projectId, "Work", work.id, "delete");
 
-    await this.prisma.work.delete({ where: { id: work.id } });
+      await tx.work.delete({ where: { id: work.id } });
 
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "DELETE",
-        targetModel: "Work",
+        model: "Work",
         targetId: work.id,
-        beforeData: beforeSnapshot,
-        actor: audit,
+        before,
       });
-    }
+    });
   }
 
   // ── Chapters ──
@@ -518,30 +538,36 @@ export class StoryboardService {
     dto: CreateChapterDto,
     audit?: AuditContext,
   ) {
-    const work = await this.findWorkBySlug(projectId, workSlug);
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const work = await this.findWorkBySlug(projectId, workSlug, tx);
 
-    const created = await this.prisma.chapter.create({
-      data: {
-        workId: work.id,
-        title: dto.title,
-        sequenceNumber: dto.sequenceNumber,
-        notes: dto.notes,
-      },
-      include: { _count: { select: { scenes: true } } },
-    });
+      const created = await tx.chapter.create({
+        data: {
+          workId: work.id,
+          title: dto.title,
+          sequenceNumber: dto.sequenceNumber,
+          notes: dto.notes,
+        },
+        include: { _count: { select: { scenes: true } } },
+      });
 
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "CREATE",
-        targetModel: "Chapter",
+        model: "Chapter",
         targetId: created.id,
-        afterData: this.snapshot(created),
-        actor: audit,
       });
-    }
 
-    return created;
+      return created;
+    });
+  }
+
+  private async findChapter(db: Tx, projectId: string, id: string) {
+    const chapter = await db.chapter.findFirst({
+      where: { id, work: { projectId } },
+    });
+    if (!chapter) throw new NotFoundException("Chapter not found");
+    return chapter;
   }
 
   async updateChapter(
@@ -550,58 +576,49 @@ export class StoryboardService {
     dto: UpdateChapterDto,
     audit?: AuditContext,
   ) {
-    const chapter = await this.prisma.chapter.findFirst({
-      where: { id, work: { projectId } },
-    });
-    if (!chapter) throw new NotFoundException("Chapter not found");
-    const beforeSnapshot = audit ? this.snapshot(chapter) : undefined;
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      await this.findChapter(tx, projectId, id);
+      const before = await ledger.capture(projectId, "Chapter", id, "update");
 
-    const updated = await this.prisma.chapter.update({
-      where: { id },
-      data: {
-        ...(dto.title !== undefined && { title: dto.title }),
-        ...(dto.sequenceNumber !== undefined && {
-          sequenceNumber: dto.sequenceNumber,
-        }),
-        ...(dto.notes !== undefined && { notes: dto.notes }),
-      },
-      include: { _count: { select: { scenes: true } } },
-    });
+      const updated = await tx.chapter.update({
+        where: { id },
+        data: {
+          ...(dto.title !== undefined && { title: dto.title }),
+          ...(dto.sequenceNumber !== undefined && {
+            sequenceNumber: dto.sequenceNumber,
+          }),
+          ...(dto.notes !== undefined && { notes: dto.notes }),
+        },
+        include: { _count: { select: { scenes: true } } },
+      });
 
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "UPDATE",
-        targetModel: "Chapter",
-        targetId: updated.id,
-        beforeData: beforeSnapshot,
-        afterData: this.snapshot(updated),
-        actor: audit,
+        model: "Chapter",
+        targetId: id,
+        before,
       });
-    }
 
-    return updated;
+      return updated;
+    });
   }
 
   async deleteChapter(projectId: string, id: string, audit?: AuditContext) {
-    const chapter = await this.prisma.chapter.findFirst({
-      where: { id, work: { projectId } },
-    });
-    if (!chapter) throw new NotFoundException("Chapter not found");
-    const beforeSnapshot = audit ? this.snapshot(chapter) : undefined;
+    await this.auditLedger.transact(audit, async (tx, ledger) => {
+      await this.findChapter(tx, projectId, id);
+      const before = await ledger.capture(projectId, "Chapter", id, "delete");
 
-    await this.prisma.chapter.delete({ where: { id } });
+      await tx.chapter.delete({ where: { id } });
 
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "DELETE",
-        targetModel: "Chapter",
-        targetId: chapter.id,
-        beforeData: beforeSnapshot,
-        actor: audit,
+        model: "Chapter",
+        targetId: id,
+        before,
       });
-    }
+    });
   }
 
   // ── Scenes ──
@@ -611,93 +628,70 @@ export class StoryboardService {
     dto: CreateSceneDto,
     audit?: AuditContext,
   ) {
-    const chapter = await this.prisma.chapter.findFirst({
-      where: { id: dto.chapterId, work: { projectId } },
-    });
-    if (!chapter) throw new NotFoundException("Chapter not found");
-    await assertTimelineEventInProject(
-      this.prisma,
-      projectId,
-      dto.timelineEventId,
-    );
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      await this.findChapter(tx, projectId, dto.chapterId);
+      await assertTimelineEventInProject(tx, projectId, dto.timelineEventId);
 
-    let plotlineId: string | undefined;
-    if (dto.plotlineSlug) {
-      const plotline = await this.prisma.plotline.findFirst({
-        where: { projectId, slug: dto.plotlineSlug },
+      const plotlineId = dto.plotlineSlug
+        ? await this.plotlineIdBySlug(
+            tx,
+            projectId,
+            dto.plotlineSlug,
+            "plotlineSlug",
+          )
+        : undefined;
+      const locationId = dto.locationSlug
+        ? await this.locationIdBySlug(tx, projectId, dto.locationSlug)
+        : undefined;
+      const povEntityId = dto.povCharacterSlug
+        ? await resolveEntitySlug(
+            tx,
+            projectId,
+            dto.povCharacterSlug,
+            "povCharacterSlug",
+          )
+        : undefined;
+      const characterIds = await resolveEntitySlugs(
+        tx,
+        projectId,
+        dto.characterSlugs,
+        "characterSlugs",
+      );
+
+      const scene = await tx.scene.create({
+        data: {
+          chapterId: dto.chapterId,
+          sequenceNumber: dto.sequenceNumber,
+          title: dto.title,
+          description: dto.description,
+          content: dto.content,
+          styleNotes: dto.styleNotes,
+          plotlineId,
+          locationId,
+          timelineEventId: dto.timelineEventId,
+        },
       });
-      if (plotline) plotlineId = plotline.id;
-    }
 
-    let locationId: string | undefined;
-    if (dto.locationSlug) {
-      const loc = await this.prisma.entity.findFirst({
-        where: { projectId, slug: dto.locationSlug },
+      await tx.sceneCharacter.createMany({
+        data: [
+          ...(povEntityId
+            ? [{ sceneId: scene.id, entityId: povEntityId, isPov: true }]
+            : []),
+          ...characterIds
+            .filter((entityId) => entityId !== povEntityId)
+            .map((entityId) => ({ sceneId: scene.id, entityId, isPov: false })),
+        ],
       });
-      if (loc) locationId = loc.id;
-    }
 
-    let povEntityId: string | undefined;
-    if (dto.povCharacterSlug) {
-      const pov = await this.prisma.entity.findFirst({
-        where: { projectId, slug: dto.povCharacterSlug },
-      });
-      if (pov) povEntityId = pov.id;
-    }
-
-    const scene = await this.prisma.scene.create({
-      data: {
-        chapterId: dto.chapterId,
-        sequenceNumber: dto.sequenceNumber,
-        title: dto.title,
-        description: dto.description,
-        content: dto.content,
-        styleNotes: dto.styleNotes,
-        plotlineId,
-        locationId,
-        timelineEventId: dto.timelineEventId,
-      },
-    });
-
-    if (povEntityId) {
-      await this.prisma.sceneCharacter.create({
-        data: { sceneId: scene.id, entityId: povEntityId, isPov: true },
-      });
-    }
-
-    if (dto.characterSlugs?.length) {
-      const charEntities = await this.prisma.entity.findMany({
-        where: { projectId, slug: { in: dto.characterSlugs } },
-        select: { id: true },
-      });
-      const existingPovId = povEntityId;
-      const nonPovIds = charEntities
-        .map((e) => e.id)
-        .filter((id) => id !== existingPovId);
-      if (nonPovIds.length) {
-        await this.prisma.sceneCharacter.createMany({
-          data: nonPovIds.map((entityId) => ({
-            sceneId: scene.id,
-            entityId,
-            isPov: false,
-          })),
-          skipDuplicates: true,
-        });
-      }
-    }
-
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "CREATE",
-        targetModel: "Scene",
+        model: "Scene",
         targetId: scene.id,
-        afterData: this.snapshot(scene),
-        actor: audit,
       });
-    }
 
-    return scene;
+      return scene;
+    });
   }
 
   async findSceneById(projectId: string, id: string) {
@@ -747,177 +741,127 @@ export class StoryboardService {
     });
   }
 
+  private async assertSceneExists(db: Tx, projectId: string, id: string) {
+    const scene = await db.scene.findFirst({
+      where: { id, chapter: { work: { projectId } } },
+      select: { id: true },
+    });
+    if (!scene) throw new NotFoundException("Scene not found");
+  }
+
   async updateScene(
     projectId: string,
     id: string,
     dto: UpdateSceneDto,
     audit?: AuditContext,
   ) {
-    const scene = await this.prisma.scene.findFirst({
-      where: { id, chapter: { work: { projectId } } },
-      include: {
-        plotline: { select: { id: true, name: true, slug: true } },
-        characters: {
-          select: {
-            entityId: true,
-            role: true,
-            isPov: true,
-            entity: { select: { id: true, name: true, slug: true } },
-          },
-        },
-        location: { select: { id: true, name: true, slug: true } },
-      },
-    });
-    if (!scene) throw new NotFoundException("Scene not found");
-    const beforeSnapshot = audit ? this.snapshot(scene) : undefined;
-    await assertTimelineEventInProject(
-      this.prisma,
-      projectId,
-      dto.timelineEventId,
-    );
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      await this.assertSceneExists(tx, projectId, id);
+      const before = await ledger.capture(projectId, "Scene", id, "update");
+      await assertTimelineEventInProject(tx, projectId, dto.timelineEventId);
 
-    const data: Record<string, unknown> = {};
-    if (dto.title !== undefined) data.title = dto.title;
-    if (dto.description !== undefined) data.description = dto.description;
-    if (dto.content !== undefined) data.content = dto.content;
-    if (dto.styleNotes !== undefined) data.styleNotes = dto.styleNotes;
-    if (dto.sequenceNumber !== undefined)
-      data.sequenceNumber = dto.sequenceNumber;
-    if (dto.timelineEventId !== undefined)
-      data.timelineEventId = dto.timelineEventId;
+      const data: Record<string, unknown> = {};
+      if (dto.title !== undefined) data.title = dto.title;
+      if (dto.description !== undefined) data.description = dto.description;
+      if (dto.content !== undefined) data.content = dto.content;
+      if (dto.styleNotes !== undefined) data.styleNotes = dto.styleNotes;
+      if (dto.sequenceNumber !== undefined)
+        data.sequenceNumber = dto.sequenceNumber;
+      if (dto.timelineEventId !== undefined)
+        data.timelineEventId = dto.timelineEventId;
 
-    if (dto.plotlineSlug !== undefined) {
-      if (dto.plotlineSlug === null) {
-        data.plotlineId = null;
-      } else {
-        const plotline = await this.prisma.plotline.findFirst({
-          where: { projectId, slug: dto.plotlineSlug },
-        });
-        data.plotlineId = plotline?.id ?? null;
+      if (dto.plotlineSlug !== undefined) {
+        data.plotlineId =
+          dto.plotlineSlug === null
+            ? null
+            : await this.plotlineIdBySlug(
+                tx,
+                projectId,
+                dto.plotlineSlug,
+                "plotlineSlug",
+              );
       }
-    }
 
-    if (dto.locationSlug !== undefined) {
-      if (dto.locationSlug === null) {
-        data.locationId = null;
-      } else {
-        const loc = await this.prisma.entity.findFirst({
-          where: { projectId, slug: dto.locationSlug },
-        });
-        data.locationId = loc?.id ?? null;
+      if (dto.locationSlug !== undefined) {
+        data.locationId =
+          dto.locationSlug === null
+            ? null
+            : await this.locationIdBySlug(tx, projectId, dto.locationSlug);
       }
-    }
 
-    const updated = await this.prisma.scene.update({
-      where: { id },
-      data,
-      include: {
-        plotline: { select: { id: true, name: true, slug: true } },
-        characters: {
-          select: {
-            entityId: true,
-            role: true,
-            isPov: true,
-            entity: { select: { id: true, name: true, slug: true } },
-          },
-        },
-        location: { select: { id: true, name: true, slug: true } },
-      },
-    });
+      await tx.scene.update({ where: { id }, data });
 
-    if (dto.povCharacterSlug !== undefined) {
-      await this.prisma.sceneCharacter.deleteMany({
-        where: { sceneId: id, isPov: true },
-      });
-
-      if (dto.povCharacterSlug !== null) {
-        const pov = await this.prisma.entity.findFirst({
-          where: { projectId, slug: dto.povCharacterSlug },
+      if (dto.povCharacterSlug !== undefined) {
+        await tx.sceneCharacter.deleteMany({
+          where: { sceneId: id, isPov: true },
         });
-        if (pov) {
-          await this.prisma.sceneCharacter.upsert({
-            where: { sceneId_entityId: { sceneId: id, entityId: pov.id } },
-            create: { sceneId: id, entityId: pov.id, isPov: true },
+        if (dto.povCharacterSlug !== null) {
+          const povId = await resolveEntitySlug(
+            tx,
+            projectId,
+            dto.povCharacterSlug,
+            "povCharacterSlug",
+          );
+          await tx.sceneCharacter.upsert({
+            where: { sceneId_entityId: { sceneId: id, entityId: povId } },
+            create: { sceneId: id, entityId: povId, isPov: true },
             update: { isPov: true },
           });
         }
       }
-    }
 
-    if (dto.characterSlugs !== undefined) {
-      await this.prisma.sceneCharacter.deleteMany({
-        where: { sceneId: id, isPov: false },
-      });
-      if (dto.characterSlugs.length) {
-        const charEntities = await this.prisma.entity.findMany({
-          where: { projectId, slug: { in: dto.characterSlugs } },
-          select: { id: true },
+      if (dto.characterSlugs !== undefined) {
+        const characterIds = await resolveEntitySlugs(
+          tx,
+          projectId,
+          dto.characterSlugs,
+          "characterSlugs",
+        );
+        await tx.sceneCharacter.deleteMany({
+          where: { sceneId: id, isPov: false },
         });
-        if (charEntities.length) {
-          await this.prisma.sceneCharacter.createMany({
-            data: charEntities.map((e) => ({
+        if (characterIds.length) {
+          await tx.sceneCharacter.createMany({
+            data: characterIds.map((entityId) => ({
               sceneId: id,
-              entityId: e.id,
+              entityId,
               isPov: false,
             })),
             skipDuplicates: true,
           });
         }
       }
-    }
 
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "UPDATE",
-        targetModel: "Scene",
-        targetId: updated.id,
-        beforeData: beforeSnapshot,
-        afterData: this.snapshot(updated),
-        actor: audit,
+        model: "Scene",
+        targetId: id,
+        before,
       });
-    }
 
-    return updated;
+      // Read last, so the response reflects the character rows written above.
+      return tx.scene.findUniqueOrThrow({
+        where: { id },
+        include: sceneInclude,
+      });
+    });
   }
 
   async deleteScene(projectId: string, id: string, audit?: AuditContext) {
-    const scene = await this.prisma.scene.findFirst({
-      where: { id, chapter: { work: { projectId } } },
-      include: {
-        plotline: { select: { id: true, name: true, slug: true } },
-        characters: {
-          select: {
-            entityId: true,
-            role: true,
-            isPov: true,
-            entity: { select: { id: true, name: true, slug: true } },
-          },
-        },
-        location: { select: { id: true, name: true, slug: true } },
-      },
-    });
-    if (!scene) throw new NotFoundException("Scene not found");
-    const beforeSnapshot = audit ? this.snapshot(scene) : undefined;
+    await this.auditLedger.transact(audit, async (tx, ledger) => {
+      await this.assertSceneExists(tx, projectId, id);
+      const before = await ledger.capture(projectId, "Scene", id, "delete");
 
-    await this.prisma.scene.delete({ where: { id } });
+      await tx.scene.delete({ where: { id } });
 
-    if (audit) {
-      await this.auditLedger.append({
+      await ledger.record({
         projectId,
         operation: "DELETE",
-        targetModel: "Scene",
-        targetId: scene.id,
-        beforeData: beforeSnapshot,
-        actor: audit,
+        model: "Scene",
+        targetId: id,
+        before,
       });
-    }
-  }
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generic snapshot for JSON column
-  private snapshot(record: any): object {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- intentionally stripping internal fields
-    const { projectId, searchVector, createdAt, updatedAt, ...rest } = record;
-    return rest;
+    });
   }
 }

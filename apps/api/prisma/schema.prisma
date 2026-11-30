@@ -731,6 +731,10 @@ model LedgerEntry {
   targetId    String
   beforeData  Json?
   afterData   Json?
+  // Rows needed to reverse UPDATE/DELETE entries; display data stays in
+  // before/afterData. Null for entries that are not reversible.
+  restoreData Json?
+  reversible  Boolean @default(false)
 
   undoneByEntryId String?
   undoOfEntryId   String?

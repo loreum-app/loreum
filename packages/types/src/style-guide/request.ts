@@ -1,11 +1,11 @@
 export interface UpdateStyleGuideRequest {
-  pov?: string;
-  tense?: string;
-  voice?: string;
-  tone?: string;
-  pacing?: string;
-  dialogueRules?: string;
-  proseStyle?: string;
-  vocabulary?: string;
-  customRules?: string;
+  pov?: string | null;
+  tense?: string | null;
+  voice?: string | null;
+  tone?: string | null;
+  pacing?: string | null;
+  dialogueRules?: string | null;
+  proseStyle?: string | null;
+  vocabulary?: string | null;
+  customRules?: string | null;
 }

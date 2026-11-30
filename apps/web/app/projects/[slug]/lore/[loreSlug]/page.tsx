@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import type { LoreArticle } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
@@ -14,7 +14,28 @@ import { Combobox } from "@loreum/ui/combobox";
 import { HistorySection } from "@/components/history-section";
 
 import Link from "next/link";
-import type { LoreArticleRef } from "@loreum/types";
+import type { LoreArticleSummary } from "@loreum/types";
+import { LoadFailure } from "@/components/load-failure";
+
+/** Slugs of an article and everything below it, none of which can be its parent. */
+function selfAndDescendants(
+  slug: string,
+  articles: LoreArticleSummary[],
+): Set<string> {
+  const blocked = new Set([slug]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const a of articles) {
+      const parent = a.parentArticle?.slug;
+      if (parent && blocked.has(parent) && !blocked.has(a.slug)) {
+        blocked.add(a.slug);
+        grew = true;
+      }
+    }
+  }
+  return blocked;
+}
 import { Pencil, Trash2, Save, X, Plus } from "lucide-react";
 
 export default function LoreArticlePage() {
@@ -22,6 +43,10 @@ export default function LoreArticlePage() {
   const router = useRouter();
   const [article, setArticle] = useState<LoreArticle | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [notFound, setNotFound] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [historyKey, setHistoryKey] = useState(0);
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
@@ -30,7 +55,7 @@ export default function LoreArticlePage() {
   const [error, setError] = useState<string | null>(null);
 
   const [editParentSlug, setEditParentSlug] = useState("");
-  const [allArticles, setAllArticles] = useState<LoreArticleRef[]>([]);
+  const [allArticles, setAllArticles] = useState<LoreArticleSummary[]>([]);
 
   const [editingEntities, setEditingEntities] = useState(false);
   const [selectedEntitySlugs, setSelectedEntitySlugs] = useState<string[]>([]);
@@ -47,10 +72,20 @@ export default function LoreArticlePage() {
         setContent(a.content);
         setCategory(a.category ?? "");
         setEditParentSlug(a.parentArticle?.slug ?? "");
+        setLoadError(null);
+        setNotFound(false);
       })
-      .catch(() => setArticle(null))
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 404) {
+          setNotFound(true);
+        } else {
+          setLoadError(
+            err instanceof ApiError ? err.message : "Couldn't load article",
+          );
+        }
+      })
       .finally(() => setLoading(false));
-  }, [params.slug, params.loreSlug]);
+  }, [params.slug, params.loreSlug, reloadKey]);
 
   useEffect(() => {
     api<{ id: string; name: string; slug: string; type: string }[]>(
@@ -61,7 +96,7 @@ export default function LoreArticlePage() {
   }, [params.slug]);
 
   useEffect(() => {
-    api<LoreArticleRef[]>(`/projects/${params.slug}/lore`)
+    api<LoreArticleSummary[]>(`/projects/${params.slug}/lore`)
       .then(setAllArticles)
       .catch(() => {});
   }, [params.slug]);
@@ -88,8 +123,11 @@ export default function LoreArticlePage() {
       );
       setArticle(updated);
       setEditingEntities(false);
-    } catch {
-      setError("Failed to update entities");
+      setHistoryKey((k) => k + 1);
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Failed to update entities",
+      );
     } finally {
       setSavingEntities(false);
     }
@@ -114,12 +152,13 @@ export default function LoreArticlePage() {
       );
       setArticle(updated);
       setEditing(false);
+      setHistoryKey((k) => k + 1);
       // If slug changed, navigate to new URL
       if (updated.slug !== params.loreSlug) {
         router.replace(`/projects/${params.slug}/lore/${updated.slug}`);
       }
-    } catch {
-      setError("Failed to save");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to save");
     } finally {
       setSaving(false);
     }
@@ -132,8 +171,8 @@ export default function LoreArticlePage() {
         method: "DELETE",
       });
       router.push(`/projects/${params.slug}/lore`);
-    } catch {
-      setError("Failed to delete");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to delete");
     }
   };
 
@@ -155,7 +194,19 @@ export default function LoreArticlePage() {
     );
   }
 
-  if (!article) {
+  if (loadError && !article) {
+    return (
+      <LoadFailure
+        message={loadError}
+        onRetry={() => {
+          setLoading(true);
+          setReloadKey((k) => k + 1);
+        }}
+      />
+    );
+  }
+
+  if (notFound || !article) {
     return (
       <div className="flex items-center justify-center py-24">
         <p className="text-muted-foreground">Article not found</p>
@@ -171,15 +222,20 @@ export default function LoreArticlePage() {
           {editing ? (
             <div className="flex-1 space-y-3">
               <Input
+                aria-label="Title"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 className="text-2xl"
               />
               <div className="flex items-center gap-2">
-                <Label className="text-sm text-muted-foreground">
+                <Label
+                  htmlFor="lore-category"
+                  className="text-sm text-muted-foreground"
+                >
                   Category:
                 </Label>
                 <Input
+                  id="lore-category"
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
                   placeholder="e.g. artifacts, history..."
@@ -189,9 +245,15 @@ export default function LoreArticlePage() {
               <div className="flex items-center gap-2">
                 <Label className="text-sm text-muted-foreground">Parent:</Label>
                 <Combobox
-                  options={allArticles
-                    .filter((a) => a.slug !== params.loreSlug)
-                    .map((a) => ({ value: a.slug, label: a.title }))}
+                  options={(() => {
+                    const blocked = selfAndDescendants(
+                      article.slug,
+                      allArticles,
+                    );
+                    return allArticles
+                      .filter((a) => !blocked.has(a.slug))
+                      .map((a) => ({ value: a.slug, label: a.title }));
+                  })()}
                   value={editParentSlug}
                   onValueChange={(slug) => setEditParentSlug(slug ?? "")}
                   placeholder="None (top-level)"
@@ -202,6 +264,7 @@ export default function LoreArticlePage() {
                     size="sm"
                     variant="ghost"
                     className="h-6 px-1.5"
+                    aria-label="Clear parent article"
                     onClick={() => setEditParentSlug("")}
                   >
                     <X className="h-3 w-3" />
@@ -417,6 +480,8 @@ export default function LoreArticlePage() {
           projectSlug={params.slug}
           targetModel="LoreArticle"
           targetId={article.id}
+          reloadKey={historyKey}
+          onUndone={() => setReloadKey((k) => k + 1)}
         />
       </div>
     </div>

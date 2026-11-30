@@ -17,9 +17,13 @@ export class CreatePlotPointDto implements CreatePlotPointRequest {
   @IsString()
   label?: string;
 
-  @ApiProperty({ example: 1 })
+  @ApiPropertyOptional({
+    example: 1,
+    description: "Position in the plotline; defaults to after the last point",
+  })
+  @IsOptional()
   @IsInt()
-  sequenceNumber!: number;
+  sequenceNumber?: number;
 
   @ApiPropertyOptional()
   @IsOptional()

@@ -140,11 +140,13 @@ export default function StyleGuidePage() {
     setError(null);
     setSaved(false);
     try {
-      const body: Record<string, string | undefined> = {};
+      // A cleared field is sent as null; undefined would drop it from the
+      // JSON body and leave the stored value in place.
+      const body: Record<string, string | null> = {};
       for (const key of Object.keys(guide) as (keyof StyleGuide)[]) {
         const val = guide[key];
         if (val !== original[key]) {
-          body[key] = val || undefined;
+          body[key] = val || null;
         }
       }
       const updated = await api<StyleGuide>(

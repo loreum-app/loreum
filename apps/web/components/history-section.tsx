@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@loreum/ui/card";
 import { History, Undo2 } from "lucide-react";
@@ -48,23 +48,29 @@ interface HistorySectionProps {
   projectSlug: string;
   targetModel: string;
   targetId: string;
+  /** Bump after the page saves the record, so the new entry shows up. */
+  reloadKey?: number;
+  /** Called after an undo succeeds, so the page can refetch the record. */
+  onUndone?: () => void;
 }
 
 export function HistorySection({
   projectSlug,
   targetModel,
   targetId,
+  reloadKey = 0,
+  onUndone,
 }: HistorySectionProps) {
   const [data, setData] = useState<HistoryResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [page, setPage] = useState(0);
-  const [undoing, setUndoing] = useState<string | null>(null);
+  const [undoing, setUndoing] = useState(false);
+  const [undoError, setUndoError] = useState<string | null>(null);
   const [previewEntry, setPreviewEntry] = useState<LedgerEntry | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     let stale = false;
-    setLoading(true);
     const qs = new URLSearchParams({
       targetModel,
       targetId,
@@ -74,40 +80,73 @@ export function HistorySection({
 
     api<HistoryResponse>(`/projects/${projectSlug}/history?${qs}`)
       .then((res) => {
-        if (!stale) setData(res);
+        if (stale) return;
+        setData(res);
+        setLoadError(null);
       })
-      .catch(() => {
-        if (!stale) setData({ entries: [], total: 0 });
-      })
-      .finally(() => {
-        if (!stale) setLoading(false);
+      .catch((err) => {
+        if (stale) return;
+        setLoadError(
+          err instanceof ApiError ? err.message : "Couldn't load history",
+        );
       });
 
     return () => {
       stale = true;
     };
-  }, [projectSlug, targetModel, targetId, page, refreshKey]);
+  }, [projectSlug, targetModel, targetId, page, refreshKey, reloadKey]);
+
+  const openPreview = (entry: LedgerEntry) => {
+    setUndoError(null);
+    setPreviewEntry(entry);
+  };
 
   const handleConfirmUndo = async () => {
     if (!previewEntry) return;
-    setUndoing(previewEntry.id);
+    setUndoing(true);
+    setUndoError(null);
     try {
       await api(`/projects/${projectSlug}/history/${previewEntry.id}/undo`, {
         method: "POST",
       });
       setPreviewEntry(null);
       setRefreshKey((k) => k + 1);
-    } catch {
-      // silent — entry stays unchanged
+      onUndone?.();
+    } catch (err) {
+      setUndoError(
+        err instanceof ApiError ? err.message : "Couldn't undo this change",
+      );
     } finally {
-      setUndoing(null);
+      setUndoing(false);
     }
   };
 
-  const totalPages = data ? Math.ceil(data.total / PAGE_SIZE) : 0;
+  if (loadError && !data) {
+    return (
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <History className="h-4 w-4" />
+            Change History
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="flex items-center justify-between gap-3 text-sm">
+          <span className="text-destructive">{loadError}</span>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setRefreshKey((k) => k + 1)}
+          >
+            Retry
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  }
 
-  if (loading && !data) return null;
   if (!data || data.total === 0) return null;
+
+  const totalPages = Math.ceil(data.total / PAGE_SIZE);
 
   return (
     <Card>
@@ -128,7 +167,8 @@ export function HistorySection({
       <CardContent className="space-y-2">
         {data.entries.map((entry) => {
           const isUndone = !!entry.undoneByEntryId;
-          const canUndo = !isUndone && entry.operation !== "UNDO";
+          const canUndo =
+            !isUndone && entry.operation !== "UNDO" && entry.reversible;
 
           return (
             <div
@@ -157,7 +197,7 @@ export function HistorySection({
                   size="sm"
                   variant="ghost"
                   className="h-6 px-2 text-xs"
-                  onClick={() => setPreviewEntry(entry)}
+                  onClick={() => openPreview(entry)}
                 >
                   <Undo2 className="mr-1 h-3 w-3" />
                   Undo
@@ -204,7 +244,8 @@ export function HistorySection({
         open={previewEntry !== null}
         onOpenChange={(isOpen) => !isOpen && setPreviewEntry(null)}
         onConfirm={handleConfirmUndo}
-        confirming={undoing !== null}
+        confirming={undoing}
+        error={undoError}
       />
     </Card>
   );

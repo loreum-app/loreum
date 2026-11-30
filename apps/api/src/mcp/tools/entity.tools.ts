@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { EntitiesService } from "../../entities/entities.service";
 import { EntityFieldSchemasService } from "../../entity-field-schemas/entity-field-schemas.service";
+import { FIELD_TYPES } from "../../entity-field-schemas/field-schema";
 import { CreateEntityDto } from "../../entities/dto/create-entity.dto";
 import { UpdateEntityDto } from "../../entities/dto/update-entity.dto";
 import { McpAuthContext } from "../../oauth/oauth.types";
@@ -13,7 +14,7 @@ const customFieldsSchema = z
   .record(z.string(), z.unknown())
   .optional()
   .describe(
-    "Values for project-defined custom fields (get_entity_field_schema to see the schema)",
+    'Values for project-defined custom fields, keyed by field key (get_entity_field_schema for keys and types). Values must match the field type exactly: number fields take JSON numbers (the string "172" is rejected), boolean fields true/false, multi_select a list of its options, select one of its options, others text. On update, only the keys you send change; send null for a key to remove it, including keys no longer in the schema.',
   );
 
 const characterFields = z
@@ -298,25 +299,21 @@ export function registerEntityTools(
           fieldSchema: z
             .array(
               z.object({
-                key: z.string().min(1).describe("Unique field identifier"),
+                key: z
+                  .string()
+                  .min(1)
+                  .max(64)
+                  .describe(
+                    "Unique field identifier. New keys must be lowercase letters, digits and single underscores (e.g. eye_color); keys already in the schema are kept as they are.",
+                  ),
                 label: z.string().min(1).describe("Display label"),
-                type: z
-                  .enum([
-                    "text",
-                    "textarea",
-                    "number",
-                    "boolean",
-                    "select",
-                    "multi_select",
-                    "date",
-                    "url",
-                    "entity_ref",
-                  ])
-                  .describe("Field type"),
+                type: z.enum(FIELD_TYPES).describe("Field type"),
                 options: z
                   .array(z.string())
                   .optional()
-                  .describe("Options for select/multi_select fields"),
+                  .describe(
+                    "Options for select/multi_select fields (required for those types)",
+                  ),
                 required: z.boolean().optional(),
                 description: z.string().optional(),
               }),
@@ -329,6 +326,7 @@ export function registerEntityTools(
           ctx.projectId,
           entityType,
           fieldSchema,
+          auditContextFromMcp(ctx),
         );
         return textResult(
           `Updated custom field schema for ${entityType} with ${fieldSchema.length} field(s).`,

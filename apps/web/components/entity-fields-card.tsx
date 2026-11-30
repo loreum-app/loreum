@@ -48,13 +48,15 @@ export function EntityFieldsCard({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {fields.map((field) => (
               <div key={field.key} className="space-y-1">
-                <Label>{field.label}</Label>
+                <Label htmlFor={`entity-field-${field.key}`}>
+                  {field.label}
+                </Label>
                 {field.type === "select" && field.options ? (
                   <Select
                     value={values[field.key] ?? ""}
                     onValueChange={(v) => v && onChange?.(field.key, v)}
                   >
-                    <SelectTrigger>
+                    <SelectTrigger id={`entity-field-${field.key}`}>
                       <SelectValue
                         placeholder={
                           field.placeholder ??
@@ -72,6 +74,7 @@ export function EntityFieldsCard({
                   </Select>
                 ) : (
                   <Input
+                    id={`entity-field-${field.key}`}
                     value={values[field.key] ?? ""}
                     onChange={(e) => onChange?.(field.key, e.target.value)}
                     placeholder={field.placeholder}
