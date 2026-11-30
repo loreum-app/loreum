@@ -37,6 +37,7 @@ Append-only audit ledger replaces the planned review queue. Design: [audit-ledge
 - [x] Drop `PendingChange` model and `ChangeStatus`/`ChangeOperation` enums (unused)
 - [x] `LedgerEntry` model + `LedgerOperation` enum + migration
 - [x] `AuditLedgerService`: append, paginated query, find-by-id, undo (compensating entry), count-based pruning gated by plan
+- [x] Real undo (#36): undo reverses the data in the same transaction as its UNDO entry (it previously only recorded the entry); atomic write + ledger entry; per-target advisory locks; 409 on later changes; domain checks (cycles, name clashes) on restore
 - [x] Wire every domain service (Entities, Relationships, Lore, Timeline, Eras, Storyboard, EntityTypes, Projects) with optional `AuditContext`
 - [x] Wire all REST controllers to pass `auditContextFromUser(user)` on write endpoints
 - [x] Wire all MCP tool files to pass `auditContextFromMcp(ctx)` on write endpoints
@@ -47,12 +48,33 @@ Append-only audit ledger replaces the planned review queue. Design: [audit-ledge
 - [x] History tab on entity, lore, and scene detail pages (filter by targetModel + targetId)
 - [x] Undo preview dialog (show before/after data diff before confirming)
 
-### Global Design & Polish
+### 0.3 Connected worlds (in progress)
 
-- [x] Global design pass - shared Breadcrumb component, standardized spacing (py-8, max-w-4xl) across all detail pages
-- [x] Responsive polish — mobile-first grids on all form layouts and detail pages
-- [ ] Screenshot/GIF in README (after UX pass)
+Design system spec: [2026-11-30-landing-page-redesign.md](superpowers/specs/2026-11-30-landing-page-redesign.md)
+
+- [x] Site design system: Sora / Onest / JetBrains Mono, amber signal accent, graphite and off-white neutrals, light and dark themes following the OS, real logomark and favicon
+- [x] Landing page rebuilt around the hero art with code-drawn holographic panels
+- [x] Marketing pages, blog, and legal pages on the shared components; claims checked against code
+- [x] Docs as real documentation: sidebar, 12 pages, "On this page", prev/next, MCP tool reference
+- [x] Auth screens (sign in, sign up, OAuth consent) on a shared shell
+- [x] Entities overview page (breadcrumb/mobile nav 404) and Account page (Profile did nothing)
+- [x] Land on Projects after sign-in
+- [x] Seed fixed (plot point join table, item fields stored as objects) and repaired existing stringified JSON rows
+- [ ] Feature pages: one page per feature under `/features`, linked from the Product menu (in progress)
+- [ ] Public wiki rebuild: server rendering, docs-style shell, instant search, list views, image slots, hover previews (branch `feat/wiki-rebuild`, in review)
+- [ ] Wiki-style `[[links]]` with backlinks, rename rewriting, and MCP support (PR #37, fixing review findings)
+- [ ] Render `[[links]]` and backlinks in the rebuilt public wiki (after #37)
+- [ ] Release notes for 0.3.0, including that undo before #36 only recorded entries
+
+### 0.4 Media and portability
+
+- [ ] Image uploads to Cloudflare R2 (entity portraits, location and item art), with resizing and `images.remotePatterns` for the R2 host
+- [ ] Export (JSON and Markdown) for a whole world; the privacy policy and terms already promise it
+- [ ] Workspace redesign: the signed-in app in the new design system, with image slots on every entity
+- [ ] Expand the Star Wars demo world as the public wiki showcase against Wookieepedia
+- [ ] Screenshots and README GIF, after the workspace redesign
 - [ ] Smoke test: login > create project > create entity > view graph > storyboard flow
+- [ ] CI: run `db:seed` against the test database so seed drift fails the build (seed broke silently after #34)
 
 ### UX Polish
 
@@ -73,7 +95,7 @@ Append-only audit ledger replaces the planned review queue. Design: [audit-ledge
 
 - [x] Add connected entities from the lore article UI
 - [x] Lore article hierarchy (parentArticleId self-referential FK, parent picker, child articles section, cycle detection)
-- [ ] Wiki-style backlinks (depends on `[[entity]]` linking in Phase 1)
+- [ ] Wiki-style backlinks: part of `[[links]]` in 0.3 (PR #37)
 
 #### Architecture
 
@@ -119,14 +141,14 @@ Append-only audit ledger replaces the planned review queue. Design: [audit-ledge
 
 ### Entities
 
-- [ ] Image upload per entity (needs R2/S3 integration)
+- [ ] Image upload per entity: moved to 0.4 (Cloudflare R2)
 
 ### Phase 1 - Polish
 
 - [ ] Rich text editor (TipTap + ProseMirror)
-- [ ] Wiki-style linking (`[[entity]]`)
+- [ ] Wiki-style linking (`[[entity]]`): moved to 0.3 (PR #37)
 - [ ] Search filters (type, tag, date range)
-- [ ] Export as JSON/markdown
+- [ ] Export as JSON/markdown: moved to 0.4
 - [ ] OpenSearch integration for full-text search
 
 ### Phase 2 - Pro + Billing
