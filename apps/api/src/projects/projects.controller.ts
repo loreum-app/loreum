@@ -133,6 +133,13 @@ export class ProjectsController {
     return this.projectsService.patchGraphLayout(slug, user.id, patch);
   }
 
+  @Get(":slug/summary")
+  @ApiOperation({ summary: "Content counts and settings for a project" })
+  async summary(@Param("slug") slug: string, @User() user: AuthUser) {
+    const project = await this.projectsService.findBySlug(slug, user.id);
+    return this.projectsService.getSummary(project.id);
+  }
+
   @Get(":slug")
   @ApiOperation({ summary: "Get a project by slug" })
   findOne(@Param("slug") slug: string, @User() user: AuthUser) {

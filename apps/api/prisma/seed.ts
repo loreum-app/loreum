@@ -1121,7 +1121,7 @@ Overconfidence. The Emperor's entire strategy depends on fear — and when the D
             label: "inciting incident",
             description:
               "Luke finds Leia's message in R2-D2 and meets Obi-Wan.",
-            entityId: luke.id,
+            entities: { create: [{ entityId: luke.id }] },
           },
           {
             sequenceNumber: 2,
@@ -1136,7 +1136,7 @@ Overconfidence. The Emperor's entire strategy depends on fear — and when the D
             label: "midpoint",
             description:
               "Vader reveals he is Luke's father. Everything changes.",
-            entityId: vader.id,
+            entities: { create: [{ entityId: vader.id }] },
           },
           {
             sequenceNumber: 4,
@@ -1336,10 +1336,26 @@ Overconfidence. The Emperor's entire strategy depends on fear — and when the D
 
   await prisma.sceneCharacter.createMany({
     data: [
-      { sceneId: sceneByTitle("Binary Sunset").id, entityId: luke.id, isPov: true },
-      { sceneId: sceneByTitle("Leia's Message").id, entityId: luke.id, isPov: true },
-      { sceneId: sceneByTitle("Obi-Wan vs Vader").id, entityId: obiwan.id, isPov: true },
-      { sceneId: sceneByTitle("The Trench Run").id, entityId: luke.id, isPov: true },
+      {
+        sceneId: sceneByTitle("Binary Sunset").id,
+        entityId: luke.id,
+        isPov: true,
+      },
+      {
+        sceneId: sceneByTitle("Leia's Message").id,
+        entityId: luke.id,
+        isPov: true,
+      },
+      {
+        sceneId: sceneByTitle("Obi-Wan vs Vader").id,
+        entityId: obiwan.id,
+        isPov: true,
+      },
+      {
+        sceneId: sceneByTitle("The Trench Run").id,
+        entityId: luke.id,
+        isPov: true,
+      },
     ],
   });
 

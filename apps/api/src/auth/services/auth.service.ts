@@ -3,18 +3,18 @@ import {
   Injectable,
   Logger,
   UnauthorizedException,
-} from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
-import * as crypto from 'crypto';
-import { PrismaService } from '../../prisma/prisma.service';
-import { AppConfig } from '../../config/app.config';
+} from "@nestjs/common";
+import { JwtService } from "@nestjs/jwt";
+import * as crypto from "crypto";
+import { PrismaService } from "../../prisma/prisma.service";
+import { AppConfig } from "../../config/app.config";
 import {
   JwtPayload,
   AuthUser,
   OAuthUserData,
   OAuthResult,
-} from '../types/jwt.types';
-import { generateUniqueUsername } from '../../common/utils/slug';
+} from "../types/jwt.types";
+import { generateUniqueUsername } from "../../common/utils/slug";
 
 @Injectable()
 export class AuthService {
@@ -43,7 +43,7 @@ export class AuthService {
     if (!user) {
       const username = await generateUniqueUsername(
         this.prisma,
-        userData.name || userData.email.split('@')[0] || 'user',
+        userData.name || userData.email.split("@")[0] || "user",
       );
 
       user = await this.prisma.user.create({
@@ -109,11 +109,7 @@ export class AuthService {
   // Session Management
   // ---------------------------------------------------------------------------
 
-  async createSession(
-    userId: string,
-    ipAddress?: string,
-    userAgent?: string,
-  ) {
+  async createSession(userId: string, ipAddress?: string, userAgent?: string) {
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + this.config.session.ttlDays);
 
@@ -159,7 +155,7 @@ export class AuthService {
     });
 
     if (!session) {
-      throw new UnauthorizedException('Session not found');
+      throw new UnauthorizedException("Session not found");
     }
 
     if (new Date() > session.expiresAt) {
@@ -167,7 +163,7 @@ export class AuthService {
         where: { id: session.id },
         data: { isValid: false },
       });
-      throw new UnauthorizedException('Session expired');
+      throw new UnauthorizedException("Session expired");
     }
 
     // Token reuse detection
@@ -183,7 +179,7 @@ export class AuthService {
           data: { isValid: false },
         });
         throw new UnauthorizedException(
-          'Session invalidated due to token reuse',
+          "Session invalidated due to token reuse",
         );
       }
       // Same family = race condition from multiple tabs, allow it
@@ -264,11 +260,27 @@ export class AuthService {
     };
   }
 
-  async getUserSessions(userId: string) {
-    return this.prisma.session.findMany({
+  /**
+   * Active sessions as shown to their owner. tokenFamily and lastTokenIat drive
+   * refresh-token replay detection and are never returned.
+   */
+  async getUserSessions(userId: string, currentSessionId?: string) {
+    const sessions = await this.prisma.session.findMany({
       where: { userId, isValid: true, expiresAt: { gt: new Date() } },
-      orderBy: { lastActiveAt: 'desc' },
+      orderBy: { lastActiveAt: "desc" },
+      select: {
+        id: true,
+        ipAddress: true,
+        userAgent: true,
+        lastActiveAt: true,
+        expiresAt: true,
+        createdAt: true,
+      },
     });
+    return sessions.map((session) => ({
+      ...session,
+      current: session.id === currentSessionId,
+    }));
   }
 
   async invalidateSession(sessionId: string, userId?: string): Promise<void> {
@@ -278,7 +290,7 @@ export class AuthService {
         select: { userId: true },
       });
       if (!session || session.userId !== userId) {
-        throw new ForbiddenException('Cannot invalidate this session');
+        throw new ForbiddenException("Cannot invalidate this session");
       }
     }
     await this.prisma.session.update({
@@ -306,7 +318,7 @@ export class AuthService {
   // JWT
   // ---------------------------------------------------------------------------
 
-  generateJwt(payload: Omit<JwtPayload, 'iat' | 'exp'>): string {
+  generateJwt(payload: Omit<JwtPayload, "iat" | "exp">): string {
     return this.jwtService.sign(payload);
   }
 }

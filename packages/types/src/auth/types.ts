@@ -1,6 +1,6 @@
-export type Role = 'USER' | 'ADMIN';
+export type Role = "USER" | "ADMIN";
 
-export type OAuthProvider = 'google' | 'discord' | 'microsoft' | 'linkedin';
+export type OAuthProvider = "google" | "discord" | "microsoft" | "linkedin";
 
 export interface CurrentUser {
   id: string;
@@ -18,4 +18,6 @@ export interface Session {
   lastActiveAt: string;
   expiresAt: string;
   createdAt: string;
+  /** True for the session making the request. */
+  current: boolean;
 }

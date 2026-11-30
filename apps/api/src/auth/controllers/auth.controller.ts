@@ -89,7 +89,7 @@ export class AuthController {
   @ApiCookieAuth("auth_token")
   @ApiOperation({ summary: "List active sessions" })
   async getSessions(@User() user: AuthUser) {
-    return this.authService.getUserSessions(user.id);
+    return this.authService.getUserSessions(user.id, user.sessionId);
   }
 
   @Delete("sessions/:sessionId")
