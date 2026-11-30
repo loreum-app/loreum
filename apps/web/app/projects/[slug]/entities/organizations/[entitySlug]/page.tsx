@@ -28,7 +28,7 @@ import { CustomFieldsSection } from "../../_components/custom-fields-section";
 import { HistorySection } from "@/components/history-section";
 import { DetailPageHeader } from "@/components/detail-page-header";
 import { Combobox } from "@loreum/ui/combobox";
-import { Breadcrumb } from "@/components/breadcrumb";
+
 import { Users, X, Plus } from "lucide-react";
 
 interface OrgMember {
@@ -284,19 +284,6 @@ export default function OrganizationDetailPage() {
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-8">
-      <Breadcrumb
-        items={[
-          {
-            label: "Entities",
-            href: `/projects/${params.slug}/entities/organizations`,
-          },
-          {
-            label: "Organizations",
-            href: `/projects/${params.slug}/entities/organizations`,
-          },
-          { label: entity.name },
-        ]}
-      />
       <DetailPageHeader
         name={entity.name}
         editName={editName}

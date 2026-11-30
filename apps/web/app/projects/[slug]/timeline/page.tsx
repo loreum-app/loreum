@@ -62,7 +62,7 @@ export default function TimelinePage() {
 
   return (
     <div className="px-6 py-10">
-      <div className="mb-8 flex items-center justify-between">
+      <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1>Timeline</h1>
           <p className="text-sm text-muted-foreground">

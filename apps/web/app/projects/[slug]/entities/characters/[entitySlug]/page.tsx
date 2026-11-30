@@ -18,7 +18,6 @@ import {
   EntityFieldsCard,
   type FieldConfig,
 } from "@/components/entity-fields-card";
-import { Breadcrumb } from "@/components/breadcrumb";
 
 interface EntityHub {
   id: string;
@@ -266,19 +265,6 @@ export default function CharacterDetailPage() {
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-8">
-      <Breadcrumb
-        items={[
-          {
-            label: "Entities",
-            href: `/projects/${params.slug}/entities/characters`,
-          },
-          {
-            label: "Characters",
-            href: `/projects/${params.slug}/entities/characters`,
-          },
-          { label: entity.name },
-        ]}
-      />
       <DetailPageHeader
         name={entity.name}
         editName={editName}
@@ -340,6 +326,15 @@ export default function CharacterDetailPage() {
           }}
         />
 
+        <CustomFieldsSection
+          projectSlug={params.slug}
+          entityType="CHARACTER"
+          customFields={entity.character?.customFields ?? {}}
+          editing={editing}
+          editCustomFields={editCustomFields}
+          onEditCustomFieldsChange={setEditCustomFields}
+        />
+
         <RichTextSection
           title="Voice Notes"
           value={entity.character?.voiceNotes ?? null}
@@ -348,15 +343,6 @@ export default function CharacterDetailPage() {
           onEditChange={setEditVoiceNotes}
           rows={4}
           placeholder="Speech patterns, verbal tics, vocabulary level..."
-        />
-
-        <CustomFieldsSection
-          projectSlug={params.slug}
-          entityType="CHARACTER"
-          customFields={entity.character?.customFields ?? {}}
-          editing={editing}
-          editCustomFields={editCustomFields}
-          onEditCustomFieldsChange={setEditCustomFields}
         />
 
         <RichTextSection

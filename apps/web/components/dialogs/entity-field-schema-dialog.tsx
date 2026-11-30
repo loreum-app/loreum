@@ -225,7 +225,7 @@ function FieldRow({
     <div className="rounded-lg border p-3 space-y-3">
       <div className="flex items-start gap-2">
         <GripVertical className="mt-2.5 h-4 w-4 shrink-0 text-muted-foreground" />
-        <div className="grid flex-1 grid-cols-1 sm:grid-cols-3 gap-2">
+        <div className="flex-1 space-y-2">
           <div className="space-y-1">
             <Label className="text-xs">Label</Label>
             <Input

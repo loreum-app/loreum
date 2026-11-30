@@ -18,7 +18,6 @@ import {
   EntityFieldsCard,
   type FieldConfig,
 } from "@/components/entity-fields-card";
-import { Breadcrumb } from "@/components/breadcrumb";
 
 interface EntityHub {
   id: string;
@@ -231,19 +230,6 @@ export default function LocationDetailPage() {
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-8">
-      <Breadcrumb
-        items={[
-          {
-            label: "Entities",
-            href: `/projects/${params.slug}/entities/locations`,
-          },
-          {
-            label: "Locations",
-            href: `/projects/${params.slug}/entities/locations`,
-          },
-          { label: entity.name },
-        ]}
-      />
       <DetailPageHeader
         name={entity.name}
         editName={editName}

@@ -23,7 +23,6 @@ import {
 } from "../../_components/entity-sections";
 import { HistorySection } from "@/components/history-section";
 import { DetailPageHeader } from "@/components/detail-page-header";
-import { Breadcrumb } from "@/components/breadcrumb";
 
 /** Select needs a non-empty value, so "untyped" stands in for a null type. */
 const UNTYPED_VALUE = "__untyped__";
@@ -255,19 +254,6 @@ export default function ItemDetailPage() {
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-8">
-      <Breadcrumb
-        items={[
-          {
-            label: "Entities",
-            href: `/projects/${params.slug}/entities/${params.typeSlug}`,
-          },
-          {
-            label: entity.item?.itemType?.name ?? "Items",
-            href: `/projects/${params.slug}/entities/${params.typeSlug}`,
-          },
-          { label: entity.name },
-        ]}
-      />
       <DetailPageHeader
         name={entity.name}
         editName={editName}

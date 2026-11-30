@@ -155,7 +155,7 @@ export default function HistoryPage() {
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-10">
-      <div className="mb-8 flex items-center justify-between">
+      <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1>Change History</h1>
           <p className="text-sm text-muted-foreground">

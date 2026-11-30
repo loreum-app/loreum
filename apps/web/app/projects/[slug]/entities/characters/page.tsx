@@ -8,7 +8,7 @@ import { Button } from "@loreum/ui/button";
 import { Card, CardHeader, CardTitle, CardDescription } from "@loreum/ui/card";
 import { CreateEntityDialog } from "@/components/dialogs/create-entity-dialog";
 import { EntityFieldSchemaDialog } from "@/components/dialogs/entity-field-schema-dialog";
-import { Plus, Users, Settings } from "lucide-react";
+import { Plus, Users } from "lucide-react";
 import type { Entity } from "@loreum/types";
 
 export default function CharactersPage() {
@@ -42,7 +42,7 @@ export default function CharactersPage() {
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-10">
-      <div className="mb-8 flex items-center justify-between">
+      <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1>Characters</h1>
           <p className="text-sm text-muted-foreground">
@@ -50,13 +50,8 @@ export default function CharactersPage() {
           </p>
         </div>
         <div className="flex gap-2">
-          <Button
-            variant="outline"
-            size="icon"
-            onClick={() => setSchemaDialogOpen(true)}
-            title="Configure custom fields"
-          >
-            <Settings className="h-4 w-4" />
+          <Button variant="outline" onClick={() => setSchemaDialogOpen(true)}>
+            Custom Fields
           </Button>
           <Button onClick={() => setDialogOpen(true)}>
             <Plus className="mr-1 h-4 w-4" />
