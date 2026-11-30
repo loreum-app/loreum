@@ -64,6 +64,7 @@ export function DetailPageHeader({
       </div>
       {editing ? (
         <Input
+          aria-label="Name"
           value={editName ?? name}
           onChange={(e) => onEditNameChange?.(e.target.value)}
           className="text-3xl"
@@ -72,7 +73,11 @@ export function DetailPageHeader({
         <h1>{name}</h1>
       )}
       {children}
-      {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
+      {error && (
+        <p role="alert" className="mt-2 text-sm text-destructive">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

@@ -21,25 +21,26 @@ export interface LedgerEntry {
   afterData: Record<string, unknown> | null;
   undoneByEntryId: string | null;
   undoOfEntryId: string | null;
+  /** False for entries recorded before undo existed, and for project creation. */
+  reversible: boolean;
   actorType: string;
   actorId: string;
   actorLabel: string | null;
 }
 
-const SKIP_FIELDS = new Set([
-  "id",
-  "createdAt",
-  "updatedAt",
-  "projectId",
-  "chapterId",
-  "workId",
-  "plotlineId",
-  "locationId",
-  "timelineEventId",
-]);
+const SKIP_FIELDS = new Set(["id", "createdAt", "updatedAt"]);
+
+// Referenced records appear by name next to their raw id (e.g. "location"
+// beside "locationId"); only the name is worth showing.
+function isShown(key: string): boolean {
+  return !SKIP_FIELDS.has(key) && !key.endsWith("Id");
+}
 
 function formatValue(v: unknown): string {
   if (v === null || v === undefined) return "(empty)";
+  if (Array.isArray(v) && v.every((item) => typeof item === "string")) {
+    return v.length ? v.join(", ") : "(empty)";
+  }
   if (typeof v === "object") return JSON.stringify(v, null, 2);
   return String(v);
 }
@@ -59,7 +60,7 @@ function ChangedFieldsTable({
   const changed: { key: string; oldVal: unknown; newVal: unknown }[] = [];
 
   for (const key of allKeys) {
-    if (SKIP_FIELDS.has(key)) continue;
+    if (!isShown(key)) continue;
     const oldVal = before[key];
     const newVal = after[key];
     if (JSON.stringify(oldVal) !== JSON.stringify(newVal)) {
@@ -82,11 +83,13 @@ function ChangedFieldsTable({
           </div>
           <div className="grid grid-cols-2 divide-x">
             <div className="bg-red-50 px-2 py-1.5 dark:bg-red-950/30">
-              <span className="text-muted-foreground">Current: </span>
+              <span className="text-muted-foreground">After this change: </span>
               <span className="break-all">{formatValue(newVal)}</span>
             </div>
             <div className="bg-green-50 px-2 py-1.5 dark:bg-green-950/30">
-              <span className="text-muted-foreground">Revert to: </span>
+              <span className="text-muted-foreground">
+                Will be restored to:{" "}
+              </span>
               <span className="break-all">{formatValue(oldVal)}</span>
             </div>
           </div>
@@ -97,7 +100,7 @@ function ChangedFieldsTable({
 }
 
 function DataSummary({ data }: { data: Record<string, unknown> }) {
-  const entries = Object.entries(data).filter(([k]) => !SKIP_FIELDS.has(k));
+  const entries = Object.entries(data).filter(([k]) => isShown(k));
   if (entries.length === 0) return null;
 
   return (
@@ -124,6 +127,8 @@ interface UndoPreviewDialogProps {
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
   confirming: boolean;
+  /** Why the last attempt failed, e.g. a later change blocks this undo. */
+  error?: string | null;
 }
 
 export function UndoPreviewDialog({
@@ -132,6 +137,7 @@ export function UndoPreviewDialog({
   onOpenChange,
   onConfirm,
   confirming,
+  error,
 }: UndoPreviewDialogProps) {
   if (!entry) return null;
 
@@ -186,6 +192,12 @@ export function UndoPreviewDialog({
             <DataSummary data={entry.beforeData} />
           )}
         </div>
+
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
 
         <DialogFooter>
           <Button

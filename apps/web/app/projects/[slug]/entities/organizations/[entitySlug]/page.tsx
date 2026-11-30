@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Textarea } from "@loreum/ui/textarea";
@@ -24,8 +24,13 @@ import {
   RichTextSection,
   mergeRelationships,
 } from "../../_components/entity-sections";
-import { CustomFieldsSection } from "../../_components/custom-fields-section";
+import {
+  CustomFieldsSection,
+  changedCustomFields,
+  type CustomFieldValues,
+} from "../../_components/custom-fields-section";
 import { HistorySection } from "@/components/history-section";
+import { LoadFailure } from "@/components/load-failure";
 import { DetailPageHeader } from "@/components/detail-page-header";
 import { Combobox } from "@loreum/ui/combobox";
 
@@ -109,6 +114,10 @@ export default function OrganizationDetailPage() {
   const router = useRouter();
   const [entity, setEntity] = useState<EntityHub | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [notFound, setNotFound] = useState(false);
+  // Bumped after a save so the history list shows the new entry.
+  const [historyKey, setHistoryKey] = useState(0);
   // Bumped to refetch after a relationship is edited or deleted.
   const [reloadKey, setReloadKey] = useState(0);
   const [editing, setEditing] = useState(false);
@@ -124,9 +133,9 @@ export default function OrganizationDetailPage() {
   const [editStatus, setEditStatus] = useState("");
   const [editTerritory, setEditTerritory] = useState("");
   const [editIdeology, setEditIdeology] = useState("");
-  const [editCustomFields, setEditCustomFields] = useState<
-    Record<string, string>
-  >({});
+  const [editCustomFields, setEditCustomFields] = useState<CustomFieldValues>(
+    {},
+  );
 
   const [characters, setCharacters] = useState<CharacterListItem[]>([]);
   const [addMemberSlug, setAddMemberSlug] = useState("");
@@ -149,8 +158,18 @@ export default function OrganizationDetailPage() {
           return;
         }
         setEntity(data);
+        setLoadError(null);
+        setNotFound(false);
       })
-      .catch(() => setEntity(null))
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 404) {
+          setNotFound(true);
+        } else {
+          setLoadError(
+            err instanceof ApiError ? err.message : "Couldn't load this entity",
+          );
+        }
+      })
       .finally(() => setLoading(false));
   }, [params.slug, params.entitySlug, router, reloadKey]);
 
@@ -165,12 +184,7 @@ export default function OrganizationDetailPage() {
     setEditStatus(entity.organization?.status ?? "");
     setEditTerritory(entity.organization?.territory ?? "");
     setEditIdeology(entity.organization?.ideology ?? "");
-    const cf = entity.organization?.customFields ?? {};
-    setEditCustomFields(
-      Object.fromEntries(
-        Object.entries(cf).map(([k, v]) => [k, String(v ?? "")]),
-      ),
-    );
+    setEditCustomFields(entity.organization?.customFields ?? {});
     setEditing(true);
   };
 
@@ -178,6 +192,10 @@ export default function OrganizationDetailPage() {
     if (!entity) return;
     setSaving(true);
     setError(null);
+    const customFields = changedCustomFields(
+      entity.organization?.customFields ?? {},
+      editCustomFields,
+    );
     try {
       const updated = await api<EntityHub>(
         `/projects/${params.slug}/entities/${entity.slug}`,
@@ -194,19 +212,20 @@ export default function OrganizationDetailPage() {
               status: editStatus || null,
               territory: editTerritory.trim() || null,
               ideology: editIdeology.trim() || null,
-              customFields: editCustomFields,
+              ...(Object.keys(customFields).length > 0 && { customFields }),
             },
           }),
         },
       );
       setEntity(updated);
       setEditing(false);
+      setHistoryKey((k) => k + 1);
       if (updated.slug !== params.entitySlug)
         router.replace(
           `/projects/${params.slug}/entities/organizations/${updated.slug}`,
         );
-    } catch {
-      setError("Failed to save");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to save");
     } finally {
       setSaving(false);
     }
@@ -219,8 +238,8 @@ export default function OrganizationDetailPage() {
         method: "DELETE",
       });
       router.push(`/projects/${params.slug}/entities/organizations`);
-    } catch {
-      setError("Failed to delete");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to delete");
     }
   };
 
@@ -242,8 +261,9 @@ export default function OrganizationDetailPage() {
       setEntity(updated);
       setAddMemberSlug("");
       setAddMemberRole("");
-    } catch {
-      setError("Failed to add member");
+      setHistoryKey((k) => k + 1);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to add member");
     } finally {
       setAddingMember(false);
     }
@@ -258,8 +278,11 @@ export default function OrganizationDetailPage() {
         { method: "DELETE" },
       );
       setReloadKey((k) => k + 1);
-    } catch {
-      setError("Failed to remove member");
+      setHistoryKey((k) => k + 1);
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Failed to remove member",
+      );
     }
   };
 
@@ -269,7 +292,17 @@ export default function OrganizationDetailPage() {
         <p className="text-muted-foreground">Loading...</p>
       </div>
     );
-  if (!entity)
+  if (loadError && !entity)
+    return (
+      <LoadFailure
+        message={loadError}
+        onRetry={() => {
+          setLoading(true);
+          setReloadKey((k) => k + 1);
+        }}
+      />
+    );
+  if (notFound || !entity)
     return (
       <div className="flex items-center justify-center py-24">
         <p className="text-muted-foreground">Organization not found</p>
@@ -557,6 +590,8 @@ export default function OrganizationDetailPage() {
           projectSlug={params.slug}
           targetModel="Entity"
           targetId={entity.id}
+          reloadKey={historyKey}
+          onUndone={() => setReloadKey((k) => k + 1)}
         />
       </div>
     </div>

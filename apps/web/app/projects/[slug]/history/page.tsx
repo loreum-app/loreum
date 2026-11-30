@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
 import {
   Select,
@@ -19,22 +19,10 @@ import {
   CardTitle,
 } from "@loreum/ui/card";
 import { History, ChevronLeft, ChevronRight, Undo2 } from "lucide-react";
-import { UndoPreviewDialog } from "@/components/undo-preview-dialog";
-
-interface LedgerEntry {
-  id: string;
-  createdAt: string;
-  operation: "CREATE" | "UPDATE" | "DELETE" | "UNDO";
-  targetModel: string;
-  targetId: string;
-  beforeData: Record<string, unknown> | null;
-  afterData: Record<string, unknown> | null;
-  undoneByEntryId: string | null;
-  undoOfEntryId: string | null;
-  actorType: string;
-  actorId: string;
-  actorLabel: string | null;
-}
+import {
+  UndoPreviewDialog,
+  type LedgerEntry,
+} from "@/components/undo-preview-dialog";
 
 interface HistoryResponse {
   entries: LedgerEntry[];
@@ -63,6 +51,9 @@ const TARGET_MODELS = [
   "Work",
   "Chapter",
   "Scene",
+  "Tag",
+  "StyleGuide",
+  "EntityFieldSchema",
   "Project",
 ];
 
@@ -98,8 +89,10 @@ export default function HistoryPage() {
   const params = useParams<{ slug: string }>();
   const [data, setData] = useState<HistoryResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [undoing, setUndoing] = useState<string | null>(null);
+  const [undoError, setUndoError] = useState<string | null>(null);
   const [previewEntry, setPreviewEntry] = useState<LedgerEntry | null>(null);
   const [filterModel, setFilterModel] = useState("all");
   const [refreshKey, setRefreshKey] = useState(0);
@@ -114,10 +107,15 @@ export default function HistoryPage() {
 
     api<HistoryResponse>(`/projects/${params.slug}/history?${qs}`)
       .then((res) => {
-        if (!stale) setData(res);
+        if (stale) return;
+        setData(res);
+        setLoadError(null);
       })
-      .catch(() => {
-        if (!stale) setData({ entries: [], total: 0 });
+      .catch((err) => {
+        if (stale) return;
+        setLoadError(
+          err instanceof ApiError ? err.message : "Couldn't load history",
+        );
       })
       .finally(() => {
         if (!stale) setLoading(false);
@@ -130,16 +128,24 @@ export default function HistoryPage() {
 
   const totalPages = data ? Math.ceil(data.total / PAGE_SIZE) : 0;
 
+  const openPreview = (entry: LedgerEntry) => {
+    setUndoError(null);
+    setPreviewEntry(entry);
+  };
+
   const handleUndo = async (entryId: string) => {
     setUndoing(entryId);
+    setUndoError(null);
     try {
       await api(`/projects/${params.slug}/history/${entryId}/undo`, {
         method: "POST",
       });
       setPreviewEntry(null);
       setRefreshKey((k) => k + 1);
-    } catch {
-      // Entry stays in its current state; the user sees it has not changed
+    } catch (err) {
+      setUndoError(
+        err instanceof ApiError ? err.message : "Couldn't undo this change",
+      );
     } finally {
       setUndoing(null);
     }
@@ -191,7 +197,17 @@ export default function HistoryPage() {
         )}
       </div>
 
-      {data && data.entries.length === 0 ? (
+      {loadError ? (
+        <div
+          role="alert"
+          className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed py-16"
+        >
+          <p className="text-sm text-destructive">{loadError}</p>
+          <Button variant="outline" onClick={() => setRefreshKey((k) => k + 1)}>
+            Retry
+          </Button>
+        </div>
+      ) : data && data.entries.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-16">
           <History className="mb-4 h-10 w-10 text-muted-foreground" />
           <p className="mb-2 text-lg font-medium">No history yet</p>
@@ -204,7 +220,8 @@ export default function HistoryPage() {
           <div className="space-y-3">
             {data?.entries.map((entry) => {
               const isUndone = !!entry.undoneByEntryId;
-              const canUndo = !isUndone && entry.operation !== "UNDO";
+              const canUndo =
+                !isUndone && entry.operation !== "UNDO" && entry.reversible;
 
               return (
                 <Card
@@ -237,7 +254,7 @@ export default function HistoryPage() {
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => setPreviewEntry(entry)}
+                          onClick={() => openPreview(entry)}
                           disabled={undoing === entry.id}
                         >
                           <Undo2 className="mr-1 h-3.5 w-3.5" />
@@ -300,6 +317,7 @@ export default function HistoryPage() {
           if (previewEntry) handleUndo(previewEntry.id);
         }}
         confirming={!!undoing}
+        error={undoError}
       />
     </div>
   );

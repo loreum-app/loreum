@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import {
   EntityTags,
   RelationshipsSection,
@@ -11,7 +11,12 @@ import {
   RichTextSection,
   mergeRelationships,
 } from "../../_components/entity-sections";
-import { CustomFieldsSection } from "../../_components/custom-fields-section";
+import {
+  CustomFieldsSection,
+  changedCustomFields,
+  type CustomFieldValues,
+} from "../../_components/custom-fields-section";
+import { LoadFailure } from "@/components/load-failure";
 import { HistorySection } from "@/components/history-section";
 import { DetailPageHeader } from "@/components/detail-page-header";
 import {
@@ -134,6 +139,10 @@ export default function CharacterDetailPage() {
   const router = useRouter();
   const [entity, setEntity] = useState<EntityHub | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [notFound, setNotFound] = useState(false);
+  // Bumped after a save so the history list shows the new entry.
+  const [historyKey, setHistoryKey] = useState(0);
   // Bumped to refetch after a relationship is edited or deleted.
   const [reloadKey, setReloadKey] = useState(0);
   const [editing, setEditing] = useState(false);
@@ -151,9 +160,9 @@ export default function CharacterDetailPage() {
   const [editAge, setEditAge] = useState("");
   const [editRole, setEditRole] = useState("");
   const [editVoiceNotes, setEditVoiceNotes] = useState("");
-  const [editCustomFields, setEditCustomFields] = useState<
-    Record<string, string>
-  >({});
+  const [editCustomFields, setEditCustomFields] = useState<CustomFieldValues>(
+    {},
+  );
 
   useEffect(() => {
     api<EntityHub>(`/projects/${params.slug}/entities/${params.entitySlug}`)
@@ -165,8 +174,18 @@ export default function CharacterDetailPage() {
           return;
         }
         setEntity(data);
+        setLoadError(null);
+        setNotFound(false);
       })
-      .catch(() => setEntity(null))
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 404) {
+          setNotFound(true);
+        } else {
+          setLoadError(
+            err instanceof ApiError ? err.message : "Couldn't load character",
+          );
+        }
+      })
       .finally(() => setLoading(false));
   }, [params.slug, params.entitySlug, router, reloadKey]);
 
@@ -183,12 +202,7 @@ export default function CharacterDetailPage() {
     setEditAge(entity.character?.age ?? "");
     setEditRole(entity.character?.role ?? "");
     setEditVoiceNotes(entity.character?.voiceNotes ?? "");
-    const cf = entity.character?.customFields ?? {};
-    setEditCustomFields(
-      Object.fromEntries(
-        Object.entries(cf).map(([k, v]) => [k, String(v ?? "")]),
-      ),
-    );
+    setEditCustomFields(entity.character?.customFields ?? {});
     setEditing(true);
   };
 
@@ -196,6 +210,10 @@ export default function CharacterDetailPage() {
     if (!entity) return;
     setSaving(true);
     setError(null);
+    const customFields = changedCustomFields(
+      entity.character?.customFields ?? {},
+      editCustomFields,
+    );
     try {
       const updated = await api<EntityHub>(
         `/projects/${params.slug}/entities/${entity.slug}`,
@@ -214,20 +232,21 @@ export default function CharacterDetailPage() {
               age: editAge.trim() || null,
               role: editRole || null,
               voiceNotes: editVoiceNotes.trim() || null,
-              customFields: editCustomFields,
+              ...(Object.keys(customFields).length > 0 && { customFields }),
             },
           }),
         },
       );
       setEntity(updated);
       setEditing(false);
+      setHistoryKey((k) => k + 1);
       if (updated.slug !== params.entitySlug) {
         router.replace(
           `/projects/${params.slug}/entities/characters/${updated.slug}`,
         );
       }
-    } catch {
-      setError("Failed to save");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to save");
     } finally {
       setSaving(false);
     }
@@ -240,8 +259,8 @@ export default function CharacterDetailPage() {
         method: "DELETE",
       });
       router.push(`/projects/${params.slug}/entities/characters`);
-    } catch {
-      setError("Failed to delete");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to delete");
     }
   };
 
@@ -251,7 +270,17 @@ export default function CharacterDetailPage() {
         <p className="text-muted-foreground">Loading...</p>
       </div>
     );
-  if (!entity)
+  if (loadError && !entity)
+    return (
+      <LoadFailure
+        message={loadError}
+        onRetry={() => {
+          setLoading(true);
+          setReloadKey((k) => k + 1);
+        }}
+      />
+    );
+  if (notFound || !entity)
     return (
       <div className="flex items-center justify-center py-24">
         <p className="text-muted-foreground">Character not found</p>
@@ -399,6 +428,8 @@ export default function CharacterDetailPage() {
           projectSlug={params.slug}
           targetModel="Entity"
           targetId={entity.id}
+          reloadKey={historyKey}
+          onUndone={() => setReloadKey((k) => k + 1)}
         />
       </div>
     </div>
