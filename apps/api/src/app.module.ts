@@ -23,6 +23,7 @@ import { StoryboardModule } from "./storyboard/storyboard.module";
 import { StyleGuideModule } from "./style-guide/style-guide.module";
 import { McpModule } from "./mcp/mcp.module";
 import { AuditModule } from "./audit/audit.module";
+import { ReferencesModule } from "./references/references.module";
 import { AppController } from "./app.controller";
 
 @Module({
@@ -57,6 +58,7 @@ import { AppController } from "./app.controller";
     RelationshipsModule,
     TimelineModule,
     LoreModule,
+    ReferencesModule,
     StoryboardModule,
     StyleGuideModule,
     SearchModule,

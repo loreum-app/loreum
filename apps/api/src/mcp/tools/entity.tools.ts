@@ -151,6 +151,7 @@ export function registerEntityTools(
       description:
         "Everything about one entity: all text fields (including secrets and notes), relationships in both directions, timeline events it appears in, linked lore articles, tags, and organization membership.",
       access: "read",
+      linkedFrom: "Entity",
       input: z.object({ entitySlug: slugArg("entity") }),
     },
     async ({ entitySlug }) => {
@@ -200,6 +201,7 @@ export function registerEntityTools(
       description:
         "Create a character, location, organization, or item. Returns the new entity including its slug. Check with search_project first to avoid duplicates.",
       access: "write",
+      references: "Entity",
       input: z.object({
         type: z.enum(ENTITY_TYPES),
         name: z.string().min(1).max(100),
@@ -223,6 +225,7 @@ export function registerEntityTools(
       description:
         "Partially update an entity. Only the fields you pass change; renaming may change the slug (the response includes the current slug). Tags replace the existing tag set when provided.",
       access: "write",
+      references: "Entity",
       idempotent: true,
       input: z.object({
         entitySlug: slugArg("entity"),

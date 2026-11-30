@@ -66,10 +66,23 @@ pnpm build
 # Run database migrations
 pnpm --filter api db:migrate
 
+# One-off backfills that a release asks for (safe to re-run)
+pnpm --filter api db:backfill-references
+
 # Start production
 pnpm --filter api start
 pnpm --filter web start
 ```
+
+### Backfills
+
+Some releases add an index over existing content and ask for a one-off backfill
+after migrating. Each backfill is idempotent, so running it twice, or on a
+fresh database, is harmless.
+
+| Release                           | Command                                    | What it does                                                                                                                                                     |
+| --------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| References (`content_references`) | `pnpm --filter api db:backfill-references` | Indexes `[[...]]` references in existing entities, lore, events, and storyboard text so backlinks and rename rewriting cover content written before the release. |
 
 ## CI/CD
 

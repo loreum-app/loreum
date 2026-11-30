@@ -20,12 +20,12 @@ enum Role {
 }
 
 model User {
-  id        String   @id @default(cuid())
-  email     String   @unique
+  id        String  @id @default(cuid())
+  email     String  @unique
   name      String?
-  username  String   @unique
+  username  String  @unique
   avatarUrl String?
-  roles     Role[]   @default([USER])
+  roles     Role[]  @default([USER])
 
   lastActiveAt DateTime?
   createdAt    DateTime  @default(now())
@@ -132,13 +132,14 @@ enum Visibility {
 }
 
 model Project {
-  id          String     @id @default(cuid())
-  name        String
-  slug        String     @unique
-  description String?    @db.Text
-  visibility  Visibility @default(PRIVATE)
-  ownerId     String
-  graphLayout Json?
+  id                String             @id @default(cuid())
+  contentReferences ContentReference[]
+  name              String
+  slug              String             @unique
+  description       String?            @db.Text
+  visibility        Visibility         @default(PRIVATE)
+  ownerId           String
+  graphLayout       Json?
 
   timelineMode        String  @default("standard")
   timelineStart       Float?
@@ -184,17 +185,18 @@ model Project {
 // ── Entity (base for all world objects) ──
 
 model Entity {
-  id          String     @id @default(cuid())
-  projectId   String
-  type        EntityType
-  name        String
-  slug        String
-  summary     String?    @db.Text
-  description String?    @db.Text
-  backstory   String?    @db.Text
-  secrets     String?    @db.Text
-  notes       String?    @db.Text
-  imageUrl    String?
+  id             String             @id @default(cuid())
+  referencesFrom ContentReference[] @relation("ReferenceFromEntity")
+  projectId      String
+  type           EntityType
+  name           String
+  slug           String
+  summary        String?            @db.Text
+  description    String?            @db.Text
+  backstory      String?            @db.Text
+  secrets        String?            @db.Text
+  notes          String?            @db.Text
+  imageUrl       String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -208,16 +210,16 @@ model Entity {
   item         Item?
 
   // Shared relations
-  sourceRelationships   Relationship[] @relation("SourceEntity")
-  targetRelationships   Relationship[] @relation("TargetEntity")
+  sourceRelationships   Relationship[]        @relation("SourceEntity")
+  targetRelationships   Relationship[]        @relation("TargetEntity")
   timelineEventEntities TimelineEventEntity[]
   loreArticleEntities   LoreArticleEntity[]
   entityTags            EntityTag[]
 
   // Storyboard
-  locationScenes     Scene[]            @relation("SceneLocation")
-  plotPointLocations PlotPoint[]        @relation("PlotPointLocation")
-  plotPointEntities  PlotPointEntity[]  @relation("PlotPointEntities")
+  locationScenes     Scene[]           @relation("SceneLocation")
+  plotPointLocations PlotPoint[]       @relation("PlotPointLocation")
+  plotPointEntities  PlotPointEntity[] @relation("PlotPointEntities")
   sceneCharacters    SceneCharacter[]
 
   searchVector Unsupported("tsvector")?
@@ -230,13 +232,13 @@ model Entity {
 // ── Extension tables ──
 
 model Character {
-  entityId     String @id
+  entityId     String  @id
   status       String? // alive, deceased, unknown, dormant, distributed
   species      String? // human, synth, ai, hybrid
   age          String?
   role         String? // protagonist, antagonist, deuteragonist, supporting, minor
   voiceNotes   String? @db.Text
-  customFields Json   @default("{}")
+  customFields Json    @default("{}")
 
   entity         Entity      @relation(fields: [entityId], references: [id], onDelete: Cascade)
   orgMemberships OrgMember[]
@@ -245,13 +247,13 @@ model Character {
 }
 
 model Location {
-  entityId     String @id
+  entityId     String  @id
   mapId        String?
   x            Float?
   y            Float?
   region       String?
   condition    String? // ruins, partially_restored, functional, fortified, overgrown, contested
-  customFields Json   @default("{}")
+  customFields Json    @default("{}")
 
   entity Entity @relation(fields: [entityId], references: [id], onDelete: Cascade)
   map    Map?   @relation(fields: [mapId], references: [id], onDelete: SetNull)
@@ -260,12 +262,12 @@ model Location {
 }
 
 model Organization {
-  entityId     String @id
+  entityId     String  @id
   parentOrgId  String?
   ideology     String? @db.Text
   territory    String?
   status       String? // active, dissolved, underground, emerging
-  customFields Json   @default("{}")
+  customFields Json    @default("{}")
 
   entity    Entity         @relation(fields: [entityId], references: [id], onDelete: Cascade)
   parentOrg Organization?  @relation("OrgHierarchy", fields: [parentOrgId], references: [entityId], onDelete: SetNull)
@@ -299,7 +301,7 @@ model Item {
 }
 
 model ItemType {
-  id          String @id @default(cuid())
+  id          String  @id @default(cuid())
   projectId   String
   name        String
   slug        String
@@ -382,19 +384,20 @@ model Era {
 }
 
 model TimelineEvent {
-  id           String  @id @default(cuid())
-  projectId    String
-  name         String
-  description  String? @db.Text
-  date         String
-  dateValue    Float?
-  endDate      String?
-  endDateValue Float?
-  sortOrder    Int
-  periodStart  String?
-  periodEnd    String?
-  significance String  @default("moderate")
-  eraId        String?
+  id             String             @id @default(cuid())
+  referencesFrom ContentReference[] @relation("ReferenceFromTimelineEvent")
+  projectId      String
+  name           String
+  description    String?            @db.Text
+  date           String
+  dateValue      Float?
+  endDate        String?
+  endDateValue   Float?
+  sortOrder      Int
+  periodStart    String?
+  periodEnd      String?
+  significance   String             @default("moderate")
+  eraId          String?
 
   createdAt DateTime @default(now())
 
@@ -424,21 +427,22 @@ model TimelineEventEntity {
 // ── Lore ──
 
 model LoreArticle {
-  id              String  @id @default(cuid())
+  id              String             @id @default(cuid())
+  referencesFrom  ContentReference[] @relation("ReferenceFromLoreArticle")
   projectId       String
   title           String
   slug            String
-  content         String  @db.Text
+  content         String             @db.Text
   category        String?
   parentArticleId String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  project        Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  parentArticle  LoreArticle?        @relation("LoreArticleHierarchy", fields: [parentArticleId], references: [id], onDelete: SetNull)
-  childArticles  LoreArticle[]       @relation("LoreArticleHierarchy")
-  entities       LoreArticleEntity[]
+  project       Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  parentArticle LoreArticle?        @relation("LoreArticleHierarchy", fields: [parentArticleId], references: [id], onDelete: SetNull)
+  childArticles LoreArticle[]       @relation("LoreArticleHierarchy")
+  entities      LoreArticleEntity[]
 
   loreArticleTags LoreArticleTag[]
 
@@ -504,14 +508,15 @@ model LoreArticleTag {
 // ============================================================================
 
 model Plotline {
-  id                String  @id @default(cuid())
+  id                String             @id @default(cuid())
+  referencesFrom    ContentReference[] @relation("ReferenceFromPlotline")
   projectId         String
   name              String
   slug              String
-  description       String? @db.Text
-  thematicStatement String? @db.Text
+  description       String?            @db.Text
+  thematicStatement String?            @db.Text
   parentPlotlineId  String?
-  sortOrder         Int     @default(0)
+  sortOrder         Int                @default(0)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -528,11 +533,12 @@ model Plotline {
 }
 
 model PlotPoint {
-  id              String  @id @default(cuid())
+  id              String             @id @default(cuid())
+  referencesFrom  ContentReference[] @relation("ReferenceFromPlotPoint")
   plotlineId      String
   sequenceNumber  Int
   title           String
-  description     String? @db.Text
+  description     String?            @db.Text
   label           String?
   sceneId         String?
   timelineEventId String?
@@ -541,10 +547,10 @@ model PlotPoint {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  plotline      Plotline       @relation(fields: [plotlineId], references: [id], onDelete: Cascade)
-  scene         Scene?         @relation(fields: [sceneId], references: [id], onDelete: SetNull)
-  timelineEvent TimelineEvent? @relation(fields: [timelineEventId], references: [id], onDelete: SetNull)
-  location      Entity?        @relation("PlotPointLocation", fields: [locationId], references: [id], onDelete: SetNull)
+  plotline      Plotline          @relation(fields: [plotlineId], references: [id], onDelete: Cascade)
+  scene         Scene?            @relation(fields: [sceneId], references: [id], onDelete: SetNull)
+  timelineEvent TimelineEvent?    @relation(fields: [timelineEventId], references: [id], onDelete: SetNull)
+  location      Entity?           @relation("PlotPointLocation", fields: [locationId], references: [id], onDelete: SetNull)
   entities      PlotPointEntity[]
 
   @@index([plotlineId, sequenceNumber])
@@ -564,14 +570,15 @@ model PlotPointEntity {
 }
 
 model Work {
-  id                 String  @id @default(cuid())
+  id                 String             @id @default(cuid())
+  referencesFrom     ContentReference[] @relation("ReferenceFromWork")
   projectId          String
   title              String
   slug               String
   chronologicalOrder Int
   releaseOrder       Int
-  synopsis           String? @db.Text
-  status             String  @default("concept")
+  synopsis           String?            @db.Text
+  status             String             @default("concept")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -584,11 +591,12 @@ model Work {
 }
 
 model Chapter {
-  id             String  @id @default(cuid())
+  id             String             @id @default(cuid())
+  referencesFrom ContentReference[] @relation("ReferenceFromChapter")
   workId         String
   title          String
   sequenceNumber Int
-  notes          String? @db.Text
+  notes          String?            @db.Text
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -601,13 +609,14 @@ model Chapter {
 }
 
 model Scene {
-  id              String  @id @default(cuid())
+  id              String             @id @default(cuid())
+  referencesFrom  ContentReference[] @relation("ReferenceFromScene")
   chapterId       String
   title           String?
   sequenceNumber  Int
-  description     String? @db.Text
-  content         String? @db.Text
-  styleNotes      String? @db.Text
+  description     String?            @db.Text
+  content         String?            @db.Text
+  styleNotes      String?            @db.Text
   plotlineId      String?
   locationId      String?
   timelineEventId String?
@@ -644,16 +653,16 @@ model SceneCharacter {
 // ============================================================================
 
 model StyleGuide {
-  projectId    String  @id
-  pov          String? // first, second, third-limited, third-omniscient
-  tense        String? // past, present
-  voice        String? @db.Text
-  tone         String? @db.Text
-  pacing       String? @db.Text
+  projectId     String  @id
+  pov           String? // first, second, third-limited, third-omniscient
+  tense         String? // past, present
+  voice         String? @db.Text
+  tone          String? @db.Text
+  pacing        String? @db.Text
   dialogueRules String? @db.Text
-  proseStyle   String? @db.Text
-  vocabulary   String? @db.Text
-  customRules  String? @db.Text
+  proseStyle    String? @db.Text
+  vocabulary    String? @db.Text
+  customRules   String? @db.Text
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -668,7 +677,7 @@ model StyleGuide {
 // ============================================================================
 
 model Map {
-  id       String @id @default(cuid())
+  id        String @id @default(cuid())
   projectId String
   name      String
   slug      String
@@ -734,10 +743,13 @@ model LedgerEntry {
   // Rows needed to reverse UPDATE/DELETE entries; display data stays in
   // before/afterData. Null for entries that are not reversible.
   restoreData Json?
-  reversible  Boolean @default(false)
+  reversible  Boolean         @default(false)
 
   undoneByEntryId String?
   undoOfEntryId   String?
+  // Entries written by one user action share this id, e.g. a rename and the
+  // reference rewrites it caused; undoing the action undoes all of them.
+  operationId     String?
 
   undoneByEntry LedgerEntry?  @relation("UndoLink", fields: [undoneByEntryId], references: [id])
   undoTargets   LedgerEntry[] @relation("UndoLink")
@@ -751,6 +763,7 @@ model LedgerEntry {
   @@index([projectId, createdAt])
   @@index([projectId, targetModel, targetId])
   @@index([undoneByEntryId])
+  @@index([operationId])
   @@map("ledger_entries")
 }
 
@@ -924,4 +937,61 @@ model Notification {
   @@index([userId, read])
   @@index([createdAt])
   @@map("notifications")
+}
+
+/// One [[...]] reference found in a record's body text. Rebuilt for a record
+/// whenever it is written. What a reference points at is resolved when read,
+/// against current names, so creating, renaming, or deleting a target never
+/// leaves stale rows. Exactly one of the source foreign keys is set; it
+/// cascades, so a deleted record takes its references with it.
+model ContentReference {
+  id          String   @id @default(cuid())
+  projectId   String
+  sourceModel String
+  sourceId    String
+  field       String
+  /// Offset of the reference in the field's text.
+  position    Int
+  /// The target as written, e.g. "Location:Saltmere".
+  target      String
+  label       String?
+  /// referenceKey() of the whole target.
+  targetKey   String
+  /// referenceKey() of the part after the first ":", when there is one.
+  nameKey     String?
+  /// Found in a field never shown publicly (an entity's secrets).
+  isPrivate   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  entityId        String?
+  loreArticleId   String?
+  timelineEventId String?
+  plotlineId      String?
+  plotPointId     String?
+  workId          String?
+  chapterId       String?
+  sceneId         String?
+
+  project       Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  entity        Entity?        @relation("ReferenceFromEntity", fields: [entityId], references: [id], onDelete: Cascade)
+  loreArticle   LoreArticle?   @relation("ReferenceFromLoreArticle", fields: [loreArticleId], references: [id], onDelete: Cascade)
+  timelineEvent TimelineEvent? @relation("ReferenceFromTimelineEvent", fields: [timelineEventId], references: [id], onDelete: Cascade)
+  plotline      Plotline?      @relation("ReferenceFromPlotline", fields: [plotlineId], references: [id], onDelete: Cascade)
+  plotPoint     PlotPoint?     @relation("ReferenceFromPlotPoint", fields: [plotPointId], references: [id], onDelete: Cascade)
+  work          Work?          @relation("ReferenceFromWork", fields: [workId], references: [id], onDelete: Cascade)
+  chapter       Chapter?       @relation("ReferenceFromChapter", fields: [chapterId], references: [id], onDelete: Cascade)
+  scene         Scene?         @relation("ReferenceFromScene", fields: [sceneId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, targetKey])
+  @@index([projectId, nameKey])
+  @@index([sourceModel, sourceId])
+  @@index([entityId])
+  @@index([loreArticleId])
+  @@index([timelineEventId])
+  @@index([plotlineId])
+  @@index([plotPointId])
+  @@index([workId])
+  @@index([chapterId])
+  @@index([sceneId])
+  @@map("content_references")
 }

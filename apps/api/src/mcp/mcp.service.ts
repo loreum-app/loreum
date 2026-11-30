@@ -4,6 +4,7 @@ import {
   OnModuleDestroy,
   OnModuleInit,
 } from "@nestjs/common";
+import { ReferencesService } from "../references/references.service";
 import { Request, Response } from "express";
 import { McpServer, createMcpHandler } from "@modelcontextprotocol/server";
 import type { McpHttpHandler } from "@modelcontextprotocol/server";
@@ -69,6 +70,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private tagsService: TagsService,
     private searchService: SearchService,
     private styleGuideService: StyleGuideService,
+    private referencesService: ReferencesService,
     private config: AppConfig,
   ) {}
 
@@ -122,7 +124,12 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       },
     );
 
-    const reg = new ToolRegistrar(server, ctx, this.logger);
+    const reg = new ToolRegistrar(
+      server,
+      ctx,
+      this.logger,
+      this.referencesService,
+    );
 
     // Registration order is the tools/list order; keep it stable so clients
     // can cache the list and LLM prompt caches hit.

@@ -99,6 +99,7 @@ export function registerTimelineTools(
       description:
         "One timeline event in full, including description and involved entities.",
       access: "read",
+      linkedFrom: "TimelineEvent",
       input: z.object({ eventId: idArg("timeline event") }),
     },
     async ({ eventId }) =>
@@ -123,6 +124,7 @@ export function registerTimelineTools(
       title: "Create timeline event",
       description: `Add an event to the world's history. sortOrder defaults to the end of the timeline. Link the entities involved with entitySlugs. ${DATE_GUIDE_HINT}`,
       access: "write",
+      references: "TimelineEvent",
       input: z.object({
         ...eventFields,
         name: z.string().min(1).max(200),
@@ -153,6 +155,7 @@ export function registerTimelineTools(
       description:
         "Partially update a timeline event. entitySlugs replaces the involved-entity set when provided.",
       access: "write",
+      references: "TimelineEvent",
       idempotent: true,
       input: z.object({
         eventId: idArg("timeline event"),

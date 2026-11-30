@@ -9,6 +9,20 @@ import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { AuditContext } from "./audit.types";
+import { referenceKey } from "@loreum/references";
+import {
+  isRenameableModel,
+  isSourceModel,
+  reindexSource,
+  RenameableModel,
+  SourceModel,
+} from "../references/reference-index";
+import {
+  applyRewrite,
+  nameOf,
+  planRenameRewrites,
+  writtenTargets,
+} from "../references/reference-rewrite";
 import {
   captureRecord,
   compactForStorage,
@@ -21,6 +35,7 @@ import {
   restoreDeleted,
   restoreUpdated,
   StoredRestore,
+  Table,
   Tx,
   viewOf,
 } from "./record-snapshot";
@@ -36,6 +51,11 @@ export interface LedgerRecordInput {
   before?: RecordSnapshot | null;
   /** State after the change; captured automatically when omitted. */
   after?: RecordSnapshot | null;
+  /**
+   * Groups entries that one action wrote, e.g. a rename and the reference
+   * rewrites it caused. The group's first entry carries its own id here.
+   */
+  operationId?: string;
 }
 
 /**
@@ -90,20 +110,51 @@ export class AuditLedgerService {
   ): Promise<T> {
     const touchedProjects = new Set<string>();
     const result = await this.prisma.$transaction(async (tx) => {
+      // Names of records locked for update, so a write that renames one can
+      // rewrite the references that used the old name.
+      const priorNames = new Map<string, string | null>();
+
       const ledger: LedgerWriter = {
         enabled: audit !== undefined,
         capture: async (projectId, model, targetId, purpose) => {
           const ref = { projectId, model, targetId };
           await lockRecord(tx, ref);
+          if (purpose === "update" && isRenameableModel(model)) {
+            priorNames.set(
+              `${model}:${targetId}`,
+              await nameOf(tx, model, targetId),
+            );
+          }
           if (!audit) return null;
           return captureRecord(tx, ref, {
             dependents: purpose === "delete",
           });
         },
         record: async (input) => {
-          if (!audit) return;
-          await this.appendEntry(tx, input, audit);
-          touchedProjects.add(input.projectId);
+          const rename = await renameOf(tx, input, priorNames);
+          let operationId = input.operationId;
+          if (audit) {
+            const id = await this.appendEntry(tx, input, audit);
+            touchedProjects.add(input.projectId);
+            if (rename && !operationId) {
+              operationId = id;
+              await tx.ledgerEntry.update({
+                where: { id },
+                data: { operationId },
+              });
+            }
+          }
+          if (input.operation !== "DELETE" && isSourceModel(input.model)) {
+            await reindexSource(
+              tx,
+              input.projectId,
+              input.model,
+              input.targetId,
+            );
+          }
+          if (rename) {
+            await rewriteReferences(tx, ledger, rename, operationId);
+          }
         },
       };
       return work(tx, ledger);
@@ -118,7 +169,7 @@ export class AuditLedgerService {
     tx: Tx,
     input: LedgerRecordInput,
     actor: AuditContext,
-  ): Promise<void> {
+  ): Promise<string> {
     const after =
       input.after !== undefined
         ? input.after
@@ -139,9 +190,10 @@ export class AuditLedgerService {
       isReversible(input.model, input.operation) &&
       (input.operation === "CREATE" || before !== null);
 
-    await tx.ledgerEntry.create({
+    const created = await tx.ledgerEntry.create({
       data: {
         projectId: input.projectId,
+        operationId: input.operationId ?? null,
         operation: input.operation,
         targetModel: input.model,
         targetId: input.targetId,
@@ -153,7 +205,9 @@ export class AuditLedgerService {
         actorId: actor.id,
         actorLabel: actor.label,
       },
+      select: { id: true },
     });
+    return created.id;
   }
 
   async findByProject(projectId: string, options?: FindOptions) {
@@ -187,7 +241,9 @@ export class AuditLedgerService {
   /**
    * Reverses the change an entry recorded and appends an UNDO entry, in one
    * transaction. The entry is claimed with a conditional update first, so of
-   * two concurrent undo requests exactly one reverses the change.
+   * two concurrent undo requests exactly one reverses the change. Undoing the
+   * first entry of an operation (a rename) also reverses the rest of it (the
+   * reference rewrites); every part is checked before anything changes.
    */
   async undo(projectId: string, entryId: string, actor: AuditContext) {
     return this.transact(actor, async (tx) => {
@@ -196,100 +252,40 @@ export class AuditLedgerService {
         select: { targetModel: true, targetId: true },
       });
       if (!found) throw new NotFoundException("Ledger entry not found");
-      const model = found.targetModel as LedgerModel;
-      const ref = { projectId, model, targetId: found.targetId };
 
       // Waits for any write or undo in flight on this record, so the checks
       // below see its committed result.
-      await lockRecord(tx, ref);
+      await lockRecord(tx, refOf(projectId, found));
       const entry = await tx.ledgerEntry.findFirstOrThrow({
         where: { id: entryId, projectId },
       });
-      if (entry.operation === "UNDO") {
-        throw new BadRequestException("An undo can't itself be undone.");
-      }
-      if (entry.undoneByEntryId) {
-        throw new ConflictException("This change has already been undone.");
-      }
-      if (!entry.reversible) {
-        throw new BadRequestException(
-          "This change can't be undone. It was recorded before undo was available, or it is a project creation.",
-        );
-      }
+      assertUndoable(entry);
 
-      const later = await tx.ledgerEntry.findFirst({
-        where: {
-          projectId,
-          targetModel: entry.targetModel,
-          targetId: entry.targetId,
-          createdAt: { gt: entry.createdAt },
-          operation: { not: "UNDO" },
-          undoneByEntryId: null,
-        },
-        select: { id: true },
-      });
-      if (later) {
-        throw new ConflictException(
-          "This item was changed after this entry; undo the later change first.",
-        );
+      const group =
+        entry.operationId === entry.id
+          ? await tx.ledgerEntry.findMany({
+              where: {
+                projectId,
+                operationId: entry.id,
+                id: { not: entry.id },
+                operation: { not: "UNDO" },
+                undoneByEntryId: null,
+              },
+              orderBy: { targetId: "asc" },
+            })
+          : [];
+      for (const member of group) {
+        await lockRecord(tx, refOf(projectId, member));
       }
 
-      const current = await captureRecord(tx, ref, {
-        dependents: entry.operation === "CREATE",
-      });
-
-      const undoEntry = await tx.ledgerEntry.create({
-        data: {
-          projectId,
-          operation: "UNDO",
-          targetModel: entry.targetModel,
-          targetId: entry.targetId,
-          beforeData: json(viewOf(current)),
-          afterData: Prisma.JsonNull,
-          undoOfEntryId: entry.id,
-          reversible: false,
-          actorType: actor.type,
-          actorId: actor.id,
-          actorLabel: actor.label,
-        },
-      });
-
-      const claimed = await tx.ledgerEntry.updateMany({
-        where: { id: entry.id, undoneByEntryId: null },
-        data: { undoneByEntryId: undoEntry.id },
-      });
-      if (claimed.count !== 1) {
-        throw new ConflictException("This change has already been undone.");
+      await assertNoLaterChange(tx, entry, entry.operationId, null);
+      for (const member of group) {
+        assertUndoable(member);
+        await assertNoLaterChange(tx, member, entry.id, describe(member));
       }
 
-      const stored = entry.restoreData as unknown as StoredRestore | null;
-      const restore =
-        stored &&
-        expandStored(
-          stored,
-          entry.beforeData as Record<string, unknown> | null,
-        );
-      switch (entry.operation) {
-        case "CREATE":
-          await deleteCreated(tx, current);
-          break;
-        case "UPDATE":
-          await restoreUpdated(tx, restore!);
-          break;
-        case "DELETE":
-          await restoreDeleted(tx, restore!);
-          break;
-      }
-
-      return tx.ledgerEntry.update({
-        where: { id: undoEntry.id },
-        data: {
-          afterData: json(
-            viewOf(await captureRecord(tx, ref, { dependents: false })),
-          ),
-        },
-        omit: { restoreData: true },
-      });
+      for (const member of group) await reverseEntry(tx, member, actor);
+      return reverseEntry(tx, entry, actor);
     });
   }
 
@@ -353,4 +349,233 @@ function json(
   value: object | null,
 ): Prisma.InputJsonValue | typeof Prisma.JsonNull {
   return value === null ? Prisma.JsonNull : (value as Prisma.InputJsonValue);
+}
+
+interface DetectedRename {
+  projectId: string;
+  model: RenameableModel;
+  targetId: string;
+  from: string;
+  to: string;
+}
+
+/** A write renamed the record when its name changed other than by case. */
+async function renameOf(
+  tx: Tx,
+  input: LedgerRecordInput,
+  priorNames: Map<string, string | null>,
+): Promise<DetectedRename | null> {
+  if (input.operation !== "UPDATE" || !isRenameableModel(input.model)) {
+    return null;
+  }
+  const key = `${input.model}:${input.targetId}`;
+  if (!priorNames.has(key)) return null;
+  const from = priorNames.get(key) ?? null;
+  priorNames.delete(key);
+  const to = await nameOf(tx, input.model, input.targetId);
+  if (from === null || to === null || referenceKey(from) === referenceKey(to)) {
+    return null;
+  }
+  return {
+    projectId: input.projectId,
+    model: input.model,
+    targetId: input.targetId,
+    from,
+    to,
+  };
+}
+
+/**
+ * Rewrites references that used a record's old name, one ledger entry per
+ * changed record, all in the rename's operation. Records are locked in id
+ * order so two renames touching the same records can't deadlock.
+ */
+async function rewriteReferences(
+  tx: Tx,
+  ledger: LedgerWriter,
+  rename: DetectedRename,
+  operationId: string | undefined,
+): Promise<void> {
+  for (const plan of await planRenameRewrites(tx, rename)) {
+    const before = await ledger.capture(
+      rename.projectId,
+      plan.model,
+      plan.id,
+      "update",
+    );
+    const written = await writtenTargets(tx, plan);
+    const changed = await applyRewrite(tx, plan, written);
+    if (!changed) continue;
+    await ledger.record({
+      projectId: rename.projectId,
+      operation: "UPDATE",
+      model: plan.model,
+      targetId: plan.id,
+      before,
+      operationId,
+    });
+  }
+}
+
+type EntryRow = Awaited<ReturnType<Tx["ledgerEntry"]["findFirstOrThrow"]>>;
+
+function refOf(
+  projectId: string,
+  entry: { targetModel: string; targetId: string },
+) {
+  return {
+    projectId,
+    model: entry.targetModel as LedgerModel,
+    targetId: entry.targetId,
+  };
+}
+
+function assertUndoable(entry: EntryRow): void {
+  if (entry.operation === "UNDO") {
+    throw new BadRequestException("An undo can't itself be undone.");
+  }
+  if (entry.undoneByEntryId) {
+    throw new ConflictException("This change has already been undone.");
+  }
+  if (!entry.reversible) {
+    throw new BadRequestException(
+      "This change can't be undone. It was recorded before undo was available, or it is a project creation.",
+    );
+  }
+}
+
+/** What a member of an operation changed, for conflict messages. */
+function describe(entry: EntryRow): string {
+  const view = (entry.afterData ?? entry.beforeData) as Record<
+    string,
+    unknown
+  > | null;
+  const name = view?.name ?? view?.title;
+  return typeof name === "string" && name ? `"${name}"` : "a record it updated";
+}
+
+/**
+ * Refuses the undo when the record changed after this entry, other than by
+ * entries of the same operation.
+ */
+async function assertNoLaterChange(
+  tx: Tx,
+  entry: EntryRow,
+  operationId: string | null,
+  member: string | null,
+): Promise<void> {
+  const later = await tx.ledgerEntry.findFirst({
+    where: {
+      projectId: entry.projectId,
+      targetModel: entry.targetModel,
+      targetId: entry.targetId,
+      createdAt: { gt: entry.createdAt },
+      operation: { not: "UNDO" },
+      undoneByEntryId: null,
+      ...(operationId
+        ? { OR: [{ operationId: null }, { operationId: { not: operationId } }] }
+        : {}),
+    },
+    select: { id: true },
+  });
+  if (!later) return;
+  throw new ConflictException(
+    member
+      ? `This rename can't be undone: ${member} changed after the rename, so its links can't be put back safely. Undo that change first.`
+      : "This item was changed after this entry; undo the later change first.",
+  );
+}
+
+/** Reverses one entry: appends its UNDO entry, claims it, and restores. */
+async function reverseEntry(tx: Tx, entry: EntryRow, actor: AuditContext) {
+  const ref = refOf(entry.projectId, entry);
+  const current = await captureRecord(tx, ref, {
+    dependents: entry.operation === "CREATE",
+  });
+
+  const undoEntry = await tx.ledgerEntry.create({
+    data: {
+      projectId: entry.projectId,
+      operation: "UNDO",
+      targetModel: entry.targetModel,
+      targetId: entry.targetId,
+      beforeData: json(viewOf(current)),
+      afterData: Prisma.JsonNull,
+      undoOfEntryId: entry.id,
+      reversible: false,
+      actorType: actor.type,
+      actorId: actor.id,
+      actorLabel: actor.label,
+    },
+  });
+
+  const claimed = await tx.ledgerEntry.updateMany({
+    where: { id: entry.id, undoneByEntryId: null },
+    data: { undoneByEntryId: undoEntry.id },
+  });
+  if (claimed.count !== 1) {
+    throw new ConflictException("This change has already been undone.");
+  }
+
+  const stored = entry.restoreData as unknown as StoredRestore | null;
+  const restore =
+    stored &&
+    expandStored(stored, entry.beforeData as Record<string, unknown> | null);
+  switch (entry.operation) {
+    case "CREATE":
+      await deleteCreated(tx, current);
+      break;
+    case "UPDATE":
+      await restoreUpdated(tx, restore!);
+      break;
+    case "DELETE":
+      await restoreDeleted(tx, restore!);
+      break;
+  }
+  if (restore) await reindexRestored(tx, entry.projectId, restore);
+
+  return tx.ledgerEntry.update({
+    where: { id: undoEntry.id },
+    data: {
+      afterData: json(
+        viewOf(await captureRecord(tx, ref, { dependents: false })),
+      ),
+    },
+    omit: { restoreData: true },
+  });
+}
+
+/** Tables whose rows are, or belong to, records with referencing text. */
+const SOURCE_TABLES: Partial<Record<Table, [SourceModel, string]>> = {
+  entity: ["Entity", "id"],
+  character: ["Entity", "entityId"],
+  loreArticle: ["LoreArticle", "id"],
+  timelineEvent: ["TimelineEvent", "id"],
+  plotline: ["Plotline", "id"],
+  plotPoint: ["PlotPoint", "id"],
+  work: ["Work", "id"],
+  chapter: ["Chapter", "id"],
+  scene: ["Scene", "id"],
+};
+
+/** Rebuilds the reference index for every source record an undo put back. */
+async function reindexRestored(
+  tx: Tx,
+  projectId: string,
+  restore: RecordSnapshot,
+): Promise<void> {
+  const seen = new Set<string>();
+  for (const rows of [restore.rows, restore.cascade]) {
+    for (const [table, list] of Object.entries(rows)) {
+      const source = SOURCE_TABLES[table as Table];
+      if (!source || !list) continue;
+      const [model, key] = source;
+      for (const row of list) {
+        const id = row[key];
+        if (typeof id !== "string" || seen.has(`${model}:${id}`)) continue;
+        seen.add(`${model}:${id}`);
+        await reindexSource(tx, projectId, model, id);
+      }
+    }
+  }
 }
