@@ -113,28 +113,6 @@ export default async function FeaturePage({
         </ul>
       </section>
 
-      {feature.howItWorks && (
-        <section className="mt-24 border-t pt-16">
-          <SectionHeading
-            n="02"
-            eyebrow="Getting started"
-            title="How it works"
-          />
-          <ol className="mt-10 grid gap-10 sm:grid-cols-3">
-            {feature.howItWorks.map((step, i) => (
-              <li key={step}>
-                <span className="flex size-10 items-center justify-center rounded-lg border border-signal/60 font-mono text-sm text-signal shadow-[0_0_20px_-6px_var(--signal)]">
-                  {String(i + 1).padStart(2, "0")}
-                </span>
-                <p className="mt-5 max-w-[34ch] leading-relaxed text-muted-foreground">
-                  {step}
-                </p>
-              </li>
-            ))}
-          </ol>
-        </section>
-      )}
-
       <section className="mt-24 grid gap-12 border-t pt-16 lg:grid-cols-12">
         <div className="lg:col-span-4">
           <p className="eyebrow text-muted-foreground">Documentation</p>

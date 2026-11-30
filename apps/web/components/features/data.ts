@@ -40,7 +40,6 @@ export interface Feature {
   headline: string;
   lede: string;
   capabilities: { title: string; body: string }[];
-  howItWorks?: string[];
   related: FeatureSlug[];
   docs: { label: string; href: string };
 }
@@ -79,11 +78,6 @@ export const features: Feature[] = [
         title: "One overview",
         body: "The Entities page in each project shows every type with how many entities it holds.",
       },
-    ],
-    howItWorks: [
-      "Create a project and add characters, locations, and organizations from the sidebar.",
-      "Open Custom Fields on any built-in type to define the extra fields your world needs.",
-      "Add a custom type from the sidebar when something doesn't fit the built-in kinds.",
     ],
     related: ["knowledge-graph", "lore", "public-wiki"],
     docs: { label: "Worlds and entities", href: "/docs/worlds" },
@@ -299,11 +293,6 @@ export const features: Feature[] = [
         title: "Bring your own AI",
         body: "MCP access is free on every plan. You use your own AI account and its tokens.",
       },
-    ],
-    howItWorks: [
-      "Copy your project's MCP URL from its settings.",
-      "Add it as a connector in Claude, Cursor, or another MCP client.",
-      "Sign in with your Loreum account and approve read or read-and-write access.",
     ],
     related: ["change-history", "connections", "style-guide"],
     docs: { label: "Connect AI with MCP", href: "/docs/mcp" },

@@ -73,6 +73,7 @@ Design system spec: [2026-11-30-landing-page-redesign.md](superpowers/specs/2026
 - [ ] Workspace redesign: the signed-in app in the new design system, with image slots on every entity
 - [ ] Expand the Star Wars demo world as the public wiki showcase against Wookieepedia
 - [ ] Screenshots and README GIF, after the workspace redesign
+- [ ] Feature pages: a screenshot for each step of "How it works" (the text-only steps were removed; nobody reads them)
 - [ ] Smoke test: login > create project > create entity > view graph > storyboard flow
 - [ ] CI: run `db:seed` against the test database so seed drift fails the build (seed broke silently after #34)
 
