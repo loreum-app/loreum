@@ -14,7 +14,7 @@ import {
 } from "@loreum/ui/dialog";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
-import { Textarea } from "@loreum/ui/textarea";
+import { ReferenceTextarea } from "@/components/references/reference-textarea";
 
 interface CreateLoreArticleDialogProps {
   open: boolean;
@@ -95,10 +95,11 @@ export function CreateLoreArticleDialog({
             </div>
             <div className="space-y-2">
               <Label htmlFor="lore-content">Content</Label>
-              <Textarea
+              <ReferenceTextarea
+                projectSlug={projectSlug}
                 id="lore-content"
                 value={content}
-                onChange={(e) => setContent(e.target.value)}
+                onValueChange={(value) => setContent(value)}
                 placeholder="Write about this piece of lore..."
                 rows={6}
               />

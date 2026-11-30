@@ -6,12 +6,13 @@ import { api, ApiError } from "@/lib/api";
 import type { LoreArticle } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
-import { Textarea } from "@loreum/ui/textarea";
 import { Label } from "@loreum/ui/label";
 import { Card, CardContent } from "@loreum/ui/card";
-import { Markdown } from "@/components/markdown";
+import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
+import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { Combobox } from "@loreum/ui/combobox";
 import { HistorySection } from "@/components/history-section";
+import { LinkedFromSection } from "@/components/references/linked-from";
 
 import Link from "next/link";
 import type { LoreArticleSummary } from "@loreum/types";
@@ -317,15 +318,19 @@ export default function LoreArticlePage() {
 
       {/* Content */}
       {editing ? (
-        <Textarea
+        <ReferenceTextarea
+          projectSlug={params.slug}
+          aria-label="Article content"
           value={content}
-          onChange={(e) => setContent(e.target.value)}
+          onValueChange={setContent}
           className="min-h-[400px] font-mono text-sm"
         />
       ) : (
         <Card>
           <CardContent>
-            <Markdown>{article.content}</Markdown>
+            <ProjectReferenceMarkdown projectSlug={params.slug}>
+              {article.content}
+            </ProjectReferenceMarkdown>
           </CardContent>
         </Card>
       )}
@@ -476,6 +481,12 @@ export default function LoreArticlePage() {
 
       {/* Change History */}
       <div className="mt-6">
+        <LinkedFromSection
+          projectSlug={params.slug}
+          targetModel="LoreArticle"
+          targetId={article.id}
+          reloadKey={historyKey}
+        />
         <HistorySection
           projectSlug={params.slug}
           targetModel="LoreArticle"

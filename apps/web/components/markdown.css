@@ -106,3 +106,12 @@
 .markdown-content em {
   @apply italic;
 }
+
+/* [[...]] references */
+.markdown-content .reference-link {
+  @apply font-medium text-foreground underline decoration-primary/60 underline-offset-[3px] transition-colors hover:decoration-primary;
+}
+
+.markdown-content .reference-broken {
+  @apply cursor-help underline decoration-destructive/70 decoration-dashed underline-offset-[3px];
+}

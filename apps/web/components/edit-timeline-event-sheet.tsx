@@ -5,7 +5,8 @@ import { api } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
-import { Textarea } from "@loreum/ui/textarea";
+import { ReferenceTextarea } from "@/components/references/reference-textarea";
+import { LinkedFromSection } from "@/components/references/linked-from";
 import { DatePicker } from "@loreum/ui/date-picker";
 import {
   Select,
@@ -290,14 +291,20 @@ export function EditTimelineEventSheet({
 
           <div className="space-y-2">
             <Label htmlFor="edit-te-desc">Description</Label>
-            <Textarea
+            <ReferenceTextarea
+              projectSlug={projectSlug}
               id="edit-te-desc"
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onValueChange={(value) => setDescription(value)}
               rows={6}
             />
           </div>
           {error && <p className="text-sm text-destructive">{error}</p>}
+          <LinkedFromSection
+            projectSlug={projectSlug}
+            targetModel="TimelineEvent"
+            targetId={event.id}
+          />
         </div>
 
         <SheetFooter className="mt-6 flex justify-between px-4">

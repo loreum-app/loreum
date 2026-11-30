@@ -18,6 +18,7 @@ import {
 } from "../../_components/custom-fields-section";
 import { LoadFailure } from "@/components/load-failure";
 import { HistorySection } from "@/components/history-section";
+import { LinkedFromSection } from "@/components/references/linked-from";
 import { DetailPageHeader } from "@/components/detail-page-header";
 import {
   EntityFieldsCard,
@@ -425,6 +426,16 @@ export default function CharacterDetailPage() {
           onEditChange={setEditNotes}
           rows={4}
           placeholder="Personal notes..."
+        />
+
+        <LinkedFromSection
+          projectSlug={params.slug}
+
+          targetModel="Entity"
+
+          targetId={entity.id}
+
+          reloadKey={historyKey}
         />
 
         <HistorySection

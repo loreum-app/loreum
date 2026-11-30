@@ -22,6 +22,7 @@ import {
   mergeRelationships,
 } from "../../_components/entity-sections";
 import { HistorySection } from "@/components/history-section";
+import { LinkedFromSection } from "@/components/references/linked-from";
 import { LoadFailure } from "@/components/load-failure";
 import { DetailPageHeader } from "@/components/detail-page-header";
 
@@ -432,6 +433,16 @@ export default function ItemDetailPage() {
           onEditChange={setEditNotes}
           rows={4}
           placeholder="Personal notes..."
+        />
+
+        <LinkedFromSection
+          projectSlug={params.slug}
+
+          targetModel="Entity"
+
+          targetId={entity.id}
+
+          reloadKey={historyKey}
         />
 
         <HistorySection

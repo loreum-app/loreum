@@ -11,6 +11,7 @@ import { EditTimelineEventSheet } from "@/components/edit-timeline-event-sheet";
 import { TimelineGantt } from "@/components/timeline-gantt";
 import { TimelineConfigPanel } from "@/components/timeline-config-panel";
 import { Plus, Clock, List, BarChart3 } from "lucide-react";
+import { InlineReferences } from "@/components/references/inline-references";
 
 const significanceColors: Record<string, string> = {
   minor: "bg-slate-400",
@@ -144,7 +145,10 @@ export default function TimelinePage() {
                   </div>
                   {event.description && (
                     <CardDescription className="line-clamp-2">
-                      {event.description}
+                      <InlineReferences
+                        projectSlug={params.slug}
+                        text={event.description}
+                      />
                     </CardDescription>
                   )}
                   {(event.entities.length > 0 ||

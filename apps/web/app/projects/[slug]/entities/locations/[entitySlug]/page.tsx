@@ -17,6 +17,7 @@ import {
   type CustomFieldValues,
 } from "../../_components/custom-fields-section";
 import { HistorySection } from "@/components/history-section";
+import { LinkedFromSection } from "@/components/references/linked-from";
 import { LoadFailure } from "@/components/load-failure";
 import { DetailPageHeader } from "@/components/detail-page-header";
 import {
@@ -365,6 +366,16 @@ export default function LocationDetailPage() {
           onEditChange={setEditNotes}
           rows={4}
           placeholder="Personal notes..."
+        />
+
+        <LinkedFromSection
+          projectSlug={params.slug}
+
+          targetModel="Entity"
+
+          targetId={entity.id}
+
+          reloadKey={historyKey}
         />
 
         <HistorySection
