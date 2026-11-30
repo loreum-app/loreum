@@ -163,6 +163,7 @@ export default function CharacterDetailPage() {
   const [editCustomFields, setEditCustomFields] = useState<CustomFieldValues>(
     {},
   );
+  const [customFieldKeys, setCustomFieldKeys] = useState<string[]>([]);
 
   useEffect(() => {
     api<EntityHub>(`/projects/${params.slug}/entities/${params.entitySlug}`)
@@ -211,6 +212,7 @@ export default function CharacterDetailPage() {
     setSaving(true);
     setError(null);
     const customFields = changedCustomFields(
+      customFieldKeys,
       entity.character?.customFields ?? {},
       editCustomFields,
     );
@@ -362,6 +364,7 @@ export default function CharacterDetailPage() {
           editing={editing}
           editCustomFields={editCustomFields}
           onEditCustomFieldsChange={setEditCustomFields}
+          onSchemaKeysChange={setCustomFieldKeys}
         />
 
         <RichTextSection

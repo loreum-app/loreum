@@ -136,6 +136,7 @@ export default function OrganizationDetailPage() {
   const [editCustomFields, setEditCustomFields] = useState<CustomFieldValues>(
     {},
   );
+  const [customFieldKeys, setCustomFieldKeys] = useState<string[]>([]);
 
   const [characters, setCharacters] = useState<CharacterListItem[]>([]);
   const [addMemberSlug, setAddMemberSlug] = useState("");
@@ -193,6 +194,7 @@ export default function OrganizationDetailPage() {
     setSaving(true);
     setError(null);
     const customFields = changedCustomFields(
+      customFieldKeys,
       entity.organization?.customFields ?? {},
       editCustomFields,
     );
@@ -536,6 +538,7 @@ export default function OrganizationDetailPage() {
           editing={editing}
           editCustomFields={editCustomFields}
           onEditCustomFieldsChange={setEditCustomFields}
+          onSchemaKeysChange={setCustomFieldKeys}
         />
 
         <RichTextSection

@@ -28,16 +28,19 @@ interface FieldDefinition {
 export type CustomFieldValues = Record<string, unknown>;
 
 /**
- * The custom field changes to send on save: only keys whose value changed,
- * with emptied values as null. The API merges by key, so values for fields
- * that were removed from the schema are left alone instead of being rejected.
+ * The custom field changes to send on save: only fields in the current schema
+ * whose value changed, with emptied values as null. The API merges by key, so
+ * stored values for fields no longer in the schema are left alone.
  */
 export function changedCustomFields(
+  schemaKeys: readonly string[],
   original: CustomFieldValues,
   edited: CustomFieldValues,
 ): CustomFieldValues {
   const changes: CustomFieldValues = {};
-  for (const [key, value] of Object.entries(edited)) {
+  for (const key of schemaKeys) {
+    if (!(key in edited)) continue;
+    const value = edited[key];
     const empty =
       value === null ||
       value === "" ||
@@ -56,6 +59,8 @@ interface CustomFieldsSectionProps {
   editing: boolean;
   editCustomFields: CustomFieldValues;
   onEditCustomFieldsChange: (fields: CustomFieldValues) => void;
+  /** Receives the keys of the loaded schema, for changedCustomFields. */
+  onSchemaKeysChange?: (keys: string[]) => void;
 }
 
 const NO_OPTION = "__none__";
@@ -67,6 +72,7 @@ export function CustomFieldsSection({
   editing,
   editCustomFields,
   onEditCustomFieldsChange,
+  onSchemaKeysChange,
 }: CustomFieldsSectionProps) {
   const [schema, setSchema] = useState<FieldDefinition[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -79,8 +85,10 @@ export function CustomFieldsSection({
     )
       .then((data) => {
         if (stale) return;
-        setSchema(Array.isArray(data) ? data : []);
+        const fields = Array.isArray(data) ? data : [];
+        setSchema(fields);
         setLoadError(null);
+        onSchemaKeysChange?.(fields.map((f) => f.key));
       })
       .catch((err) => {
         if (stale) return;
@@ -93,7 +101,7 @@ export function CustomFieldsSection({
     return () => {
       stale = true;
     };
-  }, [projectSlug, entityType, attempt]);
+  }, [projectSlug, entityType, attempt, onSchemaKeysChange]);
 
   if (loadError) {
     return (

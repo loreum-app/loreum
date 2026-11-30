@@ -135,6 +135,7 @@ export default function LocationDetailPage() {
   const [editCustomFields, setEditCustomFields] = useState<CustomFieldValues>(
     {},
   );
+  const [customFieldKeys, setCustomFieldKeys] = useState<string[]>([]);
 
   useEffect(() => {
     api<EntityHub>(`/projects/${params.slug}/entities/${params.entitySlug}`)
@@ -180,6 +181,7 @@ export default function LocationDetailPage() {
     setSaving(true);
     setError(null);
     const customFields = changedCustomFields(
+      customFieldKeys,
       entity.location?.customFields ?? {},
       editCustomFields,
     );
@@ -314,6 +316,7 @@ export default function LocationDetailPage() {
           editing={editing}
           editCustomFields={editCustomFields}
           onEditCustomFieldsChange={setEditCustomFields}
+          onSchemaKeysChange={setCustomFieldKeys}
         />
 
         <RichTextSection

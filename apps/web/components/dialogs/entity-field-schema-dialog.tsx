@@ -33,7 +33,8 @@ const FIELD_TYPES = [
   { value: "url", label: "URL" },
 ] as const;
 
-// Mirrors the API's key rule: lowercase letters, digits, single underscores.
+// Mirrors the API's rule for new keys: lowercase letters, digits, single
+// underscores. Saved keys are kept as stored, whatever their format.
 const KEY_PATTERN = /^[a-z0-9]+(?:_[a-z0-9]+)*$/;
 
 interface FieldDefinition {
@@ -182,7 +183,7 @@ export function EntityFieldSchemaDialog({
   const validate = (): string | null => {
     for (const r of rows) {
       if (!r.label.trim()) return "Every field needs a label.";
-      if (!KEY_PATTERN.test(r.key)) {
+      if (!r.saved && !KEY_PATTERN.test(r.key)) {
         return `The key "${r.key}" must be lowercase letters, digits and single underscores, e.g. eye_color.`;
       }
       if (hasOptions(r.type) && parseOptions(r.optionsText).length === 0) {
