@@ -2,7 +2,8 @@
 
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { BookOpen, Globe, Laptop, ShieldCheck } from "lucide-react";
+import { Globe, Laptop, ShieldCheck } from "lucide-react";
+import { AuthShell } from "@/components/auth-shell";
 import { useAuth } from "@/lib/auth-context";
 import { api, ApiError } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
@@ -146,37 +147,40 @@ function AuthorizeInner() {
   const noProject = !fixedProject && ctx.projects.length === 0;
 
   return (
-    <div className="flex min-h-[calc(100vh-3.5rem)] items-start justify-center px-4 py-12 md:items-center">
-      <div className="w-full max-w-md space-y-6 rounded-xl border bg-card p-6 shadow-sm">
-        <div className="flex flex-col items-center gap-3 text-center">
-          <div className="flex items-center gap-3">
-            {ctx.client.logoUri ? (
-              // eslint-disable-next-line @next/next/no-img-element -- remote logo from the OAuth client
-              <img
-                src={ctx.client.logoUri}
-                alt=""
-                className="h-10 w-10 rounded-md object-contain"
-              />
-            ) : (
-              <div className="flex h-10 w-10 items-center justify-center rounded-md bg-muted text-lg font-semibold">
-                {ctx.client.name.slice(0, 1).toUpperCase()}
-              </div>
-            )}
-            <span className="text-muted-foreground">→</span>
-            <div className="flex h-10 w-10 items-center justify-center rounded-md bg-muted">
-              <BookOpen className="h-5 w-5" />
+    <AuthShell
+      eyebrow="Connect an app"
+      title={`Connect ${ctx.client.name}`}
+      description={
+        <>
+          {ctx.client.name} wants to read
+          {canWrite ? " and change" : ""} the contents of one of your worlds
+          through MCP.
+        </>
+      }
+    >
+      <div className="space-y-6">
+        <div className="flex items-center gap-3">
+          {ctx.client.logoUri ? (
+            // eslint-disable-next-line @next/next/no-img-element -- remote logo from the OAuth client
+            <img
+              src={ctx.client.logoUri}
+              alt=""
+              className="size-10 rounded-md border object-contain"
+            />
+          ) : (
+            <div className="flex size-10 items-center justify-center rounded-md border bg-muted font-display text-lg font-semibold">
+              {ctx.client.name.slice(0, 1).toUpperCase()}
             </div>
-          </div>
-          <div>
-            <h1 className="text-xl font-semibold">
-              Connect <span className="text-primary">{ctx.client.name}</span> to
-              Loreum
-            </h1>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {ctx.client.name} wants to read
-              {canWrite ? " and change" : ""} the contents of one of your worlds
-              through MCP.
-            </p>
+          )}
+          <span
+            aria-hidden
+            className="h-px w-8 bg-gradient-to-r from-signal to-signal/20"
+          />
+          <div className="flex size-10 items-center justify-center rounded-md border bg-muted">
+            <span
+              aria-hidden
+              className="size-5 bg-foreground [mask:url(/loreum-mark.svg)_center/contain_no-repeat]"
+            />
           </div>
         </div>
 
@@ -257,7 +261,7 @@ function AuthorizeInner() {
                 {ctx.client.redirectHost}
               </span>
               {ctx.client.isLoopbackRedirect
-                ? " — an app running on this computer. Only continue if you just started this from an app you trust."
+                ? ", an app running on this computer. Only continue if you just started this from an app you trust."
                 : "."}{" "}
               You can revoke access any time from the world&apos;s settings.
             </p>
@@ -285,11 +289,11 @@ function AuthorizeInner() {
           </Button>
         </div>
 
-        <p className="text-center text-xs text-muted-foreground">
+        <p className="border-t pt-5 text-xs text-muted-foreground">
           Signed in as {user.email}
         </p>
       </div>
-    </div>
+    </AuthShell>
   );
 }
 
@@ -314,7 +318,9 @@ function PermissionOption({
       aria-pressed={selected}
       className={[
         "rounded-md border p-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-        selected ? "border-primary bg-primary/10" : "hover:bg-muted",
+        selected
+          ? "border-signal bg-signal/10 shadow-[0_0_18px_-8px_var(--signal)]"
+          : "hover:bg-muted",
       ].join(" ")}
     >
       <div className="text-sm font-medium">{title}</div>
@@ -325,7 +331,7 @@ function PermissionOption({
 
 function Centered({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-[calc(100vh-3.5rem)] items-center justify-center px-4 text-sm text-muted-foreground">
+    <div className="flex min-h-[calc(100svh-3.5rem)] items-center justify-center px-4 text-sm text-muted-foreground">
       {children}
     </div>
   );

@@ -1,7 +1,4 @@
-"use client";
-
 import Link from "next/link";
-import { Button } from "@loreum/ui/button";
 import {
   Users,
   Network,
@@ -20,291 +17,316 @@ import {
   GitPullRequest,
   Key,
 } from "lucide-react";
+import { PageHeader } from "@/components/page-header";
+import { SignalFrame } from "@/components/signal-panel";
+import { primaryCta, secondaryCta } from "@/components/landing/cta-styles";
 
+// Ids are linked from the app bar's Product menu (/about#mcp and so on).
 const features = [
   {
     id: "entities",
     icon: Users,
-    title: "Entity System",
+    title: "Entity system",
     description:
-      "Characters, locations, organizations, and fully custom types. Each entity has structured fields, a backstory, secrets (hidden from public view), notes, tags, and relationships to other entities. Characters have species and role, Locations have region and condition, and Organizations have hierarchy and ideology. Custom types define their own field schemas through polymorphic extension tables.",
+      "Characters, locations, organizations, and fully custom types. Each entity has structured fields, a backstory, secrets (hidden from public view), notes, tags, and relationships to other entities. Characters have species and role, locations have region and condition, and organizations have hierarchy and ideology. You can add your own custom fields to each of them.",
   },
   {
     id: "knowledge-graph",
     icon: Network,
-    title: "Knowledge Graph",
+    title: "Knowledge graph",
     description:
-      "Relationships are first-class objects, not just links in text. Create labeled, directional connections between any entities, including alliances, rivalries, family ties, and faction membership. The graph is rendered with React Flow so you can drag nodes, zoom in, and save layouts. See your entire world's web of connections at a glance.",
+      "Relationships are records of their own, not links buried in text. Create labelled, directional connections between any entities, including alliances, rivalries, family ties, and faction membership. The graph lets you drag nodes, zoom in, and save a layout, so you can see your world's whole web of connections at a glance.",
   },
   {
     id: "timeline",
     icon: Clock,
-    title: "Timeline & Gantt",
+    title: "Timeline and Gantt",
     description:
-      "Events and eras on an interactive Gantt chart. Drag to move or resize events. Color-coded eras provide historical context. Support for standard ISO dates and custom numeric calendars for fantasy worlds. Link entities to events to track who was involved and when.",
+      "Events and eras on an interactive Gantt chart. Drag to move or resize events. Colour-coded eras give historical context. Use standard dates or a custom numbered calendar for fantasy worlds, and link entities to events to track who was involved and when.",
   },
   {
     id: "lore",
     icon: ScrollText,
-    title: "Lore Wiki",
+    title: "Lore wiki",
     description:
-      "Markdown articles organized by category with tags and entity mentions. Think of it as your world bible, searchable, structured, and cross-referenced. Articles link to entities, so you can navigate from a lore article about a war to the characters who fought in it.",
+      "Markdown articles organized by category and nested by topic, with tags and entity mentions. It is your world bible, searchable, structured, and cross-referenced, so you can move from an article about a war to the characters who fought in it.",
   },
   {
     id: "storyboard",
     icon: Map,
     title: "Storyboard",
     description:
-      "Plotlines with thematic statements and plot points. Works with chronological and release ordering. Chapters and scenes linked to plotlines, POV characters, locations, and timeline events. The narrative structure sits alongside the world data, cross-referenced at every level.",
+      "Plotlines with thematic statements and plot points. Works with chronological and release ordering. Chapters and scenes link to plotlines, point-of-view characters, casts, locations, and timeline events, so the narrative structure sits alongside the world data.",
   },
   {
     id: "custom-types",
     icon: Layers,
-    title: "Custom Entity Types",
+    title: "Custom entity types",
     description:
-      "Define Weapons, Spells, Vehicles, Species, or any concept your world needs. Each custom type gets its own name, icon, color, and field schema, which is a JSON-defined set of fields (text, select, number) that appear on every entity of that type. No code required.",
+      "Define weapons, spells, vehicles, species, or any concept your world needs. Each custom type gets its own name, icon, colour, and set of fields (text, select, number, and more) that appear on every entity of that type. No code required.",
   },
   {
     id: "public-wiki",
     icon: Globe,
-    title: "Public Wiki",
+    title: "Public wiki",
     description:
-      "Set any project to Public or Unlisted. Readers get a clean, read-only view of your world, including entities, relationships, timeline, lore, and storyboard. The secrets field is never exposed. Share your world with players, readers, or fans while keeping GM notes and plot twists private.",
+      "Set any project to public or unlisted. Readers get a clean, read-only view of your world, including entities, relationships, timeline, lore, and storyboard. The secrets field is never exposed, so you can share your world with players, readers, or fans while keeping GM notes and plot twists private.",
   },
   {
     id: "style-guide",
     icon: PenTool,
-    title: "Style Guide",
+    title: "Style guide",
     description:
-      "A structured writing guide covering voice, tone, POV, tense, pacing, and dialogue rules. Scenes can carry style overrides for dream sequences, flashbacks, and tonal shifts. Each character has voice notes for consistent dialogue. When the AI assists with writing, it layers the base guide, scene overrides, and character voices to maintain your prose style across sessions.",
+      "A structured writing guide covering voice, tone, point of view, tense, pacing, and dialogue rules. Scenes can carry style overrides for dream sequences, flashbacks, and tonal shifts, and each character has voice notes for consistent dialogue. When an AI helps you write, it reads the base guide, the scene overrides, and the character voices together.",
   },
   {
     id: "mcp",
     icon: Bot,
-    title: "AI Integration (MCP)",
+    title: "AI integration (MCP)",
     description:
-      "A remote Model Context Protocol server lets Claude, Cursor, and other AI assistants read and write your world data. Connect with one URL per world: the app signs in with your Loreum account and you approve read or read-and-write access. Search entities, read relationships, browse the timeline, create characters, add lore articles, and draft scenes. Free on all tiers. Bring your own AI, bring your own tokens.",
+      "A remote MCP server lets Claude, Cursor, and other AI assistants read and write your world data. Connect with one URL per world: the app signs in with your Loreum account and you approve read or read-and-write access. It offers 47 tools, 21 for reading and 26 for writing, covering search, entities, relationships, the timeline, lore, the storyboard, and the style guide. It is free on every plan, and you bring your own AI and tokens.",
   },
   {
     id: "change-history",
     icon: GitPullRequest,
-    title: "Change History (coming soon)",
+    title: "Change history",
     description:
-      "Planned: every change to your world, whether you made it or an AI did, is logged with who made it and when. Revert any single change, or roll the whole world back to a point in time such as yesterday at 3pm, with a preview of what will be restored first. Reverts are logged too, so they can be undone. History is kept for 30 days, and never fewer than your latest 500 changes.",
+      "Every change to your world, whether you made it or an AI did, is logged with who made it and when. Undo any single change with a preview of what will be restored first. Undos are logged too. Free keeps your latest 500 entries per project, Pro keeps 5,000, and Team keeps 50,000.",
   },
   {
     id: "api-keys",
     icon: Key,
-    title: "OAuth Connections & API Keys",
+    title: "OAuth connections and API keys",
     description:
-      "Apps connect through OAuth 2.1 (PKCE, rotating refresh tokens, tokens bound to a single world) and appear as connected apps you can disconnect any time. For scripts and header-only clients, generate project-scoped API keys with read-only or read-write permissions and optional expiration.",
+      "Apps connect through OAuth 2.1 (PKCE, rotating refresh tokens, and tokens bound to a single world) and appear as connected apps you can disconnect at any time. For scripts and header-only clients, generate project-scoped API keys with read-only or read-write permissions and an optional expiry.",
   },
 ];
 
 const engineeringPoints = [
   {
     icon: Layers,
-    title: "Full-stack, not a wrapper",
+    title: "Full stack, not a wrapper",
     description:
-      "NestJS API with Prisma ORM, PostgreSQL, Redis, BullMQ. Next.js frontend with server rendering. Shared TypeScript types across the entire monorepo. Every layer is purpose-built.",
+      "A NestJS API with Prisma, PostgreSQL, Redis, and BullMQ, and a Next.js frontend, with shared TypeScript types across the whole monorepo.",
   },
   {
     icon: Database,
     title: "Real data architecture",
     description:
-      "22-model relational schema with polymorphic entities, join tables, and proper foreign key constraints. Not a JSON blob in a NoSQL bucket.",
+      "A 41-model relational schema with typed entity extensions, join tables, and proper foreign key constraints, not a JSON blob in a document store.",
   },
   {
     icon: GitBranch,
-    title: "Open source, not open-washed",
+    title: "Open source in practice",
     description:
-      "AGPL-3.0. Full commit history. CI/CD pipeline. Contributing guide. The code is the product. If it disappeared tomorrow, you could fork it and keep going.",
+      "AGPL-3.0, full commit history, CI on every pull request, and a contributing guide. If the hosted service disappeared tomorrow, you could fork it and keep going.",
   },
   {
     icon: TestTube,
     title: "Tested and gated",
     description:
-      "Vitest + Supertest integration tests against a real database. GitHub Actions CI runs lint, type-check, test, and build on every PR. Pre-commit hooks enforce formatting.",
+      "Vitest and Supertest integration tests run against a real database. GitHub Actions runs lint, type checks, tests, and a build on every pull request, and pre-commit hooks enforce formatting.",
   },
   {
     icon: Shield,
     title: "Auth done properly",
     description:
-      "OAuth2 with token family rotation, replay detection, CSRF protection, rolling sessions. Not a Firebase wrapper with a login button.",
+      "OAuth2 with token family rotation, replay detection, CSRF protection, and rolling sessions.",
   },
   {
     icon: Workflow,
-    title: "AI-native architecture",
+    title: "Built for AI from the start",
     description:
-      "The MCP server exposes 36 tools across reads and writes, all scoped to one world by the credential that calls them. Every tool carries read-only/destructive annotations so clients can confirm before deleting. The same service layer powers both MCP and the planned hosted AI tier.",
+      "Every MCP tool is scoped to one world by the credential that calls it, and carries read-only or destructive annotations so clients can ask before deleting. The same service layer powers the web app and MCP.",
   },
 ];
 
+const stack = [
+  ["Frontend", "Next.js 16, React 19, shadcn/ui, Tailwind, and React Flow"],
+  ["API", "NestJS, Prisma 7, PostgreSQL 18, Redis 7, and BullMQ"],
+  ["Auth", "OAuth2 and JWT with token rotation, CSRF, and httpOnly cookies"],
+  ["AI", "An MCP server that works with Claude and any MCP client"],
+  ["Infra", "Cloudflare (CDN and Tunnel), Turborepo, and a pnpm monorepo"],
+  ["Testing", "Vitest, Supertest, GitHub Actions CI, and Husky hooks"],
+];
+
+const audiences = [
+  [
+    "Fiction authors",
+    "building novel series, screenplays, or shared universes who need their world bible to be more than a document.",
+  ],
+  [
+    "Game designers",
+    "documenting RPG worlds, quest structures, faction dynamics, and branching narratives.",
+  ],
+  [
+    "Tabletop game masters",
+    "running campaigns who want to track NPCs, plot threads, and session history, and share a player-facing wiki without spoilers.",
+  ],
+  [
+    "Collaborative teams",
+    "working on shared fictional universes who need structure, not chaos.",
+  ],
+];
+
+function SectionTitle({
+  n,
+  eyebrow,
+  title,
+}: {
+  n: string;
+  eyebrow: string;
+  title: string;
+}) {
+  return (
+    <div>
+      <p className="eyebrow text-muted-foreground">
+        <span className="mr-3 text-signal">{n}</span>
+        {eyebrow}
+      </p>
+      <h2 className="mt-4 text-[clamp(1.75rem,3vw,2.5rem)] leading-[1.1] tracking-[-0.03em]">
+        {title}
+      </h2>
+    </div>
+  );
+}
+
 export default function AboutPage() {
   return (
-    <div className="mx-auto max-w-4xl px-4 py-16">
-      <div className="mb-12">
-        <h1 className="mb-4 text-3xl font-bold">
-          The structured creative backend for AI-assisted writing.
-        </h1>
-        <p className="max-w-2xl text-lg text-muted-foreground">
-          Loreum stores your canonical worldstate as structured data that AI can
-          query. Build your world in the app, connect any MCP-compatible AI, and
-          write with an assistant that actually knows your characters,
-          relationships, timeline, and style.
-        </p>
+    <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-24">
+      <PageHeader
+        eyebrow="Features"
+        title="The structured creative backend for worldbuilding."
+        lede="Loreum stores the canon of your world as structured data you can search, share, and, if you choose, hand to an AI. Build your world in the app, publish it as a wiki, and connect any MCP client to write with an assistant that knows your characters, relationships, timeline, and style."
+      />
+
+      <div className="mt-20 grid gap-12 lg:grid-cols-12">
+        <nav aria-label="Features" className="hidden lg:col-span-3 lg:block">
+          <div className="sticky top-24">
+            <p className="eyebrow text-muted-foreground">On this page</p>
+            <ul className="mt-4 space-y-1 border-l">
+              {features.map((feature) => (
+                <li key={feature.id}>
+                  <a
+                    href={`#${feature.id}`}
+                    className="-ml-px block border-l border-transparent py-1 pl-4 text-sm text-muted-foreground transition-colors hover:border-signal hover:text-foreground"
+                  >
+                    {feature.title}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </nav>
+
+        <section className="lg:col-span-9">
+          <SectionTitle
+            n="01"
+            eyebrow="What it does"
+            title="Everything in a Loreum world"
+          />
+          <div className="mt-10 divide-y border-y">
+            {features.map((feature, i) => (
+              <article
+                key={feature.id}
+                id={feature.id}
+                className="grid scroll-mt-24 gap-4 py-8 sm:grid-cols-[4rem_minmax(0,1fr)]"
+              >
+                <div className="flex items-center gap-3 sm:block">
+                  <span className="eyebrow text-signal">
+                    {String(i + 1).padStart(2, "0")}
+                  </span>
+                  <feature.icon className="size-5 text-muted-foreground sm:mt-3" />
+                </div>
+                <div>
+                  <h3 className="text-xl tracking-[-0.02em]">
+                    {feature.title}
+                  </h3>
+                  <p className="mt-2 max-w-[70ch] leading-relaxed text-muted-foreground">
+                    {feature.description}
+                  </p>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
       </div>
 
-      {/* Features with anchors */}
-      <section className="mb-16 space-y-10">
-        {features.map((feature) => (
-          <div key={feature.id} id={feature.id} className="scroll-mt-20">
-            <div className="flex items-center gap-3 mb-2">
-              <feature.icon className="h-5 w-5 text-muted-foreground" />
-              <h2 className="text-xl font-semibold">{feature.title}</h2>
-            </div>
-            <p className="text-sm leading-relaxed text-muted-foreground">
-              {feature.description}
-            </p>
-            {/* Screenshot placeholder */}
-            <div className="mt-4 rounded-lg border-2 border-dashed border-muted-foreground/20 p-10 text-center text-muted-foreground">
-              <p className="text-xs">Screenshot: {feature.title}</p>
-            </div>
-          </div>
-        ))}
-      </section>
-
-      {/* Engineering credibility */}
-      <section className="mb-16">
-        <h2 className="mb-6 text-xl font-semibold">Built to last</h2>
-        <div className="grid gap-6 sm:grid-cols-2">
+      <section className="mt-24 sm:mt-32">
+        <SectionTitle n="02" eyebrow="Engineering" title="Built to last" />
+        <ul className="mt-10 grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-3">
           {engineeringPoints.map((point) => (
-            <div key={point.title} className="rounded-lg border p-5">
-              <point.icon className="mb-3 h-5 w-5 text-muted-foreground" />
-              <h3 className="mb-1 text-sm font-medium">{point.title}</h3>
-              <p className="text-xs leading-relaxed text-muted-foreground">
+            <li key={point.title} className="bg-card p-6">
+              <point.icon className="size-5 text-signal" />
+              <h3 className="mt-4 text-lg tracking-[-0.02em]">{point.title}</h3>
+              <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
                 {point.description}
               </p>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section id="stack" className="mt-24 scroll-mt-24 sm:mt-32">
+        <SectionTitle n="03" eyebrow="Stack" title="What it runs on" />
+        <dl className="mt-10 divide-y border-y">
+          {stack.map(([layer, detail]) => (
+            <div
+              key={layer}
+              className="grid gap-1 py-4 sm:grid-cols-[12rem_1fr] sm:gap-8"
+            >
+              <dt className="font-display font-semibold">{layer}</dt>
+              <dd className="text-muted-foreground">{detail}</dd>
             </div>
           ))}
-        </div>
+        </dl>
       </section>
 
-      {/* Stack */}
-      <section className="mb-16" id="stack">
-        <h2 className="mb-4 text-xl font-semibold">Stack</h2>
-        <div className="overflow-x-auto rounded-lg border">
-          <table className="w-full text-sm">
-            <tbody className="text-muted-foreground">
-              <tr className="border-b">
-                <td className="px-4 py-2.5 font-medium text-foreground">
-                  Frontend
-                </td>
-                <td className="px-4 py-2.5">
-                  Next.js 16, React 19, shadcn/ui, Tailwind, React Flow
-                </td>
-              </tr>
-              <tr className="border-b">
-                <td className="px-4 py-2.5 font-medium text-foreground">API</td>
-                <td className="px-4 py-2.5">
-                  NestJS, Prisma 7, PostgreSQL 18, Redis 7, BullMQ
-                </td>
-              </tr>
-              <tr className="border-b">
-                <td className="px-4 py-2.5 font-medium text-foreground">
-                  Auth
-                </td>
-                <td className="px-4 py-2.5">
-                  OAuth2 + JWT with token rotation, CSRF, httpOnly cookies
-                </td>
-              </tr>
-              <tr className="border-b">
-                <td className="px-4 py-2.5 font-medium text-foreground">AI</td>
-                <td className="px-4 py-2.5">
-                  MCP server (Model Context Protocol), works with Claude and any
-                  MCP client
-                </td>
-              </tr>
-              <tr className="border-b">
-                <td className="px-4 py-2.5 font-medium text-foreground">
-                  Infra
-                </td>
-                <td className="px-4 py-2.5">
-                  Cloudflare (CDN, Tunnel, R2), Turborepo + pnpm monorepo
-                </td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2.5 font-medium text-foreground">
-                  Testing
-                </td>
-                <td className="px-4 py-2.5">
-                  Vitest, Supertest, GitHub Actions CI, Husky pre-commit hooks
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+      <section id="audience" className="mt-24 scroll-mt-24 sm:mt-32">
+        <SectionTitle n="04" eyebrow="Audience" title="Who it's for" />
+        <ul className="mt-10 grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2">
+          {audiences.map(([who, what]) => (
+            <li
+              key={who}
+              className="bg-card p-6 leading-relaxed text-muted-foreground"
+            >
+              <span className="font-medium text-foreground">{who}</span> {what}
+            </li>
+          ))}
+        </ul>
       </section>
 
-      {/* Who it's for */}
-      <section className="mb-16" id="audience">
-        <h2 className="mb-4 text-xl font-semibold">Who it&apos;s for</h2>
-        <div className="space-y-3 text-muted-foreground">
-          <p>
-            <span className="font-medium text-foreground">Fiction authors</span>{" "}
-            building novel series, screenplays, or shared universes who need
-            their world bible to be more than a Google Doc.
-          </p>
-          <p>
-            <span className="font-medium text-foreground">Game designers</span>{" "}
-            documenting RPG worlds, quest structures, faction dynamics, and
-            branching narratives.
-          </p>
-          <p>
-            <span className="font-medium text-foreground">
-              TTRPG game masters
-            </span>{" "}
-            running campaigns who want to track NPCs, plot threads, session
-            history, and share a player-facing wiki without spoiling secrets.
-          </p>
-          <p>
-            <span className="font-medium text-foreground">
-              Collaborative teams
-            </span>{" "}
-            working on shared fictional universes who need structure, not chaos.
-          </p>
-        </div>
+      <section id="open-source" className="mt-24 scroll-mt-24 sm:mt-32">
+        <SignalFrame className="p-8 sm:p-12">
+          <SectionTitle n="05" eyebrow="License" title="Open source" />
+          <div className="mt-6 max-w-[70ch] space-y-4 leading-relaxed text-muted-foreground">
+            <p>
+              Loreum is licensed under AGPL-3.0 and the entire codebase is
+              public. Contributions are welcome, and there is a contributing
+              guide, issue templates, and CI that runs on every pull request.
+              Your data is yours, and if you want to self-host, you can.
+            </p>
+            <p>
+              We chose the AGPL deliberately: anyone can use, modify, and deploy
+              Loreum, but if you offer it as a hosted service, you contribute
+              back. That is how open source stays open.
+            </p>
+          </div>
+          <div className="mt-8 flex flex-wrap gap-3">
+            <Link href="/auth/signup" className={primaryCta}>
+              Try Loreum free
+            </Link>
+            <a
+              href="https://github.com/loreum-app/loreum"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={secondaryCta}
+            >
+              View on GitHub
+            </a>
+          </div>
+        </SignalFrame>
       </section>
-
-      {/* Open source */}
-      <section className="mb-12" id="open-source">
-        <h2 className="mb-4 text-xl font-semibold">Open source</h2>
-        <p className="mb-4 text-muted-foreground">
-          AGPL-3.0. The entire codebase is public. Contributions are welcome,
-          and we have a contributing guide, issue templates, and CI that runs on
-          every PR. Your data is yours. If you want to self-host, you can.
-        </p>
-        <p className="text-muted-foreground">
-          We chose AGPL specifically: anyone can use, modify, and deploy Loreum,
-          but if you offer it as a hosted service, you contribute back.
-          That&apos;s how open source stays open.
-        </p>
-      </section>
-
-      <div className="flex gap-3">
-        <Link href="/auth/signup">
-          <Button size="lg">Try Loreum free</Button>
-        </Link>
-        <a
-          href="https://github.com/loreum-app/loreum"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Button size="lg" variant="outline">
-            View on GitHub
-          </Button>
-        </a>
-      </div>
     </div>
   );
 }

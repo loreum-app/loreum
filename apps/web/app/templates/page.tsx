@@ -1,166 +1,150 @@
-"use client";
-
 import Link from "next/link";
-import { Button } from "@loreum/ui/button";
-import { Card, CardHeader, CardTitle, CardDescription } from "@loreum/ui/card";
 import { Gamepad2, BookOpen, Rocket, Sword, Wand2, Globe } from "lucide-react";
+import { PageHeader } from "@/components/page-header";
+import { SignalFrame } from "@/components/signal-panel";
+import { primaryCta } from "@/components/landing/cta-styles";
 
 const templates = [
   {
     icon: Sword,
-    title: "Fantasy Novel",
+    title: "Fantasy novel",
     description:
-      "Wizard creates Characters (with species, role), Locations (with region), Organizations (with ideology). Custom types for Magic Systems and Artifacts. Hero's Journey plot structure pre-loaded.",
+      "Characters with species and role, locations with region, and organizations with ideology. Custom types for magic systems and artifacts, with the Hero's Journey plot structure pre-loaded.",
     tags: ["Novel", "Fantasy"],
-    status: "coming-soon",
-    href: "#",
   },
   {
     icon: Gamepad2,
-    title: "RPG Campaign (5e)",
+    title: "RPG campaign (5e)",
     description:
-      "Characters with D&D stat blocks (STR, DEX, CON, INT, WIS, CHA, HP, AC, Level, Class). Factions, quest plotlines, session notes. Secrets field for GM-only information.",
+      "Characters with D&D stat blocks (STR, DEX, CON, INT, WIS, CHA, HP, AC, level, and class), factions, and quest plotlines, plus the secrets field for GM-only information.",
     tags: ["TTRPG", "D&D", "Campaign"],
-    status: "coming-soon",
-    href: "#",
   },
   {
     icon: Rocket,
-    title: "Sci-Fi Universe",
+    title: "Sci-fi universe",
     description:
-      "Custom types for Star Systems, Ships, Weapons, Species, and Planets. Timeline with custom calendar system. Technology tiers as entity fields.",
-    tags: ["Novel", "Sci-Fi"],
-    status: "coming-soon",
-    href: "#",
+      "Custom types for star systems, ships, weapons, species, and planets, a timeline with a custom calendar, and technology tiers as entity fields.",
+    tags: ["Novel", "Sci-fi"],
   },
   {
     icon: Wand2,
-    title: "Magic System Designer",
+    title: "Magic system designer",
     description:
-      "Custom types for Spells, Schools, Components, and Costs. Relationship graph maps spell interactions, school hierarchies, and component dependencies.",
-    tags: ["Worldbuilding", "System Design"],
-    status: "coming-soon",
-    href: "#",
+      "Custom types for spells, schools, components, and costs, with a relationship graph that maps spell interactions, school hierarchies, and component dependencies.",
+    tags: ["Worldbuilding", "System design"],
   },
   {
     icon: BookOpen,
-    title: "Mystery / Thriller",
+    title: "Mystery or thriller",
     description:
-      "Custom types for Suspects, Clues, and Evidence. Timeline for alibis and events. Storyboard with non-linear reveal structure. Red herrings tracked as tagged entities.",
+      "Custom types for suspects, clues, and evidence, a timeline for alibis and events, and a storyboard built for non-linear reveals, with red herrings tracked as tagged entities.",
     tags: ["Novel", "Mystery"],
-    status: "coming-soon",
-    href: "#",
   },
   {
     icon: Globe,
-    title: "Open World Game",
+    title: "Open world game",
     description:
-      "Regions with sub-locations, NPCs with stat blocks, quest chains as plotlines, item and weapon databases. Built for game design documentation and level planning.",
-    tags: ["Game Design", "Open World"],
-    status: "coming-soon",
-    href: "#",
+      "Regions with sub-locations, NPCs with stat blocks, quest chains as plotlines, and item and weapon databases, built for game design documents and level planning.",
+    tags: ["Game design", "Open world"],
+  },
+];
+
+const steps = [
+  {
+    title: "Pick a genre",
+    description: "Choose the template that fits your world.",
+  },
+  {
+    title: "Name your world",
+    description: "Give your project a name and a description.",
+  },
+  {
+    title: "Add your first entities",
+    description:
+      "Guided prompts help you create characters, locations, and factions.",
+  },
+  {
+    title: "Start building",
+    description: "Land in a pre-configured project, ready to expand.",
   },
 ];
 
 export default function TemplatesPage() {
   return (
-    <div className="mx-auto max-w-5xl px-4 py-16">
-      <div className="mb-10 text-center">
-        <h1 className="mb-4 text-3xl font-bold">Templates</h1>
-        <p className="max-w-xl mx-auto text-muted-foreground">
-          Don&apos;t start from a blank page. Pick a genre, and a guided wizard
-          walks you through creating your world, with entity types, field
-          schemas, tags, and plot structures pre-configured for your genre.
+    <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-24">
+      <PageHeader
+        eyebrow="Templates"
+        title="Start from a genre, not a blank page."
+        lede="Genre templates are on the way. Each one will set up entity types, fields, tags, and plot structures for its genre, with a short guided setup to create your first entities."
+      />
+
+      <section className="mt-16">
+        <p className="eyebrow text-muted-foreground">
+          <span className="mr-3 text-signal">01</span>How it will work
         </p>
-      </div>
+        <ol className="mt-6 grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-4">
+          {steps.map((step, i) => (
+            <li key={step.title} className="bg-card p-6">
+              <span className="font-mono text-sm text-signal">
+                {String(i + 1).padStart(2, "0")}
+              </span>
+              <h2 className="mt-3 text-lg tracking-[-0.02em]">{step.title}</h2>
+              <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                {step.description}
+              </p>
+            </li>
+          ))}
+        </ol>
+      </section>
 
-      {/* How it works */}
-      <div className="mb-12 grid gap-6 sm:grid-cols-4">
-        {[
-          {
-            step: "1",
-            title: "Pick a genre",
-            description: "Choose a template that fits your world",
-          },
-          {
-            step: "2",
-            title: "Name your world",
-            description: "Give your project a name and description",
-          },
-          {
-            step: "3",
-            title: "Add your first entities",
-            description:
-              "Guided prompts help you create characters, locations, and factions",
-          },
-          {
-            step: "4",
-            title: "Start building",
-            description: "Land in a pre-configured project, ready to expand",
-          },
-        ].map((s) => (
-          <div key={s.step} className="text-center">
-            <div className="mx-auto mb-2 flex h-8 w-8 items-center justify-center rounded-full bg-muted text-sm font-medium">
-              {s.step}
-            </div>
-            <h3 className="text-sm font-medium">{s.title}</h3>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {s.description}
-            </p>
-          </div>
-        ))}
-      </div>
-
-      <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-        {templates.map((t) => (
-          <Card
-            key={t.title}
-            className={`relative ${t.status === "coming-soon" ? "opacity-60" : ""}`}
-          >
-            {t.status === "coming-soon" && (
-              <div className="absolute right-3 top-3 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
-                Coming soon
+      <section className="mt-20">
+        <p className="eyebrow text-muted-foreground">
+          <span className="mr-3 text-signal">02</span>Planned templates
+        </p>
+        <ul className="mt-6 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+          {templates.map((t) => (
+            <li
+              key={t.title}
+              className="flex flex-col rounded-xl border bg-card p-6"
+            >
+              <div className="flex items-start justify-between gap-4">
+                <t.icon aria-hidden className="size-5 text-signal" />
+                <span className="eyebrow rounded-full border px-2 py-0.5 text-muted-foreground">
+                  Coming soon
+                </span>
               </div>
-            )}
-            <CardHeader>
-              <t.icon className="mb-2 h-6 w-6 text-muted-foreground" />
-              <CardTitle className="text-base">{t.title}</CardTitle>
-              <CardDescription className="text-xs leading-relaxed">
+              <h3 className="mt-5 text-lg tracking-[-0.02em]">{t.title}</h3>
+              <p className="mt-1.5 flex-1 text-sm leading-relaxed text-muted-foreground">
                 {t.description}
-              </CardDescription>
-              <div className="flex flex-wrap gap-1 pt-2">
+              </p>
+              <div className="mt-4 flex flex-wrap gap-1.5">
                 {t.tags.map((tag) => (
                   <span
                     key={tag}
-                    className="rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground"
+                    className="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground"
                   >
                     {tag}
                   </span>
                 ))}
               </div>
-            </CardHeader>
-          </Card>
-        ))}
-      </div>
+            </li>
+          ))}
+        </ul>
+      </section>
 
-      <div className="mt-12 text-center">
-        <p className="mb-4 text-sm text-muted-foreground">
-          Don&apos;t see what you need? Start from scratch. Every feature is
-          available from a blank project.
+      <SignalFrame className="mt-20 p-8 text-center sm:p-12">
+        <h2 className="text-[clamp(1.5rem,2.6vw,2.25rem)] tracking-[-0.03em]">
+          Don&apos;t want to wait?
+        </h2>
+        <p className="mx-auto mt-3 max-w-[56ch] leading-relaxed text-muted-foreground">
+          Every feature is available in a blank project today.
         </p>
-        <Link href="/auth/signup">
-          <Button>Create a blank project</Button>
-        </Link>
-      </div>
-
-      {/* Placeholder for wizard preview */}
-      <div className="mt-16 rounded-lg border-2 border-dashed border-muted-foreground/20 p-16 text-center text-muted-foreground">
-        <p className="text-sm">Wizard preview</p>
-        <p className="text-xs">
-          Interactive demo of the template wizard flow. Pick a genre, see what
-          gets pre-configured, watch a world come together step by step
-        </p>
-      </div>
+        <div className="mt-8">
+          <Link href="/auth/signup" className={primaryCta}>
+            Create a blank project
+          </Link>
+        </div>
+      </SignalFrame>
     </div>
   );
 }

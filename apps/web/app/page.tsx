@@ -1,356 +1,466 @@
-"use client";
-
+import Image from "next/image";
 import Link from "next/link";
-import { useAuth } from "@/lib/auth-context";
-import { Button } from "@loreum/ui/button";
+import { cn } from "@/lib/utils";
+import { AuthCta } from "@/components/landing/auth-cta";
+import { secondaryCta } from "@/components/landing/cta-styles";
 import {
-  BookOpen,
-  Map,
-  Clock,
-  Network,
-  ScrollText,
-  Layers,
-  History,
-  Bot,
-  Gamepad2,
-  PenTool,
-  Clapperboard,
-  Swords,
-  MessageSquareText,
-  FileSearch,
-  Sparkles,
-  FolderInput,
-} from "lucide-react";
+  ConsoleHud,
+  GraphHud,
+  StoryHud,
+  TimelineHud,
+  WikiHud,
+} from "@/components/landing/hud";
+
+const index = [
+  { n: "01", label: "Knowledge graph", href: "#graph" },
+  { n: "02", label: "Timeline", href: "#timeline" },
+  { n: "03", label: "Storyboard", href: "#storyboard" },
+  { n: "04", label: "Public wiki", href: "#wiki" },
+  { n: "05", label: "AI & MCP", href: "#ai" },
+  { n: "06", label: "Everything else", href: "#more" },
+];
 
 const features = [
   {
-    icon: Bot,
-    title: "AI That Knows Your World",
-    description:
-      "Connect Claude, Cursor, or any MCP-compatible AI. It reads your characters, relationships, timeline, and lore to generate content that fits your world.",
+    id: "graph",
+    n: "01",
+    label: "Knowledge graph",
+    title: "Every alliance, rivalry, and blood tie, mapped.",
+    body: "Relationships are records of their own, with a label, a direction, and a description. Loreum lays them out as a graph you can rearrange, so you see who is connected to whom before your readers do.",
+    points: [
+      "Labelled one-way or two-way relationships between any entities",
+      "Drag from one entity to another to connect them",
+      "Arrange the graph once and the layout is saved with the project",
+    ],
+    Panel: GraphHud,
   },
   {
-    icon: PenTool,
-    title: "Style Guide",
-    description:
-      "Define your voice, tone, POV, pacing, and dialogue rules. Scene overrides and character voice notes let the AI maintain your style across sessions.",
+    id: "timeline",
+    n: "02",
+    label: "Timeline",
+    title: "Centuries of history on one line you can drag.",
+    body: "Events sit on a Gantt-style timeline grouped into eras. Move and resize them directly, link the characters and places involved, and use a numbered calendar when your world doesn't count years the way ours does.",
+    points: [
+      "Colour-coded eras give every event its context",
+      "Drag to move or resize events",
+      "Standard dates or a custom numbered calendar",
+    ],
+    Panel: TimelineHud,
   },
   {
-    icon: BookOpen,
-    title: "Entities & Custom Types",
-    description:
-      "Characters, factions, locations, organizations, and fully custom types with configurable field schemas, backstories, and secrets.",
+    id: "storyboard",
+    n: "03",
+    label: "Storyboard",
+    title: "From the first plot thread to the last scene.",
+    body: "Plotlines hold the beats of each arc. Works, chapters, and scenes hold the telling. Each scene records its point-of-view character, cast, location, and moment on the timeline, so the story always agrees with the world.",
+    points: [
+      "Plotlines with ordered beats and the entities they involve",
+      "Works, chapters, and scenes in release or chronological order",
+      "Scene style notes for flashbacks, dreams, and tonal shifts",
+    ],
+    Panel: StoryHud,
   },
   {
-    icon: Network,
-    title: "Knowledge Graph",
-    description:
-      "Relationships are first-class objects with labels and descriptions. Visualize your world's social, political, and narrative web.",
-  },
-  {
-    icon: Clock,
-    title: "Timeline & Gantt",
-    description:
-      "Organize events chronologically with eras, drag-to-edit Gantt visualization, and custom calendar support for fantasy worlds.",
-  },
-  {
-    icon: ScrollText,
-    title: "Lore Wiki",
-    description:
-      "Canonical world articles with categories, tags, and entity mentions. Your world bible, structured and searchable.",
-  },
-  {
-    icon: Map,
-    title: "Storyboard",
-    description:
-      "Plotlines, works, chapters, and scenes, all cross-referenced to your world data, timeline, and characters.",
-  },
-  {
-    icon: History,
-    title: "Change History (coming soon)",
-    description:
-      "Every change, by you or your AI, is logged. Revert any single change, or roll your whole world back to a point in time.",
+    id: "wiki",
+    n: "04",
+    label: "Public wiki",
+    title: "Publish your world for readers and players.",
+    body: "Turn any project into a read-only wiki with one setting. Readers can browse every character, place, relationship, event, lore article, and storyboard, linked to one another the way they are in your project.",
+    points: [
+      "Public, unlisted, or private, switchable at any time",
+      "Clean, readable pages with your world's links intact",
+      "Each entity's secrets field never leaves your workspace",
+    ],
+    Panel: WikiHud,
   },
 ];
 
-const aiUseCases = [
+const aiUses = [
   {
-    icon: FolderInput,
-    title: "Organize scattered notes",
-    description:
-      "Dump in disorganized files, outlines, and brainstorm docs. AI reads them and structures them into entities, relationships, and timeline events.",
+    title: "Organise scattered notes",
+    body: "Hand it your outlines and brainstorm documents. It files them as entities, relationships, and timeline events.",
   },
   {
-    icon: Sparkles,
     title: "Turn ideas into a world",
-    description:
-      "Give AI a handful of concepts and let it flesh out characters, factions, locations, and the connections between them.",
+    body: "Give it a handful of concepts and let it draft the characters, factions, and places that connect them.",
   },
   {
-    icon: PenTool,
-    title: "Write scenes and prose",
-    description:
-      "AI writes in your voice using your style guide, with full awareness of who is in the scene, where they are, and what has happened before.",
+    title: "Write scenes in your voice",
+    body: "It reads your style guide, the scene's cast and location, and what came before.",
   },
   {
-    icon: MessageSquareText,
-    title: "Generate dialogue",
-    description:
-      "Each character carries voice notes. AI writes dialogue that sounds like the character, not like a generic chatbot.",
+    title: "Give each character a voice",
+    body: "Characters carry voice notes, so dialogue sounds like them and not like a chatbot.",
   },
   {
-    icon: FileSearch,
-    title: "Check consistency",
-    description:
-      "Ask AI to find contradictions in your timeline, catch characters in two places at once, or flag lore that conflicts with established canon.",
+    title: "Catch contradictions",
+    body: "Ask it to check the timeline, find a character in two places at once, or flag lore that conflicts with canon.",
   },
   {
-    icon: Bot,
-    title: "Reason about your world",
-    description:
-      "Ask any question. Who would win this war? What happens if this character betrays their faction? AI has the full context to give grounded answers.",
+    title: "Reason about consequences",
+    body: "Who wins this war? What happens if she betrays her order? It answers from your canon.",
+  },
+];
+
+const more = [
+  {
+    title: "Entities & custom types",
+    tag: "Characters · places · factions",
+    body: "Characters, locations, and organizations come with the fields you'd expect, plus custom fields you define. Create your own types, such as spells, ships, or species, each with its own fields.",
+  },
+  {
+    title: "Lore wiki",
+    tag: "The world bible",
+    body: "Articles nested by topic, with categories, tags, and links to the entities they mention, so a page about a war leads to the people who fought it.",
+  },
+  {
+    title: "Style guide",
+    tag: "Voice · tone · POV",
+    body: "Record your voice, tense, point of view, pacing, and dialogue rules once. Scenes can override them and characters keep their own voice notes.",
+  },
+  {
+    title: "Change history",
+    tag: "Every edit, by you or AI",
+    body: "Every change is recorded with who made it and when. Preview what an undo will restore before you confirm it.",
+  },
+  {
+    title: "Connections & API keys",
+    tag: "OAuth 2.1 · REST",
+    body: "AI apps connect through OAuth and appear in your connected apps, where you can revoke them. Scripts use project-scoped API keys.",
   },
 ];
 
 const audiences = [
   {
-    icon: PenTool,
-    title: "Novel & Series Authors",
-    description:
-      "Plan narrative structure, track character arcs across books, and keep continuity tight in long-running series.",
+    title: "Novelists & series authors",
+    body: "Track arcs across books and keep continuity tight over a long series.",
   },
   {
-    icon: Clapperboard,
-    title: "Screenwriters & Showrunners",
-    description:
-      "Movies, TV shows, web series. Structure episodes, track character timelines, and maintain consistency across seasons.",
+    title: "Screenwriters & showrunners",
+    body: "Structure episodes and seasons and keep every timeline straight.",
   },
   {
-    icon: Gamepad2,
-    title: "Game Narrative Designers",
-    description:
-      "RPGs, open worlds, MMORPGs. Track quests, factions, branching storylines, and the lore behind them.",
+    title: "Game narrative designers",
+    body: "Quests, factions, and branching storylines, with the lore behind them.",
   },
   {
-    icon: Swords,
-    title: "Tabletop RPG Game Masters",
-    description:
-      "D&D, Pathfinder, homebrew systems. Organize campaigns, NPCs, session history, and share a player-facing wiki.",
+    title: "Tabletop game masters",
+    body: "Campaigns, NPCs, and secrets, with a player-facing wiki that keeps them hidden.",
   },
   {
-    icon: BookOpen,
-    title: "Comic Book Writers",
-    description:
-      "Track character rosters, story arcs, power sets, and interconnected storylines across issues and volumes.",
+    title: "Comic writers",
+    body: "Rosters, power sets, and story arcs that run across issues and volumes.",
   },
   {
-    icon: Layers,
-    title: "Collaborative World Builders",
-    description:
-      "Writing groups, shared universes, anthology projects. Multiple creators, one canonical source of truth.",
+    title: "Shared-world collaborators",
+    body: "Writing groups and shared universes working from one source of truth.",
   },
 ];
 
-export default function Home() {
-  const { user } = useAuth();
+function SectionHeading({
+  n,
+  eyebrow,
+  title,
+  className,
+}: {
+  n?: string;
+  eyebrow: string;
+  title: string;
+  className?: string;
+}) {
+  return (
+    <div className={className}>
+      <p className="eyebrow text-muted-foreground">
+        {n && <span className="mr-3 text-signal">{n}</span>}
+        {eyebrow}
+      </p>
+      <h2 className="mt-4 max-w-[22ch] text-[clamp(1.9rem,3.6vw,3rem)] leading-[1.08] tracking-[-0.03em]">
+        {title}
+      </h2>
+    </div>
+  );
+}
 
+export default function Home() {
   return (
     <div className="flex flex-col">
       {/* Hero */}
-      <section className="flex flex-col items-center justify-center gap-6 px-4 py-24 text-center">
-        <h1 className="!text-6xl sm:text-5xl">
-          Every character, faction, and timeline
-          <br />
-          <span className="text-muted-foreground">
-            in one searchable place.
-          </span>
-        </h1>
-        <p className="max-w-2xl text-lg text-muted-foreground">
-          Loreum is the database behind your fictional world. Track characters,
-          relationships, timelines, organizations, maps, lore, and story
-          structure in a purpose-built platform with instant search across
-          everything. No scattered files, no lost notes, no contradictions. AI
-          plugs into all of it, so whether you write solo or with a team,
-          nothing falls through the cracks.
-        </p>
-        <div className="mt-4 flex gap-3">
-          {!user ? (
-            <>
-              <Link href="/auth/signup">
-                <Button size="lg">Get started free</Button>
-              </Link>
-              <Link href="/about">
-                <Button size="lg" variant="outline">
-                  Learn more
-                </Button>
-              </Link>
-            </>
-          ) : (
-            <Link href="/projects">
-              <Button size="lg">Go to your projects</Button>
+      <section className="relative isolate overflow-hidden">
+        <Image
+          src="/images/landing/hero.png"
+          alt=""
+          fill
+          preload
+          sizes="100vw"
+          className="-z-20 object-cover object-[64%_35%]"
+        />
+        <div
+          aria-hidden
+          className="absolute inset-0 -z-10 hidden sm:block"
+          style={{
+            background:
+              "linear-gradient(90deg, var(--background) 0%, color-mix(in oklch, var(--background) 84%, transparent) 32%, color-mix(in oklch, var(--background) 22%, transparent) 60%, transparent 78%)",
+          }}
+        />
+        <div
+          aria-hidden
+          className="absolute inset-0 -z-10 sm:hidden"
+          style={{
+            background:
+              "linear-gradient(180deg, color-mix(in oklch, var(--background) 25%, transparent) 0%, transparent 22%, color-mix(in oklch, var(--background) 78%, transparent) 52%, var(--background) 78%)",
+          }}
+        />
+        <div
+          aria-hidden
+          className="absolute inset-x-0 bottom-0 -z-10 h-32 bg-gradient-to-b from-transparent to-background"
+        />
+
+        <div className="mx-auto flex min-h-[calc(100svh-3.5rem)] max-w-7xl flex-col px-4 sm:px-6">
+          {/*
+           * The copy column must end left of the hologram panels, at about
+           * 40% of the viewport. On large screens that means subtracting the
+           * centred container's left margin, (100vw - 80rem) / 2.
+           */}
+          <div className="flex flex-1 flex-col justify-end pb-10 pt-48 sm:max-w-[60vw] sm:justify-center sm:pb-12 sm:pt-20 md:max-w-[46vw] lg:max-w-[calc(40vw-max(0px,(100vw-80rem)/2))]">
+            <p className="eyebrow animate-rise flex items-center gap-2.5 text-foreground/75">
+              <span
+                aria-hidden
+                className="size-1.5 rounded-full bg-signal shadow-[0_0_10px_var(--signal)]"
+              />
+              A database for fictional worlds
+            </p>
+            <h1 className="animate-rise mt-6 text-[clamp(2.25rem,3.7vw,3.6rem)] leading-[1.04] tracking-[-0.04em] [animation-delay:90ms]">
+              Every character, faction, and timeline{" "}
+              <span className="text-signal">in one searchable place.</span>
+            </h1>
+            <p className="animate-rise mt-6 text-lg leading-relaxed text-foreground/80 [animation-delay:180ms]">
+              Loreum keeps the canon of your world as connected, searchable
+              records, so everyone working on it, and any AI you choose to bring
+              in, works from the same facts.
+            </p>
+            <div className="animate-rise mt-9 flex flex-wrap gap-3 [animation-delay:270ms]">
+              <AuthCta />
+              <a href="#graph" className={secondaryCta}>
+                See how it works
+              </a>
+            </div>
+            <p className="eyebrow animate-rise mt-8 text-muted-foreground [animation-delay:360ms]">
+              Free plan · Open source (AGPL-3.0) · Works with any MCP client
+            </p>
+          </div>
+
+          <nav
+            aria-label="On this page"
+            className="hidden grid-cols-6 border-t border-foreground/15 sm:grid"
+          >
+            {index.map((item) => (
+              <a key={item.href} href={item.href} className="group py-5 pr-4">
+                <span className="eyebrow text-signal">{item.n}</span>
+                <span className="mt-1 block font-display text-[0.95rem] font-medium text-foreground/80 transition-colors group-hover:text-foreground">
+                  {item.label}
+                </span>
+              </a>
+            ))}
+          </nav>
+        </div>
+      </section>
+
+      {/* 01 to 03 */}
+      <section className="py-24 sm:py-32">
+        <div className="mx-auto max-w-7xl space-y-28 px-4 sm:space-y-36 sm:px-6">
+          {features.map(({ Panel, ...feature }, i) => (
+            <article
+              key={feature.id}
+              id={feature.id}
+              className="grid scroll-mt-24 items-center gap-10 lg:grid-cols-12 lg:gap-16"
+            >
+              <div className={cn("lg:col-span-5", i % 2 === 1 && "lg:order-2")}>
+                <SectionHeading
+                  n={feature.n}
+                  eyebrow={feature.label}
+                  title={feature.title}
+                />
+                <p className="mt-5 leading-relaxed text-muted-foreground">
+                  {feature.body}
+                </p>
+                <ul className="mt-8 space-y-3">
+                  {feature.points.map((point) => (
+                    <li key={point} className="flex gap-3 text-sm">
+                      <span
+                        aria-hidden
+                        className="mt-[0.4rem] size-1.5 shrink-0 rounded-[1px] bg-signal"
+                      />
+                      {point}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div className="lg:col-span-7">
+                <Panel />
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      {/* 04 AI */}
+      <section
+        id="ai"
+        className="relative scroll-mt-16 overflow-hidden border-y py-24 sm:py-32"
+      >
+        <div
+          aria-hidden
+          className="pointer-events-none absolute -top-40 right-0 size-[36rem] rounded-full opacity-25 blur-3xl"
+          style={{ background: "var(--signal)" }}
+        />
+        <div className="relative mx-auto grid max-w-7xl items-center gap-12 px-4 sm:px-6 lg:grid-cols-12 lg:gap-16">
+          <div className="lg:col-span-5">
+            <SectionHeading
+              n="05"
+              eyebrow="AI & MCP"
+              title="An assistant that has read your whole world."
+            />
+            <p className="mt-5 leading-relaxed text-muted-foreground">
+              Connect Claude, Cursor, or any MCP client with one URL per
+              project. It reads your characters, relationships, timeline, lore,
+              and style guide before it writes, and every change it makes is
+              recorded.
+            </p>
+            <Link
+              href="/docs/mcp"
+              className="mt-6 inline-block text-sm font-medium underline decoration-signal decoration-2 underline-offset-4"
+            >
+              Set up MCP
             </Link>
-          )}
-        </div>
-      </section>
-
-      {/* Features */}
-      <section className="border-t bg-muted/30 px-4 py-20">
-        <div className="mx-auto max-w-5xl">
-          <h2 className="mb-10 text-center text-2xl font-semibold">
-            Everything your world needs, structured and connected
-          </h2>
-          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-            {features.map((f) => (
-              <div key={f.title} className="rounded-lg border bg-card p-5">
-                <f.icon className="mb-3 h-5 w-5 text-muted-foreground" />
-                <h3 className="text-sm font-medium">{f.title}</h3>
-                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                  {f.description}
-                </p>
-              </div>
-            ))}
+          </div>
+          <div className="lg:col-span-7">
+            <ConsoleHud />
           </div>
         </div>
-      </section>
 
-      {/* What AI can do */}
-      <section className="px-4 py-20">
-        <div className="mx-auto max-w-5xl">
-          <h2 className="mb-3 text-center text-2xl font-semibold">
-            AI that reads your entire world
-          </h2>
-          <p className="mx-auto mb-10 max-w-2xl text-center text-sm text-muted-foreground">
-            Because your world is structured data instead of scattered files, AI
-            can query all of it. Bring your own AI or use the built-in
-            assistant. Change history is coming soon, so anything an AI writes
-            can be reverted.
-          </p>
-          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {aiUseCases.map((uc) => (
-              <div key={uc.title} className="flex items-start gap-3">
-                <uc.icon className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
-                <div>
-                  <h3 className="text-sm font-medium">{uc.title}</h3>
-                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                    {uc.description}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Who it's for */}
-      <section className="border-t bg-muted/30 px-4 py-20">
-        <div className="mx-auto max-w-5xl">
-          <h2 className="mb-10 text-center text-2xl font-semibold">
-            Built for anyone telling stories
-          </h2>
-          <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
-            {audiences.map((a) => (
-              <div key={a.title} className="text-center">
-                <a.icon className="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
-                <h3 className="font-medium">{a.title}</h3>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  {a.description}
-                </p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* How it works */}
-      <section className="px-4 py-20">
-        <div className="mx-auto max-w-3xl">
-          <h2 className="mb-10 text-center text-2xl font-semibold">
-            How it works
-          </h2>
-          <div className="grid gap-8 sm:grid-cols-3">
-            <div className="text-center">
-              <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-muted text-lg font-bold">
-                1
-              </div>
-              <h3 className="font-medium">Build your world</h3>
-              <p className="mt-2 text-sm text-muted-foreground">
-                Create entities, relationships, timelines, lore, and a style
-                guide in the Loreum web app.
+        <ol className="relative mx-auto mt-20 grid max-w-7xl gap-x-10 gap-y-10 px-4 sm:grid-cols-2 sm:px-6 lg:grid-cols-3">
+          {aiUses.map((use, i) => (
+            <li key={use.title} className="border-t pt-5">
+              <span className="eyebrow text-signal">
+                {String(i + 1).padStart(2, "0")}
+              </span>
+              <h3 className="mt-2 text-lg tracking-[-0.02em]">{use.title}</h3>
+              <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                {use.body}
               </p>
-            </div>
-            <div className="text-center">
-              <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-muted text-lg font-bold">
-                2
-              </div>
-              <h3 className="font-medium">Add AI</h3>
-              <p className="mt-2 text-sm text-muted-foreground">
-                Bring your own AI via MCP or use the built-in assistant. Build
-                solo or invite collaborators.
-              </p>
-            </div>
-            <div className="text-center">
-              <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-muted text-lg font-bold">
-                3
-              </div>
-              <h3 className="font-medium">Write with context</h3>
-              <p className="mt-2 text-sm text-muted-foreground">
-                AI reads your canon to generate grounded content. Soon, any
-                change can be reverted.
-              </p>
-            </div>
-          </div>
-        </div>
+            </li>
+          ))}
+        </ol>
       </section>
 
-      {/* Open Source */}
-      <section className="px-4 py-20">
-        <div className="mx-auto max-w-2xl text-center">
-          <h2 className="mb-4 text-2xl font-semibold">Open source</h2>
-          <p className="text-muted-foreground">
-            Loreum is open source under the AGPL-3.0 license. The code is
-            public, contributions are welcome, and your world data is always
-            yours.
-          </p>
-          <div className="mt-6">
-            <a
-              href="https://github.com/loreum-app/loreum"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <Button variant="outline">View on GitHub</Button>
-            </a>
-          </div>
-        </div>
-      </section>
-
-      {/* CTA */}
-      <section className="border-t bg-muted/30 px-4 py-20">
-        <div className="mx-auto max-w-2xl text-center">
-          <h2 className="mb-4 text-2xl font-semibold">
-            Start building your world
-          </h2>
-          <p className="mb-6 text-muted-foreground">
-            Free to use. No credit card required.
-          </p>
-          <div className="flex justify-center gap-3">
-            {!user ? (
-              <Link href="/auth/signup">
-                <Button size="lg">Get started free</Button>
+      {/* 05 Everything else */}
+      <section id="more" className="scroll-mt-16 py-24 sm:py-32">
+        <div className="mx-auto grid max-w-7xl gap-12 px-4 sm:px-6 lg:grid-cols-12">
+          <div className="lg:col-span-4">
+            <div className="lg:sticky lg:top-28">
+              <SectionHeading
+                n="06"
+                eyebrow="Everything else"
+                title="The rest of the canon, in the same record."
+              />
+              <Link
+                href="/about"
+                className="mt-6 inline-block text-sm font-medium underline decoration-signal decoration-2 underline-offset-4"
+              >
+                Read the full feature guide
               </Link>
-            ) : (
-              <Link href="/projects">
-                <Button size="lg">Go to your projects</Button>
-              </Link>
-            )}
-            <a
-              href="https://discord.gg/A2s5gZ8rcz"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <Button size="lg" variant="outline">
+            </div>
+          </div>
+          <dl className="divide-y border-y lg:col-span-8">
+            {more.map((item) => (
+              <div
+                key={item.title}
+                className="grid gap-2 py-7 sm:grid-cols-[14rem_1fr] sm:gap-10"
+              >
+                <dt>
+                  <span className="block font-display text-lg font-semibold tracking-[-0.02em]">
+                    {item.title}
+                  </span>
+                  <span className="eyebrow mt-1.5 block text-muted-foreground">
+                    {item.tag}
+                  </span>
+                </dt>
+                <dd className="leading-relaxed text-muted-foreground">
+                  {item.body}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      </section>
+
+      {/* Audience */}
+      <section className="border-t py-24 sm:py-32">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6">
+          <SectionHeading
+            eyebrow="Who it's for"
+            title="For anyone whose story outgrew a notebook."
+          />
+          <ul className="mt-14 grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-3">
+            {audiences.map((audience, i) => (
+              <li key={audience.title} className="bg-card p-6 sm:p-7">
+                <span className="eyebrow text-muted-foreground">
+                  {String(i + 1).padStart(2, "0")}
+                </span>
+                <h3 className="mt-3 text-lg tracking-[-0.02em]">
+                  {audience.title}
+                </h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                  {audience.body}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+
+      {/* Closing */}
+      <section className="px-4 pb-24 sm:px-6 sm:pb-32">
+        <div className="hud-grid relative mx-auto max-w-7xl overflow-hidden rounded-2xl border bg-card px-6 py-20 text-center sm:py-28">
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background:
+                "radial-gradient(60% 70% at 50% 0%, color-mix(in oklch, var(--signal) 22%, transparent), transparent 70%), radial-gradient(80% 60% at 50% 100%, var(--card), transparent)",
+            }}
+          />
+          <div className="relative">
+            <span
+              aria-hidden
+              className="mx-auto block size-10 bg-foreground [mask:url(/loreum-mark.svg)_center/contain_no-repeat]"
+            />
+            <h2 className="mx-auto mt-8 max-w-[18ch] text-[clamp(2rem,4.4vw,3.5rem)] leading-[1.06] tracking-[-0.035em]">
+              Start keeping the record of your world.
+            </h2>
+            <p className="mx-auto mt-5 max-w-lg leading-relaxed text-muted-foreground">
+              Free to start, no card required. Loreum is open source under
+              AGPL-3.0, so you can read every line of it or run it yourself.
+            </p>
+            <div className="mt-10 flex flex-wrap justify-center gap-3">
+              <AuthCta />
+              <a
+                href="https://github.com/loreum-app/loreum"
+                target="_blank"
+                rel="noopener noreferrer"
+                className={secondaryCta}
+              >
+                View on GitHub
+              </a>
+              <a
+                href="https://discord.gg/A2s5gZ8rcz"
+                target="_blank"
+                rel="noopener noreferrer"
+                className={secondaryCta}
+              >
                 Join the Discord
-              </Button>
-            </a>
+              </a>
+            </div>
           </div>
         </div>
       </section>

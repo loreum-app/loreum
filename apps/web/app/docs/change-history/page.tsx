@@ -1,0 +1,77 @@
+import { PageHeader } from "@/components/page-header";
+import {
+  Callout,
+  DefinitionTable,
+  DocLink,
+  H2,
+  List,
+  P,
+  Ui,
+} from "@/components/docs/prose";
+
+export const metadata = { title: "Change history" };
+
+export default function ChangeHistoryDocsPage() {
+  return (
+    <>
+      <PageHeader
+        eyebrow="Sharing & safety"
+        title="Change history"
+        lede="Every change to a world is recorded with what changed, who made it, and when, whether it came from you, a script, or an AI client."
+      />
+
+      <H2 id="what">What is recorded</H2>
+      <P>
+        Creating, updating, and deleting entities, relationships, lore, timeline
+        events, eras, storyboard items, custom types, the style guide, and
+        project settings each add an entry. The log is append-only: entries are
+        never edited.
+      </P>
+      <DefinitionTable
+        mono
+        head={["Entry", "Meaning"]}
+        rows={[
+          ["CREATE", "Something was added"],
+          [
+            "UPDATE",
+            "Something was changed; the entry keeps the before and after",
+          ],
+          ["DELETE", "Something was removed"],
+          ["UNDO", "An earlier entry was undone"],
+        ]}
+      />
+      <P>
+        Each entry names its author: <Ui>You</Ui>, an API key, or the connected
+        MCP client.
+      </P>
+
+      <H2 id="where">Where to find it</H2>
+      <List
+        items={[
+          <>
+            <Ui>History</Ui> in the project sidebar lists every change in the
+            world, newest first, and can be filtered by kind of record.
+          </>,
+          <>
+            Entity, lore, and scene pages have a <Ui>Change History</Ui> card
+            with the changes to that one record.
+          </>,
+        ]}
+      />
+
+      <H2 id="undo">Undo</H2>
+      <P>
+        Choose <Ui>Undo</Ui> on an entry to see a preview of the fields it will
+        restore, then confirm. Undoing adds a new <Ui>UNDO</Ui> entry rather
+        than erasing the original, so the record of what happened stays
+        complete.
+      </P>
+      <Callout title="AI clients and history">
+        Every write an AI client makes over{" "}
+        <DocLink href="/docs/mcp">MCP</DocLink> is recorded the same way as
+        yours. If you would rather an assistant didn&apos;t edit your canon at
+        all, connect it with read-only access.
+      </Callout>
+    </>
+  );
+}

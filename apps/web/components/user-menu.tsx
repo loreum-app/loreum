@@ -66,10 +66,12 @@ export function UserMenu() {
             Projects
           </DropdownMenuItem>
         </Link>
-        <DropdownMenuItem>
-          <User className="mr-1 h-4 w-4" />
-          Profile
-        </DropdownMenuItem>
+        <Link href="/account">
+          <DropdownMenuItem>
+            <User className="mr-1 h-4 w-4" />
+            Account
+          </DropdownMenuItem>
+        </Link>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={logout}>
           <LogOut className="mr-1 h-4 w-4" />

@@ -1,109 +1,92 @@
-"use client";
-
 import Link from "next/link";
-import { Button } from "@loreum/ui/button";
-import { Card, CardHeader, CardTitle, CardDescription } from "@loreum/ui/card";
 import { ArrowRight, FileText, Bot, Globe, FolderOpen } from "lucide-react";
+import { PageHeader } from "@/components/page-header";
+import { SignalFrame } from "@/components/signal-panel";
+import { secondaryCta } from "@/components/landing/cta-styles";
 
 const guides = [
   {
     icon: Globe,
     title: "From World Anvil",
     description:
-      "Export your World Anvil articles and import them into Loreum. Covers characters, locations, organizations, and lore articles.",
-    status: "coming-soon",
+      "Export your World Anvil articles and import them into Loreum, covering characters, locations, organizations, and lore articles.",
   },
   {
     icon: FolderOpen,
     title: "From Campfire",
     description:
-      "Migrate your Campfire projects: characters, locations, species, and story structure.",
-    status: "coming-soon",
+      "Move your Campfire projects over, including characters, locations, species, and story structure.",
   },
   {
     icon: FileText,
     title: "From Notion",
     description:
-      "Export your Notion databases as CSV/JSON and import them as Loreum entities with relationships preserved.",
-    status: "coming-soon",
+      "Export your Notion databases as CSV or JSON and import them as Loreum entities with their relationships preserved.",
   },
   {
     icon: Bot,
-    title: "From ChatGPT / AI Conversations",
+    title: "From ChatGPT and other AI chats",
     description:
-      "Have worldbuilding scattered across AI chats? Use our MCP server to extract and structure it, or paste conversations and let Loreum organize them.",
-    status: "coming-soon",
+      "Worldbuilding scattered across AI conversations? Connect an AI to Loreum over MCP and have it file what it finds as structured entities.",
   },
   {
     icon: FileText,
-    title: "From Google Docs / Text Files",
+    title: "From Google Docs and text files",
     description:
-      "Upload your existing documents, PDFs, or markdown files. Loreum will help you break them into structured entities.",
-    status: "coming-soon",
+      "Bring in your existing documents, PDFs, and Markdown files and break them into structured entities.",
   },
 ];
 
 export default function MigratePage() {
   return (
-    <div className="mx-auto max-w-4xl px-4 py-16">
-      <div className="mb-10">
-        <h1 className="mb-4 text-3xl font-bold">Migrate to Loreum</h1>
-        <p className="text-muted-foreground">
-          Already have worldbuilding content elsewhere? We&apos;ll help you
-          bring it over. No data left behind.
-        </p>
-      </div>
+    <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-24">
+      <PageHeader
+        eyebrow="Migrate"
+        title="Bring your world with you."
+        lede="Already have worldbuilding content somewhere else? Step-by-step import guides are on the way for the tools below."
+      />
 
-      <div className="space-y-4">
+      <ul className="mt-14 grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-3">
         {guides.map((guide) => (
-          <Card key={guide.title} className="relative">
-            {guide.status === "coming-soon" && (
-              <div className="absolute right-4 top-4 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+          <li key={guide.title} className="flex flex-col bg-card p-6">
+            <div className="flex items-start justify-between gap-4">
+              <guide.icon aria-hidden className="size-5 text-signal" />
+              <span className="eyebrow rounded-full border px-2 py-0.5 text-muted-foreground">
                 Coming soon
-              </div>
-            )}
-            <CardHeader>
-              <div className="flex items-start gap-4">
-                <guide.icon className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
-                <div>
-                  <CardTitle className="text-base">{guide.title}</CardTitle>
-                  <CardDescription className="mt-1">
-                    {guide.description}
-                  </CardDescription>
-                </div>
-              </div>
-            </CardHeader>
-          </Card>
+              </span>
+            </div>
+            <h2 className="mt-5 text-lg tracking-[-0.02em]">{guide.title}</h2>
+            <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+              {guide.description}
+            </p>
+          </li>
         ))}
-      </div>
+      </ul>
 
-      <div className="mt-12 rounded-xl border bg-muted/30 p-8">
-        <h2 className="mb-2 text-lg font-semibold">
+      <SignalFrame className="mt-16 p-8 sm:p-12">
+        <h2 className="text-[clamp(1.5rem,2.6vw,2.25rem)] tracking-[-0.03em]">
           Can&apos;t find your tool?
         </h2>
-        <p className="mb-4 text-sm text-muted-foreground">
-          Loreum&apos;s MCP server makes it possible to import from any source.
-          If you have data in JSON, CSV, or markdown, you can script an import
-          via the MCP tools. We&apos;re also happy to help. Reach out on
-          Discord.
+        <p className="mt-3 max-w-[64ch] leading-relaxed text-muted-foreground">
+          The MCP server makes it possible to import from any source. If you
+          have data in JSON, CSV, or Markdown, an AI connected over MCP can read
+          it and create the entities, relationships, and events for you.
+          We&apos;re also happy to help on Discord.
         </p>
-        <div className="flex gap-3">
-          <Link href="/docs/mcp">
-            <Button variant="outline" size="sm">
-              MCP docs <ArrowRight className="ml-1 h-3 w-3" />
-            </Button>
+        <div className="mt-8 flex flex-wrap gap-3">
+          <Link href="/docs/mcp" className={secondaryCta}>
+            MCP docs <ArrowRight aria-hidden className="size-4" />
           </Link>
           <a
             href="https://discord.gg/A2s5gZ8rcz"
             target="_blank"
             rel="noopener noreferrer"
+            className={secondaryCta}
           >
-            <Button variant="outline" size="sm">
-              Ask on Discord
-            </Button>
+            Ask on Discord
           </a>
         </div>
-      </div>
+      </SignalFrame>
     </div>
   );
 }

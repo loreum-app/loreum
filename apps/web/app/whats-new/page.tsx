@@ -1,33 +1,75 @@
-"use client";
+import { PageHeader } from "@/components/page-header";
+import { SignalDot } from "@/components/signal-panel";
 
+// Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
+  {
+    version: "0.2.4",
+    date: "November 2026",
+    title: "Change history and style guide",
+    highlights: [
+      "Change history: every change from the app, MCP, and the REST API is logged with who made it, when, and what it changed",
+      "A history page per project with operation and model filters",
+      "Style guide with POV, tense, voice, tone, pacing, and dialogue rules, plus character voice notes and scene style notes",
+      "MCP tools to read and update the style guide",
+      "Fixed custom entity type edits failing with an invalid request error",
+    ],
+  },
+  {
+    version: "0.2.3",
+    date: "September 2026",
+    title: "Items can be filed, moved, and untyped",
+    highlights: [
+      "Move an item between custom types, or clear its type, from the item page",
+      "Name uniqueness is checked whenever an item's name or type changes",
+    ],
+  },
+  {
+    version: "0.2.2",
+    date: "September 2026",
+    title: "Editable types and projects",
+    highlights: [
+      "Rename, describe, recolour, and delete custom entity types, with a clear choice of what happens to their entities",
+      "Rename, describe, and delete projects, and choose visibility when you create one",
+      "Entity names are unique within a type",
+      "MCP tools for entity types and project settings",
+    ],
+  },
+  {
+    version: "0.2.1",
+    date: "September 2026",
+    title: "ChatGPT and safer tests",
+    highlights: [
+      "ChatGPT connector support through the search and fetch tools",
+      "Client ID Metadata Documents for MCP OAuth, as claude.ai prefers",
+      "The test suite runs against its own database and can no longer touch development data",
+    ],
+  },
   {
     version: "0.2.0",
     date: "September 2026",
-    title: "AI Integration",
+    title: "AI integration",
     highlights: [
-      "Style guide with voice, tone, POV, pacing, dialogue rules, and character voice notes",
-      "Connect Claude (web, desktop, mobile), Claude Code, and Cursor with one URL per world via OAuth 2.1",
-      "Connected apps list with one-click disconnect; tokens bound to a single world",
+      "Connect Claude (web, desktop, and mobile), Claude Code, and Cursor with one URL per world via OAuth 2.1",
+      "A connected apps list with one-click disconnect, and tokens bound to a single world",
       "API key authentication for scripts and header-only MCP clients",
-      "36 MCP tools: full read coverage plus writes for entities, relationships, lore, timeline, eras, plotlines, works, chapters, and scenes",
-      "Cross-content search (entities, lore, timeline, scenes) via MCP and REST",
-      "Change history: every change logged, revert one or roll back to a point in time (next)",
+      "36 MCP tools at release: full read coverage plus writes for entities, relationships, lore, the timeline, eras, plotlines, works, chapters, and scenes",
+      "Cross-content search across entities, lore, the timeline, and scenes via MCP and REST",
     ],
   },
   {
     version: "0.1.0",
     date: "April 2026",
-    title: "Initial Release",
+    title: "Initial release",
     highlights: [
       "Entity system with characters, locations, organizations, and custom types",
-      "Knowledge graph with visual relationship editor",
-      "Interactive timeline with Gantt chart and eras",
+      "Knowledge graph with a visual relationship editor",
+      "Interactive timeline with a Gantt chart and eras",
       "Lore wiki with categories, tags, and entity mentions",
       "Storyboard with plotlines, works, chapters, and scenes",
       "Public wiki with visibility controls",
-      "MCP server for AI integration (6 read tools, 4 write tools)",
-      "Google OAuth authentication",
+      "MCP server for AI integration (6 read tools and 4 write tools)",
+      "Google sign-in",
       "CI/CD with GitHub Actions",
     ],
   },
@@ -35,46 +77,53 @@ const releases = [
 
 export default function WhatsNewPage() {
   return (
-    <div className="mx-auto max-w-3xl px-4 py-16">
-      <div className="mb-10">
-        <h1 className="mb-4 text-3xl font-bold">What&apos;s New</h1>
-        <p className="text-muted-foreground">
-          Release notes and updates. See what&apos;s been shipped.
-        </p>
-      </div>
+    <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-24">
+      <PageHeader
+        eyebrow="What's new"
+        title="Release notes."
+        lede="What has shipped, release by release."
+      />
 
-      <div className="space-y-12">
-        {releases.map((release) => (
-          <article key={release.version} className="relative">
-            <div className="mb-4 flex items-center gap-3">
-              <span className="rounded-full bg-primary px-2.5 py-0.5 text-xs font-medium text-primary-foreground">
+      <ol className="mt-16 border-l">
+        {releases.map((release, i) => (
+          <li
+            key={release.version}
+            className="relative grid gap-4 pb-14 pl-8 last:pb-0 lg:grid-cols-12 lg:gap-12"
+          >
+            <SignalDot
+              className={
+                i === 0
+                  ? "absolute -left-[3.5px] top-2 size-2"
+                  : "absolute -left-[3.5px] top-2 size-2 bg-muted-foreground shadow-none"
+              }
+            />
+            <div className="lg:col-span-3">
+              <p className="font-mono text-sm text-signal">
                 v{release.version}
-              </span>
-              <span className="text-sm text-muted-foreground">
+              </p>
+              <p className="mt-1 text-sm text-muted-foreground">
                 {release.date}
-              </span>
+              </p>
             </div>
-            <h2 className="mb-3 text-xl font-semibold">{release.title}</h2>
-            <ul className="space-y-1.5">
-              {release.highlights.map((item) => (
-                <li
-                  key={item}
-                  className="flex items-start gap-2 text-sm text-muted-foreground"
-                >
-                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
-                  {item}
-                </li>
-              ))}
-            </ul>
-
-            {/* Placeholder for screenshots */}
-            <div className="mt-6 rounded-lg border-2 border-dashed border-muted-foreground/20 p-12 text-center text-muted-foreground">
-              <p className="text-sm">Screenshots placeholder</p>
-              <p className="text-xs">Feature screenshots for this release</p>
+            <div className="lg:col-span-9">
+              <h2 className="text-2xl tracking-[-0.03em]">{release.title}</h2>
+              <ul className="mt-4 space-y-2.5">
+                {release.highlights.map((item) => (
+                  <li key={item} className="flex gap-3 leading-relaxed">
+                    <span
+                      aria-hidden
+                      className="mt-[0.55rem] size-1.5 shrink-0 rounded-[1px] bg-signal"
+                    />
+                    <span className="max-w-[70ch] text-muted-foreground">
+                      {item}
+                    </span>
+                  </li>
+                ))}
+              </ul>
             </div>
-          </article>
+          </li>
         ))}
-      </div>
+      </ol>
     </div>
   );
 }

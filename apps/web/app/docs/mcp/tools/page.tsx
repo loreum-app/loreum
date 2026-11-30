@@ -1,0 +1,403 @@
+import { PageHeader } from "@/components/page-header";
+import { Code, DocLink, H2, P, Ui } from "@/components/docs/prose";
+
+export const metadata = { title: "MCP tool reference" };
+
+type Access = "read" | "write";
+
+interface Tool {
+  name: string;
+  access: Access;
+  summary: string;
+}
+
+// Mirrors the registrations in apps/api/src/mcp/tools; keep the two in step.
+const groups: { id: string; title: string; tools: Tool[] }[] = [
+  {
+    id: "project",
+    title: "World and search",
+    tools: [
+      {
+        name: "get_project",
+        access: "read",
+        summary:
+          "Overview of the world: name, description, timeline settings, a date guide, and how much content exists of each kind. Clients call it first.",
+      },
+      {
+        name: "search_project",
+        access: "read",
+        summary:
+          "Full-text search across entities, lore articles, timeline events, and scenes. Returns slugs and ids for the other tools.",
+      },
+      {
+        name: "list_tags",
+        access: "read",
+        summary: "Every tag in the world.",
+      },
+      {
+        name: "update_project",
+        access: "write",
+        summary:
+          "Change the world's name, description, or visibility. Clients are told to confirm before making a world public.",
+      },
+    ],
+  },
+  {
+    id: "entities",
+    title: "Entities",
+    tools: [
+      {
+        name: "list_entities",
+        access: "read",
+        summary:
+          "Characters, locations, organizations, and items with their summaries and type-specific fields, filtered by type or name.",
+      },
+      {
+        name: "get_entity",
+        access: "read",
+        summary:
+          "One entity in full, including secrets and notes, relationships in both directions, timeline events, linked lore, tags, and memberships.",
+      },
+      {
+        name: "create_entity",
+        access: "write",
+        summary: "Create a character, location, organization, or item.",
+      },
+      {
+        name: "update_entity",
+        access: "write",
+        summary:
+          "Change the fields you pass. Renaming can change the slug; the response includes the current one.",
+      },
+      {
+        name: "delete_entity",
+        access: "write",
+        summary:
+          "Delete an entity with its relationships, tag links, and timeline and lore links. Marked destructive.",
+      },
+      {
+        name: "get_entity_field_schema",
+        access: "read",
+        summary:
+          "The custom fields defined for characters, locations, or organizations in this world.",
+      },
+      {
+        name: "update_entity_field_schema",
+        access: "write",
+        summary:
+          "Create or replace the custom fields for characters, locations, or organizations.",
+      },
+    ],
+  },
+  {
+    id: "types",
+    title: "Custom types",
+    tools: [
+      {
+        name: "get_entity_types",
+        access: "read",
+        summary: "Custom item types and their field schemas.",
+      },
+      {
+        name: "create_entity_type",
+        access: "write",
+        summary: "Define a new custom type, such as weapons or artifacts.",
+      },
+      {
+        name: "update_entity_type",
+        access: "write",
+        summary:
+          "Rename a custom type or change its description, icon, or colour.",
+      },
+      {
+        name: "get_entity_type_deletion_impact",
+        access: "read",
+        summary:
+          "How much would be removed if a type were deleted along with its entities.",
+      },
+      {
+        name: "delete_entity_type",
+        access: "write",
+        summary:
+          "Delete a custom type, moving its entities to another type or deleting them. Refused unless the client says which.",
+      },
+    ],
+  },
+  {
+    id: "relationships",
+    title: "Relationships",
+    tools: [
+      {
+        name: "list_relationships",
+        access: "read",
+        summary:
+          "Relationships in the world, optionally only those touching one entity.",
+      },
+      {
+        name: "create_relationship",
+        access: "write",
+        summary:
+          "Connect two entities with a labelled relationship, one-way or two-way.",
+      },
+      {
+        name: "update_relationship",
+        access: "write",
+        summary: "Change a relationship's label, description, or direction.",
+      },
+      {
+        name: "delete_relationship",
+        access: "write",
+        summary:
+          "Remove a relationship; the entities are untouched. Marked destructive.",
+      },
+    ],
+  },
+  {
+    id: "timeline",
+    title: "Timeline",
+    tools: [
+      {
+        name: "get_timeline",
+        access: "read",
+        summary:
+          "Events in chronological order, filterable by entity or significance.",
+      },
+      {
+        name: "get_timeline_event",
+        access: "read",
+        summary: "One event in full with its involved entities.",
+      },
+      {
+        name: "list_eras",
+        access: "read",
+        summary: "The world's named periods with their start and end.",
+      },
+      {
+        name: "create_timeline_event",
+        access: "write",
+        summary: "Add an event to the timeline.",
+      },
+      {
+        name: "update_timeline_event",
+        access: "write",
+        summary: "Change the fields you pass on an event.",
+      },
+      {
+        name: "delete_timeline_event",
+        access: "write",
+        summary:
+          "Delete an event. Linked scenes and plot points are kept but unlinked. Marked destructive.",
+      },
+      {
+        name: "create_era",
+        access: "write",
+        summary: "Add a named period.",
+      },
+    ],
+  },
+  {
+    id: "lore",
+    title: "Lore",
+    tools: [
+      {
+        name: "list_lore_articles",
+        access: "read",
+        summary:
+          "Article titles, slugs, and categories, filtered by category, title, or linked entity.",
+      },
+      {
+        name: "get_lore_article",
+        access: "read",
+        summary:
+          "One article's full Markdown with its linked entities and tags.",
+      },
+      {
+        name: "create_lore_article",
+        access: "write",
+        summary: "Write a new article and link the entities it discusses.",
+      },
+      {
+        name: "update_lore_article",
+        access: "write",
+        summary:
+          "Change an article. Sending a body replaces the whole text, so clients read it first.",
+      },
+      {
+        name: "delete_lore_article",
+        access: "write",
+        summary: "Delete an article. Marked destructive.",
+      },
+    ],
+  },
+  {
+    id: "storyboard",
+    title: "Storyboard",
+    tools: [
+      {
+        name: "get_storyboard",
+        access: "read",
+        summary:
+          "Plotlines with their plot points, and works with their chapters and scene counts.",
+      },
+      {
+        name: "get_plotline",
+        access: "read",
+        summary: "One plotline with its ordered plot points and their links.",
+      },
+      {
+        name: "get_work",
+        access: "read",
+        summary: "One work with its synopsis, status, and chapters.",
+      },
+      {
+        name: "list_scenes",
+        access: "read",
+        summary:
+          "The scenes of a chapter with their prose, POV, characters, location, and plotline.",
+      },
+      {
+        name: "create_plotline",
+        access: "write",
+        summary: "Create a plotline, optionally nested under another.",
+      },
+      {
+        name: "create_plot_point",
+        access: "write",
+        summary:
+          "Add a beat to a plotline, optionally linked to a scene, event, or entity.",
+      },
+      {
+        name: "update_plot_point",
+        access: "write",
+        summary: "Change the fields you pass on a plot point.",
+      },
+      {
+        name: "create_work",
+        access: "write",
+        summary: "Create a book, screenplay, campaign, or other work.",
+      },
+      {
+        name: "create_chapter",
+        access: "write",
+        summary: "Add a chapter to a work.",
+      },
+      {
+        name: "create_scene",
+        access: "write",
+        summary:
+          "Add a scene to a chapter, with optional prose, POV, location, plotline, and event.",
+      },
+      {
+        name: "update_scene",
+        access: "write",
+        summary:
+          "Change a scene. Sending prose replaces the whole text, so clients read it first.",
+      },
+    ],
+  },
+  {
+    id: "style-guide",
+    title: "Style guide",
+    tools: [
+      {
+        name: "get_style_guide",
+        access: "read",
+        summary: "The world's writing style guide.",
+      },
+      {
+        name: "update_style_guide",
+        access: "write",
+        summary: "Change only the style guide fields you pass.",
+      },
+    ],
+  },
+  {
+    id: "chatgpt",
+    title: "ChatGPT connector",
+    tools: [
+      {
+        name: "search",
+        access: "read",
+        summary:
+          "The same search as search_project, in the result shape ChatGPT connectors require.",
+      },
+      {
+        name: "fetch",
+        access: "read",
+        summary:
+          "The full text of one search result, with a citation URL back to the world.",
+      },
+    ],
+  },
+];
+
+function AccessBadge({ access }: { access: Access }) {
+  return (
+    <span
+      className={
+        access === "write"
+          ? "rounded-full border border-signal/50 bg-signal/10 px-2 py-px font-mono text-[10px] uppercase tracking-wider text-foreground"
+          : "rounded-full border px-2 py-px font-mono text-[10px] uppercase tracking-wider text-muted-foreground"
+      }
+    >
+      {access}
+    </span>
+  );
+}
+
+export default function McpToolsDocsPage() {
+  const total = groups.reduce((n, g) => n + g.tools.length, 0);
+  const writes = groups.reduce(
+    (n, g) => n + g.tools.filter((t) => t.access === "write").length,
+    0,
+  );
+
+  return (
+    <>
+      <PageHeader
+        eyebrow="AI & integrations"
+        title="MCP tool reference"
+        lede={`The MCP server offers ${total} tools: ${total - writes} that read and ${writes} that write. Read-only connections never see the write tools.`}
+      />
+
+      <P>
+        Entities are addressed by slug. Timeline events, scenes, chapters, plot
+        points, and relationships are addressed by id. Clients usually start
+        with <Code>get_project</Code> and <Code>search_project</Code>. To
+        connect a client, see{" "}
+        <DocLink href="/docs/mcp">Connect AI with MCP</DocLink>. Every write is
+        recorded in{" "}
+        <DocLink href="/docs/change-history">change history</DocLink>.
+      </P>
+
+      {groups.map((group) => (
+        <section key={group.id}>
+          <H2 id={group.id}>{group.title}</H2>
+          <div className="mt-5 overflow-hidden rounded-xl border">
+            {group.tools.map((tool) => (
+              <div
+                key={tool.name}
+                className="grid gap-1.5 border-b px-4 py-3.5 last:border-0 sm:grid-cols-[minmax(0,15rem)_1fr] sm:gap-6"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <code className="font-mono text-[12.5px] font-medium">
+                    {tool.name}
+                  </code>
+                  <AccessBadge access={tool.access} />
+                </div>
+                <p className="text-sm leading-relaxed text-foreground/80">
+                  {tool.summary}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
+
+      <P>
+        <Ui>Marked destructive</Ui> means the tool carries the MCP destructive
+        hint, so clients that honour it ask you before running it.
+      </P>
+    </>
+  );
+}

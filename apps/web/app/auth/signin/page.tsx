@@ -3,10 +3,11 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Button } from "@loreum/ui/button";
-import { BookOpen } from "lucide-react";
+import { buttonVariants } from "@loreum/ui/button";
+import { cn } from "@/lib/utils";
 import { googleLoginUrl } from "@/lib/auth-urls";
 import { GoogleIcon } from "@/components/google-icon";
+import { AuthShell } from "@/components/auth-shell";
 
 export default function SignInPage() {
   return (
@@ -22,37 +23,34 @@ function SignInInner() {
   const connecting = returnTo?.startsWith("/authorize");
 
   return (
-    <div className="flex min-h-[calc(100vh-3.5rem)] items-center justify-center px-4">
-      <div className="w-full max-w-sm space-y-6">
-        <div className="flex flex-col items-center space-y-2 text-center">
-          <BookOpen className="h-8 w-8" />
-          <h1>Welcome back</h1>
-          <p className="text-sm text-muted-foreground">
-            {connecting
-              ? "Sign in to connect your AI assistant to Loreum"
-              : "Sign in to your Loreum account"}
-          </p>
-        </div>
-
-        <div className="space-y-3">
-          <a href={googleLoginUrl(returnTo)}>
-            <Button variant="outline" className="w-full gap-2">
-              <GoogleIcon />
-              Continue with Google
-            </Button>
-          </a>
-        </div>
-
-        <p className="text-center text-sm text-muted-foreground">
-          Don&apos;t have an account?{" "}
-          <Link
-            href={`/auth/signup${returnTo ? `?return_to=${encodeURIComponent(returnTo)}` : ""}`}
-            className="underline underline-offset-4 hover:text-foreground"
-          >
-            Sign up
-          </Link>
-        </p>
-      </div>
-    </div>
+    <AuthShell
+      eyebrow="Sign in"
+      title="Welcome back"
+      description={
+        connecting
+          ? "Sign in to connect your AI assistant to your Loreum world."
+          : "Sign in to pick up where you left off."
+      }
+    >
+      <a
+        href={googleLoginUrl(returnTo)}
+        className={cn(
+          buttonVariants({ variant: "outline", size: "lg" }),
+          "h-11 w-full gap-2.5",
+        )}
+      >
+        <GoogleIcon />
+        Continue with Google
+      </a>
+      <p className="mt-8 border-t pt-6 text-sm text-muted-foreground">
+        New to Loreum?{" "}
+        <Link
+          href={`/auth/signup${returnTo ? `?return_to=${encodeURIComponent(returnTo)}` : ""}`}
+          className="font-medium text-foreground underline decoration-signal decoration-2 underline-offset-4"
+        >
+          Create an account
+        </Link>
+      </p>
+    </AuthShell>
   );
 }

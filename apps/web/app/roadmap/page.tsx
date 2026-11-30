@@ -1,15 +1,19 @@
-"use client";
-
-import { Button } from "@loreum/ui/button";
 import { Check, Circle, Clock } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { PageHeader } from "@/components/page-header";
+import { SignalFrame } from "@/components/signal-panel";
+import { secondaryCta } from "@/components/landing/cta-styles";
+
+type Status = "done" | "in-progress" | "planned";
 
 interface RoadmapItem {
   title: string;
   description: string;
-  status: "done" | "in-progress" | "planned";
+  status: Status;
 }
 
 interface RoadmapPhase {
+  version: string;
   name: string;
   description: string;
   items: RoadmapItem[];
@@ -17,100 +21,110 @@ interface RoadmapPhase {
 
 const phases: RoadmapPhase[] = [
   {
-    name: "v0.1: Foundation",
-    description: "Core platform, shipped.",
+    version: "v0.1",
+    name: "Foundation",
+    description: "The core platform, shipped.",
     items: [
       {
         title: "Entity system",
         description:
-          "Characters, locations, organizations, custom types with field schemas",
+          "Characters, locations, organizations, and custom types with their own fields",
         status: "done",
       },
       {
         title: "Knowledge graph",
-        description: "Visual relationship editor with React Flow",
+        description: "A visual relationship editor",
         status: "done",
       },
       {
-        title: "Timeline & Gantt",
-        description: "Events, eras, drag-to-edit, custom calendars",
+        title: "Timeline and Gantt",
+        description: "Events, eras, drag-to-edit, and custom calendars",
         status: "done",
       },
       {
         title: "Lore wiki",
-        description: "Articles with categories, tags, entity mentions",
+        description: "Articles with categories, tags, and entity mentions",
         status: "done",
       },
       {
         title: "Storyboard",
-        description: "Plotlines, works, chapters, scenes with cross-references",
+        description:
+          "Plotlines, works, chapters, and scenes with cross-references",
         status: "done",
       },
       {
         title: "Public wiki",
-        description: "Shareable read-only world pages, secrets hidden",
+        description: "Shareable read-only world pages with secrets hidden",
         status: "done",
       },
       {
         title: "MCP server",
-        description: "AI integration: query and write world data from Claude",
+        description: "Read and write world data from Claude and other AI apps",
         status: "done",
       },
       {
-        title: "CI/CD & testing",
-        description: "GitHub Actions, Vitest, pre-commit hooks",
+        title: "CI/CD and testing",
+        description: "GitHub Actions, Vitest, and pre-commit hooks",
         status: "done",
       },
     ],
   },
   {
-    name: "v0.2: AI Integration",
+    version: "v0.2",
+    name: "AI integration",
     description: "Style guide, MCP authentication, and change history.",
     items: [
       {
         title: "Style guide",
         description:
-          "Project-level voice, tone, POV, pacing, dialogue rules. Scene overrides and character voice notes.",
-        status: "in-progress",
+          "Project-level voice, tone, POV, pacing, and dialogue rules, with scene overrides and character voice notes.",
+        status: "done",
       },
       {
         title: "OAuth connectors",
         description:
-          "Connect claude.ai, Claude Code, and Cursor with one URL per world. PKCE, rotating refresh tokens, connected-apps management.",
+          "Connect claude.ai, Claude Code, and Cursor with one URL per world, with PKCE, rotating refresh tokens, and connected-app management.",
         status: "done",
       },
       {
         title: "API key authentication",
         description:
-          "Generate project-scoped API keys for MCP. Read-only or read-write permissions, expiration, revocation.",
+          "Project-scoped API keys for MCP, with read-only or read-write permissions, expiry, and revocation.",
         status: "done",
       },
       {
-        title: "Change history & revert",
+        title: "Change history and undo",
         description:
-          "Every change, by you or your AI, is logged. Revert any single change, or roll the whole world back to a point in time with a preview first.",
+          "Every change, by you or your AI, is logged. Undo any single change after previewing what will be restored.",
+        status: "done",
+      },
+      {
+        title: "Point-in-time restore",
+        description:
+          "Roll the whole world back to a moment in its history, with a preview first.",
         status: "planned",
       },
       {
         title: "Expanded MCP tools",
         description:
-          "Timeline, era, lore article, scene, chapter, work, plot point tools for both read and write, plus cross-content search.",
+          "Read and write tools for the timeline, eras, lore articles, scenes, chapters, works, and plot points, plus cross-content search.",
         status: "done",
       },
     ],
   },
   {
-    name: "v0.3: Polish",
+    version: "v0.3",
+    name: "Polish",
     description: "Rich editing, search, export, and media.",
     items: [
       {
         title: "Rich text editor",
-        description: "TipTap + ProseMirror for all text fields",
+        description: "TipTap and ProseMirror for every text field",
         status: "planned",
       },
       {
         title: "Wiki-style linking",
-        description: "[[entity]] mentions with search popup",
+        description: "[[entity]] mentions with a search popup",
         status: "planned",
       },
       {
@@ -120,100 +134,105 @@ const phases: RoadmapPhase[] = [
       },
       {
         title: "Export",
-        description: "JSON and markdown export for backup and portability",
+        description: "JSON and Markdown export for backup and portability",
         status: "planned",
       },
       {
         title: "Image uploads",
-        description: "Entity portraits, map images via Cloudflare R2",
+        description: "Entity portraits and map images",
         status: "planned",
       },
       {
         title: "Migration tools",
-        description: "Import from World Anvil, Notion, text files",
+        description: "Import from World Anvil, Notion, and text files",
         status: "planned",
       },
     ],
   },
   {
-    name: "v0.4: Pro + Billing",
-    description: "Subscription tier, hosted AI, and additional auth providers.",
+    version: "v0.4",
+    name: "Pro and billing",
+    description: "A subscription tier, hosted AI, and more sign-in options.",
     items: [
       {
         title: "Stripe integration",
-        description: "Checkout, webhooks, subscription management",
+        description: "Checkout, webhooks, and subscription management",
         status: "planned",
       },
       {
-        title: "Free/Pro tier gating",
-        description: "Unlimited projects, AI features, expanded storage",
+        title: "Free and Pro plans",
+        description: "Unlimited projects, AI features, and expanded storage",
         status: "planned",
       },
       {
         title: "Hosted AI conversation loop",
         description:
-          "In-app AI chat that queries your world data and writes in your style. Loreum handles the API calls.",
+          "In-app AI chat that queries your world data and writes in your style, with Loreum making the AI calls.",
         status: "planned",
       },
       {
-        title: "Additional OAuth",
-        description: "Discord, GitHub login",
+        title: "More sign-in options",
+        description: "Discord and GitHub login",
         status: "planned",
       },
       {
         title: "Email notifications",
-        description: "Via Resend for collaboration triggers, updates",
+        description: "Collaboration triggers and updates",
         status: "planned",
       },
     ],
   },
   {
-    name: "v0.5: Collaboration",
+    version: "v0.5",
+    name: "Collaboration",
     description: "Teams and real-time editing.",
     items: [
       {
         title: "Team invitations",
-        description: "Invite editors, viewers, commenters",
+        description: "Invite editors, viewers, and commenters",
         status: "planned",
       },
       {
         title: "Real-time co-editing",
-        description: "Yjs CRDT sync via WebSocket",
+        description: "Live shared editing for teams",
         status: "planned",
       },
     ],
   },
   {
-    name: "v0.6: Game Design",
+    version: "v0.6",
+    name: "Game design",
     description: "Tools for RPG designers and game masters.",
     items: [
       {
         title: "Quest flowchart",
-        description: "Branching narrative editor with React Flow node graph",
+        description: "A branching narrative editor built on a node graph",
         status: "planned",
       },
       {
         title: "Dialogue editor",
-        description: "Conversation trees with speakers, conditions, branching",
+        description:
+          "Conversation trees with speakers, conditions, and branching",
         status: "planned",
       },
       {
         title: "Interactive maps",
         description:
-          "Pan/zoom, pin entity locations, multiple layers, drawing tools",
+          "Pan and zoom, pinned entity locations, multiple layers, and drawing tools",
         status: "planned",
       },
       {
         title: "Plot structure templates",
         description:
-          "Hero's Journey, Save the Cat, Snowflake Method. Start with a proven structure or create your own",
+          "The Hero's Journey, Save the Cat, and the Snowflake Method, or your own structure",
         status: "planned",
       },
     ],
   },
   {
-    name: "v0.7: AI + Advanced",
-    description: "AI-powered features for Pro users.",
+    version: "v0.7",
+    name: "AI and advanced",
+    description: "AI-powered features for Pro.",
     items: [
       {
         title: "In-app AI chat",
@@ -229,7 +248,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "AI image generation",
         description:
-          "Character portraits, location art, scene illustrations from lore context",
+          "Character portraits, location art, and scene illustrations from lore context",
         status: "planned",
       },
       {
@@ -240,46 +259,47 @@ const phases: RoadmapPhase[] = [
       {
         title: "PDF world bible",
         description:
-          "Campaign sourcebook with entity cards, chapters, and lore, ready to print",
+          "A campaign sourcebook with entity cards, chapters, and lore, ready to print",
         status: "planned",
       },
       {
-        title: "PDF/image import",
+        title: "PDF and image import",
         description:
-          "Upload existing notes, campaign PDFs, handwritten scans to bootstrap a project",
+          "Upload existing notes, campaign PDFs, and handwritten scans to start a project",
         status: "planned",
       },
       {
         title: "Free generators",
         description:
-          "Character, name, location, monster generators, no account required (SEO funnel)",
+          "Character, name, location, and monster generators with no account required",
         status: "planned",
       },
     ],
   },
   {
-    name: "v0.8: Platform",
-    description: "Desktop support, webhooks, and ecosystem.",
+    version: "v0.8",
+    name: "Platform",
+    description: "Desktop support, webhooks, and an ecosystem.",
     items: [
       {
         title: "Offline desktop app",
-        description: "Work without internet, sync when you reconnect",
+        description: "Work without internet and sync when you reconnect",
         status: "planned",
       },
       {
         title: "Webhook events",
         description:
-          "Entity created/updated/deleted events pushed to your endpoints",
+          "Entity created, updated, and deleted events pushed to your endpoints",
         status: "planned",
       },
       {
-        title: "Cultures & species modules",
+        title: "Cultures and species modules",
         description:
           "Dedicated modules for languages, rituals, value systems, and biological traits",
         status: "planned",
       },
       {
-        title: "Discovery & magic systems",
+        title: "Discovery and magic systems",
         description:
           "Track technologies, magic schools, spells, and their interactions",
         status: "planned",
@@ -294,78 +314,116 @@ const phases: RoadmapPhase[] = [
   },
 ];
 
-function StatusIcon({ status }: { status: RoadmapItem["status"] }) {
-  if (status === "done") return <Check className="h-4 w-4 text-green-500" />;
+const statusLabel: Record<Status, string> = {
+  done: "Shipped",
+  "in-progress": "In progress",
+  planned: "Planned",
+};
+
+function StatusIcon({ status }: { status: Status }) {
+  if (status === "done")
+    return <Check aria-hidden className="size-4 text-signal" />;
   if (status === "in-progress")
-    return <Clock className="h-4 w-4 text-yellow-500" />;
-  return <Circle className="h-4 w-4 text-muted-foreground/40" />;
+    return <Clock aria-hidden className="size-4 text-signal" />;
+  return <Circle aria-hidden className="size-4 text-muted-foreground/40" />;
 }
 
 export default function RoadmapPage() {
   return (
-    <div className="mx-auto max-w-3xl px-4 py-16">
-      <div className="mb-10">
-        <h1 className="mb-4 text-3xl font-bold">Roadmap</h1>
-        <p className="text-muted-foreground">
-          Where Loreum is going. Built in public, priorities shaped by the
-          community.
-        </p>
-      </div>
+    <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-24">
+      <PageHeader
+        eyebrow="Roadmap"
+        title="Where Loreum is going."
+        lede="Built in public, with priorities shaped by the community."
+      />
 
-      <div className="space-y-12">
-        {phases.map((phase) => (
-          <section key={phase.name}>
-            <div className="mb-4">
-              <h2 className="text-lg font-semibold">{phase.name}</h2>
-              <p className="text-sm text-muted-foreground">
-                {phase.description}
-              </p>
-            </div>
-            <div className="space-y-2">
-              {phase.items.map((item) => (
-                <div
-                  key={item.title}
-                  className="flex items-start gap-3 rounded-lg border p-3"
-                >
-                  <StatusIcon status={item.status} />
-                  <div>
-                    <p className="text-sm font-medium">{item.title}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {item.description}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
+      <div className="mt-10 flex flex-wrap gap-5 text-sm text-muted-foreground">
+        {(Object.keys(statusLabel) as Status[]).map((status) => (
+          <span key={status} className="flex items-center gap-2">
+            <StatusIcon status={status} />
+            {statusLabel[status]}
+          </span>
         ))}
       </div>
 
-      <div className="mt-12 rounded-xl border bg-muted/30 p-8 text-center">
-        <h2 className="mb-2 text-lg font-semibold">
+      <div className="mt-14 divide-y border-y">
+        {phases.map((phase) => {
+          const shipped = phase.items.every((item) => item.status === "done");
+          return (
+            <section
+              key={phase.version}
+              className="grid gap-6 py-12 lg:grid-cols-12 lg:gap-12"
+            >
+              <div className="lg:col-span-4">
+                <div className="lg:sticky lg:top-24">
+                  <p className="eyebrow text-muted-foreground">
+                    <span className="mr-3 text-signal">{phase.version}</span>
+                    {shipped ? "Shipped" : "In progress or planned"}
+                  </p>
+                  <h2 className="mt-3 text-2xl tracking-[-0.03em]">
+                    {phase.name}
+                  </h2>
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    {phase.description}
+                  </p>
+                </div>
+              </div>
+              <ul className="grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:col-span-8">
+                {phase.items.map((item) => (
+                  <li
+                    key={item.title}
+                    className={cn(
+                      "flex gap-3 bg-card p-5",
+                      item.status === "planned" && "bg-card/70",
+                    )}
+                  >
+                    <span className="mt-0.5">
+                      <StatusIcon status={item.status} />
+                      <span className="sr-only">
+                        {statusLabel[item.status]}
+                      </span>
+                    </span>
+                    <div>
+                      <p className="font-medium">{item.title}</p>
+                      <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                        {item.description}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          );
+        })}
+      </div>
+
+      <SignalFrame className="mt-20 p-8 sm:p-12">
+        <h2 className="text-[clamp(1.5rem,2.6vw,2.25rem)] tracking-[-0.03em]">
           Want to influence the roadmap?
         </h2>
-        <p className="mb-4 text-sm text-muted-foreground">
-          Loreum is open source. Feature requests, bug reports, and PRs are
-          welcome.
+        <p className="mt-3 max-w-[60ch] leading-relaxed text-muted-foreground">
+          Loreum is open source. Feature requests, bug reports, and pull
+          requests are welcome.
         </p>
-        <div className="flex justify-center gap-3">
+        <div className="mt-8 flex flex-wrap gap-3">
           <a
             href="https://github.com/loreum-app/loreum/issues"
             target="_blank"
             rel="noopener noreferrer"
+            className={secondaryCta}
           >
-            <Button variant="outline">Open an issue</Button>
+            Open an issue
           </a>
           <a
             href="https://discord.gg/A2s5gZ8rcz"
             target="_blank"
             rel="noopener noreferrer"
+            className={secondaryCta}
           >
-            <Button variant="outline">Join Discord</Button>
+            Join the Discord
           </a>
         </div>
-      </div>
+      </SignalFrame>
     </div>
   );
 }

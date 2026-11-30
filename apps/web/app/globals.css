@@ -6,77 +6,91 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/*
+ * Neutrals carry no blue cast (chroma <= 0.004). Extremes are never paired:
+ * the darkest surface is graphite, not black, and text on it is off-white;
+ * the lightest surface (cards) may be white, and text on it is ink, not black.
+ * --signal is the amber accent. Primary buttons use the same bright amber in
+ * both themes with ink text on top. Amber is not dark enough for small text
+ * on the light background, so small labels stay ink and use amber only for
+ * dots, rules and numerals.
+ */
 :root {
-  --background: oklch(0.98 0.002 255);
-  --foreground: oklch(0.15 0.015 255);
-  --card: oklch(0.97 0.003 255);
-  --card-foreground: oklch(0.15 0.015 255);
-  --popover: oklch(0.98 0.002 255);
-  --popover-foreground: oklch(0.15 0.015 255);
-  --primary: oklch(0.5 0.18 15);
-  --primary-foreground: oklch(0.98 0.002 255);
-  --secondary: oklch(0.94 0.005 255);
-  --secondary-foreground: oklch(0.2 0.015 255);
-  --muted: oklch(0.94 0.005 255);
-  --muted-foreground: oklch(0.5 0.01 255);
-  --accent: oklch(0.94 0.005 255);
-  --accent-foreground: oklch(0.2 0.015 255);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.88 0.006 255);
-  --input: oklch(0.88 0.006 255);
-  --ring: oklch(0.5 0.18 15);
-  --chart-1: oklch(0.55 0.2 15);
-  --chart-2: oklch(0.5 0.15 355);
-  --chart-3: oklch(0.6 0.1 255);
-  --chart-4: oklch(0.45 0.12 25);
-  --chart-5: oklch(0.4 0.08 260);
+  --background: oklch(0.98 0.002 270);
+  --foreground: oklch(0.22 0.006 270);
+  --card: oklch(0.997 0.001 270);
+  --card-foreground: oklch(0.22 0.006 270);
+  --popover: oklch(0.997 0.001 270);
+  --popover-foreground: oklch(0.22 0.006 270);
+  --primary: oklch(0.76 0.15 58);
+  --primary-foreground: oklch(0.22 0.03 55);
+  --secondary: oklch(0.945 0.003 270);
+  --secondary-foreground: oklch(0.25 0.006 270);
+  --muted: oklch(0.945 0.003 270);
+  --muted-foreground: oklch(0.47 0.006 270);
+  --accent: oklch(0.935 0.004 270);
+  --accent-foreground: oklch(0.25 0.006 270);
+  --destructive: oklch(0.55 0.2 27);
+  --border: oklch(0.885 0.004 270);
+  --input: oklch(0.87 0.004 270);
+  --ring: oklch(0.7 0.15 56);
+  --signal: oklch(0.66 0.16 54);
+  --chart-1: oklch(0.66 0.16 54);
+  --chart-2: oklch(0.55 0.1 205);
+  --chart-3: oklch(0.55 0.12 150);
+  --chart-4: oklch(0.52 0.17 20);
+  --chart-5: oklch(0.47 0.12 300);
   --radius: 0.625rem;
-  --sidebar: oklch(0.96 0.003 255);
-  --sidebar-foreground: oklch(0.15 0.015 255);
-  --sidebar-primary: oklch(0.5 0.18 15);
-  --sidebar-primary-foreground: oklch(0.98 0.002 255);
-  --sidebar-accent: oklch(0.92 0.005 255);
-  --sidebar-accent-foreground: oklch(0.2 0.015 255);
-  --sidebar-border: oklch(0.88 0.006 255);
-  --sidebar-ring: oklch(0.5 0.18 15);
+  --sidebar: oklch(0.98 0.002 270);
+  --sidebar-foreground: oklch(0.22 0.006 270);
+  --sidebar-primary: oklch(0.76 0.15 58);
+  --sidebar-primary-foreground: oklch(0.22 0.03 55);
+  --sidebar-accent: oklch(0.93 0.004 270);
+  --sidebar-accent-foreground: oklch(0.22 0.006 270);
+  --sidebar-border: oklch(0.885 0.004 270);
+  --sidebar-ring: oklch(0.7 0.15 56);
 }
 
 .dark {
-  --background: oklch(0.14 0.015 255);
-  --foreground: oklch(0.93 0.005 255);
-  --card: oklch(0.19 0.018 255);
-  --card-foreground: oklch(0.93 0.005 255);
-  --popover: oklch(0.19 0.018 255);
-  --popover-foreground: oklch(0.93 0.005 255);
-  --primary: oklch(0.65 0.2 15);
-  --primary-foreground: oklch(0.14 0.015 255);
-  --secondary: oklch(0.24 0.015 255);
-  --secondary-foreground: oklch(0.9 0.005 255);
-  --muted: oklch(0.24 0.015 255);
-  --muted-foreground: oklch(0.6 0.01 255);
-  --accent: oklch(0.24 0.015 255);
-  --accent-foreground: oklch(0.9 0.005 255);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0.005 255 / 12%);
-  --input: oklch(1 0.005 255 / 15%);
-  --ring: oklch(0.65 0.2 15);
-  --chart-1: oklch(0.65 0.2 15);
-  --chart-2: oklch(0.58 0.15 355);
-  --chart-3: oklch(0.55 0.1 260);
-  --chart-4: oklch(0.52 0.12 25);
-  --chart-5: oklch(0.48 0.08 265);
-  --sidebar: oklch(0.16 0.015 255);
-  --sidebar-foreground: oklch(0.93 0.005 255);
-  --sidebar-primary: oklch(0.65 0.2 15);
-  --sidebar-primary-foreground: oklch(0.14 0.015 255);
-  --sidebar-accent: oklch(0.24 0.015 255);
-  --sidebar-accent-foreground: oklch(0.9 0.005 255);
-  --sidebar-border: oklch(1 0.005 255 / 12%);
-  --sidebar-ring: oklch(0.65 0.2 15);
+  --background: oklch(0.165 0.003 270);
+  --foreground: oklch(0.92 0.004 270);
+  --card: oklch(0.205 0.004 270);
+  --card-foreground: oklch(0.92 0.004 270);
+  --popover: oklch(0.215 0.004 270);
+  --popover-foreground: oklch(0.92 0.004 270);
+  --primary: oklch(0.76 0.15 58);
+  --primary-foreground: oklch(0.2 0.02 55);
+  --secondary: oklch(0.25 0.004 270);
+  --secondary-foreground: oklch(0.9 0.004 270);
+  --muted: oklch(0.245 0.004 270);
+  --muted-foreground: oklch(0.68 0.006 270);
+  --accent: oklch(0.27 0.004 270);
+  --accent-foreground: oklch(0.92 0.004 270);
+  --destructive: oklch(0.7 0.18 25);
+  --border: oklch(0.92 0.004 270 / 10%);
+  --input: oklch(0.92 0.004 270 / 14%);
+  --ring: oklch(0.76 0.15 58);
+  --signal: oklch(0.76 0.15 58);
+  --chart-1: oklch(0.76 0.15 58);
+  --chart-2: oklch(0.75 0.11 205);
+  --chart-3: oklch(0.74 0.12 150);
+  --chart-4: oklch(0.68 0.17 20);
+  --chart-5: oklch(0.68 0.12 300);
+  --sidebar: oklch(0.165 0.003 270);
+  --sidebar-foreground: oklch(0.92 0.004 270);
+  --sidebar-primary: oklch(0.76 0.15 58);
+  --sidebar-primary-foreground: oklch(0.2 0.02 55);
+  --sidebar-accent: oklch(0.25 0.004 270);
+  --sidebar-accent-foreground: oklch(0.92 0.004 270);
+  --sidebar-border: oklch(0.92 0.004 270 / 10%);
+  --sidebar-ring: oklch(0.76 0.15 58);
 }
 
 @theme inline {
   --font-sans: var(--font-sans);
+  --font-display: var(--font-heading);
+  --font-mono: var(--font-mono);
+  --color-signal: var(--signal);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -127,6 +141,10 @@
   html {
     @apply font-sans;
   }
+  /* Decorative glows bleed past their sections; clip (not hide) keeps sticky working. */
+  main {
+    overflow-x: clip;
+  }
   h1,
   h2,
   h3,
@@ -134,6 +152,11 @@
   h5,
   h6 {
     font-family: var(--font-heading);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  ::selection {
+    background: color-mix(in oklch, var(--signal) 35%, transparent);
   }
   h1 {
     @apply text-3xl;
@@ -146,6 +169,49 @@
   }
   h4 {
     @apply text-lg;
+  }
+}
+
+/* Small uppercase monospace label for section indices and metadata. */
+@utility eyebrow {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+/*
+ * Faint measurement grid for diagram panels; tints with the theme. Never put
+ * it behind running text: it competes with the letterforms.
+ */
+@utility hud-grid {
+  --hud-line: color-mix(in oklch, var(--border) 55%, transparent);
+  background-image:
+    linear-gradient(var(--hud-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--hud-line) 1px, transparent 1px);
+  background-size: 36px 36px;
+  background-position: -1px -1px;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@utility animate-rise {
+  animation: rise 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-rise {
+    animation: none;
   }
 }
 

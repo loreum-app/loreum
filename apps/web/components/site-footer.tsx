@@ -1,14 +1,15 @@
 import Link from "next/link";
+import { Logo } from "./logo";
 
 export function SiteFooter() {
   return (
-    <footer className="border-t bg-muted/30">
-      <div className="mx-auto max-w-6xl px-4 py-12">
+    <footer className="border-t">
+      <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6">
         <div className="grid gap-8 sm:grid-cols-4">
           {/* Brand */}
           <div className="sm:col-span-1">
-            <Link href="/" className="text-lg font-bold">
-              Loreum
+            <Link href="/" aria-label="Loreum home">
+              <Logo />
             </Link>
             <p className="mt-2 text-sm text-muted-foreground">
               Structured worldbuilding for AI-assisted writing.

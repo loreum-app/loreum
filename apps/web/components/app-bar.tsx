@@ -23,7 +23,11 @@ import {
   History,
   Menu,
   X,
+  Sun,
+  Moon,
 } from "lucide-react";
+import { useTheme } from "./use-theme";
+import { Logo } from "./logo";
 
 interface NavItem {
   icon: typeof BookOpen;
@@ -87,7 +91,7 @@ const productFeatures: NavItem[] = [
   {
     icon: ScrollText,
     title: "Change History",
-    description: "Revert any change (coming soon)",
+    description: "Revert any change, by you or AI",
     href: "/about#change-history",
   },
 ];
@@ -198,6 +202,28 @@ function NavItemList({ items }: { items: NavItem[] }) {
   );
 }
 
+function ThemeToggle() {
+  const { theme, toggleTheme } = useTheme();
+  const label =
+    theme === "dark" ? "Switch to light theme" : "Switch to dark theme";
+
+  return (
+    <button
+      type="button"
+      onClick={toggleTheme}
+      className="rounded-md p-2 text-muted-foreground transition-colors hover:text-foreground"
+      aria-label={label}
+      title={label}
+    >
+      {theme === "dark" ? (
+        <Sun className="h-4 w-4" />
+      ) : (
+        <Moon className="h-4 w-4" />
+      )}
+    </button>
+  );
+}
+
 export function AppBar() {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -208,14 +234,13 @@ export function AppBar() {
     return (
       <header className="sticky top-0 z-50 w-full border-b bg-background/95 backdrop-blur supports-backdrop-filter:bg-background/60">
         <div className="flex h-12 items-center justify-between px-4">
-          <Link
-            href="/"
-            className="flex items-center gap-2 text-sm font-semibold"
-          >
-            <BookOpen className="h-4 w-4" />
-            Loreum
+          <Link href="/" aria-label="Loreum home">
+            <Logo size="sm" />
           </Link>
-          <UserMenu />
+          <div className="flex items-center gap-1">
+            <ThemeToggle />
+            <UserMenu />
+          </div>
         </div>
       </header>
     );
@@ -224,9 +249,8 @@ export function AppBar() {
   return (
     <header className="sticky top-0 z-50 w-full border-b bg-background/95 backdrop-blur supports-backdrop-filter:bg-background/60">
       <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4">
-        <Link href="/" className="flex items-center gap-2 font-semibold">
-          <BookOpen className="h-5 w-5" />
-          Loreum
+        <Link href="/" aria-label="Loreum home">
+          <Logo />
         </Link>
 
         <nav className="hidden items-center gap-1 md:flex">
@@ -315,7 +339,8 @@ export function AppBar() {
           </NavDropdown>
         </nav>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1">
+          <ThemeToggle />
           <div className="hidden md:block">
             <UserMenu />
           </div>

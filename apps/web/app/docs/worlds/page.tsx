@@ -1,0 +1,113 @@
+import { PageHeader } from "@/components/page-header";
+import {
+  Callout,
+  Code,
+  DefinitionTable,
+  DocLink,
+  H2,
+  H3,
+  List,
+  P,
+  Ui,
+} from "@/components/docs/prose";
+
+export const metadata = { title: "Worlds & entities" };
+
+export default function WorldsDocsPage() {
+  return (
+    <>
+      <PageHeader
+        eyebrow="Building your world"
+        title="Worlds & entities"
+        lede="A project is one world. Everything in it, from characters to cities to custom item types, is an entity with its own page."
+      />
+
+      <H2 id="projects">Projects</H2>
+      <P>
+        Each project has a name, a description, a visibility setting, and its
+        own MCP URL. Project-wide settings, including visibility, timeline
+        configuration, connected AI apps, and API keys, are under{" "}
+        <Ui>Settings</Ui> in the project sidebar.
+      </P>
+
+      <H2 id="entity-types">Entity types</H2>
+      <P>
+        Three types are built in, each with a few type-specific fields. Anything
+        else becomes a custom type.
+      </P>
+      <DefinitionTable
+        head={["Type", "Built-in fields"]}
+        rows={[
+          ["Character", "Status, species, age, role, and voice notes"],
+          ["Location", "Region and condition"],
+          [
+            "Organization",
+            "Ideology, territory, status, a parent organization, and members with roles",
+          ],
+          [
+            "Custom types",
+            "Whatever you define: a name, icon, colour, and a set of fields",
+          ],
+        ]}
+      />
+
+      <H3 id="common-fields">Fields every entity has</H3>
+      <List
+        items={[
+          "A name, a short summary, and a longer description",
+          "A backstory and free-form notes",
+          "Tags, shared across the whole project",
+          <>
+            A <Ui>secrets</Ui> field for plot twists and GM notes. It is never
+            shown on the public wiki.
+          </>,
+        ]}
+      />
+
+      <H2 id="custom-types">Custom types</H2>
+      <P>
+        Use <Ui>Add new type</Ui> in the project sidebar to define types such as
+        weapons, spells, ships, or species. A type has a name, an icon, a
+        colour, and its own list of fields. Deleting a type that still holds
+        entities asks whether to move those entities to another type or delete
+        them.
+      </P>
+
+      <H2 id="custom-fields">Custom fields</H2>
+      <P>
+        Characters, locations, and organizations can carry extra fields you
+        define per project. Open the list page for the type and choose{" "}
+        <Ui>Custom Fields</Ui>. Each field has a label, a key, and a type:
+      </P>
+      <DefinitionTable
+        mono
+        head={["Field type", "Holds"]}
+        rows={[
+          ["text", "A single line of text"],
+          ["textarea", "Longer text"],
+          ["number", "A number"],
+          ["boolean", "Yes or no"],
+          ["select", "One option from a list you define"],
+          ["multi_select", "Several options from a list you define"],
+          ["date", "A date"],
+          ["url", "A link"],
+          ["entity_ref", "A reference to another entity"],
+        ]}
+      />
+      <Callout title="Choose keys carefully">
+        A field&apos;s key is how its values are stored on each entity. Changing
+        the key of a field that already holds values leaves those values behind
+        under the old key.
+      </Callout>
+
+      <H2 id="ai">From an AI client</H2>
+      <P>
+        The MCP tools <Code>create_entity</Code>, <Code>update_entity</Code>,{" "}
+        <Code>create_entity_type</Code>, and{" "}
+        <Code>update_entity_field_schema</Code> do the same work from Claude,
+        Cursor, or any other MCP client. See the{" "}
+        <DocLink href="/docs/mcp/tools">tool reference</DocLink>.
+      </P>
+    </>
+  );
+}
