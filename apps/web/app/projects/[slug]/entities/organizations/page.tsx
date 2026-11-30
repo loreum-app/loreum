@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
 import { Card, CardHeader, CardTitle, CardDescription } from "@loreum/ui/card";
 import { CreateEntityDialog } from "@/components/dialogs/create-entity-dialog";
+import { EntityFieldSchemaDialog } from "@/components/dialogs/entity-field-schema-dialog";
 import { Plus, Building2 } from "lucide-react";
 import type { Entity } from "@loreum/types";
 
@@ -15,6 +16,7 @@ export default function OrganizationsPage() {
   const [organizations, setOrganizations] = useState<Entity[]>([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [schemaDialogOpen, setSchemaDialogOpen] = useState(false);
 
   useEffect(() => {
     api<Entity[]>(`/projects/${params.slug}/entities?type=ORGANIZATION`)
@@ -40,17 +42,22 @@ export default function OrganizationsPage() {
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-10">
-      <div className="mb-8 flex items-center justify-between">
+      <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1>Organizations</h1>
           <p className="text-sm text-muted-foreground">
             Factions, groups, and institutions in your world
           </p>
         </div>
-        <Button onClick={() => setDialogOpen(true)}>
-          <Plus className="mr-1 h-4 w-4" />
-          New organization
-        </Button>
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={() => setSchemaDialogOpen(true)}>
+            Custom Fields
+          </Button>
+          <Button onClick={() => setDialogOpen(true)}>
+            <Plus className="mr-1 h-4 w-4" />
+            New organization
+          </Button>
+        </div>
       </div>
 
       {organizations.length === 0 ? (
@@ -98,6 +105,14 @@ export default function OrganizationsPage() {
         projectSlug={params.slug}
         defaultType="ORGANIZATION"
         onCreated={handleCreated}
+      />
+
+      <EntityFieldSchemaDialog
+        open={schemaDialogOpen}
+        onOpenChange={setSchemaDialogOpen}
+        projectSlug={params.slug}
+        entityType="ORGANIZATION"
+        entityTypeLabel="Organizations"
       />
     </div>
   );

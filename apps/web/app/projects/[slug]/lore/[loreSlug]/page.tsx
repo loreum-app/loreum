@@ -12,7 +12,7 @@ import { Card, CardContent } from "@loreum/ui/card";
 import { Markdown } from "@/components/markdown";
 import { Combobox } from "@loreum/ui/combobox";
 import { HistorySection } from "@/components/history-section";
-import { Breadcrumb } from "@/components/breadcrumb";
+
 import Link from "next/link";
 import type { LoreArticleRef } from "@loreum/types";
 import { Pencil, Trash2, Save, X, Plus } from "lucide-react";
@@ -165,20 +165,6 @@ export default function LoreArticlePage() {
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-8">
-      <Breadcrumb
-        items={[
-          { label: "Lore", href: `/projects/${params.slug}/lore` },
-          ...(article.parentArticle
-            ? [
-                {
-                  label: article.parentArticle.title,
-                  href: `/projects/${params.slug}/lore/${article.parentArticle.slug}`,
-                },
-              ]
-            : []),
-          { label: article.title },
-        ]}
-      />
       {/* Header */}
       <div className="mb-8">
         <div className="flex items-center justify-between mb-4">

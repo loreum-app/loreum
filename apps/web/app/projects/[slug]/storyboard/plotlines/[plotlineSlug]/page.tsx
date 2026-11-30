@@ -17,7 +17,7 @@ import {
   SelectValue,
 } from "@loreum/ui/select";
 import { Combobox } from "@loreum/ui/combobox";
-import { Breadcrumb } from "@/components/breadcrumb";
+
 import { Pencil, Save, X, Trash2, Plus } from "lucide-react";
 
 interface PlotPoint {
@@ -295,13 +295,6 @@ export default function PlotlineDetailPage() {
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-8">
-      <Breadcrumb
-        items={[
-          { label: "Storyboard", href: `/projects/${params.slug}/storyboard` },
-          { label: "Plotlines", href: `/projects/${params.slug}/storyboard` },
-          { label: plotline.name },
-        ]}
-      />
       {/* Header */}
       <div className="mb-8">
         <div className="mb-4 flex items-center justify-between">
@@ -451,7 +444,7 @@ export default function PlotlineDetailPage() {
                         rows={2}
                       />
                     </div>
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="space-y-1">
                         <Label className="text-xs">Type</Label>
                         <Select
@@ -515,7 +508,7 @@ export default function PlotlineDetailPage() {
                         </div>
                       </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="space-y-1">
                         <Label className="text-xs">Location</Label>
                         <Combobox
@@ -653,7 +646,7 @@ export default function PlotlineDetailPage() {
                     rows={2}
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
                     <Label className="text-xs">Type</Label>
                     <Select
@@ -715,7 +708,7 @@ export default function PlotlineDetailPage() {
                     </div>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
                     <Label className="text-xs">Location</Label>
                     <Combobox

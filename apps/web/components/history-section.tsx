@@ -6,21 +6,10 @@ import { api } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@loreum/ui/card";
 import { History, Undo2 } from "lucide-react";
-
-interface LedgerEntry {
-  id: string;
-  createdAt: string;
-  operation: "CREATE" | "UPDATE" | "DELETE" | "UNDO";
-  targetModel: string;
-  targetId: string;
-  beforeData: Record<string, unknown> | null;
-  afterData: Record<string, unknown> | null;
-  undoneByEntryId: string | null;
-  undoOfEntryId: string | null;
-  actorType: string;
-  actorId: string;
-  actorLabel: string | null;
-}
+import {
+  UndoPreviewDialog,
+  type LedgerEntry,
+} from "@/components/undo-preview-dialog";
 
 interface HistoryResponse {
   entries: LedgerEntry[];
@@ -70,6 +59,7 @@ export function HistorySection({
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
   const [undoing, setUndoing] = useState<string | null>(null);
+  const [previewEntry, setPreviewEntry] = useState<LedgerEntry | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
@@ -98,12 +88,14 @@ export function HistorySection({
     };
   }, [projectSlug, targetModel, targetId, page, refreshKey]);
 
-  const handleUndo = async (entryId: string) => {
-    setUndoing(entryId);
+  const handleConfirmUndo = async () => {
+    if (!previewEntry) return;
+    setUndoing(previewEntry.id);
     try {
-      await api(`/projects/${projectSlug}/history/${entryId}/undo`, {
+      await api(`/projects/${projectSlug}/history/${previewEntry.id}/undo`, {
         method: "POST",
       });
+      setPreviewEntry(null);
       setRefreshKey((k) => k + 1);
     } catch {
       // silent — entry stays unchanged
@@ -165,11 +157,10 @@ export function HistorySection({
                   size="sm"
                   variant="ghost"
                   className="h-6 px-2 text-xs"
-                  onClick={() => handleUndo(entry.id)}
-                  disabled={undoing === entry.id}
+                  onClick={() => setPreviewEntry(entry)}
                 >
                   <Undo2 className="mr-1 h-3 w-3" />
-                  {undoing === entry.id ? "..." : "Undo"}
+                  Undo
                 </Button>
               )}
             </div>
@@ -207,6 +198,14 @@ export function HistorySection({
           </div>
         )}
       </CardContent>
+
+      <UndoPreviewDialog
+        entry={previewEntry}
+        open={previewEntry !== null}
+        onOpenChange={(isOpen) => !isOpen && setPreviewEntry(null)}
+        onConfirm={handleConfirmUndo}
+        confirming={undoing !== null}
+      />
     </Card>
   );
 }
