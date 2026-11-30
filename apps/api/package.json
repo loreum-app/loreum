@@ -15,9 +15,11 @@
     "db:migrate": "prisma migrate dev",
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
+    "db:backfill-references": "tsx prisma/backfill-references.ts",
     "db:reset": "prisma migrate reset"
   },
   "dependencies": {
+    "@loreum/references": "workspace:*",
     "@loreum/types": "workspace:*",
     "@modelcontextprotocol/node": "2.0.0",
     "@modelcontextprotocol/server": "2.0.0",

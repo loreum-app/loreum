@@ -16,6 +16,11 @@ export default defineConfig({
   resolve: {
     alias: {
       "generated/prisma": path.resolve(__dirname, "./generated/prisma"),
+      // Tests run from source so CI needs no package build step.
+      "@loreum/references": path.resolve(
+        __dirname,
+        "../../packages/references/src/index.ts",
+      ),
     },
   },
   esbuild: false,

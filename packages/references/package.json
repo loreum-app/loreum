@@ -1,0 +1,17 @@
+{
+  "name": "@loreum/references",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Parser for [[...]] references in Loreum body text, shared by the API, the app, and the public wiki.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "check-types": "tsc --noEmit",
+    "dev": "tsc --watch"
+  },
+  "devDependencies": {
+    "@loreum/typescript-config": "workspace:*",
+    "typescript": "6.0.3"
+  }
+}

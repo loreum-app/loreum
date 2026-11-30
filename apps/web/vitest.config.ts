@@ -11,6 +11,13 @@ export default defineConfig({
     setupFiles: ["./vitest.setup.ts"],
   },
   resolve: {
-    alias: { "@": path.resolve(__dirname, "./") },
+    alias: {
+      "@": path.resolve(__dirname, "./"),
+      // Tests run from source so CI needs no package build step.
+      "@loreum/references": path.resolve(
+        __dirname,
+        "../../packages/references/src/index.ts",
+      ),
+    },
   },
 });
