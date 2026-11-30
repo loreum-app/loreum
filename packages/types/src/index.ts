@@ -14,3 +14,4 @@ export * from "./graph";
 export * from "./notifications";
 export * from "./style-guide";
 export * from "./references";
+export * from "./wiki";

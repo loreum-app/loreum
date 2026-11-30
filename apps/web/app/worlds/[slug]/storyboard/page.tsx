@@ -1,95 +1,208 @@
-"use client";
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import type { WikiOverview, WikiStoryboard } from "@loreum/types";
+import { wikiGet } from "@/lib/wiki-api";
+import { EntityLink } from "@/components/wiki/entity-link";
+import { WikiPageHeader, WikiSection } from "@/components/wiki/parts";
 
-import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
-import { api } from "@/lib/api";
-import { Card, CardHeader, CardTitle, CardDescription } from "@loreum/ui/card";
-import { BookOpen } from "lucide-react";
+type Props = { params: Promise<{ slug: string }> };
 
-interface WikiPlotline {
-  id: string;
-  name: string;
-  slug: string;
-  description: string | null;
-  _count: { plotPoints: number };
+const STATUS: Record<string, string> = {
+  concept: "Concept",
+  outlining: "Outlining",
+  drafting: "Drafting",
+  revision: "In revision",
+  complete: "Complete",
+};
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const { slug } = await params;
+  const world = await wikiGet<WikiOverview>(`/worlds/${slug}`);
+  if (!world) return {};
+  return {
+    title: "Storyboard",
+    description: `Plotlines and works set in ${world.name}.`,
+  };
 }
 
-interface WikiWork {
-  id: string;
-  title: string;
-  slug: string;
-  status: string;
-  _count: { chapters: number };
-}
+const linkClass = "underline decoration-signal/60 underline-offset-[3px]";
 
-interface StoryboardData {
-  plotlines: WikiPlotline[];
-  works: WikiWork[];
-}
-
-export default function WikiStoryboardPage() {
-  const params = useParams<{ slug: string }>();
-  const [data, setData] = useState<StoryboardData | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    api<StoryboardData>(`/worlds/${params.slug}/storyboard`)
-      .then(setData)
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [params.slug]);
-
-  if (loading) return <p className="text-muted-foreground">Loading...</p>;
-  if (!data)
-    return <p className="text-muted-foreground">No storyboard data.</p>;
+export default async function StoryboardPage({ params }: Props) {
+  const { slug } = await params;
+  const [world, storyboard] = await Promise.all([
+    wikiGet<WikiOverview>(`/worlds/${slug}`),
+    wikiGet<WikiStoryboard>(`/worlds/${slug}/storyboard`),
+  ]);
+  if (!world || !storyboard) notFound();
+  const { plotlines, works } = storyboard;
 
   return (
-    <div className="space-y-8">
-      {data.plotlines.length > 0 && (
-        <section>
-          <h2 className="mb-4 text-xl font-semibold">Plotlines</h2>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {data.plotlines.map((p) => (
-              <Card key={p.id}>
-                <CardHeader>
-                  <CardTitle className="text-base">{p.name}</CardTitle>
-                  {p.description && (
-                    <CardDescription className="line-clamp-2">
-                      {p.description}
-                    </CardDescription>
-                  )}
-                  <CardDescription>
-                    {p._count.plotPoints}{" "}
-                    {p._count.plotPoints === 1 ? "plot point" : "plot points"}
-                  </CardDescription>
-                </CardHeader>
-              </Card>
-            ))}
-          </div>
-        </section>
+    <>
+      <WikiPageHeader
+        trail={[
+          { label: world.name, href: `/worlds/${slug}` },
+          { label: "Storyboard" },
+        ]}
+        title="Storyboard"
+        lede="The arcs that drive the story and the works that tell it."
+      />
+
+      {plotlines.length === 0 && works.length === 0 && (
+        <p className="py-10 text-muted-foreground">
+          No plotlines or works yet.
+        </p>
       )}
 
-      {data.works.length > 0 && (
-        <section>
-          <h2 className="mb-4 text-xl font-semibold">Works</h2>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {data.works.map((w) => (
-              <Card key={w.id}>
-                <CardHeader>
-                  <div className="flex items-center gap-2">
-                    <BookOpen className="h-4 w-4 text-muted-foreground" />
-                    <CardTitle className="text-base">{w.title}</CardTitle>
-                  </div>
-                  <CardDescription>
-                    {w.status} · {w._count.chapters}{" "}
-                    {w._count.chapters === 1 ? "chapter" : "chapters"}
-                  </CardDescription>
-                </CardHeader>
-              </Card>
+      {plotlines.length > 0 && (
+        <WikiSection
+          id="plotlines"
+          title="Plotlines"
+          meta={`${plotlines.length}`}
+        >
+          <div className="space-y-10">
+            {plotlines.map((plotline) => (
+              <article
+                key={plotline.id}
+                id={`plotline-${plotline.slug}`}
+                className="scroll-mt-28"
+              >
+                <h3 className="text-lg tracking-[-0.02em]">{plotline.name}</h3>
+                {plotline.thematicStatement && (
+                  <p className="mt-1 border-l-2 border-signal/60 pl-3 text-sm italic text-muted-foreground">
+                    {plotline.thematicStatement}
+                  </p>
+                )}
+                {plotline.description && (
+                  <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted-foreground">
+                    {plotline.description}
+                  </p>
+                )}
+                {plotline.plotPoints.length > 0 && (
+                  <ol className="mt-4 divide-y rounded-xl border">
+                    {plotline.plotPoints.map((point) => (
+                      <li key={point.id} className="flex gap-4 p-4">
+                        <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                          {String(point.sequenceNumber).padStart(2, "0")}
+                        </span>
+                        <div className="min-w-0 text-sm">
+                          <p className="font-medium">
+                            {point.title}
+                            {point.label && (
+                              <span className="ml-2 text-xs font-normal text-muted-foreground">
+                                {point.label}
+                              </span>
+                            )}
+                          </p>
+                          {point.description && (
+                            <p className="mt-1 leading-relaxed text-muted-foreground">
+                              {point.description}
+                            </p>
+                          )}
+                          {point.entities.length > 0 && (
+                            <p className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
+                              {point.entities.map(({ entity }) => (
+                                <EntityLink
+                                  key={entity.id}
+                                  slug={entity.slug}
+                                  className={linkClass}
+                                >
+                                  {entity.name}
+                                </EntityLink>
+                              ))}
+                            </p>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </article>
             ))}
           </div>
-        </section>
+        </WikiSection>
       )}
-    </div>
+
+      {works.length > 0 && (
+        <WikiSection id="works" title="Works" meta={`${works.length}`}>
+          <div className="space-y-10">
+            {works.map((work) => (
+              <article
+                key={work.id}
+                id={`work-${work.slug}`}
+                className="scroll-mt-28"
+              >
+                <div className="flex flex-wrap items-baseline gap-x-3">
+                  <h3 className="text-lg tracking-[-0.02em]">{work.title}</h3>
+                  <span className="eyebrow text-muted-foreground">
+                    {STATUS[work.status] ?? work.status}
+                  </span>
+                </div>
+                {work.synopsis && (
+                  <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted-foreground">
+                    {work.synopsis}
+                  </p>
+                )}
+                {work.chapters.length > 0 && (
+                  <ol className="mt-4 space-y-4">
+                    {work.chapters.map((chapter) => (
+                      <li key={chapter.id} className="rounded-xl border">
+                        <p className="border-b px-4 py-2.5 text-sm font-medium">
+                          <span className="mr-2 font-mono text-xs text-muted-foreground">
+                            Chapter {chapter.sequenceNumber}
+                          </span>
+                          {chapter.title}
+                        </p>
+                        {chapter.scenes.length > 0 && (
+                          <ol className="divide-y">
+                            {chapter.scenes.map((scene) => (
+                              <li
+                                key={scene.id}
+                                className="flex flex-wrap items-baseline gap-x-4 gap-y-1 px-4 py-2.5 text-sm"
+                              >
+                                <span className="min-w-0 flex-1">
+                                  {scene.title ??
+                                    `Scene ${scene.sequenceNumber}`}
+                                </span>
+                                {scene.characters.length > 0 && (
+                                  <span className="text-xs text-muted-foreground">
+                                    POV{" "}
+                                    {scene.characters.map(({ entity }, i) => (
+                                      <span key={entity.id}>
+                                        {i > 0 && ", "}
+                                        <EntityLink
+                                          slug={entity.slug}
+                                          className={linkClass}
+                                        >
+                                          {entity.name}
+                                        </EntityLink>
+                                      </span>
+                                    ))}
+                                  </span>
+                                )}
+                                {scene.location && (
+                                  <span className="text-xs text-muted-foreground">
+                                    at{" "}
+                                    <EntityLink
+                                      slug={scene.location.slug}
+                                      className={linkClass}
+                                    >
+                                      {scene.location.name}
+                                    </EntityLink>
+                                  </span>
+                                )}
+                              </li>
+                            ))}
+                          </ol>
+                        )}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </article>
+            ))}
+          </div>
+        </WikiSection>
+      )}
+    </>
   );
 }

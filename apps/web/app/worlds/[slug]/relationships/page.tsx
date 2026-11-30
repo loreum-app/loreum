@@ -1,62 +1,103 @@
-"use client";
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { ArrowLeftRight, ArrowRight } from "lucide-react";
+import type { WikiOverview, WikiRelationship } from "@loreum/types";
+import { wikiGet } from "@/lib/wiki-api";
+import { EntityLink } from "@/components/wiki/entity-link";
+import { EntityThumb } from "@/components/wiki/entity-image";
+import { WikiPageHeader, WikiSection } from "@/components/wiki/parts";
+import { headingId } from "@/components/wiki/rich-text";
 
-import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
-import Link from "next/link";
-import { api } from "@/lib/api";
-import type { Relationship } from "@loreum/types";
-import { ArrowRight, ArrowLeftRight } from "lucide-react";
+type Props = { params: Promise<{ slug: string }> };
 
-export default function WikiRelationshipsPage() {
-  const params = useParams<{ slug: string }>();
-  const [relationships, setRelationships] = useState<Relationship[]>([]);
-  const [loading, setLoading] = useState(true);
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const { slug } = await params;
+  const world = await wikiGet<WikiOverview>(`/worlds/${slug}`);
+  if (!world) return {};
+  return {
+    title: "Relationships",
+    description: `Who is connected to whom in ${world.name}.`,
+  };
+}
 
-  useEffect(() => {
-    api<Relationship[]>(`/worlds/${params.slug}/relationships`)
-      .then(setRelationships)
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [params.slug]);
+export default async function RelationshipsPage({ params }: Props) {
+  const { slug } = await params;
+  const [world, relationships] = await Promise.all([
+    wikiGet<WikiOverview>(`/worlds/${slug}`),
+    wikiGet<WikiRelationship[]>(`/worlds/${slug}/relationships`),
+  ]);
+  if (!world || !relationships) notFound();
 
-  if (loading) return <p className="text-muted-foreground">Loading...</p>;
+  const byLabel = new Map<string, WikiRelationship[]>();
+  for (const relationship of relationships) {
+    byLabel.set(relationship.label, [
+      ...(byLabel.get(relationship.label) ?? []),
+      relationship,
+    ]);
+  }
+
+  const side = (entity: WikiRelationship["sourceEntity"]) => (
+    <span className="flex min-w-0 items-center gap-2">
+      <EntityThumb imageUrl={entity.imageUrl} type={entity.type} size="xs" />
+      <EntityLink
+        slug={entity.slug}
+        className="truncate font-medium underline decoration-signal/60 underline-offset-[3px]"
+      >
+        {entity.name}
+      </EntityLink>
+    </span>
+  );
 
   return (
-    <div className="max-w-3xl">
-      <h2 className="mb-6 text-xl font-semibold">Relationships</h2>
+    <>
+      <WikiPageHeader
+        trail={[
+          { label: world.name, href: `/worlds/${slug}` },
+          { label: "Relationships" },
+        ]}
+        title="Relationships"
+        lede={`${relationships.length} ${relationships.length === 1 ? "connection" : "connections"} between the people, places, and groups of ${world.name}.`}
+      />
       {relationships.length === 0 ? (
-        <p className="text-muted-foreground">No relationships.</p>
+        <p className="py-10 text-muted-foreground">No relationships yet.</p>
       ) : (
-        <div className="space-y-2">
-          {relationships.map((rel) => (
-            <div
-              key={rel.id}
-              className="flex items-center gap-3 rounded-lg border p-3 text-sm"
-            >
-              <Link
-                href={`/worlds/${params.slug}/entities/${rel.sourceEntity.slug}`}
-                className="font-medium hover:underline"
-              >
-                {rel.sourceEntity.name}
-              </Link>
-              <div className="flex items-center gap-1.5 text-muted-foreground">
-                {rel.bidirectional ? (
-                  <ArrowLeftRight className="h-3.5 w-3.5" />
-                ) : (
-                  <ArrowRight className="h-3.5 w-3.5" />
-                )}
-                <span className="text-xs">{rel.label}</span>
-              </div>
-              <Link
-                href={`/worlds/${params.slug}/entities/${rel.targetEntity.slug}`}
-                className="font-medium hover:underline"
-              >
-                {rel.targetEntity.name}
-              </Link>
-            </div>
-          ))}
-        </div>
+        [...byLabel.entries()].map(([label, list]) => (
+          <WikiSection
+            key={label}
+            id={headingId(label)}
+            title={label}
+            meta={`${list.length}`}
+            className="py-7"
+          >
+            <ul className="divide-y">
+              {list.map((relationship) => (
+                <li key={relationship.id} className="py-3">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+                    {side(relationship.sourceEntity)}
+                    {relationship.bidirectional ? (
+                      <ArrowLeftRight
+                        aria-label="with each other"
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                      />
+                    ) : (
+                      <ArrowRight
+                        aria-label={label}
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                      />
+                    )}
+                    {side(relationship.targetEntity)}
+                  </div>
+                  {relationship.description && (
+                    <p className="mt-1.5 max-w-3xl text-sm text-muted-foreground">
+                      {relationship.description}
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </WikiSection>
+        ))
       )}
-    </div>
+    </>
   );
 }

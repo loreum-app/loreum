@@ -1,0 +1,78 @@
+import ReactMarkdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { cn } from "@/lib/utils";
+import "./wiki-prose.css";
+
+/** URL-safe id for a heading, stable across renders. */
+export function headingId(text: string, prefix?: string) {
+  const base = text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, "")
+    .trim()
+    .replace(/\s+/g, "-");
+  return prefix ? `${prefix}-${base}` : base;
+}
+
+function textOf(node: React.ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join("");
+  if (node && typeof node === "object" && "props" in node) {
+    return textOf(
+      (node as { props: { children?: React.ReactNode } }).props.children,
+    );
+  }
+  return "";
+}
+
+/**
+ * Renders a body field (description, backstory, notes, lore content) for the
+ * public wiki. Every body text goes through here so inline references between
+ * entries can be resolved in one place. Headings inside the body sit one level
+ * below the article's section headings and get ids for "On this page".
+ */
+export function RichText({
+  children,
+  idPrefix,
+  className,
+}: {
+  children: string;
+  /** Namespaces heading ids when several bodies share a page. */
+  idPrefix?: string;
+  className?: string;
+}) {
+  const heading =
+    (Tag: "h3" | "h4") =>
+    ({ children: content }: { children?: React.ReactNode }) => (
+      <Tag id={Tag === "h3" ? headingId(textOf(content), idPrefix) : undefined}>
+        {content}
+      </Tag>
+    );
+
+  const components: Components = {
+    h1: heading("h3"),
+    h2: heading("h3"),
+    h3: heading("h4"),
+    h4: heading("h4"),
+    a: ({ href, children: content }) => {
+      const external = href ? /^https?:\/\//.test(href) : false;
+      return (
+        <a
+          href={href}
+          {...(external
+            ? { target: "_blank", rel: "noopener noreferrer" }
+            : {})}
+        >
+          {content}
+        </a>
+      );
+    },
+  };
+
+  return (
+    <div className={cn("wiki-prose", className)}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+        {children}
+      </ReactMarkdown>
+    </div>
+  );
+}

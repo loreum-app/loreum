@@ -1,0 +1,64 @@
+@reference "tailwindcss";
+@reference "../../app/globals.css";
+
+/* Long-form reading text for wiki articles. */
+.wiki-prose {
+  @apply text-[0.975rem] leading-7 text-foreground/90;
+}
+
+.wiki-prose > * + * {
+  @apply mt-4;
+}
+
+.wiki-prose h3 {
+  @apply mt-8 scroll-mt-28 text-lg tracking-[-0.02em] text-foreground;
+}
+
+.wiki-prose h4 {
+  @apply mt-6 text-base text-foreground;
+}
+
+.wiki-prose a {
+  @apply font-medium text-foreground underline decoration-signal/70 decoration-[1.5px] underline-offset-[3px] hover:decoration-signal;
+}
+
+.wiki-prose strong {
+  @apply font-semibold text-foreground;
+}
+
+.wiki-prose ul {
+  @apply ml-5 list-disc space-y-1.5;
+}
+
+.wiki-prose ol {
+  @apply ml-5 list-decimal space-y-1.5;
+}
+
+.wiki-prose blockquote {
+  @apply border-l-2 border-signal/60 pl-4 text-muted-foreground;
+}
+
+.wiki-prose code {
+  @apply rounded bg-muted px-1.5 py-0.5 font-mono text-[0.85em];
+}
+
+.wiki-prose pre {
+  @apply overflow-x-auto rounded-lg border bg-card p-4 font-mono text-sm;
+}
+
+.wiki-prose pre code {
+  @apply bg-transparent p-0;
+}
+
+.wiki-prose table {
+  @apply w-full border-collapse text-sm;
+}
+
+.wiki-prose th,
+.wiki-prose td {
+  @apply border-b px-3 py-2 text-left;
+}
+
+.wiki-prose hr {
+  @apply my-8 border-border;
+}

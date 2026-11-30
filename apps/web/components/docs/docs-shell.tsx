@@ -1,12 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowLeft, ArrowRight, Menu, Search } from "lucide-react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@loreum/ui/sheet";
 import { cn } from "@/lib/utils";
 import { SignalDot } from "@/components/signal-panel";
+import {
+  OnThisPage,
+  SectionSwitcher,
+  usePageSections,
+} from "@/components/page-sections";
 import { docSections, neighbours, type DocSection } from "./nav";
 
 function DocsNav({ onNavigate }: { onNavigate?: () => void }) {
@@ -85,87 +90,6 @@ function DocsNav({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
-interface Heading {
-  id: string;
-  text: string;
-  level: 2 | 3;
-}
-
-/** Lists the h2/h3 anchors of the current article and marks the one in view. */
-function OnThisPage() {
-  const pathname = usePathname();
-  const [headings, setHeadings] = useState<Heading[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
-
-  useEffect(() => {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries
-          .filter((entry) => entry.isIntersecting)
-          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-        if (visible[0]) setActiveId(visible[0].target.id);
-      },
-      { rootMargin: "-80px 0px -65% 0px" },
-    );
-
-    // The article is server-rendered, so its headings are read from the DOM
-    // once the new route has painted rather than duplicated in nav data.
-    const frame = requestAnimationFrame(() => {
-      const nodes = Array.from(
-        document.querySelectorAll<HTMLHeadingElement>(
-          "[data-docs-article] h2[id], [data-docs-article] h3[id]",
-        ),
-      );
-      setHeadings(
-        nodes.map((node) => ({
-          id: node.id,
-          text: node.textContent ?? "",
-          level: node.tagName === "H3" ? 3 : 2,
-        })),
-      );
-      setActiveId(nodes[0]?.id ?? null);
-      nodes.forEach((node) => observer.observe(node));
-    });
-
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-    };
-  }, [pathname]);
-
-  if (headings.length === 0) return null;
-
-  return (
-    <nav aria-label="On this page">
-      <p className="eyebrow text-muted-foreground">On this page</p>
-      <ul className="mt-3 space-y-1.5 text-sm">
-        {headings.map((heading) => (
-          <li key={heading.id} className={heading.level === 3 ? "pl-3" : ""}>
-            <a
-              href={`#${heading.id}`}
-              className={cn(
-                "flex items-center gap-2 transition-colors",
-                activeId === heading.id
-                  ? "text-foreground"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              <span
-                aria-hidden
-                className={cn(
-                  "size-1 shrink-0 rounded-full",
-                  activeId === heading.id ? "bg-signal" : "bg-transparent",
-                )}
-              />
-              {heading.text}
-            </a>
-          </li>
-        ))}
-      </ul>
-    </nav>
-  );
-}
-
 function PrevNext() {
   const pathname = usePathname();
   const { prev, next } = neighbours(pathname);
@@ -207,18 +131,28 @@ function PrevNext() {
 
 export function DocsShell({ children }: { children: React.ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const { sections, activeId } = usePageSections("[data-docs-article]");
 
   return (
     <div className="mx-auto w-full max-w-[90rem] px-4 sm:px-6 lg:px-8">
-      <div className="sticky top-14 z-30 -mx-4 flex items-center border-b bg-background/90 px-4 py-2.5 backdrop-blur sm:-mx-6 sm:px-6 lg:hidden">
+      <div className="sticky top-14 z-30 -mx-4 flex h-11 items-center gap-3 border-b bg-background/90 px-4 backdrop-blur sm:-mx-6 sm:px-6 lg:hidden">
         <button
           type="button"
           onClick={() => setMenuOpen(true)}
-          className="flex items-center gap-2 rounded-md text-sm text-muted-foreground hover:text-foreground"
+          aria-label="Open documentation menu"
+          className="flex shrink-0 items-center gap-2 rounded-md text-sm text-muted-foreground hover:text-foreground"
         >
           <Menu className="size-4" />
-          Documentation menu
+          {sections.length === 0 && "Documentation menu"}
         </button>
+        {sections.length > 0 && (
+          <>
+            <span aria-hidden className="h-4 w-px shrink-0 bg-border" />
+            <div className="min-w-0 flex-1">
+              <SectionSwitcher sections={sections} activeId={activeId} />
+            </div>
+          </>
+        )}
       </div>
 
       <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
@@ -248,7 +182,7 @@ export function DocsShell({ children }: { children: React.ReactNode }) {
 
         <aside className="hidden xl:block">
           <div className="sticky top-14 py-12">
-            <OnThisPage />
+            <OnThisPage sections={sections} activeId={activeId} />
           </div>
         </aside>
       </div>
