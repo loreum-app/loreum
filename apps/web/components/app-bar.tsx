@@ -276,23 +276,26 @@ export function AppBar() {
                     </Link>
                   ))}
                 </div>
-                <div className="mt-3 border-t pt-3">
-                  <p className="mb-2 px-2 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                    Built for
-                  </p>
-                  <div className="grid grid-cols-3 gap-x-3 gap-y-1.5 px-2">
+                <Link
+                  href="/about#audience"
+                  className="group mt-3 block rounded-lg border-t p-2 pt-3 transition-colors hover:bg-muted"
+                >
+                  <span className="flex items-center justify-between text-[10px] font-medium uppercase tracking-wider text-muted-foreground group-hover:text-foreground">
+                    Who it&apos;s for
+                    <ArrowUpRight className="h-3 w-3" />
+                  </span>
+                  <ul className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5">
                     {audiences.map((audience) => (
-                      <Link
+                      <li
                         key={audience.title}
-                        href="/about#audience"
-                        className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                        className="flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground"
                       >
-                        <audience.icon className="h-3 w-3" />
+                        <audience.icon className="h-3 w-3 shrink-0" />
                         {audience.short}
-                      </Link>
+                      </li>
                     ))}
-                  </div>
-                </div>
+                  </ul>
+                </Link>
               </div>
             </div>
           </NavDropdown>

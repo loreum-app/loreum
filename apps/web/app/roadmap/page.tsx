@@ -114,22 +114,57 @@ const phases: RoadmapPhase[] = [
   },
   {
     version: "v0.3",
-    name: "Polish",
-    description: "Rich editing, search, export, and media.",
+    name: "Connected worlds",
+    description:
+      "Links between everything, a public wiki worth sharing, and undo you can trust.",
     items: [
       {
-        title: "Rich text editor",
-        description: "TipTap and ProseMirror for every text field",
-        status: "planned",
+        title: "Reliable undo",
+        description:
+          "Undo restores the data itself, in one step, and refuses safely when something changed after it.",
+        status: "done",
+      },
+      {
+        title: "Custom fields",
+        description:
+          "Define your own fields for characters, locations, and organizations, with typed values.",
+        status: "done",
+      },
+      {
+        title: "Richer story structure",
+        description:
+          "Plot points with several characters and a location, nested lore articles, and organization members with roles.",
+        status: "done",
       },
       {
         title: "Wiki-style linking",
-        description: "[[entity]] mentions with a search popup",
-        status: "planned",
+        description:
+          "[[Name]] links in any text, with autocomplete, backlinks, automatic updates when something is renamed, and full MCP support.",
+        status: "in-progress",
       },
       {
-        title: "Full-text search",
-        description: "Search across all content with filters",
+        title: "Public wiki rebuild",
+        description:
+          "Server-rendered pages, a sidebar and section navigation, instant search, list views, and link previews.",
+        status: "in-progress",
+      },
+      {
+        title: "Site redesign",
+        description:
+          "A new look for the site and docs, with light and dark themes.",
+        status: "in-progress",
+      },
+    ],
+  },
+  {
+    version: "v0.4",
+    name: "Media and portability",
+    description: "Images, export, and a redesigned workspace.",
+    items: [
+      {
+        title: "Image uploads",
+        description:
+          "Portraits for characters and art for locations and items, stored on Cloudflare R2.",
         status: "planned",
       },
       {
@@ -138,8 +173,19 @@ const phases: RoadmapPhase[] = [
         status: "planned",
       },
       {
-        title: "Image uploads",
-        description: "Entity portraits and map images",
+        title: "Workspace redesign",
+        description:
+          "The signed-in app in the new design, with room for images on every entity.",
+        status: "planned",
+      },
+      {
+        title: "Rich text editor",
+        description: "Formatting and inline links in every long text field",
+        status: "planned",
+      },
+      {
+        title: "Full-text search",
+        description: "Search across all content with filters",
         status: "planned",
       },
       {
@@ -150,7 +196,7 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "v0.4",
+    version: "v0.5",
     name: "Pro and billing",
     description: "A subscription tier, hosted AI, and more sign-in options.",
     items: [
@@ -183,7 +229,7 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "v0.5",
+    version: "v0.6",
     name: "Collaboration",
     description: "Teams and real-time editing.",
     items: [
@@ -200,7 +246,7 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "v0.6",
+    version: "v0.7",
     name: "Game design",
     description: "Tools for RPG designers and game masters.",
     items: [
@@ -230,7 +276,7 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "v0.7",
+    version: "v0.8",
     name: "AI and advanced",
     description: "AI-powered features for Pro.",
     items: [
@@ -277,7 +323,7 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "v0.8",
+    version: "v0.9",
     name: "Platform",
     description: "Desktop support, webhooks, and an ecosystem.",
     items: [
