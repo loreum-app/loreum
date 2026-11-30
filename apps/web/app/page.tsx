@@ -1,6 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
+import { audiences } from "@/components/audiences";
 import { AuthCta } from "@/components/landing/auth-cta";
 import { secondaryCta } from "@/components/landing/cta-styles";
 import {
@@ -127,33 +128,6 @@ const more = [
     title: "Connections & API keys",
     tag: "OAuth 2.1 · REST",
     body: "AI apps connect through OAuth and appear in your connected apps, where you can revoke them. Scripts use project-scoped API keys.",
-  },
-];
-
-const audiences = [
-  {
-    title: "Novelists & series authors",
-    body: "Track arcs across books and keep continuity tight over a long series.",
-  },
-  {
-    title: "Screenwriters & showrunners",
-    body: "Structure episodes and seasons and keep every timeline straight.",
-  },
-  {
-    title: "Game narrative designers",
-    body: "Quests, factions, and branching storylines, with the lore behind them.",
-  },
-  {
-    title: "Tabletop game masters",
-    body: "Campaigns, NPCs, and secrets, with a player-facing wiki that keeps them hidden.",
-  },
-  {
-    title: "Comic writers",
-    body: "Rosters, power sets, and story arcs that run across issues and volumes.",
-  },
-  {
-    title: "Shared-world collaborators",
-    body: "Writing groups and shared universes working from one source of truth.",
   },
 ];
 

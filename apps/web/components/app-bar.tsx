@@ -15,7 +15,6 @@ import {
   Globe,
   Bot,
   FileText,
-  Gamepad2,
   PenTool,
   Sparkles,
   ArrowUpRight,
@@ -28,6 +27,7 @@ import {
 } from "lucide-react";
 import { useTheme } from "./use-theme";
 import { Logo } from "./logo";
+import { audiences } from "./audiences";
 
 interface NavItem {
   icon: typeof BookOpen;
@@ -280,28 +280,17 @@ export function AppBar() {
                   <p className="mb-2 px-2 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
                     Built for
                   </p>
-                  <div className="flex gap-3 px-2">
-                    <Link
-                      href="/about"
-                      className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-                    >
-                      <PenTool className="h-3 w-3" />
-                      Writers
-                    </Link>
-                    <Link
-                      href="/about"
-                      className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-                    >
-                      <Gamepad2 className="h-3 w-3" />
-                      Game Designers
-                    </Link>
-                    <Link
-                      href="/blog/organize-dnd-campaign"
-                      className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-                    >
-                      <BookOpen className="h-3 w-3" />
-                      Game Masters
-                    </Link>
+                  <div className="grid grid-cols-3 gap-x-3 gap-y-1.5 px-2">
+                    {audiences.map((audience) => (
+                      <Link
+                        key={audience.title}
+                        href="/about#audience"
+                        className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                      >
+                        <audience.icon className="h-3 w-3" />
+                        {audience.short}
+                      </Link>
+                    ))}
                   </div>
                 </div>
               </div>

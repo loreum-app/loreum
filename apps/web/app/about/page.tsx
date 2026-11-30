@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { audiences } from "@/components/audiences";
 import {
   Users,
   Network,
@@ -150,25 +151,6 @@ const stack = [
   ["Testing", "Vitest, Supertest, GitHub Actions CI, and Husky hooks"],
 ];
 
-const audiences = [
-  [
-    "Fiction authors",
-    "building novel series, screenplays, or shared universes who need their world bible to be more than a document.",
-  ],
-  [
-    "Game designers",
-    "documenting RPG worlds, quest structures, faction dynamics, and branching narratives.",
-  ],
-  [
-    "Tabletop game masters",
-    "running campaigns who want to track NPCs, plot threads, and session history, and share a player-facing wiki without spoilers.",
-  ],
-  [
-    "Collaborative teams",
-    "working on shared fictional universes who need structure, not chaos.",
-  ],
-];
-
 function SectionTitle({
   n,
   eyebrow,
@@ -284,13 +266,16 @@ export default function AboutPage() {
 
       <section id="audience" className="mt-24 scroll-mt-24 sm:mt-32">
         <SectionTitle n="04" eyebrow="Audience" title="Who it's for" />
-        <ul className="mt-10 grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2">
-          {audiences.map(([who, what]) => (
-            <li
-              key={who}
-              className="bg-card p-6 leading-relaxed text-muted-foreground"
-            >
-              <span className="font-medium text-foreground">{who}</span> {what}
+        <ul className="mt-10 grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-3">
+          {audiences.map((audience) => (
+            <li key={audience.title} className="bg-card p-6">
+              <audience.icon className="size-4 text-muted-foreground" />
+              <p className="mt-4 font-display font-semibold tracking-[-0.02em]">
+                {audience.title}
+              </p>
+              <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                {audience.body}
+              </p>
             </li>
           ))}
         </ul>
