@@ -1,0 +1,520 @@
+import { Injectable, NotFoundException } from "@nestjs/common";
+import type { EntityType } from "../../generated/prisma/client";
+import { PrismaService } from "../prisma/prisma.service";
+import { ProjectsService } from "./projects.service";
+
+/*
+ * Read models for the public wiki. Everything here is readable by anyone with
+ * the world's URL, so every select is an explicit allow-list: entity
+ * `secrets`, character `voiceNotes`, scene prose and style notes, chapter
+ * notes, and project settings never leave this file.
+ */
+
+const BUILT_IN_TYPES: { type: EntityType; label: string }[] = [
+  { type: "CHARACTER", label: "Characters" },
+  { type: "LOCATION", label: "Locations" },
+  { type: "ORGANIZATION", label: "Organizations" },
+];
+
+const entityRef = {
+  id: true,
+  name: true,
+  slug: true,
+  type: true,
+  summary: true,
+  imageUrl: true,
+} as const;
+
+const entityListSelect = {
+  ...entityRef,
+  updatedAt: true,
+  character: { select: { status: true, species: true, role: true } },
+  location: { select: { region: true, condition: true } },
+  organization: { select: { status: true, territory: true } },
+  item: {
+    select: {
+      itemType: { select: { name: true, slug: true, color: true } },
+    },
+  },
+  entityTags: {
+    select: { tag: { select: { id: true, name: true, color: true } } },
+  },
+} as const;
+
+const sceneRef = {
+  id: true,
+  title: true,
+  sequenceNumber: true,
+  chapter: {
+    select: {
+      title: true,
+      sequenceNumber: true,
+      work: { select: { title: true, slug: true } },
+    },
+  },
+} as const;
+
+const entityArticleSelect = {
+  ...entityListSelect,
+  description: true,
+  backstory: true,
+  notes: true,
+  createdAt: true,
+  character: {
+    select: {
+      status: true,
+      species: true,
+      age: true,
+      role: true,
+      customFields: true,
+      orgMemberships: {
+        select: {
+          role: true,
+          organization: { select: { entity: { select: entityRef } } },
+        },
+      },
+    },
+  },
+  location: {
+    select: { region: true, condition: true, customFields: true },
+  },
+  organization: {
+    select: {
+      ideology: true,
+      territory: true,
+      status: true,
+      customFields: true,
+      parentOrg: { select: { entity: { select: entityRef } } },
+      childOrgs: { select: { entity: { select: entityRef } } },
+      members: {
+        select: {
+          role: true,
+          character: { select: { entity: { select: entityRef } } },
+        },
+      },
+    },
+  },
+  item: {
+    select: {
+      fields: true,
+      itemType: {
+        select: { name: true, slug: true, color: true, fieldSchema: true },
+      },
+    },
+  },
+  sourceRelationships: {
+    select: {
+      id: true,
+      label: true,
+      description: true,
+      bidirectional: true,
+      targetEntity: { select: entityRef },
+    },
+  },
+  targetRelationships: {
+    select: {
+      id: true,
+      label: true,
+      description: true,
+      bidirectional: true,
+      sourceEntity: { select: entityRef },
+    },
+  },
+  timelineEventEntities: {
+    select: {
+      timelineEvent: {
+        select: {
+          id: true,
+          name: true,
+          date: true,
+          dateValue: true,
+          significance: true,
+          era: { select: { name: true, color: true } },
+        },
+      },
+    },
+  },
+  loreArticleEntities: {
+    select: {
+      loreArticle: {
+        select: { id: true, title: true, slug: true, category: true },
+      },
+    },
+  },
+  sceneCharacters: {
+    select: { isPov: true, role: true, scene: { select: sceneRef } },
+  },
+  locationScenes: { select: sceneRef },
+  plotPointEntities: {
+    select: {
+      plotPoint: {
+        select: {
+          id: true,
+          title: true,
+          label: true,
+          sequenceNumber: true,
+          plotline: { select: { name: true, slug: true } },
+        },
+      },
+    },
+  },
+} as const;
+
+/** Plain-text preview of a markdown body, for list rows and search. */
+export function excerpt(markdown: string | null | undefined, max = 180) {
+  if (!markdown) return null;
+  const text = markdown
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/[*_`>~|]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!text) return null;
+  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+}
+
+export interface EntityListFilter {
+  type?: string;
+  /** A custom type slug, or "none" for items without a custom type. */
+  itemType?: string;
+}
+
+@Injectable()
+export class PublicWikiService {
+  constructor(
+    private prisma: PrismaService,
+    private projects: ProjectsService,
+  ) {}
+
+  /** World identity plus everything the wiki's navigation needs. */
+  async overview(slug: string) {
+    const project = await this.projects.findPublicBySlug(slug);
+    const projectId = project.id;
+
+    const [byType, itemTypes, untypedItems, counts] = await Promise.all([
+      this.prisma.entity.groupBy({
+        by: ["type"],
+        where: { projectId },
+        _count: { _all: true },
+      }),
+      this.prisma.itemType.findMany({
+        where: { projectId },
+        orderBy: { name: "asc" },
+        select: {
+          name: true,
+          slug: true,
+          color: true,
+          _count: { select: { items: true } },
+        },
+      }),
+      this.prisma.item.count({
+        where: { itemTypeId: null, entity: { projectId } },
+      }),
+      Promise.all([
+        this.prisma.loreArticle.count({ where: { projectId } }),
+        this.prisma.timelineEvent.count({ where: { projectId } }),
+        this.prisma.era.count({ where: { projectId } }),
+        this.prisma.relationship.count({ where: { projectId } }),
+        this.prisma.plotline.count({ where: { projectId } }),
+        this.prisma.work.count({ where: { projectId } }),
+      ]),
+    ]);
+
+    const countFor = (type: EntityType) =>
+      byType.find((row) => row.type === type)?._count._all ?? 0;
+
+    const types = [
+      ...BUILT_IN_TYPES.map(({ type, label }) => ({
+        type,
+        label,
+        itemTypeSlug: null as string | null,
+        color: null as string | null,
+        count: countFor(type),
+      })),
+      ...itemTypes.map((itemType) => ({
+        type: "ITEM" as EntityType,
+        label: itemType.name,
+        itemTypeSlug: itemType.slug,
+        color: itemType.color,
+        count: itemType._count.items,
+      })),
+      ...(untypedItems > 0
+        ? [
+            {
+              type: "ITEM" as EntityType,
+              label: "Items",
+              itemTypeSlug: "none",
+              color: null,
+              count: untypedItems,
+            },
+          ]
+        : []),
+    ];
+
+    const [lore, events, eras, relationships, plotlines, works] = counts;
+    return {
+      id: project.id,
+      name: project.name,
+      slug: project.slug,
+      description: project.description,
+      visibility: project.visibility,
+      updatedAt: project.updatedAt,
+      types,
+      counts: { lore, events, eras, relationships, plotlines, works },
+    };
+  }
+
+  async listEntities(slug: string, filter: EntityListFilter) {
+    const project = await this.projects.findPublicBySlug(slug);
+    return this.prisma.entity.findMany({
+      where: {
+        projectId: project.id,
+        ...(filter.type ? { type: filter.type as EntityType } : {}),
+        ...(filter.itemType
+          ? filter.itemType === "none"
+            ? { item: { itemTypeId: null } }
+            : { item: { itemType: { slug: filter.itemType } } }
+          : {}),
+      },
+      orderBy: { name: "asc" },
+      select: entityListSelect,
+    });
+  }
+
+  async entityArticle(slug: string, entitySlug: string) {
+    const project = await this.projects.findPublicBySlug(slug);
+    const entity = await this.prisma.entity.findUnique({
+      where: { projectId_slug: { projectId: project.id, slug: entitySlug } },
+      select: entityArticleSelect,
+    });
+    if (!entity) throw new NotFoundException("Entity not found");
+
+    // Built-in types keep their custom field definitions per project; items
+    // carry theirs on the custom type.
+    const builtInSchema =
+      entity.type === "ITEM"
+        ? null
+        : await this.prisma.entityFieldSchema.findUnique({
+            where: {
+              projectId_entityType: {
+                projectId: project.id,
+                entityType: entity.type,
+              },
+            },
+            select: { fieldSchema: true },
+          });
+
+    return {
+      ...entity,
+      fieldSchema:
+        entity.type === "ITEM"
+          ? (entity.item?.itemType?.fieldSchema ?? [])
+          : (builtInSchema?.fieldSchema ?? []),
+    };
+  }
+
+  async listLore(slug: string) {
+    const project = await this.projects.findPublicBySlug(slug);
+    const articles = await this.prisma.loreArticle.findMany({
+      where: { projectId: project.id },
+      orderBy: { title: "asc" },
+      select: {
+        id: true,
+        title: true,
+        slug: true,
+        category: true,
+        content: true,
+        createdAt: true,
+        updatedAt: true,
+        parentArticle: { select: { title: true, slug: true } },
+        loreArticleTags: {
+          select: { tag: { select: { id: true, name: true, color: true } } },
+        },
+        _count: { select: { entities: true } },
+      },
+    });
+    return articles.map(({ content, ...article }) => ({
+      ...article,
+      excerpt: excerpt(content),
+    }));
+  }
+
+  async loreArticle(slug: string, loreSlug: string) {
+    const project = await this.projects.findPublicBySlug(slug);
+    const article = await this.prisma.loreArticle.findUnique({
+      where: { projectId_slug: { projectId: project.id, slug: loreSlug } },
+      select: {
+        id: true,
+        title: true,
+        slug: true,
+        category: true,
+        content: true,
+        createdAt: true,
+        updatedAt: true,
+        parentArticle: { select: { title: true, slug: true } },
+        childArticles: {
+          orderBy: { title: "asc" },
+          select: { title: true, slug: true, category: true },
+        },
+        loreArticleTags: {
+          select: { tag: { select: { id: true, name: true, color: true } } },
+        },
+        entities: { select: { entity: { select: entityRef } } },
+      },
+    });
+    if (!article) throw new NotFoundException("Lore article not found");
+    return article;
+  }
+
+  async storyboard(slug: string) {
+    const project = await this.projects.findPublicBySlug(slug);
+    const [plotlines, works] = await Promise.all([
+      this.prisma.plotline.findMany({
+        where: { projectId: project.id },
+        orderBy: { sortOrder: "asc" },
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          description: true,
+          thematicStatement: true,
+          plotPoints: {
+            orderBy: { sequenceNumber: "asc" },
+            select: {
+              id: true,
+              title: true,
+              label: true,
+              description: true,
+              sequenceNumber: true,
+              entities: { select: { entity: { select: entityRef } } },
+            },
+          },
+        },
+      }),
+      this.prisma.work.findMany({
+        where: { projectId: project.id },
+        orderBy: { releaseOrder: "asc" },
+        select: {
+          id: true,
+          title: true,
+          slug: true,
+          synopsis: true,
+          status: true,
+          chronologicalOrder: true,
+          releaseOrder: true,
+          chapters: {
+            orderBy: { sequenceNumber: "asc" },
+            select: {
+              id: true,
+              title: true,
+              sequenceNumber: true,
+              scenes: {
+                orderBy: { sequenceNumber: "asc" },
+                select: {
+                  id: true,
+                  title: true,
+                  sequenceNumber: true,
+                  characters: {
+                    where: { isPov: true },
+                    select: { entity: { select: entityRef } },
+                  },
+                  location: { select: entityRef },
+                },
+              },
+            },
+          },
+        },
+      }),
+    ]);
+    return { plotlines, works };
+  }
+
+  /**
+   * A compact index of everything a reader can open, for in-browser search
+   * and link previews. One request per world; no bodies, only excerpts.
+   */
+  async searchIndex(slug: string) {
+    const project = await this.projects.findPublicBySlug(slug);
+    const projectId = project.id;
+    const [entities, lore, events, plotlines, works] = await Promise.all([
+      this.prisma.entity.findMany({
+        where: { projectId },
+        orderBy: { name: "asc" },
+        select: {
+          ...entityRef,
+          item: { select: { itemType: { select: { name: true } } } },
+        },
+      }),
+      this.prisma.loreArticle.findMany({
+        where: { projectId },
+        orderBy: { title: "asc" },
+        select: {
+          id: true,
+          title: true,
+          slug: true,
+          category: true,
+          content: true,
+        },
+      }),
+      this.prisma.timelineEvent.findMany({
+        where: { projectId },
+        orderBy: { sortOrder: "asc" },
+        select: { id: true, name: true, date: true, description: true },
+      }),
+      this.prisma.plotline.findMany({
+        where: { projectId },
+        orderBy: { sortOrder: "asc" },
+        select: { id: true, name: true, slug: true, description: true },
+      }),
+      this.prisma.work.findMany({
+        where: { projectId },
+        orderBy: { releaseOrder: "asc" },
+        select: { id: true, title: true, slug: true, synopsis: true },
+      }),
+    ]);
+
+    return [
+      ...entities.map((entity) => ({
+        kind: "entity" as const,
+        id: entity.id,
+        slug: entity.slug,
+        title: entity.name,
+        entityType: entity.type,
+        label: entity.item?.itemType?.name ?? null,
+        summary: excerpt(entity.summary, 160),
+        imageUrl: entity.imageUrl,
+      })),
+      ...lore.map((article) => ({
+        kind: "lore" as const,
+        id: article.id,
+        slug: article.slug,
+        title: article.title,
+        label: article.category,
+        summary: excerpt(article.content, 160),
+      })),
+      ...events.map((event) => ({
+        kind: "event" as const,
+        id: event.id,
+        title: event.name,
+        label: event.date,
+        summary: excerpt(event.description, 160),
+      })),
+      ...plotlines.map((plotline) => ({
+        kind: "plotline" as const,
+        id: plotline.id,
+        slug: plotline.slug,
+        title: plotline.name,
+        summary: excerpt(plotline.description, 160),
+      })),
+      ...works.map((work) => ({
+        kind: "work" as const,
+        id: work.id,
+        slug: work.slug,
+        title: work.title,
+        summary: excerpt(work.synopsis, 160),
+      })),
+    ];
+  }
+}
