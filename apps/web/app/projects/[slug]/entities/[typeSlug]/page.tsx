@@ -5,12 +5,40 @@ import { useParams, useRouter } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
 import { CreateEntityDialog } from "@/components/dialogs/create-entity-dialog";
-import { Plus, Box, PackageOpen } from "lucide-react";
+import { EntityFieldSchemaDialog } from "@/components/dialogs/entity-field-schema-dialog";
+import { Plus, PackageOpen } from "lucide-react";
 import { LoadFailure } from "@/components/load-failure";
 import { EntityList, ListHeader } from "@/components/workspace/entity-list";
+import { EntityTypeIcon } from "@/components/entity-type-icon";
+import { entityTypeIcon } from "@/lib/entity-type-icons";
+import { useCustomTypes } from "@/lib/custom-types-context";
+import {
+  formatFieldValue,
+  isEmptyFieldValue,
+  orderFieldsBySection,
+} from "@/lib/field-values";
 import type { Entity, ItemType as SharedItemType } from "@loreum/types";
 
-type ItemType = Pick<SharedItemType, "id" | "name" | "slug" | "description">;
+type ItemType = Pick<
+  SharedItemType,
+  "id" | "name" | "slug" | "description" | "icon" | "color" | "fieldSchema"
+>;
+
+/** How many field values a row shows as chips. */
+const ROW_FACTS = 3;
+
+/**
+ * Short facts for a row: the first filled values in display order, skipping
+ * long text and entity references, e.g. "Ammo: 240 rounds".
+ */
+function rowFacts(itemType: ItemType, entity: Entity): string[] {
+  const values = entity.item?.fields ?? {};
+  return orderFieldsBySection(itemType.fieldSchema)
+    .filter((f) => f.type !== "textarea" && f.type !== "entity_ref")
+    .filter((f) => !isEmptyFieldValue(values[f.key]))
+    .slice(0, ROW_FACTS)
+    .map((f) => `${f.label}: ${formatFieldValue(f, values[f.key])}`);
+}
 
 /**
  * Reserved slug for items that belong to no custom type. Without a page of
@@ -24,53 +52,57 @@ const UNTYPED_TYPE: ItemType = {
   name: "Untyped items",
   slug: UNTYPED_SLUG,
   description: "Items that do not belong to any custom type",
+  icon: null,
+  color: null,
+  fieldSchema: [],
 };
 
 export default function CustomTypePage() {
   const params = useParams<{ slug: string; typeSlug: string }>();
   const router = useRouter();
   const untyped = params.typeSlug === UNTYPED_SLUG;
-  const Icon = untyped ? PackageOpen : Box;
-  const [itemType, setItemType] = useState<ItemType | null>(null);
+  const { types, error: typesError, reload: reloadTypes } = useCustomTypes();
+  const itemType: ItemType | null = untyped
+    ? UNTYPED_TYPE
+    : (types?.find((t) => t.slug === params.typeSlug) ?? null);
   const [entities, setEntities] = useState<Entity[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [fieldsOpen, setFieldsOpen] = useState(false);
+
+  // A slug that names no type, once the types have loaded, leads home.
+  const unknownType = !untyped && types !== null && !itemType;
+  useEffect(() => {
+    if (unknownType) router.replace(`/projects/${params.slug}`);
+  }, [unknownType, params.slug, router]);
 
   useEffect(() => {
-    const entitiesUrl = `/projects/${params.slug}/entities?type=ITEM&itemType=${
-      untyped ? "none" : encodeURIComponent(params.typeSlug)
-    }`;
-
-    Promise.all([
-      untyped
-        ? Promise.resolve<ItemType[]>([])
-        : api<ItemType[]>(`/projects/${params.slug}/entity-types`),
-      api<Entity[]>(entitiesUrl),
-    ])
-      .then(([types, items]) => {
-        if (untyped) {
-          setItemType(UNTYPED_TYPE);
-          setEntities(items);
-          return;
-        }
-        const match = types.find((t) => t.slug === params.typeSlug);
-        if (!match) {
-          router.replace(`/projects/${params.slug}`);
-          return;
-        }
-        setItemType(match);
+    let stale = false;
+    api<Entity[]>(
+      `/projects/${params.slug}/entities?type=ITEM&itemType=${
+        untyped ? "none" : encodeURIComponent(params.typeSlug)
+      }`,
+    )
+      .then((items) => {
+        if (stale) return;
         setEntities(items);
         setLoadError(null);
       })
       .catch((err: unknown) => {
+        if (stale) return;
         setLoadError(
           err instanceof ApiError ? err.message : "Couldn't load this type",
         );
       })
-      .finally(() => setLoading(false));
-  }, [params.slug, params.typeSlug, router, untyped, attempt]);
+      .finally(() => {
+        if (!stale) setLoading(false);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [params.slug, params.typeSlug, untyped, attempt]);
 
   const handleCreated = (entity: Entity) => {
     setEntities((prev) =>
@@ -79,7 +111,8 @@ export default function CustomTypePage() {
     setDialogOpen(false);
   };
 
-  if (loading) {
+  const typesFailed = !untyped && types === null && typesError !== null;
+  if (loading || (!untyped && types === null && !typesFailed)) {
     return (
       <div className="flex items-center justify-center py-24">
         <p className="text-muted-foreground">Loading...</p>
@@ -87,13 +120,14 @@ export default function CustomTypePage() {
     );
   }
 
-  if (loadError) {
+  if (loadError || typesFailed) {
     return (
       <LoadFailure
-        message={loadError}
+        message={loadError ?? typesError ?? "Couldn't load this type"}
         onRetry={() => {
           setLoading(true);
           setAttempt((n) => n + 1);
+          if (typesFailed) reloadTypes();
         }}
       />
     );
@@ -107,6 +141,7 @@ export default function CustomTypePage() {
     );
   }
 
+  const Icon = untyped ? PackageOpen : entityTypeIcon(itemType.icon);
   const singular = itemType.name.toLowerCase().replace(/s$/, "");
   const newButton = !untyped && (
     <Button onClick={() => setDialogOpen(true)}>
@@ -122,13 +157,39 @@ export default function CustomTypePage() {
         title={itemType.name}
         description={itemType.description || `${itemType.name} in your world.`}
         count={entities.length}
-        actions={newButton || undefined}
+        icon={
+          !untyped && (
+            <EntityTypeIcon
+              icon={itemType.icon}
+              color={itemType.color}
+              className="size-7"
+            />
+          )
+        }
+        actions={
+          untyped ? undefined : (
+            <>
+              <Button variant="outline" onClick={() => setFieldsOpen(true)}>
+                Fields
+              </Button>
+              {newButton}
+            </>
+          )
+        }
       />
 
       <div className="mt-8">
         {entities.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-xl border border-dashed py-16 text-center">
-            <Icon className="mb-4 size-10 text-muted-foreground" />
+            {untyped ? (
+              <PackageOpen className="mb-4 size-10 text-muted-foreground" />
+            ) : (
+              <EntityTypeIcon
+                icon={itemType.icon}
+                color={itemType.color}
+                className="mb-4 size-10 text-muted-foreground"
+              />
+            )}
             <p className="mb-1 text-lg font-medium">
               {untyped
                 ? "Nothing untyped"
@@ -144,6 +205,7 @@ export default function CustomTypePage() {
         ) : (
           <EntityList
             icon={Icon}
+            iconColor={itemType.color}
             noun={itemType.name.toLowerCase()}
             rows={entities.map((entity) => ({
               id: entity.id,
@@ -151,7 +213,7 @@ export default function CustomTypePage() {
               name: entity.name,
               summary: entity.summary ?? null,
               imageUrl: entity.imageUrl ?? null,
-              facts: [],
+              facts: rowFacts(itemType, entity),
             }))}
           />
         )}
@@ -165,6 +227,16 @@ export default function CustomTypePage() {
         itemTypeId={itemType.id}
         onCreated={handleCreated}
       />
+
+      {!untyped && (
+        <EntityFieldSchemaDialog
+          open={fieldsOpen}
+          onOpenChange={setFieldsOpen}
+          projectSlug={params.slug}
+          target={{ kind: "customType", typeSlug: itemType.slug }}
+          entityTypeLabel={itemType.name}
+        />
+      )}
     </div>
   );
 }

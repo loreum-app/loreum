@@ -1,0 +1,177 @@
+import { describe, it, expect } from "vitest";
+import type { FieldDefinition } from "@loreum/types";
+import {
+  changedFieldValues,
+  formatFieldValue,
+  groupFieldsBySection,
+  missingRequiredFields,
+  readFieldValue,
+  retiredFieldKeys,
+  statFraction,
+} from "./field-values";
+
+const ammo: FieldDefinition = {
+  key: "ammo",
+  label: "Ammo",
+  type: "number",
+  unit: "rounds",
+  min: 0,
+  max: 500,
+  section: "Offense",
+};
+
+describe("readFieldValue", () => {
+  it("reads number strings stored before values were typed as numbers", () => {
+    expect(readFieldValue(ammo, "240")).toEqual({ value: 240, legacy: false });
+    expect(readFieldValue(ammo, " 12.5 ")).toEqual({
+      value: 12.5,
+      legacy: false,
+    });
+  });
+
+  it("keeps a stored value that is not a number as it is, marked legacy", () => {
+    expect(readFieldValue(ammo, "lots")).toEqual({
+      value: "lots",
+      legacy: true,
+    });
+  });
+
+  it("reads yes/no words as booleans and keeps anything else as stored", () => {
+    const cloak = { type: "boolean" } as const;
+    expect(readFieldValue(cloak, "true")).toEqual({
+      value: true,
+      legacy: false,
+    });
+    expect(readFieldValue(cloak, "No")).toEqual({
+      value: false,
+      legacy: false,
+    });
+    expect(readFieldValue(cloak, "sometimes")).toEqual({
+      value: "sometimes",
+      legacy: true,
+    });
+  });
+
+  it("splits a comma-separated string into options for a multi-select field", () => {
+    expect(readFieldValue({ type: "multi_select" }, "Common, Elvish")).toEqual({
+      value: ["Common", "Elvish"],
+      legacy: false,
+    });
+  });
+
+  it("reads numbers and booleans stored in text fields as text", () => {
+    expect(readFieldValue({ type: "text" }, 12)).toEqual({
+      value: "12",
+      legacy: false,
+    });
+  });
+
+  it("treats a missing or empty value as no value", () => {
+    expect(readFieldValue(ammo, undefined)).toEqual({
+      value: null,
+      legacy: false,
+    });
+    expect(readFieldValue({ type: "text" }, "")).toEqual({
+      value: null,
+      legacy: false,
+    });
+  });
+});
+
+describe("changedFieldValues", () => {
+  const keys = ["ammo", "hull", "languages"];
+
+  it("sends only fields the user changed, so untouched legacy values stay as stored", () => {
+    const original = { ammo: "lots", hull: "Corvette" };
+    const edited = { ammo: "lots", hull: "Frigate", retired: "x" };
+
+    expect(changedFieldValues(keys, original, edited)).toEqual({
+      hull: "Frigate",
+    });
+  });
+
+  it("sends a cleared field as null so the API removes it", () => {
+    const original = { hull: "Corvette", languages: ["Common"] };
+    const edited = { hull: "", languages: [] };
+
+    expect(changedFieldValues(keys, original, edited)).toEqual({
+      hull: null,
+      languages: null,
+    });
+  });
+
+  it("sends nothing for a field that was empty and is still empty", () => {
+    expect(changedFieldValues(keys, {}, { hull: "", ammo: null })).toEqual({});
+  });
+});
+
+describe("formatFieldValue", () => {
+  it("shows a number with its unit, read from a legacy string if need be", () => {
+    expect(formatFieldValue(ammo, 1200)).toBe("1,200 rounds");
+    expect(formatFieldValue(ammo, "240")).toBe("240 rounds");
+  });
+
+  it("shows booleans as Yes or No and lists joined by commas", () => {
+    expect(formatFieldValue({ type: "boolean" }, false)).toBe("No");
+    expect(formatFieldValue({ type: "multi_select" }, ["A", "B"])).toBe("A, B");
+  });
+
+  it("shows a value whose field is unknown as stored", () => {
+    expect(formatFieldValue(undefined, "12")).toBe("12");
+  });
+});
+
+describe("statFraction", () => {
+  it("places a value between the field's min and max, clamped to the range", () => {
+    expect(statFraction(ammo, 250)).toBe(0.5);
+    expect(statFraction(ammo, 900)).toBe(1);
+  });
+
+  it("has no fraction without both bounds", () => {
+    expect(statFraction({ type: "number", min: 0 }, 5)).toBeNull();
+  });
+});
+
+describe("groupFieldsBySection", () => {
+  it("puts unsectioned fields first, then sections in order of first appearance", () => {
+    const hull: FieldDefinition = { key: "hull", label: "Hull", type: "text" };
+    const shields: FieldDefinition = {
+      key: "shields",
+      label: "Shields",
+      type: "number",
+      section: "Defense",
+    };
+    const torpedoes: FieldDefinition = {
+      key: "torpedoes",
+      label: "Torpedoes",
+      type: "number",
+      section: "Offense",
+    };
+
+    expect(groupFieldsBySection([ammo, shields, hull, torpedoes])).toEqual([
+      { name: null, fields: [hull] },
+      { name: "Offense", fields: [ammo, torpedoes] },
+      { name: "Defense", fields: [shields] },
+    ]);
+  });
+});
+
+describe("retiredFieldKeys", () => {
+  it("lists stored keys with a value whose field left the schema", () => {
+    expect(retiredFieldKeys([ammo], { ammo: 1, crew: "12", old: "" })).toEqual([
+      "crew",
+    ]);
+  });
+});
+
+describe("missingRequiredFields", () => {
+  it("names required fields without a value, ignoring yes/no fields", () => {
+    const schema: FieldDefinition[] = [
+      { ...ammo, required: true },
+      { key: "hull", label: "Hull", type: "text", required: true },
+      { key: "cloaked", label: "Cloak", type: "boolean", required: true },
+    ];
+
+    expect(missingRequiredFields(schema, { ammo: 0 })).toEqual(["Hull"]);
+  });
+});

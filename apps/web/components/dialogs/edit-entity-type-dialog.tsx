@@ -22,7 +22,9 @@ import {
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { Textarea } from "@loreum/ui/textarea";
-import type { ItemType } from "@loreum/types";
+import type { ItemType, ItemTypeWithCount } from "@loreum/types";
+import { EntityTypeIconPicker } from "@/components/entity-type-icon-picker";
+import { EntityFieldSchemaDialog } from "./entity-field-schema-dialog";
 
 export type EditableEntityType = Pick<
   ItemType,
@@ -47,7 +49,7 @@ interface EditEntityTypeDialogProps {
   otherTypes: EditableEntityType[];
   /** Open straight on the delete confirmation instead of the edit form. */
   startWithDelete?: boolean;
-  onUpdated: (previousSlug: string, entityType: EditableEntityType) => void;
+  onUpdated: (previousSlug: string, entityType: ItemTypeWithCount) => void;
   onDeleted: (slug: string) => void;
 }
 
@@ -88,7 +90,7 @@ interface EntityTypeFormProps {
   entityType: EditableEntityType;
   otherTypes: EditableEntityType[];
   startWithDelete: boolean;
-  onUpdated: (previousSlug: string, entityType: EditableEntityType) => void;
+  onUpdated: (previousSlug: string, entityType: ItemTypeWithCount) => void;
   onDeleted: (slug: string) => void;
   close: () => void;
 }
@@ -109,6 +111,7 @@ function EntityTypeForm({
   const [color, setColor] = useState(entityType.color ?? DEFAULT_COLOR);
   const [submitting, setSubmitting] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(startWithDelete);
+  const [fieldsOpen, setFieldsOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -118,7 +121,7 @@ function EntityTypeForm({
     setSubmitting(true);
     setError(null);
     try {
-      const updated = await api<EditableEntityType>(
+      const updated = await api<ItemTypeWithCount>(
         `/projects/${projectSlug}/entity-types/${entityType.slug}`,
         {
           method: "PATCH",
@@ -187,13 +190,13 @@ function EntityTypeForm({
           />
         </div>
         <div className="flex gap-4">
-          <div className="flex-1 space-y-2">
-            <Label htmlFor="eet-icon">Icon name</Label>
-            <Input
+          <div className="min-w-0 flex-1 space-y-2">
+            <Label htmlFor="eet-icon">Icon</Label>
+            <EntityTypeIconPicker
               id="eet-icon"
               value={icon}
-              onChange={(e) => setIcon(e.target.value)}
-              placeholder="box"
+              color={color}
+              onChange={setIcon}
             />
           </div>
           <div className="space-y-2">
@@ -207,8 +210,29 @@ function EntityTypeForm({
             />
           </div>
         </div>
+        <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
+          <p className="text-sm text-muted-foreground">
+            Fields such as stats, units, and sections that every entry in this
+            type has.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setFieldsOpen(true)}
+          >
+            Edit fields
+          </Button>
+        </div>
         {error && <p className="text-sm text-destructive">{error}</p>}
       </div>
+
+      <EntityFieldSchemaDialog
+        open={fieldsOpen}
+        onOpenChange={setFieldsOpen}
+        projectSlug={projectSlug}
+        target={{ kind: "customType", typeSlug: entityType.slug }}
+        entityTypeLabel={entityType.name}
+      />
 
       <DialogFooter className="mt-4 sm:justify-between">
         <Button

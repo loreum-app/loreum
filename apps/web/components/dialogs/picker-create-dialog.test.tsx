@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entity } from "@loreum/types";
 import { Combobox, type ComboboxOption } from "@loreum/ui/combobox";
 import { api } from "@/lib/api";
+import { CustomTypesValueProvider } from "@/lib/custom-types-context";
 import { usePickerCreate } from "./picker-create-dialog";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
@@ -65,6 +66,23 @@ function LocationPicker() {
   );
 }
 
+/** The project layout's shared custom types, with none defined. */
+function renderInProject(ui: React.ReactElement) {
+  return render(
+    <CustomTypesValueProvider
+      value={{
+        types: [],
+        error: null,
+        reload: vi.fn(),
+        upsert: vi.fn(),
+        remove: vi.fn(),
+      }}
+    >
+      {ui}
+    </CustomTypesValueProvider>,
+  );
+}
+
 describe("usePickerCreate", () => {
   beforeEach(() => {
     mockedApi.mockReset();
@@ -72,7 +90,7 @@ describe("usePickerCreate", () => {
 
   it("opens the create dialog with the typed name and selects the created location", async () => {
     mockedApi.mockResolvedValueOnce(SUNKEN_CROWN);
-    render(<LocationPicker />);
+    renderInProject(<LocationPicker />);
 
     fireEvent.click(screen.getByRole("button", { name: "Link a location..." }));
     fireEvent.change(
@@ -108,7 +126,7 @@ describe("usePickerCreate", () => {
   });
 
   it("leaves the selection empty when the create dialog is dismissed", async () => {
-    render(<LocationPicker />);
+    renderInProject(<LocationPicker />);
 
     fireEvent.click(screen.getByRole("button", { name: "Link a location..." }));
     fireEvent.click(screen.getByRole("button", { name: "New location" }));

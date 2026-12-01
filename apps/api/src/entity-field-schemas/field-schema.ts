@@ -1,4 +1,5 @@
 import { BadRequestException } from "@nestjs/common";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
 import {
   ArrayNotEmpty,
@@ -6,13 +7,19 @@ import {
   IsArray,
   IsBoolean,
   IsIn,
+  IsNumber,
   IsOptional,
+  IsPositive,
   IsString,
   MaxLength,
   MinLength,
   ValidateIf,
   ValidateNested,
 } from "class-validator";
+import type { FieldDefinition, FieldType } from "@loreum/types";
+import type { Prisma } from "../../generated/prisma/client";
+
+export type { FieldDefinition, FieldType };
 
 export const FIELD_TYPES = [
   "text",
@@ -24,8 +31,7 @@ export const FIELD_TYPES = [
   "date",
   "url",
   "entity_ref",
-] as const;
-export type FieldType = (typeof FIELD_TYPES)[number];
+] as const satisfies readonly FieldType[];
 
 /**
  * Format for newly added keys, as the web editor derives them from labels.
@@ -34,33 +40,33 @@ export type FieldType = (typeof FIELD_TYPES)[number];
  */
 export const FIELD_KEY_PATTERN = /^[a-z0-9]+(?:_[a-z0-9]+)*$/;
 
-export interface FieldDefinition {
-  key: string;
-  label: string;
-  type: FieldType;
-  options?: string[];
-  required?: boolean;
-  description?: string;
-}
+/** Options that only make sense on a number field. */
+const NUMBER_OPTIONS = ["unit", "min", "max", "step"] as const;
+
+const FINITE = { allowNaN: false, allowInfinity: false } as const;
 
 function hasOptions(type: string): boolean {
   return type === "select" || type === "multi_select";
 }
 
 export class FieldDefinitionDto implements FieldDefinition {
+  @ApiProperty({ example: "shield_strength" })
   @IsString()
   @MinLength(1)
   @MaxLength(64)
   key!: string;
 
+  @ApiProperty({ example: "Shield strength" })
   @IsString()
   @MinLength(1)
   @MaxLength(100)
   label!: string;
 
+  @ApiProperty({ enum: FIELD_TYPES, example: "number" })
   @IsIn(FIELD_TYPES)
   type!: FieldType;
 
+  @ApiPropertyOptional({ example: ["Light", "Medium", "Heavy"] })
   @ValidateIf((field: FieldDefinitionDto) => hasOptions(field.type))
   @IsArray()
   @ArrayNotEmpty({ message: "select fields need at least one option" })
@@ -69,13 +75,74 @@ export class FieldDefinitionDto implements FieldDefinition {
   @MinLength(1, { each: true })
   options?: string[];
 
+  @ApiPropertyOptional({
+    description:
+      'entity_ref only: the entities the picker offers, "CHARACTER", "LOCATION", "ORGANIZATION", or a custom type id',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  entityTypeId?: string;
+
+  /**
+   * Accepted from older clients and converted to entityTypeId on save:
+   * "characters", "locations", "organizations", or a custom type slug.
+   */
+  @ApiPropertyOptional({
+    deprecated: true,
+    description: "Use entityTypeId. Converted to it on save.",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  entityTypeSlug?: string;
+
+  @ApiPropertyOptional()
   @IsOptional()
   @IsBoolean()
   required?: boolean;
 
+  @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  @MaxLength(500)
   description?: string;
+
+  @ApiPropertyOptional({ description: "Number fields only", example: "MJ" })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(24)
+  unit?: string;
+
+  @ApiPropertyOptional({ description: "Number fields only", example: 0 })
+  @IsOptional()
+  @IsNumber(FINITE)
+  min?: number;
+
+  @ApiPropertyOptional({ description: "Number fields only", example: 100 })
+  @IsOptional()
+  @IsNumber(FINITE)
+  max?: number;
+
+  @ApiPropertyOptional({
+    description: "Number fields only; an input hint, values are not rounded",
+    example: 1,
+  })
+  @IsOptional()
+  @IsNumber(FINITE)
+  @IsPositive()
+  step?: number;
+
+  @ApiPropertyOptional({
+    description: "Section the field is grouped under",
+    example: "Defense",
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(60)
+  section?: string;
 }
 
 export class UpsertFieldSchemaDto {
@@ -88,12 +155,27 @@ export class UpsertFieldSchemaDto {
   fieldSchema!: FieldDefinitionDto[];
 }
 
+/** Built-in entity types an entity_ref field can be limited to. */
+export const BUILT_IN_REF_TYPES = ["CHARACTER", "LOCATION", "ORGANIZATION"];
+
+/** The plural route slugs older schemas stored for the built-in types. */
+const LEGACY_BUILT_IN_SLUGS: Record<string, string> = {
+  characters: "CHARACTER",
+  locations: "LOCATION",
+  organizations: "ORGANIZATION",
+};
+
+/** A field definition as received, possibly with the legacy slug target. */
+type IncomingField = FieldDefinition & { entityTypeSlug?: string };
+
 /**
- * Rules shared by REST and MCP: unique keys, options for select types, and the
- * key format for keys not already in the stored schema.
+ * Rules shared by REST and MCP: unique keys, options for select types, number
+ * options only on number fields with min no greater than max, non-blank
+ * sections, a reference target only on entity_ref fields, and the key format
+ * for keys not already in the stored schema.
  */
-export function assertValidFieldSchema(
-  fields: FieldDefinition[],
+function assertValidFieldSchema(
+  fields: IncomingField[],
   storedKeys: ReadonlySet<string>,
 ): void {
   const seen = new Set<string>();
@@ -114,7 +196,119 @@ export function assertValidFieldSchema(
         `Field "${field.key}" is a ${field.type} field and needs at least one option.`,
       );
     }
+    if (field.type !== "number") {
+      const misplaced = NUMBER_OPTIONS.filter((o) => field[o] !== undefined);
+      if (misplaced.length) {
+        throw new BadRequestException(
+          `Field "${field.key}" is a ${field.type} field; ${misplaced.join(", ")} only apply to number fields.`,
+        );
+      }
+    }
+    if (
+      field.type !== "entity_ref" &&
+      (field.entityTypeId !== undefined || field.entityTypeSlug !== undefined)
+    ) {
+      throw new BadRequestException(
+        `Field "${field.key}" is a ${field.type} field; entityTypeId only applies to entity_ref fields.`,
+      );
+    }
+    if (
+      field.min !== undefined &&
+      field.max !== undefined &&
+      field.min > field.max
+    ) {
+      throw new BadRequestException(
+        `Field "${field.key}" has a minimum (${field.min}) greater than its maximum (${field.max}).`,
+      );
+    }
+    if (field.section !== undefined && !field.section.trim()) {
+      throw new BadRequestException(
+        `Field "${field.key}" has a blank section name. Leave it out to show the field without a section.`,
+      );
+    }
   }
+}
+
+/**
+ * Checks a schema and returns it as it should be stored: plain copies with
+ * section and unit trimmed (so "Defense " and "Defense" are one section) and
+ * each entity_ref target as an id. A legacy `entityTypeSlug` is converted to
+ * the built-in type or the project's custom type it names. A new target must
+ * be a built-in type or a custom type in the project; a target already stored
+ * for the same field is kept even if its type was deleted since, so the
+ * schema stays saveable (the picker then offers any entity).
+ */
+export async function prepareFieldSchema(
+  db: Prisma.TransactionClient,
+  projectId: string,
+  fields: IncomingField[],
+  stored: FieldDefinition[],
+): Promise<FieldDefinition[]> {
+  assertValidFieldSchema(fields, new Set(stored.map((f) => f.key)));
+
+  const storedTargets = new Map(
+    stored.map((f) => [f.key, f.entityTypeId] as const),
+  );
+  const needsLookup = fields.some(
+    (f) =>
+      (f.entityTypeSlug !== undefined &&
+        LEGACY_BUILT_IN_SLUGS[f.entityTypeSlug] === undefined) ||
+      (f.entityTypeId !== undefined &&
+        !BUILT_IN_REF_TYPES.includes(f.entityTypeId)),
+  );
+  const customTypes = needsLookup
+    ? await db.itemType.findMany({
+        where: { projectId },
+        select: { id: true, slug: true },
+      })
+    : [];
+
+  return fields.map(({ entityTypeSlug, ...field }) => {
+    const copy: FieldDefinition = { ...field };
+    if (copy.section !== undefined) copy.section = copy.section.trim();
+    if (copy.unit !== undefined) copy.unit = copy.unit.trim();
+
+    if (copy.entityTypeId === undefined && entityTypeSlug !== undefined) {
+      const target =
+        LEGACY_BUILT_IN_SLUGS[entityTypeSlug] ??
+        customTypes.find((t) => t.slug === entityTypeSlug)?.id;
+      if (!target) {
+        throw new BadRequestException(
+          `Field "${copy.key}" refers to "${entityTypeSlug}", which is not a type in this world.`,
+        );
+      }
+      copy.entityTypeId = target;
+    }
+    const target = copy.entityTypeId;
+    if (
+      target !== undefined &&
+      !BUILT_IN_REF_TYPES.includes(target) &&
+      storedTargets.get(copy.key) !== target &&
+      !customTypes.some((t) => t.id === target)
+    ) {
+      throw new BadRequestException(
+        `Field "${copy.key}" refers to entity type "${target}", which is not a built-in type or a custom type in this world.`,
+      );
+    }
+    return copy;
+  });
+}
+
+/**
+ * A stored schema column read back as definitions. The column is JSON written
+ * through the validated DTOs, so this only drops entries that are not shaped
+ * like a definition at all, rather than trusting a cast.
+ */
+export function readFieldSchema(value: unknown): FieldDefinition[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (f): f is FieldDefinition =>
+      f !== null &&
+      typeof f === "object" &&
+      typeof (f as FieldDefinition).key === "string" &&
+      typeof (f as FieldDefinition).label === "string" &&
+      typeof (f as FieldDefinition).type === "string",
+  );
 }
 
 function describeValue(value: unknown): string {
@@ -126,9 +320,16 @@ function describeValue(value: unknown): string {
 function checkValue(field: FieldDefinition, value: unknown): string | null {
   switch (field.type) {
     case "number":
-      return typeof value === "number" && Number.isFinite(value)
-        ? null
-        : `must be a number, got ${describeValue(value)}`;
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        return `must be a number, got ${describeValue(value)}`;
+      }
+      if (field.min !== undefined && value < field.min) {
+        return `must be at least ${field.min}, got ${value}`;
+      }
+      if (field.max !== undefined && value > field.max) {
+        return `must be at most ${field.max}, got ${value}`;
+      }
+      return null;
     case "boolean":
       return typeof value === "boolean"
         ? null
@@ -149,6 +350,10 @@ function checkValue(field: FieldDefinition, value: unknown): string | null {
         ? `"${unknown.join('", "')}" ${unknown.length === 1 ? "is" : "are"} not among the options (${(field.options ?? []).join(", ")})`
         : null;
     }
+    case "entity_ref":
+      return typeof value === "string" && value.length > 0
+        ? null
+        : `must be an entity id, got ${describeValue(value)}`;
     default:
       return typeof value === "string"
         ? null
@@ -157,11 +362,13 @@ function checkValue(field: FieldDefinition, value: unknown): string | null {
 }
 
 /**
- * Validates custom field values against the project's schema for the entity
- * type and merges them over the current values by key. A null value removes
- * the key, whether or not the schema still has it, so a caller can change one
- * field without resending the others and can clear values of retired fields.
- * Non-null values must match the field type exactly; "172" is not a number.
+ * Validates custom field values against a schema and merges them over the
+ * current values by key. A null value removes the key, whether or not the
+ * schema still has it, so a caller can change one field without resending the
+ * others and can clear values of retired fields. Non-null values must match
+ * the field type exactly ("172" is not a number) and a number field's min and
+ * max. Values already stored are not re-checked, so a value written before a
+ * field gained a range or changed type stays readable until it is replaced.
  */
 export function mergeCustomFields(
   schema: FieldDefinition[],
@@ -196,4 +403,130 @@ export function mergeCustomFields(
     );
   }
   return merged;
+}
+
+/** The entity ids that the non-null entity_ref values in `changes` point at. */
+export function referencedEntityIds(
+  schema: FieldDefinition[],
+  changes: Record<string, unknown>,
+): string[] {
+  const refKeys = new Set(
+    schema.filter((f) => f.type === "entity_ref").map((f) => f.key),
+  );
+  const ids: string[] = [];
+  for (const [key, value] of Object.entries(changes)) {
+    if (refKeys.has(key) && typeof value === "string") ids.push(value);
+  }
+  return [...new Set(ids)];
+}
+
+export interface FieldEntityRef {
+  id: string;
+  name: string;
+  slug: string;
+  type: string;
+}
+
+/** A stored value with its field, ready for a reader such as an MCP client. */
+export interface DescribedField {
+  key: string;
+  label: string;
+  type: FieldType | "unknown";
+  value: unknown;
+  /** The value as a person reads it, with its unit or referenced entity name. */
+  display: string;
+  section?: string;
+  unit?: string;
+  min?: number;
+  max?: number;
+  /** For an entity_ref value that resolves to an entity in the project. */
+  entity?: FieldEntityRef;
+  /** True for a stored value whose field was removed from the schema. */
+  retired?: true;
+}
+
+function displayValue(
+  field: FieldDefinition | undefined,
+  value: unknown,
+  entity: FieldEntityRef | undefined,
+): string {
+  if (entity) return entity.name;
+  if (Array.isArray(value)) return value.map(String).join(", ");
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (value !== null && typeof value === "object") return JSON.stringify(value);
+  const text = String(value);
+  return field?.type === "number" && field.unit
+    ? `${text} ${field.unit}`
+    : text;
+}
+
+function isEmptyValue(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    value === "" ||
+    (Array.isArray(value) && value.length === 0)
+  );
+}
+
+/**
+ * Schema fields in display order: fields without a section first, then each
+ * section in the order its first field appears.
+ */
+export function orderBySection(schema: FieldDefinition[]): FieldDefinition[] {
+  const sections: (string | undefined)[] = [undefined];
+  for (const field of schema) {
+    if (field.section && !sections.includes(field.section)) {
+      sections.push(field.section);
+    }
+  }
+  return sections.flatMap((section) =>
+    schema.filter((f) => (f.section || undefined) === section),
+  );
+}
+
+/**
+ * Stored values in display order (see orderBySection), then values whose field
+ * has left the schema. Empty values are skipped. Values are returned as
+ * stored, never coerced, so a legacy string in a number field stays visible.
+ */
+export function describeFields(
+  schema: FieldDefinition[],
+  values: Record<string, unknown>,
+  entities: ReadonlyMap<string, FieldEntityRef> = new Map(),
+): DescribedField[] {
+  const described: DescribedField[] = [];
+  for (const field of orderBySection(schema)) {
+    const value = values[field.key];
+    if (isEmptyValue(value)) continue;
+    const entity =
+      field.type === "entity_ref" && typeof value === "string"
+        ? entities.get(value)
+        : undefined;
+    described.push({
+      key: field.key,
+      label: field.label,
+      type: field.type,
+      value,
+      display: displayValue(field, value, entity),
+      ...(field.section && { section: field.section }),
+      ...(field.unit && { unit: field.unit }),
+      ...(field.min !== undefined && { min: field.min }),
+      ...(field.max !== undefined && { max: field.max }),
+      ...(entity && { entity }),
+    });
+  }
+  const known = new Set(schema.map((f) => f.key));
+  for (const [key, value] of Object.entries(values)) {
+    if (known.has(key) || isEmptyValue(value)) continue;
+    described.push({
+      key,
+      label: key,
+      type: "unknown",
+      value,
+      display: displayValue(undefined, value, undefined),
+      retired: true,
+    });
+  }
+  return described;
 }

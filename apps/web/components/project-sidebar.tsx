@@ -32,6 +32,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@loreum/ui/dropdown-menu";
+import { EntityTypeIcon } from "@/components/entity-type-icon";
+import { useCustomTypes } from "@/lib/custom-types-context";
+import type { ItemTypeWithCount } from "@loreum/types";
 import {
   EditEntityTypeDialog,
   type EditableEntityType,
@@ -40,7 +43,6 @@ import {
   Users,
   MapPin,
   Building2,
-  Box,
   Network,
   Clock,
   ScrollText,
@@ -87,7 +89,8 @@ export function ProjectSidebar({
   const basePath = `/projects/${projectSlug}`;
   const { isMobile, setOpenMobile } = useSidebar();
 
-  const [itemTypes, setItemTypes] = useState<ItemType[]>([]);
+  const { types, upsert, remove } = useCustomTypes();
+  const itemTypes = types ?? [];
   const [addingType, setAddingType] = useState(false);
   const [newTypeName, setNewTypeName] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -97,12 +100,6 @@ export function ProjectSidebar({
 
   const [untypedCount, setUntypedCount] = useState(0);
   const [addTypeError, setAddTypeError] = useState<string | null>(null);
-
-  useEffect(() => {
-    api<ItemType[]>(`/projects/${projectSlug}/entity-types`)
-      .then(setItemTypes)
-      .catch(() => {});
-  }, [projectSlug]);
 
   // Items with no custom type belong to no type's page, so the sidebar offers
   // a way in whenever any exist.
@@ -121,16 +118,14 @@ export function ProjectSidebar({
     setSubmitting(true);
     setAddTypeError(null);
     try {
-      const created = await api<ItemType>(
+      const created = await api<ItemTypeWithCount>(
         `/projects/${projectSlug}/entity-types`,
         {
           method: "POST",
           body: JSON.stringify({ name: newTypeName.trim() }),
         },
       );
-      setItemTypes((prev) =>
-        [...prev, created].sort((a, b) => a.name.localeCompare(b.name)),
-      );
+      upsert(created);
       setNewTypeName("");
       setAddingType(false);
     } catch (err) {
@@ -154,12 +149,11 @@ export function ProjectSidebar({
     setEditOpen(true);
   };
 
-  const handleTypeUpdated = (previousSlug: string, updated: ItemType) => {
-    setItemTypes((prev) =>
-      prev
-        .map((t) => (t.slug === previousSlug ? updated : t))
-        .sort((a, b) => a.name.localeCompare(b.name)),
-    );
+  const handleTypeUpdated = (
+    previousSlug: string,
+    updated: ItemTypeWithCount,
+  ) => {
+    upsert(updated, previousSlug);
     const oldPath = `${basePath}/entities/${previousSlug}`;
     if (updated.slug !== previousSlug && pathname.startsWith(oldPath)) {
       router.replace(
@@ -169,7 +163,7 @@ export function ProjectSidebar({
   };
 
   const handleTypeDeleted = (slug: string) => {
-    setItemTypes((prev) => prev.filter((t) => t.slug !== slug));
+    remove(slug);
     if (isActive(`entities/${slug}`)) router.replace(basePath);
   };
 
@@ -240,7 +234,7 @@ export function ProjectSidebar({
                         />
                       }
                     >
-                      <Box className="h-4 w-4" />
+                      <EntityTypeIcon icon={it.icon} color={it.color} />
                       {it.name}
                     </SidebarMenuButton>
                     <DropdownMenu>

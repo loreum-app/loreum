@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { api, ApiError } from "@/lib/api";
+import { changedFieldValues, type FieldValues } from "@/lib/field-values";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
@@ -15,11 +16,7 @@ import {
   RichTextSection,
   mergeRelationships,
 } from "../../_components/entity-sections";
-import {
-  CustomFieldsSection,
-  changedCustomFields,
-  type CustomFieldValues,
-} from "../../_components/custom-fields-section";
+import { CustomFieldsSection } from "../../_components/custom-fields-section";
 import { HistorySection } from "@/components/history-section";
 import { LinkedFromSection } from "@/components/references/linked-from";
 import { LoadFailure } from "@/components/load-failure";
@@ -144,9 +141,7 @@ export default function OrganizationDetailPage() {
   const [editStatus, setEditStatus] = useState("");
   const [editTerritory, setEditTerritory] = useState("");
   const [editIdeology, setEditIdeology] = useState("");
-  const [editCustomFields, setEditCustomFields] = useState<CustomFieldValues>(
-    {},
-  );
+  const [editCustomFields, setEditCustomFields] = useState<FieldValues>({});
   const [customFieldKeys, setCustomFieldKeys] = useState<string[]>([]);
 
   const [characters, setCharacters] = useState<CharacterListItem[]>([]);
@@ -207,7 +202,7 @@ export default function OrganizationDetailPage() {
     if (!entity) return;
     setSaving(true);
     setError(null);
-    const customFields = changedCustomFields(
+    const customFields = changedFieldValues(
       customFieldKeys,
       entity.organization?.customFields ?? {},
       editCustomFields,

@@ -24,19 +24,25 @@ import { LinkedFromSection } from "@/components/references/linked-from";
 import { LoadFailure } from "@/components/load-failure";
 import { EntityHeader } from "@/components/workspace/entity-header";
 import { EntityRecord } from "@/components/workspace/entity-record";
-import { EntityFacts, type FieldConfig } from "@/components/entity-facts";
-import { Box, PackageOpen } from "lucide-react";
+import { FieldList } from "@/components/fields/field-list";
+import { PackageOpen } from "lucide-react";
+import type { FieldDefinition, ItemType } from "@loreum/types";
+import { entityTypeIcon } from "@/lib/entity-type-icons";
+import { useCustomTypes } from "@/lib/custom-types-context";
+import {
+  changedFieldValues,
+  fieldValuesOf,
+  type FieldValues,
+} from "@/lib/field-values";
 
 /** Select needs a non-empty value, so "untyped" stands in for a null type. */
 const UNTYPED_VALUE = "__untyped__";
 const UNTYPED_TYPE_SLUG = "items";
 
-interface FieldSchema {
-  key: string;
-  label: string;
-  type: string;
-  options?: string[];
-}
+type TypeOption = Pick<
+  ItemType,
+  "id" | "name" | "slug" | "icon" | "color" | "fieldSchema"
+>;
 
 interface EntityHub {
   id: string;
@@ -52,12 +58,7 @@ interface EntityHub {
   item: {
     itemTypeId: string | null;
     fields: Record<string, unknown>;
-    itemType: {
-      id: string;
-      name: string;
-      slug: string;
-      fieldSchema: FieldSchema[];
-    } | null;
+    itemType: TypeOption | null;
   } | null;
   sourceRelationships: {
     id: string;
@@ -123,19 +124,19 @@ export default function ItemDetailPage() {
   const [editBackstory, setEditBackstory] = useState("");
   const [editSecrets, setEditSecrets] = useState("");
   const [editNotes, setEditNotes] = useState("");
-  const [editFields, setEditFields] = useState<Record<string, string>>({});
-  const [itemTypes, setItemTypes] = useState<
-    { id: string; name: string; slug: string }[]
-  >([]);
+  const [editFields, setEditFields] = useState<FieldValues>({});
+  const { types } = useCustomTypes();
+  const itemTypes = types ?? [];
   const [editItemTypeId, setEditItemTypeId] = useState<string>(UNTYPED_VALUE);
-
-  useEffect(() => {
-    api<{ id: string; name: string; slug: string }[]>(
-      `/projects/${params.slug}/entity-types`,
-    )
-      .then(setItemTypes)
-      .catch(() => setItemTypes([]));
-  }, [params.slug]);
+  // While editing, the fields are those of the type chosen in the editor, so
+  // moving an item to another type and filling in its fields is one save.
+  const editSchema: FieldDefinition[] =
+    editItemTypeId === UNTYPED_VALUE
+      ? []
+      : (itemTypes.find((t) => t.id === editItemTypeId)?.fieldSchema ??
+        (entity?.item?.itemType?.id === editItemTypeId
+          ? entity.item.itemType.fieldSchema
+          : []));
 
   useEffect(() => {
     api<EntityHub>(`/projects/${params.slug}/entities/${params.entitySlug}`)
@@ -170,15 +171,9 @@ export default function ItemDetailPage() {
     setEditBackstory(entity.backstory ?? "");
     setEditSecrets(entity.secrets ?? "");
     setEditNotes(entity.notes ?? "");
-    const parsed =
-      typeof entity.item?.fields === "string"
-        ? JSON.parse(entity.item.fields)
-        : (entity.item?.fields ?? {});
-    setEditFields(
-      Object.fromEntries(
-        Object.entries(parsed).map(([k, v]) => [k, String(v ?? "")]),
-      ),
-    );
+    // The form starts from the stored values; inputs read legacy strings
+    // as their type, and only fields the user changes are sent.
+    setEditFields(fieldValuesOf(entity.item?.fields));
     setEditItemTypeId(entity.item?.itemTypeId ?? UNTYPED_VALUE);
     setEditing(true);
   };
@@ -188,9 +183,11 @@ export default function ItemDetailPage() {
     setSaving(true);
     setError(null);
     try {
-      const fieldsPayload: Record<string, string> = {};
-      for (const [k, v] of Object.entries(editFields))
-        fieldsPayload[k] = v.trim();
+      const fields = changedFieldValues(
+        editSchema.map((f) => f.key),
+        fieldValuesOf(entity.item?.fields),
+        editFields,
+      );
       const updated = await api<EntityHub>(
         `/projects/${params.slug}/entities/${entity.slug}`,
         {
@@ -203,7 +200,7 @@ export default function ItemDetailPage() {
             secrets: editSecrets.trim() || null,
             notes: editNotes.trim() || null,
             item: {
-              fields: fieldsPayload,
+              ...(Object.keys(fields).length > 0 && { fields }),
               itemTypeId:
                 editItemTypeId === UNTYPED_VALUE ? null : editItemTypeId,
             },
@@ -261,34 +258,20 @@ export default function ItemDetailPage() {
       </div>
     );
 
-  const parsedFields =
-    typeof entity.item?.fields === "string"
-      ? JSON.parse(entity.item.fields)
-      : (entity.item?.fields ?? {});
-  const rawSchema = entity.item?.itemType?.fieldSchema;
-  const schemaArr: FieldSchema[] = Array.isArray(rawSchema)
-    ? rawSchema
-    : typeof rawSchema === "string"
-      ? JSON.parse(rawSchema)
-      : [];
+  const storedFields = fieldValuesOf(entity.item?.fields);
+  // The shared copy of the type, so an icon, color, or field change made
+  // elsewhere shows here at once; the entity's own copy covers the moment
+  // before the shared list loads.
+  const itemType =
+    itemTypes.find((t) => t.id === entity.item?.itemTypeId) ??
+    entity.item?.itemType ??
+    null;
   const allRelationships = mergeRelationships(
     entity.sourceRelationships,
     entity.targetRelationships,
   );
 
-  // Schema fields first, then any stored values whose field was since removed
-  // from the type, so no saved data is hidden.
-  const detailFields: FieldConfig[] = [
-    ...schemaArr.map((field) => ({
-      key: field.key,
-      label: field.label || field.key,
-      type: "text" as const,
-    })),
-    ...Object.keys(parsedFields)
-      .filter((key) => !schemaArr.some((field) => field.key === key))
-      .map((key) => ({ key, label: key, type: "text" as const })),
-  ];
-  const typeName = entity.item?.itemType?.name ?? "Item";
+  const typeName = itemType?.name ?? "Item";
 
   return (
     <EntityRecord
@@ -296,7 +279,8 @@ export default function ItemDetailPage() {
       header={
         <EntityHeader
           kind={typeName}
-          icon={entity.item?.itemType ? Box : PackageOpen}
+          icon={itemType ? entityTypeIcon(itemType.icon) : PackageOpen}
+          iconColor={itemType?.color}
           imageUrl={entity.imageUrl}
           name={entity.name}
           editName={editName}
@@ -354,22 +338,15 @@ export default function ItemDetailPage() {
               </Select>
             </div>
           )}
-          <EntityFacts
-            fields={detailFields}
-            values={
-              editing
-                ? editFields
-                : Object.fromEntries(
-                    Object.entries(parsedFields).map(([k, v]) => [
-                      k,
-                      v ? String(v) : null,
-                    ]),
-                  )
-            }
+          <FieldList
+            projectSlug={params.slug}
+            schema={editing ? editSchema : (itemType?.fieldSchema ?? [])}
+            stored={storedFields}
             editing={editing}
-            onChange={(key, value) =>
-              setEditFields((prev) => ({ ...prev, [key]: value }))
-            }
+            values={editFields}
+            onValuesChange={setEditFields}
+            emptyText="No details yet. Use Edit to add them."
+            idPrefix="item-field"
           />
         </>
       }

@@ -3,7 +3,11 @@ import { EntityType, Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
-import { assertValidFieldSchema, FieldDefinition } from "./field-schema";
+import {
+  FieldDefinition,
+  prepareFieldSchema,
+  readFieldSchema,
+} from "./field-schema";
 
 @Injectable()
 export class EntityFieldSchemasService {
@@ -20,7 +24,7 @@ export class EntityFieldSchemasService {
     const schema = await db.entityFieldSchema.findUnique({
       where: { projectId_entityType: { projectId, entityType } },
     });
-    return (schema?.fieldSchema as FieldDefinition[] | undefined) ?? [];
+    return readFieldSchema(schema?.fieldSchema);
   }
 
   async upsertSchema(
@@ -29,8 +33,6 @@ export class EntityFieldSchemasService {
     fieldSchema: FieldDefinition[],
     audit?: AuditContext,
   ) {
-    const value = fieldSchema.map((f) => ({ ...f })) as Prisma.InputJsonValue;
-
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const before = await ledger.capture(
         projectId,
@@ -39,7 +41,13 @@ export class EntityFieldSchemasService {
         "update",
       );
       const stored = await this.getSchema(projectId, entityType, tx);
-      assertValidFieldSchema(fieldSchema, new Set(stored.map((f) => f.key)));
+      const prepared = await prepareFieldSchema(
+        tx,
+        projectId,
+        fieldSchema,
+        stored,
+      );
+      const value: Prisma.InputJsonValue = prepared.map((f) => ({ ...f }));
       const saved = await tx.entityFieldSchema.upsert({
         where: { projectId_entityType: { projectId, entityType } },
         create: { projectId, entityType, fieldSchema: value },

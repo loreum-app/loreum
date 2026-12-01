@@ -17,6 +17,8 @@ export type PickerCreateRequest =
       kind: "entity";
       /** Fixes the entity type; omitted, the dialog lets the user choose. */
       entityType?: EntityType;
+      /** For an ITEM, the custom type the new item belongs to. */
+      itemTypeId?: string;
       name: string;
       onCreated: (entity: Entity) => void;
     }
@@ -65,6 +67,7 @@ export function usePickerCreate(projectSlug: string) {
             onOpenChange={onOpenChange}
             projectSlug={projectSlug}
             defaultType={request.entityType}
+            itemTypeId={request.itemTypeId}
             initialName={request.name}
             onCreated={(entity) => {
               request.onCreated(entity);

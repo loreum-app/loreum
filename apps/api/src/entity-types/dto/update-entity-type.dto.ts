@@ -5,11 +5,12 @@ import {
   ValidateNested,
   MinLength,
   MaxLength,
+  ArrayUnique,
 } from "class-validator";
 import { Type } from "class-transformer";
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import type { UpdateItemTypeRequest } from "@loreum/types";
-import { FieldDefinitionDto } from "./create-entity-type.dto";
+import { FieldDefinitionDto } from "../../entity-field-schemas/field-schema";
 
 export class UpdateEntityTypeDto implements UpdateItemTypeRequest {
   @ApiPropertyOptional({ example: "Weapon" })
@@ -25,9 +26,13 @@ export class UpdateEntityTypeDto implements UpdateItemTypeRequest {
   @MaxLength(500)
   description?: string;
 
-  @ApiPropertyOptional({ example: "sword" })
+  @ApiPropertyOptional({
+    example: "swords",
+    description: "Icon name from the web app's icon picker (lucide)",
+  })
   @IsOptional()
   @IsString()
+  @MaxLength(64)
   icon?: string;
 
   @ApiPropertyOptional({ example: "#3b82f6" })
@@ -38,6 +43,9 @@ export class UpdateEntityTypeDto implements UpdateItemTypeRequest {
   @ApiPropertyOptional({ type: [FieldDefinitionDto] })
   @IsOptional()
   @IsArray()
+  @ArrayUnique((field: FieldDefinitionDto) => field.key, {
+    message: "fieldSchema keys must be unique",
+  })
   @ValidateNested({ each: true })
   @Type(() => FieldDefinitionDto)
   fieldSchema?: FieldDefinitionDto[];

@@ -2,7 +2,20 @@
 
 import { useState } from "react";
 import { api, ApiError } from "@/lib/api";
-import type { Entity, CreateEntityRequest } from "@loreum/types";
+import type {
+  Entity,
+  CreateEntityRequest,
+  FieldDefinition,
+} from "@loreum/types";
+import { FieldInput } from "@/components/fields/field-input";
+import { useEntityOptions } from "@/components/fields/use-entity-options";
+import { useCustomTypes } from "@/lib/custom-types-context";
+import {
+  isEmptyFieldValue,
+  missingRequiredFields,
+  orderFieldsBySection,
+  type FieldValues,
+} from "@/lib/field-values";
 import { Button } from "@loreum/ui/button";
 import {
   Dialog,
@@ -73,6 +86,8 @@ interface CreateEntityDialogProps {
   onCreated: (entity: Entity) => void;
 }
 
+const NO_FIELDS: FieldDefinition[] = [];
+
 export function CreateEntityDialog({
   open,
   onOpenChange,
@@ -91,6 +106,31 @@ export function CreateEntityDialog({
   const [description, setDescription] = useState("");
   const [secrets, setSecrets] = useState("");
   const [notes, setNotes] = useState("");
+
+  // Custom type fields, when creating an item of a type that has them;
+  // required ones are asked for up front.
+  const { types: customTypes } = useCustomTypes();
+  const itemFieldSchema =
+    customTypes?.find((t) => t.id === itemTypeId)?.fieldSchema ?? NO_FIELDS;
+  const typeFields =
+    type === "ITEM" && itemTypeId ? orderFieldsBySection(itemFieldSchema) : [];
+  const [itemValues, setItemValues] = useState<FieldValues>({});
+  const { entities: entityOptions } = useEntityOptions(
+    projectSlug,
+    open ? typeFields : NO_FIELDS,
+  );
+  const requiredFields = typeFields.filter((f) => f.required);
+  const optionalFields = typeFields.filter((f) => !f.required);
+  const fieldInput = (field: FieldDefinition) => (
+    <FieldInput
+      key={field.key}
+      field={field}
+      value={itemValues[field.key]}
+      entities={entityOptions}
+      idPrefix="ent-field"
+      onChange={(v) => setItemValues((prev) => ({ ...prev, [field.key]: v }))}
+    />
+  );
 
   // Character fields
   const [charStatus, setCharStatus] = useState("");
@@ -122,6 +162,7 @@ export function CreateEntityDialog({
     setDescription("");
     setSecrets("");
     setNotes("");
+    setItemValues({});
     setShowMore(false);
     setError(null);
   };
@@ -129,6 +170,11 @@ export function CreateEntityDialog({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
+    const missing = missingRequiredFields(typeFields, itemValues);
+    if (missing.length) {
+      setError(`Fill in ${missing.join(", ")} first.`);
+      return;
+    }
 
     setSubmitting(true);
     setError(null);
@@ -163,7 +209,13 @@ export function CreateEntityDialog({
     } else if (type === "ITEM" && itemTypeId) {
       // Without this the item is created with no custom type, and the type's
       // page — which lists by type — can never show it.
-      body.item = { itemTypeId };
+      const fields = Object.fromEntries(
+        Object.entries(itemValues).filter(([, v]) => !isEmptyFieldValue(v)),
+      );
+      body.item = {
+        itemTypeId,
+        ...(Object.keys(fields).length > 0 && { fields }),
+      };
     }
 
     try {
@@ -190,7 +242,7 @@ export function CreateEntityDialog({
         onOpenChange(v);
       }}
     >
-      <DialogContent>
+      <DialogContent className="max-h-[85vh] overflow-y-auto">
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>
@@ -249,6 +301,8 @@ export function CreateEntityDialog({
               />
             </div>
 
+            {requiredFields.map(fieldInput)}
+
             <button
               type="button"
               className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
@@ -264,6 +318,7 @@ export function CreateEntityDialog({
 
             {showMore && (
               <div className="space-y-3">
+                {optionalFields.map(fieldInput)}
                 <div className="space-y-2">
                   <Label htmlFor="ent-desc">Description</Label>
                   <ReferenceTextarea

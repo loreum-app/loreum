@@ -5,67 +5,16 @@ import {
   ValidateNested,
   MinLength,
   MaxLength,
-  IsEnum,
-  IsBoolean,
+  ArrayUnique,
 } from "class-validator";
 import { Type } from "class-transformer";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import type {
-  CreateItemTypeRequest,
-  FieldDefinition,
-  FieldType,
-} from "@loreum/types";
+import type { CreateItemTypeRequest } from "@loreum/types";
+import { FieldDefinitionDto } from "../../entity-field-schemas/field-schema";
 import {
   IsPrefixSafeTypeName,
   IsReferenceSafeName,
 } from "../../references/name-rules";
-
-const FIELD_TYPES = [
-  "text",
-  "textarea",
-  "number",
-  "boolean",
-  "select",
-  "multi_select",
-  "date",
-  "url",
-  "entity_ref",
-] as const;
-
-export class FieldDefinitionDto implements FieldDefinition {
-  @ApiProperty({ example: "age" })
-  @IsString()
-  key!: string;
-
-  @ApiProperty({ example: "Age" })
-  @IsString()
-  label!: string;
-
-  @ApiProperty({ enum: FIELD_TYPES, example: "number" })
-  @IsEnum(FIELD_TYPES)
-  type!: FieldType;
-
-  @ApiPropertyOptional({ example: ["option1", "option2"] })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  options?: string[];
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  entityTypeSlug?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsBoolean()
-  required?: boolean;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  description?: string;
-}
 
 export class CreateEntityTypeDto implements CreateItemTypeRequest {
   @ApiProperty({ example: "Weapon" })
@@ -82,9 +31,13 @@ export class CreateEntityTypeDto implements CreateItemTypeRequest {
   @MaxLength(500)
   description?: string;
 
-  @ApiPropertyOptional({ example: "sword" })
+  @ApiPropertyOptional({
+    example: "swords",
+    description: "Icon name from the web app's icon picker (lucide)",
+  })
   @IsOptional()
   @IsString()
+  @MaxLength(64)
   icon?: string;
 
   @ApiPropertyOptional({ example: "#3b82f6" })
@@ -95,6 +48,9 @@ export class CreateEntityTypeDto implements CreateItemTypeRequest {
   @ApiPropertyOptional({ type: [FieldDefinitionDto] })
   @IsOptional()
   @IsArray()
+  @ArrayUnique((field: FieldDefinitionDto) => field.key, {
+    message: "fieldSchema keys must be unique",
+  })
   @ValidateNested({ each: true })
   @Type(() => FieldDefinitionDto)
   fieldSchema?: FieldDefinitionDto[];

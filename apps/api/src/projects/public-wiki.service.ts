@@ -2,6 +2,10 @@ import { Injectable, NotFoundException } from "@nestjs/common";
 import type { EntityType } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "./projects.service";
+import {
+  readFieldSchema,
+  referencedEntityIds,
+} from "../entity-field-schemas/field-schema";
 
 /*
  * Read models for the public wiki. Everything here is readable by anyone with
@@ -34,7 +38,9 @@ const entityListSelect = {
   organization: { select: { status: true, territory: true } },
   item: {
     select: {
-      itemType: { select: { name: true, slug: true, color: true } },
+      itemType: {
+        select: { name: true, slug: true, icon: true, color: true },
+      },
     },
   },
   entityTags: {
@@ -99,7 +105,13 @@ const entityArticleSelect = {
     select: {
       fields: true,
       itemType: {
-        select: { name: true, slug: true, color: true, fieldSchema: true },
+        select: {
+          name: true,
+          slug: true,
+          icon: true,
+          color: true,
+          fieldSchema: true,
+        },
       },
     },
   },
@@ -318,6 +330,26 @@ export class PublicWikiService {
             select: { fieldSchema: true },
           });
 
+    const fieldSchema = readFieldSchema(
+      entity.type === "ITEM"
+        ? entity.item?.itemType?.fieldSchema
+        : builtInSchema?.fieldSchema,
+    );
+    const fieldValues = jsonObject(
+      entity.character?.customFields ??
+        entity.location?.customFields ??
+        entity.organization?.customFields ??
+        entity.item?.fields,
+    );
+    // entity_ref values are stored as ids; the infobox links them by name.
+    const refIds = referencedEntityIds(fieldSchema, fieldValues);
+    const fieldEntities = refIds.length
+      ? await this.prisma.entity.findMany({
+          where: { projectId: project.id, id: { in: refIds } },
+          select: { id: true, name: true, slug: true, type: true },
+        })
+      : [];
+
     return {
       ...entity,
       character: entity.character && {
@@ -336,10 +368,8 @@ export class PublicWikiService {
         ...entity.item,
         fields: jsonObject(entity.item.fields),
       },
-      fieldSchema:
-        entity.type === "ITEM"
-          ? (entity.item?.itemType?.fieldSchema ?? [])
-          : (builtInSchema?.fieldSchema ?? []),
+      fieldSchema,
+      fieldEntities,
     };
   }
 
