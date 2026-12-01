@@ -42,12 +42,12 @@ export const fieldDefinitionSchema = z.object({
     .describe(
       "Options for select/multi_select fields (required for those types)",
     ),
-  entityTypeSlug: z
+  entityTypeId: z
     .string()
     .max(100)
     .optional()
     .describe(
-      'entity_ref only: which entities the web picker offers, "characters", "locations", "organizations", or a custom type slug. Omit for any entity.',
+      'entity_ref only: which entities the web picker offers, "CHARACTER", "LOCATION", "ORGANIZATION", or a custom type id from get_entity_types. It keeps working when the type is renamed. Omit for any entity.',
     ),
   required: z.boolean().optional(),
   description: z.string().max(500).optional(),

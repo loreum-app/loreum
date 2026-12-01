@@ -20,7 +20,8 @@ import {
   SelectValue,
 } from "@loreum/ui/select";
 import { readFieldValue } from "@/lib/field-values";
-import type { EntityOption } from "./use-entity-options";
+import { useCustomTypes } from "@/lib/custom-types-context";
+import { referenceCandidates, type EntityOption } from "./use-entity-options";
 
 const NO_OPTION = "__none__";
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -54,14 +55,15 @@ function rangeHint(field: FieldDefinition): string | null {
   return null;
 }
 
-/**
- * Entities an entity_ref field offers: those of the field's entityTypeSlug,
- * or every entity when it has none or no entity matches it (a renamed type).
- */
-function candidatesFor(field: FieldDefinition, entities: EntityOption[]) {
-  if (!field.entityTypeSlug) return entities;
-  const matching = entities.filter((e) => e.typeSlug === field.entityTypeSlug);
-  return matching.length ? matching : entities;
+const BUILT_IN_REF_NOUNS: Record<string, string> = {
+  CHARACTER: "character",
+  LOCATION: "location",
+  ORGANIZATION: "organization",
+};
+
+/** The singular noun for an entity_ref field's target, e.g. "starship". */
+function targetNoun(name: string): string {
+  return name.toLowerCase().replace(/s$/, "");
 }
 
 /**
@@ -75,6 +77,7 @@ export function FieldInput({
   value,
   onChange,
   entities,
+  onCreateEntity,
   idPrefix = "field",
 }: {
   field: FieldDefinition;
@@ -82,8 +85,14 @@ export function FieldInput({
   onChange: (value: unknown) => void;
   /** Options for entity_ref fields; null while they load. */
   entities?: EntityOption[] | null;
+  /**
+   * Offers a create row in an entity_ref picker. Called with the search text;
+   * the caller creates the entity and sets it as the field's value.
+   */
+  onCreateEntity?: (field: FieldDefinition, name: string) => void;
   idPrefix?: string;
 }) {
+  const { types } = useCustomTypes();
   const id = `${idPrefix}-${field.key}`;
   const noteId = `${id}-note`;
   // The form holds values as stored; legacy strings such as "240" in a
@@ -296,7 +305,19 @@ export function FieldInput({
         </div>
       );
     case "entity_ref": {
-      const options = candidatesFor(field, entities ?? []).map((e) => ({
+      const target = field.entityTypeId;
+      const customTarget = types?.find((t) => t.id === target);
+      const targetExists =
+        !!target && (!!BUILT_IN_REF_NOUNS[target] || !!customTarget);
+      const noun = !targetExists
+        ? "entity"
+        : (BUILT_IN_REF_NOUNS[target ?? ""] ??
+          targetNoun(customTarget?.name ?? ""));
+      const options = referenceCandidates(
+        field,
+        entities ?? [],
+        targetExists,
+      ).map((e) => ({
         value: e.id,
         label: e.name,
         sublabel: e.kind,
@@ -321,8 +342,11 @@ export function FieldInput({
             placeholder={
               entities === null ? "Loading entities..." : "Choose an entity"
             }
-            searchPlaceholder="Search entities..."
+            searchPlaceholder={`Search ${noun === "entity" ? "entities" : `${noun}s`}...`}
             emptyMessage="No matching entities."
+            clearLabel={`Clear ${field.label.toLowerCase()}`}
+            onCreate={onCreateEntity && ((name) => onCreateEntity(field, name))}
+            createLabel={`New ${noun}`}
             disabled={entities === null}
           />
           {entities && text && !resolved && (

@@ -4,9 +4,8 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import {
-  assertValidFieldSchema,
   FieldDefinition,
-  normalizeFieldSchema,
+  prepareFieldSchema,
   readFieldSchema,
 } from "./field-schema";
 
@@ -34,10 +33,6 @@ export class EntityFieldSchemasService {
     fieldSchema: FieldDefinition[],
     audit?: AuditContext,
   ) {
-    const value: Prisma.InputJsonValue = normalizeFieldSchema(fieldSchema).map(
-      (f) => ({ ...f }),
-    );
-
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const before = await ledger.capture(
         projectId,
@@ -46,7 +41,13 @@ export class EntityFieldSchemasService {
         "update",
       );
       const stored = await this.getSchema(projectId, entityType, tx);
-      assertValidFieldSchema(fieldSchema, new Set(stored.map((f) => f.key)));
+      const prepared = await prepareFieldSchema(
+        tx,
+        projectId,
+        fieldSchema,
+        stored,
+      );
+      const value: Prisma.InputJsonValue = prepared.map((f) => ({ ...f }));
       const saved = await tx.entityFieldSchema.upsert({
         where: { projectId_entityType: { projectId, entityType } },
         create: { projectId, entityType, fieldSchema: value },

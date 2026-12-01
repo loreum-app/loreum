@@ -18,19 +18,13 @@ import { CreateEntityTypeDto } from "./dto/create-entity-type.dto";
 import { UpdateEntityTypeDto } from "./dto/update-entity-type.dto";
 import { slugify } from "../common/utils/slug";
 import {
-  assertValidFieldSchema,
   FieldDefinition,
-  normalizeFieldSchema,
+  prepareFieldSchema,
   readFieldSchema,
 } from "../entity-field-schemas/field-schema";
 
-/** The schema as a JSON column value, checked and normalized. */
-function fieldSchemaJson(
-  fields: FieldDefinition[],
-  storedKeys: ReadonlySet<string>,
-): Prisma.InputJsonValue {
-  assertValidFieldSchema(fields, storedKeys);
-  return normalizeFieldSchema(fields).map((f) => ({ ...f }));
+function toJson(fields: FieldDefinition[]): Prisma.InputJsonValue {
+  return fields.map((f) => ({ ...f }));
 }
 
 @Injectable()
@@ -56,7 +50,9 @@ export class EntityTypesService {
           description: dto.description?.trim() || null,
           icon: dto.icon,
           color: dto.color,
-          fieldSchema: fieldSchemaJson(dto.fieldSchema ?? [], new Set()),
+          fieldSchema: toJson(
+            await prepareFieldSchema(tx, projectId, dto.fieldSchema ?? [], []),
+          ),
         },
       });
 
@@ -114,11 +110,15 @@ export class EntityTypesService {
       if (dto.icon !== undefined) data.icon = dto.icon;
       if (dto.color !== undefined) data.color = dto.color;
       if (dto.fieldSchema !== undefined) {
-        // Keys already stored keep their spelling, as for built-in schemas.
-        const stored = readFieldSchema(itemType.fieldSchema);
-        data.fieldSchema = fieldSchemaJson(
-          dto.fieldSchema,
-          new Set(stored.map((f) => f.key)),
+        // Keys and reference targets already stored are kept as they are,
+        // as for built-in schemas.
+        data.fieldSchema = toJson(
+          await prepareFieldSchema(
+            tx,
+            projectId,
+            dto.fieldSchema,
+            readFieldSchema(itemType.fieldSchema),
+          ),
         );
       }
 

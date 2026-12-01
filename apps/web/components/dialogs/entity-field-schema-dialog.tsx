@@ -1,7 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { FieldDefinition, FieldType, ItemType } from "@loreum/types";
+import type {
+  FieldDefinition,
+  FieldType,
+  ItemType,
+  ItemTypeWithCount,
+} from "@loreum/types";
+import { useCustomTypes } from "@/lib/custom-types-context";
 import { api, ApiError } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
@@ -37,9 +43,9 @@ const FIELD_TYPES: { value: FieldType; label: string }[] = [
 
 const ANY_ENTITY = "__any__";
 const BUILT_IN_TARGETS = [
-  { value: "characters", label: "Characters" },
-  { value: "locations", label: "Locations" },
-  { value: "organizations", label: "Organizations" },
+  { value: "CHARACTER", label: "Characters" },
+  { value: "LOCATION", label: "Locations" },
+  { value: "ORGANIZATION", label: "Organizations" },
 ];
 
 // Mirrors the API's rule for new keys: lowercase letters, digits, single
@@ -70,7 +76,8 @@ interface FieldRowState {
   minText: string;
   maxText: string;
   stepText: string;
-  entityTypeSlug: string;
+  /** A built-in type name or a custom type id; "" for any entity. */
+  entityTypeId: string;
 }
 
 interface EntityFieldSchemaDialogProps {
@@ -80,8 +87,6 @@ interface EntityFieldSchemaDialogProps {
   target: FieldSchemaTarget;
   /** Plural name of the type, e.g. "Characters" or "Starships". */
   entityTypeLabel: string;
-  /** Called with the saved schema after a successful save. */
-  onSaved?: (fieldSchema: FieldDefinition[]) => void;
 }
 
 function slugifyKey(label: string): string {
@@ -129,7 +134,7 @@ function toRow(field: FieldDefinition, rowId: number): FieldRowState {
     minText: field.min !== undefined ? String(field.min) : "",
     maxText: field.max !== undefined ? String(field.max) : "",
     stepText: field.step !== undefined ? String(field.step) : "",
-    entityTypeSlug: field.entityTypeSlug ?? "",
+    entityTypeId: field.entityTypeId ?? "",
   };
 }
 
@@ -156,8 +161,8 @@ function toDefinition(row: FieldRowState): FieldDefinition {
     if (typeof max === "number") field.max = max;
     if (typeof step === "number") field.step = step;
   }
-  if (row.type === "entity_ref" && row.entityTypeSlug) {
-    field.entityTypeSlug = row.entityTypeSlug;
+  if (row.type === "entity_ref" && row.entityTypeId) {
+    field.entityTypeId = row.entityTypeId;
   }
   return field;
 }
@@ -218,15 +223,13 @@ function SchemaEditor({
   projectSlug,
   target,
   entityTypeLabel,
-  onSaved,
   close,
 }: Omit<EntityFieldSchemaDialogProps, "open" | "onOpenChange"> & {
   close: () => void;
 }) {
   const [rows, setRows] = useState<FieldRowState[]>([]);
-  const [customTypes, setCustomTypes] = useState<
-    Pick<ItemType, "name" | "slug">[]
-  >([]);
+  const { types, upsert } = useCustomTypes();
+  const customTypes = types ?? [];
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -241,20 +244,19 @@ function SchemaEditor({
 
   useEffect(() => {
     let stale = false;
-    Promise.all([
-      target.kind === "builtIn"
-        ? api<FieldDefinition[]>(schemaPath)
-        : api<ItemType>(schemaPath).then((t) => t.fieldSchema),
-      api<ItemType[]>(`/projects/${projectSlug}/entity-types`),
-    ])
-      .then(([schema, types]) => {
+    // The schema itself is read fresh: the editor must start from what is
+    // stored, whatever the shared state last saw.
+    (target.kind === "builtIn"
+      ? api<FieldDefinition[]>(schemaPath)
+      : api<ItemType>(schemaPath).then((t) => t.fieldSchema)
+    )
+      .then((schema) => {
         if (stale) return;
         setRows(
           (Array.isArray(schema) ? schema : []).map((f) =>
             toRow(f, nextRowId.current++),
           ),
         );
-        setCustomTypes(types.map(({ name, slug }) => ({ name, slug })));
       })
       .catch((err) => {
         if (stale) return;
@@ -270,7 +272,7 @@ function SchemaEditor({
     return () => {
       stale = true;
     };
-  }, [projectSlug, schemaPath, target.kind, attempt]);
+  }, [schemaPath, target.kind, attempt]);
 
   const addField = () => {
     setRows((prev) => [
@@ -291,7 +293,7 @@ function SchemaEditor({
         minText: "",
         maxText: "",
         stepText: "",
-        entityTypeSlug: "",
+        entityTypeId: "",
       },
     ]);
   };
@@ -337,11 +339,19 @@ function SchemaEditor({
     setError(null);
     const fieldSchema = rows.map(toDefinition);
     try {
-      await api(schemaPath, {
-        method: target.kind === "builtIn" ? "PUT" : "PATCH",
-        body: JSON.stringify({ fieldSchema }),
-      });
-      onSaved?.(fieldSchema);
+      if (target.kind === "builtIn") {
+        await api(schemaPath, {
+          method: "PUT",
+          body: JSON.stringify({ fieldSchema }),
+        });
+      } else {
+        upsert(
+          await api<ItemTypeWithCount>(schemaPath, {
+            method: "PATCH",
+            body: JSON.stringify({ fieldSchema }),
+          }),
+        );
+      }
       close();
     } catch (err) {
       setError(
@@ -464,7 +474,7 @@ function FieldRow({
 }: {
   row: FieldRowState;
   sectionListId: string;
-  customTypes: Pick<ItemType, "name" | "slug">[];
+  customTypes: Pick<ItemType, "id" | "name">[];
   isFirst: boolean;
   isLast: boolean;
   onChange: (patch: Partial<FieldRowState>) => void;
@@ -475,7 +485,7 @@ function FieldRow({
   const name = row.label || "without a label";
   const refTargets = [
     ...BUILT_IN_TARGETS,
-    ...customTypes.map((t) => ({ value: t.slug, label: t.name })),
+    ...customTypes.map((t) => ({ value: t.id, label: t.name })),
   ];
 
   return (
@@ -666,15 +676,17 @@ function FieldRow({
             Refers to
           </Label>
           <Select
-            value={row.entityTypeSlug || ANY_ENTITY}
+            value={row.entityTypeId || ANY_ENTITY}
             onValueChange={(v) =>
-              onChange({ entityTypeSlug: !v || v === ANY_ENTITY ? "" : v })
+              onChange({ entityTypeId: !v || v === ANY_ENTITY ? "" : v })
             }
           >
             <SelectTrigger id={id("refers-to")} className="w-full">
               <SelectValue>
-                {refTargets.find((t) => t.value === row.entityTypeSlug)
-                  ?.label ?? "Any entity"}
+                {!row.entityTypeId
+                  ? "Any entity"
+                  : (refTargets.find((t) => t.value === row.entityTypeId)
+                      ?.label ?? "A deleted type (any entity)")}
               </SelectValue>
             </SelectTrigger>
             <SelectContent>

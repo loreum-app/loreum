@@ -11,6 +11,7 @@ import { LoadFailure } from "@/components/load-failure";
 import { EntityList, ListHeader } from "@/components/workspace/entity-list";
 import { EntityTypeIcon } from "@/components/entity-type-icon";
 import { entityTypeIcon } from "@/lib/entity-type-icons";
+import { useCustomTypes } from "@/lib/custom-types-context";
 import {
   formatFieldValue,
   isEmptyFieldValue,
@@ -60,7 +61,10 @@ export default function CustomTypePage() {
   const params = useParams<{ slug: string; typeSlug: string }>();
   const router = useRouter();
   const untyped = params.typeSlug === UNTYPED_SLUG;
-  const [itemType, setItemType] = useState<ItemType | null>(null);
+  const { types, error: typesError, reload: reloadTypes } = useCustomTypes();
+  const itemType: ItemType | null = untyped
+    ? UNTYPED_TYPE
+    : (types?.find((t) => t.slug === params.typeSlug) ?? null);
   const [entities, setEntities] = useState<Entity[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -68,39 +72,37 @@ export default function CustomTypePage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [fieldsOpen, setFieldsOpen] = useState(false);
 
+  // A slug that names no type, once the types have loaded, leads home.
+  const unknownType = !untyped && types !== null && !itemType;
   useEffect(() => {
-    const entitiesUrl = `/projects/${params.slug}/entities?type=ITEM&itemType=${
-      untyped ? "none" : encodeURIComponent(params.typeSlug)
-    }`;
+    if (unknownType) router.replace(`/projects/${params.slug}`);
+  }, [unknownType, params.slug, router]);
 
-    Promise.all([
-      untyped
-        ? Promise.resolve<ItemType[]>([])
-        : api<ItemType[]>(`/projects/${params.slug}/entity-types`),
-      api<Entity[]>(entitiesUrl),
-    ])
-      .then(([types, items]) => {
-        if (untyped) {
-          setItemType(UNTYPED_TYPE);
-          setEntities(items);
-          return;
-        }
-        const match = types.find((t) => t.slug === params.typeSlug);
-        if (!match) {
-          router.replace(`/projects/${params.slug}`);
-          return;
-        }
-        setItemType(match);
+  useEffect(() => {
+    let stale = false;
+    api<Entity[]>(
+      `/projects/${params.slug}/entities?type=ITEM&itemType=${
+        untyped ? "none" : encodeURIComponent(params.typeSlug)
+      }`,
+    )
+      .then((items) => {
+        if (stale) return;
         setEntities(items);
         setLoadError(null);
       })
       .catch((err: unknown) => {
+        if (stale) return;
         setLoadError(
           err instanceof ApiError ? err.message : "Couldn't load this type",
         );
       })
-      .finally(() => setLoading(false));
-  }, [params.slug, params.typeSlug, router, untyped, attempt]);
+      .finally(() => {
+        if (!stale) setLoading(false);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [params.slug, params.typeSlug, untyped, attempt]);
 
   const handleCreated = (entity: Entity) => {
     setEntities((prev) =>
@@ -109,7 +111,8 @@ export default function CustomTypePage() {
     setDialogOpen(false);
   };
 
-  if (loading) {
+  const typesFailed = !untyped && types === null && typesError !== null;
+  if (loading || (!untyped && types === null && !typesFailed)) {
     return (
       <div className="flex items-center justify-center py-24">
         <p className="text-muted-foreground">Loading...</p>
@@ -117,13 +120,14 @@ export default function CustomTypePage() {
     );
   }
 
-  if (loadError) {
+  if (loadError || typesFailed) {
     return (
       <LoadFailure
-        message={loadError}
+        message={loadError ?? typesError ?? "Couldn't load this type"}
         onRetry={() => {
           setLoading(true);
           setAttempt((n) => n + 1);
+          if (typesFailed) reloadTypes();
         }}
       />
     );
@@ -221,7 +225,6 @@ export default function CustomTypePage() {
         projectSlug={params.slug}
         defaultType="ITEM"
         itemTypeId={itemType.id}
-        itemFieldSchema={itemType.fieldSchema}
         onCreated={handleCreated}
       />
 
@@ -232,9 +235,6 @@ export default function CustomTypePage() {
           projectSlug={params.slug}
           target={{ kind: "customType", typeSlug: itemType.slug }}
           entityTypeLabel={itemType.name}
-          onSaved={(fieldSchema) =>
-            setItemType((prev) => prev && { ...prev, fieldSchema })
-          }
         />
       )}
     </div>

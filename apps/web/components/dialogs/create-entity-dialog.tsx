@@ -9,6 +9,7 @@ import type {
 } from "@loreum/types";
 import { FieldInput } from "@/components/fields/field-input";
 import { useEntityOptions } from "@/components/fields/use-entity-options";
+import { useCustomTypes } from "@/lib/custom-types-context";
 import {
   isEmptyFieldValue,
   missingRequiredFields,
@@ -77,8 +78,6 @@ interface CreateEntityDialogProps {
   defaultType?: EntityType;
   /** Custom item type the new entity belongs to, when created from its page. */
   itemTypeId?: string;
-  /** The custom type's fields: required ones are asked for up front. */
-  itemFieldSchema?: FieldDefinition[];
   /**
    * Starting name, e.g. text typed into a picker. Read on mount only, so give
    * the dialog a new `key` when it changes.
@@ -95,7 +94,6 @@ export function CreateEntityDialog({
   projectSlug,
   defaultType,
   itemTypeId,
-  itemFieldSchema = NO_FIELDS,
   initialName,
   onCreated,
 }: CreateEntityDialogProps) {
@@ -109,7 +107,11 @@ export function CreateEntityDialog({
   const [secrets, setSecrets] = useState("");
   const [notes, setNotes] = useState("");
 
-  // Custom type fields, when creating an item of a type that has them.
+  // Custom type fields, when creating an item of a type that has them;
+  // required ones are asked for up front.
+  const { types: customTypes } = useCustomTypes();
+  const itemFieldSchema =
+    customTypes?.find((t) => t.id === itemTypeId)?.fieldSchema ?? NO_FIELDS;
   const typeFields =
     type === "ITEM" && itemTypeId ? orderFieldsBySection(itemFieldSchema) : [];
   const [itemValues, setItemValues] = useState<FieldValues>({});

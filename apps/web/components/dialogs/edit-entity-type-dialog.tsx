@@ -22,7 +22,7 @@ import {
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { Textarea } from "@loreum/ui/textarea";
-import type { ItemType } from "@loreum/types";
+import type { ItemType, ItemTypeWithCount } from "@loreum/types";
 import { EntityTypeIconPicker } from "@/components/entity-type-icon-picker";
 import { EntityFieldSchemaDialog } from "./entity-field-schema-dialog";
 
@@ -49,7 +49,7 @@ interface EditEntityTypeDialogProps {
   otherTypes: EditableEntityType[];
   /** Open straight on the delete confirmation instead of the edit form. */
   startWithDelete?: boolean;
-  onUpdated: (previousSlug: string, entityType: EditableEntityType) => void;
+  onUpdated: (previousSlug: string, entityType: ItemTypeWithCount) => void;
   onDeleted: (slug: string) => void;
 }
 
@@ -90,7 +90,7 @@ interface EntityTypeFormProps {
   entityType: EditableEntityType;
   otherTypes: EditableEntityType[];
   startWithDelete: boolean;
-  onUpdated: (previousSlug: string, entityType: EditableEntityType) => void;
+  onUpdated: (previousSlug: string, entityType: ItemTypeWithCount) => void;
   onDeleted: (slug: string) => void;
   close: () => void;
 }
@@ -121,7 +121,7 @@ function EntityTypeForm({
     setSubmitting(true);
     setError(null);
     try {
-      const updated = await api<EditableEntityType>(
+      const updated = await api<ItemTypeWithCount>(
         `/projects/${projectSlug}/entity-types/${entityType.slug}`,
         {
           method: "PATCH",

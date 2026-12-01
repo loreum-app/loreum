@@ -17,6 +17,7 @@ import {
   ValidateNested,
 } from "class-validator";
 import type { FieldDefinition, FieldType } from "@loreum/types";
+import type { Prisma } from "../../generated/prisma/client";
 
 export type { FieldDefinition, FieldType };
 
@@ -76,7 +77,20 @@ export class FieldDefinitionDto implements FieldDefinition {
 
   @ApiPropertyOptional({
     description:
-      'entity_ref only: "characters", "locations", "organizations", or a custom type slug',
+      'entity_ref only: the entities the picker offers, "CHARACTER", "LOCATION", "ORGANIZATION", or a custom type id',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  entityTypeId?: string;
+
+  /**
+   * Accepted from older clients and converted to entityTypeId on save:
+   * "characters", "locations", "organizations", or a custom type slug.
+   */
+  @ApiPropertyOptional({
+    deprecated: true,
+    description: "Use entityTypeId. Converted to it on save.",
   })
   @IsOptional()
   @IsString()
@@ -141,13 +155,27 @@ export class UpsertFieldSchemaDto {
   fieldSchema!: FieldDefinitionDto[];
 }
 
+/** Built-in entity types an entity_ref field can be limited to. */
+export const BUILT_IN_REF_TYPES = ["CHARACTER", "LOCATION", "ORGANIZATION"];
+
+/** The plural route slugs older schemas stored for the built-in types. */
+const LEGACY_BUILT_IN_SLUGS: Record<string, string> = {
+  characters: "CHARACTER",
+  locations: "LOCATION",
+  organizations: "ORGANIZATION",
+};
+
+/** A field definition as received, possibly with the legacy slug target. */
+type IncomingField = FieldDefinition & { entityTypeSlug?: string };
+
 /**
  * Rules shared by REST and MCP: unique keys, options for select types, number
  * options only on number fields with min no greater than max, non-blank
- * sections, and the key format for keys not already in the stored schema.
+ * sections, a reference target only on entity_ref fields, and the key format
+ * for keys not already in the stored schema.
  */
-export function assertValidFieldSchema(
-  fields: FieldDefinition[],
+function assertValidFieldSchema(
+  fields: IncomingField[],
   storedKeys: ReadonlySet<string>,
 ): void {
   const seen = new Set<string>();
@@ -177,6 +205,14 @@ export function assertValidFieldSchema(
       }
     }
     if (
+      field.type !== "entity_ref" &&
+      (field.entityTypeId !== undefined || field.entityTypeSlug !== undefined)
+    ) {
+      throw new BadRequestException(
+        `Field "${field.key}" is a ${field.type} field; entityTypeId only applies to entity_ref fields.`,
+      );
+    }
+    if (
       field.min !== undefined &&
       field.max !== undefined &&
       field.min > field.max
@@ -194,16 +230,66 @@ export function assertValidFieldSchema(
 }
 
 /**
- * The schema as stored: a plain copy of each definition with section and
- * unit trimmed, so "Defense " and "Defense" are one section.
+ * Checks a schema and returns it as it should be stored: plain copies with
+ * section and unit trimmed (so "Defense " and "Defense" are one section) and
+ * each entity_ref target as an id. A legacy `entityTypeSlug` is converted to
+ * the built-in type or the project's custom type it names. A new target must
+ * be a built-in type or a custom type in the project; a target already stored
+ * for the same field is kept even if its type was deleted since, so the
+ * schema stays saveable (the picker then offers any entity).
  */
-export function normalizeFieldSchema(
-  fields: FieldDefinition[],
-): FieldDefinition[] {
-  return fields.map((field) => {
+export async function prepareFieldSchema(
+  db: Prisma.TransactionClient,
+  projectId: string,
+  fields: IncomingField[],
+  stored: FieldDefinition[],
+): Promise<FieldDefinition[]> {
+  assertValidFieldSchema(fields, new Set(stored.map((f) => f.key)));
+
+  const storedTargets = new Map(
+    stored.map((f) => [f.key, f.entityTypeId] as const),
+  );
+  const needsLookup = fields.some(
+    (f) =>
+      (f.entityTypeSlug !== undefined &&
+        LEGACY_BUILT_IN_SLUGS[f.entityTypeSlug] === undefined) ||
+      (f.entityTypeId !== undefined &&
+        !BUILT_IN_REF_TYPES.includes(f.entityTypeId)),
+  );
+  const customTypes = needsLookup
+    ? await db.itemType.findMany({
+        where: { projectId },
+        select: { id: true, slug: true },
+      })
+    : [];
+
+  return fields.map(({ entityTypeSlug, ...field }) => {
     const copy: FieldDefinition = { ...field };
     if (copy.section !== undefined) copy.section = copy.section.trim();
     if (copy.unit !== undefined) copy.unit = copy.unit.trim();
+
+    if (copy.entityTypeId === undefined && entityTypeSlug !== undefined) {
+      const target =
+        LEGACY_BUILT_IN_SLUGS[entityTypeSlug] ??
+        customTypes.find((t) => t.slug === entityTypeSlug)?.id;
+      if (!target) {
+        throw new BadRequestException(
+          `Field "${copy.key}" refers to "${entityTypeSlug}", which is not a type in this world.`,
+        );
+      }
+      copy.entityTypeId = target;
+    }
+    const target = copy.entityTypeId;
+    if (
+      target !== undefined &&
+      !BUILT_IN_REF_TYPES.includes(target) &&
+      storedTargets.get(copy.key) !== target &&
+      !customTypes.some((t) => t.id === target)
+    ) {
+      throw new BadRequestException(
+        `Field "${copy.key}" refers to entity type "${target}", which is not a built-in type or a custom type in this world.`,
+      );
+    }
     return copy;
   });
 }

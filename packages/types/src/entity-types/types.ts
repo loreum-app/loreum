@@ -22,11 +22,11 @@ export interface FieldDefinition {
   /** The choices for select and multi_select fields. */
   options?: string[];
   /**
-   * For entity_ref fields, the kind of entity the picker offers: "characters",
-   * "locations", "organizations", or a custom type's slug. Any entity when
-   * absent or when the slug no longer matches a type.
+   * For entity_ref fields, the kind of entity the picker offers: a built-in
+   * type ("CHARACTER", "LOCATION", or "ORGANIZATION") or a custom type's id.
+   * Any entity when absent, or when the custom type was since deleted.
    */
-  entityTypeSlug?: string;
+  entityTypeId?: string;
   required?: boolean;
   description?: string;
   /** Number fields only: the unit shown after the value, e.g. "rounds". */

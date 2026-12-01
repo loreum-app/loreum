@@ -196,6 +196,141 @@ describe("Custom type fields (integration)", () => {
     });
   });
 
+  describe("reference targets", () => {
+    it("keeps a reference field pointed at its custom type when that type is renamed", async () => {
+      const weapons = (
+        await call("post", "/entity-types", { name: "Weapons" }).expect(201)
+      ).body;
+      await call("post", "/entity-types", {
+        name: "Starships",
+        fieldSchema: [
+          {
+            key: "main_gun",
+            label: "Main gun",
+            type: "entity_ref",
+            entityTypeId: weapons.id,
+          },
+        ],
+      }).expect(201);
+
+      await call("patch", "/entity-types/weapons", {
+        name: "Armaments",
+      }).expect(200);
+
+      const res = await call("get", "/entity-types/starships").expect(200);
+      expect(res.body.fieldSchema).toEqual([
+        {
+          key: "main_gun",
+          label: "Main gun",
+          type: "entity_ref",
+          entityTypeId: weapons.id,
+        },
+      ]);
+    });
+
+    it("converts a legacy slug target to the built-in type or custom type id it names", async () => {
+      const weapons = (
+        await call("post", "/entity-types", { name: "Weapons" }).expect(201)
+      ).body;
+
+      const res = await call("post", "/entity-types", {
+        name: "Starships",
+        fieldSchema: [
+          {
+            key: "captain",
+            label: "Captain",
+            type: "entity_ref",
+            entityTypeSlug: "characters",
+          },
+          {
+            key: "main_gun",
+            label: "Main gun",
+            type: "entity_ref",
+            entityTypeSlug: "weapons",
+          },
+        ],
+      }).expect(201);
+
+      expect(res.body.fieldSchema).toEqual([
+        {
+          key: "captain",
+          label: "Captain",
+          type: "entity_ref",
+          entityTypeId: "CHARACTER",
+        },
+        {
+          key: "main_gun",
+          label: "Main gun",
+          type: "entity_ref",
+          entityTypeId: weapons.id,
+        },
+      ]);
+    });
+
+    it("rejects a target that is not a type in this world", async () => {
+      const res = await call("post", "/entity-types", {
+        name: "Starships",
+        fieldSchema: [
+          {
+            key: "main_gun",
+            label: "Main gun",
+            type: "entity_ref",
+            entityTypeId: "not-a-type",
+          },
+        ],
+      }).expect(400);
+
+      expect(res.body.message).toBe(
+        'Field "main_gun" refers to entity type "not-a-type", which is not a built-in type or a custom type in this world.',
+      );
+    });
+
+    it("keeps a stored target whose type was deleted, so the schema stays saveable", async () => {
+      const weapons = (
+        await call("post", "/entity-types", { name: "Weapons" }).expect(201)
+      ).body;
+      const gun = {
+        key: "main_gun",
+        label: "Main gun",
+        type: "entity_ref",
+        entityTypeId: weapons.id,
+      };
+      await call("post", "/entity-types", {
+        name: "Starships",
+        fieldSchema: [gun],
+      }).expect(201);
+      await request(app.getHttpServer())
+        .delete(`/v1/projects/${projectSlug}/entity-types/weapons`)
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .expect(204);
+
+      const res = await call("patch", "/entity-types/starships", {
+        fieldSchema: [{ ...gun, label: "Main battery" }],
+      }).expect(200);
+
+      expect(res.body.fieldSchema).toEqual([{ ...gun, label: "Main battery" }]);
+    });
+
+    it("rejects a target on a field that is not an entity reference", async () => {
+      const res = await call("post", "/entity-types", {
+        name: "Starships",
+        fieldSchema: [
+          {
+            key: "captain",
+            label: "Captain",
+            type: "text",
+            entityTypeId: "CHARACTER",
+          },
+        ],
+      }).expect(400);
+
+      expect(res.body.message).toBe(
+        'Field "captain" is a text field; entityTypeId only applies to entity_ref fields.',
+      );
+    });
+  });
+
   describe("item values", () => {
     let typeId: string;
     let captainId: string;

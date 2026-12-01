@@ -28,6 +28,7 @@ import { FieldList } from "@/components/fields/field-list";
 import { PackageOpen } from "lucide-react";
 import type { FieldDefinition, ItemType } from "@loreum/types";
 import { entityTypeIcon } from "@/lib/entity-type-icons";
+import { useCustomTypes } from "@/lib/custom-types-context";
 import {
   changedFieldValues,
   fieldValuesOf,
@@ -124,7 +125,8 @@ export default function ItemDetailPage() {
   const [editSecrets, setEditSecrets] = useState("");
   const [editNotes, setEditNotes] = useState("");
   const [editFields, setEditFields] = useState<FieldValues>({});
-  const [itemTypes, setItemTypes] = useState<TypeOption[]>([]);
+  const { types } = useCustomTypes();
+  const itemTypes = types ?? [];
   const [editItemTypeId, setEditItemTypeId] = useState<string>(UNTYPED_VALUE);
   // While editing, the fields are those of the type chosen in the editor, so
   // moving an item to another type and filling in its fields is one save.
@@ -135,12 +137,6 @@ export default function ItemDetailPage() {
         (entity?.item?.itemType?.id === editItemTypeId
           ? entity.item.itemType.fieldSchema
           : []));
-
-  useEffect(() => {
-    api<TypeOption[]>(`/projects/${params.slug}/entity-types`)
-      .then(setItemTypes)
-      .catch(() => setItemTypes([]));
-  }, [params.slug]);
 
   useEffect(() => {
     api<EntityHub>(`/projects/${params.slug}/entities/${params.entitySlug}`)
@@ -263,13 +259,19 @@ export default function ItemDetailPage() {
     );
 
   const storedFields = fieldValuesOf(entity.item?.fields);
-  const itemType = entity.item?.itemType ?? null;
+  // The shared copy of the type, so an icon, color, or field change made
+  // elsewhere shows here at once; the entity's own copy covers the moment
+  // before the shared list loads.
+  const itemType =
+    itemTypes.find((t) => t.id === entity.item?.itemTypeId) ??
+    entity.item?.itemType ??
+    null;
   const allRelationships = mergeRelationships(
     entity.sourceRelationships,
     entity.targetRelationships,
   );
 
-  const typeName = entity.item?.itemType?.name ?? "Item";
+  const typeName = itemType?.name ?? "Item";
 
   return (
     <EntityRecord

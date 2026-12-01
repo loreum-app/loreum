@@ -13,6 +13,8 @@ import {
 } from "@/lib/field-values";
 import { FieldInput } from "./field-input";
 import { useEntityOptions, type EntityOption } from "./use-entity-options";
+import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
+import { useCustomTypes } from "@/lib/custom-types-context";
 
 const rowClass = "flex items-baseline justify-between gap-4 px-4 py-2.5";
 const headingClass = "eyebrow border-t px-4 pb-1 pt-3 text-muted-foreground";
@@ -107,10 +109,35 @@ export function FieldList({
   emptyText?: string;
   idPrefix?: string;
 }) {
-  const { entities, error: entitiesError } = useEntityOptions(
-    projectSlug,
-    schema,
-  );
+  const {
+    entities,
+    error: entitiesError,
+    add: addEntity,
+  } = useEntityOptions(projectSlug, schema);
+  const { openCreate, dialog: createDialog } = usePickerCreate(projectSlug);
+
+  // The create row of a reference picker makes an entity of the field's
+  // target type (or lets the user choose one) and selects it.
+  const createReferenced = (field: FieldDefinition, name: string) => {
+    const target = field.entityTypeId;
+    const builtIn =
+      target === "CHARACTER" ||
+      target === "LOCATION" ||
+      target === "ORGANIZATION";
+    const customTarget = !!target && !builtIn && customTypeIds.has(target);
+    openCreate({
+      kind: "entity",
+      entityType: builtIn ? target : customTarget ? "ITEM" : undefined,
+      itemTypeId: customTarget ? target : undefined,
+      name,
+      onCreated: (entity) => {
+        addEntity(entity);
+        onValuesChange({ ...values, [field.key]: entity.id });
+      },
+    });
+  };
+  const { types } = useCustomTypes();
+  const customTypeIds = new Set((types ?? []).map((t) => t.id));
   const groups = groupFieldsBySection(schema);
   const retired = retiredFieldKeys(schema, stored);
 
@@ -156,6 +183,7 @@ export function FieldList({
                   field={field}
                   value={values[field.key]}
                   entities={entities}
+                  onCreateEntity={createReferenced}
                   idPrefix={idPrefix}
                   onChange={(v) =>
                     onValuesChange({ ...values, [field.key]: v })
@@ -166,6 +194,7 @@ export function FieldList({
           </div>
         ))}
         {retiredRows}
+        {createDialog}
       </div>
     );
   }

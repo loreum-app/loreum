@@ -7,7 +7,8 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import { Building2, MapPin, Users, type LucideIcon } from "lucide-react";
 import { entityTypeIcon } from "@/lib/entity-type-icons";
-import type { ItemTypeWithCount, ProjectSummaryResponse } from "@loreum/types";
+import type { ProjectSummaryResponse } from "@loreum/types";
+import { useCustomTypes } from "@/lib/custom-types-context";
 import { api, ApiError } from "@/lib/api";
 import { SignalDot } from "@/components/signal-panel";
 
@@ -28,19 +29,22 @@ interface TypeTile {
 export default function EntitiesOverviewPage() {
   const params = useParams<{ slug: string }>();
   const [summary, setSummary] = useState<ProjectSummaryResponse | null>(null);
-  const [customTypes, setCustomTypes] = useState<ItemTypeWithCount[]>([]);
+  const { types, reload: reloadTypes } = useCustomTypes();
+  const customTypes = types ?? [];
   const [error, setError] = useState<string | null>(null);
+
+  // Entity counts change with every write elsewhere, so the shared type list
+  // is refreshed for its counts whenever this page opens.
+  useEffect(() => {
+    reloadTypes();
+  }, [reloadTypes]);
 
   useEffect(() => {
     let stale = false;
-    Promise.all([
-      api<ProjectSummaryResponse>(`/projects/${params.slug}/summary`),
-      api<ItemTypeWithCount[]>(`/projects/${params.slug}/entity-types`),
-    ])
-      .then(([projectSummary, types]) => {
+    api<ProjectSummaryResponse>(`/projects/${params.slug}/summary`)
+      .then((projectSummary) => {
         if (stale) return;
         setSummary(projectSummary);
-        setCustomTypes(types);
       })
       .catch((err: unknown) => {
         if (stale) return;

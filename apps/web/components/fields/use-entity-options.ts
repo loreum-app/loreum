@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { Entity, FieldDefinition } from "@loreum/types";
 import { api, ApiError } from "@/lib/api";
 import { entityPath } from "@/lib/references";
@@ -12,16 +12,26 @@ export interface EntityOption {
   name: string;
   /** "Character", or the custom type's name for items. */
   kind: string;
-  /** "characters", "locations", "organizations", or the item's type slug. */
-  typeSlug: string;
+  /**
+   * What an entity_ref field's entityTypeId is matched against: the built-in
+   * type for characters, locations, and organizations, the custom type's id
+   * for typed items, and null for untyped items.
+   */
+  entityTypeId: string | null;
   href: string;
 }
 
-const BUILT_IN_SLUG: Record<string, string> = {
-  CHARACTER: "characters",
-  LOCATION: "locations",
-  ORGANIZATION: "organizations",
-};
+/** An entity from the API as a picker option. */
+export function toEntityOption(projectSlug: string, e: Entity): EntityOption {
+  const itemType = e.item?.itemType ?? null;
+  return {
+    id: e.id,
+    name: e.name,
+    kind: entityTypeLabel(e),
+    entityTypeId: e.type === "ITEM" ? (itemType?.id ?? null) : e.type,
+    href: entityPath(projectSlug, e.type, itemType?.slug ?? null, e.slug),
+  };
+}
 
 /**
  * The project's entities as options for entity_ref fields, loaded only when
@@ -31,7 +41,12 @@ const BUILT_IN_SLUG: Record<string, string> = {
 export function useEntityOptions(
   projectSlug: string,
   schema: FieldDefinition[],
-): { entities: EntityOption[] | null; error: string | null } {
+): {
+  entities: EntityOption[] | null;
+  error: string | null;
+  /** Adds an entity created from a picker, so it can be selected at once. */
+  add: (entity: Entity) => void;
+} {
   const needed = schema.some((f) => f.type === "entity_ref");
   const [entities, setEntities] = useState<EntityOption[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -42,18 +57,7 @@ export function useEntityOptions(
     api<Entity[]>(`/projects/${projectSlug}/entities`)
       .then((rows) => {
         if (stale) return;
-        setEntities(
-          rows.map((e) => {
-            const itemTypeSlug = e.item?.itemType?.slug ?? null;
-            return {
-              id: e.id,
-              name: e.name,
-              kind: entityTypeLabel(e),
-              typeSlug: BUILT_IN_SLUG[e.type] ?? itemTypeSlug ?? "items",
-              href: entityPath(projectSlug, e.type, itemTypeSlug, e.slug),
-            };
-          }),
-        );
+        setEntities(rows.map((e) => toEntityOption(projectSlug, e)));
         setError(null);
       })
       .catch((err: unknown) => {
@@ -69,5 +73,28 @@ export function useEntityOptions(
     };
   }, [projectSlug, needed]);
 
-  return { entities: needed ? entities : null, error };
+  const add = useCallback(
+    (entity: Entity) =>
+      setEntities((prev) => [
+        ...(prev ?? []),
+        toEntityOption(projectSlug, entity),
+      ]),
+    [projectSlug],
+  );
+
+  return { entities: needed ? entities : null, error, add };
+}
+
+/**
+ * The entities an entity_ref field offers: those of its target type, matched
+ * by id so renaming a custom type keeps the filter, or every entity when the
+ * field has no target or its custom type no longer exists.
+ */
+export function referenceCandidates(
+  field: Pick<FieldDefinition, "entityTypeId">,
+  entities: EntityOption[],
+  targetExists: boolean,
+): EntityOption[] {
+  if (!field.entityTypeId || !targetExists) return entities;
+  return entities.filter((e) => e.entityTypeId === field.entityTypeId);
 }
