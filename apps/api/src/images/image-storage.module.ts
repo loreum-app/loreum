@@ -2,10 +2,11 @@ import { Module } from "@nestjs/common";
 import { AppConfig } from "../config/app.config";
 import { IMAGE_STORAGE, R2ImageStorage } from "./image-storage";
 import { ImagesService } from "./images.service";
+import { EntityImageUrls } from "./entity-image-urls";
 
 /**
- * Image files and their storage, without routes, so modules the image routes
- * depend on (projects) can use it too.
+ * Image files, their storage, and the URLs entities show, without routes, so
+ * modules the image routes depend on (projects) can use it too.
  */
 @Module({
   providers: [
@@ -17,7 +18,8 @@ import { ImagesService } from "./images.service";
       useFactory: (config: AppConfig) => new R2ImageStorage(config.r2),
     },
     ImagesService,
+    EntityImageUrls,
   ],
-  exports: [ImagesService],
+  exports: [ImagesService, EntityImageUrls],
 })
 export class ImageStorageModule {}

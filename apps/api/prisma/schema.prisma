@@ -510,7 +510,7 @@ model LoreArticleTag {
 
 /// One uploaded image file. The bytes are stored in object storage (R2) under
 /// `storageKey`, which is never reused or overwritten, so a served image never
-/// changes and can be cached indefinitely. Rows are created by upload and
+/// changes and its ETag stays valid. Rows are created by upload and
 /// deleted only by the image sweep once nothing references them (see
 /// ImageSweepService).
 model Image {

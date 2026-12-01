@@ -636,7 +636,7 @@ One uploaded image file. The bytes are stored in a private Cloudflare R2 bucket 
 
 **Indexes:** `[projectId, createdAt]`, `[uploadedById]`
 
-**Design rationale:** One row per file, independent of where it is used, so the same upload can appear in a gallery and in Markdown. A key is never reused or overwritten, so an image id always names the same bytes and the served file can be cached as immutable. Rows are deleted only by the image sweep (`ImageSweepService`, daily at 03:30 UTC) once no gallery row, ledger entry, or text of the project mentions the id and the upload is more than a day old; the sweep then deletes the R2 object. Keeping files that ledger entries mention is what lets undo restore a removed gallery image or a deleted entity with its gallery. Deleting a project deletes its files.
+**Design rationale:** One row per file, independent of where it is used, so the same upload can appear in a gallery and in Markdown. A key is never reused or overwritten, so an image id always names the same bytes and its ETag stays valid. Rows are deleted only by the image sweep (`ImageSweepService`, daily at 03:30 UTC) once no gallery row, ledger entry, or text of the project mentions the id and the upload is more than a day old; the sweep then deletes the R2 object. Keeping files that ledger entries mention is what lets undo restore a removed gallery image or a deleted entity with its gallery. Deleting a project deletes its files.
 
 ### EntityImage `entity_images` - Built
 
@@ -654,7 +654,7 @@ An image in an entity's gallery. Part of the entity's state: gallery changes are
 
 **Indexes:** `[imageId]`; partial unique `entity_images_one_profile_per_entity` on `[entityId] WHERE isProfile` (created in SQL), so an entity has at most one profile image.
 
-**Entity.imageUrl:** the URL of the image an entity shows. Every gallery change writes the profile image's URL (`<PUBLIC_API_URL>/v1/images/<id>`) to `Entity.imageUrl` in the same transaction, so existing readers of `imageUrl` (lists, search, the public wiki, MCP, reference previews) show the profile image with no change. An external URL set directly through the API or MCP is still accepted; it replaces the profile image as what the entity shows, and the gallery keeps its images with none marked as profile. No stored values needed migrating: no entity had an `imageUrl` when galleries were added. Because the stored URL includes `PUBLIC_API_URL`, changing the API's public origin needs a one-time `UPDATE` of `entities."imageUrl"` that replaces the old origin.
+**Entity.imageUrl:** the stored column holds only an external URL set directly through the API or MCP. The image an entity shows is computed when a response is written, by one helper (`effectiveImageUrl` and `EntityImageUrls` in `apps/api/src/images/entity-image-urls.ts`) that every read path uses: entity lists and records, the public wiki, reference previews, and MCP. The profile image wins, and its URL is built from the current `PUBLIC_API_URL`; without one, the stored external URL is shown. Setting an external URL clears the profile flag, so the latest choice is what shows. Nothing URL-shaped about uploads is stored, and ledger snapshots hold image ids, so changing the API's public URL changes every returned URL without touching data.
 
 <!-- EXCALIDRAW: Content detail diagram here -->
 

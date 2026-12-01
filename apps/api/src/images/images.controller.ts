@@ -30,11 +30,16 @@ import { MAX_IMAGE_BYTES } from "./image-files";
 import { ImageReadGuard, ImageRequest } from "./image-read.guard";
 import { ImagesService } from "./images.service";
 
-// An image's bytes never change, so a cached copy never goes stale.
-const PUBLIC_CACHE = "public, max-age=31536000, immutable";
-// Private images stay out of shared caches; a day bounds how long a browser
-// keeps one after access is lost.
-const PRIVATE_CACHE = "private, max-age=86400";
+// An image's bytes never change, but who may read it can: a public project
+// can be made private. Caches therefore keep an image only briefly and then
+// revalidate with its ETag. ImageReadGuard checks access before the ETag is
+// compared, so a revalidation of an image that is no longer readable gets a
+// 404, not a 304. The cost is a small conditional request per image every
+// five minutes; after a project goes private, copies already held by a
+// browser or CDN can still be shown for up to that long.
+const PUBLIC_CACHE = "public, max-age=300, must-revalidate";
+// Private images stay out of shared caches.
+const PRIVATE_CACHE = "private, max-age=300, must-revalidate";
 
 @ApiTags("Images")
 @Controller()

@@ -1,4 +1,13 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+  beforeEach,
+  afterEach,
+  vi,
+} from "vitest";
 import request from "supertest";
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
@@ -12,6 +21,7 @@ import {
 import { InMemoryImageStorage } from "../test/in-memory-image-storage";
 import { TestMcpClient } from "../test/mcp-client";
 import { ImageSweepService, SWEEP_GRACE_MS } from "./image-sweep.service";
+import { AppConfig } from "../config/app.config";
 
 // 3 x 2 pixel images, one per accepted format.
 const PNG = Buffer.from(
@@ -53,6 +63,10 @@ describe("Image uploads and entity galleries (integration)", () => {
     const created = await createTestApp();
     ({ app, prisma, module } = created);
     storage = created.imageStorage as InMemoryImageStorage;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   afterAll(async () => {
@@ -133,7 +147,7 @@ describe("Image uploads and entity galleries (integration)", () => {
     return res.body as { imageId: string; isProfile: boolean }[];
   }
 
-  async function setVisibility(visibility: "PUBLIC" | "UNLISTED") {
+  async function setVisibility(visibility: "PUBLIC" | "UNLISTED" | "PRIVATE") {
     await call("patch", "", { visibility }).expect(200);
   }
 
@@ -244,7 +258,9 @@ describe("Image uploads and entity galleries (integration)", () => {
 
       expect(res.body).toEqual(PNG);
       expect(res.headers["content-type"]).toBe("image/png");
-      expect(res.headers["cache-control"]).toBe("private, max-age=86400");
+      expect(res.headers["cache-control"]).toBe(
+        "private, max-age=300, must-revalidate",
+      );
       expect(res.headers["cross-origin-resource-policy"]).toBe("cross-origin");
     });
 
@@ -281,7 +297,7 @@ describe("Image uploads and entity galleries (integration)", () => {
     });
 
     it.each(["PUBLIC", "UNLISTED"] as const)(
-      "serves a %s project's image without auth, cacheable for a year",
+      "serves a %s project's image without auth, cached briefly and revalidated",
       async (visibility) => {
         const id = await uploaded();
         await setVisibility(visibility);
@@ -289,7 +305,7 @@ describe("Image uploads and entity galleries (integration)", () => {
         const res = await fetchImage(id).expect(200);
         expect(res.body).toEqual(PNG);
         expect(res.headers["cache-control"]).toBe(
-          "public, max-age=31536000, immutable",
+          "public, max-age=300, must-revalidate",
         );
         expect(res.headers["set-cookie"]).toBeUndefined();
       },
@@ -301,6 +317,22 @@ describe("Image uploads and entity galleries (integration)", () => {
       const first = await fetchImage(id).expect(200);
       await fetchImage(id)
         .set("If-None-Match", first.headers.etag as string)
+        .expect(304);
+    });
+
+    it("stops serving an image to anonymous readers once its project is private, revalidation included", async () => {
+      const id = await uploaded();
+      await setVisibility("PUBLIC");
+      const first = await fetchImage(id).expect(200);
+      const etag = first.headers.etag as string;
+
+      await setVisibility("PRIVATE");
+
+      await fetchImage(id).expect(404);
+      await fetchImage(id).set("If-None-Match", etag).expect(404);
+      await fetchImage(id)
+        .set("Cookie", owner.cookie)
+        .set("If-None-Match", etag)
         .expect(304);
     });
 
@@ -350,6 +382,9 @@ describe("Image uploads and entity galleries (integration)", () => {
       expect(await imageUrlOf(slug)).toBe(`${API}/images/${first}`);
       const entity = await call("get", `/entities/${slug}`).expect(200);
       expect(entity.body.gallery).toEqual(gallery);
+      // The URL is computed when read; the column keeps external URLs only.
+      const stored = await prisma.entity.findFirstOrThrow({ where: { slug } });
+      expect(stored.imageUrl).toBeNull();
     });
 
     it("moves the profile image to the one the user chooses", async () => {
@@ -512,6 +547,8 @@ describe("Image uploads and entity galleries (integration)", () => {
       expect(res.body.gallery).toMatchObject([
         { imageId: id, isProfile: false },
       ]);
+      const list = await call("get", "/entities").expect(200);
+      expect(list.body[0].imageUrl).toBe("https://example.com/ahsoka.png");
     });
   });
 
@@ -649,6 +686,93 @@ describe("Image uploads and entity galleries (integration)", () => {
       await call("delete", "").expect(204);
 
       expect(storage.objects.size).toBe(0);
+    });
+  });
+
+  describe("image URLs follow configuration", () => {
+    it("returns URLs on the configured API host everywhere without changing stored data", async () => {
+      const slug = await createCharacter("Ahsoka");
+      const id = await uploaded();
+      await addToGallery(slug, id, { label: "Clone Wars" });
+      await setVisibility("PUBLIC");
+      const before = await prisma.entity.findFirstOrThrow({ where: { slug } });
+
+      const moved = "https://api.example.test/v1";
+      vi.spyOn(module.get(AppConfig), "publicUrl", "get").mockReturnValue(
+        "https://api.example.test",
+      );
+
+      const record = await call("get", `/entities/${slug}`).expect(200);
+      const list = await call("get", "/entities").expect(200);
+      const preview = await call(
+        "get",
+        `/references/resolve?target=Ahsoka`,
+      ).expect(200);
+      const article = await request(app.getHttpServer())
+        .get(`/v1/worlds/${projectSlug}/entities/${slug}`)
+        .expect(200);
+      const searchIndex = await request(app.getHttpServer())
+        .get(`/v1/worlds/${projectSlug}/search-index`)
+        .expect(200);
+
+      const url = `${moved}/images/${id}`;
+      expect(record.body.imageUrl).toBe(url);
+      expect(record.body.gallery[0].url).toBe(url);
+      expect(list.body[0].imageUrl).toBe(url);
+      expect(preview.body.Ahsoka).toMatchObject({
+        status: "resolved",
+        target: { name: "Ahsoka", imageUrl: url },
+      });
+      expect(article.body.imageUrl).toBe(url);
+      expect(article.body.gallery[0].url).toBe(url);
+      expect(searchIndex.body[0]).toMatchObject({
+        title: "Ahsoka",
+        imageUrl: url,
+      });
+      expect(await prisma.entity.findFirstOrThrow({ where: { slug } })).toEqual(
+        before,
+      );
+    });
+
+    it("shows the image of an entity nested in another record", async () => {
+      const ahsoka = await createCharacter("Ahsoka");
+      const anakin = await createCharacter("Anakin");
+      const id = await uploaded();
+      await addToGallery(ahsoka, id);
+      await call("post", "/relationships", {
+        sourceEntitySlug: anakin,
+        targetEntitySlug: ahsoka,
+        label: "Mentor of",
+      }).expect(201);
+      await setVisibility("PUBLIC");
+
+      const res = await request(app.getHttpServer())
+        .get(`/v1/worlds/${projectSlug}/relationships`)
+        .expect(200);
+
+      expect(res.body).toMatchObject([
+        {
+          label: "Mentor of",
+          sourceEntity: { name: "Anakin", imageUrl: null },
+          targetEntity: { name: "Ahsoka", imageUrl: `${API}/images/${id}` },
+        },
+      ]);
+    });
+
+    it("treats sending back the shown profile URL as no change", async () => {
+      const slug = await createCharacter("Ahsoka");
+      const id = await uploaded();
+      await addToGallery(slug, id);
+
+      const res = await call("patch", `/entities/${slug}`, {
+        imageUrl: `${API}/images/${id}`,
+      }).expect(200);
+
+      expect(res.body.gallery).toMatchObject([
+        { imageId: id, isProfile: true },
+      ]);
+      const stored = await prisma.entity.findFirstOrThrow({ where: { slug } });
+      expect(stored.imageUrl).toBeNull();
     });
   });
 

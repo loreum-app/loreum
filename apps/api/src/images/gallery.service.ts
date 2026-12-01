@@ -28,9 +28,8 @@ export interface GalleryEntryChange {
  * transaction, so history shows it and undo restores the earlier gallery.
  *
  * The profile image (at most one per entity, enforced by a partial unique
- * index) is what lists and avatars show. Its URL is written to
- * Entity.imageUrl by the same transaction, so every existing reader of
- * imageUrl shows the profile image without knowing about galleries.
+ * index) is what lists and avatars show: read models report its URL as the
+ * entity's imageUrl (see EntityImageUrls).
  */
 @Injectable()
 export class GalleryService {
@@ -230,7 +229,7 @@ export class GalleryService {
         ...galleryInclude,
       });
       await apply(tx, entityId, rows);
-      await this.writeDisplayImage(tx, entityId);
+      await this.touchEntity(tx, entityId);
       await ledger.record({
         projectId,
         operation: "UPDATE",
@@ -243,29 +242,15 @@ export class GalleryService {
   }
 
   /**
-   * Keeps Entity.imageUrl equal to the profile image's URL. Without a profile
-   * image, a URL of one of our images is cleared, while an external URL set
-   * directly (from before galleries existed) is left alone.
+   * The gallery is part of the entity, so a gallery change counts as an edit
+   * of it. The image an entity shows is computed when read (see
+   * entity-image-urls.ts); nothing URL-shaped is stored.
    */
-  private async writeDisplayImage(tx: Tx, entityId: string): Promise<void> {
-    const [entity, profile] = await Promise.all([
-      tx.entity.findUniqueOrThrow({
-        where: { id: entityId },
-        select: { imageUrl: true },
-      }),
-      tx.entityImage.findFirst({
-        where: { entityId, isProfile: true },
-        select: { imageId: true },
-      }),
-    ]);
-    const ownPrefix = this.config.imageUrl("");
-    const imageUrl = profile
-      ? this.config.imageUrl(profile.imageId)
-      : entity.imageUrl?.startsWith(ownPrefix)
-        ? null
-        : entity.imageUrl;
-    // Touch updatedAt either way: the gallery is part of the entity.
-    await tx.entity.update({ where: { id: entityId }, data: { imageUrl } });
+  private async touchEntity(tx: Tx, entityId: string): Promise<void> {
+    await tx.entity.update({
+      where: { id: entityId },
+      data: { updatedAt: new Date() },
+    });
   }
 
   private async findEntity(db: Tx, projectId: string, slug: string) {

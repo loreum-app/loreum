@@ -3,6 +3,7 @@ import { ApiTags, ApiOperation } from "@nestjs/swagger";
 import { ProjectsService } from "./projects.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { PublicWikiService } from "./public-wiki.service";
+import { EntityImageUrls } from "../images/entity-image-urls";
 
 const entityRef = {
   id: true,
@@ -20,6 +21,7 @@ export class PublicWikiController {
     private projectsService: ProjectsService,
     private prisma: PrismaService,
     private wiki: PublicWikiService,
+    private imageUrls: EntityImageUrls,
   ) {}
 
   @Get()
@@ -65,7 +67,7 @@ export class PublicWikiController {
   @ApiOperation({ summary: "List public relationships" })
   async listRelationships(@Param("slug") slug: string) {
     const project = await this.projectsService.findPublicBySlug(slug);
-    return this.prisma.relationship.findMany({
+    const relationships = await this.prisma.relationship.findMany({
       where: { projectId: project.id },
       orderBy: { label: "asc" },
       select: {
@@ -77,13 +79,14 @@ export class PublicWikiController {
         targetEntity: { select: entityRef },
       },
     });
+    return this.imageUrls.resolve(relationships);
   }
 
   @Get("timeline")
   @ApiOperation({ summary: "List public timeline events" })
   async listTimeline(@Param("slug") slug: string) {
     const project = await this.projectsService.findPublicBySlug(slug);
-    return this.prisma.timelineEvent.findMany({
+    const events = await this.prisma.timelineEvent.findMany({
       where: { projectId: project.id },
       orderBy: { sortOrder: "asc" },
       select: {
@@ -104,6 +107,7 @@ export class PublicWikiController {
         entities: { select: { entity: { select: entityRef } } },
       },
     });
+    return this.imageUrls.resolve(events);
   }
 
   @Get("eras")

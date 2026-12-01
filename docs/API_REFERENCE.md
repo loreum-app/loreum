@@ -275,7 +275,9 @@ Upload an image as multipart field `file`. PNG, JPEG, WebP, or GIF, at most 8 MB
 
 #### `GET /images/:imageId` - Built
 
-The image's bytes, streamed from private storage. Images of `PUBLIC` and `UNLISTED` projects need no auth and are served with `Cache-Control: public, max-age=31536000, immutable`. Images of private projects need the owner's session or an API key of the project, and are served with `Cache-Control: private, max-age=86400`. Any refusal is a 404. The ETag is the image id, and `If-None-Match` is answered with 304. Responses carry `Cross-Origin-Resource-Policy: cross-origin` so the web app can display them.
+The image's bytes, streamed from private storage. Images of `PUBLIC` and `UNLISTED` projects need no auth and are served with `Cache-Control: public, max-age=300, must-revalidate`. Images of private projects need the owner's session or an API key of the project, and are served with `Cache-Control: private, max-age=300, must-revalidate`. Any refusal is a 404. The ETag is the image id, and `If-None-Match` is answered with 304 only after access is checked, so revalidating an image whose project has become private gets a 404.
+
+An image's bytes never change, but its project can go from public to private, so caches keep images for five minutes and then revalidate rather than keeping them as immutable. The cost is one small conditional request per image every five minutes; the limit is that a copy a browser or CDN already holds can be shown for up to five minutes after the project goes private. Responses carry `Cross-Origin-Resource-Policy: cross-origin` so the web app can display them.
 
 The API streams images rather than redirecting to presigned R2 URLs: that keeps the bucket and its address private, and presigned URLs expire while the public wiki caches rendered HTML.
 

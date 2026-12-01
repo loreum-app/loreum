@@ -43,8 +43,9 @@ export class AppConfig {
   }
 
   /**
-   * Public URL of an uploaded image. It never changes for an image, so it can
-   * be stored in Entity.imageUrl, embedded in cached pages, and cached itself.
+   * Public URL of an uploaded image under the current configuration. Built
+   * when a response is written and never stored, so a change of
+   * PUBLIC_API_URL applies everywhere without touching data.
    */
   imageUrl(imageId: string): string {
     return `${this.publicUrl}/v1/images/${imageId}`;

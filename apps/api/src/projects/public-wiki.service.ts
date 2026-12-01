@@ -2,7 +2,7 @@ import { Injectable, NotFoundException } from "@nestjs/common";
 import type { EntityType } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "./projects.service";
-import { AppConfig } from "../config/app.config";
+import { EntityImageUrls } from "../images/entity-image-urls";
 import { galleryInclude } from "../images/gallery-view";
 
 /*
@@ -209,7 +209,7 @@ export class PublicWikiService {
   constructor(
     private prisma: PrismaService,
     private projects: ProjectsService,
-    private config: AppConfig,
+    private imageUrls: EntityImageUrls,
   ) {}
 
   /** World identity plus everything the wiki's navigation needs. */
@@ -292,7 +292,7 @@ export class PublicWikiService {
 
   async listEntities(slug: string, filter: EntityListFilter) {
     const project = await this.projects.findPublicBySlug(slug);
-    return this.prisma.entity.findMany({
+    const entities = await this.prisma.entity.findMany({
       where: {
         projectId: project.id,
         ...(filter.type ? { type: filter.type as EntityType } : {}),
@@ -305,6 +305,7 @@ export class PublicWikiService {
       orderBy: { name: "asc" },
       select: entityListSelect,
     });
+    return this.imageUrls.resolve(entities);
   }
 
   async entityArticle(slug: string, entitySlug: string) {
@@ -331,11 +332,11 @@ export class PublicWikiService {
           });
 
     const { gallery, ...rest } = entity;
-    return {
+    return this.imageUrls.resolve({
       ...rest,
       gallery: gallery.map(({ image, ...entry }) => ({
         ...entry,
-        url: this.config.imageUrl(entry.imageId),
+        url: this.imageUrls.urlFor(entry.imageId),
         width: image.width,
         height: image.height,
       })),
@@ -359,7 +360,7 @@ export class PublicWikiService {
         entity.type === "ITEM"
           ? (entity.item?.itemType?.fieldSchema ?? [])
           : (builtInSchema?.fieldSchema ?? []),
-    };
+    });
   }
 
   async listLore(slug: string) {
@@ -412,7 +413,7 @@ export class PublicWikiService {
       },
     });
     if (!article) throw new NotFoundException("Lore article not found");
-    return article;
+    return this.imageUrls.resolve(article);
   }
 
   async storyboard(slug: string) {
@@ -475,7 +476,7 @@ export class PublicWikiService {
         },
       }),
     ]);
-    return { plotlines, works };
+    return this.imageUrls.resolve({ plotlines, works });
   }
 
   async plotlineArticle(slug: string, plotlineSlug: string) {
@@ -510,7 +511,7 @@ export class PublicWikiService {
       },
     });
     if (!plotline) throw new NotFoundException("Plotline not found");
-    return plotline;
+    return this.imageUrls.resolve(plotline);
   }
 
   /** A work with its chapters and scenes. Scene prose, scene style notes, and chapter notes are never selected. */
@@ -556,7 +557,7 @@ export class PublicWikiService {
       },
     });
     if (!work) throw new NotFoundException("Work not found");
-    return work;
+    return this.imageUrls.resolve(work);
   }
 
   /**
@@ -624,7 +625,7 @@ export class PublicWikiService {
         }),
       ]);
 
-    return [
+    return this.imageUrls.resolve([
       ...entities.map((entity) => ({
         kind: "entity" as const,
         id: entity.id,
@@ -672,6 +673,6 @@ export class PublicWikiService {
         label: `${scene.chapter.work.title}, chapter ${scene.chapter.sequenceNumber}`,
         summary: excerpt(scene.description, 160),
       })),
-    ];
+    ]);
   }
 }
