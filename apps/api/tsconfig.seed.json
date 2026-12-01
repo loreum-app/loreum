@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "noEmit": true },
-  "include": ["prisma/seed.ts", "generated/**/*.ts"]
+  "include": ["prisma/seed.ts", "scripts/**/*.ts", "generated/**/*.ts"]
 }

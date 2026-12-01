@@ -16,7 +16,21 @@ export const ACCEPTED_IMAGE_TYPES = [
 ];
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
-/** URL of an uploaded image. Stable for the image's lifetime. */
+/**
+ * Bytes as a short size, e.g. "20 KB", "120 MB", or "10.5 GB". Units are
+ * binary and match the API's messages (1 GB = 1024^3 bytes); below a
+ * gigabyte sizes round up.
+ */
+export function formatBytes(bytes: number): string {
+  const MB = 1024 ** 2;
+  const GB = 1024 ** 3;
+  if (bytes === 0) return "0 MB";
+  if (bytes >= GB) return `${Number((bytes / GB).toFixed(1))} GB`;
+  if (bytes >= MB) return `${Math.ceil(bytes / MB)} MB`;
+  return `${Math.ceil(bytes / 1024)} KB`;
+}
+
+/** URL of an uploaded image under the API's current address. */
 export function imageSrc(imageId: string): string {
   return `${API_URL}/images/${encodeURIComponent(imageId)}`;
 }

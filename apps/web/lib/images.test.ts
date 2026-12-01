@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { API_URL } from "./api";
-import { imageSrc, isUploadedImageUrl, uploadImage } from "./images";
+import {
+  formatBytes,
+  imageSrc,
+  isUploadedImageUrl,
+  uploadImage,
+} from "./images";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -77,5 +82,19 @@ describe("uploadImage", () => {
       "Images can be at most 8 MB.",
     );
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("formatBytes", () => {
+  it.each([
+    [0, "0 MB"],
+    [77, "1 KB"],
+    [20 * 1024, "20 KB"],
+    [120 * 1024 ** 2, "120 MB"],
+    [250 * 1024 ** 2, "250 MB"],
+    [10 * 1024 ** 3, "10 GB"],
+    [10.5 * 1024 ** 3, "10.5 GB"],
+  ])("shows %d bytes as %s", (bytes, text) => {
+    expect(formatBytes(bytes)).toBe(text);
   });
 });

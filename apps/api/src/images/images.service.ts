@@ -12,6 +12,7 @@ import {
 import type { ImageContentType, UploadedImage } from "@loreum/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { AppConfig } from "../config/app.config";
+import { EntitlementsService } from "../billing/entitlements.service";
 import { detectImage, MAX_IMAGE_BYTES } from "./image-files";
 import { IMAGE_STORAGE, ImageStorage } from "./image-storage";
 
@@ -32,6 +33,7 @@ export class ImagesService {
   constructor(
     private prisma: PrismaService,
     private config: AppConfig,
+    private entitlements: EntitlementsService,
     @Inject(IMAGE_STORAGE) private storage: ImageStorage,
   ) {}
 
@@ -62,30 +64,50 @@ export class ImagesService {
     }
 
     const storageKey = `${this.storage.keyPrefix}projects/${projectId}/images/${randomUUID()}`;
-    await this.storage.put(storageKey, file.buffer, detected.contentType);
+    const byteSize = file.buffer.byteLength;
+    let stored = false;
 
     let image;
     try {
-      image = await this.prisma.image.create({
-        data: {
-          projectId,
-          storageKey,
-          contentType: detected.contentType,
-          byteSize: file.buffer.byteLength,
-          width: detected.width,
-          height: detected.height,
-          uploadedById,
+      // The quota check, the object write, and the row insert share one
+      // transaction holding the owner's storage lock, so concurrent uploads
+      // are counted one after another and nothing is written to storage for
+      // an upload that does not fit.
+      image = await this.prisma.$transaction(
+        async (tx) => {
+          const { ownerId } = await tx.project.findUniqueOrThrow({
+            where: { id: projectId },
+            select: { ownerId: true },
+          });
+          await this.entitlements.reserveImageStorage(tx, ownerId, byteSize);
+          await this.storage.put(storageKey, file.buffer, detected.contentType);
+          stored = true;
+          return tx.image.create({
+            data: {
+              projectId,
+              storageKey,
+              contentType: detected.contentType,
+              byteSize,
+              width: detected.width,
+              height: detected.height,
+              uploadedById,
+            },
+          });
         },
-      });
+        // An 8 MB write to storage happens inside; allow for a slow link.
+        { maxWait: 10_000, timeout: 60_000 },
+      );
     } catch (err) {
       // Without its row nothing can reach or later delete the object.
-      await this.storage
-        .delete(storageKey)
-        .catch((cleanup: Error) =>
-          this.logger.error(
-            `Could not delete object ${storageKey} after a failed upload: ${cleanup.message}`,
-          ),
-        );
+      if (stored) {
+        await this.storage
+          .delete(storageKey)
+          .catch((cleanup: Error) =>
+            this.logger.error(
+              `Could not delete object ${storageKey} after a failed upload: ${cleanup.message}`,
+            ),
+          );
+      }
       throw err;
     }
 

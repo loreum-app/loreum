@@ -638,6 +638,8 @@ One uploaded image file. The bytes are stored in a private Cloudflare R2 bucket 
 
 **Design rationale:** One row per file, independent of where it is used, so the same upload can appear in a gallery and in Markdown. A key is never reused or overwritten, so an image id always names the same bytes and its ETag stays valid. Rows are deleted only by the image sweep (`ImageSweepService`, daily at 03:30 UTC) once no gallery row, ledger entry, or text of the project mentions the id and the upload is more than a day old; the sweep then deletes the R2 object. Keeping files that ledger entries mention is what lets undo restore a removed gallery image or a deleted entity with its gallery. Deleting a project deletes its files.
 
+**Storage quota:** the bytes of an account's images (all projects it owns) are limited by plan; see "Image storage quota" in API_REFERENCE.md. `Subscription.seats` (default 1) and `Subscription.addonStorageBytes` feed the plan limit; `User.imageStorageOverrideBytes`, set by an admin script, replaces it.
+
 ### EntityImage `entity_images` - Built
 
 An image in an entity's gallery. Part of the entity's state: gallery changes are recorded as UPDATE ledger entries of the entity, and undo restores the earlier gallery.

@@ -273,6 +273,25 @@ Upload an image as multipart field `file`. PNG, JPEG, WebP, or GIF, at most 8 MB
 
 **Errors:** 400 no file, 413 over 8 MB, 415 not an accepted image, 403 not the project's owner.
 
+#### Image storage quota
+
+Every image in a project counts against the storage of the project's owner, including images waiting for the sweep. An upload that would pass the limit is refused with 413 before anything is written to storage, and the message states the usage, the limit, and how to get more. The check, the storage write, and the row insert run in one transaction holding a per-account lock, so concurrent uploads cannot pass the limit together.
+
+| Plan | Storage        | Add-on blocks |
+| ---- | -------------- | ------------- |
+| Free | 250 MB         | Not available |
+| Pro  | 10 GB          | 10 GB each    |
+| Team | 25 GB per seat | 10 GB each    |
+
+The limits are `maxImageStorageBytes` and `addonBlockBytes` in `PLAN_LIMITS` (`apps/api/src/billing/entitlements.service.ts`). Add-on storage (`Subscription.addonStorageBytes`) counts on paid plans only. Unlike other limits, storage is enforced while `BILLING_ENABLED` is false: every account then gets the Free allowance. An admin override (`User.imageStorageOverrideBytes`) replaces the plan's allowance on any plan:
+
+```sh
+pnpm --filter api admin:storage <email> 5GB     # set
+pnpm --filter api admin:storage <email> clear   # back to the plan
+```
+
+`GET /billing/me` includes `imageStorage: { usedBytes, limitBytes, source }`, where `source` is `"plan"` or `"override"`.
+
 #### `GET /images/:imageId` - Built
 
 The image's bytes, streamed from private storage. Images of `PUBLIC` and `UNLISTED` projects need no auth and are served with `Cache-Control: public, max-age=300, must-revalidate`. Images of private projects need the owner's session or an API key of the project, and are served with `Cache-Control: private, max-age=300, must-revalidate`. Any refusal is a 404. The ETag is the image id, and `If-None-Match` is answered with 304 only after access is checked, so revalidating an image whose project has become private gets a 404.

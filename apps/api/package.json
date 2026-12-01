@@ -16,7 +16,8 @@
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
     "db:backfill-references": "tsx prisma/backfill-references.ts",
-    "db:reset": "prisma migrate reset"
+    "db:reset": "prisma migrate reset",
+    "admin:storage": "tsx scripts/admin-storage.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1180.0",

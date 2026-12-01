@@ -2,7 +2,13 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { BillingSummary, Plan, Session } from "@loreum/types";
+import type {
+  BillingSummary,
+  ImageStorageUsage,
+  Plan,
+  Session,
+} from "@loreum/types";
+import { formatBytes } from "@/lib/images";
 import { Avatar, AvatarFallback, AvatarImage } from "@loreum/ui/avatar";
 import { Button } from "@loreum/ui/button";
 import { Laptop, LogOut } from "lucide-react";
@@ -170,8 +176,9 @@ export default function AccountPage() {
                       ? billing.limits.maxProjects === null
                         ? "Unlimited projects."
                         : `Up to ${billing.limits.maxProjects} ${billing.limits.maxProjects === 1 ? "project" : "projects"}.`
-                      : "Loreum is in early access, so plan limits aren't enforced yet and every feature is open to you."}
+                      : "Loreum is in early access, so every feature is open to you. Image storage is the one limit that applies: every account gets the Free allowance for now."}
                   </p>
+                  <ImageStorageMeter usage={billing.imageStorage} />
                 </>
               ) : (
                 <p className="text-sm text-muted-foreground">Loading...</p>
@@ -231,6 +238,40 @@ export default function AccountPage() {
           )}
         </SignalPanel>
       </div>
+    </div>
+  );
+}
+
+/** Uploaded image storage: every image in projects this account owns. */
+function ImageStorageMeter({ usage }: { usage: ImageStorageUsage }) {
+  const share =
+    usage.limitBytes > 0 ? Math.min(1, usage.usedBytes / usage.limitBytes) : 1;
+  const summary = `${formatBytes(usage.usedBytes)} of ${formatBytes(usage.limitBytes)} used`;
+  return (
+    <div className="mt-5 border-t pt-4">
+      <div className="flex items-baseline justify-between gap-3 text-sm">
+        <span className="font-medium">Image storage</span>
+        <span className="text-muted-foreground">{summary}</span>
+      </div>
+      <div
+        role="meter"
+        aria-label="Image storage"
+        aria-valuemin={0}
+        aria-valuemax={usage.limitBytes}
+        aria-valuenow={usage.usedBytes}
+        aria-valuetext={summary}
+        className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"
+      >
+        <div
+          className="h-full rounded-full bg-signal"
+          style={{ width: `${share * 100}%` }}
+        />
+      </div>
+      {usage.source === "override" && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          Your storage limit was set for your account by the Loreum team.
+        </p>
+      )}
     </div>
   );
 }
