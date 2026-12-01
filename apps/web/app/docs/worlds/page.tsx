@@ -67,17 +67,29 @@ export default function WorldsDocsPage() {
       <H2 id="custom-types">Custom types</H2>
       <P>
         Use <Ui>Add new type</Ui> in the project sidebar to define types such as
-        weapons, spells, ships, or species. A type has a name, an icon, a
-        colour, and its own list of fields. Deleting a type that still holds
-        entities asks whether to move those entities to another type or delete
-        them.
+        weapons, spells, ships, or species. A type has a name, an icon chosen
+        from the icon picker, a colour, and its own list of fields. Open the
+        type&apos;s list page and choose <Ui>Fields</Ui> to define them, or use{" "}
+        <Ui>Edit fields</Ui> when editing the type. Deleting a type that still
+        holds entities asks whether to move those entities to another type or
+        delete them.
+      </P>
+      <P>
+        Fields can describe game stats. A number field can have a unit such as
+        rounds or MJ, a minimum and maximum, and a step. When both a minimum and
+        a maximum are set, the value is also shown as a bar. Give fields a
+        section such as Offense, Defense, or Logistics to show them as a stat
+        block. Fields marked as required are asked for when you create a new
+        entry.
       </P>
 
       <H2 id="custom-fields">Custom fields</H2>
       <P>
         Characters, locations, and organizations can carry extra fields you
         define per project. Open the list page for the type and choose{" "}
-        <Ui>Custom Fields</Ui>. Each field has a label, a key, and a type:
+        <Ui>Custom fields</Ui>. Each field has a label, a key, a type, and an
+        optional section, and both built-in and custom types use these field
+        types:
       </P>
       <DefinitionTable
         mono
@@ -91,7 +103,7 @@ export default function WorldsDocsPage() {
           ["multi_select", "Several options from a list you define"],
           ["date", "A date"],
           ["url", "A link"],
-          ["entity_ref", "A reference to another entity"],
+          ["entity_ref", "A link to another entity, chosen from a list"],
         ]}
       />
       <Callout title="Choose keys carefully">

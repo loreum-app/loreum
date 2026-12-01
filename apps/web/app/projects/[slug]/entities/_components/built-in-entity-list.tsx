@@ -164,7 +164,7 @@ export function BuiltInEntityList({
         open={schemaDialogOpen}
         onOpenChange={setSchemaDialogOpen}
         projectSlug={params.slug}
-        entityType={type}
+        target={{ kind: "builtIn", entityType: type }}
         entityTypeLabel={title}
       />
     </div>

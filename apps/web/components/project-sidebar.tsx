@@ -32,6 +32,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@loreum/ui/dropdown-menu";
+import { EntityTypeIcon } from "@/components/entity-type-icon";
 import {
   EditEntityTypeDialog,
   type EditableEntityType,
@@ -40,7 +41,6 @@ import {
   Users,
   MapPin,
   Building2,
-  Box,
   Network,
   Clock,
   ScrollText,
@@ -240,7 +240,7 @@ export function ProjectSidebar({
                         />
                       }
                     >
-                      <Box className="h-4 w-4" />
+                      <EntityTypeIcon icon={it.icon} color={it.color} />
                       {it.name}
                     </SidebarMenuButton>
                     <DropdownMenu>

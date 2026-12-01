@@ -1,7 +1,9 @@
+import { createElement } from "react";
 import Image from "next/image";
 import { Box, Building2, MapPin, Users, type LucideIcon } from "lucide-react";
 import type { EntityType } from "@loreum/types";
 import { cn } from "@/lib/utils";
+import { EntityTypeIcon } from "@/components/entity-type-icon";
 
 export const ENTITY_TYPE_ICONS: Record<EntityType, LucideIcon> = {
   CHARACTER: Users,
@@ -9,6 +11,37 @@ export const ENTITY_TYPE_ICONS: Record<EntityType, LucideIcon> = {
   ORGANIZATION: Building2,
   ITEM: Box,
 };
+
+/** The parts of a custom type that change how its items' icons look. */
+interface CustomTypeLook {
+  icon: string | null;
+  color: string | null;
+}
+
+/** The built-in type's icon, or for a typed item its custom type's icon. */
+function TypeIcon({
+  type,
+  itemType,
+  className,
+}: {
+  type: EntityType;
+  itemType?: CustomTypeLook | null;
+  className: string;
+}) {
+  if (type === "ITEM" && itemType) {
+    return (
+      <EntityTypeIcon
+        icon={itemType.icon}
+        color={itemType.color}
+        className={className}
+      />
+    );
+  }
+  return createElement(ENTITY_TYPE_ICONS[type], {
+    "aria-hidden": true,
+    className,
+  });
+}
 
 const SIZES = {
   xs: { box: "size-7 rounded-md", icon: "size-3.5", px: 28 },
@@ -25,16 +58,18 @@ const SIZES = {
 export function EntityThumb({
   imageUrl,
   type,
+  itemType,
   size = "sm",
   className,
 }: {
   imageUrl: string | null;
   type: EntityType;
+  /** An item's custom type, whose icon and color replace the item icon. */
+  itemType?: CustomTypeLook | null;
   size?: keyof typeof SIZES;
   className?: string;
 }) {
   const { box, icon, px } = SIZES[size];
-  const Icon = ENTITY_TYPE_ICONS[type];
   return (
     <span
       className={cn(
@@ -53,7 +88,7 @@ export function EntityThumb({
           className="size-full object-cover"
         />
       ) : (
-        <Icon aria-hidden className={icon} />
+        <TypeIcon type={type} itemType={itemType} className={icon} />
       )}
     </span>
   );
@@ -63,13 +98,15 @@ export function EntityThumb({
 export function EntityPortrait({
   imageUrl,
   type,
+  itemType,
   name,
 }: {
   imageUrl: string | null;
   type: EntityType;
+  /** An item's custom type, whose icon and color replace the item icon. */
+  itemType?: CustomTypeLook | null;
   name: string;
 }) {
-  const Icon = ENTITY_TYPE_ICONS[type];
   return (
     <div className="relative aspect-[4/5] w-full overflow-hidden border-b bg-muted">
       {imageUrl ? (
@@ -83,7 +120,11 @@ export function EntityPortrait({
         />
       ) : (
         <div className="flex size-full flex-col items-center justify-center gap-3 text-muted-foreground">
-          <Icon aria-hidden className="size-10 opacity-60" />
+          <TypeIcon
+            type={type}
+            itemType={itemType}
+            className="size-10 opacity-60"
+          />
           <span className="eyebrow">No image yet</span>
         </div>
       )}

@@ -17,6 +17,18 @@ Body text can link to other records MediaWiki style: `[[Ilsa Vane]]`, `[[Ilsa Va
 
 **Operator:** run the migration, then `pnpm --filter api db:backfill-references` once to index existing content. See `docs/DEPLOYMENT.md`.
 
+### Typed fields for custom types
+
+Custom types can define fields such as game stats, and items store typed values.
+
+- A field editor for custom types, opened with **Fields** on the type's list page or **Edit fields** in the edit type dialog. Built-in types use the same editor under **Custom fields**.
+- Number fields take an optional unit, minimum, maximum, and step. With both bounds set, the value is also shown as a bar. Any field can belong to a named section, such as Offense or Defense, and sections are shown as groups on entity pages and in the public wiki infobox.
+- Item pages edit fields with typed inputs (number, checkbox, select, multi-select, date, URL, and an entity picker for entity references) and save typed JSON values. Values stored as strings before this change still load, are shown typed where they convert without loss, and are rewritten only when edited. Values of fields removed from the schema stay visible.
+- The create dialog for a custom type asks for its required fields and offers the rest under **More details**.
+- A searchable icon picker with 274 icons replaces the free-text icon name. The chosen icon and color are shown in the sidebar, the entities overview, the type's list page and rows, item portraits, and the public wiki. Unknown icon names, including emoji from older data, show the default box.
+- API: `item.fields` on entity create and update is now checked against the item's type like built-in custom fields: only the keys sent change, `null` removes a key, numbers must be within the field's range, and entity references must name an entity in the same world. Field definitions accept `unit`, `min`, `max`, `step`, and `section`.
+- MCP: `create_entity_type` and `update_entity_type` accept `fieldSchema`; `get_entity` returns `fieldValues` with labels, sections, units, and resolved entity references.
+
 ## [0.2.4] - 2026-11-27
 
 ### Audit ledger

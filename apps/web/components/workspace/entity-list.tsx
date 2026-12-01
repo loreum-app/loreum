@@ -25,12 +25,15 @@ export function ListHeader({
   description,
   count,
   actions,
+  icon,
 }: {
   eyebrow: string;
   title: string;
   description: string;
   count: number;
   actions?: React.ReactNode;
+  /** Shown before the title, e.g. a custom type's icon. */
+  icon?: React.ReactNode;
 }) {
   return (
     <header className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
@@ -40,6 +43,7 @@ export function ListHeader({
           {eyebrow}
         </p>
         <h1 className="mt-3 flex items-baseline gap-3 text-[clamp(1.9rem,3.4vw,2.6rem)] leading-[1.08] tracking-[-0.035em]">
+          {icon && <span className="self-center">{icon}</span>}
           {title}
           <span className="font-mono text-base font-normal tracking-normal text-muted-foreground">
             {count}
@@ -59,10 +63,13 @@ export function ListHeader({
 export function EntityList({
   rows,
   icon,
+  iconColor,
   noun,
 }: {
   rows: EntityRowData[];
   icon: LucideIcon;
+  /** A custom type's color for the rows' fallback icon. */
+  iconColor?: string | null;
   /** Plural noun for the filter placeholder and empty result, e.g. "characters". */
   noun: string;
 }) {
@@ -111,6 +118,7 @@ export function EntityList({
                   imageUrl={row.imageUrl}
                   name={row.name}
                   icon={icon}
+                  iconColor={iconColor}
                   size="sm"
                 />
                 <div className="min-w-0 flex-1">

@@ -22,12 +22,15 @@ export function EntityPortrait({
   imageUrl,
   name,
   icon: Icon,
+  iconColor,
   size = "lg",
   className,
 }: {
   imageUrl: string | null | undefined;
   name: string;
   icon: LucideIcon;
+  /** A custom type's color for the fallback icon. */
+  iconColor?: string | null;
   size?: "sm" | "lg";
   className?: string;
 }) {
@@ -74,6 +77,7 @@ export function EntityPortrait({
                 "text-muted-foreground/70",
                 small ? "size-4" : "size-10",
               )}
+              style={iconColor ? { color: iconColor } : undefined}
             />
           </div>
         )}

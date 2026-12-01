@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
+import { changedFieldValues, type FieldValues } from "@/lib/field-values";
 import {
   EntityTags,
   RelationshipsSection,
@@ -11,11 +12,7 @@ import {
   RichTextSection,
   mergeRelationships,
 } from "../../_components/entity-sections";
-import {
-  CustomFieldsSection,
-  changedCustomFields,
-  type CustomFieldValues,
-} from "../../_components/custom-fields-section";
+import { CustomFieldsSection } from "../../_components/custom-fields-section";
 import { LoadFailure } from "@/components/load-failure";
 import { HistorySection } from "@/components/history-section";
 import { LinkedFromSection } from "@/components/references/linked-from";
@@ -160,9 +157,7 @@ export default function CharacterDetailPage() {
   const [editAge, setEditAge] = useState("");
   const [editRole, setEditRole] = useState("");
   const [editVoiceNotes, setEditVoiceNotes] = useState("");
-  const [editCustomFields, setEditCustomFields] = useState<CustomFieldValues>(
-    {},
-  );
+  const [editCustomFields, setEditCustomFields] = useState<FieldValues>({});
   const [customFieldKeys, setCustomFieldKeys] = useState<string[]>([]);
 
   useEffect(() => {
@@ -211,7 +206,7 @@ export default function CharacterDetailPage() {
     if (!entity) return;
     setSaving(true);
     setError(null);
-    const customFields = changedCustomFields(
+    const customFields = changedFieldValues(
       customFieldKeys,
       entity.character?.customFields ?? {},
       editCustomFields,

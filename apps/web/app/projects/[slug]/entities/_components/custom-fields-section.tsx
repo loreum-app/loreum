@@ -1,69 +1,27 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import type { FieldDefinition } from "@loreum/types";
 import { api, ApiError } from "@/lib/api";
+import type { FieldValues } from "@/lib/field-values";
 import { Button } from "@loreum/ui/button";
-import { Input } from "@loreum/ui/input";
-import { Textarea } from "@loreum/ui/textarea";
-import { Label } from "@loreum/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@loreum/ui/select";
-
-interface FieldDefinition {
-  key: string;
-  label: string;
-  type: string;
-  options?: string[];
-  required?: boolean;
-  description?: string;
-}
-
-/** Custom field values keyed by field key; null clears a value on save. */
-export type CustomFieldValues = Record<string, unknown>;
-
-/**
- * The custom field changes to send on save: only fields in the current schema
- * whose value changed, with emptied values as null. The API merges by key, so
- * stored values for fields no longer in the schema are left alone.
- */
-export function changedCustomFields(
-  schemaKeys: readonly string[],
-  original: CustomFieldValues,
-  edited: CustomFieldValues,
-): CustomFieldValues {
-  const changes: CustomFieldValues = {};
-  for (const key of schemaKeys) {
-    if (!(key in edited)) continue;
-    const value = edited[key];
-    const empty =
-      value === null ||
-      value === "" ||
-      (Array.isArray(value) && value.length === 0);
-    const next = empty ? null : value;
-    const before = original[key] ?? null;
-    if (JSON.stringify(before) !== JSON.stringify(next)) changes[key] = next;
-  }
-  return changes;
-}
+import { FieldList } from "@/components/fields/field-list";
 
 interface CustomFieldsSectionProps {
   projectSlug: string;
   entityType: "CHARACTER" | "LOCATION" | "ORGANIZATION";
-  customFields: CustomFieldValues;
+  customFields: FieldValues;
   editing: boolean;
-  editCustomFields: CustomFieldValues;
-  onEditCustomFieldsChange: (fields: CustomFieldValues) => void;
-  /** Receives the keys of the loaded schema, for changedCustomFields. */
+  editCustomFields: FieldValues;
+  onEditCustomFieldsChange: (fields: FieldValues) => void;
+  /** Receives the keys of the loaded schema, for changedFieldValues. */
   onSchemaKeysChange?: (keys: string[]) => void;
 }
 
-const NO_OPTION = "__none__";
-
+/**
+ * The project's custom fields for a built-in entity type, loaded from its
+ * schema and shown grouped by section, or as typed inputs while editing.
+ */
 export function CustomFieldsSection({
   projectSlug,
   entityType,
@@ -102,16 +60,12 @@ export function CustomFieldsSection({
     };
   }, [projectSlug, entityType, attempt, onSchemaKeysChange]);
 
-  const title = (
-    <p className="eyebrow border-t px-4 pb-1 pt-3 text-muted-foreground">
-      Custom fields
-    </p>
-  );
-
   if (loadError) {
     return (
       <div>
-        {title}
+        <p className="eyebrow border-t px-4 pb-1 pt-3 text-muted-foreground">
+          Custom fields
+        </p>
         <div className="flex items-center justify-between gap-3 px-4 pb-4 pt-2 text-sm">
           <span role="alert" className="text-destructive">
             {loadError}
@@ -128,239 +82,18 @@ export function CustomFieldsSection({
     );
   }
 
-  if (!schema || schema.length === 0) return null;
+  if (!schema) return null;
 
-  if (editing) {
-    return (
-      <div>
-        {title}
-        <div className="space-y-3 p-4 pt-2">
-          {schema.map((field) => (
-            <FieldInput
-              key={field.key}
-              field={field}
-              value={editCustomFields[field.key]}
-              onChange={(v) =>
-                onEditCustomFieldsChange({
-                  ...editCustomFields,
-                  [field.key]: v,
-                })
-              }
-            />
-          ))}
-        </div>
-      </div>
-    );
-  }
-
-  const filled = schema.filter((f) => hasValue(customFields[f.key]));
-  if (filled.length === 0) return null;
   return (
-    <div>
-      {title}
-      <dl className="divide-y text-sm">
-        {filled.map((field) => (
-          <div
-            key={field.key}
-            className="flex items-baseline justify-between gap-4 px-4 py-2.5"
-          >
-            <dt className="text-muted-foreground">{field.label}</dt>
-            <dd className="text-right font-medium">
-              <FieldDisplay field={field} value={customFields[field.key]} />
-            </dd>
-          </div>
-        ))}
-      </dl>
-    </div>
+    <FieldList
+      projectSlug={projectSlug}
+      schema={schema}
+      stored={customFields}
+      editing={editing}
+      values={editCustomFields}
+      onValuesChange={onEditCustomFieldsChange}
+      title="Custom fields"
+      idPrefix="custom-field"
+    />
   );
-}
-
-function hasValue(value: unknown): boolean {
-  if (value === undefined || value === null || value === "") return false;
-  return !(Array.isArray(value) && value.length === 0);
-}
-
-function asText(value: unknown): string {
-  return value === undefined || value === null ? "" : String(value);
-}
-
-function FieldInput({
-  field,
-  value,
-  onChange,
-}: {
-  field: FieldDefinition;
-  value: unknown;
-  onChange: (v: unknown) => void;
-}) {
-  const id = `custom-field-${field.key}`;
-  const label = <Label htmlFor={id}>{field.label}</Label>;
-
-  switch (field.type) {
-    case "textarea":
-      return (
-        <div className="space-y-1">
-          {label}
-          <Textarea
-            id={id}
-            value={asText(value)}
-            onChange={(e) => onChange(e.target.value)}
-            rows={3}
-            placeholder={field.description}
-          />
-        </div>
-      );
-    case "number":
-      return (
-        <div className="space-y-1">
-          {label}
-          <Input
-            id={id}
-            type="number"
-            value={asText(value)}
-            onChange={(e) =>
-              onChange(e.target.value === "" ? null : Number(e.target.value))
-            }
-            placeholder={field.description}
-          />
-        </div>
-      );
-    case "boolean":
-      return (
-        <div className="flex items-center gap-2">
-          <input
-            id={id}
-            type="checkbox"
-            className="h-4 w-4 accent-primary"
-            checked={value === true || value === "true"}
-            onChange={(e) => onChange(e.target.checked)}
-          />
-          <Label htmlFor={id}>{field.label}</Label>
-        </div>
-      );
-    case "select":
-      return (
-        <div className="space-y-1">
-          {label}
-          <Select
-            value={asText(value) || NO_OPTION}
-            onValueChange={(v) => onChange(!v || v === NO_OPTION ? null : v)}
-          >
-            <SelectTrigger id={id}>
-              <SelectValue placeholder={field.description || "Select..."} />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={NO_OPTION}>None</SelectItem>
-              {(field.options ?? []).map((opt) => (
-                <SelectItem key={opt} value={opt}>
-                  {opt}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      );
-    case "multi_select": {
-      const selected = Array.isArray(value)
-        ? value.filter((v): v is string => typeof v === "string")
-        : [];
-      return (
-        <fieldset className="space-y-1">
-          <legend className="text-sm font-medium">{field.label}</legend>
-          <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1">
-            {(field.options ?? []).map((opt) => {
-              const optionId = `${id}-${opt}`;
-              return (
-                <label
-                  key={opt}
-                  htmlFor={optionId}
-                  className="flex items-center gap-1.5 text-sm"
-                >
-                  <input
-                    id={optionId}
-                    type="checkbox"
-                    className="h-4 w-4 accent-primary"
-                    checked={selected.includes(opt)}
-                    onChange={(e) =>
-                      onChange(
-                        e.target.checked
-                          ? [...selected, opt]
-                          : selected.filter((s) => s !== opt),
-                      )
-                    }
-                  />
-                  {opt}
-                </label>
-              );
-            })}
-          </div>
-        </fieldset>
-      );
-    }
-    case "date":
-      return (
-        <div className="space-y-1">
-          {label}
-          <Input
-            id={id}
-            type="date"
-            value={asText(value)}
-            onChange={(e) => onChange(e.target.value)}
-          />
-        </div>
-      );
-    case "url":
-      return (
-        <div className="space-y-1">
-          {label}
-          <Input
-            id={id}
-            type="url"
-            value={asText(value)}
-            onChange={(e) => onChange(e.target.value)}
-            placeholder={field.description || "https://..."}
-          />
-        </div>
-      );
-    default:
-      return (
-        <div className="space-y-1">
-          {label}
-          <Input
-            id={id}
-            value={asText(value)}
-            onChange={(e) => onChange(e.target.value)}
-            placeholder={field.description}
-          />
-        </div>
-      );
-  }
-}
-
-function FieldDisplay({
-  field,
-  value,
-}: {
-  field: FieldDefinition;
-  value: unknown;
-}) {
-  switch (field.type) {
-    case "boolean":
-      return <>{value === true || value === "true" ? "Yes" : "No"}</>;
-    case "url":
-      return (
-        <a
-          href={String(value)}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="underline underline-offset-2 hover:text-foreground"
-        >
-          {String(value)}
-        </a>
-      );
-    case "multi_select":
-      return <>{Array.isArray(value) ? value.join(", ") : String(value)}</>;
-    default:
-      return <>{String(value)}</>;
-  }
 }

@@ -23,6 +23,7 @@ import {
   WikiPageHeader,
   WikiSection,
   customFieldRows,
+  type InfoboxRow,
 } from "@/components/wiki/parts";
 
 /**
@@ -110,8 +111,9 @@ export default async function EntityArticlePage({ params }: Props) {
           t.itemTypeSlug === (entity.item?.itemType?.slug ?? "none")),
     )?.label ?? typeLabel(entity);
 
-  // Infobox rows: the type's built-in fields, then custom fields in schema order.
-  const builtIn: { label: string; value: React.ReactNode }[] = [];
+  // Infobox rows: the type's built-in fields, then custom fields in display
+  // order, grouped into their sections.
+  const builtIn: InfoboxRow[] = [];
   const push = (label: string, value: string | null | undefined) => {
     if (value) builtIn.push({ label, value });
   };
@@ -143,8 +145,15 @@ export default async function EntityArticlePage({ params }: Props) {
     entity.item?.fields;
   const infobox = [
     ...builtIn,
-    ...customFieldRows(entity.fieldSchema, customValues),
+    ...customFieldRows(entity.fieldSchema, customValues, entity.fieldEntities),
   ];
+  // Consecutive rows that share a section form one group under its name.
+  const infoboxGroups: { section?: string; rows: InfoboxRow[] }[] = [];
+  for (const row of infobox) {
+    const last = infoboxGroups.at(-1);
+    if (last && last.section === row.section) last.rows.push(row);
+    else infoboxGroups.push({ section: row.section, rows: [row] });
+  }
   const tags = entity.entityTags.map(({ tag }) => tag);
 
   // Relationships, grouped by how they read from this entity's side.
@@ -443,6 +452,7 @@ export default async function EntityArticlePage({ params }: Props) {
           <EntityPortrait
             imageUrl={entity.imageUrl}
             type={entity.type}
+            itemType={entity.item?.itemType}
             name={entity.name}
           />
           <div className="p-4">
@@ -453,19 +463,26 @@ export default async function EntityArticlePage({ params }: Props) {
               {typeLabel(entity)}
             </p>
           </div>
-          {infobox.length > 0 && (
-            <dl className="divide-y border-t text-sm">
-              {infobox.map((row) => (
-                <div
-                  key={row.label}
-                  className="grid grid-cols-[6.5rem_1fr] gap-3 px-4 py-2"
-                >
-                  <dt className="text-muted-foreground">{row.label}</dt>
-                  <dd className="min-w-0 break-words">{row.value}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
+          {infoboxGroups.map((group, index) => (
+            <div key={group.section ?? `group-${index}`} className="border-t">
+              {group.section && (
+                <p className="eyebrow bg-muted/40 px-4 py-1.5 text-muted-foreground">
+                  {group.section}
+                </p>
+              )}
+              <dl className="divide-y text-sm">
+                {group.rows.map((row) => (
+                  <div
+                    key={row.label}
+                    className="grid grid-cols-[6.5rem_1fr] gap-3 px-4 py-2"
+                  >
+                    <dt className="text-muted-foreground">{row.label}</dt>
+                    <dd className="min-w-0 break-words">{row.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          ))}
           {tags.length > 0 && (
             <div className="border-t p-4">
               <TagList tags={tags} />

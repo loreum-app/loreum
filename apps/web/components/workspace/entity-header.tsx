@@ -18,6 +18,7 @@ import { EntityPortrait } from "./entity-portrait";
 export function EntityHeader({
   kind,
   icon,
+  iconColor,
   imageUrl,
   name,
   editName,
@@ -34,6 +35,8 @@ export function EntityHeader({
 }: {
   kind: string;
   icon: LucideIcon;
+  /** A custom type's color for the portrait's fallback icon. */
+  iconColor?: string | null;
   imageUrl: string | null | undefined;
   name: string;
   editName: string;
@@ -53,7 +56,12 @@ export function EntityHeader({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   return (
     <header className="flex flex-col gap-6 sm:flex-row sm:items-start">
-      <EntityPortrait imageUrl={imageUrl} name={name} icon={icon} />
+      <EntityPortrait
+        imageUrl={imageUrl}
+        name={name}
+        icon={icon}
+        iconColor={iconColor}
+      />
 
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-start justify-between gap-3">

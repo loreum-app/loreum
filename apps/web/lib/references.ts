@@ -15,7 +15,7 @@ const ENTITY_ROUTE: Record<string, string> = {
 };
 
 /** The app route for an entity, by its type (custom-typed items use their type's slug). */
-function entityPath(
+export function entityPath(
   projectSlug: string,
   entityType: string | null,
   itemTypeSlug: string | null,

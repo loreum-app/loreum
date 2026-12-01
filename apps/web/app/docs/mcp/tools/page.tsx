@@ -56,7 +56,7 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "get_entity",
         access: "read",
         summary:
-          "One entity in full, including secrets and notes, relationships in both directions, timeline events, linked lore, tags, and memberships.",
+          "One entity in full, including secrets and notes, relationships in both directions, timeline events, linked lore, tags, memberships, and its field values with units, sections, and linked entities.",
       },
       {
         name: "create_entity",
@@ -101,13 +101,14 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
       {
         name: "create_entity_type",
         access: "write",
-        summary: "Define a new custom type, such as weapons or artifacts.",
+        summary:
+          "Define a new custom type, such as weapons or starships, optionally with typed fields grouped into sections.",
       },
       {
         name: "update_entity_type",
         access: "write",
         summary:
-          "Rename a custom type or change its description, icon, or colour.",
+          "Rename a custom type or change its description, icon, colour, or fields.",
       },
       {
         name: "get_entity_type_deletion_impact",

@@ -5,7 +5,8 @@ import { tileClass, tileGridClass } from "@/lib/tile-grid";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { Box, Building2, MapPin, Users, type LucideIcon } from "lucide-react";
+import { Building2, MapPin, Users, type LucideIcon } from "lucide-react";
+import { entityTypeIcon } from "@/lib/entity-type-icons";
 import type { ItemTypeWithCount, ProjectSummaryResponse } from "@loreum/types";
 import { api, ApiError } from "@/lib/api";
 import { SignalDot } from "@/components/signal-panel";
@@ -82,7 +83,7 @@ export default function EntitiesOverviewPage() {
       name: type.name,
       description: type.description,
       count: type._count.items,
-      Icon: Box,
+      Icon: entityTypeIcon(type.icon),
       color: type.color,
     })),
   ];
