@@ -24,6 +24,8 @@ import { LinkedFromSection } from "@/components/references/linked-from";
 import { LoadFailure } from "@/components/load-failure";
 import { EntityHeader } from "@/components/workspace/entity-header";
 import { EntityRecord } from "@/components/workspace/entity-record";
+import { EntityGallery } from "@/components/workspace/entity-gallery";
+import type { GalleryImage } from "@loreum/types";
 import { EntityFacts, type FieldConfig } from "@/components/entity-facts";
 import { Box, PackageOpen } from "lucide-react";
 
@@ -49,6 +51,7 @@ interface EntityHub {
   secrets: string | null;
   notes: string | null;
   imageUrl: string | null;
+  gallery: GalleryImage[];
   item: {
     itemTypeId: string | null;
     fields: Record<string, unknown>;
@@ -293,11 +296,23 @@ export default function ItemDetailPage() {
   return (
     <EntityRecord
       railLabel="Details"
+      gallery={
+        <EntityGallery
+          projectSlug={params.slug}
+          entitySlug={entity.slug}
+          entityName={entity.name}
+          icon={entity.item?.itemType ? Box : PackageOpen}
+          gallery={entity.gallery}
+          editing={editing}
+          onChange={(gallery) => {
+            setEntity((current) => current && { ...current, gallery });
+            setHistoryKey((k) => k + 1);
+          }}
+        />
+      }
       header={
         <EntityHeader
           kind={typeName}
-          icon={entity.item?.itemType ? Box : PackageOpen}
-          imageUrl={entity.imageUrl}
           name={entity.name}
           editName={editName}
           onEditNameChange={setEditName}

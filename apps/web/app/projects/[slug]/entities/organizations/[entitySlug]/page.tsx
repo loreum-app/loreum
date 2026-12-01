@@ -25,6 +25,8 @@ import { LinkedFromSection } from "@/components/references/linked-from";
 import { LoadFailure } from "@/components/load-failure";
 import { EntityHeader } from "@/components/workspace/entity-header";
 import { EntityRecord } from "@/components/workspace/entity-record";
+import { EntityGallery } from "@/components/workspace/entity-gallery";
+import type { GalleryImage } from "@loreum/types";
 import { WorkspaceSection } from "@/components/workspace/section";
 import { EntityFacts, type FieldConfig } from "@/components/entity-facts";
 import { Combobox } from "@loreum/ui/combobox";
@@ -46,6 +48,7 @@ interface EntityHub {
   secrets: string | null;
   notes: string | null;
   imageUrl: string | null;
+  gallery: GalleryImage[];
   organization: {
     ideology: string | null;
     territory: string | null;
@@ -329,11 +332,23 @@ export default function OrganizationDetailPage() {
   return (
     <EntityRecord
       railLabel="Charter"
+      gallery={
+        <EntityGallery
+          projectSlug={params.slug}
+          entitySlug={entity.slug}
+          entityName={entity.name}
+          icon={Building2}
+          gallery={entity.gallery}
+          editing={editing}
+          onChange={(gallery) => {
+            setEntity((current) => current && { ...current, gallery });
+            setHistoryKey((k) => k + 1);
+          }}
+        />
+      }
       header={
         <EntityHeader
           kind="Organization"
-          icon={Building2}
-          imageUrl={entity.imageUrl}
           name={entity.name}
           editName={editName}
           onEditNameChange={setEditName}
