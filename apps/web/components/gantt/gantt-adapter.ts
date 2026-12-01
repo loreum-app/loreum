@@ -1,11 +1,18 @@
 import type { Era, TimelineEvent } from "@loreum/types";
-import type { GanttEra, GanttEvent, TimelineRange } from "./gantt-types";
+import type {
+  ColumnShift,
+  DragMode,
+  GanttEra,
+  GanttEvent,
+  TimelineRange,
+} from "./gantt-types";
 import { formatDisplayDate } from "./gantt-utils";
 import {
   customDateLabel,
   eraYearToValue,
   formatIsoDate,
   parseIsoDate,
+  shiftLocalDate,
   timelineMode,
   type TimelineConfig,
 } from "@/lib/timeline-dates";
@@ -132,43 +139,70 @@ export type EventDatePatch = Partial<
 >;
 
 /**
- * The API update for a bar dragged on the chart. `change` holds the edges the
- * drag moved, in chart values: both for a move, one for a resize.
+ * The API update for a bar dragged on the chart. A move shifts both dates; a
+ * resize shifts only the dragged edge. Dates move by whole calendar units in
+ * standard mode, so they keep their day of the month, and by values in custom
+ * mode, where the date labels are rewritten.
  *
- * A single-point event stays a point when moved. Resizing one turns it into a
- * span between its old date and the dragged edge. Custom values are rounded
- * to whole numbers, as clicks on the chart are, and their labels rewritten.
+ * A single-point event stays a point when moved. Dragging one of its edges
+ * makes it a span from its old date to where the edge was dragged. A resize
+ * never lets an edge pass the other one.
  */
 export function eventDatePatch(
   event: TimelineEvent,
-  change: { start?: number; end?: number },
+  drag: { mode: DragMode; shift: Pick<ColumnShift, "amount" | "unit"> },
   config: TimelineConfig,
 ): EventDatePatch {
+  const { mode, shift } = drag;
   const standard = timelineMode(config) === "standard";
-  const isPoint = standard ? !event.endDate : event.endDateValue == null;
-  const oldStart = standard ? parseIsoDate(event.date) : event.dateValue;
 
-  const { start } = change;
-  let { end } = change;
-  if (isPoint && start !== undefined) {
-    // A move keeps the point a point; dragging its start edge makes a span
-    // that ends at its old date. Dragging its end edge needs no change here.
-    end = end !== undefined ? undefined : (oldStart ?? undefined);
+  let start: number | null;
+  let end: number | null;
+  let move: (value: number) => number;
+  if (standard) {
+    start = parseIsoDate(event.date);
+    end = event.endDate ? parseIsoDate(event.endDate) : null;
+    const unit = shift.unit === "value" ? "day" : shift.unit;
+    move = (ms) => shiftLocalDate(ms, shift.amount, unit);
+  } else {
+    start = event.dateValue ?? null;
+    end = event.endDateValue ?? null;
+    move = (value) => value + shift.amount;
+  }
+  if (start === null) return {};
+
+  let newStart: number | undefined;
+  let newEnd: number | undefined;
+  switch (mode) {
+    case "move":
+      newStart = move(start);
+      if (end !== null) newEnd = move(end);
+      break;
+    case "resize-start":
+      newStart = Math.min(move(start), end ?? start);
+      if (end === null) newEnd = start;
+      break;
+    case "resize-end":
+      newEnd = Math.max(move(end ?? start), start);
+      break;
   }
 
   const patch: EventDatePatch = {};
   if (standard) {
-    if (start !== undefined) patch.date = formatIsoDate(start);
-    if (end !== undefined) patch.endDate = formatIsoDate(end);
+    if (newStart !== undefined) patch.date = formatIsoDate(newStart);
+    if (newEnd !== undefined) patch.endDate = formatIsoDate(newEnd);
     return patch;
   }
-  if (start !== undefined) {
-    patch.dateValue = Math.round(start);
-    patch.date = customDateLabel(patch.dateValue, config);
+  if (newStart !== undefined) {
+    patch.dateValue = newStart;
+    patch.date = customDateLabel(newStart, config);
   }
-  if (end !== undefined) {
-    patch.endDateValue = Math.round(end);
-    patch.endDate = customDateLabel(patch.endDateValue, config);
+  if (newEnd !== undefined) {
+    patch.endDateValue = newEnd;
+    // A span moved as a whole keeps no end label if it had none.
+    if (mode !== "move" || event.endDate) {
+      patch.endDate = customDateLabel(newEnd, config);
+    }
   }
   return patch;
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   colToValue,
   computeGrid,
-  eraMoveFor,
+  columnShift,
   pointToValue,
   valueToCol,
 } from "./gantt-utils";
@@ -67,22 +67,22 @@ describe("calendar grids", () => {
   });
 });
 
-describe("eraMoveFor", () => {
-  it("moves a custom-calendar era by the dragged columns' values", () => {
-    expect(eraMoveFor(3, 2, 4, grid, "custom")).toEqual({
+describe("columnShift", () => {
+  it("moves by the dragged columns' values", () => {
+    expect(columnShift(3, 2, 4, grid, "custom")).toEqual({
       amount: 30,
       unit: "value",
       delta: 30,
     });
   });
 
-  it("moves a standard-calendar era by whole months at month zoom", () => {
+  it("moves by whole months at month zoom", () => {
     const monthGrid = computeGrid(6, {
       mode: "standard",
       min: new Date(2071, 0, 15).getTime(),
       max: new Date(2071, 4, 15).getTime(),
     });
-    expect(eraMoveFor(-2, 4, 6, monthGrid, "standard")).toEqual({
+    expect(columnShift(-2, 4, 6, monthGrid, "standard")).toEqual({
       amount: -2,
       unit: "month",
       delta: new Date(2071, 0, 1).getTime() - new Date(2071, 2, 1).getTime(),
@@ -95,7 +95,7 @@ describe("eraMoveFor", () => {
       min: new Date(2000, 0, 1).getTime(),
       max: new Date(2100, 0, 1).getTime(),
     });
-    expect(eraMoveFor(2, 3, 2, decadeGrid, "standard")).toMatchObject({
+    expect(columnShift(2, 3, 2, decadeGrid, "standard")).toMatchObject({
       amount: 20,
       unit: "year",
     });
@@ -107,7 +107,7 @@ describe("eraMoveFor", () => {
       min: new Date(2071, 0, 1).getTime(),
       max: new Date(2071, 2, 1).getTime(),
     });
-    expect(eraMoveFor(1, 2, 7, weekGrid, "standard")).toMatchObject({
+    expect(columnShift(1, 2, 7, weekGrid, "standard")).toMatchObject({
       amount: 7,
       unit: "day",
     });

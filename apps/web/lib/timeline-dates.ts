@@ -73,6 +73,31 @@ export function formatIsoDate(ms: number): string {
   return `${yearText}-${month}-${day}`;
 }
 
+/**
+ * Moves a local date by whole calendar units. A day the target month lacks
+ * is clamped to its last day, so 31 January plus one month is the end of
+ * February. The API moves era dates the same way (era-calendar.ts).
+ */
+export function shiftLocalDate(
+  ms: number,
+  amount: number,
+  unit: "year" | "month" | "day",
+): number {
+  const date = new Date(ms);
+  if (unit === "day") {
+    date.setDate(date.getDate() + amount);
+    return date.getTime();
+  }
+  const day = date.getDate();
+  date.setDate(1);
+  date.setMonth(date.getMonth() + (unit === "year" ? amount * 12 : amount));
+  // Day 0 of the next month is the last day of this one.
+  const lastDay = new Date(date);
+  lastDay.setMonth(lastDay.getMonth() + 1, 0);
+  date.setDate(Math.min(day, lastDay.getDate()));
+  return date.getTime();
+}
+
 /** An ISO date as a Date for date pickers, or undefined when unreadable. */
 export function isoDateToPickerValue(text: string): Date | undefined {
   const ms = parseIsoDate(text);

@@ -6,7 +6,7 @@ import { Button } from "@loreum/ui/button";
 import { api, ApiError } from "@/lib/api";
 import type { Era, TimelineEvent } from "@loreum/types";
 import { GanttChart } from "./gantt/gantt-chart";
-import type { EraMove, GanttEvent } from "./gantt/gantt-types";
+import type { ColumnShift, DragMode, GanttEvent } from "./gantt/gantt-types";
 import {
   buildRange,
   eventDatePatch,
@@ -112,16 +112,11 @@ export function TimelineGantt({
       ? `Couldn't ${action}: ${err.message}`
       : `Couldn't ${action}. Check your connection and try again.`;
 
-  const handleEventUpdated = async (
-    eventId: string,
-    change: { start?: number; end?: number; name?: string },
+  const saveEvent = async (
+    event: TimelineEvent,
+    body: Partial<TimelineEvent>,
   ) => {
-    const event = eventById.get(eventId);
-    if (!event) return;
-    const body = {
-      ...eventDatePatch(event, change, config),
-      ...(change.name !== undefined && { name: change.name }),
-    };
+    const eventId = event.id;
     if (Object.keys(body).length === 0) return;
 
     setError(null);
@@ -145,7 +140,21 @@ export function TimelineGantt({
     }
   };
 
-  const handleEraMoved = async (eraId: string, move: EraMove) => {
+  const handleEventMoved = (
+    eventId: string,
+    mode: DragMode,
+    shift: ColumnShift,
+  ) => {
+    const event = eventById.get(eventId);
+    if (event) saveEvent(event, eventDatePatch(event, { mode, shift }, config));
+  };
+
+  const handleEventRenamed = (eventId: string, name: string) => {
+    const event = eventById.get(eventId);
+    if (event) saveEvent(event, { name });
+  };
+
+  const handleEraMoved = async (eraId: string, move: ColumnShift) => {
     const era = eraById.get(eraId);
     if (!era) return;
     setError(null);
@@ -207,7 +216,8 @@ export function TimelineGantt({
           const event = eventById.get(id);
           if (event) onEventClick(event);
         }}
-        onEventUpdated={handleEventUpdated}
+        onEventMoved={handleEventMoved}
+        onEventRenamed={handleEventRenamed}
         onEraClick={(id) => {
           const era = eraById.get(id);
           if (era) onEraClick(era);

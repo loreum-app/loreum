@@ -1,5 +1,5 @@
 import type {
-  EraMove,
+  ColumnShift,
   GanttEvent,
   GanttEra,
   GanttRow,
@@ -294,20 +294,20 @@ export function pointToValue(
 }
 
 /**
- * How far dragging an era by `deltaCols` columns moves it. In standard mode
- * the move is whole calendar units of the finest scale, so dragging three
- * month columns moves the era and its events by exactly three months, however
- * long those months are.
+ * How far a drag of `deltaCols` columns from column `fromCol` moves a bar or
+ * an edge. In standard mode the move is whole calendar units of the finest
+ * scale, so dragging three month columns moves dates by exactly three months
+ * and keeps their day of the month, however long those months are.
  */
-export function eraMoveFor(
+export function columnShift(
   deltaCols: number,
-  startCol: number,
+  fromCol: number,
   zoomIndex: number,
   grid: GridConfig,
   mode: TimelineRange["mode"],
-): EraMove {
+): ColumnShift {
   const delta =
-    colToValue(startCol + deltaCols, grid) - colToValue(startCol, grid);
+    colToValue(fromCol + deltaCols, grid) - colToValue(fromCol, grid);
   if (mode === "custom") {
     // Whole values, as event drags and clicks on the chart use.
     const amount = Math.round(deltaCols * grid.cellValue);

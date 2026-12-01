@@ -53,15 +53,20 @@ const local = (y: number, m: number, d: number) =>
   new Date(y, m - 1, d).getTime();
 
 describe("eventDatePatch", () => {
-  it("moves a standard-calendar span by writing both local dates", () => {
-    const span = event({ date: "2071-03-05", endDate: "2071-03-09" });
+  const months = (amount: number) => ({ amount, unit: "month" as const });
+
+  it("moves a span by whole months and keeps the day of the month", () => {
+    const span = event({ date: "2071-03-15", endDate: "2071-04-20" });
     expect(
-      eventDatePatch(
-        span,
-        { start: local(2071, 4, 1), end: local(2071, 4, 5) },
-        standard,
-      ),
-    ).toEqual({ date: "2071-04-01", endDate: "2071-04-05" });
+      eventDatePatch(span, { mode: "move", shift: months(2) }, standard),
+    ).toEqual({ date: "2071-05-15", endDate: "2071-06-20" });
+  });
+
+  it("clamps a moved date to the end of a shorter month", () => {
+    const point = event({ date: "2071-01-31" });
+    expect(
+      eventDatePatch(point, { mode: "move", shift: months(1) }, standard),
+    ).toEqual({ date: "2071-02-28" });
   });
 
   it("keeps a single-point event a point when it is moved", () => {
@@ -69,39 +74,75 @@ describe("eventDatePatch", () => {
     expect(
       eventDatePatch(
         point,
-        { start: local(2071, 6, 1), end: local(2071, 7, 1) },
+        { mode: "move", shift: { amount: -1, unit: "year" } },
         standard,
       ),
-    ).toEqual({ date: "2071-06-01" });
+    ).toEqual({ date: "2070-03-05" });
   });
 
   it("turns a point into a span ending at its old date when its start edge is dragged", () => {
     const point = event({ date: "2071-03-05" });
     expect(
-      eventDatePatch(point, { start: local(2071, 1, 1) }, standard),
-    ).toEqual({ date: "2071-01-01", endDate: "2071-03-05" });
+      eventDatePatch(
+        point,
+        { mode: "resize-start", shift: months(-2) },
+        standard,
+      ),
+    ).toEqual({ date: "2071-01-05", endDate: "2071-03-05" });
   });
 
   it("changes only the end when the end edge is dragged", () => {
-    const point = event({ date: "2071-03-05" });
-    expect(eventDatePatch(point, { end: local(2071, 5, 1) }, standard)).toEqual(
-      { endDate: "2071-05-01" },
-    );
+    const span = event({ date: "2071-03-05", endDate: "2071-03-20" });
+    expect(
+      eventDatePatch(
+        span,
+        { mode: "resize-end", shift: { amount: 7, unit: "day" } },
+        standard,
+      ),
+    ).toEqual({ endDate: "2071-03-27" });
   });
 
-  it("rounds custom values to whole numbers and rewrites their labels", () => {
+  it("stops a dragged start edge at the event's end", () => {
+    const span = event({ date: "2071-03-05", endDate: "2071-03-20" });
+    expect(
+      eventDatePatch(
+        span,
+        { mode: "resize-start", shift: months(1) },
+        standard,
+      ),
+    ).toEqual({ date: "2071-03-20" });
+  });
+
+  it("moves custom values by the shift and rewrites their labels", () => {
     const span = event({
       date: "Year 402 AR",
       dateValue: 402,
       endDate: "Year 468 AR",
       endDateValue: 468,
     });
-    expect(eventDatePatch(span, { start: 409.2, end: 475.6 }, custom)).toEqual({
-      date: "Year 409 AR",
-      dateValue: 409,
-      endDate: "Year 476 AR",
-      endDateValue: 476,
+    expect(
+      eventDatePatch(
+        span,
+        { mode: "move", shift: { amount: 26, unit: "value" } },
+        custom,
+      ),
+    ).toEqual({
+      date: "Year 428 AR",
+      dateValue: 428,
+      endDate: "Year 494 AR",
+      endDateValue: 494,
     });
+  });
+
+  it("gives a custom point a labelled end when its end edge is dragged", () => {
+    const point = event({ date: "Year 20 AR", dateValue: 20 });
+    expect(
+      eventDatePatch(
+        point,
+        { mode: "resize-end", shift: { amount: 40, unit: "value" } },
+        custom,
+      ),
+    ).toEqual({ endDate: "Year 60 AR", endDateValue: 60 });
   });
 });
 

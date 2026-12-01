@@ -23,9 +23,9 @@ interface GanttCanvasProps {
   onSelect: (id: string) => void;
   onEventDragEnd: (
     eventId: string,
-    newStart: number,
-    newEnd: number,
     mode: DragMode,
+    deltaCols: number,
+    fromCol: number,
   ) => void;
   onEraSelect: (eraId: string) => void;
   onEraDragEnd: (eraId: string, startCol: number, deltaCols: number) => void;

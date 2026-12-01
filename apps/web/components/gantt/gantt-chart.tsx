@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import type {
   DragMode,
-  EraMove,
+  ColumnShift,
   GanttEvent,
   GanttEra,
   GanttRow,
@@ -25,7 +25,7 @@ import {
   buildRows,
   computeFitLevel,
   computeGrid,
-  eraMoveFor,
+  columnShift,
   formatDisplayDate,
   gridContentWidth,
   gridTemplateColumns,
@@ -40,12 +40,11 @@ interface GanttChartProps {
   eras: GanttEra[];
   range: TimelineRange;
   onEventClick?: (eventId: string) => void;
-  onEventUpdated?: (
-    eventId: string,
-    patch: { start?: number; end?: number; name?: string },
-  ) => void;
+  /** A bar moved, or one of its edges, by `shift`. */
+  onEventMoved?: (eventId: string, mode: DragMode, shift: ColumnShift) => void;
+  onEventRenamed?: (eventId: string, name: string) => void;
   onEraClick?: (eraId: string) => void;
-  onEraMoved?: (eraId: string, move: EraMove) => void;
+  onEraMoved?: (eraId: string, shift: ColumnShift) => void;
   /**
    * Click on empty chart space; `value` is in the range's units and `eraId`
    * is the era of the row clicked, if any.
@@ -63,7 +62,8 @@ export function GanttChart({
   eras,
   range,
   onEventClick,
-  onEventUpdated,
+  onEventMoved,
+  onEventRenamed,
   onEraClick,
   onEraMoved,
   onCreateAt,
@@ -111,20 +111,16 @@ export function GanttChart({
     onEventClick?.(eventId);
   };
 
-  // A resize changes only the edge that was dragged.
   const handleEventDragEnd = (
     eventId: string,
-    newStart: number,
-    newEnd: number,
     mode: DragMode,
+    deltaCols: number,
+    fromCol: number,
   ) => {
-    onEventUpdated?.(
+    onEventMoved?.(
       eventId,
-      mode === "resize-start"
-        ? { start: newStart }
-        : mode === "resize-end"
-          ? { end: newEnd }
-          : { start: newStart, end: newEnd },
+      mode,
+      columnShift(deltaCols, fromCol, currentZoom, grid, range.mode),
     );
   };
 
@@ -135,14 +131,14 @@ export function GanttChart({
   ) => {
     onEraMoved?.(
       eraId,
-      eraMoveFor(deltaCols, startCol, currentZoom, grid, range.mode),
+      columnShift(deltaCols, startCol, currentZoom, grid, range.mode),
     );
   };
 
   const handleEraSelect = (eraId: string) => onEraClick?.(eraId);
 
   const handleNameChange = (eventId: string, name: string) => {
-    onEventUpdated?.(eventId, { name });
+    onEventRenamed?.(eventId, name);
   };
 
   const handleDividerDrag = (deltaX: number) => {

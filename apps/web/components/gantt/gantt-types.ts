@@ -86,13 +86,14 @@ export interface HeaderCell {
 
 export type DragMode = "move" | "resize-start" | "resize-end";
 
-// ---- Era moves ----
+// ---- Drag shifts ----
 
 /**
- * An era drag, in the terms the API moves eras by: whole calendar units in
- * standard mode, plain values in custom mode.
+ * How far a drag moves a bar or one of its edges, in the terms dates are
+ * moved by: whole calendar units in standard mode (so a date keeps its day of
+ * the month), plain values in custom mode.
  */
-export interface EraMove {
+export interface ColumnShift {
   amount: number;
   unit: "year" | "month" | "day" | "value";
   /** The same move in chart values, to show it before the server confirms. */

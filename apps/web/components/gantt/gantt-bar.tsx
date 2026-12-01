@@ -5,7 +5,6 @@ import type { GanttEvent, GridConfig, DragMode } from "./gantt-types";
 import {
   getBarColor,
   valueToCol,
-  colToValue,
   ROW_HEIGHT,
   SIGNIFICANCE_COLORS,
 } from "./gantt-utils";
@@ -16,12 +15,15 @@ interface GanttBarProps {
   gridTemplate: string;
   isSelected: boolean;
   onSelect: (eventId: string) => void;
-  /** A finished drag, with the bar's new span in timeline values. */
+  /**
+   * A finished drag: the bar (or one edge) moved `deltaCols` columns from
+   * column `fromCol`, after keeping the bar on the grid and one column wide.
+   */
   onDragEnd: (
     eventId: string,
-    newStart: number,
-    newEnd: number,
     mode: DragMode,
+    deltaCols: number,
+    fromCol: number,
   ) => void;
 }
 
@@ -142,13 +144,13 @@ export function GanttBar({
         Math.round((ev.clientX - current.startX) / current.cellWidth),
         grid.cellCount,
       );
-      if (next.startCol === startCol && next.endCol === endCol) return;
-      onDragEnd(
-        event.id,
-        colToValue(next.startCol, grid),
-        colToValue(next.endCol, grid),
-        current.mode,
-      );
+      if (current.mode === "resize-end") {
+        if (next.endCol !== endCol) {
+          onDragEnd(event.id, current.mode, next.endCol - endCol, endCol);
+        }
+      } else if (next.startCol !== startCol) {
+        onDragEnd(event.id, current.mode, next.startCol - startCol, startCol);
+      }
     };
 
     document.body.style.cursor = mode === "move" ? "grabbing" : "ew-resize";
