@@ -389,6 +389,23 @@ describe("Public wiki (integration)", () => {
   });
 
   describe("GET /worlds/:slug/entities/:entitySlug", () => {
+    it("serves item fields stored as a JSON string as an empty object, never as text", async () => {
+      await seedWorld("PUBLIC");
+      const lantern = await prisma.entity.findFirstOrThrow({
+        where: { slug: "the-lantern" },
+      });
+      await prisma.item.update({
+        where: { entityId: lantern.id },
+        data: { fields: JSON.stringify({ ship_class: "freighter" }) },
+      });
+
+      const res = await get("/worlds/ashen-reach/entities/the-lantern").expect(
+        200,
+      );
+
+      expect(res.body.item.fields).toEqual({});
+    });
+
     it("returns the article with its custom fields and linked context", async () => {
       await seedWorld("PUBLIC");
       const res = await get("/worlds/ashen-reach/entities/ilsa-vane").expect(

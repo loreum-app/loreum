@@ -181,6 +181,17 @@ export interface EntityListFilter {
   itemType?: string;
 }
 
+/**
+ * JSONB field columns are untyped, and older rows stored a JSON string where
+ * an object belongs (repaired by migration 20261130200000). Readers expect an
+ * object, so anything else is served as an empty one.
+ */
+function jsonObject(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
 @Injectable()
 export class PublicWikiService {
   constructor(
@@ -308,6 +319,22 @@ export class PublicWikiService {
 
     return {
       ...entity,
+      character: entity.character && {
+        ...entity.character,
+        customFields: jsonObject(entity.character.customFields),
+      },
+      location: entity.location && {
+        ...entity.location,
+        customFields: jsonObject(entity.location.customFields),
+      },
+      organization: entity.organization && {
+        ...entity.organization,
+        customFields: jsonObject(entity.organization.customFields),
+      },
+      item: entity.item && {
+        ...entity.item,
+        fields: jsonObject(entity.item.fields),
+      },
       fieldSchema:
         entity.type === "ITEM"
           ? (entity.item?.itemType?.fieldSchema ?? [])
