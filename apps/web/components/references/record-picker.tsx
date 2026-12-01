@@ -365,7 +365,9 @@ export function RecordPicker({
           id={listId}
           role="listbox"
           aria-label="Records"
-          className="max-h-72 min-h-0 overflow-y-auto overscroll-contain border-t p-1"
+          // A fixed height (shrinking only for lack of room), so the panel
+          // keeps its size and place while filters and the search change.
+          className="h-72 min-h-0 overflow-y-auto overscroll-contain border-t p-1"
         >
           {groups.map((group) => {
             const groupId = `${listId}-group-${group.type.key}`;
@@ -419,7 +421,7 @@ export function RecordPicker({
           })}
         </div>
       ) : (
-        <p className="border-t px-3 py-2.5 text-xs text-muted-foreground">
+        <p className="h-72 min-h-0 border-t px-3 py-2.5 text-xs text-muted-foreground">
           {status}
         </p>
       )}

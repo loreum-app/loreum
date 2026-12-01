@@ -3,9 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
-import { cn } from "@/lib/utils";
 import { RecordPicker, useRecordPicker } from "../references/record-picker";
-import type { PanelPlacement } from "./rich-text-editor";
+import { CaretPanel } from "./caret-panel";
 
 export type LinkKind = "record" | "url";
 
@@ -23,7 +22,10 @@ export interface LinkPanelStart {
 interface Props {
   projectSlug: string;
   start: LinkPanelStart;
-  placement: PanelPlacement;
+  /** Where the panel opens: the selection's start, in the viewport. */
+  caretRect: () => DOMRect;
+  scrollElement: HTMLElement | null;
+  width: number;
   onLinkRecord: (target: string, shownText: string) => void;
   onLinkUrl: (url: string, shownText: string) => void;
   onRemove: () => void;
@@ -52,7 +54,9 @@ export function normalizeUrl(input: string): string {
 export function LinkPanel({
   projectSlug,
   start,
-  placement,
+  caretRect,
+  scrollElement,
+  width,
   onLinkRecord,
   onLinkUrl,
   onRemove,
@@ -86,20 +90,12 @@ export function LinkPanel({
   };
 
   return (
-    <div
-      ref={panelRef}
-      role="dialog"
-      aria-label="Link"
-      className={cn(
-        "absolute z-50 flex flex-col overflow-hidden rounded-lg border bg-popover text-sm text-popover-foreground shadow-lg",
-        placement.above && "-translate-y-full",
-      )}
-      style={{
-        top: placement.top,
-        left: placement.left,
-        width: placement.width,
-        maxHeight: placement.maxHeight ?? undefined,
-      }}
+    <CaretPanel
+      caretRect={caretRect}
+      scrollElement={scrollElement}
+      width={width}
+      label="Link"
+      panelRef={panelRef}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.preventDefault();
@@ -175,6 +171,6 @@ export function LinkPanel({
           </Button>
         </div>
       )}
-    </div>
+    </CaretPanel>
   );
 }

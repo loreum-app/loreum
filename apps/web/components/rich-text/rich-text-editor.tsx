@@ -26,6 +26,7 @@ import { referenceKey, splitTarget } from "@loreum/references";
 import { cn } from "@/lib/utils";
 import { openReferenceAt } from "../references/record-search";
 import { RecordPicker, useRecordPicker } from "../references/record-picker";
+import { CaretPanel, caretPanelWidth } from "./caret-panel";
 import {
   useRichTextImages,
   type RichTextImages,
@@ -61,35 +62,18 @@ export interface RichTextEditorProps extends RichTextImages {
   autoFocus?: boolean;
 }
 
-/** Where a panel opened at the caret goes, relative to the editor's box. */
-export interface PanelPlacement {
-  top: number;
-  left: number;
-  width: number;
-  /** The viewport room on the panel's side of the caret, if known. */
-  maxHeight: number | null;
-  /** True when the panel opens above the caret, for lack of room below. */
-  above: boolean;
-}
-
 interface SuggestionState {
   range: Range;
   query: string;
-  placement: PanelPlacement;
+  /** The panel width, measured when the menu opened. */
+  width: number;
 }
 
 interface LinkState {
   start: LinkPanelStart;
   range: Range;
-  placement: PanelPlacement;
+  width: number;
 }
-
-/** Widest a panel at the caret gets; a narrower editor gives its own width. */
-const PANEL_WIDTH = 384;
-/** Room a panel needs below the caret before it opens above it instead. */
-const PANEL_ROOM = 360;
-/** Space kept between a panel and the viewport's edge. */
-const PANEL_MARGIN = 12;
 
 const referenceSuggestionKey = new PluginKey("referenceSuggestions");
 
@@ -537,54 +521,21 @@ export function RichTextEditor({
   }, [editor, suggestionListId, activeOptionId]);
 
   /**
-   * Places a panel at the caret rectangle `rect`: below it, or above when the
-   * viewport has too little room below, and within the editor's width.
+   * The viewport rectangle of document position `pos`, read when a panel is
+   * placed, so the panel follows the text as the page scrolls.
    */
-  const placeAt = (rect: DOMRect | null): PanelPlacement => {
-    const box = wrapperRef.current?.getBoundingClientRect();
-    if (!box || !rect) {
-      return {
-        top: box?.height ?? 0,
-        left: 0,
-        width: PANEL_WIDTH,
-        maxHeight: null,
-        above: false,
-      };
-    }
-    const width = Math.min(PANEL_WIDTH, box.width);
-    const left = Math.max(0, Math.min(rect.left - box.left, box.width - width));
-    const roomBelow = window.innerHeight - rect.bottom - PANEL_MARGIN;
-    const roomAbove = rect.top - PANEL_MARGIN;
-    const above = roomBelow < PANEL_ROOM && roomAbove > roomBelow;
-    return above
-      ? {
-          top: rect.top - box.top - 4,
-          left,
-          width,
-          maxHeight: roomAbove,
-          above,
-        }
-      : {
-          top: rect.bottom - box.top + 4,
-          left,
-          width,
-          maxHeight: roomBelow,
-          above,
-        };
+  const caretRectAt = (pos: number) => () => {
+    if (!editor) return new DOMRect();
+    const at = Math.min(pos, editor.state.doc.content.size);
+    const coords = editor.view.coordsAtPos(at);
+    return new DOMRect(coords.left, coords.top, 0, coords.bottom - coords.top);
   };
 
   const openLink = (kind?: LinkKind) => {
     if (!editor || mode !== "rich") return;
     const { start, range } = linkStartFor(editor, kind);
-    const coords = editor.view.coordsAtPos(range.from);
     setSuggestion(null);
-    setLink({
-      start,
-      range,
-      placement: placeAt(
-        new DOMRect(coords.left, coords.top, 0, coords.bottom - coords.top),
-      ),
-    });
+    setLink({ start, range, width: caretPanelWidth(wrapperRef.current) });
   };
 
   const closeLink = () => {
@@ -711,8 +662,7 @@ export function RichTextEditor({
         setSuggestion((current) => ({
           range: next.range,
           query: next.query,
-          // The menu stays where it opened while the query changes.
-          placement: current?.placement ?? placeAt(next.rect),
+          width: current?.width ?? caretPanelWidth(wrapperRef.current),
         }));
       },
       // The suggestion plugin closes the menu on Escape itself.
@@ -778,8 +728,15 @@ export function RichTextEditor({
         style={{ "--rich-text-rows": rows } as React.CSSProperties}
         // Focus leaving the editor and its menus hides the [[ menu; typing
         // in the same [[ again shows it.
+        // The menu is portalled, so it is checked apart from the editor box.
         onBlur={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget)) setSuggestion(null);
+          const to = e.relatedTarget;
+          if (
+            !e.currentTarget.contains(to) &&
+            !suggestionPanelRef.current?.contains(to)
+          ) {
+            setSuggestion(null);
+          }
         }}
       >
         <Toolbar
@@ -832,20 +789,12 @@ export function RichTextEditor({
         )}
 
         {suggestion && (
-          <div
-            ref={suggestionPanelRef}
-            role="dialog"
-            aria-label="Link to a record"
-            className={cn(
-              "absolute z-50 flex flex-col overflow-hidden rounded-lg border bg-popover text-sm text-popover-foreground shadow-lg",
-              suggestion.placement.above && "-translate-y-full",
-            )}
-            style={{
-              top: suggestion.placement.top,
-              left: suggestion.placement.left,
-              width: suggestion.placement.width,
-              maxHeight: suggestion.placement.maxHeight ?? undefined,
-            }}
+          <CaretPanel
+            caretRect={caretRectAt(suggestion.range.from)}
+            scrollElement={editor?.view.dom ?? null}
+            width={suggestion.width}
+            label="Link to a record"
+            panelRef={suggestionPanelRef}
             // Clicks inside the menu keep the caret in the text, except in
             // the search field, which takes focus to be typed in.
             onMouseDown={(e) => {
@@ -857,14 +806,16 @@ export function RichTextEditor({
               onQueryChange={setSuggestionQuery}
               emptyHint="Nothing in this world matches. Finish with ]] to link it anyway."
             />
-          </div>
+          </CaretPanel>
         )}
 
         {link && (
           <LinkPanel
             projectSlug={projectSlug}
             start={link.start}
-            placement={link.placement}
+            caretRect={caretRectAt(link.range.from)}
+            scrollElement={editor?.view.dom ?? null}
+            width={link.width}
             onLinkRecord={linkRecord}
             onLinkUrl={linkUrl}
             onRemove={removeLink}
