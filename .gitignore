@@ -46,3 +46,5 @@ data/
 
 # Playwright MCP session output (screenshots, console logs, snapshots)
 .playwright-mcp/
+# TypeScript incremental build output
+*.tsbuildinfo
