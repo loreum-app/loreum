@@ -8,6 +8,7 @@ import type {
 import { wikiGet } from "@/lib/wiki-api";
 import {
   EntityRow,
+  builtInTypeColors,
   WikiPageHeader,
   WikiSection,
 } from "@/components/wiki/parts";
@@ -26,6 +27,7 @@ export default async function WorldOverviewPage({ params }: Params) {
     wikiGet<WikiLoreListItem[]>(`/worlds/${slug}/lore`),
   ]);
   if (!world || !entities || !lore) notFound();
+  const typeColors = builtInTypeColors(world.types);
 
   const base = `/worlds/${slug}`;
   const stats = [
@@ -116,7 +118,12 @@ export default async function WorldOverviewPage({ params }: Params) {
         >
           <ul className="divide-y">
             {group.members.slice(0, PREVIEW_ROWS).map((entity) => (
-              <EntityRow key={entity.id} worldSlug={slug} entity={entity} />
+              <EntityRow
+                key={entity.id}
+                worldSlug={slug}
+                entity={entity}
+                typeColors={typeColors}
+              />
             ))}
           </ul>
         </WikiSection>

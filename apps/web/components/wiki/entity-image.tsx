@@ -18,14 +18,19 @@ export interface CustomTypeLook {
   color: string | null;
 }
 
-/** The built-in type's icon, or for a typed item its custom type's icon. */
+/**
+ * The built-in type's icon in its chosen color, or for a typed item its
+ * custom type's icon.
+ */
 function TypeIcon({
   type,
   itemType,
+  builtInColor,
   className,
 }: {
   type: EntityType;
   itemType?: CustomTypeLook | null;
+  builtInColor?: string | null;
   className: string;
 }) {
   if (type === "ITEM" && itemType) {
@@ -40,6 +45,7 @@ function TypeIcon({
   return createElement(ENTITY_TYPE_ICONS[type], {
     "aria-hidden": true,
     className,
+    style: builtInColor ? { color: builtInColor } : undefined,
   });
 }
 
@@ -59,6 +65,7 @@ export function EntityThumb({
   imageUrl,
   type,
   itemType,
+  builtInColor,
   size = "sm",
   className,
 }: {
@@ -66,6 +73,8 @@ export function EntityThumb({
   type: EntityType;
   /** An item's custom type, whose icon and color replace the item icon. */
   itemType?: CustomTypeLook | null;
+  /** The color chosen for a built-in type (CHARACTER, LOCATION, ORGANIZATION). */
+  builtInColor?: string | null;
   size?: keyof typeof SIZES;
   className?: string;
 }) {
@@ -90,7 +99,12 @@ export function EntityThumb({
           className="size-full object-cover"
         />
       ) : (
-        <TypeIcon type={type} itemType={itemType} className={icon} />
+        <TypeIcon
+          type={type}
+          itemType={itemType}
+          builtInColor={builtInColor}
+          className={icon}
+        />
       )}
     </span>
   );

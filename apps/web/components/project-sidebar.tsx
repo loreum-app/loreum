@@ -34,7 +34,8 @@ import {
 } from "@loreum/ui/dropdown-menu";
 import { EntityTypeIcon } from "@/components/entity-type-icon";
 import { useCustomTypes } from "@/lib/custom-types-context";
-import type { ItemTypeWithCount } from "@loreum/types";
+import { useBuiltInTypeColors } from "@/lib/built-in-type-colors-context";
+import type { BuiltInEntityType, ItemTypeWithCount } from "@loreum/types";
 import {
   EditEntityTypeDialog,
   type EditableEntityType,
@@ -58,7 +59,25 @@ import {
   PackageOpen,
   Pencil,
   Trash2,
+  type LucideIcon,
 } from "lucide-react";
+
+/** A built-in type's icon, in the color chosen for it like a custom type's. */
+function BuiltInTypeIcon({
+  icon: Icon,
+  color,
+}: {
+  icon: LucideIcon;
+  color: string | null;
+}) {
+  return (
+    <Icon
+      aria-hidden
+      className="h-4 w-4"
+      style={color ? { color } : undefined}
+    />
+  );
+}
 
 interface ProjectSidebarProps {
   projectSlug: string;
@@ -67,10 +86,30 @@ interface ProjectSidebarProps {
 
 type ItemType = EditableEntityType;
 
-const builtInTypes = [
-  { icon: Users, label: "Characters", href: "entities/characters" },
-  { icon: MapPin, label: "Locations", href: "entities/locations" },
-  { icon: Building2, label: "Organizations", href: "entities/organizations" },
+const builtInTypes: {
+  type: BuiltInEntityType;
+  icon: LucideIcon;
+  label: string;
+  href: string;
+}[] = [
+  {
+    type: "CHARACTER",
+    icon: Users,
+    label: "Characters",
+    href: "entities/characters",
+  },
+  {
+    type: "LOCATION",
+    icon: MapPin,
+    label: "Locations",
+    href: "entities/locations",
+  },
+  {
+    type: "ORGANIZATION",
+    icon: Building2,
+    label: "Organizations",
+    href: "entities/organizations",
+  },
 ];
 
 const otherNav = [
@@ -90,6 +129,7 @@ export function ProjectSidebar({
   const { isMobile, setOpenMobile } = useSidebar();
 
   const { types, upsert, remove } = useCustomTypes();
+  const { colors: builtInColors } = useBuiltInTypeColors();
   const itemTypes = types ?? [];
   const [addingType, setAddingType] = useState(false);
   const [newTypeName, setNewTypeName] = useState("");
@@ -218,7 +258,10 @@ export function ProjectSidebar({
                         />
                       }
                     >
-                      <item.icon className="h-4 w-4" />
+                      <BuiltInTypeIcon
+                        icon={item.icon}
+                        color={builtInColors?.[item.type] ?? null}
+                      />
                       {item.label}
                     </SidebarMenuButton>
                   </SidebarMenuItem>

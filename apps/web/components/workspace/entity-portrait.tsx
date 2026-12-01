@@ -19,7 +19,7 @@ export function EntityPortrait({
   imageUrl: string | null | undefined;
   name: string;
   icon: LucideIcon;
-  /** A custom type's color for the fallback icon. */
+  /** The entity type's chosen color for the fallback icon. */
   iconColor?: string | null;
   className?: string;
 }) {

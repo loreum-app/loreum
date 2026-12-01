@@ -5,6 +5,7 @@ import type {
   WikiEntityArticle,
   WikiEntityListItem,
   WikiTag,
+  WikiTypeNav,
 } from "@loreum/types";
 import {
   formatFieldValue,
@@ -146,12 +147,29 @@ export function entityFacts(entity: WikiEntityListItem): string[] {
   return facts.filter((fact): fact is string => Boolean(fact)).slice(0, 3);
 }
 
+/**
+ * The colors chosen for the built-in types, by entity type, from the world's
+ * type list. Custom types carry their own color on each item.
+ */
+export function builtInTypeColors(
+  types: WikiTypeNav[],
+): Partial<Record<EntityType, string | null>> {
+  return Object.fromEntries(
+    types
+      .filter((t) => t.type !== "ITEM" && t.itemTypeSlug === null)
+      .map((t) => [t.type, t.color]),
+  );
+}
+
 export function EntityRow({
   worldSlug,
   entity,
+  typeColors,
 }: {
   worldSlug: string;
   entity: WikiEntityListItem;
+  /** Built-in type colors, from builtInTypeColors. */
+  typeColors: Partial<Record<EntityType, string | null>>;
 }) {
   const facts = entityFacts(entity);
   return (
@@ -164,6 +182,7 @@ export function EntityRow({
           imageUrl={entity.imageUrl}
           type={entity.type}
           itemType={entity.item?.itemType}
+          builtInColor={typeColors[entity.type]}
         />
         <div className="min-w-0 flex-1">
           <p className="truncate font-medium group-hover:underline group-hover:decoration-signal group-hover:underline-offset-4">

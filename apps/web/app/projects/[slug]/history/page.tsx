@@ -29,6 +29,7 @@ const TARGET_MODELS = [
   { value: "Era", label: "Eras" },
   { value: "ItemType", label: "Entity types" },
   { value: "EntityFieldSchema", label: "Custom fields" },
+  { value: "BuiltInTypeAppearance", label: "Entity type colors" },
   { value: "Plotline", label: "Plotlines" },
   { value: "PlotlineOutline", label: "Plot point order" },
   { value: "PlotPoint", label: "Plot points" },

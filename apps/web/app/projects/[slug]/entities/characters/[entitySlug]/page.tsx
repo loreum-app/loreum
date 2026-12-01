@@ -24,6 +24,7 @@ import { TagsSection } from "@/components/workspace/tags-section";
 import { sectionDraftKey } from "@/components/workspace/section-edit";
 import type { GalleryImage } from "@loreum/types";
 import { Users } from "lucide-react";
+import { useBuiltInTypeColor } from "@/lib/built-in-type-colors-context";
 import type { FieldConfig } from "@/components/entity-facts";
 import {
   CHARACTER_ROLE_OPTIONS,
@@ -125,6 +126,7 @@ const TYPE_ROUTE: Record<string, string> = {
 
 export default function CharacterDetailPage() {
   const params = useParams<{ slug: string; entitySlug: string }>();
+  const iconColor = useBuiltInTypeColor("CHARACTER");
   const router = useRouter();
   const [entity, setEntity] = useState<EntityHub | null>(null);
   useBreadcrumbLabel(entity?.name);
@@ -229,6 +231,7 @@ export default function CharacterDetailPage() {
           entitySlug={entity.slug}
           entityName={entity.name}
           icon={Users}
+          iconColor={iconColor}
           gallery={entity.gallery}
           onChange={(gallery) => {
             setEntity((current) => current && { ...current, gallery });

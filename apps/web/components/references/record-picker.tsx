@@ -14,6 +14,8 @@ import { Input } from "@loreum/ui/input";
 import { cn } from "@/lib/utils";
 import { markdownPlainText } from "@/lib/article-outline";
 import { useOptionalCustomTypes } from "@/lib/custom-types-context";
+import { useOptionalBuiltInTypeColors } from "@/lib/built-in-type-colors-context";
+import type { BuiltInEntityType } from "@loreum/types";
 import { EntityTypeIcon } from "@/components/entity-type-icon";
 import {
   recordTypeOf,
@@ -24,7 +26,10 @@ import {
   type SearchHit,
 } from "./record-search";
 
-/** Icons and colors of the built-in kinds, matching the project sidebar. */
+/**
+ * Icons and default colors of the built-in kinds. A color the owner chose for
+ * a built-in entity type replaces its default, as in the project sidebar.
+ */
 const BUILT_IN_LOOKS: Record<string, { icon: LucideIcon; color: string }> = {
   character: { icon: Users, color: "var(--chart-1)" },
   location: { icon: MapPin, color: "var(--chart-2)" },
@@ -34,15 +39,24 @@ const BUILT_IN_LOOKS: Record<string, { icon: LucideIcon; color: string }> = {
   lore: { icon: ScrollText, color: "var(--chart-5)" },
 };
 
+const CHOOSABLE_COLOR_KEYS: Record<string, BuiltInEntityType> = {
+  character: "CHARACTER",
+  location: "LOCATION",
+  organization: "ORGANIZATION",
+};
+
 function TypeIcon({ type }: { type: RecordType }) {
+  const builtInColors = useOptionalBuiltInTypeColors()?.colors;
   const look = BUILT_IN_LOOKS[type.key];
   if (look) {
     const Icon = look.icon;
+    const entityType = CHOOSABLE_COLOR_KEYS[type.key];
+    const chosen = entityType ? builtInColors?.[entityType] : null;
     return (
       <Icon
         aria-hidden
         className="size-3.5 shrink-0"
-        style={{ color: look.color }}
+        style={{ color: chosen ?? look.color }}
       />
     );
   }
