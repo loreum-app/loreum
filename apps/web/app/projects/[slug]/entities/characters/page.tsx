@@ -2,12 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import Link from "next/link";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
-import { Card, CardHeader, CardTitle, CardDescription } from "@loreum/ui/card";
 import { CreateEntityDialog } from "@/components/dialogs/create-entity-dialog";
 import { EntityFieldSchemaDialog } from "@/components/dialogs/entity-field-schema-dialog";
+import { LoadFailure } from "@/components/load-failure";
+import { EntityList, ListHeader } from "@/components/workspace/entity-list";
 import { Plus, Users } from "lucide-react";
 import type { Entity } from "@loreum/types";
 
@@ -15,15 +15,32 @@ export default function CharactersPage() {
   const params = useParams<{ slug: string }>();
   const [characters, setCharacters] = useState<Entity[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [schemaDialogOpen, setSchemaDialogOpen] = useState(false);
 
   useEffect(() => {
+    let stale = false;
     api<Entity[]>(`/projects/${params.slug}/entities?type=CHARACTER`)
-      .then(setCharacters)
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [params.slug]);
+      .then((data) => {
+        if (stale) return;
+        setCharacters(data);
+        setLoadError(null);
+      })
+      .catch((err: unknown) => {
+        if (stale) return;
+        setLoadError(
+          err instanceof ApiError ? err.message : "Couldn't load characters",
+        );
+      })
+      .finally(() => {
+        if (!stale) setLoading(false);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [params.slug, attempt]);
 
   const handleCreated = (entity: Entity) => {
     setCharacters((prev) =>
@@ -40,60 +57,69 @@ export default function CharactersPage() {
     );
   }
 
-  return (
-    <div className="mx-auto max-w-5xl px-4 py-10">
-      <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1>Characters</h1>
-          <p className="text-sm text-muted-foreground">
-            The people, AIs, and beings in your world
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={() => setSchemaDialogOpen(true)}>
-            Custom Fields
-          </Button>
-          <Button onClick={() => setDialogOpen(true)}>
-            <Plus className="mr-1 h-4 w-4" />
-            New character
-          </Button>
-        </div>
-      </div>
+  if (loadError) {
+    return (
+      <LoadFailure
+        message={loadError}
+        onRetry={() => {
+          setLoading(true);
+          setAttempt((n) => n + 1);
+        }}
+      />
+    );
+  }
 
-      {characters.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-16">
-          <Users className="mb-4 h-10 w-10 text-muted-foreground" />
-          <p className="mb-2 text-lg font-medium">No characters yet</p>
-          <p className="mb-6 text-sm text-muted-foreground">
-            Create your first character to start populating your world
-          </p>
-          <Button onClick={() => setDialogOpen(true)}>
-            <Plus className="mr-1 h-4 w-4" />
-            New character
-          </Button>
-        </div>
-      ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {characters.map((entity) => (
-            <Link
-              key={entity.id}
-              href={`/projects/${params.slug}/entities/characters/${entity.slug}`}
-            >
-              <Card className="transition-colors hover:border-foreground/20">
-                <CardHeader>
-                  <CardTitle className="text-base">{entity.name}</CardTitle>
-                  <CardDescription>
-                    {[entity.character?.role, entity.character?.species]
-                      .filter(Boolean)
-                      .join(" · ") || null}
-                    {entity.summary && ` — ${entity.summary}`}
-                  </CardDescription>
-                </CardHeader>
-              </Card>
-            </Link>
-          ))}
-        </div>
-      )}
+  const newButton = (
+    <Button onClick={() => setDialogOpen(true)}>
+      <Plus />
+      New character
+    </Button>
+  );
+
+  return (
+    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
+      <ListHeader
+        eyebrow="Entities"
+        title="Characters"
+        description="The people, AIs, and beings in your world."
+        count={characters.length}
+        actions={
+          <>
+            <Button variant="outline" onClick={() => setSchemaDialogOpen(true)}>
+              Custom fields
+            </Button>
+            {newButton}
+          </>
+        }
+      />
+
+      <div className="mt-8">
+        {characters.length === 0 ? (
+          <div className="flex flex-col items-center justify-center rounded-xl border border-dashed py-16 text-center">
+            <Users className="mb-4 size-10 text-muted-foreground" />
+            <p className="mb-1 text-lg font-medium">No characters yet</p>
+            <p className="mb-6 text-sm text-muted-foreground">
+              Create your first character to start populating your world.
+            </p>
+            {newButton}
+          </div>
+        ) : (
+          <EntityList
+            icon={Users}
+            noun="characters"
+            rows={characters.map((entity) => ({
+              id: entity.id,
+              href: `/projects/${params.slug}/entities/characters/${entity.slug}`,
+              name: entity.name,
+              summary: entity.summary ?? null,
+              imageUrl: entity.imageUrl ?? null,
+              facts: [entity.character?.role, entity.character?.species].filter(
+                (fact): fact is string => Boolean(fact),
+              ),
+            }))}
+          />
+        )}
+      </div>
 
       <CreateEntityDialog
         open={dialogOpen}

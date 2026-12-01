@@ -19,7 +19,9 @@ import {
 import { LoadFailure } from "@/components/load-failure";
 import { HistorySection } from "@/components/history-section";
 import { LinkedFromSection } from "@/components/references/linked-from";
-import { DetailPageHeader } from "@/components/detail-page-header";
+import { EntityHeader } from "@/components/workspace/entity-header";
+import { SignalPanel } from "@/components/signal-panel";
+import { Users } from "lucide-react";
 import {
   EntityFieldsCard,
   type FieldConfig,
@@ -296,8 +298,11 @@ export default function CharacterDetailPage() {
   );
 
   return (
-    <div className="mx-auto max-w-4xl px-4 py-8">
-      <DetailPageHeader
+    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
+      <EntityHeader
+        kind="Character"
+        icon={Users}
+        imageUrl={entity.imageUrl}
         name={entity.name}
         editName={editName}
         onEditNameChange={setEditName}
@@ -311,140 +316,147 @@ export default function CharacterDetailPage() {
         }}
         onDelete={handleDelete}
         error={error}
-      >
-        <EntityTags tags={entity.entityTags} />
-      </DetailPageHeader>
+        lede={
+          <RichTextSection
+            title="Summary"
+            value={entity.summary}
+            editing={editing}
+            editValue={editSummary}
+            onEditChange={setEditSummary}
+            rows={3}
+            placeholder="A brief summary..."
+            isSummary
+          />
+        }
+        tags={<EntityTags tags={entity.entityTags} />}
+      />
 
-      <div className="space-y-6">
-        <RichTextSection
-          title="Summary"
-          value={entity.summary}
-          editing={editing}
-          editValue={editSummary}
-          onEditChange={setEditSummary}
-          rows={3}
-          placeholder="A brief summary..."
-          isSummary
-        />
-
-        {/* Character Details */}
-        <EntityFieldsCard
-          title="Character Details"
-          fields={CHARACTER_FIELDS}
-          values={
-            editing
-              ? {
-                  status: editStatus,
-                  species: editSpecies,
-                  age: editAge,
-                  role: editRole,
+      <div className="mt-10 grid gap-10 lg:grid-cols-[minmax(0,1fr)_19rem]">
+        {/* The rail comes first on small screens: the facts before the prose. */}
+        <aside className="lg:col-start-2 lg:row-start-1">
+          <div className="lg:sticky lg:top-6">
+            <SignalPanel label="Dossier">
+              <EntityFieldsCard
+                variant="rail"
+                title="Character details"
+                fields={CHARACTER_FIELDS}
+                values={
+                  editing
+                    ? {
+                        status: editStatus,
+                        species: editSpecies,
+                        age: editAge,
+                        role: editRole,
+                      }
+                    : {
+                        status: entity.character?.status,
+                        species: entity.character?.species,
+                        age: entity.character?.age,
+                        role: entity.character?.role,
+                      }
                 }
-              : {
-                  status: entity.character?.status,
-                  species: entity.character?.species,
-                  age: entity.character?.age,
-                  role: entity.character?.role,
-                }
-          }
-          editing={editing}
-          onChange={(key, value) => {
-            const setters: Record<string, (v: string) => void> = {
-              status: setEditStatus,
-              species: setEditSpecies,
-              age: setEditAge,
-              role: setEditRole,
-            };
-            setters[key]?.(value);
-          }}
-        />
+                editing={editing}
+                onChange={(key, value) => {
+                  const setters: Record<string, (v: string) => void> = {
+                    status: setEditStatus,
+                    species: setEditSpecies,
+                    age: setEditAge,
+                    role: setEditRole,
+                  };
+                  setters[key]?.(value);
+                }}
+              />
+              <CustomFieldsSection
+                variant="rail"
+                projectSlug={params.slug}
+                entityType="CHARACTER"
+                customFields={entity.character?.customFields ?? {}}
+                editing={editing}
+                editCustomFields={editCustomFields}
+                onEditCustomFieldsChange={setEditCustomFields}
+                onSchemaKeysChange={setCustomFieldKeys}
+              />
+            </SignalPanel>
+          </div>
+        </aside>
 
-        <CustomFieldsSection
-          projectSlug={params.slug}
-          entityType="CHARACTER"
-          customFields={entity.character?.customFields ?? {}}
-          editing={editing}
-          editCustomFields={editCustomFields}
-          onEditCustomFieldsChange={setEditCustomFields}
-          onSchemaKeysChange={setCustomFieldKeys}
-        />
+        <div className="min-w-0 space-y-10 lg:col-start-1 lg:row-start-1">
+          <RichTextSection
+            title="Description"
+            value={entity.description}
+            editing={editing}
+            editValue={editDescription}
+            onEditChange={setEditDescription}
+            placeholder="Detailed description..."
+          />
+          <RichTextSection
+            title="Backstory"
+            value={entity.backstory}
+            editing={editing}
+            editValue={editBackstory}
+            onEditChange={setEditBackstory}
+            placeholder="Character backstory..."
+          />
+          <RichTextSection
+            title="Voice notes"
+            value={entity.character?.voiceNotes ?? null}
+            editing={editing}
+            editValue={editVoiceNotes}
+            onEditChange={setEditVoiceNotes}
+            rows={4}
+            placeholder="Speech patterns, verbal tics, vocabulary level..."
+            privateNote="Private. Used by your AI, never shown on the public wiki."
+          />
 
-        <RichTextSection
-          title="Voice Notes"
-          value={entity.character?.voiceNotes ?? null}
-          editing={editing}
-          editValue={editVoiceNotes}
-          onEditChange={setEditVoiceNotes}
-          rows={4}
-          placeholder="Speech patterns, verbal tics, vocabulary level..."
-        />
+          <RelationshipsSection
+            relationships={allRelationships}
+            projectSlug={params.slug}
+            onChanged={() => setReloadKey((k) => k + 1)}
+          />
+          <TimelineSection
+            events={entity.timelineEventEntities}
+            projectSlug={params.slug}
+          />
+          <LoreSection
+            articles={entity.loreArticleEntities}
+            projectSlug={params.slug}
+          />
 
-        <RichTextSection
-          title="Description"
-          value={entity.description}
-          editing={editing}
-          editValue={editDescription}
-          onEditChange={setEditDescription}
-          placeholder="Detailed description..."
-        />
-        <RichTextSection
-          title="Backstory"
-          value={entity.backstory}
-          editing={editing}
-          editValue={editBackstory}
-          onEditChange={setEditBackstory}
-          placeholder="Character backstory..."
-        />
+          <RichTextSection
+            title="Secrets"
+            value={entity.secrets}
+            editing={editing}
+            editValue={editSecrets}
+            onEditChange={setEditSecrets}
+            rows={4}
+            placeholder="Hidden information..."
+            privateNote="Private. Never shown on the public wiki."
+          />
+          <RichTextSection
+            title="Notes"
+            value={entity.notes}
+            editing={editing}
+            editValue={editNotes}
+            onEditChange={setEditNotes}
+            rows={4}
+            placeholder="Personal notes..."
+          />
 
-        <RelationshipsSection
-          relationships={allRelationships}
-          projectSlug={params.slug}
-          onChanged={() => setReloadKey((k) => k + 1)}
-        />
-        <TimelineSection
-          events={entity.timelineEventEntities}
-          projectSlug={params.slug}
-        />
-        <LoreSection
-          articles={entity.loreArticleEntities}
-          projectSlug={params.slug}
-        />
+          <LinkedFromSection
+            projectSlug={params.slug}
+            targetModel="Entity"
+            targetId={entity.id}
+            reloadKey={historyKey}
+          />
 
-        <RichTextSection
-          title="Secrets"
-          value={entity.secrets}
-          editing={editing}
-          editValue={editSecrets}
-          onEditChange={setEditSecrets}
-          rows={4}
-          placeholder="Hidden information..."
-        />
-        <RichTextSection
-          title="Notes"
-          value={entity.notes}
-          editing={editing}
-          editValue={editNotes}
-          onEditChange={setEditNotes}
-          rows={4}
-          placeholder="Personal notes..."
-        />
-
-        <LinkedFromSection
-          projectSlug={params.slug}
-
-          targetModel="Entity"
-
-          targetId={entity.id}
-
-          reloadKey={historyKey}
-        />
-
-        <HistorySection
-          projectSlug={params.slug}
-          targetModel="Entity"
-          targetId={entity.id}
-          reloadKey={historyKey}
-          onUndone={() => setReloadKey((k) => k + 1)}
-        />
+          <HistorySection
+            projectSlug={params.slug}
+            targetModel="Entity"
+            targetId={entity.id}
+            reloadKey={historyKey}
+            onUndone={() => setReloadKey((k) => k + 1)}
+          />
+        </div>
       </div>
     </div>
   );

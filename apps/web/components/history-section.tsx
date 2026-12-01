@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { api, ApiError } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@loreum/ui/card";
+import { WorkspaceSection } from "@/components/workspace/section";
 import { History, Undo2 } from "lucide-react";
 import {
   UndoPreviewDialog,
@@ -123,14 +123,8 @@ export function HistorySection({
 
   if (loadError && !data) {
     return (
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <History className="h-4 w-4" />
-            Change History
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="flex items-center justify-between gap-3 text-sm">
+      <WorkspaceSection title="Change history" icon={History}>
+        <div className="flex items-center justify-between gap-3 text-sm">
           <span className="text-destructive">{loadError}</span>
           <Button
             size="sm"
@@ -139,8 +133,8 @@ export function HistorySection({
           >
             Retry
           </Button>
-        </CardContent>
-      </Card>
+        </div>
+      </WorkspaceSection>
     );
   }
 
@@ -149,22 +143,20 @@ export function HistorySection({
   const totalPages = Math.ceil(data.total / PAGE_SIZE);
 
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <History className="h-4 w-4" />
-            Change History
-          </CardTitle>
-          <Link
-            href={`/projects/${projectSlug}/history?targetModel=${targetModel}`}
-            className="text-xs text-muted-foreground hover:underline"
-          >
-            View all
-          </Link>
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-2">
+    <WorkspaceSection
+      title="Change history"
+      icon={History}
+      count={data.total}
+      action={
+        <Link
+          href={`/projects/${projectSlug}/history?targetModel=${targetModel}`}
+          className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+        >
+          View all
+        </Link>
+      }
+    >
+      <div className="space-y-2">
         {data.entries.map((entry) => {
           const isUndone = !!entry.undoneByEntryId;
           const canUndo =
@@ -237,7 +229,7 @@ export function HistorySection({
             </div>
           </div>
         )}
-      </CardContent>
+      </div>
 
       <UndoPreviewDialog
         entry={previewEntry}
@@ -247,6 +239,6 @@ export function HistorySection({
         confirming={undoing}
         error={undoError}
       />
-    </Card>
+    </WorkspaceSection>
   );
 }

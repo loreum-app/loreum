@@ -27,6 +27,8 @@ interface EntityFieldsCardProps {
   values: Record<string, string | null | undefined>;
   editing: boolean;
   onChange?: (key: string, value: string) => void;
+  /** "rail": label/value rows for an entity's side panel, no card. */
+  variant?: "card" | "rail";
 }
 
 export type { FieldConfig };
@@ -37,7 +39,85 @@ export function EntityFieldsCard({
   values,
   editing,
   onChange,
+  variant = "card",
 }: EntityFieldsCardProps) {
+  const displayOf = (field: FieldConfig) => {
+    const raw = values[field.key] ?? "";
+    return field.type === "select" && field.options
+      ? (field.options.find((o) => o.value === raw)?.label ?? raw)
+      : raw;
+  };
+
+  const input = (field: FieldConfig) =>
+    field.type === "select" && field.options ? (
+      <Select
+        value={values[field.key] ?? ""}
+        onValueChange={(v) => v && onChange?.(field.key, v)}
+      >
+        <SelectTrigger id={`entity-field-${field.key}`} className="w-full">
+          <SelectValue
+            placeholder={
+              field.placeholder ?? `Select ${field.label.toLowerCase()}`
+            }
+          />
+        </SelectTrigger>
+        <SelectContent>
+          {field.options.map((opt) => (
+            <SelectItem key={opt.value} value={opt.value}>
+              {opt.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    ) : (
+      <Input
+        id={`entity-field-${field.key}`}
+        value={values[field.key] ?? ""}
+        onChange={(e) => onChange?.(field.key, e.target.value)}
+        placeholder={field.placeholder}
+      />
+    );
+
+  if (variant === "rail") {
+    if (editing) {
+      return (
+        <div className="space-y-3 p-4">
+          {fields.map((field) => (
+            <div key={field.key} className="space-y-1">
+              <Label htmlFor={`entity-field-${field.key}`}>{field.label}</Label>
+              {input(field)}
+            </div>
+          ))}
+        </div>
+      );
+    }
+    const populated = fields.filter((f) => values[f.key]);
+    if (populated.length === 0) {
+      return (
+        <p className="p-4 text-sm text-muted-foreground">
+          No details yet. Use Edit to add them.
+        </p>
+      );
+    }
+    return (
+      <dl className="divide-y text-sm">
+        {populated.map((field) => (
+          <div
+            key={field.key}
+            className="flex items-baseline justify-between gap-4 px-4 py-2.5"
+          >
+            <dt className="text-muted-foreground">{field.label}</dt>
+            <dd
+              className={`text-right font-medium${field.capitalize ? " capitalize" : ""}`}
+            >
+              {displayOf(field)}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    );
+  }
+
   if (editing) {
     return (
       <Card>

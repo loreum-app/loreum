@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import { api, ApiError } from "@/lib/api";
+import { SignalDot } from "@/components/signal-panel";
 import {
   Sidebar,
   SidebarContent,
@@ -184,9 +185,15 @@ export function ProjectSidebar({
           <SidebarMenuItem>
             <SidebarMenuButton
               render={<Link href={basePath} onClick={handleNavClick} />}
-              className="font-semibold"
+              className="h-auto flex-col items-start gap-1 py-2"
             >
-              {projectName}
+              <span className="eyebrow flex items-center gap-2 text-muted-foreground">
+                <SignalDot />
+                World
+              </span>
+              <span className="w-full truncate font-display text-base font-semibold tracking-[-0.02em]">
+                {projectName}
+              </span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
@@ -196,6 +203,7 @@ export function ProjectSidebar({
         <SidebarGroup>
           <Collapsible defaultOpen className="group/entities">
             <SidebarGroupLabel
+              className="eyebrow"
               render={
                 <CollapsibleTrigger className="flex w-full items-center justify-between" />
               }
@@ -349,7 +357,7 @@ export function ProjectSidebar({
 
         {/* Other nav */}
         <SidebarGroup>
-          <SidebarGroupLabel>World</SidebarGroupLabel>
+          <SidebarGroupLabel className="eyebrow">World</SidebarGroupLabel>
           <SidebarMenu>
             {otherNav.map((item) => {
               const fullPath = `${basePath}/${item.href}`;

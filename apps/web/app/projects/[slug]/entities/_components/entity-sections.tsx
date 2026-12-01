@@ -5,7 +5,7 @@ import Link from "next/link";
 import { api } from "@/lib/api";
 import type { Relationship as FullRelationship } from "@loreum/types";
 import { EditRelationshipDialog } from "@/components/edit-relationship-dialog";
-import { Card, CardContent, CardHeader, CardTitle } from "@loreum/ui/card";
+import { WorkspaceSection } from "@/components/workspace/section";
 import { useParams } from "next/navigation";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
@@ -194,52 +194,48 @@ function RelationshipList({
 }) {
   if (!relationships.length) return null;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Network className="h-4 w-4" />
-          Relationships ({relationships.length})
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className="space-y-2">
-          {relationships.map((rel) => (
-            <div key={rel.id} className="rounded-md border p-3 text-sm">
-              {/*
-               * Two separate targets: the name goes to the other entity, the
-               * label opens this relationship. They used to share one link, so
-               * clicking the label navigated away instead of editing.
-               */}
-              <div className="flex items-center gap-2">
-                <Link
-                  href={`/projects/${projectSlug}/${TYPE_ROUTE[rel.otherEntity.type] ?? "entities"}/${rel.otherEntity.slug}`}
-                  className="font-medium hover:underline"
-                >
-                  {rel.otherEntity.name}
-                </Link>
-                {rel.bidirectional ? (
-                  <ArrowLeftRight className="h-3 w-3 shrink-0 text-muted-foreground" />
-                ) : (
-                  <ArrowRight className="h-3 w-3 shrink-0 text-muted-foreground" />
-                )}
-                <button
-                  type="button"
-                  onClick={() => onEdit(rel)}
-                  className="text-muted-foreground hover:text-foreground hover:underline"
-                >
-                  {rel.label}
-                </button>
-              </div>
-              {rel.description && (
-                <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-                  {rel.description}
-                </p>
+    <WorkspaceSection
+      title="Relationships"
+      icon={Network}
+      count={relationships.length}
+    >
+      <ul className="divide-y rounded-xl border">
+        {relationships.map((rel) => (
+          <li key={rel.id} className="px-4 py-3 text-sm">
+            {/*
+             * Two separate targets: the name goes to the other entity, the
+             * label opens this relationship. They used to share one link, so
+             * clicking the label navigated away instead of editing.
+             */}
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href={`/projects/${projectSlug}/${TYPE_ROUTE[rel.otherEntity.type] ?? "entities"}/${rel.otherEntity.slug}`}
+                className="font-medium underline decoration-border underline-offset-4 hover:decoration-signal"
+              >
+                {rel.otherEntity.name}
+              </Link>
+              {rel.bidirectional ? (
+                <ArrowLeftRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+              ) : (
+                <ArrowRight className="h-3 w-3 shrink-0 text-muted-foreground" />
               )}
+              <button
+                type="button"
+                onClick={() => onEdit(rel)}
+                className="rounded-md px-1.5 py-0.5 font-mono text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                {rel.label}
+              </button>
             </div>
-          ))}
-        </div>
-      </CardContent>
-    </Card>
+            {rel.description && (
+              <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                {rel.description}
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
+    </WorkspaceSection>
   );
 }
 
@@ -254,30 +250,23 @@ export function TimelineSection({
 }) {
   if (!events.length) return null;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Clock className="h-4 w-4" />
-          Timeline ({events.length})
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className="space-y-2">
-          {events.map((link) => (
+    <WorkspaceSection title="Timeline" icon={Clock} count={events.length}>
+      <ul className="divide-y rounded-xl border">
+        {events.map((link) => (
+          <li key={link.timelineEvent.id}>
             <Link
-              key={link.timelineEvent.id}
               href={`/projects/${projectSlug}/timeline`}
-              className="flex items-center justify-between rounded-md p-2 text-sm hover:bg-muted"
+              className="flex items-center justify-between gap-4 px-4 py-3 text-sm transition-colors hover:bg-muted/50"
             >
               <span className="font-medium">{link.timelineEvent.name}</span>
-              <span className="text-xs text-muted-foreground">
+              <span className="shrink-0 font-mono text-xs text-muted-foreground">
                 {link.timelineEvent.date}
               </span>
             </Link>
-          ))}
-        </div>
-      </CardContent>
-    </Card>
+          </li>
+        ))}
+      </ul>
+    </WorkspaceSection>
   );
 }
 
@@ -292,32 +281,25 @@ export function LoreSection({
 }) {
   if (!articles.length) return null;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <ScrollText className="h-4 w-4" />
-          Lore ({articles.length})
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className="space-y-2">
-          {articles.map((link) => (
+    <WorkspaceSection title="Lore" icon={ScrollText} count={articles.length}>
+      <ul className="divide-y rounded-xl border">
+        {articles.map((link) => (
+          <li key={link.loreArticle.id}>
             <Link
-              key={link.loreArticle.id}
               href={`/projects/${projectSlug}/lore/${link.loreArticle.slug}`}
-              className="flex items-center justify-between rounded-md p-2 text-sm hover:bg-muted"
+              className="flex items-center justify-between gap-4 px-4 py-3 text-sm transition-colors hover:bg-muted/50"
             >
               <span className="font-medium">{link.loreArticle.title}</span>
               {link.loreArticle.category && (
-                <span className="text-xs text-muted-foreground">
+                <span className="shrink-0 text-xs text-muted-foreground">
                   {link.loreArticle.category}
                 </span>
               )}
             </Link>
-          ))}
-        </div>
-      </CardContent>
-    </Card>
+          </li>
+        ))}
+      </ul>
+    </WorkspaceSection>
   );
 }
 
@@ -332,6 +314,7 @@ export function RichTextSection({
   rows = 6,
   placeholder,
   isSummary,
+  privateNote,
 }: {
   title: string;
   value: string | null;
@@ -340,31 +323,34 @@ export function RichTextSection({
   onEditChange: (v: string) => void;
   rows?: number;
   placeholder?: string;
+  /** Renders as the record's lede: no heading, larger muted text. */
   isSummary?: boolean;
+  /** Marks content the public wiki never shows. */
+  privateNote?: string;
 }) {
   const { slug } = useParams<{ slug: string }>();
 
   if (editing) {
+    const field = (
+      <>
+        <ReferenceTextarea
+          projectSlug={slug}
+          aria-label={title}
+          value={editValue}
+          onValueChange={onEditChange}
+          rows={rows}
+          placeholder={placeholder}
+        />
+        <p className="mt-1.5 text-xs text-muted-foreground">
+          Type [[ to link to a character, place, or anything else in this world.
+        </p>
+      </>
+    );
+    if (isSummary) return <div>{field}</div>;
     return (
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">{title}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <ReferenceTextarea
-            projectSlug={slug}
-            aria-label={title}
-            value={editValue}
-            onValueChange={onEditChange}
-            rows={rows}
-            placeholder={placeholder}
-          />
-          <p className="mt-1.5 text-xs text-muted-foreground">
-            Type [[ to link to a character, place, or anything else in this
-            world.
-          </p>
-        </CardContent>
-      </Card>
+      <WorkspaceSection title={title} privateNote={privateNote}>
+        {field}
+      </WorkspaceSection>
     );
   }
 
@@ -372,29 +358,20 @@ export function RichTextSection({
 
   if (isSummary) {
     return (
-      <Card>
-        <CardContent>
-          <ProjectReferenceMarkdown
-            projectSlug={slug}
-            className="text-muted-foreground"
-          >
-            {value}
-          </ProjectReferenceMarkdown>
-        </CardContent>
-      </Card>
+      <ProjectReferenceMarkdown
+        projectSlug={slug}
+        className="text-lg leading-relaxed text-muted-foreground"
+      >
+        {value}
+      </ProjectReferenceMarkdown>
     );
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">{title}</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <ProjectReferenceMarkdown projectSlug={slug}>
-          {value}
-        </ProjectReferenceMarkdown>
-      </CardContent>
-    </Card>
+    <WorkspaceSection title={title} privateNote={privateNote}>
+      <ProjectReferenceMarkdown projectSlug={slug} className="max-w-[72ch]">
+        {value}
+      </ProjectReferenceMarkdown>
+    </WorkspaceSection>
   );
 }
