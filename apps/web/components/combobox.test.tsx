@@ -1,0 +1,142 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { Combobox, type ComboboxOption } from "@loreum/ui/combobox";
+
+// The shared picker lives in @loreum/ui, which has no test runner of its own.
+
+const LOCATIONS: ComboboxOption[] = [
+  { value: "harbor", label: "Harbor" },
+  { value: "the-archive", label: "The Archive", sublabel: "Year 20 AR" },
+];
+
+function renderCombobox(
+  props: Partial<React.ComponentProps<typeof Combobox>> = {},
+) {
+  const onValueChange = vi.fn();
+  render(
+    <Combobox
+      options={LOCATIONS}
+      value=""
+      onValueChange={onValueChange}
+      placeholder="Link a location..."
+      searchPlaceholder="Search locations..."
+      {...props}
+    />,
+  );
+  return { onValueChange };
+}
+
+/** Opens the picker and returns its popup, which the trigger's label would otherwise shadow. */
+function openPopup(triggerName: string) {
+  fireEvent.click(screen.getByRole("button", { name: triggerName }));
+  return within(screen.getByRole("dialog"));
+}
+
+describe("Combobox", () => {
+  it("clears the selection from the clear row while a value is selected", () => {
+    const { onValueChange } = renderCombobox({ value: "harbor" });
+    openPopup("Harbor");
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+
+    expect(onValueChange).toHaveBeenCalledTimes(1);
+    expect(onValueChange).toHaveBeenCalledWith("");
+  });
+
+  it("offers no clear row when nothing is selected", () => {
+    renderCombobox();
+    openPopup("Link a location...");
+
+    expect(
+      screen.queryByRole("button", { name: "Clear selection" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the selection when the selected option is chosen again", () => {
+    const { onValueChange } = renderCombobox({ value: "harbor" });
+    const popup = openPopup("Harbor");
+
+    fireEvent.click(popup.getByRole("button", { name: "Harbor" }));
+
+    expect(onValueChange).toHaveBeenCalledTimes(1);
+    expect(onValueChange).toHaveBeenCalledWith("harbor");
+  });
+
+  it("shows the create row before anything is typed and creates with an empty name", () => {
+    const onCreate = vi.fn();
+    renderCombobox({ onCreate, createLabel: "New location" });
+    openPopup("Link a location...");
+
+    fireEvent.click(screen.getByRole("button", { name: "New location" }));
+
+    expect(onCreate).toHaveBeenCalledTimes(1);
+    expect(onCreate).toHaveBeenCalledWith("");
+  });
+
+  it("names the typed search text in the create row and creates with it trimmed", () => {
+    const onCreate = vi.fn();
+    renderCombobox({ onCreate, createLabel: "New location" });
+    openPopup("Link a location...");
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Search locations..." }),
+      {
+        target: { value: "  Sunken Crown " },
+      },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "New location “Sunken Crown”" }),
+    );
+
+    expect(onCreate).toHaveBeenCalledTimes(1);
+    expect(onCreate).toHaveBeenCalledWith("Sunken Crown");
+  });
+
+  it("keeps the create row when the search matches nothing", () => {
+    renderCombobox({ onCreate: vi.fn(), createLabel: "New location" });
+    openPopup("Link a location...");
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Search locations..." }),
+      {
+        target: { value: "Nowhere" },
+      },
+    );
+
+    expect(screen.getByText("No results found.")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "New location “Nowhere”" }),
+    ).toBeInTheDocument();
+  });
+
+  it("offers no create row when the caller cannot create", () => {
+    renderCombobox();
+    openPopup("Link a location...");
+
+    expect(
+      screen.queryByRole("button", { name: /^New/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("moves focus from the search box through the rows with the arrow keys", () => {
+    renderCombobox({
+      value: "harbor",
+      onCreate: vi.fn(),
+      createLabel: "New location",
+    });
+    const popup = openPopup("Harbor");
+    const search = popup.getByRole("textbox", { name: "Search locations..." });
+
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    expect(
+      screen.getByRole("button", { name: "Clear selection" }),
+    ).toHaveFocus();
+
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(popup.getByRole("button", { name: "Harbor" })).toHaveFocus();
+
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+    expect(search).toHaveFocus();
+  });
+});

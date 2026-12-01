@@ -113,4 +113,46 @@ describe("ReferenceMarkdown", () => {
       "https://example.com",
     );
   });
+
+  it("loads uploaded images through the resolver and shows their captions", () => {
+    render(
+      <ReferenceMarkdown
+        resolutions={{}}
+        hrefFor={hrefFor}
+        resolveImageSrc={(id) => `/files/${id}`}
+      >
+        {"![The harbour at dusk](image:abc123)"}
+      </ReferenceMarkdown>,
+    );
+    expect(
+      screen.getByRole("img", { name: "The harbour at dusk" }),
+    ).toHaveAttribute("src", "/files/abc123");
+    expect(screen.getByText("The harbour at dusk")).toHaveClass(
+      "markdown-figure-caption",
+    );
+  });
+
+  it("shows the caption in place of an uploaded image it cannot load", () => {
+    const { container } = render(
+      <ReferenceMarkdown resolutions={{}} hrefFor={hrefFor}>
+        {"![The harbour at dusk](image:abc123)"}
+      </ReferenceMarkdown>,
+    );
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByText("The harbour at dusk")).toHaveClass(
+      "markdown-image-missing",
+    );
+  });
+
+  it("loads images with ordinary URLs as written", () => {
+    render(
+      <ReferenceMarkdown resolutions={{}} hrefFor={hrefFor}>
+        {"![Map](https://example.com/map.png)"}
+      </ReferenceMarkdown>,
+    );
+    expect(screen.getByRole("img", { name: "Map" })).toHaveAttribute(
+      "src",
+      "https://example.com/map.png",
+    );
+  });
 });

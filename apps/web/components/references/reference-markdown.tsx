@@ -1,5 +1,9 @@
 import Link from "next/link";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, {
+  defaultUrlTransform,
+  type Components,
+  type UrlTransform,
+} from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   parseReferences,
@@ -13,6 +17,7 @@ import type {
   ReferenceResolutions,
   ReferenceTarget,
 } from "@loreum/types";
+import { IMAGE_SOURCE_PREFIX, imageUrlFor } from "./image-source";
 import "../markdown.css";
 
 /*
@@ -109,7 +114,11 @@ export function referenceText(
   return reference.target;
 }
 
-function brokenReason(target: string, resolution: ReferenceResolution): string {
+/** Why a reference does not link, for its tooltip. */
+export function brokenReason(
+  target: string,
+  resolution: ReferenceResolution,
+): string {
   if (resolution.status === "ambiguous") {
     const options = resolution.candidates
       .map((c) => `${c.name} (${(c.itemTypeName ?? c.kind).toLowerCase()})`)
@@ -124,22 +133,58 @@ export interface ReferenceMarkdownProps {
   /** Resolutions by written target. While undefined, references show as plain text. */
   resolutions?: ReferenceResolutions;
   hrefFor: (target: ReferenceTarget) => string;
+  /** The URL for an uploaded image, written as ![caption](image:<id>). */
+  resolveImageSrc?: (imageId: string) => string;
   className?: string;
 }
+
+// react-markdown drops URLs with unknown schemes; uploaded images use "image:".
+const urlTransform: UrlTransform = (url, key, node) =>
+  key === "src" && node.tagName === "img" && url.startsWith(IMAGE_SOURCE_PREFIX)
+    ? url
+    : defaultUrlTransform(url);
 
 export function ReferenceMarkdown({
   children,
   resolutions,
   hrefFor,
+  resolveImageSrc,
   className,
 }: ReferenceMarkdownProps) {
   const { text, refs, raw } = tokenize(children);
 
   const components: Components = {
-    a({ href, children: content, ...props }) {
+    img({ src, alt, title }) {
+      const url =
+        typeof src === "string" ? imageUrlFor(src, resolveImageSrc) : null;
+      const caption = alt?.trim() ?? "";
+      if (!url) {
+        return (
+          <span className="markdown-image-missing">
+            {caption || "Image not available"}
+          </span>
+        );
+      }
+      // Markdown puts images inside paragraphs, so the figure is built from
+      // spans. The caption shows the alt text, which screen readers already
+      // announce from the image.
+      return (
+        <span className="markdown-figure">
+          {/* eslint-disable-next-line @next/next/no-img-element -- images from any source, sized by CSS */}
+          <img src={url} alt={caption} title={title ?? undefined} />
+          {caption && (
+            <span className="markdown-figure-caption" aria-hidden="true">
+              {caption}
+            </span>
+          )}
+        </span>
+      );
+    },
+    // Only real attributes reach the DOM; react-markdown also passes `node`.
+    a({ href, title, children: content }) {
       if (!href?.startsWith(REF_HREF)) {
         return (
-          <a href={href} {...props}>
+          <a href={href} title={title}>
             {content}
           </a>
         );
@@ -174,6 +219,7 @@ export function ReferenceMarkdown({
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkReferences(raw)]}
         components={components}
+        urlTransform={urlTransform}
       >
         {text}
       </ReactMarkdown>

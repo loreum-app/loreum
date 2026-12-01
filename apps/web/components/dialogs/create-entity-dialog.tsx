@@ -79,6 +79,11 @@ interface CreateEntityDialogProps {
   itemTypeId?: string;
   /** The custom type's fields: required ones are asked for up front. */
   itemFieldSchema?: FieldDefinition[];
+  /**
+   * Starting name, e.g. text typed into a picker. Read on mount only, so give
+   * the dialog a new `key` when it changes.
+   */
+  initialName?: string;
   onCreated: (entity: Entity) => void;
 }
 
@@ -91,9 +96,10 @@ export function CreateEntityDialog({
   defaultType,
   itemTypeId,
   itemFieldSchema = NO_FIELDS,
+  initialName,
   onCreated,
 }: CreateEntityDialogProps) {
-  const [name, setName] = useState("");
+  const [name, setName] = useState(initialName ?? "");
   const [summary, setSummary] = useState("");
   const [type, setType] = useState<EntityType>(defaultType ?? "CHARACTER");
   const [submitting, setSubmitting] = useState(false);
@@ -354,12 +360,13 @@ export function CreateEntityDialog({
                   <Label>Status</Label>
                   <Select
                     value={charStatus}
-                    onValueChange={(v) => v && setCharStatus(v)}
+                    onValueChange={(v) => setCharStatus(v ?? "")}
                   >
                     <SelectTrigger>
                       <SelectValue placeholder="Status" />
                     </SelectTrigger>
                     <SelectContent>
+                      <SelectItem value={null}>None</SelectItem>
                       {STATUS_OPTIONS.map((o) => (
                         <SelectItem key={o} value={o}>
                           {o}
@@ -372,12 +379,13 @@ export function CreateEntityDialog({
                   <Label>Species</Label>
                   <Select
                     value={charSpecies}
-                    onValueChange={(v) => v && setCharSpecies(v)}
+                    onValueChange={(v) => setCharSpecies(v ?? "")}
                   >
                     <SelectTrigger>
                       <SelectValue placeholder="Species" />
                     </SelectTrigger>
                     <SelectContent>
+                      <SelectItem value={null}>None</SelectItem>
                       {SPECIES_OPTIONS.map((o) => (
                         <SelectItem key={o} value={o}>
                           {o}
@@ -398,12 +406,13 @@ export function CreateEntityDialog({
                   <Label>Role</Label>
                   <Select
                     value={charRole}
-                    onValueChange={(v) => v && setCharRole(v)}
+                    onValueChange={(v) => setCharRole(v ?? "")}
                   >
                     <SelectTrigger>
                       <SelectValue placeholder="Role" />
                     </SelectTrigger>
                     <SelectContent>
+                      <SelectItem value={null}>None</SelectItem>
                       {ROLE_OPTIONS.map((o) => (
                         <SelectItem key={o} value={o}>
                           {o}
@@ -430,12 +439,13 @@ export function CreateEntityDialog({
                   <Label>Condition</Label>
                   <Select
                     value={locCondition}
-                    onValueChange={(v) => v && setLocCondition(v)}
+                    onValueChange={(v) => setLocCondition(v ?? "")}
                   >
                     <SelectTrigger>
                       <SelectValue placeholder="Condition" />
                     </SelectTrigger>
                     <SelectContent>
+                      <SelectItem value={null}>None</SelectItem>
                       {CONDITION_OPTIONS.map((o) => (
                         <SelectItem key={o} value={o}>
                           {o.replace(/_/g, " ")}
@@ -455,12 +465,13 @@ export function CreateEntityDialog({
                     <Label>Status</Label>
                     <Select
                       value={orgStatus}
-                      onValueChange={(v) => v && setOrgStatus(v)}
+                      onValueChange={(v) => setOrgStatus(v ?? "")}
                     >
                       <SelectTrigger>
                         <SelectValue placeholder="Status" />
                       </SelectTrigger>
                       <SelectContent>
+                        <SelectItem value={null}>None</SelectItem>
                         {ORG_STATUS_OPTIONS.map((o) => (
                           <SelectItem key={o} value={o}>
                             {o}

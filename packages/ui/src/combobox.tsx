@@ -3,7 +3,7 @@
 import * as React from "react";
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { cn } from "./lib/utils";
-import { CheckIcon, ChevronsUpDown, Plus, Search } from "lucide-react";
+import { CheckIcon, ChevronsUpDown, Plus, Search, X } from "lucide-react";
 
 export interface ComboboxOption {
   value: string;
@@ -13,16 +13,29 @@ export interface ComboboxOption {
 
 interface ComboboxProps {
   options: ComboboxOption[];
+  /** The selected option's value, or "" for no selection. */
   value: string;
+  /** Called with the chosen option's value, or "" when the selection is cleared. */
   onValueChange: (value: string) => void;
   placeholder?: string;
   searchPlaceholder?: string;
   emptyMessage?: string;
+  /** Label of the row that clears the selection. The row shows while a value is set. */
+  clearLabel?: string;
+  /**
+   * Enables a create row at the end of the list. Called with the trimmed
+   * search text, which is "" when nothing was typed. The combobox closes; the
+   * caller creates the item, adds it to `options`, and selects it.
+   */
   onCreate?: (query: string) => void;
+  /** Text of the create row, e.g. "New location". The search text is appended in quotes. */
   createLabel?: string;
   className?: string;
   disabled?: boolean;
 }
+
+const rowClassName =
+  "flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-hidden hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground";
 
 export function Combobox({
   options,
@@ -31,14 +44,16 @@ export function Combobox({
   placeholder = "Select...",
   searchPlaceholder = "Search...",
   emptyMessage = "No results found.",
+  clearLabel = "Clear selection",
   onCreate,
-  createLabel = "Create",
+  createLabel = "New",
   className,
   disabled,
 }: ComboboxProps) {
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
   const inputRef = React.useRef<HTMLInputElement>(null);
+  const popupRef = React.useRef<HTMLDivElement>(null);
 
   const filtered = React.useMemo(() => {
     if (!query) return options;
@@ -51,23 +66,46 @@ export function Combobox({
   }, [options, query]);
 
   const selected = options.find((o) => o.value === value);
+  const trimmedQuery = query.trim();
 
-  const handleSelect = (optionValue: string) => {
-    onValueChange(optionValue === value ? "" : optionValue);
-    setOpen(false);
-    setQuery("");
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next);
+    if (!next) setQuery("");
+  };
+
+  const choose = (nextValue: string) => {
+    onValueChange(nextValue);
+    handleOpenChange(false);
   };
 
   const handleCreate = () => {
-    if (onCreate && query.trim()) {
-      onCreate(query.trim());
-      setQuery("");
-      setOpen(false);
+    if (!onCreate) return;
+    handleOpenChange(false);
+    onCreate(trimmedQuery);
+  };
+
+  // Arrow keys move focus between the search input and the rows; Enter and
+  // Space activate a focused row because rows are buttons.
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const rows = Array.from(
+      popupRef.current?.querySelectorAll<HTMLElement>("[data-combobox-row]") ??
+        [],
+    );
+    if (rows.length === 0) return;
+    e.preventDefault();
+    const index = rows.indexOf(document.activeElement as HTMLElement);
+    if (e.key === "ArrowDown") {
+      rows[Math.min(index + 1, rows.length - 1)]?.focus();
+    } else if (index <= 0) {
+      inputRef.current?.focus();
+    } else {
+      rows[index - 1]?.focus();
     }
   };
 
   return (
-    <PopoverPrimitive.Root open={open} onOpenChange={setOpen}>
+    <PopoverPrimitive.Root open={open} onOpenChange={handleOpenChange}>
       <PopoverPrimitive.Trigger
         disabled={disabled}
         className={cn(
@@ -86,9 +124,16 @@ export function Combobox({
           side="bottom"
           sideOffset={4}
           align="start"
+          collisionPadding={8}
           className="isolate z-50"
         >
-          <PopoverPrimitive.Popup className="z-50 w-(--anchor-width) min-w-48 origin-(--transform-origin) rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95">
+          {/* The popup may be wider than a narrow trigger so option names stay
+              readable, but never wider than the space beside the trigger. */}
+          <PopoverPrimitive.Popup
+            ref={popupRef}
+            onKeyDown={handleKeyDown}
+            className="z-50 w-max max-w-[min(28rem,var(--available-width))] min-w-[min(max(var(--anchor-width),18rem),var(--available-width))] origin-(--transform-origin) rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
+          >
             <div className="flex items-center gap-2 border-b px-2 py-1.5">
               <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
               <input
@@ -96,12 +141,26 @@ export function Combobox({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={searchPlaceholder}
-                className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+                aria-label={searchPlaceholder}
+                className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
                 autoFocus
               />
             </div>
+            {selected && (
+              <div className="border-b p-1">
+                <button
+                  type="button"
+                  data-combobox-row
+                  onClick={() => choose("")}
+                  className={cn(rowClassName, "text-muted-foreground")}
+                >
+                  <X className="h-3.5 w-3.5 shrink-0" />
+                  <span>{clearLabel}</span>
+                </button>
+              </div>
+            )}
             <div className="max-h-56 overflow-y-auto p-1">
-              {filtered.length === 0 && !onCreate && (
+              {filtered.length === 0 && (
                 <p className="px-2 py-4 text-center text-sm text-muted-foreground">
                   {emptyMessage}
                 </p>
@@ -110,8 +169,10 @@ export function Combobox({
                 <button
                   key={option.value}
                   type="button"
-                  onClick={() => handleSelect(option.value)}
-                  className="flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-hidden hover:bg-accent hover:text-accent-foreground"
+                  data-combobox-row
+                  aria-current={value === option.value || undefined}
+                  onClick={() => choose(option.value)}
+                  className={rowClassName}
                 >
                   <CheckIcon
                     className={cn(
@@ -119,33 +180,33 @@ export function Combobox({
                       value === option.value ? "opacity-100" : "opacity-0",
                     )}
                   />
-                  <span className="flex-1 truncate text-left">
+                  <span className="min-w-0 flex-1 break-words">
                     {option.label}
                   </span>
                   {option.sublabel && (
-                    <span className="text-xs text-muted-foreground">
+                    <span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground">
                       {option.sublabel}
                     </span>
                   )}
                 </button>
               ))}
-              {onCreate &&
-                query.trim() &&
-                filtered.every(
-                  (o) => o.label.toLowerCase() !== query.trim().toLowerCase(),
-                ) && (
-                  <button
-                    type="button"
-                    onClick={handleCreate}
-                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground outline-hidden hover:bg-accent hover:text-accent-foreground"
-                  >
-                    <Plus className="h-3.5 w-3.5 shrink-0" />
-                    <span>
-                      {createLabel} &ldquo;{query.trim()}&rdquo;
-                    </span>
-                  </button>
-                )}
             </div>
+            {onCreate && (
+              <div className="border-t p-1">
+                <button
+                  type="button"
+                  data-combobox-row
+                  onClick={handleCreate}
+                  className={cn(rowClassName, "text-muted-foreground")}
+                >
+                  <Plus className="h-3.5 w-3.5 shrink-0" />
+                  <span className="min-w-0 flex-1 break-words">
+                    {createLabel}
+                    {trimmedQuery && <> &ldquo;{trimmedQuery}&rdquo;</>}
+                  </span>
+                </button>
+              </div>
+            )}
           </PopoverPrimitive.Popup>
         </PopoverPrimitive.Positioner>
       </PopoverPrimitive.Portal>
