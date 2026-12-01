@@ -1,0 +1,150 @@
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import type { HistoryEntry } from "@loreum/types";
+import { HistoryEntryItem } from "./history-entry";
+
+function entry(overrides: Partial<HistoryEntry>): HistoryEntry {
+  return {
+    id: "entry1",
+    createdAt: "2026-12-01T15:04:00.000Z",
+    operation: "UPDATE",
+    targetModel: "Entity",
+    targetId: "cmx3tplpe002ke051l28yk2u7",
+    operationId: null,
+    undoneByEntryId: null,
+    undoOfEntryId: null,
+    reversible: true,
+    actorType: "user",
+    actorId: "user1",
+    actorLabel: null,
+    beforeData: null,
+    afterData: null,
+    record: { kind: "character", name: "Brother Ostin" },
+    summary: "Changed Status from Alive to Deceased",
+    changes: [
+      {
+        kind: "value",
+        field: "status",
+        label: "Status",
+        summary: "Changed Status from Alive to Deceased",
+        before: "Alive",
+        after: "Deceased",
+      },
+    ],
+    ...overrides,
+  };
+}
+
+describe("HistoryEntryItem", () => {
+  it("shows the summary and the record, and never the record's id", () => {
+    const { container } = render(
+      <HistoryEntryItem entry={entry({})} showRecord />,
+    );
+
+    expect(
+      screen.getByText("Changed Status from Alive to Deceased"),
+    ).toBeInTheDocument();
+    expect(container).toHaveTextContent("Character: Brother Ostin");
+    expect(container).toHaveTextContent("You");
+    expect(container).not.toHaveTextContent("cmx3tplpe002ke051l28yk2u7");
+    expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
+  });
+
+  it("leaves the record out on a record's own history", () => {
+    const { container } = render(
+      <HistoryEntryItem entry={entry({})} showRecord={false} />,
+    );
+
+    expect(container).not.toHaveTextContent("Brother Ostin");
+  });
+
+  it("lists each change under a summary of several", () => {
+    render(
+      <HistoryEntryItem
+        entry={entry({
+          summary: "Changed Status and Species",
+          changes: [
+            {
+              kind: "value",
+              field: "status",
+              label: "Status",
+              summary: "Changed Status from Alive to Deceased",
+              before: "Alive",
+              after: "Deceased",
+            },
+            {
+              kind: "value",
+              field: "species",
+              label: "Species",
+              summary: "Changed Species from Human to Synth",
+              before: "Human",
+              after: "Synth",
+            },
+          ],
+        })}
+        showRecord={false}
+      />,
+    );
+
+    expect(
+      screen.getAllByRole("listitem").map((item) => item.textContent),
+    ).toEqual([
+      "Changed Status from Alive to Deceased",
+      "Changed Species from Human to Synth",
+    ]);
+  });
+
+  it("reveals the words added and removed in long text on request", () => {
+    render(
+      <HistoryEntryItem
+        entry={entry({
+          summary: "Edited Description",
+          changes: [
+            {
+              kind: "text",
+              field: "description",
+              label: "Description",
+              summary: "Edited Description",
+              before: "An archivist of the choir.",
+              after: "A heretic of the choir.",
+            },
+          ],
+        })}
+        showRecord={false}
+      />,
+    );
+    expect(document.querySelector("del")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show changes" }));
+
+    expect(
+      [...document.querySelectorAll("del")].map((el) => el.textContent),
+    ).toEqual(["removed: An archivist"]);
+    expect(
+      [...document.querySelectorAll("ins")].map((el) => el.textContent),
+    ).toEqual(["added: A heretic"]);
+    expect(
+      screen.getByRole("button", { name: "Hide changes" }),
+    ).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("offers Undo only for entries that can be undone", () => {
+    const onUndo = vi.fn();
+    const { rerender } = render(
+      <HistoryEntryItem entry={entry({})} showRecord onUndo={onUndo} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(onUndo).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <HistoryEntryItem
+        entry={entry({ undoneByEntryId: "entry2" })}
+        showRecord
+        onUndo={onUndo}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(screen.getByText("(undone)")).toBeInTheDocument();
+  });
+});

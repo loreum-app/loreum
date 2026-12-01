@@ -1,0 +1,1425 @@
+import type {
+  FieldDefinition,
+  HistoryChange,
+  HistoryOperation,
+  HistoryRecord,
+} from "@loreum/types";
+
+/**
+ * Plain-language descriptions of ledger entries for the change history: what
+ * record an entry is about, one sentence saying what it did, and the field
+ * changes behind that sentence. Works from the entry's beforeData/afterData
+ * display snapshots (see viewOf in record-snapshot.ts), including snapshots
+ * written by older versions of the ledger, and never returns ids or JSON.
+ */
+
+type View = Record<string, unknown>;
+
+export interface DescribableEntry {
+  operation: HistoryOperation;
+  targetModel: string;
+  beforeData: unknown;
+  afterData: unknown;
+}
+
+export interface DescribeContext {
+  /**
+   * Custom field definitions: a built-in entity type's ("CHARACTER") keyed by
+   * that type, a custom entity type's keyed by its id.
+   */
+  fieldSchemas: ReadonlyMap<string, FieldDefinition[]>;
+  /** Entity names by id, for entity_ref custom field values. */
+  entityNames: ReadonlyMap<string, string>;
+}
+
+export interface EntryDescription {
+  record: HistoryRecord;
+  summary: string;
+  changes: HistoryChange[];
+}
+
+/** A change, plus whether it only follows from another one in the entry. */
+interface Found {
+  change: HistoryChange;
+  /** E.g. the next image becoming the profile image when the profile image is removed. */
+  consequence?: boolean;
+}
+
+// ── Field catalog ─────────────────────────────────────────────────────────
+
+type Options = Record<string, string>;
+
+type FieldSpec =
+  | {
+      type: "short";
+      label: string;
+      /** Labels for stored values; other values are shown as stored. */
+      options?: Options | ((view: View) => Options | undefined);
+      /** Not reported when one of these fields changed in the same entry. */
+      hiddenWith?: string[];
+    }
+  | { type: "long"; label: string }
+  | { type: "boolean"; label: string }
+  /** A reference stored as `<key>Id`, shown by the name stored under `<key>`. */
+  | { type: "ref"; label: string; noun: string }
+  | { type: "list"; label: string; noun: [string, string] }
+  /** A change fully described by `summary`, with no values worth showing. */
+  | { type: "other"; label: string; summary: string; hiddenWith?: string[] }
+  | { type: "hidden" }
+  | { type: "gallery" }
+  | { type: "customFields" }
+  | { type: "infobox" }
+  | { type: "fieldSchema" };
+
+// Labels for built-in choices. The stored values are the API's; the labels
+// match the app's (apps/web/lib/entity-options.ts, the work and scene status
+// pickers, the timeline event and style guide forms). Older data and MCP
+// writes can hold other text, which is shown as stored.
+const CHARACTER_STATUS: Options = {
+  alive: "Alive",
+  deceased: "Deceased",
+  unknown: "Unknown",
+  dormant: "Dormant",
+  distributed: "Distributed",
+};
+const ORGANIZATION_STATUS: Options = {
+  active: "Active",
+  dissolved: "Dissolved",
+  underground: "Underground",
+  emerging: "Emerging",
+};
+const CHARACTER_SPECIES: Options = {
+  human: "Human",
+  synth: "Synth",
+  ai: "AI",
+  hybrid: "Hybrid",
+};
+const CHARACTER_ROLE: Options = {
+  protagonist: "Protagonist",
+  antagonist: "Antagonist",
+  deuteragonist: "Deuteragonist",
+  supporting: "Supporting",
+  minor: "Minor",
+};
+const LOCATION_CONDITION: Options = {
+  ruins: "Ruins",
+  partially_restored: "Partially restored",
+  functional: "Functional",
+  fortified: "Fortified",
+  overgrown: "Overgrown",
+  contested: "Contested",
+};
+const SIGNIFICANCE: Options = {
+  minor: "Minor",
+  moderate: "Moderate",
+  major: "Major",
+  critical: "Critical",
+};
+const WORK_STATUS: Options = {
+  concept: "Concept",
+  outlining: "Outlining",
+  drafting: "Drafting",
+  revision: "Revision",
+  complete: "Complete",
+};
+const DRAFT_STATUS: Options = {
+  outline: "Outline",
+  drafting: "Drafting",
+  revising: "Revising",
+  final: "Final",
+};
+const POV: Options = {
+  first: "First person",
+  second: "Second person",
+  "third-limited": "Third person (limited)",
+  "third-omniscient": "Third person (omniscient)",
+};
+const TENSE: Options = { past: "Past tense", present: "Present tense" };
+const VISIBILITY: Options = {
+  PRIVATE: "Private",
+  PUBLIC: "Public",
+  UNLISTED: "Unlisted",
+};
+const CREDIT_KIND: Options = {
+  NONE: "Anonymous",
+  PROFILE: "Your public profile",
+  CUSTOM: "Custom name",
+};
+const TIMELINE_MODE: Options = { standard: "Standard", custom: "Custom" };
+
+const short = (
+  label: string,
+  options?: Extract<FieldSpec, { type: "short" }>["options"],
+  hiddenWith?: string[],
+): FieldSpec => ({ type: "short", label, options, hiddenWith });
+const long = (label: string): FieldSpec => ({ type: "long", label });
+const ref = (label: string, noun: string): FieldSpec => ({
+  type: "ref",
+  label,
+  noun,
+});
+const list = (label: string, one: string, many: string): FieldSpec => ({
+  type: "list",
+  label,
+  noun: [one, many],
+});
+const POSITION_LABEL = "Position";
+const position: FieldSpec = {
+  type: "other",
+  label: POSITION_LABEL,
+  summary: "Changed the position",
+};
+const hidden: FieldSpec = { type: "hidden" };
+
+/**
+ * Fields in the order each record shows them. Fields of a model that are not
+ * listed are still reported, under a label made from their name.
+ */
+const FIELDS: Record<string, Record<string, FieldSpec>> = {
+  Entity: {
+    name: short("Name"),
+    itemType: ref("Type", "entity type"),
+    summary: long("Summary"),
+    status: short("Status", (view) =>
+      view.type === "ORGANIZATION" ? ORGANIZATION_STATUS : CHARACTER_STATUS,
+    ),
+    species: short("Species", CHARACTER_SPECIES),
+    age: short("Age"),
+    role: short("Narrative Role", CHARACTER_ROLE),
+    region: short("Region"),
+    condition: short("Condition", LOCATION_CONDITION),
+    territory: short("Territory"),
+    parentOrg: ref("Parent organization", "organization"),
+    map: ref("Map", "map"),
+    x: { type: "other", label: "Map position", summary: "Moved the map pin" },
+    y: { type: "other", label: "Map position", summary: "Moved the map pin" },
+    description: long("Description"),
+    ideology: long("Ideology"),
+    backstory: long("Backstory"),
+    voiceNotes: long("Voice notes"),
+    secrets: long("Secrets"),
+    notes: long("Notes"),
+    members: list("Members", "member", "members"),
+    tags: list("Tags", "tag", "tags"),
+    images: { type: "gallery" },
+    imageUrl: {
+      type: "other",
+      label: "Profile image",
+      summary: "Changed the profile image",
+      hiddenWith: ["images"],
+    },
+    customFields: { type: "customFields" },
+    fields: { type: "customFields" },
+  },
+  Relationship: {
+    sourceEntity: ref("From", "entity"),
+    label: short("Label"),
+    targetEntity: ref("To", "entity"),
+    bidirectional: { type: "boolean", label: "Two-way" },
+    description: long("Description"),
+    metadata: {
+      type: "other",
+      label: "Metadata",
+      summary: "Changed the metadata",
+    },
+  },
+  LoreArticle: {
+    title: short("Title"),
+    category: ref("Category", "lore category"),
+    parentArticle: ref("Sub-article of", "lore article"),
+    content: long("Content"),
+    infobox: { type: "infobox" },
+    entities: list("Related entities", "related entity", "related entities"),
+    tags: list("Tags", "tag", "tags"),
+  },
+  LoreCategory: { name: short("Name"), sortOrder: position },
+  TimelineEvent: {
+    name: short("Name"),
+    date: short("Date"),
+    dateValue: short("Start value", undefined, ["date"]),
+    endDate: short("End date"),
+    endDateValue: short("End value", undefined, ["endDate"]),
+    periodStart: short("Period start"),
+    periodEnd: short("Period end"),
+    significance: short("Significance", SIGNIFICANCE),
+    era: ref("Era", "era"),
+    description: long("Description"),
+    entities: list("Entities", "entity", "entities"),
+    sortOrder: position,
+  },
+  Era: {
+    name: short("Name"),
+    startDate: short("Start"),
+    endDate: short("End"),
+    color: short("Color"),
+    description: long("Description"),
+    sortOrder: position,
+  },
+  Plotline: {
+    name: short("Name"),
+    parentPlotline: ref("Parent plotline", "plotline"),
+    description: long("Description"),
+    thematicStatement: long("Thematic statement"),
+    sortOrder: position,
+  },
+  PlotPoint: {
+    title: short("Title"),
+    label: short("Label"),
+    plotline: ref("Plotline", "plotline"),
+    scene: ref("Scene", "scene"),
+    timelineEvent: ref("Timeline event", "timeline event"),
+    location: ref("Location", "location"),
+    description: long("Description"),
+    entities: list("Entities", "entity", "entities"),
+    sequenceNumber: position,
+  },
+  Work: {
+    title: short("Title"),
+    status: short("Status", WORK_STATUS),
+    chronologicalOrder: short("Chronological order"),
+    releaseOrder: short("Release order"),
+    publishManuscript: { type: "boolean", label: "Publish manuscript" },
+    synopsis: long("Synopsis"),
+  },
+  Chapter: {
+    title: short("Title"),
+    work: ref("Work", "work"),
+    notes: long("Notes"),
+    sequenceNumber: position,
+  },
+  Scene: {
+    title: short("Title"),
+    chapter: ref("Chapter", "chapter"),
+    draftStatus: short("Draft status", DRAFT_STATUS),
+    plotline: ref("Plotline", "plotline"),
+    location: ref("Location", "location"),
+    timelineEvent: ref("Timeline event", "timeline event"),
+    characters: list("Characters", "character", "characters"),
+    description: long("Description"),
+    content: long("Manuscript"),
+    styleNotes: long("Style notes"),
+    wordCount: hidden,
+    sequenceNumber: position,
+  },
+  ItemType: {
+    name: short("Name"),
+    icon: short("Icon"),
+    color: short("Color"),
+    description: long("Description"),
+    fieldSchema: { type: "fieldSchema" },
+  },
+  Tag: { name: short("Name"), color: short("Color") },
+  StyleGuide: {
+    pov: short("Point of view", POV),
+    tense: short("Tense", TENSE),
+    voice: long("Voice"),
+    tone: long("Tone"),
+    pacing: long("Pacing"),
+    dialogueRules: long("Dialogue rules"),
+    proseStyle: long("Prose style"),
+    vocabulary: long("Vocabulary"),
+    customRules: long("Custom rules"),
+  },
+  EntityFieldSchema: { fieldSchema: { type: "fieldSchema" } },
+  Project: {
+    name: short("Name"),
+    visibility: short("Visibility", VISIBILITY),
+    description: long("Description"),
+    timelineMode: short("Timeline mode", TIMELINE_MODE),
+    timelineStart: short("Timeline start"),
+    timelineEnd: short("Timeline end"),
+    timelineLabelPrefix: short("Date prefix"),
+    timelineLabelSuffix: short("Date suffix"),
+    creditKind: short("Credit", CREDIT_KIND),
+    creditName: short("Credit name"),
+    creditUrl: short("Credit link"),
+  },
+};
+
+/** Never reported: identity, bookkeeping, and values derived from others. */
+const ALWAYS_HIDDEN = new Set([
+  "id",
+  "slug",
+  "type",
+  "projectId",
+  "entityId",
+  "ownerId",
+  "createdAt",
+  "updatedAt",
+  "graphLayout",
+  "entityType",
+]);
+
+// ── Records ───────────────────────────────────────────────────────────────
+
+const MODEL_NOUN: Record<string, string> = {
+  Entity: "entity",
+  Relationship: "relationship",
+  LoreArticle: "lore article",
+  LoreCategory: "lore category",
+  TimelineEvent: "timeline event",
+  Era: "era",
+  Plotline: "plotline",
+  PlotPoint: "plot point",
+  Work: "work",
+  Chapter: "chapter",
+  Scene: "scene",
+  ItemType: "entity type",
+  Tag: "tag",
+  StyleGuide: "style guide",
+  Project: "project",
+  WorkOutline: "work",
+  PlotlineOutline: "plotline",
+  LoreCategoryOrder: "lore category order",
+};
+
+const ENTITY_NOUN: Record<string, string> = {
+  CHARACTER: "character",
+  LOCATION: "location",
+  ORGANIZATION: "organization",
+  ITEM: "item",
+};
+
+const ENTITY_TYPE_PLURAL: Record<string, string> = {
+  CHARACTER: "characters",
+  LOCATION: "locations",
+  ORGANIZATION: "organizations",
+  ITEM: "items",
+};
+
+function asView(value: unknown): View | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as View)
+    : null;
+}
+
+function text(value: unknown): string | null {
+  return typeof value === "string" && value.trim() !== "" ? value : null;
+}
+
+/** A referenced record's name: a string, or `{ name }` in older entries. */
+function nameIn(value: unknown): string | null {
+  const view = asView(value);
+  if (view) return text(view.name) ?? text(view.title);
+  return text(value);
+}
+
+function recordOf(model: string, view: View): HistoryRecord {
+  switch (model) {
+    case "Entity":
+      return {
+        kind:
+          view.type === "ITEM"
+            ? (nameIn(view.itemType) ?? "item")
+            : (ENTITY_NOUN[String(view.type)] ?? "entity"),
+        name: text(view.name),
+      };
+    case "Relationship": {
+      const from = nameIn(view.sourceEntity);
+      const to = nameIn(view.targetEntity);
+      const label = text(view.label);
+      return {
+        kind: "relationship",
+        name: from && to && label ? `${from} ${label} ${to}` : label,
+      };
+    }
+    case "Scene":
+      return { kind: "scene", name: text(view.title) ?? "Untitled scene" };
+    case "EntityFieldSchema":
+      return {
+        kind: `custom fields for ${ENTITY_TYPE_PLURAL[String(view.entityType)] ?? "entities"}`,
+        name: null,
+      };
+    case "StyleGuide":
+    case "LoreCategoryOrder":
+      return { kind: MODEL_NOUN[model]!, name: null };
+    default:
+      return {
+        kind: MODEL_NOUN[model] ?? humanize(model).toLowerCase(),
+        name: text(view.name) ?? text(view.title) ?? text(view.label),
+      };
+  }
+}
+
+function subjectOf(record: HistoryRecord): string {
+  return record.name ? `${record.kind} ${record.name}` : `the ${record.kind}`;
+}
+
+// ── Entry ─────────────────────────────────────────────────────────────────
+
+export function describeEntry(
+  entry: DescribableEntry,
+  context: DescribeContext,
+): EntryDescription {
+  const before = asView(entry.beforeData);
+  const after = asView(entry.afterData);
+  const record = recordOf(entry.targetModel, after ?? before ?? {});
+  const subject = subjectOf(record);
+
+  switch (entry.operation) {
+    case "CREATE":
+      return { record, summary: `Created ${subject}`, changes: [] };
+    case "DELETE":
+      return { record, summary: `Deleted ${subject}`, changes: [] };
+    case "UNDO": {
+      if (!before) {
+        return {
+          record,
+          summary: `Undid the deletion of ${subject}`,
+          changes: [],
+        };
+      }
+      if (!after) {
+        return {
+          record,
+          summary: `Undid the creation of ${subject}`,
+          changes: [],
+        };
+      }
+      const found = diffViews(entry.targetModel, before, after, context);
+      return {
+        record,
+        summary: `Undid a change to ${subject}`,
+        changes: found.map((f) => f.change),
+      };
+    }
+    case "UPDATE": {
+      const found =
+        before && after
+          ? diffViews(entry.targetModel, before, after, context)
+          : [];
+      return {
+        record,
+        summary: summarize(found) ?? `Updated ${subject}`,
+        changes: found.map((f) => f.change),
+      };
+    }
+  }
+}
+
+/** One sentence for several changes, or null when there are none. */
+function summarize(found: Found[]): string | null {
+  const main = found.filter((f) => !f.consequence);
+  if (main.length === 0) return found[0]?.change.summary ?? null;
+  if (main.length === 1) return main[0]!.change.summary;
+  const labels = [...new Set(main.map((f) => f.change.label))];
+  if (labels.length === 1 && labels[0] === "Gallery")
+    return "Updated the gallery";
+  if (labels.length > 4) {
+    return `Changed ${labels.slice(0, 3).join(", ")}, and ${labels.length - 3} other fields`;
+  }
+  return `Changed ${joinNames(labels)}`;
+}
+
+// ── Diff ──────────────────────────────────────────────────────────────────
+
+function diffViews(
+  model: string,
+  before: View,
+  after: View,
+  context: DescribeContext,
+): Found[] {
+  const outline = diffOutline(model, before, after);
+  if (outline) return outline;
+
+  const specs = FIELDS[model] ?? {};
+  const changed = (key: string) => !sameValue(before[key], after[key]);
+  // A reference is stored as `<name>Id` beside the referenced record's name
+  // under `<name>`; it is reported once, under `<name>`.
+  const refNames = new Set<string>();
+  const viewKeys: string[] = [];
+  for (const key of [...Object.keys(after), ...Object.keys(before)]) {
+    if (ALWAYS_HIDDEN.has(key)) continue;
+    if (key.endsWith("Id") && key.length > 2) {
+      refNames.add(key.slice(0, -2));
+      viewKeys.push(key.slice(0, -2));
+    } else {
+      viewKeys.push(key);
+    }
+  }
+  const keys = [...new Set([...Object.keys(specs), ...viewKeys])];
+
+  const found: Found[] = [];
+  const seen = new Set<string>();
+  const add = (items: Found[]) => {
+    for (const item of items) {
+      const key = `${item.change.label}\n${item.change.summary}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      found.push(item);
+    }
+  };
+
+  for (const key of keys) {
+    if (ALWAYS_HIDDEN.has(key)) continue;
+    let spec = specs[key];
+    if (!spec && refNames.has(key)) {
+      spec = ref(humanize(key), humanize(key).toLowerCase());
+    }
+    if (!(key in before) && !(key in after) && spec?.type !== "ref") continue;
+    if (spec?.type === "ref") {
+      if (sameValue(before[`${key}Id`], after[`${key}Id`])) {
+        // Entries written before references were stored by id.
+        if (`${key}Id` in before || `${key}Id` in after || !changed(key)) {
+          continue;
+        }
+      }
+    } else if (!changed(key)) {
+      continue;
+    }
+    if (
+      spec &&
+      "hiddenWith" in spec &&
+      spec.hiddenWith?.some((other) => changed(other))
+    ) {
+      continue;
+    }
+    add(diffField(key, spec, before, after, context));
+  }
+  // A record's position changes as a side effect of other edits (a new date
+  // moves an event), so it is only worth reporting on its own.
+  const moves = found.filter((f) => f.change.label === POSITION_LABEL);
+  return moves.length < found.length
+    ? found.filter((f) => f.change.label !== POSITION_LABEL)
+    : found;
+}
+
+function diffField(
+  key: string,
+  spec: FieldSpec | undefined,
+  before: View,
+  after: View,
+  context: DescribeContext,
+): Found[] {
+  if (!spec) return diffUnknown(key, humanize(key), before[key], after[key]);
+  switch (spec.type) {
+    case "hidden":
+      return [];
+    case "short": {
+      const options =
+        typeof spec.options === "function" ? spec.options(after) : spec.options;
+      return diffUnknown(key, spec.label, before[key], after[key], options);
+    }
+    case "long":
+      return [
+        textChange(key, spec.label, display(before[key]), display(after[key])),
+      ];
+    case "boolean":
+      return [
+        valueChange(key, spec.label, display(before[key]), display(after[key])),
+      ];
+    case "ref": {
+      const from = refName(before, key, spec.noun);
+      const to = refName(after, key, spec.noun);
+      // Two records that are both gone, or that share a name.
+      if (from === to) {
+        return [
+          {
+            change: {
+              kind: "other",
+              field: key,
+              label: spec.label,
+              summary: `Changed ${spec.label}`,
+            },
+          },
+        ];
+      }
+      return [valueChange(key, spec.label, from, to)];
+    }
+    case "list":
+      return [listChange(key, spec.label, spec.noun, before[key], after[key])];
+    case "other":
+      return [
+        {
+          change: {
+            kind: "other",
+            field: key,
+            label: spec.label,
+            summary: spec.summary,
+          },
+        },
+      ];
+    case "gallery":
+      return diffGallery(before[key], after[key]);
+    case "customFields":
+      return diffCustomFields(key, before, after, context);
+    case "infobox":
+      return diffInfobox(before[key], after[key]);
+    case "fieldSchema":
+      return diffFieldSchema(before[key], after[key]);
+  }
+}
+
+/** A field without a spec, shown as well as its values allow. */
+function diffUnknown(
+  key: string,
+  label: string,
+  before: unknown,
+  after: unknown,
+  options?: Options,
+): Found[] {
+  if (isStringList(before) || isStringList(after)) {
+    return [listChange(key, label, null, before, after)];
+  }
+  const from = display(before, options);
+  const to = display(after, options);
+  if (from === undefined || to === undefined) {
+    return [
+      {
+        change: {
+          kind: "other",
+          field: key,
+          label,
+          summary: `Changed ${label}`,
+        },
+      },
+    ];
+  }
+  if (isLong(from) || isLong(to)) return [textChange(key, label, from, to)];
+  return [valueChange(key, label, from, to)];
+}
+
+/**
+ * A value as people read it: null when empty, undefined when it has no
+ * readable form (an object without a name).
+ */
+function display(value: unknown, options?: Options): string | null | undefined {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (typeof value === "number") return String(value);
+  if (typeof value === "string") return options?.[value] ?? value;
+  if (isStringList(value)) return value.length ? value.join(", ") : null;
+  return nameIn(value) ?? undefined;
+}
+
+function refName(view: View, key: string, noun: string): string | null {
+  const id = view[`${key}Id`];
+  const name = nameIn(view[key]);
+  if (name) return name;
+  return typeof id === "string" && id ? `a deleted ${noun}` : null;
+}
+
+const LONG_TEXT = 80;
+
+function isLong(value: string | null): boolean {
+  return value !== null && (value.length > LONG_TEXT || value.includes("\n"));
+}
+
+function valueChange(
+  field: string,
+  label: string,
+  before: string | null | undefined,
+  after: string | null | undefined,
+): Found {
+  const from = before ?? null;
+  const to = after ?? null;
+  const summary =
+    from === null
+      ? `Set ${label} to ${to}`
+      : to === null
+        ? `Cleared ${label}`
+        : `Changed ${label} from ${from} to ${to}`;
+  return {
+    change: { kind: "value", field, label, summary, before: from, after: to },
+  };
+}
+
+function textChange(
+  field: string,
+  label: string,
+  before: string | null | undefined,
+  after: string | null | undefined,
+): Found {
+  const from = before ?? null;
+  const to = after ?? null;
+  const summary =
+    from === null
+      ? `Added ${label}`
+      : to === null
+        ? `Cleared ${label}`
+        : `Edited ${label}`;
+  return {
+    change: { kind: "text", field, label, summary, before: from, after: to },
+  };
+}
+
+function listChange(
+  field: string,
+  label: string,
+  noun: [string, string] | null,
+  before: unknown,
+  after: unknown,
+): Found {
+  const from = isStringList(before) ? before : [];
+  const to = isStringList(after) ? after : [];
+  const added = without(to, from);
+  const removed = without(from, to);
+  const phrase = (verb: string, items: string[]) =>
+    noun
+      ? `${verb} ${items.length === 1 ? noun[0] : noun[1]} ${joinNames(items)}`
+      : `${verb} ${joinNames(items)}`;
+
+  let summary: string;
+  if (added.length === 0 && removed.length === 0) {
+    summary = `Reordered ${label}`;
+  } else if (noun) {
+    summary = [
+      added.length ? phrase("Added", added) : null,
+      removed.length
+        ? phrase(added.length ? "removed" : "Removed", removed)
+        : null,
+    ]
+      .filter(Boolean)
+      .join(" and ");
+  } else if (removed.length === 0) {
+    summary = `${phrase("Added", added)} to ${label}`;
+  } else if (added.length === 0) {
+    summary = `${phrase("Removed", removed)} from ${label}`;
+  } else {
+    summary = `${phrase("Added", added)} to ${label} and ${phrase("removed", removed)}`;
+  }
+  return { change: { kind: "list", field, label, summary, added, removed } };
+}
+
+// ── Custom fields ─────────────────────────────────────────────────────────
+
+/**
+ * Which schema an entity's custom values follow: `customFields` (characters,
+ * locations, organizations) the built-in type's, an item's `fields` its
+ * custom type's.
+ */
+function schemaKeyOf(key: string, view: View): string | null {
+  const owner = key === "fields" ? view.itemTypeId : view.type;
+  return typeof owner === "string" ? owner : null;
+}
+
+/**
+ * The entity ids an Entity entry's entity_ref custom values point at, so the
+ * caller can look up their names for the context.
+ */
+export function entityRefValues(
+  entry: DescribableEntry,
+  fieldSchemas: DescribeContext["fieldSchemas"],
+): string[] {
+  if (entry.targetModel !== "Entity") return [];
+  const ids: string[] = [];
+  for (const data of [entry.beforeData, entry.afterData]) {
+    const view = asView(data);
+    if (!view) continue;
+    for (const key of ["customFields", "fields"]) {
+      const values = asView(view[key]);
+      const schema = fieldSchemas.get(schemaKeyOf(key, view) ?? "");
+      if (!values || !schema) continue;
+      for (const field of schema) {
+        const value = values[field.key];
+        if (field.type === "entity_ref" && typeof value === "string" && value) {
+          ids.push(value);
+        }
+      }
+    }
+  }
+  return ids;
+}
+
+function diffCustomFields(
+  key: string,
+  before: View,
+  after: View,
+  context: DescribeContext,
+): Found[] {
+  const from = asView(before[key]) ?? {};
+  const to = asView(after[key]) ?? {};
+  const schema =
+    context.fieldSchemas.get(
+      schemaKeyOf(key, after) ?? schemaKeyOf(key, before) ?? "",
+    ) ?? [];
+  const byKey = new Map(schema.map((f) => [f.key, f]));
+  const fieldKeys = [
+    ...new Set([
+      ...schema.map((f) => f.key),
+      ...Object.keys(to),
+      ...Object.keys(from),
+    ]),
+  ];
+
+  const found: Found[] = [];
+  for (const fieldKey of fieldKeys) {
+    if (sameValue(from[fieldKey], to[fieldKey])) continue;
+    const field = byKey.get(fieldKey);
+    const id = `customFields.${fieldKey}`;
+    const label = field?.label ?? humanize(fieldKey);
+    const entity = (value: unknown) =>
+      typeof value === "string" && value
+        ? (context.entityNames.get(value) ?? "a deleted entity")
+        : null;
+    switch (field?.type) {
+      case "entity_ref":
+        found.push(
+          valueChange(id, label, entity(from[fieldKey]), entity(to[fieldKey])),
+        );
+        break;
+      case "textarea":
+        found.push(
+          textChange(id, label, display(from[fieldKey]), display(to[fieldKey])),
+        );
+        break;
+      case "number": {
+        const unit = field.unit ? ` ${field.unit}` : "";
+        const withUnit = (value: unknown) => {
+          const shown = display(value);
+          return shown && typeof value === "number" ? `${shown}${unit}` : shown;
+        };
+        found.push(
+          ...diffUnknown(
+            id,
+            label,
+            withUnit(from[fieldKey]),
+            withUnit(to[fieldKey]),
+          ),
+        );
+        break;
+      }
+      default:
+        found.push(...diffUnknown(id, label, from[fieldKey], to[fieldKey]));
+    }
+  }
+  return found;
+}
+
+// ── Infobox ───────────────────────────────────────────────────────────────
+
+interface Fact {
+  label: string;
+  value: string;
+}
+
+function factsOf(value: unknown): Fact[] | null {
+  if (value === null || value === undefined) return [];
+  if (!Array.isArray(value)) return null;
+  const facts: Fact[] = [];
+  for (const item of value) {
+    const row = asView(item);
+    if (!row || typeof row.label !== "string") return null;
+    facts.push({ label: row.label, value: String(row.value ?? "") });
+  }
+  return facts;
+}
+
+function diffInfobox(before: unknown, after: unknown): Found[] {
+  const from = factsOf(before);
+  const to = factsOf(after);
+  const label = "Infobox";
+  if (!from || !to) {
+    return [
+      {
+        change: {
+          kind: "other",
+          field: "infobox",
+          label,
+          summary: "Changed the infobox",
+        },
+      },
+    ];
+  }
+  const fromBy = new Map(from.map((f) => [f.label, f.value]));
+  const toBy = new Map(to.map((f) => [f.label, f.value]));
+  const found: Found[] = [];
+  for (const fact of to) {
+    const field = `infobox.${fact.label}`;
+    const old = fromBy.get(fact.label);
+    const value = fact.value || null;
+    if (old === undefined) {
+      found.push({
+        change: {
+          kind: "value",
+          field,
+          label,
+          summary: `Added ${fact.label} to the infobox`,
+          before: null,
+          after: value,
+        },
+      });
+    } else if (old !== fact.value) {
+      const oldValue = old || null;
+      found.push({
+        change:
+          isLong(oldValue) || isLong(value)
+            ? {
+                kind: "text",
+                field,
+                label,
+                summary: `Edited ${fact.label} in the infobox`,
+                before: oldValue,
+                after: value,
+              }
+            : {
+                kind: "value",
+                field,
+                label,
+                summary: `Changed ${fact.label} in the infobox from ${oldValue ?? "empty"} to ${value ?? "empty"}`,
+                before: oldValue,
+                after: value,
+              },
+      });
+    }
+  }
+  for (const fact of from) {
+    if (toBy.has(fact.label)) continue;
+    found.push({
+      change: {
+        kind: "value",
+        field: `infobox.${fact.label}`,
+        label,
+        summary: `Removed ${fact.label} from the infobox`,
+        before: fact.value || null,
+        after: null,
+      },
+    });
+  }
+  const kept = (facts: Fact[], other: Map<string, string>) =>
+    facts.map((f) => f.label).filter((l) => other.has(l));
+  const fromOrder = kept(from, toBy);
+  const toOrder = kept(to, fromBy);
+  if (fromOrder.join("\n") !== toOrder.join("\n")) {
+    found.push({
+      change: {
+        kind: "order",
+        field: "infobox",
+        label,
+        summary: "Reordered the infobox",
+        before: from.map((f) => f.label),
+        after: to.map((f) => f.label),
+      },
+    });
+  }
+  return found;
+}
+
+// ── Field schemas ─────────────────────────────────────────────────────────
+
+function definitionsOf(value: unknown): FieldDefinition[] | null {
+  if (value === null || value === undefined) return [];
+  if (!Array.isArray(value)) return null;
+  const fields: FieldDefinition[] = [];
+  for (const item of value) {
+    const row = asView(item);
+    if (!row || typeof row.key !== "string" || typeof row.label !== "string") {
+      return null;
+    }
+    fields.push(row as unknown as FieldDefinition);
+  }
+  return fields;
+}
+
+function diffFieldSchema(before: unknown, after: unknown): Found[] {
+  const from = definitionsOf(before);
+  const to = definitionsOf(after);
+  const label = "Fields";
+  if (!from || !to) {
+    return [
+      {
+        change: {
+          kind: "other",
+          field: "fieldSchema",
+          label,
+          summary: "Changed the fields",
+        },
+      },
+    ];
+  }
+  const fromBy = new Map(from.map((f) => [f.key, f]));
+  const toBy = new Map(to.map((f) => [f.key, f]));
+  const found: Found[] = [];
+  for (const field of to) {
+    const old = fromBy.get(field.key);
+    const id = `fieldSchema.${field.key}`;
+    if (!old) {
+      found.push({
+        change: {
+          kind: "other",
+          field: id,
+          label,
+          summary: `Added field ${field.label}`,
+        },
+      });
+      continue;
+    }
+    if (old.label !== field.label) {
+      found.push({
+        change: {
+          kind: "value",
+          field: id,
+          label,
+          summary: `Renamed field ${old.label} to ${field.label}`,
+          before: old.label,
+          after: field.label,
+        },
+      });
+    }
+    if (!sameValue({ ...old, label: "" }, { ...field, label: "" })) {
+      found.push({
+        change: {
+          kind: "other",
+          field: id,
+          label,
+          summary: `Changed field ${field.label}`,
+        },
+      });
+    }
+  }
+  for (const field of from) {
+    if (toBy.has(field.key)) continue;
+    found.push({
+      change: {
+        kind: "other",
+        field: `fieldSchema.${field.key}`,
+        label,
+        summary: `Removed field ${field.label}`,
+      },
+    });
+  }
+  const fromOrder = from.filter((f) => toBy.has(f.key)).map((f) => f.key);
+  const toOrder = to.filter((f) => fromBy.has(f.key)).map((f) => f.key);
+  if (fromOrder.join("\n") !== toOrder.join("\n")) {
+    found.push({
+      change: {
+        kind: "order",
+        field: "fieldSchema",
+        label,
+        summary: "Reordered fields",
+        before: from.map((f) => f.label),
+        after: to.map((f) => f.label),
+      },
+    });
+  }
+  return found;
+}
+
+// ── Gallery ───────────────────────────────────────────────────────────────
+
+interface GalleryItem {
+  label: string | null;
+  caption: string | null;
+  isProfile: boolean;
+}
+
+const PROFILE_SUFFIX = " (profile)";
+
+/**
+ * Parses the gallery's history view, e.g. `2. Clone Wars: At the front
+ * (profile)` (see galleryEntryView). A label that itself contains ": " is
+ * read as label and caption; that only affects wording.
+ */
+function galleryOf(value: unknown): GalleryItem[] | null {
+  if (value === null || value === undefined) return [];
+  if (!isStringList(value)) return null;
+  const items: GalleryItem[] = [];
+  for (const entry of value) {
+    const match = /^\d+\. ([\s\S]*)$/.exec(entry);
+    if (!match) return null;
+    let rest = match[1]!;
+    const isProfile = rest.endsWith(PROFILE_SUFFIX);
+    if (isProfile) rest = rest.slice(0, -PROFILE_SUFFIX.length);
+    const split = rest.indexOf(": ");
+    const label = split === -1 ? rest : rest.slice(0, split);
+    const caption = split === -1 ? null : rest.slice(split + 2);
+    items.push({
+      label: label === "Untitled image" ? null : label,
+      caption: caption || null,
+      isProfile,
+    });
+  }
+  return items;
+}
+
+const itemKey = (item: GalleryItem) =>
+  `${item.label ?? ""}\n${item.caption ?? ""}`;
+
+/**
+ * Which image before the change is which image after it. Galleries are
+ * stored by position without ids, so: a change that keeps the count either
+ * reorders the same images or edits them in place; one that changes the
+ * count adds or removes images, and the rest keep their relative order.
+ */
+function matchGallery(
+  before: GalleryItem[],
+  after: GalleryItem[],
+): Array<[number, number]> {
+  if (before.length === after.length) {
+    const sorted = (items: GalleryItem[]) =>
+      items.map(itemKey).sort().join("\n\n");
+    if (sorted(before) !== sorted(after)) return before.map((_, i) => [i, i]);
+    const used = new Set<number>();
+    return before.map((item, i) => {
+      const j = after.findIndex(
+        (other, k) => !used.has(k) && itemKey(other) === itemKey(item),
+      );
+      used.add(j);
+      return [i, j];
+    });
+  }
+  // Longest common subsequence of the images' labels and captions.
+  const n = before.length;
+  const m = after.length;
+  const table = Array.from({ length: n + 1 }, () =>
+    new Array<number>(m + 1).fill(0),
+  );
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      table[i]![j] =
+        itemKey(before[i]!) === itemKey(after[j]!)
+          ? table[i + 1]![j + 1]! + 1
+          : Math.max(table[i + 1]![j]!, table[i]![j + 1]!);
+    }
+  }
+  const pairs: Array<[number, number]> = [];
+  for (let i = 0, j = 0; i < n && j < m;) {
+    if (itemKey(before[i]!) === itemKey(after[j]!)) pairs.push([i++, j++]);
+    else if (table[i + 1]![j]! >= table[i]![j + 1]!) i++;
+    else j++;
+  }
+  return pairs;
+}
+
+function imageName(item: GalleryItem): string {
+  return item.label ? `image '${item.label}'` : "an untitled image";
+}
+
+function diffGallery(beforeValue: unknown, afterValue: unknown): Found[] {
+  const label = "Gallery";
+  const field = "images";
+  const before = galleryOf(beforeValue);
+  const after = galleryOf(afterValue);
+  if (!before || !after) {
+    return [
+      {
+        change: { kind: "other", field, label, summary: "Updated the gallery" },
+      },
+    ];
+  }
+  const other = (summary: string): HistoryChange => ({
+    kind: "other",
+    field,
+    label,
+    summary,
+  });
+  const pairs = matchGallery(before, after);
+  const pairedBefore = new Set(pairs.map(([i]) => i));
+  const pairedAfter = new Set(pairs.map(([, j]) => j));
+
+  const found: Found[] = [];
+  before.forEach((item, i) => {
+    if (!pairedBefore.has(i)) {
+      found.push({
+        change: other(`Removed ${imageName(item)} from the gallery`),
+      });
+    }
+  });
+  after.forEach((item, j) => {
+    if (!pairedAfter.has(j)) {
+      found.push({ change: other(`Added ${imageName(item)} to the gallery`) });
+    }
+  });
+  const addedOrRemoved = found.length > 0;
+
+  for (const [i, j] of pairs) {
+    const old = before[i]!;
+    const now = after[j]!;
+    if (old.label !== now.label) {
+      found.push({
+        change: {
+          kind: "value",
+          field,
+          label,
+          summary:
+            old.label === null
+              ? `Labeled an untitled image '${now.label}'`
+              : now.label === null
+                ? `Removed the label from image '${old.label}'`
+                : `Renamed image '${old.label}' to '${now.label}'`,
+          before: old.label,
+          after: now.label,
+        },
+      });
+    }
+    if (old.caption !== now.caption) {
+      found.push({
+        change: {
+          kind: "text",
+          field,
+          label,
+          summary:
+            old.caption === null
+              ? `Added a caption to ${imageName(now)}`
+              : now.caption === null
+                ? `Removed the caption from ${imageName(now)}`
+                : `Changed the caption of ${imageName(now)}`,
+          before: old.caption,
+          after: now.caption,
+        },
+      });
+    }
+  }
+
+  const profileBefore = before.findIndex((item) => item.isProfile);
+  const profileAfter = after.findIndex((item) => item.isProfile);
+  const stillProfile = pairs.some(
+    ([i, j]) => i === profileBefore && j === profileAfter,
+  );
+  if (profileAfter !== -1 && !stillProfile) {
+    const item = after[profileAfter]!;
+    found.push({
+      change: other(
+        `Set ${item.label ? `'${item.label}'` : "an untitled image"} as the profile image`,
+      ),
+      consequence: addedOrRemoved,
+    });
+  } else if (profileAfter === -1 && profileBefore !== -1 && after.length > 0) {
+    found.push({
+      change: other("Cleared the profile image"),
+      consequence: addedOrRemoved,
+    });
+  }
+
+  const order = pairs.map(([, j]) => j);
+  if (order.some((j, k) => k > 0 && j < order[k - 1]!)) {
+    found.push({
+      change: {
+        kind: "order",
+        field,
+        label,
+        summary: "Reordered the gallery",
+        before: before.map((item) => item.label ?? "Untitled image"),
+        after: after.map((item) => item.label ?? "Untitled image"),
+      },
+    });
+  }
+  return found;
+}
+
+// ── Outlines ──────────────────────────────────────────────────────────────
+
+/** Chapter titles of a work outline entry, without their scenes. */
+function chapterTitles(chapters: string[]): string[] {
+  return chapters.map((c) => c.replace(/ \([^()]*\)$/, ""));
+}
+
+function diffOutline(model: string, before: View, after: View): Found[] | null {
+  const orderChange = (
+    field: string,
+    label: string,
+    summary: string,
+  ): Found[] => {
+    const from = isStringList(before[field]) ? before[field] : [];
+    const to = isStringList(after[field]) ? after[field] : [];
+    if (sameValue(from, to)) return [];
+    return [
+      {
+        change: {
+          kind: "order",
+          field,
+          label,
+          summary,
+          before: from,
+          after: to,
+        },
+      },
+    ];
+  };
+  switch (model) {
+    case "LoreCategoryOrder":
+      return orderChange(
+        "categories",
+        "Lore categories",
+        "Reordered lore categories",
+      );
+    case "PlotlineOutline": {
+      const name = text(after.name) ?? text(before.name);
+      return orderChange(
+        "plotPoints",
+        "Plot points",
+        name ? `Reordered the plot points of ${name}` : "Reordered plot points",
+      );
+    }
+    case "WorkOutline": {
+      const from = isStringList(before.chapters) ? before.chapters : [];
+      const to = isStringList(after.chapters) ? after.chapters : [];
+      const chaptersMoved = !sameValue(chapterTitles(from), chapterTitles(to));
+      const sorted = (items: string[]) => [...items].sort();
+      const scenesMoved =
+        !chaptersMoved || !sameValue(sorted(from), sorted(to));
+      const what =
+        chaptersMoved && scenesMoved
+          ? "chapters and scenes"
+          : chaptersMoved
+            ? "chapters"
+            : "scenes";
+      const title = text(after.title) ?? text(before.title);
+      return orderChange(
+        "chapters",
+        "Chapters",
+        title ? `Reordered the ${what} of ${title}` : `Reordered ${what}`,
+      );
+    }
+    default:
+      return null;
+  }
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────
+
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((v) => typeof v === "string");
+}
+
+/** Items of `list` not in `other`, counting repeats. */
+function without(list: string[], other: string[]): string[] {
+  const remaining = [...other];
+  return list.filter((item) => {
+    const index = remaining.indexOf(item);
+    if (index === -1) return true;
+    remaining.splice(index, 1);
+    return false;
+  });
+}
+
+/** Structural equality of JSON values; key order does not matter. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if ((a === null || a === undefined) && (b === null || b === undefined))
+    return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, i) => sameValue(item, b[i]))
+    );
+  }
+  const x = asView(a);
+  const y = asView(b);
+  if (!x || !y) return false;
+  const keys = new Set([...Object.keys(x), ...Object.keys(y)]);
+  return [...keys].every((k) => sameValue(x[k], y[k]));
+}
+
+/** "A", "A and B", "A, B, and C"; long lists end with "and N more". */
+function joinNames(items: string[]): string {
+  const shown =
+    items.length > 4
+      ? [...items.slice(0, 3), `${items.length - 3} more`]
+      : items;
+  if (shown.length <= 1) return shown.join("");
+  if (shown.length === 2) return `${shown[0]} and ${shown[1]}`;
+  return `${shown.slice(0, -1).join(", ")}, and ${shown[shown.length - 1]}`;
+}
+
+/** "voiceNotes" and "shield_strength" as "Voice notes" and "Shield strength". */
+function humanize(key: string): string {
+  const words = key
+    .replace(/[_-]+/g, " ")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .trim()
+    .toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
