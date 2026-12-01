@@ -23,6 +23,7 @@ import {
   buildRows,
   computeFitLevel,
   computeGrid,
+  formatDisplayDate,
   gridTemplateColumns,
   generateHeaders,
 } from "./gantt-utils";
@@ -40,6 +41,8 @@ interface GanttChartProps {
     patch: { start?: number; end?: number; name?: string },
   ) => void;
   onEraUpdated?: (eraId: string, delta: number) => void;
+  /** Click on empty chart space; `value` is in the range's units. */
+  onCreateAt?: (value: number) => void;
 }
 
 const MIN_TABLE_WIDTH = 0;
@@ -52,6 +55,7 @@ export function GanttChart({
   onEventClick,
   onEventUpdated,
   onEraUpdated,
+  onCreateAt,
 }: GanttChartProps) {
   const outerRef = useRef<HTMLDivElement>(null);
   const [measuredWidth, setMeasuredWidth] = useState(0);
@@ -225,6 +229,8 @@ export function GanttChart({
           onSelect={handleSelect}
           onEventDragEnd={handleEventDragEnd}
           onEraDragEnd={handleEraDragEnd}
+          onCreateAt={onCreateAt}
+          formatValue={(value) => formatDisplayDate(value, range)}
           scrollTop={scrollTop}
           onScroll={setScrollTop}
         />

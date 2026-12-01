@@ -94,6 +94,7 @@ export function GanttEraBar({
           color: era.color,
           cursor: deltaCols !== 0 ? "grabbing" : "grab",
         }}
+        data-gantt-item
         onPointerDown={handlePointerDown}
       >
         <span className="truncate pointer-events-none">{era.name}</span>

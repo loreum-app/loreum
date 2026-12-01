@@ -36,7 +36,10 @@ export function GanttBar({
     origEndCol: number;
     cellWidth: number;
   } | null>(null);
-  const [dragOffset, setDragOffset] = useState<{ mode: DragMode; deltaCols: number } | null>(null);
+  const [dragOffset, setDragOffset] = useState<{
+    mode: DragMode;
+    deltaCols: number;
+  } | null>(null);
 
   // Apply drag offset
   let displayStartCol = startCol;
@@ -50,18 +53,23 @@ export function GanttBar({
         break;
       case "resize-start":
         displayStartCol += dragOffset.deltaCols;
-        if (displayStartCol >= displayEndCol) displayStartCol = displayEndCol - 1;
+        if (displayStartCol >= displayEndCol)
+          displayStartCol = displayEndCol - 1;
         break;
       case "resize-end":
         displayEndCol += dragOffset.deltaCols;
-        if (displayEndCol <= displayStartCol) displayEndCol = displayStartCol + 1;
+        if (displayEndCol <= displayStartCol)
+          displayEndCol = displayStartCol + 1;
         break;
     }
   }
 
   // Clamp to grid bounds
   displayStartCol = Math.max(1, Math.min(displayStartCol, grid.cellCount));
-  displayEndCol = Math.max(displayStartCol + 1, Math.min(displayEndCol, grid.cellCount + 1));
+  displayEndCol = Math.max(
+    displayStartCol + 1,
+    Math.min(displayEndCol, grid.cellCount + 1),
+  );
 
   const handlePointerDown = (e: React.PointerEvent) => {
     e.preventDefault();
@@ -130,10 +138,17 @@ export function GanttBar({
       }
 
       newStartCol = Math.max(1, Math.min(newStartCol, grid.cellCount));
-      newEndCol = Math.max(newStartCol + 1, Math.min(newEndCol, grid.cellCount + 1));
+      newEndCol = Math.max(
+        newStartCol + 1,
+        Math.min(newEndCol, grid.cellCount + 1),
+      );
 
       dragRef.current = null;
-      onDragEnd(event.id, colToValue(newStartCol, grid), colToValue(newEndCol, grid));
+      onDragEnd(
+        event.id,
+        colToValue(newStartCol, grid),
+        colToValue(newEndCol, grid),
+      );
     };
 
     document.body.style.cursor = mode === "move" ? "grabbing" : "ew-resize";
@@ -143,23 +158,39 @@ export function GanttBar({
   };
 
   return (
-    <div className="grid" style={{ gridTemplateColumns: gridTemplate, height: ROW_HEIGHT }}>
+    <div
+      className="grid"
+      style={{ gridTemplateColumns: gridTemplate, height: ROW_HEIGHT }}
+    >
       <div
         className={`flex items-center rounded px-1.5 text-[11px] text-white font-medium truncate select-none my-1 ${
-          isSelected ? "ring-2 ring-primary ring-offset-1 ring-offset-background" : ""
+          isSelected
+            ? "ring-2 ring-primary ring-offset-1 ring-offset-background"
+            : ""
         }`}
         style={{
           gridColumn: `${displayStartCol} / ${displayEndCol}`,
           backgroundColor: color,
-          cursor: dragOffset ? (dragOffset.mode === "move" ? "grabbing" : "ew-resize") : "grab",
+          cursor: dragOffset
+            ? dragOffset.mode === "move"
+              ? "grabbing"
+              : "ew-resize"
+            : "grab",
         }}
+        data-gantt-item
         onPointerDown={handlePointerDown}
       >
         {/* Left resize handle */}
-        <div className="absolute left-0 top-0 bottom-0 cursor-ew-resize" style={{ width: EDGE_WIDTH }} />
+        <div
+          className="absolute left-0 top-0 bottom-0 cursor-ew-resize"
+          style={{ width: EDGE_WIDTH }}
+        />
         <span className="truncate pointer-events-none">{event.name}</span>
         {/* Right resize handle */}
-        <div className="absolute right-0 top-0 bottom-0 cursor-ew-resize" style={{ width: EDGE_WIDTH }} />
+        <div
+          className="absolute right-0 top-0 bottom-0 cursor-ew-resize"
+          style={{ width: EDGE_WIDTH }}
+        />
       </div>
     </div>
   );

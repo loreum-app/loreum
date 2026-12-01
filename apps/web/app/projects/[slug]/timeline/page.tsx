@@ -36,6 +36,18 @@ export default function TimelinePage() {
       .finally(() => setLoading(false));
   }, [params.slug]);
 
+  // Opening from the gantt chart prefills the start date. The dialog reads it
+  // on mount, so every open remounts it with a new key and a fresh form.
+  const [createStart, setCreateStart] = useState<
+    { label: string; value?: number } | undefined
+  >();
+  const [createKey, setCreateKey] = useState(0);
+  const openCreate = (start?: { label: string; value?: number }) => {
+    setCreateStart(start);
+    setCreateKey((k) => k + 1);
+    setDialogOpen(true);
+  };
+
   const handleCreated = (event: TimelineEvent) => {
     setEvents((prev) =>
       [...prev, event].sort((a, b) => a.date.localeCompare(b.date)),
@@ -91,7 +103,7 @@ export default function TimelinePage() {
               </Button>
             </div>
           )}
-          <Button onClick={() => setDialogOpen(true)}>
+          <Button onClick={() => openCreate()}>
             <Plus className="mr-1 h-4 w-4" />
             New event
           </Button>
@@ -105,7 +117,7 @@ export default function TimelinePage() {
           <p className="mb-6 text-sm text-muted-foreground">
             Add events to build your world&apos;s history
           </p>
-          <Button onClick={() => setDialogOpen(true)}>
+          <Button onClick={() => openCreate()}>
             <Plus className="mr-1 h-4 w-4" />
             New event
           </Button>
@@ -123,6 +135,7 @@ export default function TimelinePage() {
             projectSlug={params.slug}
             onEventClick={(event) => setEditingEvent(event)}
             onEventUpdated={handleUpdated}
+            onCreateAt={(start) => openCreate(start)}
           />
         </div>
       ) : (
@@ -187,6 +200,8 @@ export default function TimelinePage() {
       )}
 
       <CreateTimelineEventDialog
+        key={createKey}
+        initialDate={createStart}
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         projectSlug={params.slug}

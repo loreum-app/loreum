@@ -204,6 +204,27 @@ export function colToValue(col: number, grid: GridConfig): number {
   return grid.rangeStart + (col - 1) * grid.cellValue;
 }
 
+/**
+ * Maps a horizontal position across the chart (0 = left edge, 1 = right
+ * edge) to a timeline value. With snapping, the value is the start of the
+ * cell under the point, matching how bar drags snap.
+ */
+export function pointToValue(
+  fraction: number,
+  grid: GridConfig,
+  snap: boolean,
+): number {
+  const clamped = Math.max(0, Math.min(1, fraction));
+  if (snap) {
+    const col = Math.min(
+      Math.floor(clamped * grid.cellCount) + 1,
+      grid.cellCount,
+    );
+    return colToValue(col, grid);
+  }
+  return grid.rangeStart + clamped * (grid.rangeEnd - grid.rangeStart);
+}
+
 // ============================================================================
 // Auto-fit zoom
 // ============================================================================

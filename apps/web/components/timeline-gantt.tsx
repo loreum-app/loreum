@@ -31,6 +31,12 @@ interface TimelineGanttProps {
   projectSlug: string;
   onEventClick?: (event: TimelineEvent) => void;
   onEventUpdated?: (event: TimelineEvent) => void;
+  /**
+   * Click on empty chart space. Receives the start date in the dialog's
+   * terms: an ISO date label in standard mode, or a label and numeric value
+   * in custom mode.
+   */
+  onCreateAt?: (start: { label: string; value?: number }) => void;
 }
 
 const DAY_MS = 86400000;
@@ -40,6 +46,7 @@ export function TimelineGantt({
   projectSlug,
   onEventClick,
   onEventUpdated,
+  onCreateAt,
 }: TimelineGanttProps) {
   const [config, setConfig] = useState<TimelineConfig | null>(null);
   const [rawEras, setRawEras] = useState<RawEra[]>([]);
@@ -224,6 +231,22 @@ export function TimelineGantt({
       onEventClick={handleEventClick}
       onEventUpdated={handleEventUpdated}
       onEraUpdated={handleEraUpdated}
+      onCreateAt={
+        onCreateAt &&
+        ((value) => {
+          if (config.timelineMode === "standard") {
+            onCreateAt({
+              label: new Date(value).toISOString().split("T")[0]!,
+            });
+          } else {
+            const rounded = Math.round(value);
+            onCreateAt({
+              label: `${prefix}${rounded}${suffix}`,
+              value: rounded,
+            });
+          }
+        })
+      }
     />
   );
 }

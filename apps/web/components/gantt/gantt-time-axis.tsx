@@ -8,14 +8,20 @@ interface GanttTimeAxisProps {
   gridTemplate: string;
 }
 
-export function GanttTimeAxis({ headerRows, gridTemplate }: GanttTimeAxisProps) {
+export function GanttTimeAxis({
+  headerRows,
+  gridTemplate,
+}: GanttTimeAxisProps) {
   return (
     <div className="sticky top-0 z-10 border-b border-border bg-card">
       {headerRows.map((row, rowIndex) => (
         <div
           key={rowIndex}
           className="grid"
-          style={{ gridTemplateColumns: gridTemplate, height: SCALE_ROW_HEIGHT }}
+          style={{
+            gridTemplateColumns: gridTemplate,
+            height: SCALE_ROW_HEIGHT,
+          }}
         >
           {row.map((cell, cellIndex) => (
             <div

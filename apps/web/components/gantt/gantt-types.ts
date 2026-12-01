@@ -83,6 +83,9 @@ export type DragMode = "move" | "resize-start" | "resize-end";
 
 export interface GanttCallbacks {
   onEventClick?: (eventId: string) => void;
-  onEventUpdated?: (eventId: string, patch: { start?: number; end?: number; name?: string }) => void;
+  onEventUpdated?: (
+    eventId: string,
+    patch: { start?: number; end?: number; name?: string },
+  ) => void;
   onEraUpdated?: (eraId: string, delta: number) => void;
 }
