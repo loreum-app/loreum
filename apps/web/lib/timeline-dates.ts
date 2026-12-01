@@ -1,0 +1,176 @@
+import type { Era, TimelineEvent } from "@loreum/types";
+
+/**
+ * Timeline positions in the app. A project's timeline is either "standard"
+ * (the real-world calendar) or "custom" (a plain number line):
+ *
+ * - Standard: events store ISO dates (`date`, `endDate`); eras store calendar
+ *   years, where 2040 is the start of 1 January 2040 and a fraction is part of
+ *   that year. The gantt chart works in epoch milliseconds of local midnight,
+ *   matching its calendar grid, so these helpers read and write dates in local
+ *   time. Converting through UTC would put a date on the previous or next day
+ *   for anyone not on UTC.
+ * - Custom: events store numbers (`dateValue`, `endDateValue`) plus a display
+ *   label; eras store numbers on the same line.
+ */
+
+export type TimelineMode = "standard" | "custom";
+
+export interface TimelineConfig {
+  timelineMode: string;
+  timelineStart: number | null;
+  timelineEnd: number | null;
+  timelineLabelPrefix: string | null;
+  timelineLabelSuffix: string | null;
+}
+
+export function timelineMode(config: TimelineConfig): TimelineMode {
+  return config.timelineMode === "custom" ? "custom" : "standard";
+}
+
+const ISO_DATE = /^(-?\d{4,6})-(\d{2})-(\d{2})/;
+
+function localDate(year: number, monthIndex: number, day: number): Date {
+  const date = new Date(0);
+  // setFullYear, unlike the Date constructor, keeps years 0 to 99 as written.
+  date.setFullYear(year, monthIndex, day);
+  date.setHours(0, 0, 0, 0);
+  return date;
+}
+
+/**
+ * Reads the date part of an ISO date ("2071-03-05", optionally followed by a
+ * time) as local midnight of that day. Returns null for text that is not an
+ * ISO date or names a day that does not exist.
+ */
+export function parseIsoDate(text: string): number | null {
+  const match = ISO_DATE.exec(text.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const date = localDate(year, month, day);
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month ||
+    date.getDate() !== day
+  ) {
+    return null;
+  }
+  return date.getTime();
+}
+
+/** The local calendar day an instant falls on, as YYYY-MM-DD. */
+export function formatIsoDate(ms: number): string {
+  const date = new Date(ms);
+  const year = date.getFullYear();
+  const yearText =
+    year < 0
+      ? `-${String(-year).padStart(4, "0")}`
+      : String(year).padStart(4, "0");
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${yearText}-${month}-${day}`;
+}
+
+/**
+ * Moves a local date by whole calendar units. A day the target month lacks
+ * is clamped to its last day, so 31 January plus one month is the end of
+ * February. The API moves era dates the same way (era-calendar.ts).
+ */
+export function shiftLocalDate(
+  ms: number,
+  amount: number,
+  unit: "year" | "month" | "day",
+): number {
+  const date = new Date(ms);
+  if (unit === "day") {
+    date.setDate(date.getDate() + amount);
+    return date.getTime();
+  }
+  const day = date.getDate();
+  date.setDate(1);
+  date.setMonth(date.getMonth() + (unit === "year" ? amount * 12 : amount));
+  // Day 0 of the next month is the last day of this one.
+  const lastDay = new Date(date);
+  lastDay.setMonth(lastDay.getMonth() + 1, 0);
+  date.setDate(Math.min(day, lastDay.getDate()));
+  return date.getTime();
+}
+
+/** An ISO date as a Date for date pickers, or undefined when unreadable. */
+export function isoDateToPickerValue(text: string): Date | undefined {
+  const ms = parseIsoDate(text);
+  return ms === null ? undefined : new Date(ms);
+}
+
+/** The instant (local time) a standard-calendar era year stands for. */
+export function eraYearToValue(year: number): number {
+  const whole = Math.floor(year);
+  const start = localDate(whole, 0, 1).getTime();
+  const next = localDate(whole + 1, 0, 1).getTime();
+  return start + (year - whole) * (next - start);
+}
+
+/** The display label for a custom-calendar value, e.g. "Year 402 AR". */
+export function customDateLabel(
+  value: number,
+  config: Pick<TimelineConfig, "timelineLabelPrefix" | "timelineLabelSuffix">,
+): string {
+  return `${config.timelineLabelPrefix ?? ""}${Math.round(value)}${
+    config.timelineLabelSuffix ?? ""
+  }`;
+}
+
+/**
+ * Where an event starts on the timeline: local epoch milliseconds in standard
+ * mode, its value in custom mode. Null when it has no position in that mode.
+ */
+export function eventStart(
+  event: Pick<TimelineEvent, "date" | "dateValue">,
+  mode: TimelineMode,
+): number | null {
+  if (mode === "custom") return event.dateValue ?? null;
+  return parseIsoDate(event.date);
+}
+
+/**
+ * Orders events by where they start on the timeline. Events without a
+ * position come last, in their stored order.
+ */
+export function compareEventsChronologically(mode: TimelineMode) {
+  return (a: TimelineEvent, b: TimelineEvent): number => {
+    const aStart = eventStart(a, mode);
+    const bStart = eventStart(b, mode);
+    if (aStart !== null && bStart !== null && aStart !== bStart) {
+      return aStart - bStart;
+    }
+    if (aStart === null && bStart !== null) return 1;
+    if (aStart !== null && bStart === null) return -1;
+    return a.sortOrder - b.sortOrder;
+  };
+}
+
+/**
+ * An era bound for display: a year ("2040"), or a date when the bound falls
+ * inside a year ("Feb 1, 2040"), in standard mode; a label in custom mode.
+ */
+export function formatEraBound(value: number, config: TimelineConfig): string {
+  if (timelineMode(config) === "custom") return customDateLabel(value, config);
+  if (Number.isInteger(value)) return String(value);
+  return new Date(eraYearToValue(value)).toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+export function formatEraRange(
+  era: Pick<Era, "startDate" | "endDate">,
+  config: TimelineConfig,
+): string {
+  return `${formatEraBound(era.startDate, config)} to ${formatEraBound(
+    era.endDate,
+    config,
+  )}`;
+}

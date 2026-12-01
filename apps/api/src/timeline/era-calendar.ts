@@ -1,0 +1,255 @@
+/**
+ * Calendar arithmetic for eras and the events inside them.
+ *
+ * A project's timeline is either "standard" (real-world calendar) or "custom"
+ * (a plain number line). Eras store numbers in both modes: calendar years in
+ * standard mode, where a fractional part is a fraction of that year (2040.5 is
+ * about 2 July 2040, and 2040 is the start of 1 January 2040), and positions on
+ * the number line in custom mode. Events store ISO dates (`date`, `endDate`) in
+ * standard mode and numbers (`dateValue`, `endDateValue`) in custom mode.
+ *
+ * All calendar arithmetic is in UTC so a result never depends on the server's
+ * time zone.
+ */
+
+export type TimelineMode = "standard" | "custom";
+
+/** A calendar unit an era can be moved by in standard mode. */
+export type CalendarUnit = "year" | "month" | "day";
+
+/** How far to move an era: calendar units in standard mode, plain values in custom mode. */
+export type EraShiftUnit = CalendarUnit | "value";
+
+export interface EraRange {
+  startDate: number;
+  endDate: number;
+}
+
+export interface EventDates {
+  date: string;
+  endDate: string | null;
+  dateValue: number | null;
+  endDateValue: number | null;
+}
+
+const ISO_DATE = /^(-?\d{4,6})-(\d{2})-(\d{2})/;
+
+/** Normalizes a stored mode string; anything other than "custom" is standard. */
+export function timelineMode(stored: string): TimelineMode {
+  return stored === "custom" ? "custom" : "standard";
+}
+
+/**
+ * Parses the date part of an ISO date ("2071-03-05", optionally followed by a
+ * time). Returns UTC midnight of that day, or null when the text is not an
+ * ISO date or names a day that does not exist.
+ */
+export function parseIsoDate(text: string): number | null {
+  const match = ISO_DATE.exec(text.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const date = new Date(0);
+  date.setUTCFullYear(year, month, day);
+  date.setUTCHours(0, 0, 0, 0);
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month ||
+    date.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return date.getTime();
+}
+
+/** Formats a UTC instant as an ISO date, YYYY-MM-DD. */
+export function formatIsoDate(ms: number): string {
+  const date = new Date(ms);
+  const year = date.getUTCFullYear();
+  const yearText =
+    year < 0
+      ? `-${String(-year).padStart(4, "0")}`
+      : String(year).padStart(4, "0");
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(date.getUTCDate()).padStart(2, "0");
+  return `${yearText}-${month}-${day}`;
+}
+
+function startOfYear(year: number): number {
+  const date = new Date(0);
+  date.setUTCFullYear(year, 0, 1);
+  date.setUTCHours(0, 0, 0, 0);
+  return date.getTime();
+}
+
+/** The instant an era year number stands for. */
+export function eraYearToMs(year: number): number {
+  const whole = Math.floor(year);
+  const start = startOfYear(whole);
+  return start + (year - whole) * (startOfYear(whole + 1) - start);
+}
+
+/** The era year number for an instant; the inverse of `eraYearToMs`. */
+export function msToEraYear(ms: number): number {
+  const whole = new Date(ms).getUTCFullYear();
+  const start = startOfYear(whole);
+  return whole + (ms - start) / (startOfYear(whole + 1) - start);
+}
+
+/**
+ * Moves an instant by whole calendar units. A day of the month that the target
+ * month lacks is clamped to its last day, so 31 January plus one month is 28
+ * or 29 February, and 29 February plus one year is 28 February.
+ */
+export function shiftMs(
+  ms: number,
+  amount: number,
+  unit: CalendarUnit,
+): number {
+  const date = new Date(ms);
+  if (unit === "day") {
+    date.setUTCDate(date.getUTCDate() + amount);
+    return date.getTime();
+  }
+  const months = unit === "year" ? amount * 12 : amount;
+  const day = date.getUTCDate();
+  date.setUTCDate(1);
+  date.setUTCMonth(date.getUTCMonth() + months);
+  // Day 0 of the next month is the last day of this one.
+  const lastDay = new Date(date);
+  lastDay.setUTCMonth(lastDay.getUTCMonth() + 1, 0);
+  date.setUTCDate(Math.min(day, lastDay.getUTCDate()));
+  return date.getTime();
+}
+
+/**
+ * Moves an ISO date by whole calendar units, keeping any time part after the
+ * date. Returns null when the text is not an ISO date.
+ */
+export function shiftIsoDate(
+  text: string,
+  amount: number,
+  unit: CalendarUnit,
+): string | null {
+  const trimmed = text.trim();
+  const ms = parseIsoDate(trimmed);
+  if (ms === null) return null;
+  const rest = trimmed.slice(ISO_DATE.exec(trimmed)![0].length);
+  return formatIsoDate(shiftMs(ms, amount, unit)) + rest;
+}
+
+/**
+ * Moves an era year number by whole calendar units. Whole-year moves keep a
+ * whole year whole, so an era from 2040 to 2071 moved by 3 years runs from
+ * 2043 to 2074.
+ */
+export function shiftEraYear(
+  year: number,
+  amount: number,
+  unit: CalendarUnit,
+): number {
+  if (unit === "year") return year + amount;
+  return msToEraYear(shiftMs(eraYearToMs(year), amount, unit));
+}
+
+/**
+ * Where an event sits on its era's scale: era years in standard mode, values
+ * in custom mode. A single-point event starts and ends at the same place.
+ * Returns null when the event has no position in that mode (a standard-mode
+ * date that is not ISO, or a custom-mode event without a dateValue).
+ */
+export function eventExtent(
+  event: EventDates,
+  mode: TimelineMode,
+): { start: number; end: number } | null {
+  if (mode === "custom") {
+    if (event.dateValue === null) return null;
+    const end = event.endDateValue ?? event.dateValue;
+    return {
+      start: Math.min(event.dateValue, end),
+      end: Math.max(event.dateValue, end),
+    };
+  }
+  const start = parseIsoDate(event.date);
+  if (start === null) return null;
+  const end = event.endDate ? (parseIsoDate(event.endDate) ?? start) : start;
+  return {
+    start: msToEraYear(Math.min(start, end)),
+    end: msToEraYear(Math.max(start, end)),
+  };
+}
+
+/**
+ * The era range after expanding it to contain an event, or null when it
+ * already does.
+ *
+ * In standard mode the era grows to whole years: an era from 2040 to 2071
+ * that gains an event on 5 March 2071 ends at 2072 (the start of 2072), not at
+ * a fraction of 2071. In custom mode it grows exactly to the event's values.
+ */
+export function expandEraToContain(
+  era: EraRange,
+  event: EventDates,
+  mode: TimelineMode,
+): EraRange | null {
+  const extent = eventExtent(event, mode);
+  if (!extent) return null;
+  if (extent.start >= era.startDate && extent.end <= era.endDate) return null;
+
+  const start = mode === "standard" ? Math.floor(extent.start) : extent.start;
+  const end = mode === "standard" ? Math.ceil(extent.end) : extent.end;
+  return {
+    startDate: Math.min(era.startDate, start),
+    endDate: Math.max(era.endDate, end),
+  };
+}
+
+/**
+ * An event's dates after moving it with its era, or null when the event has
+ * no position to move (see `eventExtent`). In custom mode the date labels are
+ * rewritten from the new values, as a drag on the gantt chart does; an event
+ * without an end label keeps none. In standard mode an end date that is not
+ * an ISO date is left as it is.
+ */
+export function shiftEventDates(
+  event: EventDates,
+  amount: number,
+  unit: EraShiftUnit,
+  labels: { prefix: string | null; suffix: string | null },
+): EventDates | null {
+  if (unit === "value") {
+    if (event.dateValue === null) return null;
+    const dateValue = event.dateValue + amount;
+    const endDateValue =
+      event.endDateValue === null ? null : event.endDateValue + amount;
+    return {
+      date: customDateLabel(dateValue, labels.prefix, labels.suffix),
+      dateValue,
+      endDate:
+        event.endDate !== null && endDateValue !== null
+          ? customDateLabel(endDateValue, labels.prefix, labels.suffix)
+          : event.endDate,
+      endDateValue,
+    };
+  }
+  const date = shiftIsoDate(event.date, amount, unit);
+  if (date === null) return null;
+  return {
+    date,
+    dateValue: event.dateValue,
+    endDate: event.endDate
+      ? (shiftIsoDate(event.endDate, amount, unit) ?? event.endDate)
+      : event.endDate,
+    endDateValue: event.endDateValue,
+  };
+}
+
+/** The display label for a custom-calendar value, e.g. "Year 402 AR". */
+export function customDateLabel(
+  value: number,
+  prefix: string | null,
+  suffix: string | null,
+): string {
+  return `${prefix ?? ""}${Math.round(value)}${suffix ?? ""}`;
+}

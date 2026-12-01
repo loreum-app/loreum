@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
@@ -23,22 +23,14 @@ import {
   SheetFooter,
 } from "@loreum/ui/sheet";
 import { Trash2 } from "lucide-react";
-import type { TimelineEvent } from "@loreum/types";
-
-interface Era {
-  id: string;
-  name: string;
-  slug: string;
-  color: string | null;
-  startDate: number;
-  endDate: number;
-}
-
-interface TimelineConfig {
-  timelineMode: string;
-  timelineStart: number | null;
-  timelineEnd: number | null;
-}
+import type { Era, TimelineEvent } from "@loreum/types";
+import { SIGNIFICANCE_LABELS } from "@/components/gantt/gantt-utils";
+import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
+import {
+  formatIsoDate,
+  isoDateToPickerValue,
+  type TimelineConfig,
+} from "@/lib/timeline-dates";
 
 interface EditTimelineEventSheetProps {
   open: boolean;
@@ -66,7 +58,7 @@ export function EditTimelineEventSheet({
   const [significance, setSignificance] = useState("moderate");
   const [eraSlug, setEraSlug] = useState("");
   const [saving, setSaving] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [eras, setEras] = useState<Era[]>([]);
@@ -127,34 +119,30 @@ export function EditTimelineEventSheet({
       );
       onUpdated(updated);
       onOpenChange(false);
-    } catch {
-      setError("Failed to save");
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? `Couldn't save: ${err.message}`
+          : "Couldn't save. Check your connection and try again.",
+      );
     } finally {
       setSaving(false);
     }
   };
 
   const handleDelete = async () => {
-    if (!confirm("Delete this timeline event?")) return;
-    setDeleting(true);
-    try {
-      await api(`/projects/${projectSlug}/timeline/${event.id}`, {
-        method: "DELETE",
-      });
-      onDeleted(event.id);
-      onOpenChange(false);
-    } catch {
-      setError("Failed to delete");
-    } finally {
-      setDeleting(false);
-    }
+    await api(`/projects/${projectSlug}/timeline/${event.id}`, {
+      method: "DELETE",
+    });
+    onDeleted(event.id);
+    onOpenChange(false);
   };
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent>
         <SheetHeader>
-          <SheetTitle>Edit Timeline Event</SheetTitle>
+          <SheetTitle>Edit timeline event</SheetTitle>
         </SheetHeader>
 
         <div className="mt-6 space-y-4 px-4">
@@ -171,10 +159,8 @@ export function EditTimelineEventSheet({
               <div className="space-y-2">
                 <Label>Start date</Label>
                 <DatePicker
-                  value={date ? new Date(date) : undefined}
-                  onChange={(d) =>
-                    setDate(d ? d.toISOString().slice(0, 10) : "")
-                  }
+                  value={isoDateToPickerValue(date)}
+                  onChange={(d) => setDate(d ? formatIsoDate(d.getTime()) : "")}
                   className="w-full"
                   minYear={
                     config?.timelineStart != null
@@ -194,9 +180,9 @@ export function EditTimelineEventSheet({
                   </span>
                 </Label>
                 <DatePicker
-                  value={endDate ? new Date(endDate) : undefined}
+                  value={isoDateToPickerValue(endDate)}
                   onChange={(d) =>
-                    setEndDate(d ? d.toISOString().slice(0, 10) : "")
+                    setEndDate(d ? formatIsoDate(d.getTime()) : "")
                   }
                   className="w-full"
                   placeholder="Single point"
@@ -246,6 +232,7 @@ export function EditTimelineEventSheet({
           <div className="space-y-2">
             <Label>Significance</Label>
             <Select
+              items={SIGNIFICANCE_LABELS}
               value={significance}
               onValueChange={(v) => v && setSignificance(v)}
             >
@@ -265,6 +252,9 @@ export function EditTimelineEventSheet({
             <div className="space-y-2">
               <Label>Era</Label>
               <Select
+                items={Object.fromEntries(
+                  eras.map((era) => [era.slug, era.name]),
+                )}
                 value={eraSlug}
                 onValueChange={(v) => setEraSlug(v ?? "")}
               >
@@ -313,17 +303,23 @@ export function EditTimelineEventSheet({
           <Button
             variant="destructive"
             size="sm"
-            onClick={handleDelete}
-            disabled={deleting}
+            onClick={() => setConfirmingDelete(true)}
           >
-            <Trash2 className="mr-1 h-4 w-4" />
-            {deleting ? "Deleting..." : "Delete"}
+            <Trash2 />
+            Delete
           </Button>
           <Button onClick={handleSave} disabled={saving}>
             {saving ? "Saving..." : "Save"}
           </Button>
         </SheetFooter>
       </SheetContent>
+      <ConfirmDeleteDialog
+        open={confirmingDelete}
+        onOpenChange={setConfirmingDelete}
+        title={`Delete "${event.name}"?`}
+        description="This removes the event from the timeline. You can restore it from the project history."
+        onConfirm={handleDelete}
+      />
     </Sheet>
   );
 }
