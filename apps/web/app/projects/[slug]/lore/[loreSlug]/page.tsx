@@ -30,6 +30,7 @@ import {
 } from "@/components/page-sections";
 import { CategoryPicker } from "@/components/lore/category-picker";
 import { CreateLoreArticleDialog } from "@/components/dialogs/create-lore-article-dialog";
+import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 import { ArticleHeader, type Crumb } from "./_components/article-header";
 import {
   ARTICLE_BODY_ATTRIBUTE,
@@ -78,6 +79,9 @@ export default function LoreArticlePage() {
   const [editInfobox, setEditInfobox] = useState<LoreInfoboxField[]>([]);
   const [editEntitySlugs, setEditEntitySlugs] = useState<string[]>([]);
   const [creatingSubArticle, setCreatingSubArticle] = useState(false);
+  const { openCreate, dialog: pickerCreateDialog } = usePickerCreate(
+    params.slug,
+  );
 
   useEffect(() => {
     let stale = false;
@@ -378,7 +382,7 @@ export default function LoreArticlePage() {
                 id="lore-content"
                 value={editContent}
                 onValueChange={setEditContent}
-                className="min-h-[480px] font-mono text-sm"
+                className="min-h-[480px]"
               />
             </div>
           ) : (
@@ -454,6 +458,16 @@ export default function LoreArticlePage() {
                 allEntities={allEntities}
                 selected={editEntitySlugs}
                 onChange={setEditEntitySlugs}
+                onCreate={(name) =>
+                  openCreate({
+                    kind: "entity",
+                    name,
+                    onCreated: (entity) => {
+                      setAllEntities((prev) => [...prev, entity]);
+                      setEditEntitySlugs((prev) => [...prev, entity.slug]);
+                    },
+                  })
+                }
               />
             ) : linkedEntities.length > 0 ? (
               <ul className="flex flex-wrap gap-1.5">
@@ -527,6 +541,7 @@ export default function LoreArticlePage() {
           router.push(`${base}/lore/${created.slug}`);
         }}
       />
+      {pickerCreateDialog}
     </div>
   );
 }
@@ -535,10 +550,13 @@ function RelatedEntitiesEditor({
   allEntities,
   selected,
   onChange,
+  onCreate,
 }: {
   allEntities: EntityOption[];
   selected: string[];
   onChange: (slugs: string[]) => void;
+  /** Opens the create dialog for a new entity named by the search text. */
+  onCreate: (name: string) => void;
 }) {
   return (
     <div className="space-y-3">
@@ -575,6 +593,8 @@ function RelatedEntitiesEditor({
           if (slug && !selected.includes(slug)) onChange([...selected, slug]);
         }}
         placeholder="Add an entity..."
+        createLabel="New entity"
+        onCreate={onCreate}
         searchPlaceholder="Search entities..."
         className="max-w-sm"
       />

@@ -120,7 +120,8 @@ export function EditTimelineEventSheet({
             endDateValue: numericEndDate,
             description: description.trim() || null,
             significance,
-            eraSlug: eraSlug || undefined,
+            // An empty slug clears the era.
+            eraSlug,
           }),
         },
       );
@@ -271,6 +272,7 @@ export function EditTimelineEventSheet({
                   <SelectValue placeholder="Select era (optional)" />
                 </SelectTrigger>
                 <SelectContent>
+                  <SelectItem value={null}>None</SelectItem>
                   {eras.map((era) => (
                     <SelectItem key={era.slug} value={era.slug}>
                       <div className="flex items-center gap-2">

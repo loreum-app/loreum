@@ -209,7 +209,7 @@ export function ProjectSidebar({
               }
             >
               Entities
-              <ChevronRight className="h-3.5 w-3.5 transition-transform group-data-[state=open]/entities:rotate-90" />
+              <ChevronRight className="h-3.5 w-3.5 transition-transform duration-200 group-data-open/entities:rotate-90" />
             </SidebarGroupLabel>
             <CollapsibleContent>
               <SidebarMenu>

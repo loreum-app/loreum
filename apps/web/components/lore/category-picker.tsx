@@ -49,6 +49,8 @@ export function CategoryPicker({
       searchPlaceholder="Find or name a category..."
       emptyMessage="No categories yet."
       onCreate={(name) => {
+        // The create row also shows with no search text; a category needs a name.
+        if (!name) return;
         setTyped(name);
         onValueChange(name);
       }}
