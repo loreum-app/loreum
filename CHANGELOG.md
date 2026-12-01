@@ -27,6 +27,8 @@ Custom types can define fields such as game stats, and items store typed values.
 - The create dialog for a custom type asks for its required fields and offers the rest under **More details**.
 - A searchable icon picker with 274 icons replaces the free-text icon name. The chosen icon and color are shown in the sidebar, the entities overview, the type's list page and rows, item portraits, and the public wiki. Unknown icon names, including emoji from older data, show the default box.
 - API: `item.fields` on entity create and update is now checked against the item's type like built-in custom fields: only the keys sent change, `null` removes a key, numbers must be within the field's range, and entity references must name an entity in the same world. Field definitions accept `unit`, `min`, `max`, `step`, and `section`.
+- Entity reference fields name the entities their picker offers with `entityTypeId`, a built-in type or a custom type's id, so renaming the type keeps the filter. `entityTypeSlug` is still accepted and converted on save. Pickers can clear the value and create an entity of the target type from the search text.
+- **Operator:** migration `20261202000000_entity_ref_target_ids` converts stored `entityTypeSlug` targets to ids.
 - MCP: `create_entity_type` and `update_entity_type` accept `fieldSchema`; `get_entity` returns `fieldValues` with labels, sections, units, and resolved entity references.
 
 ## [0.2.4] - 2026-11-27
