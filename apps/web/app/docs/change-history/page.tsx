@@ -41,6 +41,14 @@ export default function ChangeHistoryDocsPage() {
         ]}
       />
       <P>
+        Each entry says in one sentence what it changed, such as &ldquo;Changed
+        Status from Alive to Deceased&rdquo; or &ldquo;Added image
+        &apos;Box&apos; to the gallery&rdquo;. When an entry changes several
+        fields, the history lists each change under it. For long text such as
+        descriptions and manuscripts, <Ui>Show changes</Ui> marks the words that
+        were added and removed.
+      </P>
+      <P>
         Each entry names its author: <Ui>You</Ui>, an API key, or the connected
         MCP client.
       </P>
@@ -61,10 +69,10 @@ export default function ChangeHistoryDocsPage() {
 
       <H2 id="undo">Undo</H2>
       <P>
-        Choose <Ui>Undo</Ui> on an entry to see a preview of the fields it will
-        restore, then confirm. Undoing adds a new <Ui>UNDO</Ui> entry rather
-        than erasing the original, so the record of what happened stays
-        complete.
+        Choose <Ui>Undo</Ui> on an entry to see the changes it will reverse,
+        then confirm. Undoing adds a new entry, such as &ldquo;Undid a change to
+        character Brother Ostin&rdquo;, rather than erasing the original, so the
+        record of what happened stays complete.
       </P>
       <Callout title="AI clients and history">
         Every write an AI client makes over{" "}

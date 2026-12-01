@@ -11,93 +11,47 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@loreum/ui/select";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@loreum/ui/card";
-import { History, ChevronLeft, ChevronRight, Undo2 } from "lucide-react";
-import {
-  UndoPreviewDialog,
-  type LedgerEntry,
-} from "@/components/undo-preview-dialog";
-
-interface HistoryResponse {
-  entries: LedgerEntry[];
-  total: number;
-}
+import { History, ChevronLeft, ChevronRight } from "lucide-react";
+import type { HistoryEntry, HistoryListResponse } from "@loreum/types";
+import { UndoPreviewDialog } from "@/components/undo-preview-dialog";
+import { HistoryEntryItem } from "@/components/history/history-entry";
 
 const PAGE_SIZE = 50;
 
-const operationStyles: Record<string, string> = {
-  CREATE:
-    "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300",
-  UPDATE: "bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300",
-  DELETE: "bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300",
-  UNDO: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300",
-};
-
+/** Record kinds the list can be filtered to, by ledger model. */
 const TARGET_MODELS = [
-  "Entity",
-  "Relationship",
-  "LoreArticle",
-  "LoreCategory",
-  "TimelineEvent",
-  "Era",
-  "ItemType",
-  "Plotline",
-  "PlotPoint",
-  "Work",
-  "Chapter",
-  "Scene",
-  "WorkOutline",
-  "PlotlineOutline",
-  "LoreCategoryOrder",
-  "Tag",
-  "StyleGuide",
-  "EntityFieldSchema",
-  "Project",
+  { value: "Entity", label: "Entities" },
+  { value: "Relationship", label: "Relationships" },
+  { value: "LoreArticle", label: "Lore articles" },
+  { value: "LoreCategory", label: "Lore categories" },
+  { value: "LoreCategoryOrder", label: "Lore category order" },
+  { value: "TimelineEvent", label: "Timeline events" },
+  { value: "Era", label: "Eras" },
+  { value: "ItemType", label: "Entity types" },
+  { value: "EntityFieldSchema", label: "Custom fields" },
+  { value: "Plotline", label: "Plotlines" },
+  { value: "PlotlineOutline", label: "Plot point order" },
+  { value: "PlotPoint", label: "Plot points" },
+  { value: "Work", label: "Works" },
+  { value: "WorkOutline", label: "Chapter and scene order" },
+  { value: "Chapter", label: "Chapters" },
+  { value: "Scene", label: "Scenes" },
+  { value: "Tag", label: "Tags" },
+  { value: "StyleGuide", label: "Style guide" },
+  { value: "Project", label: "Project settings" },
 ];
 
-function entryName(entry: LedgerEntry): string {
-  const data = entry.afterData ?? entry.beforeData;
-  if (!data) return entry.targetId.slice(0, 8);
-  const name =
-    (data as Record<string, unknown>).name ??
-    (data as Record<string, unknown>).title ??
-    (data as Record<string, unknown>).label;
-  return name ? String(name) : entry.targetId.slice(0, 8);
-}
-
-function actorDisplay(entry: LedgerEntry): string {
-  if (entry.actorLabel) return entry.actorLabel;
-  if (entry.actorType === "user") return "You";
-  if (entry.actorType === "api_key") return "API key";
-  if (entry.actorType === "oauth_connection") return "MCP client";
-  return entry.actorType;
-}
-
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
+const FILTER_ITEMS = [{ value: "all", label: "All types" }, ...TARGET_MODELS];
 
 export default function HistoryPage() {
   const params = useParams<{ slug: string }>();
-  const [data, setData] = useState<HistoryResponse | null>(null);
+  const [data, setData] = useState<HistoryListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [undoing, setUndoing] = useState<string | null>(null);
   const [undoError, setUndoError] = useState<string | null>(null);
-  const [previewEntry, setPreviewEntry] = useState<LedgerEntry | null>(null);
+  const [previewEntry, setPreviewEntry] = useState<HistoryEntry | null>(null);
   const [filterModel, setFilterModel] = useState("all");
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -109,7 +63,7 @@ export default function HistoryPage() {
     });
     if (filterModel !== "all") qs.set("targetModel", filterModel);
 
-    api<HistoryResponse>(`/projects/${params.slug}/history?${qs}`)
+    api<HistoryListResponse>(`/projects/${params.slug}/history?${qs}`)
       .then((res) => {
         if (stale) return;
         setData(res);
@@ -132,7 +86,7 @@ export default function HistoryPage() {
 
   const totalPages = data ? Math.ceil(data.total / PAGE_SIZE) : 0;
 
-  const openPreview = (entry: LedgerEntry) => {
+  const openPreview = (entry: HistoryEntry) => {
     setUndoError(null);
     setPreviewEntry(entry);
   };
@@ -176,6 +130,7 @@ export default function HistoryPage() {
 
       <div className="mb-6 flex items-center gap-3">
         <Select
+          items={FILTER_ITEMS}
           value={filterModel}
           onValueChange={(v) => {
             setFilterModel(v ?? "all");
@@ -188,8 +143,8 @@ export default function HistoryPage() {
           <SelectContent>
             <SelectItem value="all">All types</SelectItem>
             {TARGET_MODELS.map((m) => (
-              <SelectItem key={m} value={m}>
-                {m}
+              <SelectItem key={m.value} value={m.value}>
+                {m.label}
               </SelectItem>
             ))}
           </SelectContent>
@@ -222,63 +177,19 @@ export default function HistoryPage() {
       ) : (
         <>
           <div className="space-y-3">
-            {data?.entries.map((entry) => {
-              const isUndone = !!entry.undoneByEntryId;
-              const canUndo =
-                !isUndone && entry.operation !== "UNDO" && entry.reversible;
-
-              return (
-                <Card
-                  key={entry.id}
-                  className={isUndone ? "opacity-60" : undefined}
-                >
-                  <CardHeader className="pb-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-semibold ${
-                            operationStyles[entry.operation] ?? ""
-                          }`}
-                        >
-                          {entry.operation}
-                        </span>
-                        <CardTitle className="text-sm font-medium">
-                          {entry.targetModel}
-                        </CardTitle>
-                        <span className="text-sm text-muted-foreground truncate">
-                          {entryName(entry)}
-                        </span>
-                        {isUndone && (
-                          <span className="text-xs text-muted-foreground">
-                            (undone)
-                          </span>
-                        )}
-                      </div>
-                      {canUndo && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => openPreview(entry)}
-                          disabled={undoing === entry.id}
-                        >
-                          <Undo2 className="mr-1 h-3.5 w-3.5" />
-                          Undo
-                        </Button>
-                      )}
-                    </div>
-                    <CardDescription className="text-xs">
-                      {formatDate(entry.createdAt)} &middot;{" "}
-                      {actorDisplay(entry)}
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent className="pt-0">
-                    <p className="font-mono text-[11px] text-muted-foreground">
-                      {entry.targetId}
-                    </p>
-                  </CardContent>
-                </Card>
-              );
-            })}
+            {data?.entries.map((entry) => (
+              <div
+                key={entry.id}
+                className="rounded-lg border bg-card px-4 py-3"
+              >
+                <HistoryEntryItem
+                  entry={entry}
+                  showRecord
+                  onUndo={() => openPreview(entry)}
+                  undoing={undoing === entry.id}
+                />
+              </div>
+            ))}
           </div>
 
           {totalPages > 1 && (
