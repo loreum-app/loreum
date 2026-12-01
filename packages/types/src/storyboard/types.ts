@@ -1,4 +1,8 @@
-export type WorkStatus = 'concept' | 'outlining' | 'drafting' | 'revision' | 'complete';
+export type WorkStatus =
+  "concept" | "outlining" | "drafting" | "revision" | "complete";
+
+/** How far a scene's manuscript has come. */
+export type SceneDraftStatus = "outline" | "drafting" | "revising" | "final";
 
 export interface Plotline {
   id: string;
@@ -42,9 +46,13 @@ export interface Work {
   releaseOrder: number;
   synopsis: string | null;
   status: WorkStatus;
+  /** Whether the public wiki shows the scenes' manuscript text. */
+  publishManuscript: boolean;
   createdAt: string;
   updatedAt: string;
   chapters?: Chapter[];
+  /** Words across every scene's manuscript. */
+  wordCount?: number;
 }
 
 export interface WorkSummary {
@@ -71,6 +79,8 @@ export interface Chapter {
   createdAt: string;
   updatedAt: string;
   scenes?: SceneSummary[];
+  /** Words across the chapter's scene manuscripts. */
+  wordCount?: number;
 }
 
 export interface SceneCharacterRef {
@@ -86,6 +96,12 @@ export interface Scene {
   title: string | null;
   sequenceNumber: number;
   description: string | null;
+  /** Manuscript prose (Markdown). Scene lists leave it out; read one scene for it. */
+  content?: string | null;
+  /** Computed from content on every save. */
+  wordCount: number;
+  draftStatus: SceneDraftStatus;
+  styleNotes?: string | null;
   plotlineId: string | null;
   locationId: string | null;
   timelineEventId: string | null;

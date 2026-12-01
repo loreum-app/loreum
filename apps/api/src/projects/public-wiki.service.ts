@@ -6,8 +6,9 @@ import { ProjectsService } from "./projects.service";
 /*
  * Read models for the public wiki. Everything here is readable by anyone with
  * the world's URL, so every select is an explicit allow-list: entity
- * `secrets`, character `voiceNotes`, scene prose and style notes, chapter
- * notes, and project settings never leave this file.
+ * `secrets`, character `voiceNotes`, scene style notes, chapter notes, and
+ * project settings never leave this file. Scene prose leaves it only for a
+ * work whose author turned on `publishManuscript`.
  */
 
 const BUILT_IN_TYPES: { type: EntityType; label: string }[] = [
@@ -493,7 +494,11 @@ export class PublicWikiService {
     return plotline;
   }
 
-  /** A work with its chapters and scenes. Scene prose, scene style notes, and chapter notes are never selected. */
+  /**
+   * A work with its chapters and scenes. Scene style notes and chapter notes
+   * are never selected; scene prose and word counts only when the work
+   * publishes its manuscript.
+   */
   async workArticle(slug: string, workSlug: string) {
     const project = await this.projects.findPublicBySlug(slug);
     const work = await this.prisma.work.findFirst({
@@ -506,6 +511,7 @@ export class PublicWikiService {
         status: true,
         chronologicalOrder: true,
         releaseOrder: true,
+        publishManuscript: true,
         chapters: {
           orderBy: { sequenceNumber: "asc" },
           select: {
@@ -536,7 +542,27 @@ export class PublicWikiService {
       },
     });
     if (!work) throw new NotFoundException("Work not found");
-    return work;
+    if (!work.publishManuscript) return work;
+
+    const prose = new Map(
+      (
+        await this.prisma.scene.findMany({
+          where: { chapter: { workId: work.id } },
+          select: { id: true, content: true, wordCount: true },
+        })
+      ).map((scene) => [scene.id, scene]),
+    );
+    return {
+      ...work,
+      chapters: work.chapters.map((chapter) => ({
+        ...chapter,
+        scenes: chapter.scenes.map((scene) => ({
+          ...scene,
+          content: prose.get(scene.id)?.content ?? null,
+          wordCount: prose.get(scene.id)?.wordCount ?? 0,
+        })),
+      })),
+    };
   }
 
   /**

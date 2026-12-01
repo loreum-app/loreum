@@ -165,7 +165,7 @@ export class PublicWikiController {
   @Get("works/:workSlug")
   @ApiOperation({
     summary:
-      "Public work: chapters and scenes in order, without scene prose or private notes",
+      "Public work: chapters and scenes in order, without private notes. Scene prose is included only when the work publishes its manuscript.",
   })
   getWork(@Param("slug") slug: string, @Param("workSlug") workSlug: string) {
     return this.wiki.workArticle(slug, workSlug);

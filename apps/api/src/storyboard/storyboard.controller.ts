@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Patch,
+  Put,
   Delete,
   Body,
   Param,
@@ -10,6 +11,7 @@ import {
   UseGuards,
   HttpCode,
   HttpStatus,
+  BadRequestException,
 } from "@nestjs/common";
 import { ApiTags, ApiOperation, ApiCookieAuth } from "@nestjs/swagger";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
@@ -28,6 +30,11 @@ import { UpdatePlotPointDto } from "./dto/update-plot-point.dto";
 import { UpdateWorkDto } from "./dto/update-work.dto";
 import { UpdateChapterDto } from "./dto/update-chapter.dto";
 import { UpdateSceneDto } from "./dto/update-scene.dto";
+import {
+  ReorderChaptersDto,
+  ReorderPlotPointsDto,
+  ReorderScenesDto,
+} from "./dto/reorder.dto";
 
 @ApiTags("Storyboard")
 @Controller("projects/:projectSlug/storyboard")
@@ -141,6 +148,26 @@ export class StoryboardController {
     );
   }
 
+  @Put("plotlines/:plotlineSlug/points/order")
+  @ApiOperation({
+    summary:
+      "Reorder a plotline's plot points (the complete new order; one undoable change)",
+  })
+  async reorderPlotPoints(
+    @Param("projectSlug") projectSlug: string,
+    @User() user: AuthUser,
+    @Param("plotlineSlug") plotlineSlug: string,
+    @Body() dto: ReorderPlotPointsDto,
+  ) {
+    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    return this.storyboardService.reorderPlotPoints(
+      project.id,
+      plotlineSlug,
+      dto.plotPointIds,
+      auditContextFromUser(user),
+    );
+  }
+
   @Patch("points/:id")
   @ApiOperation({ summary: "Update a plot point" })
   async updatePlotPoint(
@@ -212,6 +239,41 @@ export class StoryboardController {
     return this.storyboardService.findWorkBySlug(project.id, slug);
   }
 
+  @Get("works/:slug/manuscript")
+  @ApiOperation({
+    summary:
+      "A work's manuscript in reading order with word counts, or one chapter's with ?chapterId=",
+  })
+  async getManuscript(
+    @Param("projectSlug") projectSlug: string,
+    @User() user: AuthUser,
+    @Param("slug") slug: string,
+    @Query("chapterId") chapterId?: string,
+  ) {
+    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    return this.storyboardService.getManuscript(project.id, slug, chapterId);
+  }
+
+  @Put("works/:slug/chapters/order")
+  @ApiOperation({
+    summary:
+      "Reorder a work's chapters (the complete new order; one undoable change)",
+  })
+  async reorderChapters(
+    @Param("projectSlug") projectSlug: string,
+    @User() user: AuthUser,
+    @Param("slug") slug: string,
+    @Body() dto: ReorderChaptersDto,
+  ) {
+    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    return this.storyboardService.reorderChapters(
+      project.id,
+      slug,
+      dto.chapterIds,
+      auditContextFromUser(user),
+    );
+  }
+
   @Patch("works/:slug")
   @ApiOperation({ summary: "Update a work" })
   async updateWork(
@@ -281,6 +343,26 @@ export class StoryboardController {
     );
   }
 
+  @Put("chapters/:id/scenes/order")
+  @ApiOperation({
+    summary:
+      "Reorder a chapter's scenes, moving in scenes from other chapters of the work (one undoable change)",
+  })
+  async reorderScenes(
+    @Param("projectSlug") projectSlug: string,
+    @User() user: AuthUser,
+    @Param("id") id: string,
+    @Body() dto: ReorderScenesDto,
+  ) {
+    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    return this.storyboardService.reorderScenes(
+      project.id,
+      id,
+      dto.sceneIds,
+      auditContextFromUser(user),
+    );
+  }
+
   @Delete("chapters/:id")
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: "Delete a chapter" })
@@ -315,14 +397,38 @@ export class StoryboardController {
   }
 
   @Get("scenes")
-  @ApiOperation({ summary: "List scenes by chapter" })
+  @ApiOperation({
+    summary:
+      "List scenes of a chapter (?chapterId=) or of a whole work (?workId=), without their prose",
+  })
   async findScenes(
     @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
-    @Query("chapterId") chapterId: string,
+    @Query("chapterId") chapterId?: string,
+    @Query("workId") workId?: string,
   ) {
     const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    if (workId && !chapterId) {
+      return this.storyboardService.findScenesByWork(project.id, workId);
+    }
+    if (!chapterId) {
+      throw new BadRequestException("Pass chapterId or workId.");
+    }
     return this.storyboardService.findScenesByChapter(project.id, chapterId);
+  }
+
+  @Get("scenes/:id")
+  @ApiOperation({
+    summary:
+      "Get a scene with its manuscript and the previous and next scenes in the work",
+  })
+  async findScene(
+    @Param("projectSlug") projectSlug: string,
+    @User() user: AuthUser,
+    @Param("id") id: string,
+  ) {
+    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    return this.storyboardService.findSceneById(project.id, id);
   }
 
   @Patch("scenes/:id")
