@@ -1,3 +1,5 @@
+import { cn } from "@/lib/utils";
+import { tileClass, tileGridClass } from "@/lib/tile-grid";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
@@ -23,9 +25,17 @@ export default function FeaturesPage() {
         lede="Each feature works on the same connected records, so what you add in one place shows up everywhere it belongs: on the graph, on the timeline, in the story, on your public wiki, and in what your AI can read."
       />
 
-      <ul className="mt-16 grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-3">
+      <ul
+        className={cn(
+          "mt-16 grid gap-px overflow-hidden rounded-xl border bg-border",
+          tileGridClass(features.length),
+        )}
+      >
         {features.map((feature, i) => (
-          <li key={feature.slug} className="bg-card">
+          <li
+            key={feature.slug}
+            className={cn("bg-card", tileClass(i, features.length))}
+          >
             <Link
               href={`/features/${feature.slug}`}
               className="group flex h-full flex-col p-6 transition-colors hover:bg-muted/50 sm:p-7"

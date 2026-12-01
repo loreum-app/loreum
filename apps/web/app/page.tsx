@@ -1,3 +1,4 @@
+import { tileClass, tileGridClass } from "@/lib/tile-grid";
 import Image from "next/image";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
@@ -375,9 +376,20 @@ export default function Home() {
             eyebrow="Who it's for"
             title="For anyone whose story outgrew a notebook."
           />
-          <ul className="mt-14 grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-3">
+          <ul
+            className={cn(
+              "mt-14 grid gap-px overflow-hidden rounded-xl border bg-border",
+              tileGridClass(audiences.length),
+            )}
+          >
             {audiences.map((audience, i) => (
-              <li key={audience.title} className="bg-card p-6 sm:p-7">
+              <li
+                key={audience.title}
+                className={cn(
+                  "bg-card p-6 sm:p-7",
+                  tileClass(i, audiences.length),
+                )}
+              >
                 <span className="eyebrow text-muted-foreground">
                   {String(i + 1).padStart(2, "0")}
                 </span>

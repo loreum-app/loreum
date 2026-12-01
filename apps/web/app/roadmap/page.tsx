@@ -1,3 +1,4 @@
+import { tileClass, tileGridClass } from "@/lib/tile-grid";
 import { Check, Circle, Clock } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/page-header";
@@ -414,11 +415,17 @@ export default function RoadmapPage() {
                   </p>
                 </div>
               </div>
-              <ul className="grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:col-span-8">
-                {phase.items.map((item) => (
+              <ul
+                className={cn(
+                  "grid gap-px overflow-hidden rounded-xl border bg-border lg:col-span-8",
+                  tileGridClass(phase.items.length, 2),
+                )}
+              >
+                {phase.items.map((item, tileIndex) => (
                   <li
                     key={item.title}
                     className={cn(
+                      tileClass(tileIndex, phase.items.length, 2),
                       "flex gap-3 bg-card p-5",
                       item.status === "planned" && "bg-card/70",
                     )}

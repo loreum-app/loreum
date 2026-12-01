@@ -1,3 +1,5 @@
+import { cn } from "@/lib/utils";
+import { tileClass, tileGridClass } from "@/lib/tile-grid";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -95,9 +97,20 @@ export default async function FeaturePage({
 
       <section className="mt-24 border-t pt-16 sm:mt-32">
         <SectionHeading n="01" eyebrow="Capabilities" title="What you can do" />
-        <ul className="mt-10 grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-3">
-          {feature.capabilities.map((capability) => (
-            <li key={capability.title} className="bg-card p-6">
+        <ul
+          className={cn(
+            "mt-10 grid gap-px overflow-hidden rounded-xl border bg-border",
+            tileGridClass(feature.capabilities.length),
+          )}
+        >
+          {feature.capabilities.map((capability, tileIndex) => (
+            <li
+              key={capability.title}
+              className={cn(
+                "bg-card p-6",
+                tileClass(tileIndex, feature.capabilities.length),
+              )}
+            >
               <span
                 aria-hidden
                 className="block size-1.5 rounded-[1px] bg-signal"
@@ -132,9 +145,17 @@ export default async function FeaturePage({
         </div>
         <div className="lg:col-span-8">
           <p className="eyebrow text-muted-foreground">Related features</p>
-          <ul className="mt-4 grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-3">
-            {related.map((item) => (
-              <li key={item.slug} className="bg-card">
+          <ul
+            className={cn(
+              "mt-4 grid gap-px overflow-hidden rounded-xl border bg-border",
+              tileGridClass(related.length),
+            )}
+          >
+            {related.map((item, tileIndex) => (
+              <li
+                key={item.slug}
+                className={cn("bg-card", tileClass(tileIndex, related.length))}
+              >
                 <Link
                   href={`/features/${item.slug}`}
                   className="flex h-full flex-col gap-3 p-5 transition-colors hover:bg-muted/50"

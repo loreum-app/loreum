@@ -278,7 +278,7 @@ export function AppBar() {
                 </div>
                 <Link
                   href="/about#audience"
-                  className="group mt-3 block rounded-lg border-t p-2 pt-3 transition-colors hover:bg-muted"
+                  className="group mt-3 block rounded-lg p-2 transition-colors hover:bg-muted"
                 >
                   <span className="flex items-center justify-between text-[10px] font-medium uppercase tracking-wider text-muted-foreground group-hover:text-foreground">
                     Who it&apos;s for

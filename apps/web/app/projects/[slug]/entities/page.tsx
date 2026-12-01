@@ -1,5 +1,7 @@
 "use client";
 
+import { cn } from "@/lib/utils";
+import { tileClass, tileGridClass } from "@/lib/tile-grid";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
@@ -103,37 +105,47 @@ export default function EntitiesOverviewPage() {
       ) : !summary ? (
         <p className="mt-10 text-sm text-muted-foreground">Loading...</p>
       ) : (
-        <ul className="mt-10 grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-3">
-          {tiles.map(({ href, name, description, count, Icon, color }) => (
-            <li key={href} className="bg-card">
-              <Link
-                href={href}
-                className="group flex h-full flex-col gap-6 p-6 transition-colors hover:bg-muted/50"
+        <ul
+          className={cn(
+            "mt-10 grid gap-px overflow-hidden rounded-xl border bg-border",
+            tileGridClass(tiles.length),
+          )}
+        >
+          {tiles.map(
+            ({ href, name, description, count, Icon, color }, tileIndex) => (
+              <li
+                key={href}
+                className={cn("bg-card", tileClass(tileIndex, tiles.length))}
               >
-                <div className="flex items-start justify-between">
-                  <span
-                    className="flex size-10 items-center justify-center rounded-lg border bg-background text-muted-foreground transition-[color,box-shadow] group-hover:text-foreground group-hover:shadow-[0_0_18px_-6px_var(--signal)]"
-                    style={color ? { color } : undefined}
-                  >
-                    <Icon className="size-4" />
-                  </span>
-                  <span className="font-display text-3xl font-semibold tracking-[-0.04em] tabular-nums">
-                    {count}
-                  </span>
-                </div>
-                <div>
-                  <p className="font-display text-lg font-semibold tracking-[-0.02em]">
-                    {name}
-                  </p>
-                  {description && (
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      {description}
+                <Link
+                  href={href}
+                  className="group flex h-full flex-col gap-6 p-6 transition-colors hover:bg-muted/50"
+                >
+                  <div className="flex items-start justify-between">
+                    <span
+                      className="flex size-10 items-center justify-center rounded-lg border bg-background text-muted-foreground transition-[color,box-shadow] group-hover:text-foreground group-hover:shadow-[0_0_18px_-6px_var(--signal)]"
+                      style={color ? { color } : undefined}
+                    >
+                      <Icon className="size-4" />
+                    </span>
+                    <span className="font-display text-3xl font-semibold tracking-[-0.04em] tabular-nums">
+                      {count}
+                    </span>
+                  </div>
+                  <div>
+                    <p className="font-display text-lg font-semibold tracking-[-0.02em]">
+                      {name}
                     </p>
-                  )}
-                </div>
-              </Link>
-            </li>
-          ))}
+                    {description && (
+                      <p className="mt-1 text-sm text-muted-foreground">
+                        {description}
+                      </p>
+                    )}
+                  </div>
+                </Link>
+              </li>
+            ),
+          )}
         </ul>
       )}
     </div>

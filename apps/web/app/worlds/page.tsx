@@ -1,5 +1,7 @@
 "use client";
 
+import { cn } from "@/lib/utils";
+import { tileClass, tileGridClass } from "@/lib/tile-grid";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api";
@@ -121,9 +123,17 @@ export default function WorldsPage() {
             )}
           </div>
         ) : (
-          <ul className="mt-6 grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-3">
-            {filtered.map((world) => (
-              <li key={world.id} className="bg-card">
+          <ul
+            className={cn(
+              "mt-6 grid gap-px overflow-hidden rounded-xl border bg-border",
+              tileGridClass(filtered.length),
+            )}
+          >
+            {filtered.map((world, tileIndex) => (
+              <li
+                key={world.id}
+                className={cn("bg-card", tileClass(tileIndex, filtered.length))}
+              >
                 <Link
                   href={`/worlds/${world.slug}`}
                   className="group flex h-full flex-col p-6 transition-colors hover:bg-muted/50"
