@@ -69,7 +69,7 @@ describe("EntityGallery", () => {
     ]);
     expect(
       screen.getByRole("img", { name: "Older, on Lothal" }),
-    ).toHaveAttribute("src", `${API_URL}/images/img-2`);
+    ).toHaveAttribute("src", `${API_URL}/images/img-2?w=640`);
     expect(screen.getByText("Older, on Lothal")).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /profile image/i }),
@@ -83,7 +83,7 @@ describe("EntityGallery", () => {
 
     expect(screen.getByRole("img", { name: "Clone Wars" })).toHaveAttribute(
       "src",
-      `${API_URL}/images/img-1`,
+      `${API_URL}/images/img-1?w=640`,
     );
   });
 

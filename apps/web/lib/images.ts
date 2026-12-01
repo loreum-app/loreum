@@ -30,14 +30,64 @@ export function formatBytes(bytes: number): string {
   return `${Math.ceil(bytes / 1024)} KB`;
 }
 
-/** URL of an uploaded image under the API's current address. */
-export function imageSrc(imageId: string): string {
-  return `${API_URL}/images/${encodeURIComponent(imageId)}`;
+/**
+ * Widths, in pixels, of the WebP copies the API keeps of every uploaded
+ * image. `GET /images/<id>?w=<width>` answers with the narrowest copy at
+ * least that wide, or the original when the original is narrower (images
+ * are never upscaled, and an animated image only has a still 160 copy).
+ */
+export const IMAGE_WIDTHS = [160, 640, 1600] as const;
+export type ImageWidth = (typeof IMAGE_WIDTHS)[number];
+
+/**
+ * URL of an uploaded image under the API's current address, at `width`
+ * when given, otherwise the original.
+ */
+export function imageSrc(imageId: string, width?: ImageWidth): string {
+  const url = `${API_URL}/images/${encodeURIComponent(imageId)}`;
+  return width === undefined ? url : `${url}?w=${width}`;
 }
 
 /** Whether a URL points at an image served by this app's API. */
 export function isUploadedImageUrl(url: string): boolean {
   return url.startsWith(`${API_URL}/images/`);
+}
+
+/**
+ * An image URL as the API returns it (an entity's imageUrl, a gallery or
+ * avatar url) at `width`. Only uploaded images have sizes; any other URL,
+ * such as an external image set directly, is returned unchanged.
+ */
+export function sizedImageUrl(url: string, width: ImageWidth): string {
+  if (!isUploadedImageUrl(url)) return url;
+  const sized = new URL(url);
+  sized.searchParams.set("w", String(width));
+  return sized.toString();
+}
+
+/**
+ * `src`, `srcSet`, and `sizes` for an <img> showing `url`. `width` is the
+ * copy loaded where srcset is not supported; `sizes` is how wide the image
+ * is drawn, in CSS units, which the browser multiplies by the screen's
+ * pixel density to choose a copy from the srcset, so a 2x screen gets a
+ * copy twice as wide. An external URL gets only `src`.
+ *
+ * Every width is listed even when the original is narrower than some: the
+ * API then answers those with the original, the widest image there is.
+ */
+export function responsiveImage(
+  url: string,
+  width: ImageWidth,
+  sizes: string,
+): { src: string; srcSet?: string; sizes?: string } {
+  if (!isUploadedImageUrl(url)) return { src: url };
+  return {
+    src: sizedImageUrl(url, width),
+    srcSet: IMAGE_WIDTHS.map((w) => `${sizedImageUrl(url, w)} ${w}w`).join(
+      ", ",
+    ),
+    sizes,
+  };
 }
 
 /**

@@ -97,14 +97,14 @@ describe("RichText", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("loads an uploaded image written as image:<id> from the API", async () => {
+  it("loads the 1600-pixel copy of an uploaded image written as image:<id>", async () => {
     mockResolve({});
 
     await renderRichText("The coast.\n\n![The harbour](image:cm1abc)");
 
     expect(screen.getByRole("img", { name: "The harbour" })).toHaveAttribute(
       "src",
-      `${API_URL}/images/cm1abc`,
+      `${API_URL}/images/cm1abc?w=1600`,
     );
   });
 
