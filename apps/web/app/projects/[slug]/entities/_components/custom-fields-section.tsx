@@ -6,7 +6,6 @@ import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Textarea } from "@loreum/ui/textarea";
 import { Label } from "@loreum/ui/label";
-import { Card, CardContent, CardHeader, CardTitle } from "@loreum/ui/card";
 import {
   Select,
   SelectContent,
@@ -61,8 +60,6 @@ interface CustomFieldsSectionProps {
   onEditCustomFieldsChange: (fields: CustomFieldValues) => void;
   /** Receives the keys of the loaded schema, for changedCustomFields. */
   onSchemaKeysChange?: (keys: string[]) => void;
-  /** "rail": rows inside an entity's side panel, no card. */
-  variant?: "card" | "rail";
 }
 
 const NO_OPTION = "__none__";
@@ -75,7 +72,6 @@ export function CustomFieldsSection({
   editCustomFields,
   onEditCustomFieldsChange,
   onSchemaKeysChange,
-  variant = "card",
 }: CustomFieldsSectionProps) {
   const [schema, setSchema] = useState<FieldDefinition[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -106,13 +102,17 @@ export function CustomFieldsSection({
     };
   }, [projectSlug, entityType, attempt, onSchemaKeysChange]);
 
+  const title = (
+    <p className="eyebrow border-t px-4 pb-1 pt-3 text-muted-foreground">
+      Custom fields
+    </p>
+  );
+
   if (loadError) {
     return (
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Custom Fields</CardTitle>
-        </CardHeader>
-        <CardContent className="flex items-center justify-between gap-3 text-sm">
+      <div>
+        {title}
+        <div className="flex items-center justify-between gap-3 px-4 pb-4 pt-2 text-sm">
           <span role="alert" className="text-destructive">
             {loadError}
           </span>
@@ -123,111 +123,55 @@ export function CustomFieldsSection({
           >
             Retry
           </Button>
-        </CardContent>
-      </Card>
+        </div>
+      </div>
     );
   }
 
   if (!schema || schema.length === 0) return null;
 
-  if (variant === "rail") {
-    const railTitle = (
-      <p className="eyebrow border-t px-4 pb-1 pt-3 text-muted-foreground">
-        Custom fields
-      </p>
-    );
-    if (editing) {
-      return (
-        <div>
-          {railTitle}
-          <div className="space-y-3 p-4 pt-2">
-            {schema.map((field) => (
-              <FieldInput
-                key={field.key}
-                field={field}
-                value={editCustomFields[field.key]}
-                onChange={(v) =>
-                  onEditCustomFieldsChange({
-                    ...editCustomFields,
-                    [field.key]: v,
-                  })
-                }
-              />
-            ))}
-          </div>
-        </div>
-      );
-    }
-    const filled = schema.filter((f) => hasValue(customFields[f.key]));
-    if (filled.length === 0) return null;
+  if (editing) {
     return (
       <div>
-        {railTitle}
-        <dl className="divide-y text-sm">
-          {filled.map((field) => (
-            <div
+        {title}
+        <div className="space-y-3 p-4 pt-2">
+          {schema.map((field) => (
+            <FieldInput
               key={field.key}
-              className="flex items-baseline justify-between gap-4 px-4 py-2.5"
-            >
-              <dt className="text-muted-foreground">{field.label}</dt>
-              <dd className="text-right font-medium">
-                <FieldDisplay field={field} value={customFields[field.key]} />
-              </dd>
-            </div>
+              field={field}
+              value={editCustomFields[field.key]}
+              onChange={(v) =>
+                onEditCustomFieldsChange({
+                  ...editCustomFields,
+                  [field.key]: v,
+                })
+              }
+            />
           ))}
-        </dl>
+        </div>
       </div>
     );
   }
 
-  if (editing) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Custom Fields</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {schema.map((field) => (
-              <FieldInput
-                key={field.key}
-                field={field}
-                value={editCustomFields[field.key]}
-                onChange={(v) =>
-                  onEditCustomFieldsChange({
-                    ...editCustomFields,
-                    [field.key]: v,
-                  })
-                }
-              />
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-    );
-  }
-
-  const fieldsWithValues = schema.filter((f) => hasValue(customFields[f.key]));
-  if (fieldsWithValues.length === 0) return null;
-
+  const filled = schema.filter((f) => hasValue(customFields[f.key]));
+  if (filled.length === 0) return null;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">Custom Fields</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 text-sm">
-          {fieldsWithValues.map((field) => (
-            <div key={field.key}>
-              <dt className="text-muted-foreground">{field.label}</dt>
-              <dd className="font-medium">
-                <FieldDisplay field={field} value={customFields[field.key]} />
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </CardContent>
-    </Card>
+    <div>
+      {title}
+      <dl className="divide-y text-sm">
+        {filled.map((field) => (
+          <div
+            key={field.key}
+            className="flex items-baseline justify-between gap-4 px-4 py-2.5"
+          >
+            <dt className="text-muted-foreground">{field.label}</dt>
+            <dd className="text-right font-medium">
+              <FieldDisplay field={field} value={customFields[field.key]} />
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   );
 }
 
@@ -255,7 +199,7 @@ function FieldInput({
   switch (field.type) {
     case "textarea":
       return (
-        <div className="col-span-1 sm:col-span-2 space-y-1">
+        <div className="space-y-1">
           {label}
           <Textarea
             id={id}
@@ -283,7 +227,7 @@ function FieldInput({
       );
     case "boolean":
       return (
-        <div className="flex items-center gap-2 pt-6">
+        <div className="flex items-center gap-2">
           <input
             id={id}
             type="checkbox"
@@ -409,7 +353,7 @@ function FieldDisplay({
           href={String(value)}
           target="_blank"
           rel="noopener noreferrer"
-          className="hover:underline text-blue-600 dark:text-blue-400"
+          className="underline underline-offset-2 hover:text-foreground"
         >
           {String(value)}
         </a>

@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
-import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import {
   Select,
@@ -12,7 +11,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@loreum/ui/select";
-import { Card, CardContent, CardHeader, CardTitle } from "@loreum/ui/card";
 import {
   EntityTags,
   RelationshipsSection,
@@ -24,7 +22,10 @@ import {
 import { HistorySection } from "@/components/history-section";
 import { LinkedFromSection } from "@/components/references/linked-from";
 import { LoadFailure } from "@/components/load-failure";
-import { DetailPageHeader } from "@/components/detail-page-header";
+import { EntityHeader } from "@/components/workspace/entity-header";
+import { EntityRecord } from "@/components/workspace/entity-record";
+import { EntityFacts, type FieldConfig } from "@/components/entity-facts";
+import { Box, PackageOpen } from "lucide-react";
 
 /** Select needs a non-empty value, so "untyped" stands in for a null type. */
 const UNTYPED_VALUE = "__untyped__";
@@ -229,15 +230,12 @@ export default function ItemDetailPage() {
   };
 
   const handleDelete = async () => {
-    if (!entity || !confirm("Delete this item?")) return;
-    try {
-      await api(`/projects/${params.slug}/entities/${entity.slug}`, {
-        method: "DELETE",
-      });
-      router.push(`/projects/${params.slug}/entities/${params.typeSlug}`);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to delete");
-    }
+    if (!entity) return;
+    // Errors propagate to the confirmation dialog, which shows them.
+    await api(`/projects/${params.slug}/entities/${entity.slug}`, {
+      method: "DELETE",
+    });
+    router.push(`/projects/${params.slug}/entities/${params.typeSlug}`);
   };
 
   if (loading)
@@ -267,7 +265,6 @@ export default function ItemDetailPage() {
     typeof entity.item?.fields === "string"
       ? JSON.parse(entity.item.fields)
       : (entity.item?.fields ?? {});
-  const fieldEntries = Object.entries(parsedFields).filter(([, v]) => v);
   const rawSchema = entity.item?.itemType?.fieldSchema;
   const schemaArr: FieldSchema[] = Array.isArray(rawSchema)
     ? rawSchema
@@ -279,180 +276,167 @@ export default function ItemDetailPage() {
     entity.targetRelationships,
   );
 
+  // Schema fields first, then any stored values whose field was since removed
+  // from the type, so no saved data is hidden.
+  const detailFields: FieldConfig[] = [
+    ...schemaArr.map((field) => ({
+      key: field.key,
+      label: field.label || field.key,
+      type: "text" as const,
+    })),
+    ...Object.keys(parsedFields)
+      .filter((key) => !schemaArr.some((field) => field.key === key))
+      .map((key) => ({ key, label: key, type: "text" as const })),
+  ];
+  const typeName = entity.item?.itemType?.name ?? "Item";
+
   return (
-    <div className="mx-auto max-w-4xl px-4 py-8">
-      <DetailPageHeader
-        name={entity.name}
-        editName={editName}
-        onEditNameChange={setEditName}
+    <EntityRecord
+      railLabel="Details"
+      header={
+        <EntityHeader
+          kind={typeName}
+          icon={entity.item?.itemType ? Box : PackageOpen}
+          imageUrl={entity.imageUrl}
+          name={entity.name}
+          editName={editName}
+          onEditNameChange={setEditName}
+          editing={editing}
+          saving={saving}
+          onEdit={startEditing}
+          onSave={handleSave}
+          onCancel={() => {
+            setEditing(false);
+            setError(null);
+          }}
+          onDelete={handleDelete}
+          error={error}
+          lede={
+            <RichTextSection
+              title="Summary"
+              value={entity.summary}
+              editing={editing}
+              editValue={editSummary}
+              onEditChange={setEditSummary}
+              rows={3}
+              placeholder="A brief summary..."
+              isSummary
+            />
+          }
+          tags={<EntityTags tags={entity.entityTags} />}
+        />
+      }
+      rail={
+        <>
+          {editing && (
+            <div className="space-y-1 border-b p-4">
+              <Label htmlFor="item-type">Type</Label>
+              <Select
+                value={editItemTypeId}
+                onValueChange={(v) => v && setEditItemTypeId(v)}
+              >
+                <SelectTrigger id="item-type" className="w-full">
+                  <SelectValue>
+                    {editItemTypeId === UNTYPED_VALUE
+                      ? "No type"
+                      : (itemTypes.find((t) => t.id === editItemTypeId)?.name ??
+                        "No type")}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={UNTYPED_VALUE}>No type</SelectItem>
+                  {itemTypes.map((t) => (
+                    <SelectItem key={t.id} value={t.id}>
+                      {t.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+          <EntityFacts
+            fields={detailFields}
+            values={
+              editing
+                ? editFields
+                : Object.fromEntries(
+                    Object.entries(parsedFields).map(([k, v]) => [
+                      k,
+                      v ? String(v) : null,
+                    ]),
+                  )
+            }
+            editing={editing}
+            onChange={(key, value) =>
+              setEditFields((prev) => ({ ...prev, [key]: value }))
+            }
+          />
+        </>
+      }
+    >
+      <RichTextSection
+        title="Description"
+        value={entity.description}
         editing={editing}
-        saving={saving}
-        onEdit={startEditing}
-        onSave={handleSave}
-        onCancel={() => {
-          setEditing(false);
-          setError(null);
-        }}
-        onDelete={handleDelete}
-        error={error}
-      >
-        {editing && (
-          <div className="mt-3 max-w-xs space-y-1.5">
-            <Label htmlFor="item-type">Type</Label>
-            <Select
-              value={editItemTypeId}
-              onValueChange={(v) => v && setEditItemTypeId(v)}
-            >
-              <SelectTrigger id="item-type" className="w-full">
-                <SelectValue>
-                  {editItemTypeId === UNTYPED_VALUE
-                    ? "No type"
-                    : (itemTypes.find((t) => t.id === editItemTypeId)?.name ??
-                      "No type")}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={UNTYPED_VALUE}>No type</SelectItem>
-                {itemTypes.map((t) => (
-                  <SelectItem key={t.id} value={t.id}>
-                    {t.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-        <EntityTags tags={entity.entityTags} />
-      </DetailPageHeader>
+        editValue={editDescription}
+        onEditChange={setEditDescription}
+        placeholder="Detailed description..."
+      />
+      <RichTextSection
+        title="Backstory"
+        value={entity.backstory}
+        editing={editing}
+        editValue={editBackstory}
+        onEditChange={setEditBackstory}
+        placeholder="Item history..."
+      />
+      <RelationshipsSection
+        relationships={allRelationships}
+        projectSlug={params.slug}
+        onChanged={() => setReloadKey((k) => k + 1)}
+      />
+      <TimelineSection
+        events={entity.timelineEventEntities}
+        projectSlug={params.slug}
+      />
+      <LoreSection
+        articles={entity.loreArticleEntities}
+        projectSlug={params.slug}
+      />
+      <RichTextSection
+        title="Secrets"
+        value={entity.secrets}
+        editing={editing}
+        editValue={editSecrets}
+        onEditChange={setEditSecrets}
+        rows={4}
+        placeholder="Hidden information..."
+        privateNote="Private. Never shown on the public wiki."
+      />
+      <RichTextSection
+        title="Notes"
+        value={entity.notes}
+        editing={editing}
+        editValue={editNotes}
+        onEditChange={setEditNotes}
+        rows={4}
+        placeholder="Personal notes..."
+      />
 
-      <div className="space-y-6">
-        <RichTextSection
-          title="Summary"
-          value={entity.summary}
-          editing={editing}
-          editValue={editSummary}
-          onEditChange={setEditSummary}
-          rows={3}
-          placeholder="A brief summary..."
-          isSummary
-        />
+      <LinkedFromSection
+        projectSlug={params.slug}
+        targetModel="Entity"
+        targetId={entity.id}
+        reloadKey={historyKey}
+      />
 
-        {/* Dynamic Item Fields */}
-        {editing
-          ? schemaArr.length > 0 && (
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-base">Details</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <div className="grid grid-cols-2 gap-4">
-                    {schemaArr.map((field) => (
-                      <div key={field.key} className="space-y-1">
-                        <Label>{field.label || field.key}</Label>
-                        <Input
-                          value={editFields[field.key] ?? ""}
-                          onChange={(e) =>
-                            setEditFields((prev) => ({
-                              ...prev,
-                              [field.key]: e.target.value,
-                            }))
-                          }
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </CardContent>
-              </Card>
-            )
-          : fieldEntries.length > 0 && (
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-base">Details</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
-                    {fieldEntries.map(([key, value]) => {
-                      const schema = schemaArr.find((f) => f.key === key);
-                      return (
-                        <div key={key}>
-                          <dt className="text-muted-foreground">
-                            {schema?.label || key}
-                          </dt>
-                          <dd className="font-medium">{String(value)}</dd>
-                        </div>
-                      );
-                    })}
-                  </dl>
-                </CardContent>
-              </Card>
-            )}
-
-        <RichTextSection
-          title="Description"
-          value={entity.description}
-          editing={editing}
-          editValue={editDescription}
-          onEditChange={setEditDescription}
-          placeholder="Detailed description..."
-        />
-        <RichTextSection
-          title="Backstory"
-          value={entity.backstory}
-          editing={editing}
-          editValue={editBackstory}
-          onEditChange={setEditBackstory}
-          placeholder="Item history..."
-        />
-        <RelationshipsSection
-          relationships={allRelationships}
-          projectSlug={params.slug}
-          onChanged={() => setReloadKey((k) => k + 1)}
-        />
-        <TimelineSection
-          events={entity.timelineEventEntities}
-          projectSlug={params.slug}
-        />
-        <LoreSection
-          articles={entity.loreArticleEntities}
-          projectSlug={params.slug}
-        />
-        <RichTextSection
-          title="Secrets"
-          value={entity.secrets}
-          editing={editing}
-          editValue={editSecrets}
-          onEditChange={setEditSecrets}
-          rows={4}
-          placeholder="Hidden information..."
-        />
-        <RichTextSection
-          title="Notes"
-          value={entity.notes}
-          editing={editing}
-          editValue={editNotes}
-          onEditChange={setEditNotes}
-          rows={4}
-          placeholder="Personal notes..."
-        />
-
-        <LinkedFromSection
-          projectSlug={params.slug}
-
-          targetModel="Entity"
-
-          targetId={entity.id}
-
-          reloadKey={historyKey}
-        />
-
-        <HistorySection
-          projectSlug={params.slug}
-          targetModel="Entity"
-          targetId={entity.id}
-          reloadKey={historyKey}
-          onUndone={() => setReloadKey((k) => k + 1)}
-        />
-      </div>
-    </div>
+      <HistorySection
+        projectSlug={params.slug}
+        targetModel="Entity"
+        targetId={entity.id}
+        reloadKey={historyKey}
+        onUndone={() => setReloadKey((k) => k + 1)}
+      />
+    </EntityRecord>
   );
 }

@@ -2,12 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import Link from "next/link";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
-import { Card, CardHeader, CardTitle, CardDescription } from "@loreum/ui/card";
 import { CreateEntityDialog } from "@/components/dialogs/create-entity-dialog";
-import { Plus, Box } from "lucide-react";
+import { Plus, Box, PackageOpen } from "lucide-react";
+import { LoadFailure } from "@/components/load-failure";
+import { EntityList, ListHeader } from "@/components/workspace/entity-list";
 import type { Entity, ItemType as SharedItemType } from "@loreum/types";
 
 type ItemType = Pick<SharedItemType, "id" | "name" | "slug" | "description">;
@@ -30,9 +30,12 @@ export default function CustomTypePage() {
   const params = useParams<{ slug: string; typeSlug: string }>();
   const router = useRouter();
   const untyped = params.typeSlug === UNTYPED_SLUG;
+  const Icon = untyped ? PackageOpen : Box;
   const [itemType, setItemType] = useState<ItemType | null>(null);
   const [entities, setEntities] = useState<Entity[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [dialogOpen, setDialogOpen] = useState(false);
 
   useEffect(() => {
@@ -59,10 +62,15 @@ export default function CustomTypePage() {
         }
         setItemType(match);
         setEntities(items);
+        setLoadError(null);
       })
-      .catch(() => {})
+      .catch((err: unknown) => {
+        setLoadError(
+          err instanceof ApiError ? err.message : "Couldn't load this type",
+        );
+      })
       .finally(() => setLoading(false));
-  }, [params.slug, params.typeSlug, router, untyped]);
+  }, [params.slug, params.typeSlug, router, untyped, attempt]);
 
   const handleCreated = (entity: Entity) => {
     setEntities((prev) =>
@@ -79,6 +87,18 @@ export default function CustomTypePage() {
     );
   }
 
+  if (loadError) {
+    return (
+      <LoadFailure
+        message={loadError}
+        onRetry={() => {
+          setLoading(true);
+          setAttempt((n) => n + 1);
+        }}
+      />
+    );
+  }
+
   if (!itemType) {
     return (
       <div className="flex items-center justify-center py-24">
@@ -87,62 +107,55 @@ export default function CustomTypePage() {
     );
   }
 
+  const singular = itemType.name.toLowerCase().replace(/s$/, "");
+  const newButton = !untyped && (
+    <Button onClick={() => setDialogOpen(true)}>
+      <Plus />
+      New {singular}
+    </Button>
+  );
+
   return (
-    <div className="mx-auto max-w-5xl px-4 py-10">
-      <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1>{itemType.name}</h1>
-          <p className="text-sm text-muted-foreground">
-            {itemType.description || `${itemType.name} in your world`}
-          </p>
-        </div>
-        {!untyped && (
-          <Button onClick={() => setDialogOpen(true)}>
-            <Plus className="mr-1 h-4 w-4" />
-            New {itemType.name.toLowerCase().replace(/s$/, "")}
-          </Button>
+    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
+      <ListHeader
+        eyebrow={untyped ? "Entities" : "Custom type"}
+        title={itemType.name}
+        description={itemType.description || `${itemType.name} in your world.`}
+        count={entities.length}
+        actions={newButton || undefined}
+      />
+
+      <div className="mt-8">
+        {entities.length === 0 ? (
+          <div className="flex flex-col items-center justify-center rounded-xl border border-dashed py-16 text-center">
+            <Icon className="mb-4 size-10 text-muted-foreground" />
+            <p className="mb-1 text-lg font-medium">
+              {untyped
+                ? "Nothing untyped"
+                : `No ${itemType.name.toLowerCase()} yet`}
+            </p>
+            <p className="mb-6 text-sm text-muted-foreground">
+              {untyped
+                ? "Every item in this world belongs to a type."
+                : "Create your first one."}
+            </p>
+            {newButton}
+          </div>
+        ) : (
+          <EntityList
+            icon={Icon}
+            noun={itemType.name.toLowerCase()}
+            rows={entities.map((entity) => ({
+              id: entity.id,
+              href: `/projects/${params.slug}/entities/${params.typeSlug}/${entity.slug}`,
+              name: entity.name,
+              summary: entity.summary ?? null,
+              imageUrl: entity.imageUrl ?? null,
+              facts: [],
+            }))}
+          />
         )}
       </div>
-
-      {entities.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-16">
-          <Box className="mb-4 h-10 w-10 text-muted-foreground" />
-          <p className="mb-2 text-lg font-medium">
-            {untyped
-              ? "Nothing untyped"
-              : `No ${itemType.name.toLowerCase()} yet`}
-          </p>
-          <p className="mb-6 text-sm text-muted-foreground">
-            {untyped
-              ? "Every item in this world belongs to a type."
-              : "Create your first one"}
-          </p>
-          {!untyped && (
-            <Button onClick={() => setDialogOpen(true)}>
-              <Plus className="mr-1 h-4 w-4" />
-              New {itemType.name.toLowerCase().replace(/s$/, "")}
-            </Button>
-          )}
-        </div>
-      ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {entities.map((entity) => (
-            <Link
-              key={entity.id}
-              href={`/projects/${params.slug}/entities/${params.typeSlug}/${entity.slug}`}
-            >
-              <Card className="transition-colors hover:border-foreground/20">
-                <CardHeader>
-                  <CardTitle className="text-base">{entity.name}</CardTitle>
-                  {entity.summary && (
-                    <CardDescription>{entity.summary}</CardDescription>
-                  )}
-                </CardHeader>
-              </Card>
-            </Link>
-          ))}
-        </div>
-      )}
 
       <CreateEntityDialog
         open={dialogOpen}
