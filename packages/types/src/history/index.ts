@@ -1,0 +1,91 @@
+/** What a ledger entry recorded. UNDO entries reverse an earlier entry. */
+export type HistoryOperation = "CREATE" | "UPDATE" | "DELETE" | "UNDO";
+
+interface HistoryChangeBase {
+  /**
+   * Stable key of what changed: a field name ("status"), a custom field
+   * ("customFields.rank"), or a part of the record ("images", "infobox.Born").
+   */
+  field: string;
+  /** What people call the field, e.g. "Status" or "Voice notes". */
+  label: string;
+  /** One sentence, e.g. "Changed Status from Alive to Deceased". */
+  summary: string;
+}
+
+/**
+ * One thing an entry changed. Values are display text (option labels, names
+ * of referenced records), never ids or JSON; null means empty.
+ *
+ * - value: a short value, already stated in full by `summary`.
+ * - text: long text (descriptions, manuscripts); `summary` only names the
+ *   field, so readers compare `before` and `after` themselves.
+ * - list: names added to or removed from a set, such as tags.
+ * - order: the same items in a new order.
+ * - other: a change `summary` describes completely, such as a gallery image
+ *   becoming the profile image.
+ */
+export type HistoryChange =
+  | (HistoryChangeBase & {
+      kind: "value";
+      before: string | null;
+      after: string | null;
+    })
+  | (HistoryChangeBase & {
+      kind: "text";
+      before: string | null;
+      after: string | null;
+    })
+  | (HistoryChangeBase & {
+      kind: "list";
+      added: string[];
+      removed: string[];
+    })
+  | (HistoryChangeBase & {
+      kind: "order";
+      before: string[];
+      after: string[];
+    })
+  | (HistoryChangeBase & { kind: "other" });
+
+/** The record an entry is about, for a list that mixes records. */
+export interface HistoryRecord {
+  /**
+   * Lowercase noun for the record's kind ("character", "lore article"), or a
+   * custom entity type's name as its owner wrote it.
+   */
+  kind: string;
+  /** The record's name or title; null for records without one. */
+  name: string | null;
+}
+
+/** An entry of GET /projects/:slug/history. */
+export interface HistoryEntry {
+  id: string;
+  createdAt: string;
+  operation: HistoryOperation;
+  targetModel: string;
+  targetId: string;
+  /** Entries written by one action share it; see LedgerEntry.operationId. */
+  operationId: string | null;
+  undoneByEntryId: string | null;
+  undoOfEntryId: string | null;
+  /** False for entries recorded before undo existed, and for project creation. */
+  reversible: boolean;
+  actorType: string;
+  actorId: string;
+  actorLabel: string | null;
+  /** Flat display snapshots of the record before and after the change. */
+  beforeData: Record<string, unknown> | null;
+  afterData: Record<string, unknown> | null;
+  record: HistoryRecord;
+  /** The entry in one sentence, e.g. "Changed Status and Species". */
+  summary: string;
+  /** What an UPDATE or UNDO changed, in the order the record shows its fields. */
+  changes: HistoryChange[];
+}
+
+export interface HistoryListResponse {
+  entries: HistoryEntry[];
+  total: number;
+}

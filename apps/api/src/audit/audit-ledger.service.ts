@@ -9,6 +9,15 @@ import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { AuditContext } from "./audit.types";
+import type { FieldDefinition } from "@loreum/types";
+import { readFieldSchema } from "../entity-field-schemas/field-schema";
+import {
+  DescribableEntry,
+  DescribeContext,
+  describeEntry,
+  EntryDescription,
+  entityRefValues,
+} from "./describe-entry";
 import { referenceKey } from "@loreum/references";
 import {
   isPrefixSafeTypeName,
@@ -350,7 +359,7 @@ export class AuditLedgerService {
       this.prisma.ledgerEntry.count({ where }),
     ]);
 
-    return { entries, total };
+    return { entries: await this.describe(projectId, entries), total };
   }
 
   async findById(projectId: string, id: string) {
@@ -360,7 +369,51 @@ export class AuditLedgerService {
       omit: { restoreData: true },
     });
     if (!entry) throw new NotFoundException("Ledger entry not found");
-    return entry;
+    const [described] = await this.describe(projectId, [entry]);
+    return described!;
+  }
+
+  /** Adds each entry's record, summary, and field changes (see describeEntry). */
+  private async describe<T extends DescribableEntry>(
+    projectId: string,
+    entries: T[],
+  ): Promise<Array<T & EntryDescription>> {
+    if (entries.length === 0) return [];
+    const [builtIn, itemTypes] = await Promise.all([
+      this.prisma.entityFieldSchema.findMany({
+        where: { projectId },
+        select: { entityType: true, fieldSchema: true },
+      }),
+      this.prisma.itemType.findMany({
+        where: { projectId },
+        select: { id: true, fieldSchema: true },
+      }),
+    ]);
+    const fieldSchemas = new Map<string, FieldDefinition[]>([
+      ...builtIn.map(
+        (s) => [s.entityType, readFieldSchema(s.fieldSchema)] as const,
+      ),
+      ...itemTypes.map((t) => [t.id, readFieldSchema(t.fieldSchema)] as const),
+    ]);
+
+    const referenced = new Set<string>();
+    for (const entry of entries) {
+      for (const id of entityRefValues(entry, fieldSchemas)) referenced.add(id);
+    }
+    const entities = referenced.size
+      ? await this.prisma.entity.findMany({
+          where: { projectId, id: { in: [...referenced] } },
+          select: { id: true, name: true },
+        })
+      : [];
+    const context: DescribeContext = {
+      fieldSchemas,
+      entityNames: new Map(entities.map((e) => [e.id, e.name])),
+    };
+    return entries.map((entry) => ({
+      ...entry,
+      ...describeEntry(entry, context),
+    }));
   }
 
   /**
