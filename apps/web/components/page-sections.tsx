@@ -19,9 +19,11 @@ export interface PageSection {
 }
 
 /**
- * Reads the h2/h3 anchors inside `containerSelector` after each navigation
- * and reports which one is in view. The page is server-rendered, so headings
- * come from the DOM instead of being duplicated as nav data.
+ * Reads the h2/h3 anchors inside `containerSelector` and reports which one is
+ * in view. The page is server-rendered, so headings come from the DOM instead
+ * of being duplicated as nav data. The container is watched for changes, so
+ * the list follows any content swap: a new path, a new query string on the
+ * same path (e.g. ?type=LOCATION), or content that streams in late.
  */
 export function usePageSections(containerSelector: string) {
   const pathname = usePathname();
@@ -29,7 +31,9 @@ export function usePageSections(containerSelector: string) {
   const [activeId, setActiveId] = useState<string | null>(null);
 
   useEffect(() => {
-    const observer = new IntersectionObserver(
+    let signature = "";
+    let frame = 0;
+    const intersection = new IntersectionObserver(
       (entries) => {
         const visible = entries
           .filter((entry) => entry.isIntersecting)
@@ -39,26 +43,44 @@ export function usePageSections(containerSelector: string) {
       { rootMargin: "-112px 0px -65% 0px" },
     );
 
-    const frame = requestAnimationFrame(() => {
+    const scan = () => {
       const nodes = Array.from(
         document.querySelectorAll<HTMLHeadingElement>(
           `${containerSelector} h2[id], ${containerSelector} h3[id]`,
         ),
       );
-      setSections(
-        nodes.map((node) => ({
-          id: node.id,
-          text: node.textContent ?? "",
-          level: node.tagName === "H3" ? 3 : 2,
-        })),
-      );
-      setActiveId(nodes[0]?.id ?? null);
-      nodes.forEach((node) => observer.observe(node));
-    });
+      const next = nodes.map((node) => ({
+        id: node.id,
+        text: node.textContent ?? "",
+        level: (node.tagName === "H3" ? 3 : 2) as 2 | 3,
+      }));
+      const nextSignature = next
+        .map((s) => `${s.level}:${s.id}:${s.text}`)
+        .join("|");
+      if (nextSignature === signature) return;
+      signature = nextSignature;
+      intersection.disconnect();
+      nodes.forEach((node) => intersection.observe(node));
+      setSections(next);
+      setActiveId(next[0]?.id ?? null);
+    };
+
+    const scheduleScan = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(scan);
+    };
+
+    // Watch the body, not the container: the container element itself can be
+    // replaced when the page swaps. Scans are batched per frame and only
+    // update state when the headings actually differ.
+    const mutations = new MutationObserver(scheduleScan);
+    mutations.observe(document.body, { childList: true, subtree: true });
+    scheduleScan();
 
     return () => {
       cancelAnimationFrame(frame);
-      observer.disconnect();
+      mutations.disconnect();
+      intersection.disconnect();
     };
   }, [pathname, containerSelector]);
 
