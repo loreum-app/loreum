@@ -2,27 +2,22 @@
 
 import { useState } from "react";
 import Image from "next/image";
-import type { EntityType, WikiGalleryImage } from "@loreum/types";
+import type { WikiGalleryImage } from "@loreum/types";
 import { cn } from "@/lib/utils";
-import { EntityPortrait, type CustomTypeLook } from "./entity-image";
+import { EntityPortrait } from "./entity-image";
 
 /**
  * The picture at the top of a public infobox. It opens on the profile image;
  * an entity with several images gets a tab per image, named by its label.
- * Without gallery images it falls back to the entity's single image or icon.
+ * Without gallery images it falls back to the entity's single image, if any.
  */
 export function InfoboxGallery({
   gallery,
   imageUrl,
-  type,
-  itemType,
   name,
 }: {
   gallery: WikiGalleryImage[];
   imageUrl: string | null;
-  type: EntityType;
-  /** An item's custom type, whose icon and color replace the item icon. */
-  itemType?: CustomTypeLook | null;
   name: string;
 }) {
   const profileIndex = Math.max(
@@ -33,14 +28,7 @@ export function InfoboxGallery({
   const shown = gallery[index] ?? gallery[profileIndex];
 
   if (!shown) {
-    return (
-      <EntityPortrait
-        imageUrl={imageUrl}
-        type={type}
-        itemType={itemType}
-        name={name}
-      />
-    );
+    return <EntityPortrait imageUrl={imageUrl} name={name} />;
   }
 
   return (

@@ -459,8 +459,6 @@ export default async function EntityArticlePage({ params }: Props) {
         <InfoboxGallery
           gallery={entity.gallery}
           imageUrl={entity.imageUrl}
-          type={entity.type}
-          itemType={entity.item?.itemType}
           name={entity.name}
         />
         <div className="p-4">

@@ -95,40 +95,29 @@ export function EntityThumb({
   );
 }
 
-/** The large picture slot at the top of an infobox, for one image. */
+/**
+ * The large picture slot at the top of an infobox, for one image. Renders
+ * nothing without an image, as on Wikipedia: the infobox then opens with the
+ * entry's name and type.
+ */
 export function EntityPortrait({
   imageUrl,
-  type,
-  itemType,
   name,
 }: {
   imageUrl: string | null;
-  type: EntityType;
-  /** An item's custom type, whose icon and color replace the item icon. */
-  itemType?: CustomTypeLook | null;
   name: string;
 }) {
+  if (!imageUrl) return null;
   return (
-    <div className="relative aspect-[3/4] w-full overflow-hidden border-b bg-muted">
-      {imageUrl ? (
-        <Image
-          src={imageUrl}
-          alt={name}
-          fill
-          unoptimized={!isUploadedImageUrl(imageUrl)}
-          sizes="(min-width: 1280px) 18rem, (min-width: 768px) 16rem, 100vw"
-          className="object-cover"
-        />
-      ) : (
-        <div className="flex size-full flex-col items-center justify-center gap-3 text-muted-foreground">
-          <TypeIcon
-            type={type}
-            itemType={itemType}
-            className="size-10 opacity-60"
-          />
-          <span className="eyebrow">No image yet</span>
-        </div>
-      )}
+    <div className="relative aspect-3/4 w-full overflow-hidden border-b bg-muted">
+      <Image
+        src={imageUrl}
+        alt={name}
+        fill
+        unoptimized={!isUploadedImageUrl(imageUrl)}
+        sizes="(min-width: 1280px) 18rem, (min-width: 768px) 16rem, 100vw"
+        className="object-cover"
+      />
     </div>
   );
 }

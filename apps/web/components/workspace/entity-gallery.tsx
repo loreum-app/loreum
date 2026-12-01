@@ -173,21 +173,17 @@ export function EntityGallery({
     void run("Saving...", () => reorderGallery(projectSlug, entitySlug, order));
   }
 
+  // Without images, a compact strip: a tall empty frame would push the
+  // record's facts below the fold, most of all on phones.
   if (!gallery.length && !editing) {
     return (
-      <div className="relative aspect-[3/4] w-full rounded-xl border bg-muted/40">
-        <div
+      <div className="hud-grid flex items-center gap-3 rounded-xl border bg-muted/40 px-4 py-3 text-muted-foreground">
+        <Icon
           aria-hidden
-          className="hud-grid absolute inset-0 overflow-hidden rounded-[inherit]"
+          className="size-5 shrink-0 opacity-60"
+          style={iconColor ? { color: iconColor } : undefined}
         />
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-muted-foreground">
-          <Icon
-            aria-hidden
-            className="size-10 opacity-60"
-            style={iconColor ? { color: iconColor } : undefined}
-          />
-          <span className="eyebrow">No images yet</span>
-        </div>
+        <span className="eyebrow">No images yet</span>
       </div>
     );
   }
@@ -197,7 +193,9 @@ export function EntityGallery({
       <div
         {...dropHandlers}
         className={cn(
-          "relative aspect-[3/4] w-full rounded-xl border bg-muted/40",
+          "relative w-full rounded-xl border bg-muted/40",
+          // An empty drop zone needs less height than a portrait.
+          shown ? "aspect-3/4" : "aspect-4/3",
           dragging && "border-signal",
         )}
       >
