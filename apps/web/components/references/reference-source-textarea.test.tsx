@@ -61,7 +61,7 @@ describe("ReferenceSourceTextarea", () => {
       await screen.findByRole("option", { name: "Kael, Character" }),
     ).toBeInTheDocument();
     expect(mockedApi).toHaveBeenCalledWith(
-      "/projects/reach/search?q=Ka&types=entity%2Clore%2Ctimeline&limit=8",
+      "/projects/reach/search?q=Ka&types=entity%2Clore%2Ctimeline&limit=20",
     );
 
     fireEvent.keyDown(box, { key: "ArrowDown" });
@@ -87,7 +87,7 @@ describe("ReferenceSourceTextarea", () => {
 
     fireEvent.keyDown(box, { key: "ArrowDown" });
     await act(async () => {
-      fireEvent.keyDown(box, { key: "Tab" });
+      fireEvent.keyDown(box, { key: "Enter" });
     });
 
     expect(screen.getByTestId("value").textContent).toBe(

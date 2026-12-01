@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   EditorContent,
   Extension,
@@ -21,16 +21,11 @@ import {
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { Fragment, Slice, type Schema } from "@tiptap/pm/model";
 import { Placeholder } from "@tiptap/extensions";
-import Suggestion from "@tiptap/suggestion";
+import Suggestion, { exitSuggestion } from "@tiptap/suggestion";
 import { referenceKey, splitTarget } from "@loreum/references";
 import { cn } from "@/lib/utils";
-import {
-  kindLabel,
-  openReferenceAt,
-  referenceTargetFor,
-  useRecordSearch,
-  type SearchHit,
-} from "../references/record-search";
+import { openReferenceAt } from "../references/record-search";
+import { RecordPicker, useRecordPicker } from "../references/record-picker";
 import {
   useRichTextImages,
   type RichTextImages,
@@ -66,17 +61,37 @@ export interface RichTextEditorProps extends RichTextImages {
   autoFocus?: boolean;
 }
 
+/** Where a panel opened at the caret goes, relative to the editor's box. */
+export interface PanelPlacement {
+  top: number;
+  left: number;
+  width: number;
+  /** The viewport room on the panel's side of the caret, if known. */
+  maxHeight: number | null;
+  /** True when the panel opens above the caret, for lack of room below. */
+  above: boolean;
+}
+
 interface SuggestionState {
   range: Range;
   query: string;
-  position: { top: number; left: number };
+  placement: PanelPlacement;
 }
 
 interface LinkState {
   start: LinkPanelStart;
   range: Range;
-  position: { top: number; left: number };
+  placement: PanelPlacement;
 }
+
+/** Widest a panel at the caret gets; a narrower editor gives its own width. */
+const PANEL_WIDTH = 384;
+/** Room a panel needs below the caret before it opens above it instead. */
+const PANEL_ROOM = 360;
+/** Space kept between a panel and the viewport's edge. */
+const PANEL_MARGIN = 12;
+
+const referenceSuggestionKey = new PluginKey("referenceSuggestions");
 
 /** Callbacks the editor's plugins call; refreshed every render. */
 interface EditorHooks {
@@ -237,7 +252,7 @@ const ComponentBridge = Extension.create<object, { hooks: EditorHooks }>({
       }),
       Suggestion({
         editor: this.editor,
-        pluginKey: new PluginKey("referenceSuggestions"),
+        pluginKey: referenceSuggestionKey,
         char: "[[",
         // An open "[[" before the caret, by the same rule as the Markdown view.
         findSuggestionMatch: ({ $position }) => {
@@ -420,7 +435,7 @@ export function RichTextEditor({
 
   const wrapperRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const suggestionListId = useId();
+  const suggestionPanelRef = useRef<HTMLDivElement>(null);
   // The snapshot the editor was loaded from, and the Markdown it last reported.
   const snapshotRef = useRef<MarkdownSnapshot | null>(null);
   const reportedRef = useRef<string | null>(null);
@@ -448,16 +463,35 @@ export function RichTextEditor({
     onUpdate: ({ editor }) => editor.storage.componentBridge.hooks.emit(editor),
   });
 
-  const { hits, settled } = useRecordSearch(
+  /** Closes the [[ menu; typing more in the same [[ keeps it closed. */
+  const dismissSuggestion = () => {
+    if (!editor) return;
+    exitSuggestion(editor.view, referenceSuggestionKey);
+    editor.view.focus();
+  };
+
+  const picker = useRecordPicker({
     projectSlug,
-    suggestion?.query ?? "",
-  );
-  const [highlight, setHighlight] = useState<{
-    hits: SearchHit[];
-    index: number;
-  }>({ hits, index: 0 });
-  const active = highlight.hits === hits ? highlight.index : 0;
-  const suggestionsOpen = Boolean(suggestion) && hits.length > 0;
+    query: suggestion?.query ?? "",
+    enabled: Boolean(suggestion),
+    tabSwitchesType: true,
+    onChoose: (target) => {
+      if (editor && suggestion) {
+        insertReference(editor, suggestion.range, target, null);
+      }
+    },
+    onClose: dismissSuggestion,
+  });
+  const suggestionsOpen = Boolean(suggestion) && picker.options.length > 0;
+
+  /** Replaces what was typed after "[[" with the search field's text. */
+  const setSuggestionQuery = (text: string) => {
+    if (!editor || !suggestion) return;
+    const from = suggestion.range.from + 2;
+    const tr = editor.state.tr.insertText(text, from, suggestion.range.to);
+    tr.setSelection(TextSelection.create(tr.doc, from + text.length));
+    editor.view.dispatch(tr);
+  };
 
   // Loads `value` whenever it differs from what the editor last reported:
   // on first render, after a reset by the page, and on leaving source mode.
@@ -484,38 +518,59 @@ export function RichTextEditor({
   }, [editor, id, mode]);
 
   // Suggestions are announced through the editable element, as a combobox would.
+  const suggestionListId = picker.listId;
+  const activeOptionId = suggestionsOpen
+    ? picker.optionId(picker.active)
+    : null;
   useEffect(() => {
     if (!editor) return;
     const dom = editor.view.dom;
     dom.setAttribute("aria-autocomplete", "list");
-    dom.setAttribute("aria-expanded", String(suggestionsOpen));
-    if (suggestionsOpen) {
+    dom.setAttribute("aria-expanded", String(activeOptionId !== null));
+    if (activeOptionId) {
       dom.setAttribute("aria-controls", suggestionListId);
-      dom.setAttribute(
-        "aria-activedescendant",
-        `${suggestionListId}-${active}`,
-      );
+      dom.setAttribute("aria-activedescendant", activeOptionId);
     } else {
       dom.removeAttribute("aria-controls");
       dom.removeAttribute("aria-activedescendant");
     }
-  }, [editor, suggestionsOpen, suggestionListId, active]);
+  }, [editor, suggestionListId, activeOptionId]);
 
-  const positionBelow = (rect: DOMRect | null, width = 0) => {
+  /**
+   * Places a panel at the caret rectangle `rect`: below it, or above when the
+   * viewport has too little room below, and within the editor's width.
+   */
+  const placeAt = (rect: DOMRect | null): PanelPlacement => {
     const box = wrapperRef.current?.getBoundingClientRect();
-    if (!box || !rect) return { top: box?.height ?? 0, left: 0 };
+    if (!box || !rect) {
+      return {
+        top: box?.height ?? 0,
+        left: 0,
+        width: PANEL_WIDTH,
+        maxHeight: null,
+        above: false,
+      };
+    }
+    const width = Math.min(PANEL_WIDTH, box.width);
     const left = Math.max(0, Math.min(rect.left - box.left, box.width - width));
-    return { top: rect.bottom - box.top + 4, left };
-  };
-
-  const chooseSuggestion = (hit: SearchHit) => {
-    if (!editor || !suggestion) return;
-    insertReference(
-      editor,
-      suggestion.range,
-      referenceTargetFor(hit, suggestion.query, hits),
-      null,
-    );
+    const roomBelow = window.innerHeight - rect.bottom - PANEL_MARGIN;
+    const roomAbove = rect.top - PANEL_MARGIN;
+    const above = roomBelow < PANEL_ROOM && roomAbove > roomBelow;
+    return above
+      ? {
+          top: rect.top - box.top - 4,
+          left,
+          width,
+          maxHeight: roomAbove,
+          above,
+        }
+      : {
+          top: rect.bottom - box.top + 4,
+          left,
+          width,
+          maxHeight: roomBelow,
+          above,
+        };
   };
 
   const openLink = (kind?: LinkKind) => {
@@ -526,9 +581,8 @@ export function RichTextEditor({
     setLink({
       start,
       range,
-      position: positionBelow(
+      placement: placeAt(
         new DOMRect(coords.left, coords.top, 0, coords.bottom - coords.top),
-        320,
       ),
     });
   };
@@ -644,31 +698,28 @@ export function RichTextEditor({
   useLayoutEffect(() => {
     if (!editor) return;
     connectHooks(editor, {
-      onSuggestion: (next) =>
-        setSuggestion(
-          next && {
-            range: next.range,
-            query: next.query,
-            position: positionBelow(next.rect, 256),
-          },
-        ),
-      onSuggestionKey: (event) => {
-        if (!suggestionsOpen) return false;
-        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-          const step = event.key === "ArrowDown" ? 1 : -1;
-          setHighlight({
-            hits,
-            index: (active + step + hits.length) % hits.length,
-          });
-          return true;
+      onSuggestion: (next) => {
+        if (!next) {
+          // The menu's search field had focus (say, "]]" was typed into it):
+          // the caret goes back to the text.
+          if (suggestionPanelRef.current?.contains(document.activeElement)) {
+            editor.view.focus();
+          }
+          setSuggestion(null);
+          return;
         }
-        if (event.key === "Enter" || event.key === "Tab") {
-          const hit = hits[active];
-          if (hit) chooseSuggestion(hit);
-          return true;
-        }
-        return false;
+        setSuggestion((current) => ({
+          range: next.range,
+          query: next.query,
+          // The menu stays where it opened while the query changes.
+          placement: current?.placement ?? placeAt(next.rect),
+        }));
       },
+      // The suggestion plugin closes the menu on Escape itself.
+      onSuggestionKey: (event) =>
+        Boolean(suggestion) &&
+        event.key !== "Escape" &&
+        picker.handleKey(event),
       openLink: () => openLink(),
       emit: (current) => {
         if (reportedRef.current === null) return;
@@ -725,6 +776,11 @@ export function RichTextEditor({
           className,
         )}
         style={{ "--rich-text-rows": rows } as React.CSSProperties}
+        // Focus leaving the editor and its menus hides the [[ menu; typing
+        // in the same [[ again shows it.
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) setSuggestion(null);
+        }}
       >
         <Toolbar
           editor={editor}
@@ -775,61 +831,40 @@ export function RichTextEditor({
           />
         )}
 
-        {suggestion && suggestionsOpen && (
-          <ul
-            id={suggestionListId}
-            role="listbox"
-            aria-label="Link to"
-            className="absolute z-50 max-h-64 w-64 max-w-[calc(100%-1rem)] overflow-auto rounded-lg border bg-popover p-1 text-sm text-popover-foreground shadow-lg"
+        {suggestion && (
+          <div
+            ref={suggestionPanelRef}
+            role="dialog"
+            aria-label="Link to a record"
+            className={cn(
+              "absolute z-50 flex flex-col overflow-hidden rounded-lg border bg-popover text-sm text-popover-foreground shadow-lg",
+              suggestion.placement.above && "-translate-y-full",
+            )}
             style={{
-              top: suggestion.position.top,
-              left: suggestion.position.left,
+              top: suggestion.placement.top,
+              left: suggestion.placement.left,
+              width: suggestion.placement.width,
+              maxHeight: suggestion.placement.maxHeight ?? undefined,
+            }}
+            // Clicks inside the menu keep the caret in the text, except in
+            // the search field, which takes focus to be typed in.
+            onMouseDown={(e) => {
+              if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
             }}
           >
-            {hits.map((hit, i) => (
-              <li
-                key={`${hit.kind}:${hit.id}`}
-                id={`${suggestionListId}-${i}`}
-                role="option"
-                aria-label={`${hit.name}, ${kindLabel(hit)}`}
-                aria-selected={i === active}
-                className={`flex cursor-pointer items-center justify-between gap-3 rounded-md px-2.5 py-1.5 ${
-                  i === active ? "bg-muted" : ""
-                }`}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  chooseSuggestion(hit);
-                }}
-                onMouseEnter={() => setHighlight({ hits, index: i })}
-              >
-                <span className="truncate">{hit.name}</span>
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  {kindLabel(hit)}
-                </span>
-              </li>
-            ))}
-          </ul>
+            <RecordPicker
+              picker={picker}
+              onQueryChange={setSuggestionQuery}
+              emptyHint="Nothing in this world matches. Finish with ]] to link it anyway."
+            />
+          </div>
         )}
-        {suggestion &&
-          !suggestionsOpen &&
-          settled &&
-          suggestion.query.trim() && (
-            <p
-              className="absolute z-50 rounded-lg border bg-popover px-3 py-2 text-xs text-muted-foreground shadow-lg"
-              style={{
-                top: suggestion.position.top,
-                left: suggestion.position.left,
-              }}
-            >
-              Nothing in this world matches. Finish with ]] to link it anyway.
-            </p>
-          )}
 
         {link && (
           <LinkPanel
             projectSlug={projectSlug}
             start={link.start}
-            position={link.position}
+            placement={link.placement}
             onLinkRecord={linkRecord}
             onLinkUrl={linkUrl}
             onRemove={removeLink}

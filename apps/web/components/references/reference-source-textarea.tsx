@@ -1,14 +1,9 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Textarea } from "@loreum/ui/textarea";
-import {
-  kindLabel,
-  openReferenceAt,
-  referenceFor,
-  useRecordSearch,
-  type SearchHit,
-} from "./record-search";
+import { openReferenceAt } from "./record-search";
+import { RecordPicker, useRecordPicker } from "./record-picker";
 
 type Props = React.ComponentProps<typeof Textarea> & {
   projectSlug: string;
@@ -17,9 +12,10 @@ type Props = React.ComponentProps<typeof Textarea> & {
 };
 
 /**
- * A plain Markdown textarea that suggests records to link when you type "[[".
- * Arrow keys move through suggestions, Enter or Tab inserts one, Escape
- * dismisses. The rich text editor uses it for its Markdown source view.
+ * A plain Markdown textarea that offers records to link when you type "[[".
+ * The menu works as in the rich text editor: Up and Down move, Enter inserts,
+ * Tab and Shift+Tab switch the type filter, and Escape dismisses. The rich
+ * text editor uses it for its Markdown source view.
  */
 export function ReferenceSourceTextarea({
   projectSlug,
@@ -29,112 +25,109 @@ export function ReferenceSourceTextarea({
   ...props
 }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
-  const listId = useId();
-  const [open, setOpen] = useState<{ start: number; typed: string } | null>(
-    null,
-  );
-  const { hits } = useRecordSearch(projectSlug, open?.typed ?? "");
-  // The highlighted suggestion, reset whenever a new set of results arrives.
-  const [highlight, setHighlight] = useState<{
-    hits: SearchHit[];
-    index: number;
-  }>({ hits, index: 0 });
-  const active = highlight.hits === hits ? highlight.index : 0;
-  const setActive = (index: number) => setHighlight({ hits, index });
-
-  const visible = open ? hits : [];
+  // The open "[[" before the caret and what was typed after it.
+  const [open, setOpen] = useState<{
+    start: number;
+    typed: string;
+  } | null>(null);
 
   const track = (el: HTMLTextAreaElement) => {
     setOpen(openReferenceAt(el.value, el.selectionStart ?? el.value.length));
   };
 
-  const choose = (hit: SearchHit) => {
+  /**
+   * Replaces "[[" and what was typed after it with `insert` and puts the
+   * caret `caretOffset` characters into it, focusing the textarea if asked.
+   */
+  const replaceOpen = (insert: string, caretOffset: number, focus: boolean) => {
     const el = ref.current;
     if (!el || !open) return;
-    const caret = el.selectionStart ?? value.length;
-    const insert = referenceFor(hit, open.typed, hits);
-    const next = value.slice(0, open.start) + insert + value.slice(caret);
-    onValueChange(next);
-    setOpen(null);
-    const at = open.start + insert.length;
+    const end = open.start + 2 + open.typed.length;
+    onValueChange(value.slice(0, open.start) + insert + value.slice(end));
+    const at = open.start + caretOffset;
     requestAnimationFrame(() => {
-      el.focus();
+      if (focus) el.focus();
       el.setSelectionRange(at, at);
     });
   };
 
+  const picker = useRecordPicker({
+    projectSlug,
+    query: open?.typed ?? "",
+    enabled: Boolean(open),
+    tabSwitchesType: true,
+    onChoose: (target) => {
+      const insert = `[[${target}]]`;
+      replaceOpen(insert, insert.length, true);
+      setOpen(null);
+    },
+    onClose: () => {
+      setOpen(null);
+      ref.current?.focus();
+    },
+  });
+
+  /** The menu's search field edits what was typed after "[[". */
+  const setTyped = (typed: string) => {
+    if (!open) return;
+    const insert = `[[${typed}`;
+    const end = open.start + 2 + open.typed.length;
+    const next = value.slice(0, open.start) + insert + value.slice(end);
+    // Typing "]]" or "|" ends the reference, so the menu closes and the
+    // caret goes back to the text.
+    const stillOpen = openReferenceAt(next, open.start + insert.length);
+    replaceOpen(insert, insert.length, !stillOpen);
+    setOpen(stillOpen);
+  };
+
   return (
-    <div className="relative">
+    <div
+      className="relative"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setOpen(null);
+      }}
+    >
       <Textarea
         {...props}
         ref={ref}
         value={value}
         role="combobox"
         aria-autocomplete="list"
-        aria-expanded={visible.length > 0}
-        aria-controls={listId}
+        aria-expanded={Boolean(open) && picker.options.length > 0}
+        aria-controls={open ? picker.listId : undefined}
         aria-activedescendant={
-          visible.length ? `${listId}-${active}` : undefined
+          open && picker.options.length
+            ? picker.optionId(picker.active)
+            : undefined
         }
         onChange={(e) => {
           onValueChange(e.target.value);
           track(e.target);
         }}
         onSelect={(e) => track(e.currentTarget)}
-        onBlur={() => setTimeout(() => setOpen(null), 120)}
         onKeyDown={(e) => {
-          if (visible.length) {
-            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-              e.preventDefault();
-              const step = e.key === "ArrowDown" ? 1 : -1;
-              setActive((active + step + visible.length) % visible.length);
-              return;
-            }
-            if (e.key === "Enter" || e.key === "Tab") {
-              e.preventDefault();
-              const hit = visible[active];
-              if (hit) choose(hit);
-              return;
-            }
-            if (e.key === "Escape") {
-              e.preventDefault();
-              setOpen(null);
-              return;
-            }
+          if (open && picker.handleKey(e)) {
+            e.preventDefault();
+            return;
           }
           onKeyDown?.(e);
         }}
       />
-      {visible.length > 0 && (
-        <ul
-          id={listId}
-          role="listbox"
-          aria-label="Link to"
-          className="absolute inset-x-0 top-full z-50 mt-1 max-h-64 overflow-auto rounded-lg border bg-popover p-1 text-sm shadow-lg"
+      {open && (
+        <div
+          role="dialog"
+          aria-label="Link to a record"
+          className="absolute inset-x-0 top-full z-50 mt-1 overflow-hidden rounded-lg border bg-popover text-sm text-popover-foreground shadow-lg"
+          onMouseDown={(e) => {
+            if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
+          }}
         >
-          {visible.map((hit, i) => (
-            <li
-              key={`${hit.kind}:${hit.id}`}
-              id={`${listId}-${i}`}
-              role="option"
-              aria-label={`${hit.name}, ${kindLabel(hit)}`}
-              aria-selected={i === active}
-              className={`flex cursor-pointer items-center justify-between gap-3 rounded-md px-2.5 py-1.5 ${
-                i === active ? "bg-muted" : ""
-              }`}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                choose(hit);
-              }}
-              onMouseEnter={() => setActive(i)}
-            >
-              <span className="truncate">{hit.name}</span>
-              <span className="shrink-0 text-xs text-muted-foreground">
-                {kindLabel(hit)}
-              </span>
-            </li>
-          ))}
-        </ul>
+          <RecordPicker
+            picker={picker}
+            onQueryChange={setTyped}
+            emptyHint="Nothing in this world matches. Finish with ]] to link it anyway."
+          />
+        </div>
       )}
     </div>
   );
