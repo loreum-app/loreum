@@ -28,6 +28,7 @@ import { EntityRecord } from "@/components/workspace/entity-record";
 import { WorkspaceSection } from "@/components/workspace/section";
 import { EntityFacts, type FieldConfig } from "@/components/entity-facts";
 import { Combobox } from "@loreum/ui/combobox";
+import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 import { Building2, Users, X, Plus } from "lucide-react";
 
 interface OrgMember {
@@ -152,6 +153,9 @@ export default function OrganizationDetailPage() {
   const [addMemberSlug, setAddMemberSlug] = useState("");
   const [addMemberRole, setAddMemberRole] = useState("");
   const [addingMember, setAddingMember] = useState(false);
+  const { openCreate, dialog: pickerCreateDialog } = usePickerCreate(
+    params.slug,
+  );
 
   useEffect(() => {
     api<CharacterListItem[]>(`/projects/${params.slug}/entities?type=CHARACTER`)
@@ -483,6 +487,18 @@ export default function OrganizationDetailPage() {
               onValueChange={setAddMemberSlug}
               placeholder="Select character..."
               searchPlaceholder="Search characters..."
+              createLabel="New character"
+              onCreate={(name) =>
+                openCreate({
+                  kind: "entity",
+                  entityType: "CHARACTER",
+                  name,
+                  onCreated: (character) => {
+                    setCharacters((prev) => [...prev, character]);
+                    setAddMemberSlug(character.slug);
+                  },
+                })
+              }
             />
           </div>
           <div className="space-y-1 sm:w-40">
@@ -550,6 +566,7 @@ export default function OrganizationDetailPage() {
         reloadKey={historyKey}
         onUndone={() => setReloadKey((k) => k + 1)}
       />
+      {pickerCreateDialog}
     </EntityRecord>
   );
 }

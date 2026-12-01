@@ -11,6 +11,7 @@ import { Card, CardContent } from "@loreum/ui/card";
 import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { Combobox } from "@loreum/ui/combobox";
+import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 import { HistorySection } from "@/components/history-section";
 import { LinkedFromSection } from "@/components/references/linked-from";
 
@@ -61,6 +62,9 @@ export default function LoreArticlePage() {
   const [editingEntities, setEditingEntities] = useState(false);
   const [selectedEntitySlugs, setSelectedEntitySlugs] = useState<string[]>([]);
   const [savingEntities, setSavingEntities] = useState(false);
+  const { openCreate, dialog: pickerCreateDialog } = usePickerCreate(
+    params.slug,
+  );
   const [allEntities, setAllEntities] = useState<
     { id: string; name: string; slug: string; type: string }[]
   >([]);
@@ -440,6 +444,17 @@ export default function LoreArticlePage() {
               }}
               placeholder="Add entity..."
               searchPlaceholder="Search entities..."
+              createLabel="New entity"
+              onCreate={(name) =>
+                openCreate({
+                  kind: "entity",
+                  name,
+                  onCreated: (entity) => {
+                    setAllEntities((prev) => [...prev, entity]);
+                    setSelectedEntitySlugs((prev) => [...prev, entity.slug]);
+                  },
+                })
+              }
             />
             <div className="flex gap-2">
               <Button
@@ -495,6 +510,7 @@ export default function LoreArticlePage() {
           onUndone={() => setReloadKey((k) => k + 1)}
         />
       </div>
+      {pickerCreateDialog}
     </div>
   );
 }
