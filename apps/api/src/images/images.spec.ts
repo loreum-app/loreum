@@ -592,6 +592,7 @@ describe("Image uploads and entity galleries (integration)", () => {
       const inGallery = await uploaded();
       const removedButUndoable = await uploaded();
       const inMarkdown = await uploaded();
+      const inDescription = await uploaded();
       const unused = await uploaded();
       await addToGallery(slug, inGallery);
       await addToGallery(slug, removedButUndoable);
@@ -603,6 +604,9 @@ describe("Image uploads and entity galleries (integration)", () => {
         title: "Shili",
         content: `![The homeworld](image:${inMarkdown})`,
       }).expect(201);
+      await call("patch", `/entities/${slug}`, {
+        description: `Seen here: ![](image:${inDescription})`,
+      }).expect(200);
       const unusedKey = (
         await prisma.image.findUniqueOrThrow({ where: { id: unused } })
       ).storageKey;
@@ -614,9 +618,11 @@ describe("Image uploads and entity galleries (integration)", () => {
         (await prisma.image.findMany({ select: { id: true } }))
           .map((i) => i.id)
           .sort(),
-      ).toEqual([inGallery, removedButUndoable, inMarkdown].sort());
+      ).toEqual(
+        [inGallery, removedButUndoable, inMarkdown, inDescription].sort(),
+      );
       expect(storage.objects.has(unusedKey)).toBe(false);
-      expect(storage.objects.size).toBe(3);
+      expect(storage.objects.size).toBe(4);
     });
 
     it("keeps unused images during the grace period", async () => {

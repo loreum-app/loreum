@@ -1,5 +1,14 @@
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, {
+  defaultUrlTransform,
+  type Components,
+  type UrlTransform,
+} from "react-markdown";
 import remarkGfm from "remark-gfm";
+import {
+  IMAGE_SOURCE_PREFIX,
+  imageUrlFor,
+} from "@/components/references/image-source";
+import { imageSrc } from "@/lib/images";
 import { cn } from "@/lib/utils";
 import "./wiki-prose.css";
 
@@ -23,6 +32,12 @@ function textOf(node: React.ReactNode): string {
   }
   return "";
 }
+
+// react-markdown drops URLs with unknown schemes; uploaded images use "image:".
+const urlTransform: UrlTransform = (url, key, node) =>
+  key === "src" && node.tagName === "img" && url.startsWith(IMAGE_SOURCE_PREFIX)
+    ? url
+    : defaultUrlTransform(url);
 
 /**
  * Renders a body field (description, backstory, notes, lore content) for the
@@ -49,6 +64,24 @@ export function RichText({
     );
 
   const components: Components = {
+    // Uploaded images, written ![caption](image:<id>), load from the API;
+    // the wiki only shows public worlds, whose images need no session.
+    img: ({ src, alt, title }) => {
+      const url = typeof src === "string" ? imageUrlFor(src, imageSrc) : null;
+      if (!url) return null;
+      const caption = alt?.trim() ?? "";
+      return (
+        <span className="markdown-figure">
+          {/* eslint-disable-next-line @next/next/no-img-element -- images from any source, sized by CSS */}
+          <img src={url} alt={caption} title={title ?? undefined} />
+          {caption && (
+            <span className="markdown-figure-caption" aria-hidden="true">
+              {caption}
+            </span>
+          )}
+        </span>
+      );
+    },
     h1: heading("h3"),
     h2: heading("h3"),
     h3: heading("h4"),
@@ -70,7 +103,11 @@ export function RichText({
 
   return (
     <div className={cn("wiki-prose", className)}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={components}
+        urlTransform={urlTransform}
+      >
         {children}
       </ReactMarkdown>
     </div>
