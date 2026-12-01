@@ -967,10 +967,29 @@ async function assertNoCycles(
 }
 
 /**
- * Entity names are unique per type (and per custom type for items), ignoring
- * case, so a list never shows two entries a person cannot tell apart.
+ * Entity names are unique per type (and per custom type for items), and lore
+ * category names per project, ignoring case, so a list never shows two
+ * entries a person cannot tell apart.
  */
 async function assertNamesAvailable(tx: Tx, toWrite: TableRows): Promise<void> {
+  const categories = toWrite.loreCategory ?? [];
+  const restoringCategoryIds = categories.map((c) => String(c.id));
+  for (const category of categories) {
+    const clash = await tx.loreCategory.findFirst({
+      where: {
+        projectId: String(category.projectId),
+        name: { equals: String(category.name).trim(), mode: "insensitive" },
+        id: { notIn: restoringCategoryIds },
+      },
+      select: { name: true },
+    });
+    if (clash) {
+      throw new ConflictException(
+        `This change can't be undone: another lore category is already called "${clash.name}". Rename it first.`,
+      );
+    }
+  }
+
   const entities = toWrite.entity ?? [];
   const restoringIds = entities.map((e) => String(e.id));
   for (const entity of entities) {

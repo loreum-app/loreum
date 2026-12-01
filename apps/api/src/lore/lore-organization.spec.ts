@@ -189,6 +189,58 @@ describe("Lore organization: categories, hierarchy, and infobox (integration)", 
     });
   });
 
+  describe("undoing category changes", () => {
+    it("restores an earlier category name on undo of a rename", async () => {
+      const created = await call("post", "/lore-categories", {
+        name: "History",
+      });
+      await call("patch", `/lore-categories/${created.body.id}`, {
+        name: "Annals",
+      }).expect(200);
+
+      const entry = await latestEntry("LoreCategory", created.body.id);
+      await call("post", `/history/${entry.id}/undo`).expect(200);
+
+      expect((await categories()).map((c) => c.name)).toEqual(["History"]);
+    });
+
+    it("refuses to undo a rename when another category now has that name in a different case", async () => {
+      const created = await call("post", "/lore-categories", {
+        name: "History",
+      });
+      await call("patch", `/lore-categories/${created.body.id}`, {
+        name: "Annals",
+      }).expect(200);
+      await call("post", "/lore-categories", { name: "HISTORY" }).expect(201);
+
+      const entry = await latestEntry("LoreCategory", created.body.id);
+      const res = await call("post", `/history/${entry.id}/undo`).expect(409);
+
+      expect(res.body.message).toBe(
+        'This change can\'t be undone: another lore category is already called "HISTORY". Rename it first.',
+      );
+      expect((await categories()).map((c) => c.name)).toEqual([
+        "Annals",
+        "HISTORY",
+      ]);
+    });
+
+    it("refuses to undo a category deletion when its name is taken in a different case", async () => {
+      const created = await call("post", "/lore-categories", {
+        name: "History",
+      });
+      await call("delete", `/lore-categories/${created.body.id}`).expect(204);
+      await call("post", "/lore-categories", { name: "history" }).expect(201);
+
+      const entry = await latestEntry("LoreCategory", created.body.id);
+      const res = await call("post", `/history/${entry.id}/undo`).expect(409);
+
+      expect(res.body.message).toBe(
+        'This change can\'t be undone: another lore category is already called "history". Rename it first.',
+      );
+    });
+  });
+
   describe("moving articles between categories", () => {
     it("moves an article to another category and undo moves it back", async () => {
       await call("post", "/lore-categories", { name: "History" });
