@@ -2,6 +2,7 @@ import { createElement } from "react";
 import Image from "next/image";
 import { Box, Building2, MapPin, Users, type LucideIcon } from "lucide-react";
 import type { EntityType } from "@loreum/types";
+import { isUploadedImageUrl } from "@/lib/images";
 import { cn } from "@/lib/utils";
 import { EntityTypeIcon } from "@/components/entity-type-icon";
 
@@ -13,7 +14,7 @@ export const ENTITY_TYPE_ICONS: Record<EntityType, LucideIcon> = {
 };
 
 /** The parts of a custom type that change how its items' icons look. */
-interface CustomTypeLook {
+export interface CustomTypeLook {
   icon: string | null;
   color: string | null;
 }
@@ -50,10 +51,10 @@ const SIZES = {
 } as const;
 
 /**
- * An entity's picture in a fixed-size slot, so nothing shifts when it loads.
- * Without an image the slot shows the entity type's icon. Images are not
- * optimised by Next yet because `imageUrl` can point at any host; once
- * uploads go through R2 its host joins `images.remotePatterns`.
+ * An entity's picture (its profile image) in a fixed-size slot, so nothing
+ * shifts when it loads. Without an image the slot shows the entity type's
+ * icon. Uploaded images go through the Next image optimiser (the API host is
+ * in `images.remotePatterns`); an external URL set directly is shown as is.
  */
 export function EntityThumb({
   imageUrl,
@@ -84,7 +85,7 @@ export function EntityThumb({
           alt=""
           width={px}
           height={px}
-          unoptimized
+          unoptimized={!isUploadedImageUrl(imageUrl)}
           className="size-full object-cover"
         />
       ) : (
@@ -94,7 +95,7 @@ export function EntityThumb({
   );
 }
 
-/** The large picture slot at the top of an infobox. */
+/** The large picture slot at the top of an infobox, for one image. */
 export function EntityPortrait({
   imageUrl,
   type,
@@ -108,13 +109,13 @@ export function EntityPortrait({
   name: string;
 }) {
   return (
-    <div className="relative aspect-[4/5] w-full overflow-hidden border-b bg-muted">
+    <div className="relative aspect-[3/4] w-full overflow-hidden border-b bg-muted">
       {imageUrl ? (
         <Image
           src={imageUrl}
           alt={name}
           fill
-          unoptimized
+          unoptimized={!isUploadedImageUrl(imageUrl)}
           sizes="(min-width: 1280px) 18rem, (min-width: 768px) 16rem, 100vw"
           className="object-cover"
         />

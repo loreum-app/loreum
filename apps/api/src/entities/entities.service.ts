@@ -20,6 +20,15 @@ import { CreateEntityDto } from "./dto/create-entity.dto";
 import { UpdateEntityDto } from "./dto/update-entity.dto";
 import { generateUniqueSlug } from "../common/utils/slug";
 import {
+  EntityImageUrls,
+  effectiveImageUrl,
+} from "../images/entity-image-urls";
+import {
+  galleryImageView,
+  galleryInclude,
+  GalleryRow,
+} from "../images/gallery-view";
+import {
   assertEntitiesInProject,
   assertItemTypeInProject,
   assertMapInProject,
@@ -92,6 +101,7 @@ const hubInclude = {
       tag: { select: { id: true, name: true, color: true } },
     },
   },
+  gallery: galleryInclude,
 } as const;
 
 type HubRow = Prisma.EntityGetPayload<{ include: typeof hubInclude }>;
@@ -123,7 +133,27 @@ export class EntitiesService {
   constructor(
     private prisma: PrismaService,
     private auditLedger: AuditLedgerService,
+    private imageUrls: EntityImageUrls,
   ) {}
+
+  /**
+   * An entity with its gallery in the API's gallery shape and imageUrl set
+   * to the image it shows (see effectiveImageUrl).
+   */
+  private withGalleryView<
+    T extends { imageUrl: string | null; gallery: GalleryRow[] },
+  >(entity: T) {
+    const urlFor = (id: string) => this.imageUrls.urlFor(id);
+    return {
+      ...entity,
+      imageUrl: effectiveImageUrl(
+        entity.imageUrl,
+        entity.gallery.find((row) => row.isProfile)?.imageId,
+        urlFor,
+      ),
+      gallery: entity.gallery.map((row) => galleryImageView(row, urlFor)),
+    };
+  }
 
   private async assertReferences(
     db: Tx,
@@ -347,10 +377,13 @@ export class EntitiesService {
         targetId: entity.id,
       });
 
-      return tx.entity.findUniqueOrThrow({
-        where: { id: entity.id },
-        include: listInclude,
-      });
+      return this.imageUrls.resolve(
+        await tx.entity.findUniqueOrThrow({
+          where: { id: entity.id },
+          include: listInclude,
+        }),
+        tx,
+      );
     });
   }
 
@@ -405,11 +438,13 @@ export class EntitiesService {
       where.name = { contains: filters.q, mode: "insensitive" };
     }
 
-    return this.prisma.entity.findMany({
-      where,
-      orderBy: { name: "asc" },
-      include: listInclude,
-    });
+    return this.imageUrls.resolve(
+      await this.prisma.entity.findMany({
+        where,
+        orderBy: { name: "asc" },
+        include: listInclude,
+      }),
+    );
   }
 
   async findBySlug(projectId: string, slug: string, db: Tx = this.prisma) {
@@ -435,7 +470,7 @@ export class EntitiesService {
       throw new NotFoundException("Entity not found");
     }
 
-    return toHub(entity);
+    return this.withGalleryView(toHub(entity));
   }
 
   /**
@@ -511,7 +546,28 @@ export class EntitiesService {
       if (dto.backstory !== undefined) data.backstory = dto.backstory;
       if (dto.secrets !== undefined) data.secrets = dto.secrets;
       if (dto.notes !== undefined) data.notes = dto.notes;
-      if (dto.imageUrl !== undefined) data.imageUrl = dto.imageUrl;
+      if (dto.imageUrl !== undefined) {
+        // Clients may send back the imageUrl they read, which is the profile
+        // image's URL when there is one; that is not a change.
+        const profile = await tx.entityImage.findFirst({
+          where: { entityId: entity.id, isProfile: true },
+          select: { imageId: true },
+        });
+        const shown = effectiveImageUrl(
+          entity.imageUrl,
+          profile?.imageId,
+          (id) => this.imageUrls.urlFor(id),
+        );
+        if (dto.imageUrl !== shown) {
+          // A directly set external URL replaces the profile image as what
+          // the entity shows; the gallery keeps its images.
+          data.imageUrl = dto.imageUrl;
+          await tx.entityImage.updateMany({
+            where: { entityId: entity.id, isProfile: true },
+            data: { isProfile: false },
+          });
+        }
+      }
 
       // Moving an item to another type can collide there just as a rename
       // can, so the check runs whenever either side of (name, type) changes.
@@ -635,11 +691,13 @@ export class EntitiesService {
         before,
       });
 
-      return toHub(
-        await tx.entity.findUniqueOrThrow({
-          where: { id: entity.id },
-          include: hubInclude,
-        }),
+      return this.withGalleryView(
+        toHub(
+          await tx.entity.findUniqueOrThrow({
+            where: { id: entity.id },
+            include: hubInclude,
+          }),
+        ),
       );
     });
   }
@@ -740,11 +798,13 @@ export class EntitiesService {
         before,
       });
 
-      return toHub(
-        await tx.entity.findUniqueOrThrow({
-          where: { id: org.id },
-          include: hubInclude,
-        }),
+      return this.withGalleryView(
+        toHub(
+          await tx.entity.findUniqueOrThrow({
+            where: { id: org.id },
+            include: hubInclude,
+          }),
+        ),
       );
     });
   }
@@ -795,11 +855,13 @@ export class EntitiesService {
         before,
       });
 
-      return toHub(
-        await tx.entity.findUniqueOrThrow({
-          where: { id: org.id },
-          include: hubInclude,
-        }),
+      return this.withGalleryView(
+        toHub(
+          await tx.entity.findUniqueOrThrow({
+            where: { id: org.id },
+            include: hubInclude,
+          }),
+        ),
       );
     });
   }

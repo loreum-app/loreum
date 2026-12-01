@@ -10,6 +10,17 @@ import {
   giveSubscription,
 } from "../test/helpers";
 
+const MB = 1024 ** 2;
+const GB = 1024 ** 3;
+const proLimits = {
+  historyRetentionDays: 30,
+  minHistoryEntries: 1_000,
+  maxHistoryEntries: 25_000,
+  maxProjects: null,
+  maxImageStorageBytes: 10 * GB,
+  addonBlockBytes: 10 * GB,
+};
+
 describe("Billing (integration)", () => {
   let app: INestApplication;
   let prisma: PrismaService;
@@ -53,13 +64,19 @@ describe("Billing (integration)", () => {
           historyRetentionDays: 60,
           minHistoryEntries: 5_000,
           maxHistoryEntries: 100_000,
+          maxImageStorageBytes: 25 * GB,
+          addonBlockBytes: 10 * GB,
         },
         planLimits: {
           maxProjects: 1,
           historyRetentionDays: 7,
           minHistoryEntries: 100,
           maxHistoryEntries: 2_000,
+          maxImageStorageBytes: 250 * MB,
+          addonBlockBytes: null,
         },
+        // Storage is enforced with billing off: the Free allowance applies.
+        imageStorage: { usedBytes: 0, limitBytes: 250 * MB, source: "plan" },
       });
     });
 
@@ -78,18 +95,9 @@ describe("Billing (integration)", () => {
           plan: "PRO",
           effectivePlan: "PRO",
           features: { mcp: true, api_keys: true, public_wiki: true },
-          limits: {
-            maxProjects: null,
-            historyRetentionDays: 30,
-            minHistoryEntries: 1_000,
-            maxHistoryEntries: 25_000,
-          },
-          planLimits: {
-            maxProjects: null,
-            historyRetentionDays: 30,
-            minHistoryEntries: 1_000,
-            maxHistoryEntries: 25_000,
-          },
+          limits: proLimits,
+          planLimits: proLimits,
+          imageStorage: { usedBytes: 0, limitBytes: 10 * GB, source: "plan" },
         });
       } finally {
         delete process.env.BILLING_ENABLED;

@@ -71,3 +71,17 @@
 .wiki-prose hr {
   @apply my-8 border-border;
 }
+
+/* Inline images: ![caption](src). Built from spans because Markdown places
+   images inside paragraphs. */
+.wiki-prose .markdown-figure {
+  @apply my-6 block;
+}
+
+.wiki-prose .markdown-figure img {
+  @apply my-0 max-h-[32rem] max-w-full rounded-lg border;
+}
+
+.wiki-prose .markdown-figure-caption {
+  @apply mt-2 block text-sm text-muted-foreground;
+}

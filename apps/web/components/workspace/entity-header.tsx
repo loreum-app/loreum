@@ -1,25 +1,20 @@
 "use client";
 
 import { useState } from "react";
-import type { LucideIcon } from "lucide-react";
 import { Pencil, Trash2 } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { SignalDot } from "@/components/signal-panel";
-import { EntityPortrait } from "./entity-portrait";
 
 /**
- * Top of an entity record: portrait slot, type, name, lede, and tags, with
+ * Top of an entity record: type, name, lede, and tags, with
  * the edit controls. Editing is page-wide (one Save for every section), so
  * the controls swap between Edit and Cancel / Save here. Delete asks for
  * confirmation first.
  */
 export function EntityHeader({
   kind,
-  icon,
-  iconColor,
-  imageUrl,
   name,
   editName,
   onEditNameChange,
@@ -34,10 +29,6 @@ export function EntityHeader({
   tags,
 }: {
   kind: string;
-  icon: LucideIcon;
-  /** A custom type's color for the portrait's fallback icon. */
-  iconColor?: string | null;
-  imageUrl: string | null | undefined;
   name: string;
   editName: string;
   onEditNameChange: (name: string) => void;
@@ -55,15 +46,8 @@ export function EntityHeader({
 }) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   return (
-    <header className="flex flex-col gap-6 sm:flex-row sm:items-start">
-      <EntityPortrait
-        imageUrl={imageUrl}
-        name={name}
-        icon={icon}
-        iconColor={iconColor}
-      />
-
-      <div className="min-w-0 flex-1">
+    <header>
+      <div className="min-w-0">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <p className="eyebrow flex items-center gap-2.5 pt-1 text-muted-foreground">
             <SignalDot />

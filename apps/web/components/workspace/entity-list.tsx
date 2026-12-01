@@ -119,7 +119,6 @@ export function EntityList({
                   name={row.name}
                   icon={icon}
                   iconColor={iconColor}
-                  size="sm"
                 />
                 <div className="min-w-0 flex-1">
                   <p className="font-medium">{row.name}</p>

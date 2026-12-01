@@ -1,4 +1,5 @@
 import type { EntityType, FieldDefinition } from "../entity-types";
+import type { GalleryImage } from "../images";
 
 /*
  * Response shapes of the public wiki API (GET /worlds/:slug/...). Dates are
@@ -16,6 +17,11 @@ export interface WikiEntityRef {
   summary: string | null;
   imageUrl: string | null;
 }
+
+export type WikiGalleryImage = Pick<
+  GalleryImage,
+  "imageId" | "url" | "label" | "caption" | "isProfile" | "width" | "height"
+>;
 
 export interface WikiTag {
   id: string;
@@ -92,6 +98,8 @@ export interface WikiEntityArticle extends Omit<
   fieldSchema: FieldDefinition[];
   /** The entities that entity_ref field values point at, by id. */
   fieldEntities: { id: string; name: string; slug: string; type: EntityType }[];
+  /** The entity's images in display order; `imageUrl` is the profile image's url. */
+  gallery: WikiGalleryImage[];
   character: {
     status: string | null;
     species: string | null;

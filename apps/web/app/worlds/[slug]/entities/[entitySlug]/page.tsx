@@ -15,7 +15,8 @@ import {
   workPath,
 } from "@/lib/wiki-api";
 import { EntityLink } from "@/components/wiki/entity-link";
-import { EntityPortrait, EntityThumb } from "@/components/wiki/entity-image";
+import { EntityThumb } from "@/components/wiki/entity-image";
+import { InfoboxGallery } from "@/components/wiki/infobox-gallery";
 import { RichText } from "@/components/wiki/rich-text";
 import {
   TagList,
@@ -449,7 +450,8 @@ export default async function EntityArticlePage({ params }: Props) {
         aria-label={`${entity.name} at a glance`}
         className="order-2 mt-8 w-full self-start overflow-hidden md:order-none rounded-xl border bg-card md:sticky md:top-28 md:col-start-2 md:row-span-2 md:row-start-1 md:mt-0"
       >
-        <EntityPortrait
+        <InfoboxGallery
+          gallery={entity.gallery}
           imageUrl={entity.imageUrl}
           type={entity.type}
           itemType={entity.item?.itemType}

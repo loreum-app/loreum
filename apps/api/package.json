@@ -17,9 +17,11 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:backfill-references": "tsx prisma/backfill-references.ts",
     "db:backfill-word-counts": "tsx prisma/backfill-word-counts.ts",
-    "db:reset": "prisma migrate reset"
+    "db:reset": "prisma migrate reset",
+    "admin:storage": "tsx scripts/admin-storage.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1180.0",
     "@loreum/references": "workspace:*",
     "@loreum/types": "workspace:*",
     "@modelcontextprotocol/node": "2.0.0",
@@ -44,6 +46,7 @@
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "helmet": "^8.3.0",
+    "image-size": "^2.2.0",
     "ioredis": "^6.0.0",
     "passport": "^0.7.0",
     "passport-google-oauth20": "^2.0.0",

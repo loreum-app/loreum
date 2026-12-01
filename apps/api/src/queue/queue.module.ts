@@ -1,12 +1,13 @@
-import { Module } from '@nestjs/common';
-import { BullModule } from '@nestjs/bullmq';
-import { AppConfig } from '../config/app.config';
-import { NotificationProcessor } from './processors/notification.processor';
-import { SearchIndexProcessor } from './processors/search-index.processor';
-import { MaintenanceProcessor } from './processors/maintenance.processor';
-import { NotificationListener } from './listeners/notification.listener';
-import { SearchIndexListener } from './listeners/search-index.listener';
-import { MaintenanceListener } from './listeners/maintenance.listener';
+import { Module } from "@nestjs/common";
+import { BullModule } from "@nestjs/bullmq";
+import { AppConfig } from "../config/app.config";
+import { ImagesModule } from "../images/images.module";
+import { NotificationProcessor } from "./processors/notification.processor";
+import { SearchIndexProcessor } from "./processors/search-index.processor";
+import { MaintenanceProcessor } from "./processors/maintenance.processor";
+import { NotificationListener } from "./listeners/notification.listener";
+import { SearchIndexListener } from "./listeners/search-index.listener";
+import { MaintenanceListener } from "./listeners/maintenance.listener";
 
 @Module({
   imports: [
@@ -22,7 +23,7 @@ import { MaintenanceListener } from './listeners/maintenance.listener';
           defaultJobOptions: {
             attempts: 3,
             backoff: {
-              type: 'exponential',
+              type: "exponential",
               delay: 1000,
             },
             removeOnComplete: 10,
@@ -32,12 +33,13 @@ import { MaintenanceListener } from './listeners/maintenance.listener';
       },
     }),
     BullModule.registerQueue(
-      { name: 'notifications' },
-      { name: 'search-index' },
-      { name: 'maintenance' },
+      { name: "notifications" },
+      { name: "search-index" },
+      { name: "maintenance" },
     ),
     // Domain modules will be imported here as they are created
     // so processors can call their service methods
+    ImagesModule,
   ],
   providers: [
     // Processors (retry, dedupe, dispatch to domain services)

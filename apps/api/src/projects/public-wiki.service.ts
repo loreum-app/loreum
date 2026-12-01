@@ -8,6 +8,8 @@ import {
   readFieldSchema,
   referencedEntityIds,
 } from "../entity-field-schemas/field-schema";
+import { EntityImageUrls } from "../images/entity-image-urls";
+import { galleryInclude } from "../images/gallery-view";
 
 /*
  * Read models for the public wiki. Everything here is readable by anyone with
@@ -69,6 +71,16 @@ const entityArticleSelect = {
   backstory: true,
   notes: true,
   createdAt: true,
+  gallery: {
+    orderBy: galleryInclude.orderBy,
+    select: {
+      imageId: true,
+      label: true,
+      caption: true,
+      isProfile: true,
+      image: { select: { width: true, height: true } },
+    },
+  },
   character: {
     select: {
       status: true,
@@ -217,6 +229,7 @@ export class PublicWikiService {
   constructor(
     private prisma: PrismaService,
     private projects: ProjectsService,
+    private imageUrls: EntityImageUrls,
   ) {}
 
   /** World identity plus everything the wiki's navigation needs. */
@@ -299,7 +312,7 @@ export class PublicWikiService {
 
   async listEntities(slug: string, filter: EntityListFilter) {
     const project = await this.projects.findPublicBySlug(slug);
-    return this.prisma.entity.findMany({
+    const entities = await this.prisma.entity.findMany({
       where: {
         projectId: project.id,
         ...(filter.type ? { type: filter.type as EntityType } : {}),
@@ -312,6 +325,7 @@ export class PublicWikiService {
       orderBy: { name: "asc" },
       select: entityListSelect,
     });
+    return this.imageUrls.resolve(entities);
   }
 
   async entityArticle(slug: string, entitySlug: string) {
@@ -357,8 +371,15 @@ export class PublicWikiService {
         })
       : [];
 
-    return {
-      ...entity,
+    const { gallery, ...rest } = entity;
+    return this.imageUrls.resolve({
+      ...rest,
+      gallery: gallery.map(({ image, ...entry }) => ({
+        ...entry,
+        url: this.imageUrls.urlFor(entry.imageId),
+        width: image.width,
+        height: image.height,
+      })),
       loreArticleEntities: entity.loreArticleEntities.map((link) => ({
         loreArticle: {
           ...link.loreArticle,
@@ -383,7 +404,7 @@ export class PublicWikiService {
       },
       fieldSchema,
       fieldEntities,
-    };
+    });
   }
 
   async listLore(slug: string) {
@@ -458,7 +479,7 @@ export class PublicWikiService {
     const { parentArticleId, category, infobox, childArticles, ...rest } =
       article;
     const ancestors = await ancestorsOf(this.prisma, parentArticleId);
-    return {
+    return this.imageUrls.resolve({
       ...rest,
       category: category?.name ?? null,
       infobox: infoboxOf(infobox),
@@ -467,7 +488,7 @@ export class PublicWikiService {
         ...child,
         category: child.category?.name ?? null,
       })),
-    };
+    });
   }
 
   async storyboard(slug: string) {
@@ -530,7 +551,7 @@ export class PublicWikiService {
         },
       }),
     ]);
-    return { plotlines, works };
+    return this.imageUrls.resolve({ plotlines, works });
   }
 
   async plotlineArticle(slug: string, plotlineSlug: string) {
@@ -565,7 +586,7 @@ export class PublicWikiService {
       },
     });
     if (!plotline) throw new NotFoundException("Plotline not found");
-    return plotline;
+    return this.imageUrls.resolve(plotline);
   }
 
   /**
@@ -616,7 +637,7 @@ export class PublicWikiService {
       },
     });
     if (!work) throw new NotFoundException("Work not found");
-    if (!work.publishManuscript) return work;
+    if (!work.publishManuscript) return this.imageUrls.resolve(work);
 
     const prose = new Map(
       (
@@ -626,7 +647,7 @@ export class PublicWikiService {
         })
       ).map((scene) => [scene.id, scene]),
     );
-    return {
+    return this.imageUrls.resolve({
       ...work,
       chapters: work.chapters.map((chapter) => ({
         ...chapter,
@@ -636,7 +657,7 @@ export class PublicWikiService {
           wordCount: prose.get(scene.id)?.wordCount ?? 0,
         })),
       })),
-    };
+    });
   }
 
   /**
@@ -704,7 +725,7 @@ export class PublicWikiService {
         }),
       ]);
 
-    return [
+    return this.imageUrls.resolve([
       ...entities.map((entity) => ({
         kind: "entity" as const,
         id: entity.id,
@@ -752,6 +773,6 @@ export class PublicWikiService {
         label: `${scene.chapter.work.title}, chapter ${scene.chapter.sequenceNumber}`,
         summary: excerpt(scene.description, 160),
       })),
-    ];
+    ]);
   }
 }

@@ -34,6 +34,8 @@ import {
   fieldValuesOf,
   type FieldValues,
 } from "@/lib/field-values";
+import { EntityGallery } from "@/components/workspace/entity-gallery";
+import type { GalleryImage } from "@loreum/types";
 
 /** Select needs a non-empty value, so "untyped" stands in for a null type. */
 const UNTYPED_VALUE = "__untyped__";
@@ -55,6 +57,7 @@ interface EntityHub {
   secrets: string | null;
   notes: string | null;
   imageUrl: string | null;
+  gallery: GalleryImage[];
   item: {
     itemTypeId: string | null;
     fields: Record<string, unknown>;
@@ -276,12 +279,24 @@ export default function ItemDetailPage() {
   return (
     <EntityRecord
       railLabel="Details"
+      gallery={
+        <EntityGallery
+          projectSlug={params.slug}
+          entitySlug={entity.slug}
+          entityName={entity.name}
+          icon={itemType ? entityTypeIcon(itemType.icon) : PackageOpen}
+          iconColor={itemType?.color}
+          gallery={entity.gallery}
+          editing={editing}
+          onChange={(gallery) => {
+            setEntity((current) => current && { ...current, gallery });
+            setHistoryKey((k) => k + 1);
+          }}
+        />
+      }
       header={
         <EntityHeader
           kind={typeName}
-          icon={itemType ? entityTypeIcon(itemType.icon) : PackageOpen}
-          iconColor={itemType?.color}
-          imageUrl={entity.imageUrl}
           name={entity.name}
           editName={editName}
           onEditNameChange={setEditName}

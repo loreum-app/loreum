@@ -18,6 +18,8 @@ import { HistorySection } from "@/components/history-section";
 import { LinkedFromSection } from "@/components/references/linked-from";
 import { EntityHeader } from "@/components/workspace/entity-header";
 import { EntityRecord } from "@/components/workspace/entity-record";
+import { EntityGallery } from "@/components/workspace/entity-gallery";
+import type { GalleryImage } from "@loreum/types";
 import { Users } from "lucide-react";
 import { EntityFacts, type FieldConfig } from "@/components/entity-facts";
 
@@ -32,6 +34,7 @@ interface EntityHub {
   secrets: string | null;
   notes: string | null;
   imageUrl: string | null;
+  gallery: GalleryImage[];
   character: {
     status: string | null;
     species: string | null;
@@ -289,11 +292,23 @@ export default function CharacterDetailPage() {
   return (
     <EntityRecord
       railLabel="Dossier"
+      gallery={
+        <EntityGallery
+          projectSlug={params.slug}
+          entitySlug={entity.slug}
+          entityName={entity.name}
+          icon={Users}
+          gallery={entity.gallery}
+          editing={editing}
+          onChange={(gallery) => {
+            setEntity((current) => current && { ...current, gallery });
+            setHistoryKey((k) => k + 1);
+          }}
+        />
+      }
       header={
         <EntityHeader
           kind="Character"
-          icon={Users}
-          imageUrl={entity.imageUrl}
           name={entity.name}
           editName={editName}
           onEditNameChange={setEditName}

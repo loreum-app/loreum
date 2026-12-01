@@ -34,12 +34,16 @@ export class ApiError extends Error {
 
 export async function api<T>(path: string, options?: RequestInit): Promise<T> {
   const csrfToken = getCsrfToken();
+  // A FormData body needs the browser's multipart Content-Type, which carries
+  // the boundary, so none is set for it.
+  const isForm =
+    typeof FormData !== "undefined" && options?.body instanceof FormData;
 
   const res = await fetch(`${API_URL}${path}`, {
     credentials: "include",
     ...options,
     headers: {
-      "Content-Type": "application/json",
+      ...(!isForm && { "Content-Type": "application/json" }),
       ...(csrfToken && { "x-csrf-token": csrfToken }),
       ...options?.headers,
     },

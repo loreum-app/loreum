@@ -39,6 +39,11 @@ export interface Entity {
   backstory: string | null;
   secrets: string | null;
   notes: string | null;
+  /**
+   * URL of the image shown for the entity in lists and avatars: the profile
+   * image's URL when the gallery has one, otherwise an external URL set
+   * directly (legacy), or null.
+   */
   imageUrl: string | null;
   createdAt: string;
   updatedAt: string;
@@ -55,4 +60,6 @@ export interface EntityHub extends Entity {
   loreArticles: import("../lore").LoreArticleSummary[];
   timelineEvents: import("../timeline").TimelineEvent[];
   tags: import("../tags").Tag[];
+  /** Gallery images in display order. */
+  gallery: import("../images").GalleryImage[];
 }
