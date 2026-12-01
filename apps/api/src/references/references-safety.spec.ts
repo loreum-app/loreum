@@ -455,6 +455,41 @@ describe("Reference safety (integration)", () => {
       expect((await rename).status).toBe(200);
     });
 
+    it("refuses an edit whose name was changed by a rename that committed while it waited", async () => {
+      const ilsa = await entity("CHARACTER", "Ilsa");
+
+      // The rename holds Ilsa's record lock while it plans its rewrites. The
+      // edit reads "Ilsa" without a lock (so plans no rename), then waits for
+      // the record lock and finds the stored name changed underneath it.
+      holdAfterPlanning(800);
+      const rename = call("patch", `/entities/${ilsa.slug}`, {
+        name: "Ilsa Two",
+      }).then((r) => r);
+      await sleep(150);
+      const edit = await call("patch", `/entities/${ilsa.slug}`, {
+        name: "Ilsa",
+        summary: "Edited while a rename committed",
+      });
+
+      const stored = await prisma.entity.findUniqueOrThrow({
+        where: { id: ilsa.id },
+      });
+      expect({
+        rename: (await rename).status,
+        edit: edit.status,
+        message: edit.body.message,
+        name: stored.name,
+        summary: stored.summary,
+      }).toEqual({
+        rename: 200,
+        edit: 409,
+        message:
+          "This item was renamed by someone else just now. Reload it and try again.",
+        name: "Ilsa Two",
+        summary: null,
+      });
+    });
+
     it("still queues a real rename behind another rename", async () => {
       const a = await entity("CHARACTER", "Alpha", {
         description: "[[Gamma]]",
