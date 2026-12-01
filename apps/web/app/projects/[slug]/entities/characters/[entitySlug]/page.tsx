@@ -1,5 +1,6 @@
 "use client";
 
+import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
@@ -138,6 +139,7 @@ export default function CharacterDetailPage() {
   const params = useParams<{ slug: string; entitySlug: string }>();
   const router = useRouter();
   const [entity, setEntity] = useState<EntityHub | null>(null);
+  useBreadcrumbLabel(entity?.name);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);

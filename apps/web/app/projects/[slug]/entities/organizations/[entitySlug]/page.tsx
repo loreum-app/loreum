@@ -1,5 +1,6 @@
 "use client";
 
+import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
@@ -124,6 +125,7 @@ export default function OrganizationDetailPage() {
   const params = useParams<{ slug: string; entitySlug: string }>();
   const router = useRouter();
   const [entity, setEntity] = useState<EntityHub | null>(null);
+  useBreadcrumbLabel(entity?.name);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);

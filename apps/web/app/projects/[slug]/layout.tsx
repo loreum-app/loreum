@@ -13,6 +13,7 @@ import {
 import { TooltipProvider } from "@loreum/ui/tooltip";
 import { ProjectProvider } from "@/lib/project-context";
 import { CustomTypesProvider } from "@/lib/custom-types-context";
+import { BreadcrumbLabelsProvider } from "@/lib/breadcrumb-labels";
 import { ProjectSidebar } from "@/components/project-sidebar";
 import { BottomNav } from "@/components/bottom-nav";
 import { ProjectBreadcrumbs } from "@/components/project-breadcrumbs";
@@ -55,38 +56,40 @@ export default function ProjectLayout({
   return (
     <ProjectProvider value={{ project, setProject }}>
       <CustomTypesProvider projectSlug={project.slug}>
-        {/* Every editor and renderer in the project uploads and shows inline
+        <BreadcrumbLabelsProvider>
+          {/* Every editor and renderer in the project uploads and shows inline
           images, written as ![caption](image:<id>), through these. */}
-        <RichTextImagesProvider
-          onUploadImage={(file) => uploadImage(project.slug, file)}
-          resolveImageSrc={imageSrc}
-        >
-          <TooltipProvider>
-            <SidebarProvider>
-              <ProjectSidebar
-                projectSlug={project.slug}
-                projectName={project.name}
-              />
-              {/* Viewport minus the site app bar (h-14), so the shell fits exactly. */}
-              <SidebarInset className="h-[calc(100svh-3.5rem)] overflow-hidden">
-                {/* Sticky so the sidebar toggle stays reachable while content scrolls. */}
-                <header className="sticky top-0 z-20 flex h-10 shrink-0 items-center gap-2 border-b bg-background px-4 md:h-12">
-                  <SidebarTrigger className="-ml-1" />
-                  <Separator orientation="vertical" className="mx-1 h-4" />
-                  <ProjectBreadcrumbs
-                    projectName={project.name}
-                    projectSlug={project.slug}
-                  />
-                </header>
-                {/* The workspace owns its own scroll area rather than the page. */}
-                <div className="flex-1 overflow-y-auto pb-16 md:pb-0">
-                  {children}
-                </div>
-              </SidebarInset>
-              <BottomNav projectSlug={project.slug} />
-            </SidebarProvider>
-          </TooltipProvider>
-        </RichTextImagesProvider>
+          <RichTextImagesProvider
+            onUploadImage={(file) => uploadImage(project.slug, file)}
+            resolveImageSrc={imageSrc}
+          >
+            <TooltipProvider>
+              <SidebarProvider>
+                <ProjectSidebar
+                  projectSlug={project.slug}
+                  projectName={project.name}
+                />
+                {/* Viewport minus the site app bar (h-14), so the shell fits exactly. */}
+                <SidebarInset className="h-[calc(100svh-3.5rem)] overflow-hidden">
+                  {/* Sticky so the sidebar toggle stays reachable while content scrolls. */}
+                  <header className="sticky top-0 z-20 flex h-10 shrink-0 items-center gap-2 border-b bg-background px-4 md:h-12">
+                    <SidebarTrigger className="-ml-1" />
+                    <Separator orientation="vertical" className="mx-1 h-4" />
+                    <ProjectBreadcrumbs
+                      projectName={project.name}
+                      projectSlug={project.slug}
+                    />
+                  </header>
+                  {/* The workspace owns its own scroll area rather than the page. */}
+                  <div className="flex-1 overflow-y-auto pb-16 md:pb-0">
+                    {children}
+                  </div>
+                </SidebarInset>
+                <BottomNav projectSlug={project.slug} />
+              </SidebarProvider>
+            </TooltipProvider>
+          </RichTextImagesProvider>
+        </BreadcrumbLabelsProvider>
       </CustomTypesProvider>
     </ProjectProvider>
   );

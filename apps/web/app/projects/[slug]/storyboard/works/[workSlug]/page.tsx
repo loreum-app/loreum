@@ -1,5 +1,6 @@
 "use client";
 
+import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
@@ -142,6 +143,7 @@ export default function WorkDetailPage() {
   const base = `/projects/${params.slug}/storyboard`;
 
   const [work, setWork] = useState<Work | null>(null);
+  useBreadcrumbLabel(work?.title);
   const [chapters, setChapters] = useState<Record<string, Chapter>>({});
   const [scenes, setScenes] = useState<Record<string, OutlineScene>>({});
   const outline = useOptimisticOrder<Outline>([]);

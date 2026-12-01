@@ -1,5 +1,6 @@
 "use client";
 
+import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
@@ -143,6 +144,7 @@ export default function PlotlineDetailPage() {
   const base = `/projects/${params.slug}/storyboard`;
 
   const [plotline, setPlotline] = useState<Plotline | null>(null);
+  useBreadcrumbLabel(plotline?.name);
   const [points, setPoints] = useState<Record<string, PlotPoint>>({});
   const order = useOptimisticOrder<string[]>([]);
   const replaceOrder = order.replace;

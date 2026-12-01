@@ -1,5 +1,6 @@
 "use client";
 
+import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -57,6 +58,7 @@ export default function LoreArticlePage() {
   const base = `/projects/${params.slug}`;
 
   const [article, setArticle] = useState<LoreArticle | null>(null);
+  useBreadcrumbLabel(article?.title);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
