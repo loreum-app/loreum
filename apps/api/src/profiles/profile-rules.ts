@@ -94,13 +94,28 @@ export function initialsFor(name: string): string {
     .join("");
 }
 
+/** Builds the URL an uploaded image is served at, from current configuration. */
+export type ImageUrlFor = (imageId: string) => string;
+
 export function publicAvatar(
-  style: ProfileAvatarStyle,
-  displayName: string,
+  profile: {
+    avatarStyle: ProfileAvatarStyle;
+    avatarImageId: string | null;
+    displayName: string;
+  },
+  imageUrl: ImageUrlFor,
 ): PublicAvatar {
-  return style === "INITIALS"
-    ? { kind: "initials", initials: initialsFor(displayName) }
-    : { kind: "none" };
+  switch (profile.avatarStyle) {
+    case "INITIALS":
+      return { kind: "initials", initials: initialsFor(profile.displayName) };
+    case "IMAGE":
+      // Writes keep the id set for IMAGE; a row without one shows no avatar.
+      return profile.avatarImageId
+        ? { kind: "image", url: imageUrl(profile.avatarImageId) }
+        : { kind: "none" };
+    case "NONE":
+      return { kind: "none" };
+  }
 }
 
 /**
@@ -126,6 +141,7 @@ export const creditProfileSelect = {
   handle: true,
   displayName: true,
   avatarStyle: true,
+  avatarImageId: true,
   published: true,
 } as const;
 
@@ -146,6 +162,7 @@ export interface WorldCreditSource {
       handle: string | null;
       displayName: string | null;
       avatarStyle: ProfileAvatarStyle;
+      avatarImageId: string | null;
       published: boolean;
     } | null;
   };
@@ -156,7 +173,10 @@ export interface WorldCreditSource {
  * owner's profile is published and complete; otherwise the world shows none,
  * so unpublishing a profile removes it from every world at once.
  */
-export function worldCredit(source: WorldCreditSource): WorldCredit {
+export function worldCredit(
+  source: WorldCreditSource,
+  imageUrl: ImageUrlFor,
+): WorldCredit {
   switch (source.creditKind) {
     case "NONE":
       return null;
@@ -173,7 +193,10 @@ export function worldCredit(source: WorldCreditSource): WorldCredit {
         kind: "profile",
         handle: profile.handle,
         name: profile.displayName,
-        avatar: publicAvatar(profile.avatarStyle, profile.displayName),
+        avatar: publicAvatar(
+          { ...profile, displayName: profile.displayName },
+          imageUrl,
+        ),
       };
     }
   }

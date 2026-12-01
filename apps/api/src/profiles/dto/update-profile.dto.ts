@@ -34,7 +34,7 @@ import {
   URL_MAX,
 } from "../profile-rules";
 
-const AVATAR_STYLES = ["NONE", "INITIALS"] as const;
+const AVATAR_STYLES = ["NONE", "INITIALS", "IMAGE"] as const;
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === "string" ? value.trim() : value;
@@ -99,6 +99,20 @@ export class UpdateProfileDto implements UpdateMyProfileRequest {
   @ApiProperty({ enum: AVATAR_STYLES })
   @IsEnum(AVATAR_STYLES)
   avatarStyle!: ProfileAvatarStyle;
+
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description:
+      "An image uploaded with POST /me/images. Required for the IMAGE style and ignored otherwise.",
+  })
+  @ValidateIf(
+    (dto: UpdateProfileDto) =>
+      dto.avatarStyle === "IMAGE" || dto.avatarImageId != null,
+  )
+  @IsString({ message: "Upload an image to use it as your avatar" })
+  @MaxLength(64)
+  avatarImageId!: string | null;
 
   @ApiProperty()
   @IsBoolean()

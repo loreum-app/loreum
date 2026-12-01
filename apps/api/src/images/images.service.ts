@@ -16,14 +16,51 @@ import { EntitlementsService } from "../billing/entitlements.service";
 import { detectImage, MAX_IMAGE_BYTES } from "./image-files";
 import { IMAGE_STORAGE, ImageStorage } from "./image-storage";
 
+/**
+ * Who an upload belongs to: a project, or the uploader's account for images
+ * that are not part of any world (a profile avatar).
+ */
+export type ImageOwner = { projectId: string } | { accountOwnerId: string };
+
 /** An image together with what deciding who may read it needs. */
 export interface ServableImage {
   id: string;
-  projectId: string;
+  projectId: string | null;
+  accountOwnerId: string | null;
   storageKey: string;
   contentType: string;
   byteSize: number;
-  project: { ownerId: string; visibility: "PRIVATE" | "PUBLIC" | "UNLISTED" };
+  project: {
+    ownerId: string;
+    visibility: "PRIVATE" | "PUBLIC" | "UNLISTED";
+  } | null;
+  accountOwner: {
+    profile: {
+      published: boolean;
+      avatarStyle: "NONE" | "INITIALS" | "IMAGE";
+      avatarImageId: string | null;
+    } | null;
+  } | null;
+}
+
+/** The user whose session may always read the image. */
+export function imageOwnerUserId(image: ServableImage): string | null {
+  return image.project?.ownerId ?? image.accountOwnerId;
+}
+
+/**
+ * Whether anyone may read the image without signing in: an image of a public
+ * or unlisted project, or the avatar of a published profile. An account image
+ * is public only while it is that avatar.
+ */
+export function isPubliclyReadable(image: ServableImage): boolean {
+  if (image.project) return image.project.visibility !== "PRIVATE";
+  const profile = image.accountOwner?.profile;
+  return (
+    !!profile?.published &&
+    profile.avatarStyle === "IMAGE" &&
+    profile.avatarImageId === image.id
+  );
 }
 
 @Injectable()
@@ -38,13 +75,13 @@ export class ImagesService {
   ) {}
 
   /**
-   * Stores an uploaded file as a new image of the project. The type is
+   * Stores an uploaded file as a new image of a project or an account. The type is
    * detected from the bytes; the client's declared content type is ignored.
    * Each upload gets a fresh, never-reused object key, so the bytes behind an
    * image id never change.
    */
   async upload(
-    projectId: string,
+    owner: ImageOwner,
     uploadedById: string,
     file: { buffer: Buffer; size: number } | undefined,
   ): Promise<UploadedImage> {
@@ -63,7 +100,10 @@ export class ImagesService {
       );
     }
 
-    const storageKey = `${this.storage.keyPrefix}projects/${projectId}/images/${randomUUID()}`;
+    const storageKey =
+      "projectId" in owner
+        ? `${this.storage.keyPrefix}projects/${owner.projectId}/images/${randomUUID()}`
+        : `${this.storage.keyPrefix}accounts/${owner.accountOwnerId}/images/${randomUUID()}`;
     const byteSize = file.buffer.byteLength;
     let stored = false;
 
@@ -75,16 +115,23 @@ export class ImagesService {
       // an upload that does not fit.
       image = await this.prisma.$transaction(
         async (tx) => {
-          const { ownerId } = await tx.project.findUniqueOrThrow({
-            where: { id: projectId },
-            select: { ownerId: true },
-          });
+          // Account images count toward the same per-account storage as
+          // the images of the projects the account owns.
+          const ownerId =
+            "projectId" in owner
+              ? (
+                  await tx.project.findUniqueOrThrow({
+                    where: { id: owner.projectId },
+                    select: { ownerId: true },
+                  })
+                ).ownerId
+              : owner.accountOwnerId;
           await this.entitlements.reserveImageStorage(tx, ownerId, byteSize);
           await this.storage.put(storageKey, file.buffer, detected.contentType);
           stored = true;
           return tx.image.create({
             data: {
-              projectId,
+              ...owner,
               storageKey,
               contentType: detected.contentType,
               byteSize,
@@ -127,10 +174,22 @@ export class ImagesService {
       select: {
         id: true,
         projectId: true,
+        accountOwnerId: true,
         storageKey: true,
         contentType: true,
         byteSize: true,
         project: { select: { ownerId: true, visibility: true } },
+        accountOwner: {
+          select: {
+            profile: {
+              select: {
+                published: true,
+                avatarStyle: true,
+                avatarImageId: true,
+              },
+            },
+          },
+        },
       },
     });
   }

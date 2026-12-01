@@ -193,8 +193,9 @@ export class EntitlementsService {
   }
 
   /**
-   * Bytes of every image in projects the user owns. Images waiting for the
-   * sweep count until they are deleted.
+   * Bytes of every image in projects the user owns plus the user's account
+   * images (such as avatars). Images waiting for the sweep count until they
+   * are deleted.
    */
   async imageStorageUsed(
     userId: string,
@@ -203,8 +204,8 @@ export class EntitlementsService {
     const [row] = await db.$queryRaw<{ used: bigint | null }[]>`
       SELECT SUM(i."byteSize")::bigint AS "used"
       FROM "images" i
-      JOIN "projects" p ON p."id" = i."projectId"
-      WHERE p."ownerId" = ${userId}
+      LEFT JOIN "projects" p ON p."id" = i."projectId"
+      WHERE p."ownerId" = ${userId} OR i."accountOwnerId" = ${userId}
     `;
     return Number(row?.used ?? 0);
   }

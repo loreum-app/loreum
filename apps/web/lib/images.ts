@@ -41,14 +41,11 @@ export function isUploadedImageUrl(url: string): boolean {
 }
 
 /**
- * Uploads a PNG, JPEG, WebP, or GIF file of at most 8 MB to the project.
- * Files that are obviously unsupported are refused before uploading, with
- * the same messages the API uses.
+ * Posts a PNG, JPEG, WebP, or GIF file of at most 8 MB to an upload
+ * endpoint. Files that are obviously unsupported are refused before
+ * uploading, with the same messages the API uses.
  */
-export async function uploadImage(
-  projectSlug: string,
-  file: File,
-): Promise<UploadedImage> {
+async function postImage(path: string, file: File): Promise<UploadedImage> {
   if (file.type && !ACCEPTED_IMAGE_TYPES.includes(file.type)) {
     throw new ApiError(415, null, "Upload a PNG, JPEG, WebP, or GIF image.");
   }
@@ -57,10 +54,23 @@ export async function uploadImage(
   }
   const form = new FormData();
   form.append("file", file);
-  return api<UploadedImage>(
-    `/projects/${encodeURIComponent(projectSlug)}/images`,
-    { method: "POST", body: form },
-  );
+  return api<UploadedImage>(path, { method: "POST", body: form });
+}
+
+/** Uploads an image to the project. */
+export function uploadImage(
+  projectSlug: string,
+  file: File,
+): Promise<UploadedImage> {
+  return postImage(`/projects/${encodeURIComponent(projectSlug)}/images`, file);
+}
+
+/**
+ * Uploads an image to the signed-in account rather than a project, for the
+ * profile avatar. It counts toward the same storage as project images.
+ */
+export function uploadAccountImage(file: File): Promise<UploadedImage> {
+  return postImage("/me/images", file);
 }
 
 function galleryPath(projectSlug: string, entitySlug: string, rest = "") {

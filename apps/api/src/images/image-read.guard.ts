@@ -9,17 +9,28 @@ import { Request } from "express";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import { AuthUser } from "../auth/types/jwt.types";
 import { extractBearerToken } from "../common/utils/bearer";
-import { ImagesService, ServableImage } from "./images.service";
+import {
+  imageOwnerUserId,
+  ImagesService,
+  isPubliclyReadable,
+  ServableImage,
+} from "./images.service";
 
-export type ImageRequest = Request & { image?: ServableImage };
+export type ImageRequest = Request & {
+  image?: ServableImage;
+  /** Whether the image was readable without signing in. */
+  imageIsPublic?: boolean;
+};
 
 /**
- * Decides who may read an image. Images of public and unlisted projects are
- * readable by anyone, like the rest of the public wiki, and no session is
- * looked at, so those responses never carry a refreshed cookie and stay safe
- * to cache publicly. Images of a private project need the owner's session or
- * an API key of that project. Every refusal is a 404, so the response does
- * not reveal whether a private image exists.
+ * Decides who may read an image. Images of public and unlisted projects, and
+ * the avatar of a published profile, are readable by anyone, like the rest of
+ * the public site, and no session is looked at, so those responses never
+ * carry a refreshed cookie and stay safe to cache publicly. Any other image
+ * needs its owner's session; an image of a private project may also be read
+ * with an API key of that project. Account images are never readable with an
+ * API key. Every refusal is a 404, so the response does not reveal whether a
+ * private image exists.
  *
  * The image found is attached to the request for the handler.
  */
@@ -38,13 +49,13 @@ export class ImageReadGuard extends AuthGuard("jwt") implements CanActivate {
     const image = await this.images.findServable(imageId);
     if (!image) throw new NotFoundException("Image not found");
     request.image = image;
-
-    if (image.project.visibility !== "PRIVATE") return true;
+    request.imageIsPublic = isPubliclyReadable(image);
+    if (request.imageIsPublic) return true;
 
     const token = extractBearerToken(request.headers.authorization);
     if (token) {
       const key = await this.apiKeys.validate(token).catch(() => null);
-      if (key?.project.id === image.projectId) return true;
+      if (image.projectId && key?.project.id === image.projectId) return true;
       throw new NotFoundException("Image not found");
     }
 
@@ -52,7 +63,7 @@ export class ImageReadGuard extends AuthGuard("jwt") implements CanActivate {
       // Runs the JWT strategy, which also rotates the session cookie when due.
       await super.canActivate(context);
       const user = request.user as AuthUser | null | undefined;
-      if (user && user.id === image.project.ownerId) return true;
+      if (user && user.id === imageOwnerUserId(image)) return true;
     }
     throw new NotFoundException("Image not found");
   }

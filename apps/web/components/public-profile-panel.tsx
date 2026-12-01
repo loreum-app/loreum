@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import type {
   MyProfile,
@@ -24,24 +24,25 @@ import {
   SelectValue,
 } from "@loreum/ui/select";
 import { Textarea } from "@loreum/ui/textarea";
-import { Plus, X } from "lucide-react";
+import { ImageUp, Plus, X } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import { ACCEPTED_IMAGE_TYPES, uploadAccountImage } from "@/lib/images";
 import {
   creatorPath,
+  initialsFor,
   normalizeHandleInput,
   profileCreditPreview,
   readableProfileError,
 } from "@/lib/profile";
 import { SignalPanel } from "@/components/signal-panel";
-import { WorldByline } from "@/components/world-byline";
+import { ProfileAvatar, WorldByline } from "@/components/world-byline";
 
 const MAX_LINKS = 5;
 
-// Avatar uploads will add an image option here; until then a profile shows
-// initials or no avatar.
 const AVATAR_OPTIONS: { value: ProfileAvatarStyle; label: string }[] = [
   { value: "NONE", label: "No avatar" },
   { value: "INITIALS", label: "Initials" },
+  { value: "IMAGE", label: "Image" },
 ];
 
 interface Draft {
@@ -50,6 +51,9 @@ interface Draft {
   bio: string;
   links: ProfileLink[];
   avatarStyle: ProfileAvatarStyle;
+  /** The uploaded image, kept while another style is chosen so it can be picked again. */
+  avatarImageId: string | null;
+  avatarImageUrl: string | null;
   published: boolean;
 }
 
@@ -60,6 +64,8 @@ function toDraft(profile: MyProfile): Draft {
     bio: profile.bio ?? "",
     links: profile.links,
     avatarStyle: profile.avatarStyle,
+    avatarImageId: profile.avatarImageId,
+    avatarImageUrl: profile.avatarImageUrl,
     published: profile.published,
   };
 }
@@ -72,6 +78,7 @@ function toRequest(draft: Draft): UpdateMyProfileRequest {
     // A row left completely blank is dropped rather than rejected.
     links: draft.links.filter((link) => link.label.trim() || link.url.trim()),
     avatarStyle: draft.avatarStyle,
+    avatarImageId: draft.avatarStyle === "IMAGE" ? draft.avatarImageId : null,
     published: draft.published,
   };
 }
@@ -93,6 +100,31 @@ export function PublicProfilePanel({
   const [saving, setSaving] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  // The upload is stored on the account right away; the profile uses it once
+  // saved. An upload that is never saved is removed by the image sweep.
+  const handleAvatarFile = async (file: File) => {
+    setUploading(true);
+    setError(null);
+    try {
+      const image = await uploadAccountImage(file);
+      setDraft((current) => ({
+        ...current,
+        avatarStyle: "IMAGE",
+        avatarImageId: image.id,
+        avatarImageUrl: image.url,
+      }));
+      setJustSaved(false);
+    } catch (err: unknown) {
+      setError(
+        err instanceof ApiError ? err.message : "Couldn't upload the image.",
+      );
+    } finally {
+      setUploading(false);
+    }
+  };
 
   const update = (patch: Partial<Draft>) => {
     setDraft({ ...draft, ...patch });
@@ -108,7 +140,10 @@ export function PublicProfilePanel({
   const request = toRequest(draft);
   const dirty =
     JSON.stringify(request) !== JSON.stringify(toRequest(toDraft(saved)));
-  const preview = profileCreditPreview(request);
+  const preview = profileCreditPreview({
+    ...request,
+    avatarImageUrl: draft.avatarImageUrl,
+  });
 
   const handleSave = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -236,28 +271,93 @@ export function PublicProfilePanel({
 
         <div className={rowClass}>
           <Label htmlFor="profile-avatar">Avatar</Label>
-          <Select
-            value={draft.avatarStyle}
-            onValueChange={(value) => {
-              const option = AVATAR_OPTIONS.find((o) => o.value === value);
-              if (option) update({ avatarStyle: option.value });
-            }}
-          >
-            <SelectTrigger id="profile-avatar" className="w-48">
-              <SelectValue>
-                {(value: string) =>
-                  AVATAR_OPTIONS.find((o) => o.value === value)?.label
+          <div className="flex flex-wrap items-center gap-3">
+            <ProfileAvatar
+              avatar={
+                draft.avatarStyle === "IMAGE" && draft.avatarImageUrl
+                  ? { kind: "image", url: draft.avatarImageUrl }
+                  : draft.avatarStyle === "INITIALS" && draft.displayName.trim()
+                    ? {
+                        kind: "initials",
+                        initials: initialsFor(draft.displayName),
+                      }
+                    : { kind: "none" }
+              }
+              size="lg"
+            />
+            <Select
+              value={draft.avatarStyle}
+              onValueChange={(value) => {
+                const option = AVATAR_OPTIONS.find((o) => o.value === value);
+                if (!option) return;
+                if (option.value === "IMAGE" && !draft.avatarImageId) {
+                  fileInput.current?.click();
+                  return;
                 }
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              {AVATAR_OPTIONS.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+                update({ avatarStyle: option.value });
+              }}
+            >
+              <SelectTrigger id="profile-avatar" className="w-48">
+                <SelectValue>
+                  {(value: string) =>
+                    AVATAR_OPTIONS.find((o) => o.value === value)?.label
+                  }
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {AVATAR_OPTIONS.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <input
+              ref={fileInput}
+              type="file"
+              accept={ACCEPTED_IMAGE_TYPES.join(",")}
+              className="hidden"
+              aria-label="Avatar image file"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) void handleAvatarFile(file);
+              }}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={uploading}
+              onClick={() => fileInput.current?.click()}
+            >
+              <ImageUp className="size-4" />
+              {uploading
+                ? "Uploading..."
+                : draft.avatarImageId
+                  ? "Replace image"
+                  : "Upload image"}
+            </Button>
+            {draft.avatarImageId && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  update({
+                    avatarImageId: null,
+                    avatarImageUrl: null,
+                    avatarStyle:
+                      draft.avatarStyle === "IMAGE"
+                        ? "NONE"
+                        : draft.avatarStyle,
+                  })
+                }
+              >
+                Remove image
+              </Button>
+            )}
+          </div>
         </div>
 
         <div className="flex items-start gap-3 px-6 py-4">
