@@ -56,7 +56,7 @@ export function EntityFacts({
     field.type === "select" && field.options ? (
       <Select
         value={values[field.key] ?? ""}
-        onValueChange={(v) => v && onChange?.(field.key, v)}
+        onValueChange={(v) => onChange?.(field.key, v ?? "")}
       >
         <SelectTrigger id={`entity-field-${field.key}`} className="w-full">
           <SelectValue
@@ -66,6 +66,7 @@ export function EntityFacts({
           />
         </SelectTrigger>
         <SelectContent>
+          <SelectItem value={null}>None</SelectItem>
           {field.options.map((opt) => (
             <SelectItem key={opt.value} value={opt.value}>
               {opt.label}

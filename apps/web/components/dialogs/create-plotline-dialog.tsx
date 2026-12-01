@@ -21,6 +21,11 @@ interface CreatePlotlineDialogProps {
   onOpenChange: (open: boolean) => void;
   projectSlug: string;
   onCreated: (plotline: Plotline) => void;
+  /**
+   * Starting name, e.g. text typed into a picker. Read on mount only, so give
+   * the dialog a new `key` when it changes.
+   */
+  initialName?: string;
 }
 
 export function CreatePlotlineDialog({
@@ -28,8 +33,9 @@ export function CreatePlotlineDialog({
   onOpenChange,
   projectSlug,
   onCreated,
+  initialName,
 }: CreatePlotlineDialogProps) {
-  const [name, setName] = useState("");
+  const [name, setName] = useState(initialName ?? "");
   const [description, setDescription] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);

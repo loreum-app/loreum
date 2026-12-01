@@ -51,6 +51,8 @@ interface CreateTimelineEventDialogProps {
    * so give the dialog a new `key` when the starting date changes.
    */
   initialDate?: { label: string; value?: number };
+  /** Starting name, e.g. text typed into a picker. Read on mount only. */
+  initialName?: string;
 }
 
 export function CreateTimelineEventDialog({
@@ -59,8 +61,9 @@ export function CreateTimelineEventDialog({
   projectSlug,
   onCreated,
   initialDate,
+  initialName,
 }: CreateTimelineEventDialogProps) {
-  const [name, setName] = useState("");
+  const [name, setName] = useState(initialName ?? "");
   const [date, setDate] = useState(initialDate?.label ?? "");
   const [endDate, setEndDate] = useState("");
   const [dateValue, setDateValue] = useState(
@@ -325,6 +328,7 @@ export function CreateTimelineEventDialog({
                       <SelectValue placeholder="Select era (optional)" />
                     </SelectTrigger>
                     <SelectContent>
+                      <SelectItem value={null}>None</SelectItem>
                       {eras.map((era) => (
                         <SelectItem key={era.slug} value={era.slug}>
                           <div className="flex items-center gap-2">
