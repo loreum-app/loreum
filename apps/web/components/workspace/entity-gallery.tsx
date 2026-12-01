@@ -69,7 +69,7 @@ export function EntityGallery({
   entitySlug: string;
   entityName: string;
   icon: LucideIcon;
-  /** A custom type's color for the empty-state icon. */
+  /** The entity type's chosen color for the empty-state icon. */
   iconColor?: string | null;
   gallery: GalleryImage[];
   editing: boolean;

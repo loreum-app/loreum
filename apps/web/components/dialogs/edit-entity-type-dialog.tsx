@@ -24,6 +24,10 @@ import { Label } from "@loreum/ui/label";
 import { Textarea } from "@loreum/ui/textarea";
 import type { ItemType, ItemTypeWithCount } from "@loreum/types";
 import { EntityTypeIconPicker } from "@/components/entity-type-icon-picker";
+import {
+  EntityTypeColorPicker,
+  pickerColor,
+} from "@/components/entity-type-color-picker";
 import { EntityFieldSchemaDialog } from "./entity-field-schema-dialog";
 
 export type EditableEntityType = Pick<
@@ -52,8 +56,6 @@ interface EditEntityTypeDialogProps {
   onUpdated: (previousSlug: string, entityType: ItemTypeWithCount) => void;
   onDeleted: (slug: string) => void;
 }
-
-const DEFAULT_COLOR = "#3b82f6";
 
 export function EditEntityTypeDialog({
   open,
@@ -108,7 +110,7 @@ function EntityTypeForm({
   const [name, setName] = useState(entityType.name);
   const [description, setDescription] = useState(entityType.description ?? "");
   const [icon, setIcon] = useState(entityType.icon ?? "");
-  const [color, setColor] = useState(entityType.color ?? DEFAULT_COLOR);
+  const [color, setColor] = useState(pickerColor(entityType.color));
   const [submitting, setSubmitting] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(startWithDelete);
   const [fieldsOpen, setFieldsOpen] = useState(false);
@@ -201,12 +203,10 @@ function EntityTypeForm({
           </div>
           <div className="space-y-2">
             <Label htmlFor="eet-color">Color</Label>
-            <Input
+            <EntityTypeColorPicker
               id="eet-color"
-              type="color"
               value={color}
-              onChange={(e) => setColor(e.target.value)}
-              className="h-9 w-16 cursor-pointer p-1"
+              onChange={setColor}
             />
           </div>
         </div>

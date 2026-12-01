@@ -4,25 +4,26 @@ import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import type { LucideIcon } from "lucide-react";
 import { Plus } from "lucide-react";
-import type { Entity } from "@loreum/types";
+import type { BuiltInEntityType, Entity } from "@loreum/types";
 import { api, ApiError } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
 import { CreateEntityDialog } from "@/components/dialogs/create-entity-dialog";
 import { EntityFieldSchemaDialog } from "@/components/dialogs/entity-field-schema-dialog";
+import { EditBuiltInTypeDialog } from "@/components/dialogs/edit-built-in-type-dialog";
+import { useBuiltInTypeColor } from "@/lib/built-in-type-colors-context";
 import { LoadFailure } from "@/components/load-failure";
 import { EntityList, ListHeader } from "@/components/workspace/entity-list";
 
-type BuiltInType = "CHARACTER" | "LOCATION" | "ORGANIZATION";
-
-const ROUTE: Record<BuiltInType, string> = {
+const ROUTE: Record<BuiltInEntityType, string> = {
   CHARACTER: "characters",
   LOCATION: "locations",
   ORGANIZATION: "organizations",
 };
 
 /**
- * List page for a built-in entity type: header with the custom field and
- * create actions, a filterable list, and an empty state.
+ * List page for a built-in entity type: header with the type, custom field,
+ * and create actions, a filterable list, and an empty state. The type's icon
+ * is drawn in the color chosen for it, as a custom type's is.
  */
 export function BuiltInEntityList({
   type,
@@ -33,7 +34,7 @@ export function BuiltInEntityList({
   icon: Icon,
   facts,
 }: {
-  type: BuiltInType;
+  type: BuiltInEntityType;
   /** Plural, e.g. "Characters". */
   title: string;
   /** Lowercase singular, e.g. "character". */
@@ -51,6 +52,9 @@ export function BuiltInEntityList({
   const [attempt, setAttempt] = useState(0);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [schemaDialogOpen, setSchemaDialogOpen] = useState(false);
+  const [typeDialogOpen, setTypeDialogOpen] = useState(false);
+  const iconColor = useBuiltInTypeColor(type);
+  const iconStyle = iconColor ? { color: iconColor } : undefined;
   const noun = title.toLowerCase();
 
   useEffect(() => {
@@ -116,8 +120,12 @@ export function BuiltInEntityList({
         title={title}
         description={description}
         count={entities.length}
+        icon={<Icon aria-hidden className="size-7" style={iconStyle} />}
         actions={
           <>
+            <Button variant="outline" onClick={() => setTypeDialogOpen(true)}>
+              Edit type
+            </Button>
             <Button variant="outline" onClick={() => setSchemaDialogOpen(true)}>
               Custom fields
             </Button>
@@ -129,7 +137,11 @@ export function BuiltInEntityList({
       <div className="mt-8">
         {entities.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-xl border border-dashed py-16 text-center">
-            <Icon className="mb-4 size-10 text-muted-foreground" />
+            <Icon
+              aria-hidden
+              className="mb-4 size-10 text-muted-foreground"
+              style={iconStyle}
+            />
             <p className="mb-1 text-lg font-medium">No {noun} yet</p>
             <p className="mb-6 text-sm text-muted-foreground">{emptyHint}</p>
             {newButton}
@@ -137,6 +149,7 @@ export function BuiltInEntityList({
         ) : (
           <EntityList
             icon={Icon}
+            iconColor={iconColor}
             noun={noun}
             rows={entities.map((entity) => ({
               id: entity.id,
@@ -166,6 +179,15 @@ export function BuiltInEntityList({
         projectSlug={params.slug}
         target={{ kind: "builtIn", entityType: type }}
         entityTypeLabel={title}
+      />
+
+      <EditBuiltInTypeDialog
+        open={typeDialogOpen}
+        onOpenChange={setTypeDialogOpen}
+        projectSlug={params.slug}
+        entityType={type}
+        title={title}
+        icon={Icon}
       />
     </div>
   );

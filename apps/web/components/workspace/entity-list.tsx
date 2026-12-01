@@ -68,7 +68,7 @@ export function EntityList({
 }: {
   rows: EntityRowData[];
   icon: LucideIcon;
-  /** A custom type's color for the rows' fallback icon. */
+  /** The entity type's chosen color for the rows' fallback icon. */
   iconColor?: string | null;
   /** Plural noun for the filter placeholder and empty result, e.g. "characters". */
   noun: string;

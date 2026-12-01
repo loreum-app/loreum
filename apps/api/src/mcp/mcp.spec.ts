@@ -16,6 +16,7 @@ const WRITE_TOOLS = [
   "create_entity_type",
   "update_entity_type",
   "delete_entity_type",
+  "update_built_in_type_color",
   "update_project",
   "create_entity",
   "update_entity",
@@ -50,6 +51,7 @@ const READ_TOOLS = [
   "get_project",
   "search_project",
   "get_entity_types",
+  "get_built_in_types",
   "get_entity_type_deletion_impact",
   "list_tags",
   "list_entities",
@@ -280,6 +282,35 @@ describe("MCP endpoint (integration)", () => {
 
       const deleted = await rw.call("delete_entity_type", { slug: "weapons" });
       expect(deleted.ok, deleted.text).toBe(true);
+    });
+
+    it("sets and clears a built-in type's color, refusing a color that is not hex", async () => {
+      const set = await rw.call("update_built_in_type_color", {
+        entityType: "LOCATION",
+        color: "#22c55e",
+      });
+      expect(set.ok, set.text).toBe(true);
+
+      const refused = await rw.call("update_built_in_type_color", {
+        entityType: "LOCATION",
+        color: "green",
+      });
+      expect(refused.ok).toBe(false);
+
+      const listed = await rw.call("get_built_in_types", {});
+      expect(listed.ok, listed.text).toBe(true);
+      expect(listed.data).toEqual([
+        { entityType: "CHARACTER" },
+        { entityType: "LOCATION", color: "#22c55e" },
+        { entityType: "ORGANIZATION" },
+      ]);
+
+      const cleared = await rw.call("update_built_in_type_color", {
+        entityType: "LOCATION",
+        color: null,
+      });
+      expect(cleared.ok, cleared.text).toBe(true);
+      expect(cleared.data).toEqual({ entityType: "LOCATION" });
     });
 
     it("refuses to delete a type holding entities unless told what to do with them", async () => {

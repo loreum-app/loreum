@@ -453,6 +453,9 @@ export function describeEntry(
 ): EntryDescription {
   const before = asView(entry.beforeData);
   const after = asView(entry.afterData);
+  if (entry.targetModel === "BuiltInTypeAppearance") {
+    return describeTypeColor(entry.operation, before, after);
+  }
   const record = recordOf(entry.targetModel, after ?? before ?? {});
   const subject = subjectOf(record);
 
@@ -509,6 +512,105 @@ function summarize(found: Found[]): string | null {
     return `Changed ${labels.slice(0, 3).join(", ")}, and ${labels.length - 3} other fields`;
   }
   return `Changed ${joinNames(labels)}`;
+}
+
+// ── Built-in type colors ──────────────────────────────────────────────────
+
+const BUILT_IN_TYPE_NAMES: Record<string, string> = {
+  CHARACTER: "Characters",
+  LOCATION: "Locations",
+  ORGANIZATION: "Organizations",
+};
+
+/**
+ * A built-in type's color entry. The record is created the first time a
+ * color is chosen and keeps a null color once it is reset, so a missing
+ * record and a null color both mean the default look.
+ */
+function describeTypeColor(
+  operation: HistoryOperation,
+  before: View | null,
+  after: View | null,
+): EntryDescription {
+  const entityType = String((after ?? before)?.entityType ?? "");
+  const typeName = BUILT_IN_TYPE_NAMES[entityType] ?? "built-in type";
+  const record: HistoryRecord = { kind: "entity type color", name: typeName };
+  const from = text(before?.color);
+  const to = text(after?.color);
+  const change: HistoryChange | null =
+    from === to
+      ? null
+      : {
+          kind: "value",
+          field: "color",
+          label: "Color",
+          summary:
+            to === null
+              ? `Reset the ${typeName} color to the default`
+              : `${from === null ? "Set" : "Changed"} the ${typeName} color to ${colorLabel(to)}`,
+          before: from,
+          after: to,
+        };
+  const changes = change ? [change] : [];
+  if (operation === "UNDO") {
+    return {
+      record,
+      summary: `Undid a change to the ${typeName} color`,
+      changes,
+    };
+  }
+  return {
+    record,
+    summary: change?.summary ?? `Updated the ${typeName} color`,
+    changes,
+  };
+}
+
+/** "red (#ef4444)": a hex color with the plain name of its hue. */
+function colorLabel(hex: string): string {
+  const name = hueName(hex);
+  return name ? `${name} (${hex})` : hex;
+}
+
+/**
+ * The everyday name of a six-digit hex color's hue, such as "red" or "teal",
+ * or null for anything else. Approximate by design: the hex value is always
+ * shown beside it.
+ */
+function hueName(hex: string): string | null {
+  const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  if (!match) return null;
+  const [r, g, b] = match.slice(1).map((part) => parseInt(part, 16) / 255) as [
+    number,
+    number,
+    number,
+  ];
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const lightness = (max + min) / 2;
+  const chroma = max - min;
+  const saturation =
+    chroma === 0 ? 0 : chroma / (1 - Math.abs(2 * lightness - 1));
+  if (saturation < 0.15 || chroma < 0.08) {
+    if (lightness < 0.15) return "black";
+    if (lightness > 0.9) return "white";
+    return "gray";
+  }
+  let hue =
+    max === r
+      ? ((g - b) / chroma) % 6
+      : max === g
+        ? (b - r) / chroma + 2
+        : (r - g) / chroma + 4;
+  hue = (hue * 60 + 360) % 360;
+  if (hue < 15 || hue >= 335) return "red";
+  if (hue < 40) return lightness < 0.35 ? "brown" : "orange";
+  if (hue < 65) return "yellow";
+  if (hue < 165) return "green";
+  if (hue < 195) return "teal";
+  if (hue < 250) return "blue";
+  if (hue < 290) return "purple";
+  return "pink";
 }
 
 // ── Diff ──────────────────────────────────────────────────────────────────

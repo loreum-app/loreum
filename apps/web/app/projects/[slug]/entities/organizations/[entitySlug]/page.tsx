@@ -32,6 +32,7 @@ import type { FieldConfig } from "@/components/entity-facts";
 import { Combobox } from "@loreum/ui/combobox";
 import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 import { Building2, Users, X, Plus } from "lucide-react";
+import { useBuiltInTypeColor } from "@/lib/built-in-type-colors-context";
 import { ORGANIZATION_STATUS_OPTIONS } from "@/lib/entity-options";
 
 interface OrgMember {
@@ -124,6 +125,7 @@ const TYPE_ROUTE: Record<string, string> = {
 
 export default function OrganizationDetailPage() {
   const params = useParams<{ slug: string; entitySlug: string }>();
+  const iconColor = useBuiltInTypeColor("ORGANIZATION");
   const router = useRouter();
   const [entity, setEntity] = useState<EntityHub | null>(null);
   useBreadcrumbLabel(entity?.name);
@@ -307,6 +309,7 @@ export default function OrganizationDetailPage() {
           entitySlug={entity.slug}
           entityName={entity.name}
           icon={Building2}
+          iconColor={iconColor}
           gallery={entity.gallery}
           onChange={(gallery) => {
             setEntity((current) => current && { ...current, gallery });

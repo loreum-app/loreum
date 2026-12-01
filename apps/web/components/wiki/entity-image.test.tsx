@@ -30,6 +30,15 @@ describe("EntityThumb", () => {
     expect(img.getAttribute("src")).toBe("https://example.com/a.png");
     expect(img.hasAttribute("srcset")).toBe(false);
   });
+
+  it("draws a built-in type's icon in the color chosen for it", () => {
+    const { container } = render(
+      <EntityThumb imageUrl={null} type="LOCATION" builtInColor="#22c55e" />,
+    );
+
+    const icon = container.querySelector("svg.lucide-map-pin") as SVGElement;
+    expect(icon.style.color).toBe("rgb(34, 197, 94)");
+  });
 });
 
 describe("EntityPortrait", () => {

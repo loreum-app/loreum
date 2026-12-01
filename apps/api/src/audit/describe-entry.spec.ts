@@ -954,4 +954,122 @@ describe("describeEntry", () => {
       ).toBe("Undid the deletion of character Brother Ostin");
     });
   });
+  describe("built-in type colors", () => {
+    const characterColor = (color: string | null) => ({
+      projectId: "cmx3tplpe0000e051aaaaaaaa",
+      entityType: "CHARACTER",
+      color,
+      createdAt: "2026-12-01T10:00:00.000Z",
+      updatedAt: "2026-12-01T10:05:00.000Z",
+    });
+
+    it("names the color and its hex value when a type is first given a color", () => {
+      expect(
+        describeEntry(
+          {
+            operation: "CREATE",
+            targetModel: "BuiltInTypeAppearance",
+            beforeData: null,
+            afterData: characterColor("#ef4444"),
+          },
+          noContext,
+        ),
+      ).toEqual({
+        record: { kind: "entity type color", name: "Characters" },
+        summary: "Set the Characters color to red (#ef4444)",
+        changes: [
+          {
+            kind: "value",
+            field: "color",
+            label: "Color",
+            summary: "Set the Characters color to red (#ef4444)",
+            before: null,
+            after: "#ef4444",
+          },
+        ],
+      });
+    });
+
+    it("describes a change from one color to another", () => {
+      expect(
+        describeEntry(
+          update(
+            "BuiltInTypeAppearance",
+            characterColor("#3b82f6"),
+            characterColor("#14b8a6"),
+          ),
+          noContext,
+        ),
+      ).toEqual({
+        record: { kind: "entity type color", name: "Characters" },
+        summary: "Changed the Characters color to teal (#14b8a6)",
+        changes: [
+          {
+            kind: "value",
+            field: "color",
+            label: "Color",
+            summary: "Changed the Characters color to teal (#14b8a6)",
+            before: "#3b82f6",
+            after: "#14b8a6",
+          },
+        ],
+      });
+    });
+
+    it("says a cleared color is back to the default look", () => {
+      expect(
+        describeEntry(
+          update(
+            "BuiltInTypeAppearance",
+            { ...characterColor("#6b7280"), entityType: "ORGANIZATION" },
+            { ...characterColor(null), entityType: "ORGANIZATION" },
+          ),
+          noContext,
+        ),
+      ).toEqual({
+        record: { kind: "entity type color", name: "Organizations" },
+        summary: "Reset the Organizations color to the default",
+        changes: [
+          {
+            kind: "value",
+            field: "color",
+            label: "Color",
+            summary: "Reset the Organizations color to the default",
+            before: "#6b7280",
+            after: null,
+          },
+        ],
+      });
+    });
+
+    it("says an undo of a first color choice went back to the default look", () => {
+      expect(
+        describeEntry(
+          {
+            operation: "UNDO",
+            targetModel: "BuiltInTypeAppearance",
+            beforeData: {
+              ...characterColor("#f97316"),
+              entityType: "LOCATION",
+            },
+            afterData: null,
+          },
+          noContext,
+        ),
+      ).toEqual({
+        record: { kind: "entity type color", name: "Locations" },
+        summary: "Undid a change to the Locations color",
+        changes: [
+          {
+            kind: "value",
+            field: "color",
+            label: "Color",
+            summary: "Reset the Locations color to the default",
+            before: "#f97316",
+            after: null,
+          },
+        ],
+      });
+    });
+  });
 });

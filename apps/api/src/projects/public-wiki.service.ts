@@ -239,39 +239,49 @@ export class PublicWikiService {
     const project = await this.projects.findPublicBySlug(slug);
     const projectId = project.id;
 
-    const [creditSource, byType, itemTypes, untypedItems, counts] =
-      await Promise.all([
-        this.prisma.project.findUniqueOrThrow({
-          where: { id: projectId },
-          select: worldCreditSelect,
-        }),
-        this.prisma.entity.groupBy({
-          by: ["type"],
-          where: { projectId },
-          _count: { _all: true },
-        }),
-        this.prisma.itemType.findMany({
-          where: { projectId },
-          orderBy: { name: "asc" },
-          select: {
-            name: true,
-            slug: true,
-            color: true,
-            _count: { select: { items: true } },
-          },
-        }),
-        this.prisma.item.count({
-          where: { itemTypeId: null, entity: { projectId } },
-        }),
-        Promise.all([
-          this.prisma.loreArticle.count({ where: { projectId } }),
-          this.prisma.timelineEvent.count({ where: { projectId } }),
-          this.prisma.era.count({ where: { projectId } }),
-          this.prisma.relationship.count({ where: { projectId } }),
-          this.prisma.plotline.count({ where: { projectId } }),
-          this.prisma.work.count({ where: { projectId } }),
-        ]),
-      ]);
+    const [
+      creditSource,
+      byType,
+      builtInLooks,
+      itemTypes,
+      untypedItems,
+      counts,
+    ] = await Promise.all([
+      this.prisma.project.findUniqueOrThrow({
+        where: { id: projectId },
+        select: worldCreditSelect,
+      }),
+      this.prisma.entity.groupBy({
+        by: ["type"],
+        where: { projectId },
+        _count: { _all: true },
+      }),
+      this.prisma.builtInTypeAppearance.findMany({
+        where: { projectId },
+        select: { entityType: true, color: true },
+      }),
+      this.prisma.itemType.findMany({
+        where: { projectId },
+        orderBy: { name: "asc" },
+        select: {
+          name: true,
+          slug: true,
+          color: true,
+          _count: { select: { items: true } },
+        },
+      }),
+      this.prisma.item.count({
+        where: { itemTypeId: null, entity: { projectId } },
+      }),
+      Promise.all([
+        this.prisma.loreArticle.count({ where: { projectId } }),
+        this.prisma.timelineEvent.count({ where: { projectId } }),
+        this.prisma.era.count({ where: { projectId } }),
+        this.prisma.relationship.count({ where: { projectId } }),
+        this.prisma.plotline.count({ where: { projectId } }),
+        this.prisma.work.count({ where: { projectId } }),
+      ]),
+    ]);
 
     const countFor = (type: EntityType) =>
       byType.find((row) => row.type === type)?._count._all ?? 0;
@@ -281,7 +291,8 @@ export class PublicWikiService {
         type,
         label,
         itemTypeSlug: null as string | null,
-        color: null as string | null,
+        color:
+          builtInLooks.find((look) => look.entityType === type)?.color ?? null,
         count: countFor(type),
       })),
       ...itemTypes.map((itemType) => ({

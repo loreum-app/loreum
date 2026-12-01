@@ -1,0 +1,124 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Users } from "lucide-react";
+import type { BuiltInTypeAppearance, Entity } from "@loreum/types";
+import { api } from "@/lib/api";
+import { BuiltInTypeColorsProvider } from "@/lib/built-in-type-colors-context";
+import { CustomTypesValueProvider } from "@/lib/custom-types-context";
+import { BuiltInEntityList } from "./built-in-entity-list";
+
+vi.mock("next/navigation", () => ({
+  useParams: () => ({ slug: "reach" }),
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  usePathname: () => "/projects/reach/entities/characters",
+}));
+
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  api: vi.fn(),
+}));
+
+const mara = {
+  id: "e1",
+  name: "Mara Vell",
+  slug: "mara-vell",
+  type: "CHARACTER",
+  summary: "A tide-reader.",
+  imageUrl: null,
+} as Entity;
+
+const storedColors: BuiltInTypeAppearance[] = [
+  { entityType: "CHARACTER", color: "#ef4444" },
+  { entityType: "LOCATION", color: null },
+  { entityType: "ORGANIZATION", color: null },
+];
+
+/** The API as the page sees it; a PUT answers with the saved color. */
+function serve(url: string, init?: RequestInit): Promise<unknown> {
+  if (init?.method === "PUT") {
+    const body = JSON.parse(String(init.body)) as { color: string | null };
+    return Promise.resolve({ entityType: "CHARACTER", color: body.color });
+  }
+  if (url === "/projects/reach/built-in-types") {
+    return Promise.resolve(storedColors);
+  }
+  if (url === "/projects/reach/entities?type=CHARACTER") {
+    return Promise.resolve([mara]);
+  }
+  return Promise.reject(new Error(`unexpected request ${url}`));
+}
+
+function renderCharacters() {
+  const noCustomTypes = {
+    types: [],
+    error: null,
+    reload: () => {},
+    upsert: () => {},
+    remove: () => {},
+  };
+  return render(
+    <CustomTypesValueProvider value={noCustomTypes}>
+      <BuiltInTypeColorsProvider projectSlug="reach">
+        <BuiltInEntityList
+          type="CHARACTER"
+          title="Characters"
+          singular="character"
+          description="The people in your world."
+          emptyHint="Create your first character."
+          icon={Users}
+          facts={() => []}
+        />
+      </BuiltInTypeColorsProvider>
+    </CustomTypesValueProvider>,
+  );
+}
+
+/** The colors of the Characters icons: the page header's, then each row's. */
+function characterIconColors(container: HTMLElement) {
+  return [...container.querySelectorAll("svg.lucide-users")].map(
+    (icon) => (icon as SVGElement).style.color,
+  );
+}
+
+describe("BuiltInEntityList", () => {
+  beforeEach(() => {
+    vi.mocked(api).mockReset();
+    vi.mocked(api).mockImplementation(serve as unknown as typeof api);
+  });
+
+  it("draws the Characters icon in the color chosen for the type", async () => {
+    const { container } = renderCharacters();
+
+    await screen.findByText("Mara Vell");
+    await waitFor(() =>
+      expect(characterIconColors(container)).toEqual([
+        "rgb(239, 68, 68)",
+        "rgb(239, 68, 68)",
+      ]),
+    );
+  });
+
+  it("restores the default look everywhere after the color is reset", async () => {
+    const { container } = renderCharacters();
+    await screen.findByText("Mara Vell");
+    await waitFor(() =>
+      expect(characterIconColors(container)[0]).toBe("rgb(239, 68, 68)"),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit type" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Use default color" }),
+    );
+
+    await waitFor(() =>
+      expect(characterIconColors(container)).toEqual(["", ""]),
+    );
+    expect(api).toHaveBeenCalledWith(
+      "/projects/reach/built-in-types/CHARACTER",
+      {
+        method: "PUT",
+        body: JSON.stringify({ color: null }),
+      },
+    );
+  });
+});

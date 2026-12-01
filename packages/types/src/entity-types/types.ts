@@ -64,3 +64,19 @@ export interface ItemType {
   createdAt: string;
   updatedAt: string;
 }
+
+/** The entity types every project has; ITEM entities take a custom type's look. */
+export type BuiltInEntityType = Exclude<EntityType, "ITEM">;
+
+/**
+ * How a built-in type's icon looks in one project. A null color means the
+ * default look. An entry of GET /projects/:slug/built-in-types.
+ */
+export interface BuiltInTypeAppearance {
+  entityType: BuiltInEntityType;
+  /** A hex color such as "#ef4444", or null for the default look. */
+  color: string | null;
+}
+
+/** The chosen color of each built-in type, null for the default look. */
+export type BuiltInTypeColors = Record<BuiltInEntityType, string | null>;

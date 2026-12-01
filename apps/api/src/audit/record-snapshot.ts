@@ -31,6 +31,7 @@ export type LedgerModel =
   | "Tag"
   | "StyleGuide"
   | "EntityFieldSchema"
+  | "BuiltInTypeAppearance"
   | "Project"
   | OutlineModel;
 
@@ -58,6 +59,7 @@ export type Table =
   | "project"
   | "styleGuide"
   | "entityFieldSchema"
+  | "builtInTypeAppearance"
   | "tag"
   | "itemType"
   | "map"
@@ -125,6 +127,7 @@ const INSERT_ORDER: Table[] = [
   "project",
   "styleGuide",
   "entityFieldSchema",
+  "builtInTypeAppearance",
   "tag",
   "itemType",
   "era",
@@ -156,6 +159,7 @@ const TABLE_KEY: Record<Table, string[]> = {
   project: ["id"],
   styleGuide: ["projectId"],
   entityFieldSchema: ["projectId", "entityType"],
+  builtInTypeAppearance: ["projectId", "entityType"],
   tag: ["id"],
   itemType: ["id"],
   map: ["id"],
@@ -270,6 +274,7 @@ const NOUN: Record<Table, [string, string]> = {
   project: ["project", "projects"],
   styleGuide: ["style guide", "style guides"],
   entityFieldSchema: ["field schema", "field schemas"],
+  builtInTypeAppearance: ["entity type color", "entity type colors"],
   tag: ["tag", "tags"],
   itemType: ["entity type", "entity types"],
   map: ["map", "maps"],
@@ -315,6 +320,7 @@ const MAIN_TABLE: Record<LedgerModel, Table> = {
   Tag: "tag",
   StyleGuide: "styleGuide",
   EntityFieldSchema: "entityFieldSchema",
+  BuiltInTypeAppearance: "builtInTypeAppearance",
   Project: "project",
   WorkOutline: "work",
   PlotlineOutline: "plotline",
@@ -518,6 +524,11 @@ async function captureOwnRows(
       return single("styleGuide", { projectId: id });
     case "EntityFieldSchema":
       return single("entityFieldSchema", {
+        projectId: ref.projectId,
+        entityType: id,
+      });
+    case "BuiltInTypeAppearance":
+      return single("builtInTypeAppearance", {
         projectId: ref.projectId,
         entityType: id,
       });

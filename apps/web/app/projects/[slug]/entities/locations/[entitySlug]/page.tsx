@@ -24,6 +24,7 @@ import { TagsSection } from "@/components/workspace/tags-section";
 import { sectionDraftKey } from "@/components/workspace/section-edit";
 import type { GalleryImage } from "@loreum/types";
 import { MapPin } from "lucide-react";
+import { useBuiltInTypeColor } from "@/lib/built-in-type-colors-context";
 import type { FieldConfig } from "@/components/entity-facts";
 import { LOCATION_CONDITION_OPTIONS } from "@/lib/entity-options";
 
@@ -103,6 +104,7 @@ const TYPE_ROUTE: Record<string, string> = {
 
 export default function LocationDetailPage() {
   const params = useParams<{ slug: string; entitySlug: string }>();
+  const iconColor = useBuiltInTypeColor("LOCATION");
   const router = useRouter();
   const [entity, setEntity] = useState<EntityHub | null>(null);
   useBreadcrumbLabel(entity?.name);
@@ -208,6 +210,7 @@ export default function LocationDetailPage() {
           entitySlug={entity.slug}
           entityName={entity.name}
           icon={MapPin}
+          iconColor={iconColor}
           gallery={entity.gallery}
           onChange={(gallery) => {
             setEntity((current) => current && { ...current, gallery });
