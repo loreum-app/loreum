@@ -83,10 +83,11 @@ describe("ChatGPT connector tools (integration)", () => {
 
   it("lists search and fetch right after the orientation tools", async () => {
     const tools = await rw.listTools();
-    expect(tools.slice(0, 6)).toEqual([
+    expect(tools.slice(0, 7)).toEqual([
       "get_project",
       "search_project",
       "get_entity_types",
+      "get_built_in_types",
       "list_tags",
       "search",
       "fetch",

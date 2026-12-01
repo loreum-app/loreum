@@ -11,6 +11,7 @@ import { Type } from "class-transformer";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import type { CreateItemTypeRequest } from "@loreum/types";
 import { FieldDefinitionDto } from "../../entity-field-schemas/field-schema";
+import { IsTypeColor } from "../../common/validation/type-color";
 import {
   IsPrefixSafeTypeName,
   IsReferenceSafeName,
@@ -42,7 +43,7 @@ export class CreateEntityTypeDto implements CreateItemTypeRequest {
 
   @ApiPropertyOptional({ example: "#3b82f6" })
   @IsOptional()
-  @IsString()
+  @IsTypeColor()
   color?: string;
 
   @ApiPropertyOptional({ type: [FieldDefinitionDto] })

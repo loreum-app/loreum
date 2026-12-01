@@ -71,6 +71,16 @@ describe("Entity types (integration)", () => {
         description: "x".repeat(501),
       }).expect(400);
     });
+
+    it("rejects a color that is not a six-digit hex color", async () => {
+      const res = await createType({ name: "Relics", color: "red" }).expect(
+        400,
+      );
+
+      expect(res.body.message).toEqual([
+        "color must be a hex color such as #3b82f6",
+      ]);
+    });
   });
 
   describe("GET /v1/projects/:slug/entity-types", () => {

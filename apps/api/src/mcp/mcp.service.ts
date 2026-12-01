@@ -14,6 +14,7 @@ import { ProjectsService } from "../projects/projects.service";
 import { EntitiesService } from "../entities/entities.service";
 import { EntityFieldSchemasService } from "../entity-field-schemas/entity-field-schemas.service";
 import { EntityTypesService } from "../entity-types/entity-types.service";
+import { BuiltInTypesService } from "../built-in-types/built-in-types.service";
 import { StoryboardService } from "../storyboard/storyboard.service";
 import { RelationshipsService } from "../relationships/relationships.service";
 import { LoreService } from "../lore/lore.service";
@@ -63,6 +64,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private entitiesService: EntitiesService,
     private entityFieldSchemasService: EntityFieldSchemasService,
     private entityTypesService: EntityTypesService,
+    private builtInTypesService: BuiltInTypesService,
     private storyboardService: StoryboardService,
     private relationshipsService: RelationshipsService,
     private loreService: LoreService,
@@ -139,6 +141,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       projects: this.projectsService,
       search: this.searchService,
       entityTypes: this.entityTypesService,
+      builtInTypes: this.builtInTypesService,
       tags: this.tagsService,
     });
     // ChatGPT's connector contract (`search` / `fetch`) sits right after the
@@ -154,6 +157,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     registerProjectWriteTools(reg, ctx, {
       projects: this.projectsService,
       entityTypes: this.entityTypesService,
+      builtInTypes: this.builtInTypesService,
     });
     registerStyleGuideTools(reg, ctx, this.styleGuideService);
     registerEntityTools(

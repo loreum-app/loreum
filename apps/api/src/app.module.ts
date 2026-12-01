@@ -16,6 +16,7 @@ import { ProfilesModule } from "./profiles/profiles.module";
 import { EntityTypesModule } from "./entity-types/entity-types.module";
 import { EntitiesModule } from "./entities/entities.module";
 import { EntityFieldSchemasModule } from "./entity-field-schemas/entity-field-schemas.module";
+import { BuiltInTypesModule } from "./built-in-types/built-in-types.module";
 import { TagsModule } from "./tags/tags.module";
 import { RelationshipsModule } from "./relationships/relationships.module";
 import { TimelineModule } from "./timeline/timeline.module";
@@ -57,6 +58,7 @@ import { AppController } from "./app.controller";
     EntityTypesModule,
     EntitiesModule,
     EntityFieldSchemasModule,
+    BuiltInTypesModule,
     TagsModule,
     RelationshipsModule,
     TimelineModule,

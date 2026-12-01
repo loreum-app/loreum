@@ -35,6 +35,7 @@ export interface WikiTypeNav {
   label: string;
   /** Custom item type slug, "none" for untyped items, null for built-in types. */
   itemTypeSlug: string | null;
+  /** The icon color chosen for the type; null for the default look. */
   color: string | null;
   count: number;
 }
