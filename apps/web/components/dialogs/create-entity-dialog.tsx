@@ -110,8 +110,17 @@ export function CreateEntityDialog({
   // Custom type fields, when creating an item of a type that has them;
   // required ones are asked for up front.
   const { types: customTypes } = useCustomTypes();
-  const itemFieldSchema =
-    customTypes?.find((t) => t.id === itemTypeId)?.fieldSchema ?? NO_FIELDS;
+  const customType = customTypes?.find((t) => t.id === itemTypeId);
+  const itemFieldSchema = customType?.fieldSchema ?? NO_FIELDS;
+  // "New starship" for a Starships type, matching its list page's button.
+  const noun =
+    type === "ITEM" && customType
+      ? customType.name.toLowerCase().replace(/s$/, "")
+      : defaultType
+        ? (ENTITY_TYPES.find(
+            (t) => t.value === defaultType,
+          )?.label?.toLowerCase() ?? "entity")
+        : "entity";
   const typeFields =
     type === "ITEM" && itemTypeId ? orderFieldsBySection(itemFieldSchema) : [];
   const [itemValues, setItemValues] = useState<FieldValues>({});
@@ -245,14 +254,7 @@ export function CreateEntityDialog({
       <DialogContent className="max-h-[85vh] overflow-y-auto">
         <form onSubmit={handleSubmit}>
           <DialogHeader>
-            <DialogTitle>
-              New{" "}
-              {defaultType
-                ? (ENTITY_TYPES.find(
-                    (t) => t.value === defaultType,
-                  )?.label?.toLowerCase() ?? "entity")
-                : "entity"}
-            </DialogTitle>
+            <DialogTitle>New {noun}</DialogTitle>
             <DialogDescription>Add to your world</DialogDescription>
           </DialogHeader>
 
