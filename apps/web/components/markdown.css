@@ -115,3 +115,21 @@
 .markdown-content .reference-broken {
   @apply cursor-help underline decoration-destructive/70 decoration-dashed underline-offset-[3px];
 }
+
+/* Inline images: ![caption](src). Built from spans because Markdown places
+   images inside paragraphs. */
+.markdown-content .markdown-figure {
+  @apply my-4 block;
+}
+
+.markdown-content .markdown-figure img {
+  @apply my-0 max-h-[28rem] max-w-full rounded-lg border border-border;
+}
+
+.markdown-content .markdown-figure-caption {
+  @apply mt-1.5 block text-xs text-muted-foreground;
+}
+
+.markdown-content .markdown-image-missing {
+  @apply inline-flex items-center rounded-md border border-dashed border-border px-2 py-1 text-xs text-muted-foreground;
+}

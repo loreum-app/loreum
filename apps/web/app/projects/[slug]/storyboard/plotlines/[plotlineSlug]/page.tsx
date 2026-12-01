@@ -20,6 +20,7 @@ import { Combobox } from "@loreum/ui/combobox";
 
 import { Pencil, Save, X, Trash2, Plus } from "lucide-react";
 import { InlineReferences } from "@/components/references/inline-references";
+import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 
 interface PlotPoint {
   id: string;
@@ -129,6 +130,33 @@ export default function PlotlineDetailPage() {
   }, [params.slug, params.plotlineSlug]);
 
   const locations = entities.filter((e) => e.type === "LOCATION");
+
+  const { openCreate, dialog: pickerCreateDialog } = usePickerCreate(
+    params.slug,
+  );
+  const createEntity = (
+    name: string,
+    entityType: "LOCATION" | undefined,
+    select: (slug: string) => void,
+  ) =>
+    openCreate({
+      kind: "entity",
+      entityType,
+      name,
+      onCreated: (entity) => {
+        setEntities((prev) => [...prev, entity]);
+        select(entity.slug);
+      },
+    });
+  const createTimelineEvent = (name: string, select: (id: string) => void) =>
+    openCreate({
+      kind: "timeline-event",
+      name,
+      onCreated: (event) => {
+        setTimelineEvents((prev) => [...prev, event]);
+        select(event.id);
+      },
+    });
 
   const startEditing = () => {
     if (!plotline) return;
@@ -470,6 +498,7 @@ export default function PlotlineDetailPage() {
                             <SelectValue placeholder="Select type..." />
                           </SelectTrigger>
                           <SelectContent>
+                            <SelectItem value={null}>None</SelectItem>
                             {PLOT_POINT_TYPES.map((l) => (
                               <SelectItem key={l} value={l}>
                                 {l}
@@ -519,6 +548,15 @@ export default function PlotlineDetailPage() {
                             }
                             placeholder="Add entity..."
                             searchPlaceholder="Search entities..."
+                            createLabel="New entity"
+                            onCreate={(name) =>
+                              createEntity(name, undefined, (slug) =>
+                                setEditPointEntitySlugs((prev) => [
+                                  ...prev,
+                                  slug,
+                                ]),
+                              )
+                            }
                           />
                         </div>
                       </div>
@@ -535,6 +573,14 @@ export default function PlotlineDetailPage() {
                           onValueChange={setEditPointLocationSlug}
                           placeholder="Link a location..."
                           searchPlaceholder="Search locations..."
+                          createLabel="New location"
+                          onCreate={(name) =>
+                            createEntity(
+                              name,
+                              "LOCATION",
+                              setEditPointLocationSlug,
+                            )
+                          }
                         />
                       </div>
                       <div className="space-y-1">
@@ -549,6 +595,13 @@ export default function PlotlineDetailPage() {
                           onValueChange={setEditPointTimelineEventId}
                           placeholder="Link a timeline event..."
                           searchPlaceholder="Search events..."
+                          createLabel="New timeline event"
+                          onCreate={(name) =>
+                            createTimelineEvent(
+                              name,
+                              setEditPointTimelineEventId,
+                            )
+                          }
                         />
                       </div>
                     </div>
@@ -676,6 +729,7 @@ export default function PlotlineDetailPage() {
                         <SelectValue placeholder="Select type..." />
                       </SelectTrigger>
                       <SelectContent>
+                        <SelectItem value={null}>None</SelectItem>
                         {PLOT_POINT_TYPES.map((l) => (
                           <SelectItem key={l} value={l}>
                             {l}
@@ -723,6 +777,12 @@ export default function PlotlineDetailPage() {
                         }
                         placeholder="Add entity..."
                         searchPlaceholder="Search entities..."
+                        createLabel="New entity"
+                        onCreate={(name) =>
+                          createEntity(name, undefined, (slug) =>
+                            setNewPointEntitySlugs((prev) => [...prev, slug]),
+                          )
+                        }
                       />
                     </div>
                   </div>
@@ -739,6 +799,10 @@ export default function PlotlineDetailPage() {
                       onValueChange={setNewPointLocationSlug}
                       placeholder="Link a location..."
                       searchPlaceholder="Search locations..."
+                      createLabel="New location"
+                      onCreate={(name) =>
+                        createEntity(name, "LOCATION", setNewPointLocationSlug)
+                      }
                     />
                   </div>
                   <div className="space-y-1">
@@ -753,6 +817,10 @@ export default function PlotlineDetailPage() {
                       onValueChange={setNewPointTimelineEventId}
                       placeholder="Link a timeline event..."
                       searchPlaceholder="Search events..."
+                      createLabel="New timeline event"
+                      onCreate={(name) =>
+                        createTimelineEvent(name, setNewPointTimelineEventId)
+                      }
                     />
                   </div>
                 </div>
@@ -826,6 +894,7 @@ export default function PlotlineDetailPage() {
           </Card>
         )}
       </div>
+      {pickerCreateDialog}
     </div>
   );
 }

@@ -28,6 +28,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { InlineReferences } from "@/components/references/inline-references";
+import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 
 interface SceneCharacter {
   entityId: string;
@@ -170,6 +171,42 @@ export default function WorkDetailPage() {
 
   const characters = entities.filter((e) => e.type === "CHARACTER");
   const locations = entities.filter((e) => e.type === "LOCATION");
+
+  const { openCreate, dialog: pickerCreateDialog } = usePickerCreate(
+    params.slug,
+  );
+  const createEntity = (
+    name: string,
+    entityType: "CHARACTER" | "LOCATION",
+    select: (slug: string) => void,
+  ) =>
+    openCreate({
+      kind: "entity",
+      entityType,
+      name,
+      onCreated: (entity) => {
+        setEntities((prev) => [...prev, entity]);
+        select(entity.slug);
+      },
+    });
+  const createPlotline = (name: string, select: (slug: string) => void) =>
+    openCreate({
+      kind: "plotline",
+      name,
+      onCreated: (plotline) => {
+        setPlotlines((prev) => [...prev, plotline]);
+        select(plotline.slug);
+      },
+    });
+  const createTimelineEvent = (name: string, select: (id: string) => void) =>
+    openCreate({
+      kind: "timeline-event",
+      name,
+      onCreated: (event) => {
+        setTimelineEvents((prev) => [...prev, event]);
+        select(event.id);
+      },
+    });
 
   const startEditing = () => {
     if (!work) return;
@@ -754,6 +791,13 @@ export default function WorkDetailPage() {
                                           }
                                           placeholder="None"
                                           searchPlaceholder="Search plotlines..."
+                                          createLabel="New plotline"
+                                          onCreate={(name) =>
+                                            createPlotline(
+                                              name,
+                                              setEditScenePlotlineSlug,
+                                            )
+                                          }
                                         />
                                       </div>
                                       <div className="space-y-1">
@@ -773,6 +817,14 @@ export default function WorkDetailPage() {
                                           onValueChange={setEditScenePovSlug}
                                           placeholder="None"
                                           searchPlaceholder="Search characters..."
+                                          createLabel="New character"
+                                          onCreate={(name) =>
+                                            createEntity(
+                                              name,
+                                              "CHARACTER",
+                                              setEditScenePovSlug,
+                                            )
+                                          }
                                         />
                                       </div>
                                       <div className="space-y-1">
@@ -794,6 +846,14 @@ export default function WorkDetailPage() {
                                           }
                                           placeholder="None"
                                           searchPlaceholder="Search locations..."
+                                          createLabel="New location"
+                                          onCreate={(name) =>
+                                            createEntity(
+                                              name,
+                                              "LOCATION",
+                                              setEditSceneLocationSlug,
+                                            )
+                                          }
                                         />
                                       </div>
                                       <div className="space-y-1">
@@ -812,6 +872,13 @@ export default function WorkDetailPage() {
                                           }
                                           placeholder="None"
                                           searchPlaceholder="Search events..."
+                                          createLabel="New timeline event"
+                                          onCreate={(name) =>
+                                            createTimelineEvent(
+                                              name,
+                                              setEditSceneTimelineEventId,
+                                            )
+                                          }
                                         />
                                       </div>
                                     </div>
@@ -869,6 +936,17 @@ export default function WorkDetailPage() {
                                           }
                                           placeholder="Add character..."
                                           searchPlaceholder="Search characters..."
+                                          createLabel="New character"
+                                          onCreate={(name) =>
+                                            createEntity(
+                                              name,
+                                              "CHARACTER",
+                                              (slug) =>
+                                                setEditSceneCharacterSlugs(
+                                                  (prev) => [...prev, slug],
+                                                ),
+                                            )
+                                          }
                                         />
                                       </div>
                                     </div>
@@ -1040,6 +1118,13 @@ export default function WorkDetailPage() {
                                       onValueChange={setNewScenePlotlineSlug}
                                       placeholder="None"
                                       searchPlaceholder="Search plotlines..."
+                                      createLabel="New plotline"
+                                      onCreate={(name) =>
+                                        createPlotline(
+                                          name,
+                                          setNewScenePlotlineSlug,
+                                        )
+                                      }
                                     />
                                   </div>
                                   <div className="space-y-1">
@@ -1050,12 +1135,19 @@ export default function WorkDetailPage() {
                                       options={characters.map((e) => ({
                                         value: e.slug,
                                         label: e.name,
-                                        sublabel: e.type,
                                       }))}
                                       value={newScenePovSlug}
                                       onValueChange={setNewScenePovSlug}
                                       placeholder="None"
                                       searchPlaceholder="Search characters..."
+                                      createLabel="New character"
+                                      onCreate={(name) =>
+                                        createEntity(
+                                          name,
+                                          "CHARACTER",
+                                          setNewScenePovSlug,
+                                        )
+                                      }
                                     />
                                   </div>
                                   <div className="space-y-1">
@@ -1064,12 +1156,19 @@ export default function WorkDetailPage() {
                                       options={locations.map((e) => ({
                                         value: e.slug,
                                         label: e.name,
-                                        sublabel: e.type,
                                       }))}
                                       value={newSceneLocationSlug}
                                       onValueChange={setNewSceneLocationSlug}
                                       placeholder="None"
                                       searchPlaceholder="Search locations..."
+                                      createLabel="New location"
+                                      onCreate={(name) =>
+                                        createEntity(
+                                          name,
+                                          "LOCATION",
+                                          setNewSceneLocationSlug,
+                                        )
+                                      }
                                     />
                                   </div>
                                   <div className="space-y-1">
@@ -1086,6 +1185,13 @@ export default function WorkDetailPage() {
                                       onValueChange={setNewSceneTimelineEventId}
                                       placeholder="None"
                                       searchPlaceholder="Search events..."
+                                      createLabel="New timeline event"
+                                      onCreate={(name) =>
+                                        createTimelineEvent(
+                                          name,
+                                          setNewSceneTimelineEventId,
+                                        )
+                                      }
                                     />
                                   </div>
                                 </div>
@@ -1142,6 +1248,17 @@ export default function WorkDetailPage() {
                                       }
                                       placeholder="Add character..."
                                       searchPlaceholder="Search characters..."
+                                      createLabel="New character"
+                                      onCreate={(name) =>
+                                        createEntity(
+                                          name,
+                                          "CHARACTER",
+                                          (slug) =>
+                                            setNewSceneCharacterSlugs(
+                                              (prev) => [...prev, slug],
+                                            ),
+                                        )
+                                      }
                                     />
                                   </div>
                                 </div>
@@ -1194,6 +1311,7 @@ export default function WorkDetailPage() {
           </CardContent>
         </Card>
       </div>
+      {pickerCreateDialog}
     </div>
   );
 }

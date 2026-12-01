@@ -1,0 +1,103 @@
+@reference "tailwindcss";
+@reference "../../app/globals.css";
+
+/* The editable area uses .markdown-content, so text looks the same while
+   editing as on the page. These rules cover what only the editor shows. */
+
+.rich-text-content {
+  @apply min-w-0 flex-1 px-3 py-2.5 outline-none;
+  min-height: calc(var(--rich-text-rows, 4) * 1.625em + 1.25rem);
+}
+
+.rich-text-content p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  @apply pointer-events-none float-left h-0 text-muted-foreground;
+}
+
+/* [[references]]: linked style when they resolve, dashed when they do not. */
+.rich-text-content .reference-chip {
+  @apply cursor-pointer rounded-sm font-medium text-foreground underline decoration-primary/60 underline-offset-[3px];
+}
+
+.rich-text-content .reference-chip[data-status="pending"] {
+  @apply decoration-muted-foreground/50;
+}
+
+.rich-text-content .reference-chip[data-status="unresolved"],
+.rich-text-content .reference-chip[data-status="ambiguous"] {
+  @apply decoration-destructive/70 decoration-dashed;
+}
+
+.rich-text-content .reference-chip[data-selected] {
+  @apply bg-signal/15 outline outline-1 outline-signal/60;
+}
+
+/* The "[[name" being typed while suggestions are open. */
+.rich-text-content .suggestion {
+  @apply rounded-sm bg-muted;
+}
+
+/* Markdown kept as written because the editor has no visual form for it. */
+.rich-text-content .markdown-source-block {
+  @apply my-4 cursor-default rounded-md border border-dashed border-border bg-muted/50 p-3 font-mono text-xs whitespace-pre-wrap text-muted-foreground;
+}
+
+.rich-text-content .markdown-source-inline {
+  @apply font-normal text-muted-foreground;
+}
+
+.rich-text-content .ProseMirror-selectednode.markdown-source-block,
+.rich-text-content hr.ProseMirror-selectednode {
+  @apply outline outline-2 outline-ring/60;
+}
+
+/* Images: the caption is an input under the picture. */
+.rich-text-content .rich-text-figure[data-selected] img {
+  @apply outline outline-2 outline-ring/60;
+}
+
+.rich-text-content .rich-text-figure-controls {
+  @apply mt-1.5 flex items-center gap-1;
+}
+
+.rich-text-content .rich-text-caption {
+  @apply mt-0 min-w-0 flex-1 rounded border-0 bg-transparent p-0 outline-none placeholder:text-muted-foreground/60 focus:bg-muted/50;
+}
+
+.rich-text-content .rich-text-figure-remove {
+  @apply inline-flex size-6 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100;
+}
+
+.rich-text-content .rich-text-figure:hover .rich-text-figure-remove,
+.rich-text-content .rich-text-figure[data-selected] .rich-text-figure-remove {
+  @apply opacity-100;
+}
+
+.rich-text-content .rich-text-uploading {
+  @apply mx-1 inline-flex items-center rounded-md border border-dashed border-border px-2 py-0.5 text-xs text-muted-foreground;
+}
+
+/* Tables */
+.rich-text-content table {
+  @apply table-fixed;
+}
+
+.rich-text-content td,
+.rich-text-content th {
+  @apply relative align-top;
+}
+
+.rich-text-content td p,
+.rich-text-content th p {
+  @apply mb-0;
+}
+
+.rich-text-content .selectedCell::after {
+  content: "";
+  @apply pointer-events-none absolute inset-0 bg-signal/10;
+}
+
+/* Drop and gap cursors from ProseMirror. */
+.rich-text-content .ProseMirror-gapcursor::after {
+  @apply border-foreground;
+}
