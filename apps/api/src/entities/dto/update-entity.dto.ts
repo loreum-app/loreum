@@ -11,7 +11,6 @@ import {
 import { Type } from "class-transformer";
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import type { UpdateEntityRequest } from "@loreum/types";
-import { IsReferenceSafeName } from "../../references/name-rules";
 
 class CharacterFieldsDto {
   @IsOptional() @IsString() status?: string;
@@ -52,7 +51,6 @@ export class UpdateEntityDto implements UpdateEntityRequest {
   @IsString()
   @MinLength(1)
   @MaxLength(100)
-  @IsReferenceSafeName()
   name?: string;
 
   @ApiPropertyOptional()

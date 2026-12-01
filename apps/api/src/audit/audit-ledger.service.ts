@@ -11,9 +11,16 @@ import { EntitlementsService } from "../billing/entitlements.service";
 import { AuditContext } from "./audit.types";
 import { referenceKey } from "@loreum/references";
 import {
+  isPrefixSafeTypeName,
+  isReferenceSafeName,
+  PREFIX_SAFE_TYPE_NAME_MESSAGE,
+  referenceSafeNameMessage,
+} from "../references/name-rules";
+import {
   isRenameableModel,
   isSourceModel,
   reindexSource,
+  RenameableModel,
   SourceModel,
 } from "../references/reference-index";
 import {
@@ -78,10 +85,12 @@ export interface LedgerWriter {
     purpose: "update" | "delete",
     options?: {
       /**
-       * The update may change the record's name. Takes the project's rename
-       * lock first, so it must be the transaction's first capture.
+       * The name (or title) the update will write, if it sends one. A change
+       * is checked against the naming rules, and a real rename takes the
+       * project's rename lock before the record lock, so pass it on the
+       * transaction's first capture. An unchanged name takes no extra lock.
        */
-      renaming?: boolean;
+      newName?: string;
     },
   ): Promise<RecordSnapshot | null>;
   record(input: LedgerRecordInput): Promise<void>;
@@ -120,18 +129,52 @@ export class AuditLedgerService {
       // Names of records locked for update, so a write that renames one can
       // rewrite the references that used the old name.
       const priorNames = new Map<string, string | null>();
+      // Whether this transaction holds the project's rename lock.
+      let renameLocked = false;
 
       const ledger: LedgerWriter = {
         enabled: audit !== undefined,
         capture: async (projectId, model, targetId, purpose, options) => {
           const ref = { projectId, model, targetId };
-          if (options?.renaming) await lockRenames(tx, projectId);
+          const newName = isRenameableModel(model)
+            ? options?.newName
+            : undefined;
+          // Decided from an unlocked read, so plain edits that resend the
+          // same name never queue behind renames; checked again below.
+          if (newName !== undefined && !renameLocked) {
+            const current = await nameOf(
+              tx,
+              model as RenameableModel,
+              targetId,
+            );
+            if (
+              current === null ||
+              referenceKey(current) !== referenceKey(newName)
+            ) {
+              await lockRenames(tx, projectId);
+              renameLocked = true;
+            }
+          }
           await lockRecord(tx, ref);
           if (purpose === "update" && isRenameableModel(model)) {
-            priorNames.set(
-              `${model}:${targetId}`,
-              await nameOf(tx, model, targetId),
-            );
+            const stored = await nameOf(tx, model, targetId);
+            priorNames.set(`${model}:${targetId}`, stored);
+            if (
+              newName !== undefined &&
+              stored !== null &&
+              newName !== stored
+            ) {
+              assertNameRules(model, newName);
+              if (
+                !renameLocked &&
+                referenceKey(newName) !== referenceKey(stored)
+              ) {
+                // Someone renamed it between the unlocked read and the lock.
+                throw new ConflictException(
+                  "This item was renamed by someone else just now. Reload it and try again.",
+                );
+              }
+            }
           }
           if (!audit) return null;
           return captureRecord(tx, ref, {
@@ -140,6 +183,13 @@ export class AuditLedgerService {
         },
         record: async (input) => {
           const rename = await renameOf(tx, input, priorNames);
+          if (rename && !renameLocked) {
+            // A write renamed a record without declaring newName; renaming
+            // without the project lock could deadlock, so refuse it.
+            throw new ConflictException(
+              "This change renames an item and couldn't be applied safely. Try again.",
+            );
+          }
           let operationId = input.operationId;
           if (audit) {
             const id = await this.appendEntry(tx, input, audit);
@@ -600,5 +650,20 @@ async function reindexRestored(
         await reindexSource(tx, projectId, model, id);
       }
     }
+  }
+}
+
+/**
+ * Naming rules for a name or title that is changing. Unchanged names are
+ * never checked, so records saved before a rule existed stay editable.
+ */
+function assertNameRules(model: RenameableModel, name: string): void {
+  if (!isReferenceSafeName(name)) {
+    throw new BadRequestException(
+      referenceSafeNameMessage(model === "LoreArticle" ? "title" : "name"),
+    );
+  }
+  if (model === "ItemType" && !isPrefixSafeTypeName(name)) {
+    throw new BadRequestException(PREFIX_SAFE_TYPE_NAME_MESSAGE);
   }
 }

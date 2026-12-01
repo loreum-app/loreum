@@ -370,7 +370,7 @@ export class EntitiesService {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const { id } = await this.findBySlug(projectId, slug, tx);
       const before = await ledger.capture(projectId, "Entity", id, "update", {
-        renaming: dto.name !== undefined,
+        newName: dto.name,
       });
       // Read again under the lock: custom field merging and the name check
       // must see the latest committed state, not one an undo just replaced.

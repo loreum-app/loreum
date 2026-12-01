@@ -130,18 +130,6 @@ describe("Reference safety (integration)", () => {
         },
       ],
       [
-        "a scene's description",
-        async () => {
-          const chapterId = await storyboard();
-          await call("post", "/storyboard/scenes", {
-            chapterId,
-            sequenceNumber: 1,
-            title: "Dock",
-            description: "[[Kael]] waits.",
-          }).expect(201);
-        },
-      ],
-      [
         "a scene's prose",
         async () => {
           const chapterId = await storyboard();
@@ -222,11 +210,24 @@ describe("Reference safety (integration)", () => {
         sequenceNumber: 1,
         description: "[[Kael]]",
       }).expect(201);
-      await call("post", "/storyboard/works", {
+      const work = await call("post", "/storyboard/works", {
         title: "Book One",
         chronologicalOrder: 1,
         releaseOrder: 1,
         synopsis: "[[Kael]]",
+      }).expect(201);
+      const chapter = await call(
+        "post",
+        `/storyboard/works/${work.body.slug}/chapters`,
+        { title: "Arrival", sequenceNumber: 1 },
+      ).expect(201);
+      await call("post", "/storyboard/scenes", {
+        chapterId: chapter.body.id,
+        sequenceNumber: 1,
+        title: "Dock",
+        description: "[[Kael]] waits.",
+        content: "[[Kael]] waited by the water.",
+        styleNotes: "Close on [[Kael]].",
       }).expect(201);
       await call("patch", "", { visibility: "PUBLIC" }).expect(200);
 
@@ -242,6 +243,7 @@ describe("Reference safety (integration)", () => {
         "PlotPoint.description",
         "Plotline.description",
         "Plotline.thematicStatement",
+        "Scene.description",
         "TimelineEvent.description",
         "Work.synopsis",
       ]);
@@ -289,7 +291,7 @@ describe("Reference safety (integration)", () => {
       const renamed = await call("patch", "/entity-types/spell", {
         name: "Spell:Fire",
       }).expect(400);
-      expect(renamed.body.message).toEqual(message);
+      expect(renamed.body.message).toEqual(message[0]);
     });
 
     it("keeps an existing custom type with a colon editable, but not renamable to another colon", async () => {
@@ -305,6 +307,39 @@ describe("Reference safety (integration)", () => {
       await call("patch", "/entity-types/old-type", {
         name: "New Type",
       }).expect(200);
+    });
+
+    it("saves legacy records whose unchanged name breaks the current rules", async () => {
+      await prisma.entity.create({
+        data: { projectId, type: "CHARACTER", name: "A|B", slug: "a-b" },
+      });
+      await prisma.loreArticle.create({
+        data: {
+          projectId,
+          title: "Old [[Saga]]",
+          slug: "old-saga",
+          content: "x",
+        },
+      });
+      await prisma.itemType.create({
+        data: { projectId, name: "Old:Type", slug: "old-type" },
+      });
+
+      const saved = await call("patch", "/entities/a-b", {
+        name: "A|B",
+        summary: "Resent as the form does",
+      }).expect(200);
+      await call("patch", "/lore/old-saga", {
+        title: "Old [[Saga]]",
+        content: "y",
+      }).expect(200);
+      await call("patch", "/entity-types/old-type", {
+        name: "Old:Type",
+        description: "z",
+      }).expect(200);
+      await call("patch", `/entities/${saved.body.slug}`, {
+        name: "A|C",
+      }).expect(400);
     });
 
     it("leaves an existing record with such a name editable", async () => {
@@ -397,6 +432,52 @@ describe("Reference safety (integration)", () => {
         },
       );
     }
+
+    it("doesn't make an edit that resends the same name wait behind a rename", async () => {
+      const old = await entity("CHARACTER", "Old", { description: "[[Ilsa]]" });
+      const ilsa = await entity("CHARACTER", "Ilsa");
+
+      holdAfterPlanning(1500);
+      let renameDone = false;
+      const rename = call("patch", `/entities/${old.slug}`, {
+        name: "New",
+      }).then((r) => {
+        renameDone = true;
+        return r;
+      });
+      await sleep(150);
+      await call("patch", `/entities/${ilsa.slug}`, {
+        name: "Ilsa",
+        summary: "Edited while a rename runs",
+      }).expect(200);
+
+      expect(renameDone).toBe(false);
+      expect((await rename).status).toBe(200);
+    });
+
+    it("still queues a real rename behind another rename", async () => {
+      const a = await entity("CHARACTER", "Alpha", {
+        description: "[[Gamma]]",
+      });
+      const b = await entity("CHARACTER", "Beta");
+      await entity("CHARACTER", "Gamma");
+
+      holdAfterPlanning(800);
+      let firstDone = false;
+      const first = call("patch", `/entities/${a.slug}`, {
+        name: "Alpha Two",
+      }).then((r) => {
+        firstDone = true;
+        return r;
+      });
+      await sleep(150);
+      await call("patch", `/entities/${b.slug}`, { name: "Beta Two" }).expect(
+        200,
+      );
+
+      expect(firstDone).toBe(true);
+      expect((await first).status).toBe(200);
+    });
 
     it("doesn't rewrite a reference that an edit changed while the rename was planning", async () => {
       const old = await entity("CHARACTER", "Old");

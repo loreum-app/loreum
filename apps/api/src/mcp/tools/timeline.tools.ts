@@ -165,7 +165,7 @@ export function registerTimelineTools(
       idempotent: true,
       input: z.object({
         eventId: idArg("timeline event"),
-        name: referenceSafeName("name", 200).optional(),
+        name: z.string().min(1).max(200).optional(),
         ...eventFields,
       }),
     },

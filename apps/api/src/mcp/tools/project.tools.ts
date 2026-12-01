@@ -120,7 +120,7 @@ export function registerProjectWriteTools(
       access: "write",
       input: z.object({
         slug: z.string().describe("Current slug of the type to update"),
-        name: typeName(50).optional(),
+        name: z.string().min(1).max(50).optional(),
         description: z
           .string()
           .max(500)

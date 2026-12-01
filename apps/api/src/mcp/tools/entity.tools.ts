@@ -234,7 +234,7 @@ export function registerEntityTools(
       idempotent: true,
       input: z.object({
         entitySlug: slugArg("entity"),
-        name: referenceSafeName("name", 100).optional(),
+        name: z.string().min(1).max(100).optional(),
         ...contentFields,
       }),
     },

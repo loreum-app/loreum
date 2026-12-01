@@ -119,7 +119,7 @@ export function registerLoreTools(
       idempotent: true,
       input: z.object({
         articleSlug: slugArg("lore article"),
-        title: referenceSafeName("title", 200).optional(),
+        title: z.string().min(1).max(200).optional(),
         content: z.string().min(1).optional(),
         category: z.string().max(100).optional(),
         entitySlugs: z.array(z.string()).max(100).optional(),

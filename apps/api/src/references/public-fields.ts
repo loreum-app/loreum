@@ -6,7 +6,8 @@ import type { SourceModel } from "./reference-index";
  * is private: references written there never appear in public backlinks, and
  * records of a type with no listed fields (chapters, scenes) never appear as
  * public sources at all. Entity secrets, character voice notes, scene prose
- * and style notes, and chapter notes are deliberately absent.
+ * and style notes, and chapter notes are deliberately absent; scene
+ * descriptions are public because work pages show them.
  *
  * This is the single allow-list; the public wiki service should read it too
  * so the two can't drift apart.
@@ -19,7 +20,7 @@ export const PUBLIC_REFERENCE_FIELDS = {
   PlotPoint: ["description"],
   Work: ["synopsis"],
   Chapter: [],
-  Scene: [],
+  Scene: ["description"],
 } as const satisfies Record<SourceModel, readonly string[]>;
 
 export function isPublicReferenceField(
