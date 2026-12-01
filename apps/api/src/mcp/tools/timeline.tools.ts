@@ -6,7 +6,13 @@ import { UpdateTimelineEventDto } from "../../timeline/dto/update-timeline-event
 import { CreateEraDto } from "../../timeline/dto/create-era.dto";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import { auditContextFromMcp } from "../../audit/audit.types";
-import { ToolRegistrar, idArg, slugArg, textResult } from "../tool-utils";
+import {
+  ToolRegistrar,
+  idArg,
+  slugArg,
+  textResult,
+  referenceSafeName,
+} from "../tool-utils";
 
 const SIGNIFICANCE = ["minor", "moderate", "major", "critical"] as const;
 
@@ -99,6 +105,7 @@ export function registerTimelineTools(
       description:
         "One timeline event in full, including description and involved entities.",
       access: "read",
+      linkedFrom: "TimelineEvent",
       input: z.object({ eventId: idArg("timeline event") }),
     },
     async ({ eventId }) =>
@@ -123,9 +130,10 @@ export function registerTimelineTools(
       title: "Create timeline event",
       description: `Add an event to the world's history. sortOrder defaults to the end of the timeline. Link the entities involved with entitySlugs. ${DATE_GUIDE_HINT}`,
       access: "write",
+      references: "TimelineEvent",
       input: z.object({
         ...eventFields,
-        name: z.string().min(1).max(200),
+        name: referenceSafeName("name", 200),
         date: z.string().min(1).max(100).describe(DATE_DESCRIPTION),
       }),
     },
@@ -153,6 +161,7 @@ export function registerTimelineTools(
       description:
         "Partially update a timeline event. entitySlugs replaces the involved-entity set when provided.",
       access: "write",
+      references: "TimelineEvent",
       idempotent: true,
       input: z.object({
         eventId: idArg("timeline event"),

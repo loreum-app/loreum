@@ -170,6 +170,7 @@ export class LoreService {
         "LoreArticle",
         article.id,
         "update",
+        { newName: dto.title },
       );
 
       const data: Record<string, unknown> = {};

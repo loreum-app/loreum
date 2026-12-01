@@ -6,7 +6,7 @@ import Link from "next/link";
 import { api } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
-import { Textarea } from "@loreum/ui/textarea";
+import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { Label } from "@loreum/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@loreum/ui/card";
 import {
@@ -27,6 +27,7 @@ import {
   ChevronDown,
   ChevronRight,
 } from "lucide-react";
+import { InlineReferences } from "@/components/references/inline-references";
 
 interface SceneCharacter {
   entityId: string;
@@ -528,9 +529,10 @@ export default function WorkDetailPage() {
               <CardTitle className="text-base">Synopsis</CardTitle>
             </CardHeader>
             <CardContent>
-              <Textarea
+              <ReferenceTextarea
+                projectSlug={params.slug}
                 value={editSynopsis}
-                onChange={(e) => setEditSynopsis(e.target.value)}
+                onValueChange={(value) => setEditSynopsis(value)}
                 rows={4}
                 placeholder="A summary of the work..."
               />
@@ -543,7 +545,12 @@ export default function WorkDetailPage() {
                 <CardTitle className="text-base">Synopsis</CardTitle>
               </CardHeader>
               <CardContent>
-                <p className="text-sm leading-relaxed">{work.synopsis}</p>
+                <p className="text-sm leading-relaxed">
+                  <InlineReferences
+                    projectSlug={params.slug}
+                    text={work.synopsis}
+                  />
+                </p>
               </CardContent>
             </Card>
           )
@@ -614,10 +621,11 @@ export default function WorkDetailPage() {
                         </div>
                         <div className="space-y-1">
                           <Label className="text-xs">Notes</Label>
-                          <Textarea
+                          <ReferenceTextarea
+                            projectSlug={params.slug}
                             value={editChapterNotes}
-                            onChange={(e) =>
-                              setEditChapterNotes(e.target.value)
+                            onValueChange={(value) =>
+                              setEditChapterNotes(value)
                             }
                             rows={2}
                             placeholder="Chapter notes..."
@@ -686,7 +694,10 @@ export default function WorkDetailPage() {
                         {chapter.notes && (
                           <p className="mb-2 text-xs text-muted-foreground">
                             <span className="font-medium">Notes:</span>{" "}
-                            {chapter.notes}
+                            <InlineReferences
+                              projectSlug={params.slug}
+                              text={chapter.notes}
+                            />
                           </p>
                         )}
 
@@ -717,12 +728,11 @@ export default function WorkDetailPage() {
                                       <Label className="text-xs">
                                         Description
                                       </Label>
-                                      <Textarea
+                                      <ReferenceTextarea
+                                        projectSlug={params.slug}
                                         value={editSceneDescription}
-                                        onChange={(e) =>
-                                          setEditSceneDescription(
-                                            e.target.value,
-                                          )
+                                        onValueChange={(value) =>
+                                          setEditSceneDescription(value)
                                         }
                                         rows={2}
                                         placeholder="What happens..."
@@ -866,10 +876,11 @@ export default function WorkDetailPage() {
                                       <Label className="text-xs">
                                         Style Notes
                                       </Label>
-                                      <Textarea
+                                      <ReferenceTextarea
+                                        projectSlug={params.slug}
                                         value={editSceneStyleNotes}
-                                        onChange={(e) =>
-                                          setEditSceneStyleNotes(e.target.value)
+                                        onValueChange={(value) =>
+                                          setEditSceneStyleNotes(value)
                                         }
                                         rows={2}
                                         placeholder="Scene-specific style guidance..."
@@ -905,7 +916,10 @@ export default function WorkDetailPage() {
                                       </p>
                                       {scene.description && (
                                         <p className="text-muted-foreground line-clamp-2">
-                                          {scene.description}
+                                          <InlineReferences
+                                            projectSlug={params.slug}
+                                            text={scene.description}
+                                          />
                                         </p>
                                       )}
                                       <div className="flex flex-wrap gap-2 text-muted-foreground">
@@ -1004,10 +1018,11 @@ export default function WorkDetailPage() {
                                 </div>
                                 <div className="space-y-1">
                                   <Label className="text-xs">Description</Label>
-                                  <Textarea
+                                  <ReferenceTextarea
+                                    projectSlug={params.slug}
                                     value={newSceneDescription}
-                                    onChange={(e) =>
-                                      setNewSceneDescription(e.target.value)
+                                    onValueChange={(value) =>
+                                      setNewSceneDescription(value)
                                     }
                                     placeholder="What happens in this scene..."
                                     rows={2}
@@ -1132,10 +1147,11 @@ export default function WorkDetailPage() {
                                 </div>
                                 <div className="space-y-1">
                                   <Label className="text-xs">Style Notes</Label>
-                                  <Textarea
+                                  <ReferenceTextarea
+                                    projectSlug={params.slug}
                                     value={newSceneStyleNotes}
-                                    onChange={(e) =>
-                                      setNewSceneStyleNotes(e.target.value)
+                                    onValueChange={(value) =>
+                                      setNewSceneStyleNotes(value)
                                     }
                                     placeholder="Scene-specific style guidance..."
                                     rows={2}

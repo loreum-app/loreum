@@ -15,6 +15,10 @@ import type {
   FieldDefinition,
   FieldType,
 } from "@loreum/types";
+import {
+  IsPrefixSafeTypeName,
+  IsReferenceSafeName,
+} from "../../references/name-rules";
 
 const FIELD_TYPES = [
   "text",
@@ -68,6 +72,8 @@ export class CreateEntityTypeDto implements CreateItemTypeRequest {
   @IsString()
   @MinLength(1)
   @MaxLength(50)
+  @IsReferenceSafeName()
+  @IsPrefixSafeTypeName()
   name!: string;
 
   @ApiPropertyOptional({ example: "Weapons, armor, and other gear." })

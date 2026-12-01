@@ -5,7 +5,7 @@ import { EntityTypesService } from "../../entity-types/entity-types.service";
 import { TagsService } from "../../tags/tags.service";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import { auditContextFromMcp } from "../../audit/audit.types";
-import { ToolRegistrar, limitArg } from "../tool-utils";
+import { ToolRegistrar, limitArg, typeName } from "../tool-utils";
 
 export function registerProjectTools(
   reg: ToolRegistrar,
@@ -97,7 +97,7 @@ export function registerProjectWriteTools(
         "Define a new custom item type for this world (e.g. Weapons, Artifacts). Returns the type, whose id is used as item.itemTypeId when creating ITEM entities.",
       access: "write",
       input: z.object({
-        name: z.string().min(1).max(50).describe("Display name, e.g. Weapons"),
+        name: typeName(50).describe("Display name, e.g. Weapons"),
         description: z
           .string()
           .max(500)

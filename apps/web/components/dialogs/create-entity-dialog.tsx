@@ -14,7 +14,7 @@ import {
 } from "@loreum/ui/dialog";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
-import { Textarea } from "@loreum/ui/textarea";
+import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import {
   Select,
   SelectContent,
@@ -233,10 +233,11 @@ export function CreateEntityDialog({
 
             <div className="space-y-2">
               <Label htmlFor="ent-summary">Summary</Label>
-              <Textarea
+              <ReferenceTextarea
+                projectSlug={projectSlug}
                 id="ent-summary"
                 value={summary}
-                onChange={(e) => setSummary(e.target.value)}
+                onValueChange={(value) => setSummary(value)}
                 placeholder="A brief summary..."
                 rows={2}
               />
@@ -259,30 +260,33 @@ export function CreateEntityDialog({
               <div className="space-y-3">
                 <div className="space-y-2">
                   <Label htmlFor="ent-desc">Description</Label>
-                  <Textarea
+                  <ReferenceTextarea
+                    projectSlug={projectSlug}
                     id="ent-desc"
                     value={description}
-                    onChange={(e) => setDescription(e.target.value)}
+                    onValueChange={(value) => setDescription(value)}
                     placeholder="Detailed description..."
                     rows={3}
                   />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="ent-secrets">Secrets</Label>
-                  <Textarea
+                  <ReferenceTextarea
+                    projectSlug={projectSlug}
                     id="ent-secrets"
                     value={secrets}
-                    onChange={(e) => setSecrets(e.target.value)}
+                    onValueChange={(value) => setSecrets(value)}
                     placeholder="Hidden information..."
                     rows={2}
                   />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="ent-notes">Notes</Label>
-                  <Textarea
+                  <ReferenceTextarea
+                    projectSlug={projectSlug}
                     id="ent-notes"
                     value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
+                    onValueChange={(value) => setNotes(value)}
                     placeholder="Personal notes..."
                     rows={2}
                   />
@@ -423,9 +427,10 @@ export function CreateEntityDialog({
                 </div>
                 <div className="space-y-1">
                   <Label>Ideology</Label>
-                  <Textarea
+                  <ReferenceTextarea
+                    projectSlug={projectSlug}
                     value={orgIdeology}
-                    onChange={(e) => setOrgIdeology(e.target.value)}
+                    onValueChange={(value) => setOrgIdeology(value)}
                     placeholder="Core ideology..."
                     rows={2}
                   />

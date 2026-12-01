@@ -14,7 +14,7 @@ import {
 } from "@loreum/ui/dialog";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
-import { Textarea } from "@loreum/ui/textarea";
+import { ReferenceTextarea } from "@/components/references/reference-textarea";
 
 type Work = WorkBase & { _count: { chapters: number } };
 
@@ -105,10 +105,11 @@ export function CreateWorkDialog({
             </div>
             <div className="space-y-2">
               <Label htmlFor="work-synopsis">Synopsis</Label>
-              <Textarea
+              <ReferenceTextarea
+                projectSlug={projectSlug}
                 id="work-synopsis"
                 value={synopsis}
-                onChange={(e) => setSynopsis(e.target.value)}
+                onValueChange={(value) => setSynopsis(value)}
                 placeholder="What is this work about..."
                 rows={3}
               />

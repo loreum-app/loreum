@@ -2,6 +2,20 @@ import { HttpException, Logger } from "@nestjs/common";
 import type { McpServer, ToolAnnotations } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { McpAuthContext } from "../oauth/oauth.types";
+import type { ReferencesService } from "../references/references.service";
+import type { SourceModel, TargetModel } from "../references/reference-index";
+import {
+  isPrefixSafeTypeName,
+  isReferenceSafeName,
+  PREFIX_SAFE_TYPE_NAME_MESSAGE,
+  referenceSafeNameMessage,
+} from "../references/name-rules";
+
+const REFERENCE_SYNTAX =
+  " Text fields can link to other records by name: [[Ilsa Vane]], [[Ilsa Vane|shown text]], or [[Location:Saltmere]] with a type prefix (Character, Location, Organization, Item, a custom type name, Lore, or Event) when a name is shared. The response's `references` lists links that resolved, that match nothing, and that match more than one record, so you can fix the text.";
+
+const LINKED_FROM_NOTE =
+  " `linkedFrom` lists records whose text links here with [[...]].";
 
 export interface ToolResult {
   content: { type: "text"; text: string }[];
@@ -109,6 +123,10 @@ export interface ToolOptions<S extends z.ZodObject<z.ZodRawShape>> {
   destructive?: boolean;
   idempotent?: boolean;
   input: S;
+  /** The tool writes text of this kind; its result gets a `references` report. */
+  references?: SourceModel;
+  /** The tool reads a record of this kind; its result gets `linkedFrom`. */
+  linkedFrom?: TargetModel;
 }
 
 /**
@@ -122,6 +140,7 @@ export class ToolRegistrar {
     private readonly server: McpServer,
     private readonly ctx: McpAuthContext,
     private readonly logger: Logger,
+    private readonly references?: ReferencesService,
   ) {}
 
   get canWrite(): boolean {
@@ -148,7 +167,10 @@ export class ToolRegistrar {
       name,
       {
         title: opts.title,
-        description: opts.description,
+        description:
+          opts.description +
+          (opts.references ? REFERENCE_SYNTAX : "") +
+          (opts.linkedFrom ? LINKED_FROM_NOTE : ""),
         inputSchema: opts.input,
         annotations,
       },
@@ -156,7 +178,7 @@ export class ToolRegistrar {
         const started = Date.now();
         const who = `${this.ctx.kind}:${this.ctx.credentialId}`;
         try {
-          const data = await run(args);
+          const data = await this.reportOrNote(opts, await run(args), name);
           this.logger.log(
             `tool=${name} project=${this.ctx.projectSlug} cred=${who} ok ${Date.now() - started}ms`,
           );
@@ -170,6 +192,82 @@ export class ToolRegistrar {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- SDK generic bridging
       }) as any,
     );
+  }
+
+  /**
+   * The tool's write has already committed by now, so a failure building the
+   * reference report must not turn it into an error: the client would retry
+   * and create a duplicate. The result goes back with a note instead.
+   */
+  private async reportOrNote<S extends z.ZodObject<z.ZodRawShape>>(
+    opts: ToolOptions<S>,
+    data: unknown,
+    tool: string,
+  ): Promise<unknown> {
+    try {
+      return await this.withReferences(opts, data);
+    } catch (err) {
+      this.logger.warn(
+        `tool=${tool} project=${this.ctx.projectSlug} reference report failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      if (typeof data !== "object" || data === null || isToolResult(data)) {
+        return data;
+      }
+      return {
+        ...data,
+        referencesNote:
+          "The write succeeded, but the reference report is unavailable right now.",
+      };
+    }
+  }
+
+  /** Adds the reference report or backlinks a tool asked for, by the record's id. */
+  private async withReferences<S extends z.ZodObject<z.ZodRawShape>>(
+    opts: ToolOptions<S>,
+    data: unknown,
+  ): Promise<unknown> {
+    if (!this.references || (!opts.references && !opts.linkedFrom)) {
+      return data;
+    }
+    if (isToolResult(data) || typeof data !== "object" || data === null) {
+      return data;
+    }
+    const id = (data as { id?: unknown }).id;
+    if (typeof id !== "string") return data;
+
+    let out = data as Record<string, unknown>;
+    if (opts.references) {
+      const report = await this.references.reportForSource(
+        this.ctx.projectId,
+        opts.references,
+        id,
+      );
+      if (
+        report.resolved.length ||
+        report.unresolved.length ||
+        report.ambiguous.length
+      ) {
+        out = { ...out, references: report };
+      }
+    }
+    if (opts.linkedFrom) {
+      const backlinks = await this.references.backlinks(
+        this.ctx.projectId,
+        opts.linkedFrom,
+        id,
+        { includePrivate: true },
+      );
+      out = {
+        ...out,
+        linkedFrom: backlinks.map((b) => ({
+          model: b.source.model,
+          title: b.source.title,
+          slug: b.source.slug,
+          mentions: b.mentions,
+        })),
+      };
+    }
+    return out;
   }
 }
 
@@ -195,3 +293,17 @@ export const limitArg = (def: number, max = 200) =>
     .max(max)
     .optional()
     .describe(`Max results to return (default ${def}, max ${max})`);
+
+/** A name or title that references can point at (no [[, ]], |, or line breaks). */
+export const referenceSafeName = (field: "name" | "title", max: number) =>
+  z
+    .string()
+    .min(1)
+    .max(max)
+    .refine(isReferenceSafeName, { message: referenceSafeNameMessage(field) });
+
+/** A custom entity type name: reference-safe, and no colon (it is a prefix). */
+export const typeName = (max: number) =>
+  referenceSafeName("name", max).refine(isPrefixSafeTypeName, {
+    message: PREFIX_SAFE_TYPE_NAME_MESSAGE,
+  });

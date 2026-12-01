@@ -14,7 +14,7 @@ import {
 } from "@loreum/ui/dialog";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
-import { Textarea } from "@loreum/ui/textarea";
+import { ReferenceTextarea } from "@/components/references/reference-textarea";
 
 interface CreatePlotlineDialogProps {
   open: boolean;
@@ -86,10 +86,11 @@ export function CreatePlotlineDialog({
             </div>
             <div className="space-y-2">
               <Label htmlFor="plotline-desc">Description</Label>
-              <Textarea
+              <ReferenceTextarea
+                projectSlug={projectSlug}
                 id="plotline-desc"
                 value={description}
-                onChange={(e) => setDescription(e.target.value)}
+                onValueChange={(value) => setDescription(value)}
                 placeholder="What is this plotline about..."
                 rows={3}
               />

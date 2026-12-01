@@ -89,6 +89,7 @@ export class EntityTypesService {
         "ItemType",
         itemType.id,
         "update",
+        { newName: dto.name },
       );
 
       const data: Record<string, unknown> = {};

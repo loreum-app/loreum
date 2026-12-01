@@ -6,8 +6,9 @@ import { api } from "@/lib/api";
 import type { Relationship as FullRelationship } from "@loreum/types";
 import { EditRelationshipDialog } from "@/components/edit-relationship-dialog";
 import { Card, CardContent, CardHeader, CardTitle } from "@loreum/ui/card";
-import { Textarea } from "@loreum/ui/textarea";
-import { Markdown } from "@/components/markdown";
+import { useParams } from "next/navigation";
+import { ReferenceTextarea } from "@/components/references/reference-textarea";
+import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
 import {
   ArrowRight,
   ArrowLeftRight,
@@ -341,6 +342,8 @@ export function RichTextSection({
   placeholder?: string;
   isSummary?: boolean;
 }) {
+  const { slug } = useParams<{ slug: string }>();
+
   if (editing) {
     return (
       <Card>
@@ -348,12 +351,18 @@ export function RichTextSection({
           <CardTitle className="text-base">{title}</CardTitle>
         </CardHeader>
         <CardContent>
-          <Textarea
+          <ReferenceTextarea
+            projectSlug={slug}
+            aria-label={title}
             value={editValue}
-            onChange={(e) => onEditChange(e.target.value)}
+            onValueChange={onEditChange}
             rows={rows}
             placeholder={placeholder}
           />
+          <p className="mt-1.5 text-xs text-muted-foreground">
+            Type [[ to link to a character, place, or anything else in this
+            world.
+          </p>
         </CardContent>
       </Card>
     );
@@ -365,7 +374,12 @@ export function RichTextSection({
     return (
       <Card>
         <CardContent>
-          <Markdown className="text-muted-foreground">{value}</Markdown>
+          <ProjectReferenceMarkdown
+            projectSlug={slug}
+            className="text-muted-foreground"
+          >
+            {value}
+          </ProjectReferenceMarkdown>
         </CardContent>
       </Card>
     );
@@ -377,7 +391,9 @@ export function RichTextSection({
         <CardTitle className="text-base">{title}</CardTitle>
       </CardHeader>
       <CardContent>
-        <Markdown>{value}</Markdown>
+        <ProjectReferenceMarkdown projectSlug={slug}>
+          {value}
+        </ProjectReferenceMarkdown>
       </CardContent>
     </Card>
   );

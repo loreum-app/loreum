@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",
+    "@loreum/references": "workspace:*",
     "@loreum/types": "workspace:*",
     "@loreum/ui": "workspace:*",
     "@tailwindcss/postcss": "^4.3.3",

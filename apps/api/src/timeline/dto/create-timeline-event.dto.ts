@@ -8,12 +8,14 @@ import {
 } from "class-validator";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import type { CreateTimelineEventRequest } from "@loreum/types";
+import { IsReferenceSafeName } from "../../references/name-rules";
 
 const SIGNIFICANCE = ["minor", "moderate", "major", "critical"] as const;
 
 export class CreateTimelineEventDto implements CreateTimelineEventRequest {
   @ApiProperty({ example: "Battle of Helm's Deep" })
   @IsString()
+  @IsReferenceSafeName()
   name!: string;
 
   @ApiPropertyOptional()

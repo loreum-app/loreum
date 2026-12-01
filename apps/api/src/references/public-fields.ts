@@ -1,0 +1,41 @@
+import type { Prisma } from "../../generated/prisma/client";
+import type { SourceModel } from "./reference-index";
+
+/**
+ * The text fields the public wiki serves, per record type. Anything not listed
+ * is private: references written there never appear in public backlinks, and
+ * records of a type with no listed fields (chapters, scenes) never appear as
+ * public sources at all. Entity secrets, character voice notes, scene prose
+ * and style notes, and chapter notes are deliberately absent; scene
+ * descriptions are public because work pages show them.
+ *
+ * This is the single allow-list; the public wiki service should read it too
+ * so the two can't drift apart.
+ */
+export const PUBLIC_REFERENCE_FIELDS = {
+  Entity: ["summary", "description", "backstory", "notes"],
+  LoreArticle: ["content"],
+  TimelineEvent: ["description"],
+  Plotline: ["description", "thematicStatement"],
+  PlotPoint: ["description"],
+  Work: ["synopsis"],
+  Chapter: [],
+  Scene: ["description"],
+} as const satisfies Record<SourceModel, readonly string[]>;
+
+export function isPublicReferenceField(
+  model: SourceModel,
+  field: string,
+): boolean {
+  return (PUBLIC_REFERENCE_FIELDS[model] as readonly string[]).includes(field);
+}
+
+/** Restricts a content_references query to fields the public wiki serves. */
+export const PUBLIC_REFERENCE_WHERE: Prisma.ContentReferenceWhereInput = {
+  OR: Object.entries(PUBLIC_REFERENCE_FIELDS)
+    .filter(([, fields]) => fields.length > 0)
+    .map(([sourceModel, fields]) => ({
+      sourceModel,
+      field: { in: [...fields] },
+    })),
+};

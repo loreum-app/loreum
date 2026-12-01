@@ -6,7 +6,7 @@ import Link from "next/link";
 import { api, ApiError } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
-import { Textarea } from "@loreum/ui/textarea";
+import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { Label } from "@loreum/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@loreum/ui/card";
 import {
@@ -19,6 +19,7 @@ import {
 import { Combobox } from "@loreum/ui/combobox";
 
 import { Pencil, Save, X, Trash2, Plus } from "lucide-react";
+import { InlineReferences } from "@/components/references/inline-references";
 
 interface PlotPoint {
   id: string;
@@ -350,9 +351,10 @@ export default function PlotlineDetailPage() {
               <CardTitle className="text-base">Description</CardTitle>
             </CardHeader>
             <CardContent>
-              <Textarea
+              <ReferenceTextarea
+                projectSlug={params.slug}
                 value={editDescription}
-                onChange={(e) => setEditDescription(e.target.value)}
+                onValueChange={(value) => setEditDescription(value)}
                 rows={4}
                 placeholder="What is this plotline about?"
               />
@@ -366,7 +368,10 @@ export default function PlotlineDetailPage() {
               </CardHeader>
               <CardContent>
                 <p className="text-sm leading-relaxed">
-                  {plotline.description}
+                  <InlineReferences
+                    projectSlug={params.slug}
+                    text={plotline.description}
+                  />
                 </p>
               </CardContent>
             </Card>
@@ -380,9 +385,10 @@ export default function PlotlineDetailPage() {
               <CardTitle className="text-base">Thematic Statement</CardTitle>
             </CardHeader>
             <CardContent>
-              <Textarea
+              <ReferenceTextarea
+                projectSlug={params.slug}
                 value={editThematic}
-                onChange={(e) => setEditThematic(e.target.value)}
+                onValueChange={(value) => setEditThematic(value)}
                 rows={3}
                 placeholder="The central theme or message..."
               />
@@ -396,7 +402,10 @@ export default function PlotlineDetailPage() {
               </CardHeader>
               <CardContent>
                 <p className="text-sm italic leading-relaxed text-muted-foreground">
-                  {plotline.thematicStatement}
+                  <InlineReferences
+                    projectSlug={params.slug}
+                    text={plotline.thematicStatement}
+                  />
                 </p>
               </CardContent>
             </Card>
@@ -441,10 +450,11 @@ export default function PlotlineDetailPage() {
                     </div>
                     <div className="space-y-1">
                       <Label className="text-xs">Description</Label>
-                      <Textarea
+                      <ReferenceTextarea
+                        projectSlug={params.slug}
                         value={editPointDescription}
-                        onChange={(e) =>
-                          setEditPointDescription(e.target.value)
+                        onValueChange={(value) =>
+                          setEditPointDescription(value)
                         }
                         rows={2}
                       />
@@ -579,7 +589,10 @@ export default function PlotlineDetailPage() {
                       </div>
                       {point.description && (
                         <p className="mt-1 text-sm text-muted-foreground">
-                          {point.description}
+                          <InlineReferences
+                            projectSlug={params.slug}
+                            text={point.description}
+                          />
                         </p>
                       )}
                       <div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground">
@@ -644,10 +657,11 @@ export default function PlotlineDetailPage() {
                 </div>
                 <div className="space-y-1">
                   <Label className="text-xs">Description</Label>
-                  <Textarea
+                  <ReferenceTextarea
+                    projectSlug={params.slug}
                     placeholder="Details..."
                     value={newPointDescription}
-                    onChange={(e) => setNewPointDescription(e.target.value)}
+                    onValueChange={(value) => setNewPointDescription(value)}
                     rows={2}
                   />
                 </div>

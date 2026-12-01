@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+### References between records
+
+Body text can link to other records MediaWiki style: `[[Ilsa Vane]]`, `[[Ilsa Vane|her apprentice]]`, or `[[Location:Saltmere]]` with a type prefix (Character, Location, Organization, Item, a custom type name, Lore, or Event) when a name is shared. `\[[` keeps brackets literal.
+
+- Renaming an entity, lore article, timeline event, or custom type rewrites every reference that pointed at it, in the same transaction, with one history entry per rewritten record. Undoing the rename puts all of them back, or is refused with a message naming the record that changed since.
+- "Linked from" on entity, lore, and timeline event views; references render as links, and ones that match nothing or more than one record are marked.
+- Typing `[[` in text fields suggests records to link.
+- MCP: write tools that save text report resolved, unresolved, and ambiguous references; `get_entity`, `get_lore_article`, and `get_timeline_event` include `linkedFrom`.
+- New shared package `@loreum/references` (the parser).
+- Names of entities, custom types, timeline events, and lore article titles can no longer contain `[[`, `]]`, `|`, or line breaks (REST and MCP return 400). Existing records with such names keep working.
+- Public backlinks only come from fields the public wiki serves (`PUBLIC_REFERENCE_FIELDS`); secrets, voice notes, scene text, and chapter notes never appear.
+- References inside inline code and fenced code blocks are literal text.
+
+**Operator:** run the migration, then `pnpm --filter api db:backfill-references` once to index existing content. See `docs/DEPLOYMENT.md`.
+
 ## [0.2.4] - 2026-11-27
 
 ### Audit ledger

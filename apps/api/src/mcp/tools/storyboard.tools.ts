@@ -85,6 +85,7 @@ export function registerStoryboardTools(
       description:
         "Create a plotline (story arc). Nest it under another with parentPlotlineSlug for subplots.",
       access: "write",
+      references: "Plotline",
       input: z.object({
         name: z.string().min(1).max(200),
         description: z.string().optional(),
@@ -110,6 +111,7 @@ export function registerStoryboardTools(
       description:
         "Add a beat to a plotline at a sequence position. Optionally link a scene, timeline event, or focal entity.",
       access: "write",
+      references: "PlotPoint",
       input: z.object({
         plotlineSlug: slugArg("plotline"),
         title: z.string().min(1).max(200),
@@ -152,6 +154,7 @@ export function registerStoryboardTools(
       description:
         "Partially update a plot point. Pass null for sceneId/timelineEventId to unlink.",
       access: "write",
+      references: "PlotPoint",
       idempotent: true,
       input: z.object({
         plotPointId: idArg("plot point"),
@@ -184,6 +187,7 @@ export function registerStoryboardTools(
       description:
         "Create a work: a book, screenplay, campaign, or other container for chapters and scenes.",
       access: "write",
+      references: "Work",
       input: z.object({
         title: z.string().min(1).max(200),
         synopsis: z.string().optional(),
@@ -224,6 +228,7 @@ export function registerStoryboardTools(
       description:
         "Add a chapter to a work. sequenceNumber defaults to the end.",
       access: "write",
+      references: "Chapter",
       input: z.object({
         workSlug: slugArg("work"),
         title: z.string().min(1).max(200),
@@ -254,6 +259,7 @@ export function registerStoryboardTools(
       description:
         "Add a scene to a chapter with optional narrative content, POV character, location, plotline, and timeline event. sequenceNumber defaults to the end of the chapter.",
       access: "write",
+      references: "Scene",
       input: z.object({
         chapterId: idArg("chapter (from get_work)"),
         title: z.string().max(200).optional(),
@@ -297,6 +303,7 @@ export function registerStoryboardTools(
       description:
         "Partially update a scene. Passing content replaces the whole prose, so read it first with list_scenes and send the complete new text. Pass null to unlink plotline/POV/location/event.",
       access: "write",
+      references: "Scene",
       idempotent: true,
       input: z.object({
         sceneId: idArg("scene"),

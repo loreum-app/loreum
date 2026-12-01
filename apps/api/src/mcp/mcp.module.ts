@@ -11,6 +11,7 @@ import { TagsModule } from "../tags/tags.module";
 import { SearchModule } from "../search/search.module";
 import { StyleGuideModule } from "../style-guide/style-guide.module";
 import { OAuthModule } from "../oauth/oauth.module";
+import { ReferencesModule } from "../references/references.module";
 import { McpController } from "./mcp.controller";
 import { McpService } from "./mcp.service";
 import { McpAuthGuard } from "./mcp-auth.guard";
@@ -30,6 +31,7 @@ import { McpAccessLogMiddleware } from "./mcp-access-log.middleware";
     SearchModule,
     StyleGuideModule,
     OAuthModule,
+    ReferencesModule,
   ],
   controllers: [McpController],
   providers: [McpService, McpAuthGuard],
