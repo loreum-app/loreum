@@ -126,7 +126,11 @@ export default async function LoreArticlePage({ params }: Props) {
           </aside>
         )}
         <div className="min-w-0 flex-1">
-          <RichText outline={{ title: article.title }} className="max-w-[72ch]">
+          <RichText
+            worldSlug={slug}
+            outline={{ title: article.title }}
+            className="max-w-[72ch]"
+          >
             {article.content}
           </RichText>
         </div>

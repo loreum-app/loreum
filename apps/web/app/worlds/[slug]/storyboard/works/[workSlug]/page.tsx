@@ -273,7 +273,10 @@ export default async function WorkPage({ params }: Props) {
                         * * *
                       </p>
                     )}
-                    <RichText idPrefix={`manuscript-${scene.id}`}>
+                    <RichText
+                      worldSlug={slug}
+                      idPrefix={`manuscript-${scene.id}`}
+                    >
                       {scene.content!}
                     </RichText>
                   </div>

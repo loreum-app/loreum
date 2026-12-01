@@ -219,17 +219,23 @@ export default async function EntityArticlePage({ params }: Props) {
       <div className="order-3 min-w-0 pt-8 md:order-none md:col-start-1 md:row-start-2">
         {entity.description && (
           <WikiSection id="overview" title="Overview" className="pt-0">
-            <RichText idPrefix="overview">{entity.description}</RichText>
+            <RichText worldSlug={slug} idPrefix="overview">
+              {entity.description}
+            </RichText>
           </WikiSection>
         )}
         {entity.backstory && (
           <WikiSection id="backstory" title="Backstory">
-            <RichText idPrefix="backstory">{entity.backstory}</RichText>
+            <RichText worldSlug={slug} idPrefix="backstory">
+              {entity.backstory}
+            </RichText>
           </WikiSection>
         )}
         {entity.notes && (
           <WikiSection id="notes" title="Notes">
-            <RichText idPrefix="notes">{entity.notes}</RichText>
+            <RichText worldSlug={slug} idPrefix="notes">
+              {entity.notes}
+            </RichText>
           </WikiSection>
         )}
 
