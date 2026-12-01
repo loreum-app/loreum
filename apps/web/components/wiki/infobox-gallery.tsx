@@ -1,15 +1,20 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { WikiGalleryImage } from "@loreum/types";
-import { responsiveImage } from "@/lib/images";
-import { cn } from "@/lib/utils";
+import { GalleryLightbox } from "@/components/gallery/gallery-lightbox";
+import { GalleryStage } from "@/components/gallery/gallery-stage";
+import {
+  GalleryThumbnails,
+  thumbTabId,
+} from "@/components/gallery/gallery-thumbnails";
 import { EntityPortrait, INFOBOX_IMAGE_SIZES } from "./entity-image";
 
 /**
  * The picture at the top of a public infobox. It opens on the profile image;
- * an entity with several images gets a tab per image, named by its label.
- * Without gallery images it falls back to the entity's single image, if any.
+ * an entity with several images gets previous and next buttons and a strip
+ * of thumbnails. Clicking the image opens a full-screen viewer. Without
+ * gallery images it falls back to the entity's single image, if any.
  */
 export function InfoboxGallery({
   gallery,
@@ -24,8 +29,11 @@ export function InfoboxGallery({
     0,
     gallery.findIndex((image) => image.isProfile),
   );
-  const [index, setIndex] = useState(profileIndex);
-  const shown = gallery[index] ?? gallery[profileIndex];
+  const [selected, setSelected] = useState(profileIndex);
+  const [viewerOpen, setViewerOpen] = useState(false);
+  const panelId = useId();
+  const index = gallery[selected] ? selected : profileIndex;
+  const shown = gallery[index];
 
   if (!shown) {
     return <EntityPortrait imageUrl={imageUrl} name={name} />;
@@ -33,59 +41,42 @@ export function InfoboxGallery({
 
   return (
     <figure className="border-b">
-      <div
-        id="infobox-gallery-panel"
-        role={gallery.length > 1 ? "tabpanel" : undefined}
-        className="relative aspect-[3/4] w-full overflow-hidden bg-muted"
-      >
-        {/* eslint-disable-next-line @next/next/no-img-element -- the API serves stored sizes; see responsiveImage */}
-        <img
-          key={shown.imageId}
-          {...responsiveImage(shown.url, 640, INFOBOX_IMAGE_SIZES)}
-          alt={shown.caption ?? shown.label ?? name}
-          decoding="async"
-          className={cn(
-            "absolute inset-0 size-full",
-            shown.width / shown.height >= 0.6 &&
-              shown.width / shown.height <= 0.9
-              ? "object-cover"
-              : "object-contain",
-          )}
+      <div className="relative aspect-3/4 w-full bg-muted">
+        <GalleryStage
+          images={gallery}
+          index={index}
+          onSelect={setSelected}
+          name={name}
+          sizes={INFOBOX_IMAGE_SIZES}
+          onOpen={() => setViewerOpen(true)}
+          panelId={panelId}
+          labelledBy={thumbTabId(panelId, shown.imageId)}
         />
       </div>
       {(shown.caption || gallery.length > 1) && (
-        <figcaption className="space-y-2 px-4 py-3 text-sm">
+        <figcaption className="space-y-3 px-4 py-3 text-sm">
           {gallery.length > 1 && (
-            <div
-              role="tablist"
-              aria-label={`Images of ${name}`}
-              className="flex flex-wrap gap-1.5"
-            >
-              {gallery.map((image, i) => (
-                <button
-                  key={image.imageId}
-                  type="button"
-                  role="tab"
-                  aria-selected={image.imageId === shown.imageId}
-                  aria-controls="infobox-gallery-panel"
-                  onClick={() => setIndex(i)}
-                  className={cn(
-                    "rounded-md border px-2 py-0.5 text-xs transition-colors",
-                    image.imageId === shown.imageId
-                      ? "border-foreground/40 text-foreground"
-                      : "text-muted-foreground hover:bg-muted",
-                  )}
-                >
-                  {image.label ?? `Image ${i + 1}`}
-                </button>
-              ))}
-            </div>
+            <GalleryThumbnails
+              images={gallery}
+              index={index}
+              onSelect={setSelected}
+              name={name}
+              panelId={panelId}
+            />
           )}
           {shown.caption && (
             <p className="text-muted-foreground">{shown.caption}</p>
           )}
         </figcaption>
       )}
+      <GalleryLightbox
+        images={gallery}
+        index={index}
+        onSelect={setSelected}
+        name={name}
+        open={viewerOpen}
+        onOpenChange={setViewerOpen}
+      />
     </figure>
   );
 }

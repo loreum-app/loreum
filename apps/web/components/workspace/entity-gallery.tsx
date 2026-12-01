@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   ChevronLeft,
@@ -13,13 +13,19 @@ import type { GalleryImage } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Textarea } from "@loreum/ui/textarea";
+import { GalleryLightbox } from "@/components/gallery/gallery-lightbox";
+import { GalleryStage } from "@/components/gallery/gallery-stage";
+import {
+  GalleryThumbnails,
+  thumbTabId,
+} from "@/components/gallery/gallery-thumbnails";
+import { SortableGalleryThumbnails } from "@/components/gallery/sortable-gallery-thumbnails";
 import { ApiError } from "@/lib/api";
 import {
   ACCEPTED_IMAGE_TYPES,
   addToGallery,
   removeFromGallery,
   reorderGallery,
-  responsiveImage,
   updateGalleryImage,
   uploadImage,
 } from "@/lib/images";
@@ -35,31 +41,18 @@ const corners = [
   "-bottom-px -right-px rounded-br-xl border-b border-r",
 ] as const;
 
-/** Tab text for an image without a label. */
-function tabName(image: GalleryImage, index: number) {
-  return image.label ?? `Image ${index + 1}`;
-}
-
-/**
- * Pictures close to the 3:4 frame fill it; others (a wide turnaround sheet,
- * a tall banner) are shown whole so nothing important is cropped away.
- */
-function fillsFrame(image: GalleryImage) {
-  const ratio = image.width / image.height;
-  return ratio >= 0.6 && ratio <= 0.9;
-}
-
 function message(err: unknown, fallback: string) {
   return err instanceof ApiError ? err.message : fallback;
 }
 
 /**
  * An entity's image gallery at the top of the record's rail: a tall 3:4
- * image, with a tab per image when there are several. In edit mode the user
- * can upload (button, drag and drop, or paste), label and caption, reorder,
- * remove, and choose the profile image that lists and avatars show. Each
- * change is saved right away as its own history entry, separate from the
- * page's Save.
+ * image, with previous and next buttons and a strip of thumbnails when there
+ * are several. Clicking the image opens a full-screen viewer. In edit mode
+ * the user can upload (button, drag and drop, or paste), label and caption,
+ * reorder (by dragging a thumbnail or with the move buttons), remove, and
+ * choose the profile image that lists and avatars show. Each change is
+ * saved right away as its own history entry, separate from the page's Save.
  */
 export function EntityGallery({
   projectSlug,
@@ -86,22 +79,34 @@ export function EntityGallery({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [viewerOpen, setViewerOpen] = useState(false);
+  // A dragged order, shown until its save answers so the thumbnail does not
+  // jump back to where it started in the meantime.
+  const [pendingOrder, setPendingOrder] = useState<string[] | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const panelId = useId();
   // Every save answers with the whole gallery, so saves run one at a time:
   // otherwise an earlier save answering last would show a stale gallery.
   const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
 
-  // Opens on the profile image until the user picks a tab; falls back to
-  // the profile (or first) image when the picked one is gone.
-  const picked = gallery.findIndex((g) => g.imageId === selectedId);
+  const images = pendingOrder
+    ? pendingOrder.flatMap((id) => gallery.filter((g) => g.imageId === id))
+    : gallery;
+  // Opens on the profile image until the user picks one; falls back to the
+  // profile (or first) image when the picked one is gone.
+  const picked = images.findIndex((g) => g.imageId === selectedId);
   const shownIndex =
     picked >= 0
       ? picked
       : Math.max(
           0,
-          gallery.findIndex((g) => g.isProfile),
+          images.findIndex((g) => g.isProfile),
         );
-  const shown = gallery[shownIndex] ?? null;
+  const shown = images[shownIndex] ?? null;
+
+  function select(index: number) {
+    setSelectedId(images[index]?.imageId ?? null);
+  }
 
   /**
    * Queues a gallery change. With a label, the image shows it as an overlay
@@ -180,12 +185,19 @@ export function EntityGallery({
       }
     : {};
 
+  function reorder(order: string[]) {
+    setPendingOrder(order);
+    void run("Saving...", () =>
+      reorderGallery(projectSlug, entitySlug, order),
+    ).finally(() => setPendingOrder(null));
+  }
+
   function move(offset: -1 | 1) {
-    const order = gallery.map((g) => g.imageId);
+    const order = images.map((g) => g.imageId);
     const to = shownIndex + offset;
     if (!shown || to < 0 || to >= order.length) return;
     [order[shownIndex], order[to]] = [order[to]!, order[shownIndex]!];
-    void run("Saving...", () => reorderGallery(projectSlug, entitySlug, order));
+    reorder(order);
   }
 
   // Without images, a compact strip: a tall empty frame would push the
@@ -224,26 +236,21 @@ export function EntityGallery({
             )}
           />
         ))}
-        <div
-          role={gallery.length > 1 ? "tabpanel" : undefined}
-          id="entity-gallery-panel"
-          className="absolute inset-0 overflow-hidden rounded-[inherit]"
-        >
-          {shown ? (
-            // Loaded directly from the API, so the browser sends the session
-            // cookie a private world's images need.
-            // eslint-disable-next-line @next/next/no-img-element -- the API serves stored sizes; see responsiveImage
-            <img
-              key={shown.imageId}
-              {...responsiveImage(shown.url, 640, "19rem")}
-              alt={shown.caption ?? shown.label ?? entityName}
-              decoding="async"
-              className={cn(
-                "absolute inset-0 size-full",
-                fillsFrame(shown) ? "object-cover" : "object-contain",
-              )}
-            />
-          ) : (
+        {shown ? (
+          <GalleryStage
+            images={images}
+            index={shownIndex}
+            onSelect={select}
+            name={entityName}
+            sizes="19rem"
+            onOpen={() => setViewerOpen(true)}
+            panelId={panelId}
+            labelledBy={thumbTabId(panelId, shown.imageId)}
+          >
+            {busy && <BusyOverlay label={busy} />}
+          </GalleryStage>
+        ) : (
+          <div className="absolute inset-0 overflow-hidden rounded-[inherit]">
             <div className="hud-grid flex size-full flex-col items-center justify-center gap-3 px-6 text-center text-muted-foreground">
               <Icon
                 aria-hidden
@@ -262,48 +269,48 @@ export function EntityGallery({
               </Button>
               <span className="text-xs">Or drop or paste an image here.</span>
             </div>
-          )}
-          {busy && (
-            <div className="absolute inset-0 flex items-center justify-center bg-background/70 text-sm">
-              {busy}
-            </div>
-          )}
-        </div>
+            {busy && <BusyOverlay label={busy} />}
+          </div>
+        )}
       </div>
 
       {shown?.caption && !editing && (
         <p className="mt-2 text-sm text-muted-foreground">{shown.caption}</p>
       )}
 
-      {gallery.length > 1 && (
-        <div
-          role="tablist"
-          aria-label={`Images of ${entityName}`}
-          className="mt-3 flex flex-wrap gap-1.5"
-        >
-          {gallery.map((image, index) => (
-            <button
-              key={image.imageId}
-              type="button"
-              role="tab"
-              aria-selected={index === shownIndex}
-              aria-controls="entity-gallery-panel"
-              onClick={() => setSelectedId(image.imageId)}
-              className={cn(
-                "flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs transition-colors",
-                index === shownIndex
-                  ? "border-signal text-foreground"
-                  : "text-muted-foreground hover:bg-muted",
-              )}
-            >
-              {image.isProfile && (
-                <Star aria-label="Profile image" className="size-3" />
-              )}
-              {tabName(image, index)}
-            </button>
-          ))}
+      {images.length > 1 && (
+        <div className="mt-3">
+          {editing ? (
+            <SortableGalleryThumbnails
+              images={images}
+              index={shownIndex}
+              onSelect={select}
+              name={entityName}
+              panelId={panelId}
+              onReorder={(order) => {
+                if (busy === null) reorder(order);
+              }}
+            />
+          ) : (
+            <GalleryThumbnails
+              images={images}
+              index={shownIndex}
+              onSelect={select}
+              name={entityName}
+              panelId={panelId}
+            />
+          )}
         </div>
       )}
+
+      <GalleryLightbox
+        images={images}
+        index={shownIndex}
+        onSelect={select}
+        name={entityName}
+        open={viewerOpen}
+        onOpenChange={setViewerOpen}
+      />
 
       {editing && (
         <div className="mt-3 space-y-3">
@@ -377,7 +384,7 @@ export function EntityGallery({
                 variant="ghost"
                 size="icon-sm"
                 aria-label="Move later"
-                disabled={busy !== null || shownIndex === gallery.length - 1}
+                disabled={busy !== null || shownIndex === images.length - 1}
                 onClick={() => {
                   setSelectedId(shown.imageId);
                   move(1);
@@ -402,10 +409,10 @@ export function EntityGallery({
               </Button>
             </div>
           )}
-          {gallery.length > 0 && (
+          {images.length > 0 && (
             <p className="text-xs text-muted-foreground">
-              Drop or paste an image to add it. The profile image is what lists
-              and search show.
+              Drop or paste an image to add it, and drag a thumbnail to reorder.
+              The profile image is what lists and search show.
             </p>
           )}
         </div>
@@ -416,6 +423,14 @@ export function EntityGallery({
           {error}
         </p>
       )}
+    </div>
+  );
+}
+
+function BusyOverlay({ label }: { label: string }) {
+  return (
+    <div className="absolute inset-0 z-20 flex items-center justify-center bg-background/70 text-sm">
+      {label}
     </div>
   );
 }
