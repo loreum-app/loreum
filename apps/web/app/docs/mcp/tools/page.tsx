@@ -247,13 +247,20 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
       {
         name: "get_work",
         access: "read",
-        summary: "One work with its synopsis, status, and chapters.",
+        summary:
+          "One work with its synopsis, status, and chapters, with word counts per chapter and for the work.",
       },
       {
         name: "list_scenes",
         access: "read",
         summary:
-          "The scenes of a chapter with their prose, POV, characters, location, and plotline.",
+          "The scenes of a chapter with their outline, draft status, and word count. The prose is read with get_scene_manuscript.",
+      },
+      {
+        name: "get_scene_manuscript",
+        access: "read",
+        summary:
+          "One scene's prose, a page at a time, with the previous and next scene in the work.",
       },
       {
         name: "create_plotline",
@@ -291,7 +298,31 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "update_scene",
         access: "write",
         summary:
-          "Change a scene. Sending prose replaces the whole text, so clients read it first.",
+          "Change a scene's outline or draft status. Sending prose replaces the whole text, so clients read it first.",
+      },
+      {
+        name: "write_scene_manuscript",
+        access: "write",
+        summary:
+          "Replace a scene's prose or append to it. Each call is one undoable entry in the change history.",
+      },
+      {
+        name: "reorder_chapters",
+        access: "write",
+        summary:
+          "Put a work's chapters in a new order, as one undoable change.",
+      },
+      {
+        name: "reorder_scenes",
+        access: "write",
+        summary:
+          "Set a chapter's scene order, moving in scenes from other chapters of the same work.",
+      },
+      {
+        name: "reorder_plot_points",
+        access: "write",
+        summary:
+          "Put a plotline's plot points in a new order, as one undoable change.",
       },
     ],
   },

@@ -1,6 +1,10 @@
-import { IsString, IsOptional, IsInt, IsArray } from "class-validator";
+import { IsString, IsOptional, IsInt, IsArray, IsEnum } from "class-validator";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import type { CreateSceneRequest } from "@loreum/types";
+import {
+  SCENE_DRAFT_STATUSES,
+  type SceneDraftStatus,
+} from "./scene-draft-status";
 
 export class CreateSceneDto implements CreateSceneRequest {
   @ApiProperty()
@@ -21,10 +25,17 @@ export class CreateSceneDto implements CreateSceneRequest {
   @IsString()
   description?: string;
 
-  @ApiPropertyOptional({ description: "Narrative prose of the scene" })
+  @ApiPropertyOptional({
+    description: "The scene's manuscript prose (Markdown)",
+  })
   @IsOptional()
   @IsString()
   content?: string;
+
+  @ApiPropertyOptional({ enum: SCENE_DRAFT_STATUSES, default: "outline" })
+  @IsOptional()
+  @IsEnum(SCENE_DRAFT_STATUSES)
+  draftStatus?: SceneDraftStatus;
 
   @ApiPropertyOptional()
   @IsOptional()

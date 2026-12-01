@@ -30,7 +30,22 @@ export type LedgerModel =
   | "Tag"
   | "StyleGuide"
   | "EntityFieldSchema"
-  | "Project";
+  | "Project"
+  | OutlineModel;
+
+/**
+ * The order of a parent's children, recorded as one ledger entry per reorder
+ * so one undo restores the whole previous order. Targeted at the parent:
+ * WorkOutline at a work (its chapter order and which chapter each scene is in,
+ * in what position), PlotlineOutline at a plotline (its plot point order).
+ * Snapshots hold only the ordering columns, so undoing a reorder never touches
+ * titles or prose edited since.
+ */
+export type OutlineModel = "WorkOutline" | "PlotlineOutline";
+
+export function isOutlineModel(model: string): model is OutlineModel {
+  return model === "WorkOutline" || model === "PlotlineOutline";
+}
 
 export type Table =
   | "project"
@@ -82,6 +97,11 @@ export interface RecordSnapshot {
   pointers: PointerRestore[];
   /** Display names of records referenced by the rows, keyed by id. */
   labels: Record<string, string>;
+  /**
+   * Outline entries only: the order right after the change. An undo restores
+   * `rows` only while the stored order still matches this exactly.
+   */
+  expectedRows?: TableRows;
 }
 
 export interface RecordRef {
@@ -266,6 +286,8 @@ const MAIN_TABLE: Record<LedgerModel, Table> = {
   StyleGuide: "styleGuide",
   EntityFieldSchema: "entityFieldSchema",
   Project: "project",
+  WorkOutline: "work",
+  PlotlineOutline: "plotline",
 };
 
 /** Join rows a record owns: an UPDATE reversal replaces the whole set. */
@@ -471,7 +493,88 @@ async function captureOwnRows(
       if (rows) delete rows.project?.[0]?.graphLayout;
       return rows;
     }
+    case "WorkOutline":
+    case "PlotlineOutline":
+      return outlineRows(tx, ref);
   }
+}
+
+/**
+ * The ordering columns of a parent's children, in order. Null when the parent
+ * is gone.
+ */
+async function outlineRows(tx: Tx, ref: RecordRef): Promise<TableRows | null> {
+  if (ref.model === "WorkOutline") {
+    const work = await tx.work.findFirst({
+      where: { id: ref.targetId, projectId: ref.projectId },
+      select: { id: true },
+    });
+    if (!work) return null;
+    const chapter = await tx.chapter.findMany({
+      where: { workId: work.id },
+      select: { id: true, sequenceNumber: true },
+      orderBy: [{ sequenceNumber: "asc" }, { id: "asc" }],
+    });
+    const scene = await tx.scene.findMany({
+      where: { chapter: { workId: work.id } },
+      select: { id: true, chapterId: true, sequenceNumber: true },
+      orderBy: [{ chapterId: "asc" }, { sequenceNumber: "asc" }, { id: "asc" }],
+    });
+    return { chapter, scene };
+  }
+  const plotline = await tx.plotline.findFirst({
+    where: { id: ref.targetId, projectId: ref.projectId },
+    select: { id: true },
+  });
+  if (!plotline) return null;
+  const plotPoint = await tx.plotPoint.findMany({
+    where: { plotlineId: plotline.id },
+    select: { id: true, sequenceNumber: true },
+    orderBy: [{ sequenceNumber: "asc" }, { id: "asc" }],
+  });
+  return { plotPoint };
+}
+
+/** Names for an outline's view: the parent's and every child's. */
+async function outlineLabels(
+  tx: Tx,
+  ref: RecordRef,
+  rows: TableRows,
+): Promise<Record<string, string>> {
+  const labels: Record<string, string> = {};
+  const ids = (table: Table) => (rows[table] ?? []).map((r) => String(r.id));
+  if (ref.model === "WorkOutline") {
+    const work = await tx.work.findUnique({
+      where: { id: ref.targetId },
+      select: { title: true },
+    });
+    if (work) labels[ref.targetId] = work.title;
+    for (const c of await tx.chapter.findMany({
+      where: { id: { in: ids("chapter") } },
+      select: { id: true, title: true },
+    })) {
+      labels[c.id] = c.title;
+    }
+    for (const sc of await tx.scene.findMany({
+      where: { id: { in: ids("scene") } },
+      select: { id: true, title: true },
+    })) {
+      labels[sc.id] = sc.title ?? "Untitled scene";
+    }
+    return labels;
+  }
+  const plotline = await tx.plotline.findUnique({
+    where: { id: ref.targetId },
+    select: { name: true },
+  });
+  if (plotline) labels[ref.targetId] = plotline.name;
+  for (const pp of await tx.plotPoint.findMany({
+    where: { id: { in: ids("plotPoint") } },
+    select: { id: true, title: true },
+  })) {
+    labels[pp.id] = pp.title;
+  }
+  return labels;
 }
 
 async function scenesCascade(tx: Tx, sceneIds: string[]): Promise<Dependents> {
@@ -707,6 +810,16 @@ export async function captureRecord(
 ): Promise<RecordSnapshot | null> {
   const rows = await captureOwnRows(tx, ref);
   if (!rows) return null;
+  if (isOutlineModel(ref.model)) {
+    return {
+      model: ref.model,
+      targetId: ref.targetId,
+      rows,
+      cascade: {},
+      pointers: [],
+      labels: await outlineLabels(tx, ref, rows),
+    };
+  }
   const captured: Captured = options.dependents
     ? { rows, ...(await captureDependents(tx, ref, rows)) }
     : { rows, cascade: {}, pointers: [] };
@@ -775,6 +888,7 @@ function setView(
  */
 export function viewOf(snapshot: RecordSnapshot | null): Row | null {
   if (!snapshot) return null;
+  if (isOutlineModel(snapshot.model)) return outlineView(snapshot);
   const view: Row = {};
   const sets = ownedSets(snapshot.model, snapshot.targetId);
   const lists = new Map<string, string[]>();
@@ -808,6 +922,44 @@ export function viewOf(snapshot: RecordSnapshot | null): Row | null {
 
   for (const [key, values] of lists) view[key] = [...values].sort();
   return view;
+}
+
+function bySequence(a: Row, b: Row): number {
+  return (
+    Number(a.sequenceNumber) - Number(b.sequenceNumber) ||
+    String(a.id).localeCompare(String(b.id))
+  );
+}
+
+/**
+ * An outline as names in order, for the history UI: a work's chapters with
+ * their scenes in parentheses, or a plotline's plot points.
+ */
+function outlineView(snapshot: RecordSnapshot): Row {
+  const name = (id: unknown) => labelOf(snapshot, id);
+  if (snapshot.model === "PlotlineOutline") {
+    return {
+      name: name(snapshot.targetId),
+      plotPoints: [...(snapshot.rows.plotPoint ?? [])]
+        .sort(bySequence)
+        .map((p) => name(p.id)),
+    };
+  }
+  const scenes = snapshot.rows.scene ?? [];
+  return {
+    title: name(snapshot.targetId),
+    chapters: [...(snapshot.rows.chapter ?? [])]
+      .sort(bySequence)
+      .map((chapter) => {
+        const inChapter = scenes
+          .filter((sc) => sc.chapterId === chapter.id)
+          .sort(bySequence)
+          .map((sc) => name(sc.id));
+        return inChapter.length
+          ? `${name(chapter.id)} (${inChapter.join(" / ")})`
+          : name(chapter.id);
+      }),
+  };
 }
 
 // ── Reversal ──────────────────────────────────────────────────────────────
@@ -1105,6 +1257,59 @@ export async function restoreUpdated(
   }
 }
 
+/** Rows keyed by id, in a form that compares equal for the same content. */
+function canonicalRows(rows: TableRows): string {
+  return JSON.stringify(
+    Object.entries(rows)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([table, list]) => [
+        table,
+        [...(list ?? [])]
+          .map((r) =>
+            Object.fromEntries(
+              Object.entries(r).sort(([a], [b]) => a.localeCompare(b)),
+            ),
+          )
+          .sort((a, b) => String(a.id).localeCompare(String(b.id))),
+      ]),
+  );
+}
+
+const OUTLINE_CHANGED =
+  "This reorder can't be undone: the order changed after it (items were moved, added, or removed). Undo the later change first.";
+
+/**
+ * Reverses a reorder: writes the earlier positions back. Refused unless the
+ * current order is exactly the one the reorder produced, so an undo never
+ * scrambles changes made since. The caller holds the outline's lock, which
+ * every write of these ordering columns takes.
+ */
+export async function restoreOutline(
+  tx: Tx,
+  ref: RecordRef,
+  snapshot: RecordSnapshot,
+): Promise<void> {
+  const current = await outlineRows(tx, ref);
+  if (!current) {
+    throw new ConflictException(
+      `This change can't be undone: the ${NOUN[MAIN_TABLE[ref.model]][0]} no longer exists.`,
+    );
+  }
+  if (
+    !snapshot.expectedRows ||
+    canonicalRows(current) !== canonicalRows(snapshot.expectedRows)
+  ) {
+    throw new ConflictException(OUTLINE_CHANGED);
+  }
+  for (const [table, rows] of eachTable(snapshot.rows)) {
+    for (const row of rows) {
+      const { id, ...data } = row;
+      const updated = await db(tx, table).updateMany({ where: { id }, data });
+      if (updated.count !== 1) throw new ConflictException(OUTLINE_CHANGED);
+    }
+  }
+}
+
 /**
  * Reverses a CREATE by deleting the record. Refused while other records
  * depend on it, since the delete would silently take their rows with it.
@@ -1155,7 +1360,8 @@ export function compactForStorage(
   snapshot: RecordSnapshot,
   view: Row | null,
 ): StoredRestore {
-  if (!view) return snapshot;
+  // Outline rows are lists of ids and positions; the view holds only names.
+  if (!view || isOutlineModel(snapshot.model)) return snapshot;
   const sets = ownedSets(snapshot.model, snapshot.targetId);
   const rows: TableRows = {};
   const fromView: Partial<Record<Table, string[]>> = {};

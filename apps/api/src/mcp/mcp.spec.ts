@@ -38,6 +38,10 @@ const WRITE_TOOLS = [
   "create_chapter",
   "create_scene",
   "update_scene",
+  "write_scene_manuscript",
+  "reorder_chapters",
+  "reorder_scenes",
+  "reorder_plot_points",
 ];
 
 const READ_TOOLS = [
@@ -58,6 +62,7 @@ const READ_TOOLS = [
   "get_plotline",
   "get_work",
   "list_scenes",
+  "get_scene_manuscript",
 ];
 
 describe("MCP endpoint (integration)", () => {
@@ -561,20 +566,41 @@ describe("MCP endpoint (integration)", () => {
 
       const scenes = await ro.call<
         {
-          content: string;
+          wordCount: number;
+          draftStatus: string;
           characters: { entity: { slug: string } }[];
           location: { slug: string };
         }[]
       >("list_scenes", { chapterId: chapter.data.id });
-      expect(scenes.data[0]?.content).toContain("Bilbo Baggins");
+      expect(scenes.data[0]).not.toHaveProperty("content");
+      expect(scenes.data[0]?.wordCount).toBe(8);
+      expect(scenes.data[0]?.draftStatus).toBe("outline");
       expect(scenes.data[0]?.characters[0]?.entity.slug).toBe("frodo");
       expect(scenes.data[0]?.location.slug).toBe("the-shire");
 
-      const edited = await rw.call<{ content: string }>("update_scene", {
+      const prose = await ro.call<{ text: string; nextOffset: number | null }>(
+        "get_scene_manuscript",
+        { sceneId: scene.data.id },
+      );
+      expect(prose.data.text).toBe(
+        "When Mr. Bilbo Baggins of Bag End announced...",
+      );
+      expect(prose.data).not.toHaveProperty("nextOffset");
+
+      const edited = await rw.call<{
+        content: string;
+        wordCount: number;
+        draftStatus: string;
+      }>("update_scene", {
         sceneId: scene.data.id,
         content: "Revised opening.",
+        draftStatus: "drafting",
       });
-      expect(edited.data.content).toBe("Revised opening.");
+      expect(edited.data).toMatchObject({
+        content: "Revised opening.",
+        wordCount: 2,
+        draftStatus: "drafting",
+      });
 
       const plotline = await rw.call<{ slug: string }>("create_plotline", {
         name: "The Ring",
@@ -657,6 +683,118 @@ describe("MCP endpoint (integration)", () => {
       expect(res.ok).toBe(true);
       const gone = await ro.call("get_entity", { entitySlug: "the-shire" });
       expect(gone.ok).toBe(false);
+    });
+
+    it("drafts a long scene in appended parts and reads it back a page at a time", async () => {
+      const work = await rw.call<{ slug: string }>("create_work", {
+        title: "The Long Draft",
+      });
+      const chapter = await rw.call<{ id: string }>("create_chapter", {
+        workSlug: work.data.slug,
+        title: "Opening",
+      });
+      const scene = await rw.call<{ id: string }>("create_scene", {
+        chapterId: chapter.data.id,
+        title: "Arrival",
+      });
+
+      // Each part is 600 five-letter words plus spaces: 3,600 characters.
+      const part = (word: string) => Array(600).fill(word).join(" ");
+      const first = await rw.call<{ wordCount: number }>(
+        "write_scene_manuscript",
+        { sceneId: scene.data.id, content: part("alpha") },
+      );
+      expect(first.ok, first.text).toBe(true);
+      expect(first.data.wordCount).toBe(600);
+      const second = await rw.call<{
+        id: string;
+        wordCount: number;
+        draftStatus: string;
+      }>("write_scene_manuscript", {
+        sceneId: scene.data.id,
+        content: part("omega"),
+        mode: "append",
+        draftStatus: "drafting",
+      });
+      expect(second.data).toMatchObject({
+        id: scene.data.id,
+        wordCount: 1200,
+        draftStatus: "drafting",
+      });
+      expect(second.data).not.toHaveProperty("content");
+
+      const whole = `${part("alpha")}\n\n${part("omega")}`;
+      const pages: string[] = [];
+      let offset: number | null = 0;
+      while (offset !== null) {
+        const page: {
+          ok: boolean;
+          text: string;
+          data: {
+            text: string;
+            nextOffset: number | null;
+            totalCharacters: number;
+          };
+        } = await ro.call("get_scene_manuscript", {
+          sceneId: scene.data.id,
+          offset,
+          maxCharacters: 2000,
+        });
+        expect(page.ok, page.text).toBe(true);
+        expect(page.data.totalCharacters).toBe(whole.length);
+        expect(page.data.text.length).toBeLessThanOrEqual(2000);
+        // Pages break between words, never inside one.
+        expect(page.data.text).toMatch(/^(alpha|omega|\n)/);
+        pages.push(page.data.text);
+        offset = page.data.nextOffset ?? null;
+      }
+      expect(pages.length).toBeGreaterThan(3);
+      expect(pages.join("")).toBe(whole);
+    });
+
+    it("reorders chapters and moves scenes through MCP", async () => {
+      const work = await rw.call<{ slug: string }>("create_work", {
+        title: "Order Book",
+      });
+      const one = await rw.call<{ id: string }>("create_chapter", {
+        workSlug: work.data.slug,
+        title: "One",
+      });
+      const two = await rw.call<{ id: string }>("create_chapter", {
+        workSlug: work.data.slug,
+        title: "Two",
+      });
+      const a = await rw.call<{ id: string }>("create_scene", {
+        chapterId: one.data.id,
+        title: "A",
+      });
+      const b = await rw.call<{ id: string }>("create_scene", {
+        chapterId: two.data.id,
+        title: "B",
+      });
+
+      const reordered = await rw.call<{ chapters: { title: string }[] }>(
+        "reorder_chapters",
+        { workSlug: work.data.slug, chapterIds: [two.data.id, one.data.id] },
+      );
+      expect(reordered.ok, reordered.text).toBe(true);
+      expect(reordered.data.chapters.map((c) => c.title)).toEqual([
+        "Two",
+        "One",
+      ]);
+
+      const moved = await rw.call<{ title: string }[]>("reorder_scenes", {
+        chapterId: two.data.id,
+        sceneIds: [a.data.id, b.data.id],
+      });
+      expect(moved.ok, moved.text).toBe(true);
+      expect(moved.data.map((s) => s.title)).toEqual(["A", "B"]);
+
+      const stale = await rw.call<{ error: string }>("reorder_scenes", {
+        chapterId: two.data.id,
+        sceneIds: [b.data.id],
+      });
+      expect(stale.ok).toBe(false);
     });
   });
 

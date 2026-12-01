@@ -1,0 +1,564 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
+import Link from "next/link";
+import { countWords } from "@loreum/references";
+import type { SceneDraftStatus } from "@loreum/types";
+import { Button } from "@loreum/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@loreum/ui/select";
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  PanelRightClose,
+  PanelRightOpen,
+} from "lucide-react";
+import { api, ApiError } from "@/lib/api";
+import { DRAFT_STATUSES, formatWords } from "@/lib/storyboard";
+import { clearDraft, readDraft, writeDraft } from "@/lib/manuscript-draft";
+import { LoadFailure } from "@/components/load-failure";
+import { InlineReferences } from "@/components/references/inline-references";
+import { ReferenceTextarea } from "@/components/references/reference-textarea";
+import { SignalDot } from "@/components/signal-panel";
+import type { OutlineScene } from "@/components/storyboard/scene-form";
+
+interface SceneDetail extends OutlineScene {
+  content: string | null;
+  contentHash: string;
+  updatedAt: string;
+  chapter: {
+    id: string;
+    title: string;
+    sequenceNumber: number;
+    work: { id: string; title: string; slug: string };
+  };
+  previousScene: { id: string; title: string | null } | null;
+  nextScene: { id: string; title: string | null } | null;
+}
+
+type SaveState =
+  | { kind: "idle" }
+  | { kind: "saving" }
+  | { kind: "error"; message: string; conflict: boolean };
+
+const OUTLINE_PANEL_KEY = "loreum:writing-outline-hidden";
+
+/**
+ * The writing view: one scene's prose in a wide editor, its outline beside
+ * it, and the previous and next scenes of the work.
+ *
+ * Saving is explicit (Save or Ctrl/Cmd+S, and before moving to another
+ * scene), so each save is one entry in the project history that can be
+ * undone. Unsaved text is kept in this browser until it is saved, and the
+ * page warns before closing with unsaved changes. A save is refused if the
+ * scene's text changed elsewhere since it was loaded.
+ */
+export default function WriteScenePage() {
+  const params = useParams<{
+    slug: string;
+    workSlug: string;
+    sceneId: string;
+  }>();
+  const router = useRouter();
+  const base = `/projects/${params.slug}/storyboard`;
+
+  const [scene, setScene] = useState<SceneDetail | null>(null);
+  // Why the scene in the URL failed to load, if it did. Keyed by id, so
+  // moving to another scene never shows the previous one's failure.
+  const [failure, setFailure] = useState<{
+    sceneId: string;
+    notFound: boolean;
+    message: string;
+  } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  const [text, setText] = useState("");
+  const [savedText, setSavedText] = useState("");
+  const [baseHash, setBaseHash] = useState("");
+  const [saveState, setSaveState] = useState<SaveState>({ kind: "idle" });
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [recovered, setRecovered] = useState<{
+    text: string;
+    at: string;
+    stale: boolean;
+  } | null>(null);
+  // Read once on mount; the panel renders only after the scene loads, so
+  // the server's render never depends on it.
+  const [outlineHidden, setOutlineHidden] = useState(() => {
+    try {
+      return window.localStorage.getItem(OUTLINE_PANEL_KEY) === "true";
+    } catch {
+      return false;
+    }
+  });
+
+  const dirty = text !== savedText;
+
+  const toggleOutline = () => {
+    setOutlineHidden((hidden) => {
+      try {
+        window.localStorage.setItem(OUTLINE_PANEL_KEY, String(!hidden));
+      } catch {
+        // Not remembered when storage is blocked.
+      }
+      return !hidden;
+    });
+  };
+
+  useEffect(() => {
+    let stale = false;
+    api<SceneDetail>(`${base}/scenes/${params.sceneId}`)
+      .then((loaded) => {
+        if (stale) return;
+        const content = loaded.content ?? "";
+        setScene(loaded);
+        setText(content);
+        setSavedText(content);
+        setBaseHash(loaded.contentHash);
+        setSaveState({ kind: "idle" });
+        setFailure(null);
+        const draft = readDraft(loaded.id);
+        if (draft && draft.text !== content) {
+          setRecovered({
+            text: draft.text,
+            at: draft.at,
+            stale: draft.baseHash !== loaded.contentHash,
+          });
+        } else {
+          setRecovered(null);
+          if (draft) clearDraft(loaded.id);
+        }
+      })
+      .catch((err: unknown) => {
+        if (stale) return;
+        setFailure({
+          sceneId: params.sceneId,
+          notFound: err instanceof ApiError && err.status === 404,
+          message:
+            err instanceof ApiError ? err.message : "Couldn't load this scene",
+        });
+      });
+    return () => {
+      stale = true;
+    };
+  }, [base, params.sceneId, attempt]);
+
+  // Keep unsaved text in this browser, a moment after typing stops.
+  useEffect(() => {
+    if (!scene || !dirty) return;
+    const timer = window.setTimeout(
+      () =>
+        writeDraft(scene.id, {
+          text,
+          baseHash,
+          at: new Date().toISOString(),
+        }),
+      400,
+    );
+    return () => window.clearTimeout(timer);
+  }, [scene, dirty, text, baseHash]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  const save = useCallback(async (): Promise<boolean> => {
+    if (!scene) return false;
+    if (!dirty) return true;
+    setSaveState({ kind: "saving" });
+    const sent = text;
+    try {
+      const updated = await api<SceneDetail>(`${base}/scenes/${scene.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ content: sent, baseContentHash: baseHash }),
+      });
+      setSavedText(sent);
+      setBaseHash(updated.contentHash);
+      setScene((prev) =>
+        prev ? { ...prev, wordCount: updated.wordCount } : prev,
+      );
+      setSaveState({ kind: "idle" });
+      setRecovered(null);
+      clearDraft(scene.id);
+      return true;
+    } catch (err) {
+      setSaveState({
+        kind: "error",
+        message:
+          err instanceof ApiError ? err.message : "Couldn't save. Try again.",
+        conflict: err instanceof ApiError && err.status === 409,
+      });
+      return false;
+    }
+  }, [scene, dirty, text, base, baseHash]);
+
+  // Ctrl/Cmd+S saves instead of opening the browser's save dialog.
+  const saveRef = useRef(save);
+  useEffect(() => {
+    saveRef.current = save;
+  }, [save]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        void saveRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const goTo = async (sceneId: string) => {
+    if (await save()) {
+      router.push(`${base}/works/${params.workSlug}/scenes/${sceneId}`);
+    }
+  };
+
+  const changeStatus = async (draftStatus: SceneDraftStatus) => {
+    if (!scene) return;
+    const previous = scene.draftStatus;
+    setScene({ ...scene, draftStatus });
+    setStatusError(null);
+    try {
+      await api(`${base}/scenes/${scene.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ draftStatus }),
+      });
+    } catch (err) {
+      setScene((prev) => (prev ? { ...prev, draftStatus: previous } : prev));
+      setStatusError(
+        err instanceof ApiError ? err.message : "Couldn't change the status",
+      );
+    }
+  };
+
+  const failed = failure?.sceneId === params.sceneId ? failure : null;
+  if (failed?.notFound) {
+    return (
+      <div className="flex items-center justify-center py-24">
+        <p className="text-muted-foreground">Scene not found</p>
+      </div>
+    );
+  }
+  if (failed) {
+    return (
+      <LoadFailure
+        message={failed.message}
+        onRetry={() => setAttempt((n) => n + 1)}
+      />
+    );
+  }
+  if (!scene || scene.id !== params.sceneId) {
+    return (
+      <div className="flex items-center justify-center py-24">
+        <p className="text-muted-foreground">Loading...</p>
+      </div>
+    );
+  }
+
+  const work = scene.chapter.work;
+  const workHref = `${base}/works/${work.slug}`;
+  const title = scene.title ?? "Untitled scene";
+  const liveWords = countWords(text);
+  const pov = scene.characters.find((c) => c.isPov);
+  const others = scene.characters.filter((c) => !c.isPov);
+
+  const saveLabel =
+    saveState.kind === "saving"
+      ? "Saving..."
+      : dirty
+        ? "Unsaved changes"
+        : "All changes saved";
+
+  return (
+    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+      <div className="sticky top-0 z-20 -mx-4 border-b bg-background/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <Link
+              href={workHref}
+              className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+            >
+              <ArrowLeft aria-hidden className="size-3.5" />
+              {work.title}
+            </Link>
+            <p className="eyebrow mt-1 flex items-center gap-2 text-muted-foreground">
+              <SignalDot />
+              Chapter {scene.chapter.sequenceNumber} · {scene.chapter.title}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className="font-mono text-xs text-muted-foreground"
+              aria-live="polite"
+            >
+              {formatWords(liveWords)}
+            </span>
+            <Select
+              value={scene.draftStatus}
+              onValueChange={(v) => v && changeStatus(v as SceneDraftStatus)}
+            >
+              <SelectTrigger aria-label="Draft status" className="w-32">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {DRAFT_STATUSES.map((s) => (
+                  <SelectItem key={s.value} value={s.value}>
+                    {s.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <span
+              className="hidden text-xs text-muted-foreground md:inline"
+              aria-live="polite"
+            >
+              {saveLabel}
+            </span>
+            <Button
+              onClick={() => void save()}
+              disabled={!dirty || saveState.kind === "saving"}
+            >
+              Save
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={toggleOutline}
+              aria-label={outlineHidden ? "Show outline" : "Hide outline"}
+              aria-pressed={!outlineHidden}
+            >
+              {outlineHidden ? <PanelRightOpen /> : <PanelRightClose />}
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {(saveState.kind === "error" || statusError) && (
+        <div
+          role="alert"
+          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 px-4 py-3 text-sm"
+        >
+          <span className="text-destructive">
+            {saveState.kind === "error" ? saveState.message : statusError}
+          </span>
+          {saveState.kind === "error" && saveState.conflict && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setAttempt((n) => n + 1)}
+            >
+              Reload scene
+            </Button>
+          )}
+        </div>
+      )}
+
+      {recovered && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm">
+          <span>
+            This browser kept unsaved text for this scene from{" "}
+            {new Date(recovered.at).toLocaleString()}.
+            {recovered.stale &&
+              " The saved scene changed after that, so restoring replaces the newer text when you save."}
+          </span>
+          <span className="flex gap-2">
+            <Button
+              size="sm"
+              onClick={() => {
+                setText(recovered.text);
+                setRecovered(null);
+              }}
+            >
+              Restore unsaved text
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                clearDraft(scene.id);
+                setRecovered(null);
+              }}
+            >
+              Discard it
+            </Button>
+          </span>
+        </div>
+      )}
+
+      <div
+        className={
+          outlineHidden
+            ? "mt-8"
+            : "mt-8 grid gap-10 lg:grid-cols-[minmax(0,1fr)_18rem]"
+        }
+      >
+        <div className="mx-auto w-full max-w-[72ch]">
+          <h1 className="text-[clamp(1.6rem,3vw,2.2rem)] leading-tight tracking-[-0.03em]">
+            {title}
+          </h1>
+          <ReferenceTextarea
+            projectSlug={params.slug}
+            aria-label={`Manuscript of ${title}`}
+            value={text}
+            onValueChange={setText}
+            rows={24}
+            placeholder="Start writing. Type [[ to link a character, place, or event."
+            className="mt-6 min-h-[60vh] resize-y border-0 bg-transparent px-0 text-[1.0625rem] leading-8 shadow-none focus-visible:ring-0 dark:bg-transparent"
+          />
+          <nav
+            aria-label="Scenes"
+            className="mt-10 flex items-center justify-between gap-4 border-t pt-6"
+          >
+            {scene.previousScene ? (
+              <Button
+                variant="ghost"
+                onClick={() => void goTo(scene.previousScene!.id)}
+              >
+                <ChevronLeft />
+                <span className="truncate">
+                  {scene.previousScene.title ?? "Untitled scene"}
+                </span>
+              </Button>
+            ) : (
+              <span />
+            )}
+            {scene.nextScene ? (
+              <Button
+                variant="ghost"
+                onClick={() => void goTo(scene.nextScene!.id)}
+              >
+                <span className="truncate">
+                  {scene.nextScene.title ?? "Untitled scene"}
+                </span>
+                <ChevronRight />
+              </Button>
+            ) : (
+              <span />
+            )}
+          </nav>
+        </div>
+
+        {!outlineHidden && (
+          <aside aria-label="Scene outline" className="text-sm">
+            <div className="space-y-5 lg:sticky lg:top-24">
+              <div>
+                <p className="eyebrow text-muted-foreground">Outline</p>
+                {scene.description ? (
+                  <p className="mt-2 leading-relaxed">
+                    <InlineReferences
+                      projectSlug={params.slug}
+                      text={scene.description}
+                    />
+                  </p>
+                ) : (
+                  <p className="mt-2 text-muted-foreground">
+                    No description yet.
+                  </p>
+                )}
+              </div>
+              <dl className="divide-y rounded-xl border">
+                <OutlineFact label="POV">
+                  {pov ? (
+                    <Link
+                      className="hover:underline"
+                      href={`/projects/${params.slug}/entities/characters/${pov.entity.slug}`}
+                    >
+                      {pov.entity.name}
+                    </Link>
+                  ) : null}
+                </OutlineFact>
+                <OutlineFact label="Location">
+                  {scene.location ? (
+                    <Link
+                      className="hover:underline"
+                      href={`/projects/${params.slug}/entities/locations/${scene.location.slug}`}
+                    >
+                      {scene.location.name}
+                    </Link>
+                  ) : null}
+                </OutlineFact>
+                <OutlineFact label="Characters">
+                  {others.length
+                    ? others.map((c, i) => (
+                        <span key={c.entityId}>
+                          {i > 0 && ", "}
+                          <Link
+                            className="hover:underline"
+                            href={`/projects/${params.slug}/entities/characters/${c.entity.slug}`}
+                          >
+                            {c.entity.name}
+                          </Link>
+                        </span>
+                      ))
+                    : null}
+                </OutlineFact>
+                <OutlineFact label="Plotline">
+                  {scene.plotline ? (
+                    <Link
+                      className="hover:underline"
+                      href={`${base}/plotlines/${scene.plotline.slug}`}
+                    >
+                      {scene.plotline.name}
+                    </Link>
+                  ) : null}
+                </OutlineFact>
+                <OutlineFact label="Timeline event">
+                  {scene.timelineEvent?.name ?? null}
+                </OutlineFact>
+                <OutlineFact label="Saved words">
+                  {scene.wordCount.toLocaleString("en-US")}
+                </OutlineFact>
+              </dl>
+              {scene.styleNotes && (
+                <div>
+                  <p className="eyebrow text-muted-foreground">Style notes</p>
+                  <p className="mt-2 leading-relaxed text-muted-foreground">
+                    <InlineReferences
+                      projectSlug={params.slug}
+                      text={scene.styleNotes}
+                    />
+                  </p>
+                </div>
+              )}
+              <p className="text-xs text-muted-foreground">
+                Edit the outline from the{" "}
+                <Link href={workHref} className="underline">
+                  work page
+                </Link>
+                .
+              </p>
+            </div>
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function OutlineFact({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-baseline justify-between gap-4 px-3 py-2">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="text-right font-medium">
+        {children ?? <span className="text-muted-foreground">None</span>}
+      </dd>
+    </div>
+  );
+}

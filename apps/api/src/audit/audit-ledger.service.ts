@@ -34,12 +34,14 @@ import {
   compactForStorage,
   deleteCreated,
   expandStored,
+  isOutlineModel,
   isReversible,
   LedgerModel,
   lockRecord,
   lockRenames,
   RecordSnapshot,
   restoreDeleted,
+  restoreOutline,
   restoreUpdated,
   StoredRestore,
   Table,
@@ -269,7 +271,7 @@ export class AuditLedgerService {
         targetId: input.targetId,
         beforeData: json(beforeView),
         afterData: json(viewOf(after)),
-        restoreData: restoreDataFor(input.operation, before, beforeView),
+        restoreData: restoreDataFor(input.operation, before, beforeView, after),
         reversible,
         actorType: actor.type,
         actorId: actor.id,
@@ -472,8 +474,16 @@ function restoreDataFor(
   operation: LedgerChange,
   before: RecordSnapshot | null,
   beforeView: Record<string, unknown> | null,
+  after: RecordSnapshot | null,
 ): Prisma.InputJsonValue | typeof Prisma.DbNull {
   if (operation === "CREATE" || !before) return Prisma.DbNull;
+  if (isOutlineModel(before.model)) {
+    // An outline undo checks the order is still the one this change made.
+    return {
+      ...before,
+      expectedRows: after?.rows ?? {},
+    } as unknown as Prisma.InputJsonValue;
+  }
   return compactForStorage(
     before,
     beforeView,
@@ -640,13 +650,20 @@ async function reverseEntry(tx: Tx, entry: EntryRow, actor: AuditContext) {
       await deleteCreated(tx, current);
       break;
     case "UPDATE":
-      await restoreUpdated(tx, restore!);
+      if (isOutlineModel(entry.targetModel)) {
+        await restoreOutline(tx, ref, restore!);
+      } else {
+        await restoreUpdated(tx, restore!);
+      }
       break;
     case "DELETE":
       await restoreDeleted(tx, restore!);
       break;
   }
-  if (restore) await reindexRestored(tx, entry.projectId, restore);
+  // An outline restore moves records without changing their text.
+  if (restore && !isOutlineModel(entry.targetModel)) {
+    await reindexRestored(tx, entry.projectId, restore);
+  }
 
   return tx.ledgerEntry.update({
     where: { id: undoEntry.id },

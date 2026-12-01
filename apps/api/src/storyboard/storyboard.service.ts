@@ -1,12 +1,15 @@
+import { createHash } from "crypto";
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import { countWords } from "@loreum/references";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
-import { Tx } from "../audit/record-snapshot";
+import { lockRecord, Tx } from "../audit/record-snapshot";
 import { generateUniqueSlug } from "../common/utils/slug";
 import {
   assertSceneInProject,
@@ -26,6 +29,22 @@ import { UpdatePlotPointDto } from "./dto/update-plot-point.dto";
 import { UpdateWorkDto } from "./dto/update-work.dto";
 import { UpdateChapterDto } from "./dto/update-chapter.dto";
 import { UpdateSceneDto } from "./dto/update-scene.dto";
+import type { SceneDraftStatus } from "./dto/scene-draft-status";
+import { assertCompleteOrder } from "./reorder";
+
+/** Hex SHA-256 of a scene's content, as clients send it in baseContentHash. */
+export function contentHash(content: string | null): string {
+  return createHash("sha256")
+    .update(content ?? "", "utf8")
+    .digest("hex");
+}
+
+export interface ManuscriptWrite {
+  content: string;
+  /** "replace" swaps the whole text; "append" adds to the end. */
+  mode: "replace" | "append";
+  draftStatus?: SceneDraftStatus;
+}
 
 const plotPointInclude = {
   scene: { select: { id: true, title: true } },
@@ -56,6 +75,21 @@ const workInclude = {
     orderBy: { sequenceNumber: "asc" as const },
     include: { _count: { select: { scenes: true } } },
   },
+};
+
+/** Scene list fields: everything but the manuscript prose. */
+const sceneListInclude = {
+  plotline: { select: { id: true, name: true, slug: true } },
+  timelineEvent: { select: { id: true, name: true, date: true } },
+  characters: {
+    select: {
+      entityId: true,
+      role: true,
+      isPov: true,
+      entity: { select: { id: true, name: true, slug: true } },
+    },
+  },
+  location: { select: { id: true, name: true, slug: true } },
 };
 
 @Injectable()
@@ -94,7 +128,81 @@ export class StoryboardService {
       }),
     ]);
 
-    return { plotlines, works };
+    const counts = await this.chapterWordCounts(
+      this.prisma,
+      works.flatMap((w) => w.chapters.map((c) => c.id)),
+    );
+    return {
+      plotlines,
+      works: works.map((work) => {
+        const chapters = work.chapters.map((c) => ({
+          ...c,
+          wordCount: counts.get(c.id) ?? 0,
+        }));
+        return {
+          ...work,
+          chapters,
+          wordCount: chapters.reduce((sum, c) => sum + c.wordCount, 0),
+        };
+      }),
+    };
+  }
+
+  // ── Word counts ──
+
+  /** Sum of scene word counts per chapter; chapters without scenes are absent. */
+  private async chapterWordCounts(
+    db: Tx,
+    chapterIds: string[],
+  ): Promise<Map<string, number>> {
+    if (!chapterIds.length) return new Map();
+    const sums = await db.scene.groupBy({
+      by: ["chapterId"],
+      where: { chapterId: { in: chapterIds } },
+      _sum: { wordCount: true },
+    });
+    return new Map(sums.map((s) => [s.chapterId, s._sum.wordCount ?? 0]));
+  }
+
+  private async withWordCounts<W extends { chapters: { id: string }[] }>(
+    db: Tx,
+    work: W,
+  ) {
+    const counts = await this.chapterWordCounts(
+      db,
+      work.chapters.map((c) => c.id),
+    );
+    const chapters = work.chapters.map((c) => ({
+      ...c,
+      wordCount: counts.get(c.id) ?? 0,
+    }));
+    return {
+      ...work,
+      chapters,
+      wordCount: chapters.reduce((sum, c) => sum + c.wordCount, 0),
+    };
+  }
+
+  // ── Ordering locks ──
+  // Every write of chapter or scene positions in a work takes the work's
+  // outline lock, as a reorder and the undo of one do, so an undo's "is the
+  // order unchanged?" check can't race a concurrent move. Plot points take
+  // their plotline's.
+
+  private lockWorkOutline(tx: Tx, projectId: string, workId: string) {
+    return lockRecord(tx, {
+      projectId,
+      model: "WorkOutline",
+      targetId: workId,
+    });
+  }
+
+  private lockPlotlineOutline(tx: Tx, projectId: string, plotlineId: string) {
+    return lockRecord(tx, {
+      projectId,
+      model: "PlotlineOutline",
+      targetId: plotlineId,
+    });
   }
 
   // ── Slug resolution ──
@@ -284,6 +392,7 @@ export class StoryboardService {
         select: { id: true },
       });
       if (!plotline) throw new NotFoundException("Plotline not found");
+      await this.lockPlotlineOutline(tx, projectId, plotline.id);
       await assertSceneInProject(tx, projectId, dto.sceneId);
       await assertTimelineEventInProject(tx, projectId, dto.timelineEventId);
 
@@ -345,10 +454,13 @@ export class StoryboardService {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const point = await tx.plotPoint.findFirst({
         where: { id, plotline: { projectId } },
-        select: { id: true },
+        select: { id: true, plotlineId: true },
       });
       if (!point) throw new NotFoundException("Plot point not found");
       const before = await ledger.capture(projectId, "PlotPoint", id, "update");
+      if (dto.sequenceNumber !== undefined) {
+        await this.lockPlotlineOutline(tx, projectId, point.plotlineId);
+      }
       await assertSceneInProject(tx, projectId, dto.sceneId);
       await assertTimelineEventInProject(tx, projectId, dto.timelineEventId);
 
@@ -406,10 +518,11 @@ export class StoryboardService {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
       const point = await tx.plotPoint.findFirst({
         where: { id, plotline: { projectId } },
-        select: { id: true },
+        select: { id: true, plotlineId: true },
       });
       if (!point) throw new NotFoundException("Plot point not found");
       const before = await ledger.capture(projectId, "PlotPoint", id, "delete");
+      await this.lockPlotlineOutline(tx, projectId, point.plotlineId);
 
       await tx.plotPoint.delete({ where: { id } });
 
@@ -421,6 +534,59 @@ export class StoryboardService {
         before,
       });
     });
+  }
+
+  /**
+   * Puts a plotline's plot points in the given order (numbered 1..n) as one
+   * undoable change.
+   */
+  async reorderPlotPoints(
+    projectId: string,
+    plotlineSlug: string,
+    plotPointIds: string[],
+    audit?: AuditContext,
+  ) {
+    await this.auditLedger.transact(audit, async (tx, ledger) => {
+      const plotline = await tx.plotline.findUnique({
+        where: { projectId_slug: { projectId, slug: plotlineSlug } },
+        select: { id: true },
+      });
+      if (!plotline) throw new NotFoundException("Plotline not found");
+      const before = await ledger.capture(
+        projectId,
+        "PlotlineOutline",
+        plotline.id,
+        "update",
+      );
+      const points = await tx.plotPoint.findMany({
+        where: { plotlineId: plotline.id },
+        select: { id: true, sequenceNumber: true },
+      });
+      const ids = new Set(points.map((p) => p.id));
+      assertCompleteOrder(plotPointIds, ids, ids, {
+        one: "plot point",
+        many: "plot points",
+        parent: "plotline",
+      });
+
+      const position = new Map(points.map((p) => [p.id, p.sequenceNumber]));
+      for (const [index, id] of plotPointIds.entries()) {
+        if (position.get(id) === index + 1) continue;
+        await tx.plotPoint.update({
+          where: { id },
+          data: { sequenceNumber: index + 1 },
+        });
+      }
+
+      await ledger.record({
+        projectId,
+        operation: "UPDATE",
+        model: "PlotlineOutline",
+        targetId: plotline.id,
+        before,
+      });
+    });
+    return this.findPlotlineBySlug(projectId, plotlineSlug);
   }
 
   // ── Works ──
@@ -458,22 +624,81 @@ export class StoryboardService {
   }
 
   async findAllWorks(projectId: string) {
-    return this.prisma.work.findMany({
+    const works = await this.prisma.work.findMany({
       where: { projectId },
       orderBy: { releaseOrder: "asc" },
       include: {
         _count: { select: { chapters: true } },
+        chapters: { select: { id: true } },
       },
     });
+    const counts = await this.chapterWordCounts(
+      this.prisma,
+      works.flatMap((w) => w.chapters.map((c) => c.id)),
+    );
+    return works.map(({ chapters, ...work }) => ({
+      ...work,
+      wordCount: chapters.reduce((sum, c) => sum + (counts.get(c.id) ?? 0), 0),
+    }));
   }
 
+  /** A work with its chapters, each with its scene count and word count. */
   async findWorkBySlug(projectId: string, slug: string, db: Tx = this.prisma) {
     const work = await db.work.findUnique({
       where: { projectId_slug: { projectId, slug } },
       include: workInclude,
     });
     if (!work) throw new NotFoundException("Work not found");
-    return work;
+    return this.withWordCounts(db, work);
+  }
+
+  /**
+   * A work's manuscript in reading order: chapters with their scenes' prose
+   * and word counts, optionally one chapter only.
+   */
+  async getManuscript(projectId: string, workSlug: string, chapterId?: string) {
+    const work = await this.prisma.work.findUnique({
+      where: { projectId_slug: { projectId, slug: workSlug } },
+      select: {
+        id: true,
+        title: true,
+        slug: true,
+        status: true,
+        chapters: {
+          ...(chapterId ? { where: { id: chapterId } } : {}),
+          orderBy: { sequenceNumber: "asc" },
+          select: {
+            id: true,
+            title: true,
+            sequenceNumber: true,
+            scenes: {
+              orderBy: { sequenceNumber: "asc" },
+              select: {
+                id: true,
+                title: true,
+                sequenceNumber: true,
+                draftStatus: true,
+                wordCount: true,
+                content: true,
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!work) throw new NotFoundException("Work not found");
+    if (chapterId && !work.chapters.length) {
+      throw new NotFoundException("Chapter not found");
+    }
+    const chapters = work.chapters.map((chapter) => ({
+      ...chapter,
+      wordCount: chapter.scenes.reduce((sum, s) => sum + s.wordCount, 0),
+    }));
+    return {
+      ...work,
+      chapters,
+      wordCount: chapters.reduce((sum, c) => sum + c.wordCount, 0),
+    };
   }
 
   async updateWork(
@@ -497,6 +722,9 @@ export class StoryboardService {
           ...(dto.title !== undefined && { title: dto.title, slug: newSlug }),
           ...(dto.synopsis !== undefined && { synopsis: dto.synopsis }),
           ...(dto.status !== undefined && { status: dto.status }),
+          ...(dto.publishManuscript !== undefined && {
+            publishManuscript: dto.publishManuscript,
+          }),
         },
         include: workInclude,
       });
@@ -509,7 +737,7 @@ export class StoryboardService {
         before,
       });
 
-      return updated;
+      return this.withWordCounts(tx, updated);
     });
   }
 
@@ -540,6 +768,7 @@ export class StoryboardService {
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const work = await this.findWorkBySlug(projectId, workSlug, tx);
+      await this.lockWorkOutline(tx, projectId, work.id);
 
       const created = await tx.chapter.create({
         data: {
@@ -577,8 +806,11 @@ export class StoryboardService {
     audit?: AuditContext,
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      await this.findChapter(tx, projectId, id);
+      const chapter = await this.findChapter(tx, projectId, id);
       const before = await ledger.capture(projectId, "Chapter", id, "update");
+      if (dto.sequenceNumber !== undefined) {
+        await this.lockWorkOutline(tx, projectId, chapter.workId);
+      }
 
       const updated = await tx.chapter.update({
         where: { id },
@@ -606,8 +838,9 @@ export class StoryboardService {
 
   async deleteChapter(projectId: string, id: string, audit?: AuditContext) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
-      await this.findChapter(tx, projectId, id);
+      const chapter = await this.findChapter(tx, projectId, id);
       const before = await ledger.capture(projectId, "Chapter", id, "delete");
+      await this.lockWorkOutline(tx, projectId, chapter.workId);
 
       await tx.chapter.delete({ where: { id } });
 
@@ -621,6 +854,138 @@ export class StoryboardService {
     });
   }
 
+  /**
+   * Puts a work's chapters in the given order (numbered 1..n) as one undoable
+   * change.
+   */
+  async reorderChapters(
+    projectId: string,
+    workSlug: string,
+    chapterIds: string[],
+    audit?: AuditContext,
+  ) {
+    await this.auditLedger.transact(audit, async (tx, ledger) => {
+      const work = await tx.work.findUnique({
+        where: { projectId_slug: { projectId, slug: workSlug } },
+        select: { id: true },
+      });
+      if (!work) throw new NotFoundException("Work not found");
+      const before = await ledger.capture(
+        projectId,
+        "WorkOutline",
+        work.id,
+        "update",
+      );
+      const chapters = await tx.chapter.findMany({
+        where: { workId: work.id },
+        select: { id: true, sequenceNumber: true },
+      });
+      const ids = new Set(chapters.map((c) => c.id));
+      assertCompleteOrder(chapterIds, ids, ids, {
+        one: "chapter",
+        many: "chapters",
+        parent: "work",
+      });
+
+      const position = new Map(chapters.map((c) => [c.id, c.sequenceNumber]));
+      for (const [index, id] of chapterIds.entries()) {
+        if (position.get(id) === index + 1) continue;
+        await tx.chapter.update({
+          where: { id },
+          data: { sequenceNumber: index + 1 },
+        });
+      }
+
+      await ledger.record({
+        projectId,
+        operation: "UPDATE",
+        model: "WorkOutline",
+        targetId: work.id,
+        before,
+      });
+    });
+    return this.findWorkBySlug(projectId, workSlug);
+  }
+
+  /**
+   * Puts a chapter's scenes in the given order (numbered 1..n) as one
+   * undoable change. Listing a scene from another chapter of the same work
+   * moves it here; the chapters it leaves are renumbered 1..n in their
+   * existing order. Returns the chapter's scenes.
+   */
+  async reorderScenes(
+    projectId: string,
+    chapterId: string,
+    sceneIds: string[],
+    audit?: AuditContext,
+  ) {
+    await this.auditLedger.transact(audit, async (tx, ledger) => {
+      const chapter = await this.findChapter(tx, projectId, chapterId);
+      const before = await ledger.capture(
+        projectId,
+        "WorkOutline",
+        chapter.workId,
+        "update",
+      );
+      const scenes = await tx.scene.findMany({
+        where: { chapter: { workId: chapter.workId } },
+        select: { id: true, chapterId: true, sequenceNumber: true },
+        orderBy: [{ sequenceNumber: "asc" }, { id: "asc" }],
+      });
+      assertCompleteOrder(
+        sceneIds,
+        new Set(scenes.map((s) => s.id)),
+        new Set(
+          scenes.filter((s) => s.chapterId === chapterId).map((s) => s.id),
+        ),
+        { one: "scene", many: "scenes", parent: "chapter", scope: "work" },
+      );
+
+      const listed = new Set(sceneIds);
+      const target = new Map<string, { chapterId: string; seq: number }>();
+      sceneIds.forEach((id, index) =>
+        target.set(id, { chapterId, seq: index + 1 }),
+      );
+      // Chapters that lose scenes close the gaps, keeping their order.
+      const sources = new Set(
+        scenes
+          .filter((s) => listed.has(s.id) && s.chapterId !== chapterId)
+          .map((s) => s.chapterId),
+      );
+      for (const source of sources) {
+        scenes
+          .filter((s) => s.chapterId === source && !listed.has(s.id))
+          .forEach((s, index) =>
+            target.set(s.id, { chapterId: source, seq: index + 1 }),
+          );
+      }
+
+      for (const scene of scenes) {
+        const next = target.get(scene.id);
+        if (
+          !next ||
+          (next.chapterId === scene.chapterId &&
+            next.seq === scene.sequenceNumber)
+        ) {
+          continue;
+        }
+        await tx.scene.update({
+          where: { id: scene.id },
+          data: { chapterId: next.chapterId, sequenceNumber: next.seq },
+        });
+      }
+
+      await ledger.record({
+        projectId,
+        operation: "UPDATE",
+        model: "WorkOutline",
+        targetId: chapter.workId,
+        before,
+      });
+    });
+    return this.findScenesByChapter(projectId, chapterId);
+  }
+
   // ── Scenes ──
 
   async createScene(
@@ -629,7 +994,8 @@ export class StoryboardService {
     audit?: AuditContext,
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      await this.findChapter(tx, projectId, dto.chapterId);
+      const chapter = await this.findChapter(tx, projectId, dto.chapterId);
+      await this.lockWorkOutline(tx, projectId, chapter.workId);
       await assertTimelineEventInProject(tx, projectId, dto.timelineEventId);
 
       const plotlineId = dto.plotlineSlug
@@ -665,6 +1031,8 @@ export class StoryboardService {
           title: dto.title,
           description: dto.description,
           content: dto.content,
+          wordCount: countWords(dto.content),
+          draftStatus: dto.draftStatus,
           styleNotes: dto.styleNotes,
           plotlineId,
           locationId,
@@ -694,10 +1062,15 @@ export class StoryboardService {
     });
   }
 
+  /**
+   * One scene with its manuscript, its chapter and work, and the scenes
+   * before and after it in the work's reading order (across chapters).
+   */
   async findSceneById(projectId: string, id: string) {
     const scene = await this.prisma.scene.findFirst({
       where: { id, chapter: { work: { projectId } } },
       include: {
+        ...sceneListInclude,
         chapter: {
           select: {
             id: true,
@@ -706,47 +1079,64 @@ export class StoryboardService {
             work: { select: { id: true, title: true, slug: true } },
           },
         },
-        plotline: { select: { id: true, name: true, slug: true } },
-        location: { select: { id: true, name: true, slug: true } },
-        characters: {
-          select: {
-            role: true,
-            isPov: true,
-            entity: { select: { id: true, name: true, slug: true } },
-          },
-        },
       },
     });
     if (!scene) throw new NotFoundException("Scene not found");
-    return scene;
+
+    const order = await this.prisma.scene.findMany({
+      where: { chapter: { workId: scene.chapter.work.id } },
+      orderBy: [
+        { chapter: { sequenceNumber: "asc" } },
+        { chapterId: "asc" },
+        { sequenceNumber: "asc" },
+        { id: "asc" },
+      ],
+      select: { id: true, title: true, sequenceNumber: true },
+    });
+    const at = order.findIndex((s) => s.id === id);
+    return {
+      ...scene,
+      contentHash: contentHash(scene.content),
+      previousScene: order[at - 1] ?? null,
+      nextScene: order[at + 1] ?? null,
+    };
   }
 
+  /** A chapter's scenes in order, without their manuscript prose. */
   async findScenesByChapter(projectId: string, chapterId: string) {
     return this.prisma.scene.findMany({
       where: { chapterId, chapter: { work: { projectId } } },
       orderBy: { sequenceNumber: "asc" },
-      include: {
-        plotline: { select: { id: true, name: true, slug: true } },
-        timelineEvent: { select: { id: true, name: true, date: true } },
-        characters: {
-          select: {
-            entityId: true,
-            role: true,
-            isPov: true,
-            entity: { select: { id: true, name: true, slug: true } },
-          },
-        },
-        location: { select: { id: true, name: true, slug: true } },
-      },
+      omit: { content: true },
+      include: sceneListInclude,
     });
   }
 
-  private async assertSceneExists(db: Tx, projectId: string, id: string) {
+  /**
+   * Every scene of a work without its prose, ordered by chapter and position,
+   * so a client can show and rearrange the whole outline at once.
+   */
+  async findScenesByWork(projectId: string, workId: string) {
+    return this.prisma.scene.findMany({
+      where: { chapter: { workId, work: { projectId } } },
+      orderBy: [
+        { chapter: { sequenceNumber: "asc" } },
+        { chapterId: "asc" },
+        { sequenceNumber: "asc" },
+        { id: "asc" },
+      ],
+      omit: { content: true },
+      include: sceneListInclude,
+    });
+  }
+
+  private async findSceneParent(db: Tx, projectId: string, id: string) {
     const scene = await db.scene.findFirst({
       where: { id, chapter: { work: { projectId } } },
-      select: { id: true },
+      select: { id: true, chapter: { select: { workId: true } } },
     });
     if (!scene) throw new NotFoundException("Scene not found");
+    return { workId: scene.chapter.workId };
   }
 
   async updateScene(
@@ -756,14 +1146,33 @@ export class StoryboardService {
     audit?: AuditContext,
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      await this.assertSceneExists(tx, projectId, id);
+      const { workId } = await this.findSceneParent(tx, projectId, id);
       const before = await ledger.capture(projectId, "Scene", id, "update");
+      if (dto.sequenceNumber !== undefined) {
+        await this.lockWorkOutline(tx, projectId, workId);
+      }
+      if (dto.baseContentHash !== undefined) {
+        // Read under the scene's lock, so no other save lands in between.
+        const stored = await tx.scene.findUniqueOrThrow({
+          where: { id },
+          select: { content: true },
+        });
+        if (contentHash(stored.content) !== dto.baseContentHash) {
+          throw new ConflictException(
+            "This scene's text changed since you opened it, in another tab or through MCP. Copy your changes, reload the scene, and merge them.",
+          );
+        }
+      }
       await assertTimelineEventInProject(tx, projectId, dto.timelineEventId);
 
       const data: Record<string, unknown> = {};
       if (dto.title !== undefined) data.title = dto.title;
       if (dto.description !== undefined) data.description = dto.description;
-      if (dto.content !== undefined) data.content = dto.content;
+      if (dto.content !== undefined) {
+        data.content = dto.content;
+        data.wordCount = countWords(dto.content);
+      }
+      if (dto.draftStatus !== undefined) data.draftStatus = dto.draftStatus;
       if (dto.styleNotes !== undefined) data.styleNotes = dto.styleNotes;
       if (dto.sequenceNumber !== undefined)
         data.sequenceNumber = dto.sequenceNumber;
@@ -841,17 +1250,71 @@ export class StoryboardService {
       });
 
       // Read last, so the response reflects the character rows written above.
-      return tx.scene.findUniqueOrThrow({
+      const updated = await tx.scene.findUniqueOrThrow({
         where: { id },
         include: sceneInclude,
+      });
+      return { ...updated, contentHash: contentHash(updated.content) };
+    });
+  }
+
+  /**
+   * Replaces or extends a scene's manuscript as one ledger entry. Append
+   * reads the stored text under the scene's lock, so two appends never lose
+   * each other's text. Returns the scene without its prose.
+   */
+  async writeManuscript(
+    projectId: string,
+    id: string,
+    write: ManuscriptWrite,
+    audit?: AuditContext,
+  ) {
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      await this.findSceneParent(tx, projectId, id);
+      const before = await ledger.capture(projectId, "Scene", id, "update");
+      const stored = await tx.scene.findUniqueOrThrow({
+        where: { id },
+        select: { content: true },
+      });
+      const content =
+        write.mode === "append" && stored.content
+          ? `${stored.content.replace(/\s+$/, "")}\n\n${write.content.replace(/^\s+/, "")}`
+          : write.content;
+      await tx.scene.update({
+        where: { id },
+        data: {
+          content,
+          wordCount: countWords(content),
+          ...(write.draftStatus !== undefined && {
+            draftStatus: write.draftStatus,
+          }),
+        },
+      });
+      await ledger.record({
+        projectId,
+        operation: "UPDATE",
+        model: "Scene",
+        targetId: id,
+        before,
+      });
+      return tx.scene.findUniqueOrThrow({
+        where: { id },
+        select: {
+          id: true,
+          title: true,
+          draftStatus: true,
+          wordCount: true,
+          updatedAt: true,
+        },
       });
     });
   }
 
   async deleteScene(projectId: string, id: string, audit?: AuditContext) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
-      await this.assertSceneExists(tx, projectId, id);
+      const { workId } = await this.findSceneParent(tx, projectId, id);
       const before = await ledger.capture(projectId, "Scene", id, "delete");
+      await this.lockWorkOutline(tx, projectId, workId);
 
       await tx.scene.delete({ where: { id } });
 

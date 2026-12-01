@@ -30,7 +30,8 @@ export default function StoryboardDocsPage() {
       <P>
         Plot points are the ordered beats of a plotline. Each one can name the
         entities involved, a location, the timeline event it happens during, and
-        the scene that tells it.
+        the scene that tells it. Drag a plot point by its handle to reorder it,
+        or use Move up and Move down in its menu.
       </P>
 
       <H2 id="works">Works and chapters</H2>
@@ -50,7 +51,20 @@ export default function StoryboardDocsPage() {
           ["complete", "Finished"],
         ]}
       />
-      <P>Chapters belong to a work and are ordered within it.</P>
+      <P>
+        Chapters belong to a work and are ordered within it. Drag chapters and
+        scenes by their handles to reorder them, and drag a scene into another
+        chapter to move it there. From the keyboard, focus a handle, press Space
+        to pick the item up, move it with the arrow keys, and press Space again
+        to drop it; each row's menu also has Move up, Move down, and, for
+        scenes, Move to another chapter.
+      </P>
+      <P>
+        Each reorder is one entry in the{" "}
+        <DocLink href="/docs/change-history">change history</DocLink>, so one
+        undo puts the whole previous order back. An undo is refused if the order
+        has changed again since, for example after a scene was added.
+      </P>
 
       <H2 id="scenes">Scenes</H2>
       <P>A scene belongs to a chapter and records:</P>
@@ -64,9 +78,42 @@ export default function StoryboardDocsPage() {
             <DocLink href="/docs/style-guide">style guide</DocLink> for this
             scene, such as a dream told in present tense
           </>,
-          "Its prose, which AI clients can draft and revise",
+          "Its manuscript: the prose itself, with its word count and a draft status of outline, drafting, revising, or final",
         ]}
       />
+
+      <H2 id="manuscript">Writing the manuscript</H2>
+      <P>
+        Open a scene from its work to write it. The writing view gives the prose
+        a wide editor and keeps the scene&apos;s outline, POV, location, and
+        characters in a side panel you can hide. Type <Code>[[</Code> to link a
+        character, place, or event, as in any other text field.
+      </P>
+      <P>
+        Saving is explicit: use Save or Ctrl+S (Cmd+S on a Mac). Moving to the
+        previous or next scene saves first. Each save is one entry in the change
+        history, so you can undo back to an earlier version of the scene. Until
+        you save, your browser keeps a copy of the unsaved text, and the page
+        offers to restore it if you come back after closing the tab. If the
+        scene&apos;s text changed somewhere else since you opened it, such as in
+        another tab or through MCP, the save is refused rather than overwriting
+        that change.
+      </P>
+      <P>
+        Word counts are computed from the prose on every save and add up per
+        chapter and per work. A reference counts as the words it shows, and
+        Markdown symbols are not counted. Read manuscript on a work, or Read
+        chapter on a chapter, shows the scenes as one continuous text with
+        chapter headings and totals.
+      </P>
+      <H3 id="manuscript-privacy">Manuscripts and the public wiki</H3>
+      <P>
+        Manuscript text is private by default, even in a public world: the{" "}
+        <DocLink href="/docs/public-wiki">public wiki</DocLink> shows chapter
+        and scene titles and descriptions, never the prose. To share a
+        work&apos;s text, use Publish manuscript on the work page. References
+        inside published prose are not listed in the wiki&apos;s backlinks.
+      </P>
 
       <H2 id="ai">From an AI client</H2>
       <List
@@ -74,13 +121,20 @@ export default function StoryboardDocsPage() {
           <>
             <Code>get_storyboard</Code>, <Code>get_plotline</Code>,{" "}
             <Code>get_work</Code>, and <Code>list_scenes</Code> read the
-            storyboard.
+            storyboard, and <Code>get_scene_manuscript</Code> reads a
+            scene&apos;s prose a page at a time.
           </>,
           <>
             <Code>create_plotline</Code>, <Code>create_plot_point</Code>,{" "}
             <Code>update_plot_point</Code>, <Code>create_work</Code>,{" "}
             <Code>create_chapter</Code>, <Code>create_scene</Code>, and{" "}
             <Code>update_scene</Code> change it.
+          </>,
+          <>
+            <Code>write_scene_manuscript</Code> replaces a scene&apos;s prose or
+            appends to it, and <Code>reorder_chapters</Code>,{" "}
+            <Code>reorder_scenes</Code>, and <Code>reorder_plot_points</Code>{" "}
+            change the order.
           </>,
         ]}
       />

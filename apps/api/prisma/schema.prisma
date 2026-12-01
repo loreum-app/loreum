@@ -579,6 +579,9 @@ model Work {
   releaseOrder       Int
   synopsis           String?            @db.Text
   status             String             @default("concept")
+  /// Serves the scenes' manuscript text on the public wiki. Off by default:
+  /// prose stays private until the author publishes it.
+  publishManuscript  Boolean            @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -615,7 +618,11 @@ model Scene {
   title           String?
   sequenceNumber  Int
   description     String?            @db.Text
+  /// The scene's manuscript prose (Markdown with [[references]]).
   content         String?            @db.Text
+  /// countWords(content), written with every content change.
+  wordCount       Int                @default(0)
+  draftStatus     SceneDraftStatus   @default(outline)
   styleNotes      String?            @db.Text
   plotlineId      String?
   locationId      String?
@@ -633,6 +640,14 @@ model Scene {
 
   @@index([chapterId, sequenceNumber])
   @@map("scenes")
+}
+
+/// How far a scene's manuscript has come. Lowercase like Work.status.
+enum SceneDraftStatus {
+  outline
+  drafting
+  revising
+  final
 }
 
 model SceneCharacter {

@@ -68,6 +68,7 @@ pnpm --filter api db:migrate
 
 # One-off backfills that a release asks for (safe to re-run)
 pnpm --filter api db:backfill-references
+pnpm --filter api db:backfill-word-counts
 
 # Start production
 pnpm --filter api start
@@ -80,9 +81,10 @@ Some releases add an index over existing content and ask for a one-off backfill
 after migrating. Each backfill is idempotent, so running it twice, or on a
 fresh database, is harmless.
 
-| Release                           | Command                                    | What it does                                                                                                                                                     |
-| --------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| References (`content_references`) | `pnpm --filter api db:backfill-references` | Indexes `[[...]]` references in existing entities, lore, events, and storyboard text so backlinks and rename rewriting cover content written before the release. |
+| Release                           | Command                                     | What it does                                                                                                                                                     |
+| --------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| References (`content_references`) | `pnpm --filter api db:backfill-references`  | Indexes `[[...]]` references in existing entities, lore, events, and storyboard text so backlinks and rename rewriting cover content written before the release. |
+| Manuscripts (`scene_manuscript`)  | `pnpm --filter api db:backfill-word-counts` | Stores the word count of scene prose written before the release, so scene, chapter, and work totals include it.                                                  |
 
 The references migration also creates `ledger_entries_operationId_idx` with a
 plain `CREATE INDEX`, which blocks writes to `ledger_entries` while it builds.

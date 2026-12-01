@@ -6,6 +6,7 @@ import { plotlinePath, wikiGet, worldPath } from "@/lib/wiki-api";
 import { EntityLink } from "@/components/wiki/entity-link";
 import { EntityThumb } from "@/components/wiki/entity-image";
 import { WikiPageHeader, WikiSection } from "@/components/wiki/parts";
+import { RichText } from "@/components/wiki/rich-text";
 
 /** Rendered on first visit and then served from cache (see WIKI_REVALIDATE_SECONDS). */
 export function generateStaticParams() {
@@ -57,6 +58,21 @@ export default async function WorkPage({ params }: Props) {
     (total, chapter) => total + chapter.scenes.length,
     0,
   );
+  // Prose is only in the response when the author published the manuscript.
+  const manuscript = work.publishManuscript
+    ? work.chapters
+        .map((chapter) => ({
+          ...chapter,
+          scenes: chapter.scenes.filter((scene) => scene.content?.trim()),
+        }))
+        .filter((chapter) => chapter.scenes.length > 0)
+    : [];
+  const manuscriptWords = manuscript.reduce(
+    (total, chapter) =>
+      total +
+      chapter.scenes.reduce((sum, scene) => sum + (scene.wordCount ?? 0), 0),
+    0,
+  );
 
   return (
     <>
@@ -78,6 +94,11 @@ export default async function WorkPage({ params }: Props) {
             {work.chapters.length === 1 ? "chapter" : "chapters"}, {sceneCount}{" "}
             {sceneCount === 1 ? "scene" : "scenes"}
           </span>
+          {manuscript.length > 0 && (
+            <a href="#manuscript" className={linkClass}>
+              Read the manuscript
+            </a>
+          )}
         </p>
       </WikiPageHeader>
 
@@ -229,6 +250,39 @@ export default async function WorkPage({ params }: Props) {
           )}
         </WikiSection>
       ))}
+
+      {manuscript.length > 0 && (
+        <WikiSection
+          id="manuscript"
+          title="Manuscript"
+          meta={`${manuscriptWords.toLocaleString("en-US")} ${manuscriptWords === 1 ? "word" : "words"}`}
+        >
+          <div className="max-w-[72ch]">
+            {manuscript.map((chapter) => (
+              <section key={chapter.id} className="mb-14">
+                <h3 className="mb-6 text-xl tracking-[-0.02em]">
+                  Chapter {chapter.sequenceNumber}: {chapter.title}
+                </h3>
+                {chapter.scenes.map((scene, i) => (
+                  <div key={scene.id}>
+                    {i > 0 && (
+                      <p
+                        aria-hidden
+                        className="my-8 text-center tracking-[0.6em] text-muted-foreground"
+                      >
+                        * * *
+                      </p>
+                    )}
+                    <RichText idPrefix={`manuscript-${scene.id}`}>
+                      {scene.content!}
+                    </RichText>
+                  </div>
+                ))}
+              </section>
+            ))}
+          </div>
+        </WikiSection>
+      )}
     </>
   );
 }

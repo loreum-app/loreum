@@ -1,4 +1,4 @@
-import { WorkStatus } from "./types";
+import { SceneDraftStatus, WorkStatus } from "./types";
 
 export interface CreatePlotlineRequest {
   name: string;
@@ -50,6 +50,7 @@ export interface UpdateWorkRequest {
   releaseOrder?: number;
   synopsis?: string;
   status?: WorkStatus;
+  publishManuscript?: boolean;
 }
 
 export interface CreateChapterRequest {
@@ -75,6 +76,8 @@ export interface CreateSceneRequest {
   locationSlug?: string;
   timelineEventId?: string;
   styleNotes?: string;
+  content?: string;
+  draftStatus?: SceneDraftStatus;
 }
 
 export interface UpdateSceneRequest {
@@ -87,4 +90,29 @@ export interface UpdateSceneRequest {
   locationSlug?: string;
   timelineEventId?: string | null;
   styleNotes?: string;
+  content?: string | null;
+  draftStatus?: SceneDraftStatus;
+  /**
+   * SHA-256 (hex) of the content this edit started from. When sent, the save
+   * is refused with 409 if the stored content has changed since.
+   */
+  baseContentHash?: string;
+}
+
+/** The complete new order of a work's chapters. */
+export interface ReorderChaptersRequest {
+  chapterIds: string[];
+}
+
+/**
+ * The complete new order of a chapter's scenes. Ids of scenes in other
+ * chapters of the same work move those scenes here.
+ */
+export interface ReorderScenesRequest {
+  sceneIds: string[];
+}
+
+/** The complete new order of a plotline's plot points. */
+export interface ReorderPlotPointsRequest {
+  plotPointIds: string[];
 }

@@ -16,6 +16,7 @@
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
     "db:backfill-references": "tsx prisma/backfill-references.ts",
+    "db:backfill-word-counts": "tsx prisma/backfill-word-counts.ts",
     "db:reset": "prisma migrate reset"
   },
   "dependencies": {

@@ -56,7 +56,8 @@ export default function PublicWikiDocsPage() {
       />
       <Callout title="Secrets stay private">
         Each entity&apos;s secrets field is never sent to the wiki, whatever the
-        visibility. Readers can&apos;t edit anything.
+        visibility. Scene prose stays private too unless you publish a
+        work&apos;s manuscript from its page. Readers can&apos;t edit anything.
       </Callout>
 
       <H2 id="ai">From an AI client</H2>
