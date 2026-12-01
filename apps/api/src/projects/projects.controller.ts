@@ -28,6 +28,7 @@ import { auditContextFromUser } from "../audit/audit.types";
 import { CreateProjectDto } from "./dto/create-project.dto";
 import { UpdateProjectDto } from "./dto/update-project.dto";
 import { UpdateWorldCreditDto } from "./dto/update-world-credit.dto";
+import { SearchQueryDto } from "./dto/search-query.dto";
 
 @ApiTags("Projects")
 @Controller("projects")
@@ -62,23 +63,24 @@ export class ProjectsController {
   async search(
     @Param("slug") slug: string,
     @User() user: AuthUser,
-    @Query("q") q?: string,
-    @Query("types") types?: string,
-    @Query("limit") limit?: number,
+    @Query() query: SearchQueryDto,
   ) {
     const project = await this.projectsService.findBySlug(slug, user.id);
-    const kinds = (types ?? "")
+    const kinds = (query.types ?? "")
       .split(",")
       .map((t) => t.trim())
       .filter((t): t is SearchKind =>
         (SEARCH_KINDS as readonly string[]).includes(t),
       );
+    const q = query.q ?? "";
     const result = await this.searchService.search(project.id, {
-      q: q ?? "",
+      q,
       types: kinds,
-      limit,
+      entityType: query.entityType,
+      itemType: query.itemType,
+      limit: query.limit,
     });
-    return { ...result, query: q ?? "" };
+    return { ...result, query: q };
   }
 
   @Get(":slug/graph-layout")

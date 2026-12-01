@@ -111,6 +111,14 @@ export function CustomTypesProvider({
   );
 }
 
+/**
+ * The project's custom types, or null outside a project layout. For shared
+ * components, such as the rich text editor, that work without the list.
+ */
+export function useOptionalCustomTypes(): CustomTypesValue | null {
+  return useContext(CustomTypesContext);
+}
+
 export function useCustomTypes(): CustomTypesValue {
   const ctx = useContext(CustomTypesContext);
   if (!ctx) {

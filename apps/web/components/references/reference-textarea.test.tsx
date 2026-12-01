@@ -12,6 +12,8 @@ import type { Editor } from "@tiptap/core";
 import { api } from "@/lib/api";
 import { ReferenceTextarea } from "./reference-textarea";
 import type { RichTextImages } from "./image-context";
+import type { ItemTypeWithCount } from "@loreum/types";
+import { CustomTypesValueProvider } from "@/lib/custom-types-context";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
@@ -20,15 +22,34 @@ vi.mock("@/lib/api", async (importOriginal) => ({
 
 const mockedApi = vi.mocked(api);
 
-type Hit = { kind: string; id: string; name: string; detail: string | null };
+type Hit = {
+  kind: string;
+  id: string;
+  name: string;
+  detail: string | null;
+  itemType?: {
+    slug: string;
+    name: string;
+    icon: string | null;
+    color: string | null;
+  } | null;
+  excerpt?: string | null;
+};
 
 /**
- * Answers searches with `hits` and resolves every reference target to the
- * record of that name in `known`, or as unresolved.
+ * Answers searches with `hits` (or with what `hits` returns for the search
+ * parameters) and resolves every reference target to the record of that
+ * name in `known`, or as unresolved.
  */
-function serve(hits: Hit[], known: string[] = []) {
+function serve(
+  hits: Hit[] | ((params: URLSearchParams) => Hit[]),
+  known: string[] = [],
+) {
   mockedApi.mockImplementation(async (path: string) => {
-    if (path.includes("/search?")) return { results: hits };
+    if (path.includes("/search?")) {
+      const params = new URLSearchParams(path.split("?")[1]);
+      return { results: typeof hits === "function" ? hits(params) : hits };
+    }
     const targets = new URLSearchParams(path.split("?")[1]).getAll("target");
     return Object.fromEntries(
       targets.map((t) => [
@@ -164,7 +185,7 @@ describe("ReferenceTextarea", () => {
       await screen.findByRole("option", { name: "Kael, Character" }),
     ).toBeInTheDocument();
     expect(mockedApi).toHaveBeenCalledWith(
-      `/projects/reach-${project}/search?q=Ka&types=entity%2Clore%2Ctimeline&limit=8`,
+      `/projects/reach-${project}/search?q=Ka&types=entity%2Clore%2Ctimeline&limit=20`,
     );
     fireEvent.keyDown(box, { key: "ArrowDown" });
     fireEvent.keyDown(box, { key: "ArrowUp" });
@@ -185,7 +206,7 @@ describe("ReferenceTextarea", () => {
     typeInto(editor, "Meet at [[Ro");
     await screen.findAllByRole("option");
     fireEvent.keyDown(box, { key: "ArrowDown" });
-    fireEvent.keyDown(box, { key: "Tab" });
+    fireEvent.keyDown(box, { key: "Enter" });
 
     expect(valueText()).toBe("Meet at [[Location:Rook]]");
   });
@@ -376,3 +397,300 @@ describe("ReferenceTextarea", () => {
     expect(valueText()).toBe("Before");
   });
 });
+
+describe("ReferenceTextarea link menu", () => {
+  beforeEach(() => {
+    mockedApi.mockReset();
+    project++;
+  });
+
+  const SPELLS = {
+    slug: "spells",
+    name: "Spells",
+    icon: "sparkles",
+    color: "#7c3aed",
+  };
+  const SERA: Hit = {
+    kind: "entity",
+    id: "1",
+    name: "Sera Mournwood",
+    detail: "CHARACTER",
+    itemType: null,
+    excerpt: "A **tidewalker** who maps [[The Drowned Coast]].",
+  };
+  const COAST: Hit = {
+    kind: "entity",
+    id: "2",
+    name: "The Drowned Coast",
+    detail: "LOCATION",
+    itemType: null,
+    excerpt: null,
+  };
+  const WARD: Hit = {
+    kind: "entity",
+    id: "3",
+    name: "Tide Ward",
+    detail: "ITEM",
+    itemType: SPELLS,
+    excerpt: null,
+  };
+  const EXODUS: Hit = {
+    kind: "timeline",
+    id: "4",
+    name: "Tidewalker exodus",
+    detail: "112 · major",
+    excerpt: null,
+  };
+
+  /** The query string of every search so far. */
+  const searches = () =>
+    mockedApi.mock.calls
+      .map(([path]) => String(path))
+      .filter((path) => path.includes("/search?"))
+      .map((path) => path.split("?")[1]);
+
+  const pressedChips = () =>
+    within(screen.getByRole("toolbar", { name: "Filter by type" }))
+      .getAllByRole("button")
+      .filter((chip) => chip.getAttribute("aria-pressed") === "true")
+      .map((chip) => chip.textContent);
+
+  it("opens on [[ with a search field and lists records grouped by type", async () => {
+    serve([EXODUS, COAST, SERA, WARD]);
+    render(<Harness />);
+    const { editor } = await editorFor();
+
+    typeInto(editor, "See [[");
+
+    const listbox = await screen.findByRole("listbox", { name: "Records" });
+    expect(
+      screen.getByRole("combobox", { name: "Search records" }),
+    ).toHaveValue("");
+    expect(searches()).toEqual(["q=&types=entity%2Clore%2Ctimeline&limit=20"]);
+    expect(
+      within(listbox)
+        .getAllByRole("group")
+        .map((group) => ({
+          type: group.getAttribute("aria-label") ?? accessibleGroupName(group),
+          options: within(group)
+            .getAllByRole("option")
+            .map((option) => option.getAttribute("aria-label")),
+        })),
+    ).toEqual([
+      { type: "Character", options: ["Sera Mournwood, Character"] },
+      { type: "Location", options: ["The Drowned Coast, Location"] },
+      { type: "Spells", options: ["Tide Ward, Spells"] },
+      { type: "Event", options: ["Tidewalker exodus, Event"] },
+    ]);
+    // The summary shows as plain words under the full name.
+    expect(
+      screen.getByRole("option", { name: "Sera Mournwood, Character" }),
+    ).toHaveAccessibleDescription("A tidewalker who maps The Drowned Coast.");
+    expect(
+      screen.getByRole("option", { name: "Tidewalker exodus, Event" }),
+    ).toHaveAccessibleDescription("112 · major");
+  });
+
+  it("keeps the search field and the text after [[ in step", async () => {
+    serve([SERA]);
+    render(<Harness />);
+    const { editor } = await editorFor();
+
+    typeInto(editor, "See [[Se");
+    const search = await screen.findByRole("combobox", {
+      name: "Search records",
+    });
+    expect(search).toHaveValue("Se");
+
+    fireEvent.change(search, { target: { value: "Sera M" } });
+
+    expect(editor.state.doc.textContent).toBe("See [[Sera M");
+    expect(search).toHaveValue("Sera M");
+    await waitFor(() =>
+      expect(searches()).toContain(
+        "q=Sera%20M&types=entity%2Clore%2Ctimeline&limit=20",
+      ),
+    );
+  });
+
+  it("switches the type filter with Tab and Shift+Tab and searches only that type", async () => {
+    serve((params) =>
+      params.get("entityType") === "LOCATION" ? [COAST] : [SERA, COAST],
+    );
+    render(<Harness />);
+    const { box, editor } = await editorFor();
+    typeInto(editor, "[[");
+    await screen.findByRole("listbox");
+    expect(pressedChips()).toEqual(["All"]);
+
+    fireEvent.keyDown(box, { key: "Tab" });
+    fireEvent.keyDown(box, { key: "Tab" });
+
+    expect(pressedChips()).toEqual(["Location"]);
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByRole("option")
+          .map((option) => option.getAttribute("aria-label")),
+      ).toEqual(["The Drowned Coast, Location"]),
+    );
+    expect(searches()).toContain(
+      "q=&types=entity&entityType=LOCATION&limit=20",
+    );
+
+    fireEvent.keyDown(box, { key: "Tab", shiftKey: true });
+    expect(pressedChips()).toEqual(["Character"]);
+    fireEvent.keyDown(box, { key: "Tab", shiftKey: true });
+    fireEvent.keyDown(box, { key: "Tab", shiftKey: true });
+    // Shift+Tab from All wraps around to the last type.
+    expect(pressedChips()).toEqual(["Lore"]);
+    expect(editor.state.doc.textContent).toBe("[[");
+  });
+
+  it("offers the world's custom types as filters between Item and Event", async () => {
+    serve((params) => (params.get("itemType") === "spells" ? [WARD] : []));
+    const spells: ItemTypeWithCount = {
+      id: "t1",
+      projectId: "p1",
+      name: "Spells",
+      slug: "spells",
+      description: null,
+      icon: "sparkles",
+      color: "#7c3aed",
+      fieldSchema: [],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      _count: { items: 1 },
+    };
+    render(
+      <CustomTypesValueProvider
+        value={{
+          types: [spells],
+          error: null,
+          reload: () => {},
+          upsert: () => {},
+          remove: () => {},
+        }}
+      >
+        <Harness />
+      </CustomTypesValueProvider>,
+    );
+    const { editor } = await editorFor();
+    typeInto(editor, "Cast [[Ti");
+    const toolbar = await screen.findByRole("toolbar", {
+      name: "Filter by type",
+    });
+
+    expect(
+      within(toolbar)
+        .getAllByRole("button")
+        .map((chip) => chip.textContent),
+    ).toEqual([
+      "All",
+      "Character",
+      "Location",
+      "Organization",
+      "Item",
+      "Spells",
+      "Event",
+      "Lore",
+    ]);
+
+    fireEvent.click(within(toolbar).getByRole("button", { name: "Spells" }));
+    fireEvent.mouseDown(
+      await screen.findByRole("option", { name: "Tide Ward, Spells" }),
+    );
+
+    expect(searches()).toContain("q=Ti&types=entity&itemType=spells&limit=20");
+    expect(valueText()).toBe("Cast [[Spells:Tide Ward]]");
+  });
+
+  it("names the type in the reference when the record was picked under a type filter", async () => {
+    serve([SERA]);
+    render(<Harness />);
+    const { box, editor } = await editorFor();
+    typeInto(editor, "Ask [[Se");
+    await screen.findByRole("option", { name: "Sera Mournwood, Character" });
+
+    fireEvent.keyDown(box, { key: "Tab" });
+    await waitFor(() =>
+      expect(searches()).toContain(
+        "q=Se&types=entity&entityType=CHARACTER&limit=20",
+      ),
+    );
+    await screen.findByRole("option", { name: "Sera Mournwood, Character" });
+    fireEvent.keyDown(box, { key: "Enter" });
+
+    expect(valueText()).toBe("Ask [[Character:Sera Mournwood]]");
+  });
+
+  it("closes on Escape and leaves the typed text alone", async () => {
+    serve([SERA]);
+    render(<Harness />);
+    const { box, editor } = await editorFor();
+    typeInto(editor, "Ask [[Se");
+    await screen.findByRole("dialog", { name: "Link to a record" });
+
+    fireEvent.keyDown(box, { key: "Escape" });
+
+    expect(
+      screen.queryByRole("dialog", { name: "Link to a record" }),
+    ).toBeNull();
+    expect(editor.state.doc.textContent).toBe("Ask [[Se");
+  });
+
+  it("moves and chooses with the keyboard from the menu's search field", async () => {
+    serve([SERA, COAST]);
+    render(<Harness />);
+    const { editor } = await editorFor();
+    typeInto(editor, "Visit [[");
+    const search = await screen.findByRole("combobox", {
+      name: "Search records",
+    });
+    await screen.findAllByRole("option");
+
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    expect(search).toHaveAttribute(
+      "aria-activedescendant",
+      screen.getByRole("option", { name: "The Drowned Coast, Location" }).id,
+    );
+    fireEvent.keyDown(search, { key: "Enter" });
+
+    expect(valueText()).toBe("Visit [[The Drowned Coast]]");
+  });
+
+  it("filters the Ctrl+K dialog's results with the same type chips", async () => {
+    serve((params) =>
+      params.get("entityType") === "LOCATION" ? [COAST] : [SERA, COAST],
+    );
+    render(<Harness initial="Go to the coast." />);
+    const { box, editor } = await editorFor();
+    select(editor, "the coast");
+    fireEvent.keyDown(box, { key: "k", ctrlKey: true });
+    const dialog = await screen.findByRole("dialog", { name: "Link" });
+
+    fireEvent.keyDown(within(dialog).getByRole("button", { name: "All" }), {
+      key: "ArrowRight",
+    });
+    fireEvent.keyDown(
+      within(dialog).getByRole("button", { name: "Character" }),
+      { key: "ArrowRight" },
+    );
+    expect(
+      within(dialog).getByRole("button", { name: "Location" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    fireEvent.mouseDown(
+      await within(dialog).findByRole("option", {
+        name: "The Drowned Coast, Location",
+      }),
+    );
+
+    expect(valueText()).toBe("Go to [[Location:The Drowned Coast|the coast]].");
+  });
+});
+
+/** A group's name from the element that labels it. */
+function accessibleGroupName(group: HTMLElement): string | null {
+  const id = group.getAttribute("aria-labelledby");
+  return id ? (document.getElementById(id)?.textContent ?? null) : null;
+}
