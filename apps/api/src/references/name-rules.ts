@@ -29,3 +29,28 @@ export function IsReferenceSafeName(options?: ValidationOptions) {
     options,
   );
 }
+
+/**
+ * Custom entity type names double as reference prefixes ("[[Spell:Fireball]]"),
+ * so a colon in one would make every prefixed reference to its items ambiguous.
+ */
+export function isPrefixSafeTypeName(value: unknown): boolean {
+  return typeof value !== "string" || !value.includes(":");
+}
+
+export const PREFIX_SAFE_TYPE_NAME_MESSAGE =
+  "name can't contain a colon, because custom type names are used as reference prefixes, as in [[Spell:Fireball]].";
+
+/** class-validator rule for custom entity type names. */
+export function IsPrefixSafeTypeName(options?: ValidationOptions) {
+  return ValidateBy(
+    {
+      name: "isPrefixSafeTypeName",
+      validator: {
+        validate: (value: unknown) => isPrefixSafeTypeName(value),
+        defaultMessage: () => PREFIX_SAFE_TYPE_NAME_MESSAGE,
+      },
+    },
+    options,
+  );
+}

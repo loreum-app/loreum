@@ -130,6 +130,14 @@ describe("References over MCP (integration)", () => {
     expect(await prisma.entity.count({ where: { name: "Sera" } })).toBe(1);
   });
 
+  it("rejects a colon in a custom type name", async () => {
+    const res = await rw.call("create_entity_type", { name: "Spell: Fire" });
+    expect(res.ok).toBe(false);
+    expect(JSON.stringify(res.data)).toContain(
+      "name can't contain a colon, because custom type names are used as reference prefixes",
+    );
+  });
+
   it("documents the syntax on tools that write text", async () => {
     const tools = await rw.listToolsFull();
     const update = tools.find((t) => t.name === "update_scene");

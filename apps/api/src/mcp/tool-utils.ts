@@ -5,7 +5,9 @@ import { McpAuthContext } from "../oauth/oauth.types";
 import type { ReferencesService } from "../references/references.service";
 import type { SourceModel, TargetModel } from "../references/reference-index";
 import {
+  isPrefixSafeTypeName,
   isReferenceSafeName,
+  PREFIX_SAFE_TYPE_NAME_MESSAGE,
   referenceSafeNameMessage,
 } from "../references/name-rules";
 
@@ -299,3 +301,9 @@ export const referenceSafeName = (field: "name" | "title", max: number) =>
     .min(1)
     .max(max)
     .refine(isReferenceSafeName, { message: referenceSafeNameMessage(field) });
+
+/** A custom entity type name: reference-safe, and no colon (it is a prefix). */
+export const typeName = (max: number) =>
+  referenceSafeName("name", max).refine(isPrefixSafeTypeName, {
+    message: PREFIX_SAFE_TYPE_NAME_MESSAGE,
+  });

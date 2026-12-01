@@ -10,7 +10,10 @@ import { Type } from "class-transformer";
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import type { UpdateItemTypeRequest } from "@loreum/types";
 import { FieldDefinitionDto } from "./create-entity-type.dto";
-import { IsReferenceSafeName } from "../../references/name-rules";
+import {
+  IsPrefixSafeTypeName,
+  IsReferenceSafeName,
+} from "../../references/name-rules";
 
 export class UpdateEntityTypeDto implements UpdateItemTypeRequest {
   @ApiPropertyOptional({ example: "Weapon" })
@@ -19,6 +22,7 @@ export class UpdateEntityTypeDto implements UpdateItemTypeRequest {
   @MinLength(1)
   @MaxLength(50)
   @IsReferenceSafeName()
+  @IsPrefixSafeTypeName()
   name?: string;
 
   @ApiPropertyOptional({ example: "Weapons, armor, and other gear." })

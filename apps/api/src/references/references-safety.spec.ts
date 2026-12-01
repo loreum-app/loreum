@@ -276,6 +276,37 @@ describe("Reference safety (integration)", () => {
       await call("post", "/entity-types", { name: "Sp|ell" }).expect(400);
     });
 
+    it("rejects a colon in a custom type name, on create and rename", async () => {
+      const message = [
+        "name can't contain a colon, because custom type names are used as reference prefixes, as in [[Spell:Fireball]].",
+      ];
+      const created = await call("post", "/entity-types", {
+        name: "Spell: Fire",
+      }).expect(400);
+      expect(created.body.message).toEqual(message);
+
+      await call("post", "/entity-types", { name: "Spell" }).expect(201);
+      const renamed = await call("patch", "/entity-types/spell", {
+        name: "Spell:Fire",
+      }).expect(400);
+      expect(renamed.body.message).toEqual(message);
+    });
+
+    it("keeps an existing custom type with a colon editable, but not renamable to another colon", async () => {
+      await prisma.itemType.create({
+        data: { projectId, name: "Old:Type", slug: "old-type" },
+      });
+      await call("patch", "/entity-types/old-type", {
+        description: "Still here",
+      }).expect(200);
+      await call("patch", "/entity-types/old-type", {
+        name: "New:Type",
+      }).expect(400);
+      await call("patch", "/entity-types/old-type", {
+        name: "New Type",
+      }).expect(200);
+    });
+
     it("leaves an existing record with such a name editable", async () => {
       await prisma.entity.create({
         data: {
