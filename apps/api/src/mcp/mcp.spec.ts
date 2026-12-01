@@ -307,6 +307,99 @@ describe("MCP endpoint (integration)", () => {
       expect(gone.ok).toBe(false);
     });
 
+    it("defines a stat block on a type and reads an item's values back with units and sections", async () => {
+      const type = await rw.call<{ id: string }>("create_entity_type", {
+        name: "Starships",
+        icon: "rocket",
+        fieldSchema: [
+          {
+            key: "ammo",
+            label: "Ammo",
+            type: "number",
+            unit: "rounds",
+            min: 0,
+            max: 500,
+            section: "Offense",
+          },
+          { key: "cloaked", label: "Cloak", type: "boolean" },
+          { key: "home_port", label: "Home port", type: "entity_ref" },
+        ],
+      });
+      expect(type.ok, type.text).toBe(true);
+      // A location, so the round trip test's character list stays as it is.
+      const port = await rw.call<{ id: string }>("create_entity", {
+        type: "LOCATION",
+        name: "Saltmere",
+      });
+      const ship = await rw.call<{ slug: string }>("create_entity", {
+        type: "ITEM",
+        name: "Tern",
+        item: {
+          itemTypeId: type.data.id,
+          fields: { ammo: 240, cloaked: true, home_port: port.data.id },
+        },
+      });
+      expect(ship.ok, ship.text).toBe(true);
+
+      const read = await ro.call<{ fieldValues: unknown[] }>("get_entity", {
+        entitySlug: "tern",
+      });
+
+      expect(read.ok, read.text).toBe(true);
+      expect(read.data.fieldValues).toEqual([
+        {
+          key: "cloaked",
+          label: "Cloak",
+          type: "boolean",
+          value: true,
+          display: "Yes",
+        },
+        {
+          key: "home_port",
+          label: "Home port",
+          type: "entity_ref",
+          value: port.data.id,
+          display: "Saltmere",
+          entity: {
+            id: port.data.id,
+            name: "Saltmere",
+            slug: "saltmere",
+            type: "LOCATION",
+          },
+        },
+        {
+          key: "ammo",
+          label: "Ammo",
+          type: "number",
+          value: 240,
+          display: "240 rounds",
+          section: "Offense",
+          unit: "rounds",
+          min: 0,
+          max: 500,
+        },
+      ]);
+    });
+
+    it("refuses an item value outside a number field's range", async () => {
+      const type = await rw.call<{ id: string }>("create_entity_type", {
+        name: "Starships",
+        fieldSchema: [
+          { key: "ammo", label: "Ammo", type: "number", min: 0, max: 500 },
+        ],
+      });
+      const ship = await rw.call<{ error: string }>("create_entity", {
+        type: "ITEM",
+        name: "Tern",
+        item: { itemTypeId: type.data.id, fields: { ammo: -1 } },
+      });
+
+      expect(ship.ok).toBe(false);
+      expect(ship.data.error).toBe(
+        "Invalid custom fields: Ammo (ammo) must be at least 0, got -1.",
+      );
+    });
+
     it("hides entity type write tools from a read-only credential", async () => {
       const tools = await ro.listTools();
       expect(tools).toContain("get_entity_type_deletion_impact");

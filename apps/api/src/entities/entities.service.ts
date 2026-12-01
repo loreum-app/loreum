@@ -9,13 +9,18 @@ import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import { Tx } from "../audit/record-snapshot";
 import {
+  DescribedField,
+  describeFields,
   FieldDefinition,
   mergeCustomFields,
+  readFieldSchema,
+  referencedEntityIds,
 } from "../entity-field-schemas/field-schema";
 import { CreateEntityDto } from "./dto/create-entity.dto";
 import { UpdateEntityDto } from "./dto/update-entity.dto";
 import { generateUniqueSlug } from "../common/utils/slug";
 import {
+  assertEntitiesInProject,
   assertItemTypeInProject,
   assertMapInProject,
   assertOrganizationInProject,
@@ -165,13 +170,58 @@ export class EntitiesService {
         projectId_entityType: { projectId, entityType: EXTENSION_TYPE[key] },
       },
     });
-    const schema = (schemaRow?.fieldSchema as FieldDefinition[] | null) ?? [];
-    const merged = mergeCustomFields(
+    const schema = readFieldSchema(schemaRow?.fieldSchema);
+    const merged = await this.mergeFieldValues(
+      db,
+      projectId,
       schema,
-      (currentCustomFields as Record<string, unknown> | null) ?? {},
+      currentCustomFields,
       customFields,
     );
-    return { ...rest, customFields: merged as Prisma.InputJsonValue };
+    return { ...rest, customFields: merged };
+  }
+
+  /**
+   * Item field values for a create or update, checked against the schema of
+   * the item's custom type and merged over the current values by key, with
+   * the same rules as custom fields on built-in types. An untyped item has no
+   * schema, so it accepts only nulls that clear stored values.
+   */
+  private async itemFieldData(
+    db: Tx,
+    projectId: string,
+    itemTypeId: string | null | undefined,
+    changes: Record<string, unknown>,
+    currentFields: unknown,
+  ): Promise<Prisma.InputJsonValue> {
+    const itemType = itemTypeId
+      ? await db.itemType.findUnique({
+          where: { id: itemTypeId },
+          select: { fieldSchema: true },
+        })
+      : null;
+    const schema = readFieldSchema(itemType?.fieldSchema);
+    return this.mergeFieldValues(db, projectId, schema, currentFields, changes);
+  }
+
+  private async mergeFieldValues(
+    db: Tx,
+    projectId: string,
+    schema: FieldDefinition[],
+    current: unknown,
+    changes: Record<string, unknown>,
+  ): Promise<Prisma.InputJsonValue> {
+    const merged = mergeCustomFields(
+      schema,
+      (current as Record<string, unknown> | null) ?? {},
+      changes,
+    );
+    await assertEntitiesInProject(
+      db,
+      projectId,
+      referencedEntityIds(schema, changes),
+    );
+    return merged as Prisma.InputJsonValue;
   }
 
   async create(projectId: string, dto: CreateEntityDto, audit?: AuditContext) {
@@ -249,7 +299,13 @@ export class EntitiesService {
             data: {
               entityId: entity.id,
               itemTypeId: dto.item?.itemTypeId,
-              fields: (dto.item?.fields ?? {}) as Prisma.InputJsonValue,
+              fields: await this.itemFieldData(
+                tx,
+                projectId,
+                dto.item?.itemTypeId,
+                dto.item?.fields ?? {},
+                {},
+              ),
             },
           });
           break;
@@ -359,6 +415,54 @@ export class EntitiesService {
     }
 
     return entity;
+  }
+
+  /**
+   * An entity's custom field values (built-in types) or type field values
+   * (items) in display order, with units, sections, and entity_ref values
+   * resolved to the entities they name. Retired values come last.
+   */
+  async describeFieldValues(
+    projectId: string,
+    entity: {
+      type: EntityType;
+      character: { customFields: unknown } | null;
+      location: { customFields: unknown } | null;
+      organization: { customFields: unknown } | null;
+      item: {
+        fields: unknown;
+        itemType: { fieldSchema: unknown } | null;
+      } | null;
+    },
+  ): Promise<DescribedField[]> {
+    let schema: FieldDefinition[];
+    let values: unknown;
+    if (entity.type === "ITEM") {
+      schema = readFieldSchema(entity.item?.itemType?.fieldSchema);
+      values = entity.item?.fields;
+    } else {
+      const row = await this.prisma.entityFieldSchema.findUnique({
+        where: {
+          projectId_entityType: { projectId, entityType: entity.type },
+        },
+        select: { fieldSchema: true },
+      });
+      schema = readFieldSchema(row?.fieldSchema);
+      values = (entity.character ?? entity.location ?? entity.organization)
+        ?.customFields;
+    }
+    const record =
+      values && typeof values === "object" && !Array.isArray(values)
+        ? (values as Record<string, unknown>)
+        : {};
+    const refIds = referencedEntityIds(schema, record);
+    const refs = refIds.length
+      ? await this.prisma.entity.findMany({
+          where: { projectId, id: { in: refIds } },
+          select: { id: true, name: true, slug: true, type: true },
+        })
+      : [];
+    return describeFields(schema, record, new Map(refs.map((r) => [r.id, r])));
   }
 
   async update(
@@ -476,18 +580,28 @@ export class EntitiesService {
         });
       }
       if (dto.item) {
+        // Values are checked against the type the item has after this update,
+        // so a move and new values for the new type's fields can be one call.
+        const fields =
+          dto.item.fields !== undefined
+            ? await this.itemFieldData(
+                tx,
+                projectId,
+                nextItemTypeId,
+                dto.item.fields ?? {},
+                entity.item?.fields,
+              )
+            : undefined;
         await tx.item.upsert({
           where: { entityId: entity.id },
           create: {
             entityId: entity.id,
             itemTypeId: dto.item.itemTypeId,
-            fields: (dto.item.fields ?? {}) as Prisma.InputJsonValue,
+            fields: fields ?? {},
           },
           update: {
             itemTypeId: dto.item.itemTypeId,
-            ...(dto.item.fields !== undefined
-              ? { fields: (dto.item.fields ?? {}) as Prisma.InputJsonValue }
-              : {}),
+            ...(fields !== undefined && { fields }),
           },
         });
       }

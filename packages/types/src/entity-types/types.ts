@@ -9,14 +9,39 @@ export type FieldType =
   | "url"
   | "entity_ref";
 
+/**
+ * One field in a custom field schema. Values are stored as JSON keyed by
+ * `key`: numbers as numbers, booleans as booleans, multi_select as a list of
+ * option strings, entity_ref as the referenced entity's id, everything else as
+ * a string. Values written before typed storage may still be strings.
+ */
 export interface FieldDefinition {
   key: string;
   label: string;
   type: FieldType;
+  /** The choices for select and multi_select fields. */
   options?: string[];
+  /**
+   * For entity_ref fields, the kind of entity the picker offers: "characters",
+   * "locations", "organizations", or a custom type's slug. Any entity when
+   * absent or when the slug no longer matches a type.
+   */
   entityTypeSlug?: string;
   required?: boolean;
   description?: string;
+  /** Number fields only: the unit shown after the value, e.g. "rounds". */
+  unit?: string;
+  /** Number fields only: the smallest accepted value. */
+  min?: number;
+  /** Number fields only: the largest accepted value. */
+  max?: number;
+  /** Number fields only: the input increment. A hint; values are not rounded. */
+  step?: number;
+  /**
+   * Named group the field is shown under, e.g. "Offense". Sections appear in
+   * the order their first field appears; fields without one come first.
+   */
+  section?: string;
 }
 
 export type EntityType = "CHARACTER" | "LOCATION" | "ORGANIZATION" | "ITEM";

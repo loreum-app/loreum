@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ProjectsService } from "../../projects/projects.service";
 import { SEARCH_KINDS, SearchService } from "../../search/search.service";
 import { EntityTypesService } from "../../entity-types/entity-types.service";
+import { fieldDefinitionSchema } from "./entity.tools";
 import { TagsService } from "../../tags/tags.service";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import { auditContextFromMcp } from "../../audit/audit.types";
@@ -80,6 +81,21 @@ export function registerProjectTools(
   );
 }
 
+const iconArg = z
+  .string()
+  .max(64)
+  .optional()
+  .describe(
+    "Lucide icon name in kebab case, e.g. rocket, swords, shield, crown. Names outside the web app's icon set show a box.",
+  );
+
+const typeFieldSchemaArg = z
+  .array(fieldDefinitionSchema)
+  .optional()
+  .describe(
+    "The type's fields, in display order. Replaces the whole schema when given.",
+  );
+
 /**
  * World-settings writes. Registered after the ChatGPT connector tools so that
  * `search`/`fetch` keep their place right behind the orientation tools.
@@ -94,7 +110,7 @@ export function registerProjectWriteTools(
     {
       title: "Create a custom entity type",
       description:
-        "Define a new custom item type for this world (e.g. Weapons, Artifacts). Returns the type, whose id is used as item.itemTypeId when creating ITEM entities.",
+        "Define a new custom item type for this world (e.g. Weapons, Starships). Optionally give it typed fields, such as numbers with units and ranges grouped into sections for a game stat block. Returns the type, whose id is used as item.itemTypeId when creating ITEM entities.",
       access: "write",
       input: z.object({
         name: typeName(50).describe("Display name, e.g. Weapons"),
@@ -103,8 +119,9 @@ export function registerProjectWriteTools(
           .max(500)
           .optional()
           .describe("What this type covers, shown under its heading"),
-        icon: z.string().optional().describe("Lucide icon name, e.g. sword"),
+        icon: iconArg,
         color: z.string().optional().describe("Hex color, e.g. #3b82f6"),
+        fieldSchema: typeFieldSchemaArg,
       }),
     },
     async (input) =>
@@ -116,7 +133,7 @@ export function registerProjectWriteTools(
     {
       title: "Update a custom entity type",
       description:
-        "Rename a custom entity type or change its description, icon, or color. Renaming changes the type's slug. Only the fields you pass are changed.",
+        "Rename a custom entity type or change its description, icon, color, or field schema. Renaming changes the type's slug. Only the fields you pass are changed; fieldSchema replaces the whole schema, and values of removed fields stay on entities until cleared.",
       access: "write",
       input: z.object({
         slug: z.string().describe("Current slug of the type to update"),
@@ -126,8 +143,9 @@ export function registerProjectWriteTools(
           .max(500)
           .optional()
           .describe("Pass an empty string to clear it"),
-        icon: z.string().optional(),
+        icon: iconArg,
         color: z.string().optional(),
+        fieldSchema: typeFieldSchemaArg,
       }),
     },
     async ({ slug, ...dto }) =>

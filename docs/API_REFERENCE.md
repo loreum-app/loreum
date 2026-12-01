@@ -271,28 +271,39 @@ Update an entity. Same body shape as create, all fields optional.
 
 Create a custom entity type (e.g. "Weapons", "Spells").
 
-| Field         | Type   | Required | Notes                         |
-| ------------- | ------ | -------- | ----------------------------- |
-| `name`        | string | yes      | 1-50 chars                    |
-| `icon`        | string | no       | Emoji or icon identifier      |
-| `color`       | string | no       | Hex color code                |
-| `fieldSchema` | array  | no       | Field definitions (see below) |
+| Field         | Type   | Required | Notes                                                                            |
+| ------------- | ------ | -------- | -------------------------------------------------------------------------------- |
+| `name`        | string | yes      | 1-50 chars                                                                       |
+| `icon`        | string | no       | Lucide icon name, e.g. `rocket`; names outside the web app's icon set show a box |
+| `color`       | string | no       | Hex color code                                                                   |
+| `fieldSchema` | array  | no       | Field definitions (see below)                                                    |
 
 **Field definition shape:**
 
 ```json
 {
-  "key": "strength",
-  "label": "Strength",
+  "key": "shield_strength",
+  "label": "Shields",
   "type": "number",
-  "options": [],
-  "entityTypeSlug": null,
   "required": false,
-  "description": "Physical power rating"
+  "description": "Deflector output",
+  "unit": "MJ",
+  "min": 0,
+  "max": 100,
+  "step": 5,
+  "section": "Defense"
 }
 ```
 
 Field types: `text`, `textarea`, `number`, `boolean`, `select`, `multi_select`, `date`, `url`, `entity_ref`
+
+- `options` is required for `select` and `multi_select`.
+- `unit`, `min`, `max`, and `step` apply to `number` fields only, and `min` may not exceed `max`. Values outside `min` and `max` are rejected; `step` is an input hint and values are not rounded to it.
+- `section` groups fields under a heading such as "Offense". Sections are shown in the order their first field appears, after fields without one.
+- `entityTypeSlug` (for `entity_ref`) narrows the web picker to `characters`, `locations`, `organizations`, or a custom type slug.
+- New keys must be lowercase letters, digits, and single underscores. Keys already stored keep their spelling.
+
+Field values are stored as typed JSON keyed by field key: numbers as JSON numbers, booleans as `true`/`false`, `multi_select` as a list of options, `entity_ref` as the referenced entity's id, and the rest as strings. `item.fields` on `POST`/`PATCH /entities` is checked against the item's type: on update only the keys sent change, `null` removes a key, and values stored before typed storage (for example `"240"` in a number field) stay as they are until replaced.
 
 #### `GET /projects/:projectSlug/entity-types` - Built
 
@@ -790,7 +801,7 @@ Read (all credentials):
 | `get_project`        | —                                | Name, description, timeline settings, content counts                                                                  |
 | `search_project`     | `query`, `types?`, `limit?`      | Entities, lore, timeline events, scenes with excerpts                                                                 |
 | `list_entities`      | `type?`, `q?`                    | Entities with type fields and tags                                                                                    |
-| `get_entity`         | `entitySlug`                     | Entity hub: relationships, events, lore, tags, membership                                                             |
+| `get_entity`         | `entitySlug`                     | Entity hub: relationships, events, lore, tags, membership, field values with units and sections                       |
 | `get_entity_types`   | —                                | Custom item types and field schemas                                                                                   |
 | `list_tags`          | —                                | Tags                                                                                                                  |
 | `search`             | `query`                          | ChatGPT connector contract: `{ results: [{ id, title, url }] }` as structuredContent + text                           |

@@ -3,7 +3,12 @@ import { EntityType, Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
-import { assertValidFieldSchema, FieldDefinition } from "./field-schema";
+import {
+  assertValidFieldSchema,
+  FieldDefinition,
+  normalizeFieldSchema,
+  readFieldSchema,
+} from "./field-schema";
 
 @Injectable()
 export class EntityFieldSchemasService {
@@ -20,7 +25,7 @@ export class EntityFieldSchemasService {
     const schema = await db.entityFieldSchema.findUnique({
       where: { projectId_entityType: { projectId, entityType } },
     });
-    return (schema?.fieldSchema as FieldDefinition[] | undefined) ?? [];
+    return readFieldSchema(schema?.fieldSchema);
   }
 
   async upsertSchema(
@@ -29,7 +34,9 @@ export class EntityFieldSchemasService {
     fieldSchema: FieldDefinition[],
     audit?: AuditContext,
   ) {
-    const value = fieldSchema.map((f) => ({ ...f })) as Prisma.InputJsonValue;
+    const value: Prisma.InputJsonValue = normalizeFieldSchema(fieldSchema).map(
+      (f) => ({ ...f }),
+    );
 
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const before = await ledger.capture(

@@ -60,7 +60,12 @@ export interface WikiEntityListItem extends WikiEntityRef {
   location: { region: string | null; condition: string | null } | null;
   organization: { status: string | null; territory: string | null } | null;
   item: {
-    itemType: { name: string; slug: string; color: string | null } | null;
+    itemType: {
+      name: string;
+      slug: string;
+      icon: string | null;
+      color: string | null;
+    } | null;
   } | null;
   entityTags: { tag: WikiTag }[];
 }
@@ -85,6 +90,8 @@ export interface WikiEntityArticle extends Omit<
   notes: string | null;
   createdAt: string;
   fieldSchema: FieldDefinition[];
+  /** The entities that entity_ref field values point at, by id. */
+  fieldEntities: { id: string; name: string; slug: string; type: EntityType }[];
   character: {
     status: string | null;
     species: string | null;
@@ -115,6 +122,7 @@ export interface WikiEntityArticle extends Omit<
     itemType: {
       name: string;
       slug: string;
+      icon: string | null;
       color: string | null;
       fieldSchema: FieldDefinition[];
     } | null;

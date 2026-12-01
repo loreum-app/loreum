@@ -76,3 +76,23 @@ export async function assertOrganizationInProject(
   });
   if (!row) reject("parentOrgId");
 }
+
+/** Every id must name an entity in the project; used for entity_ref values. */
+export async function assertEntitiesInProject(
+  prisma: Prisma.TransactionClient,
+  projectId: string,
+  ids: string[],
+): Promise<void> {
+  if (!ids.length) return;
+  const found = await prisma.entity.findMany({
+    where: { id: { in: ids }, projectId },
+    select: { id: true },
+  });
+  const known = new Set(found.map((e) => e.id));
+  const missing = ids.filter((id) => !known.has(id));
+  if (missing.length) {
+    throw new BadRequestException(
+      `Invalid custom fields: no entity in this world has the id ${missing.map((id) => `"${id}"`).join(", ")}.`,
+    );
+  }
+}

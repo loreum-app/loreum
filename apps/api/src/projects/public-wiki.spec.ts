@@ -654,6 +654,43 @@ describe("Public wiki (integration)", () => {
       ).toEqual(["the-unmapped-sea:The sealed atlas"]);
     });
 
+    it("names the entities that entity reference fields point at, and nothing else", async () => {
+      await seedWorld("PUBLIC");
+      const ilsa = await prisma.entity.findFirstOrThrow({
+        where: { slug: "ilsa-vane" },
+      });
+      const lantern = await prisma.entity.findFirstOrThrow({
+        where: { slug: "the-lantern" },
+        include: { item: true },
+      });
+      await prisma.itemType.update({
+        where: { id: lantern.item!.itemTypeId! },
+        data: {
+          fieldSchema: [
+            { key: "captain", label: "Captain", type: "entity_ref" },
+            { key: "berth", label: "Berth", type: "text" },
+          ],
+        },
+      });
+      await prisma.item.update({
+        where: { entityId: lantern.id },
+        data: { fields: { captain: ilsa.id, berth: "Saltmere" } },
+      });
+
+      const res = await get("/worlds/ashen-reach/entities/the-lantern").expect(
+        200,
+      );
+
+      expect(res.body.fieldEntities).toEqual([
+        {
+          id: ilsa.id,
+          name: "Ilsa Vane",
+          slug: "ilsa-vane",
+          type: "CHARACTER",
+        },
+      ]);
+    });
+
     it("returns 404 for an entity that doesn't exist", async () => {
       await seedWorld("PUBLIC");
       await get("/worlds/ashen-reach/entities/nobody").expect(404);

@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import {
@@ -16,6 +17,21 @@ import { AuditContext } from "../audit/audit.types";
 import { CreateEntityTypeDto } from "./dto/create-entity-type.dto";
 import { UpdateEntityTypeDto } from "./dto/update-entity-type.dto";
 import { slugify } from "../common/utils/slug";
+import {
+  assertValidFieldSchema,
+  FieldDefinition,
+  normalizeFieldSchema,
+  readFieldSchema,
+} from "../entity-field-schemas/field-schema";
+
+/** The schema as a JSON column value, checked and normalized. */
+function fieldSchemaJson(
+  fields: FieldDefinition[],
+  storedKeys: ReadonlySet<string>,
+): Prisma.InputJsonValue {
+  assertValidFieldSchema(fields, storedKeys);
+  return normalizeFieldSchema(fields).map((f) => ({ ...f }));
+}
 
 @Injectable()
 export class EntityTypesService {
@@ -40,7 +56,7 @@ export class EntityTypesService {
           description: dto.description?.trim() || null,
           icon: dto.icon,
           color: dto.color,
-          fieldSchema: dto.fieldSchema?.map((f) => ({ ...f })) ?? [],
+          fieldSchema: fieldSchemaJson(dto.fieldSchema ?? [], new Set()),
         },
       });
 
@@ -97,8 +113,14 @@ export class EntityTypesService {
         data.description = dto.description.trim() || null;
       if (dto.icon !== undefined) data.icon = dto.icon;
       if (dto.color !== undefined) data.color = dto.color;
-      if (dto.fieldSchema !== undefined)
-        data.fieldSchema = dto.fieldSchema.map((f) => ({ ...f }));
+      if (dto.fieldSchema !== undefined) {
+        // Keys already stored keep their spelling, as for built-in schemas.
+        const stored = readFieldSchema(itemType.fieldSchema);
+        data.fieldSchema = fieldSchemaJson(
+          dto.fieldSchema,
+          new Set(stored.map((f) => f.key)),
+        );
+      }
 
       if (dto.name !== undefined) {
         data.name = dto.name;
