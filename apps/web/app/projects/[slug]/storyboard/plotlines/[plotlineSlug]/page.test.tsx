@@ -1,0 +1,152 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Editor } from "@tiptap/core";
+import { api } from "@/lib/api";
+import PlotlineDetailPage from "./page";
+
+const router = { replace: vi.fn(), push: vi.fn() };
+
+vi.mock("next/navigation", () => ({
+  useParams: () => ({ slug: "reach", plotlineSlug: "the-tide-debt" }),
+  useRouter: () => router,
+  usePathname: () => "/projects/reach/storyboard/plotlines/the-tide-debt",
+}));
+
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  api: vi.fn(),
+}));
+
+const PLOTLINE_URL = "/projects/reach/storyboard/plotlines/the-tide-debt";
+
+const plotline = {
+  id: "plotline-1",
+  name: "The Tide Debt",
+  slug: "the-tide-debt",
+  description: "Mara owes the sea a life.",
+  thematicStatement: "Every debt is paid.",
+  sortOrder: 0,
+  parentPlotline: null,
+  childPlotlines: [],
+  plotPoints: [],
+};
+
+/** The API as the page sees it; a PATCH answers with the merged record. */
+function serve(url: string, init?: RequestInit): Promise<unknown> {
+  if (init?.method === "PATCH") {
+    const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+    const slug =
+      typeof body.name === "string" && body.name !== plotline.name
+        ? "the-salt-debt"
+        : plotline.slug;
+    return Promise.resolve({ ...plotline, ...body, slug });
+  }
+  if (url === PLOTLINE_URL) return Promise.resolve(plotline);
+  if (url.includes("/history?")) {
+    return Promise.resolve({ entries: [], total: 0 });
+  }
+  if (url.endsWith("/entities") || url.endsWith("/timeline")) {
+    return Promise.resolve([]);
+  }
+  // Reference lookups while the editor renders find nothing.
+  return Promise.resolve({});
+}
+
+/** Each PATCH the page sent, as its URL and parsed body. */
+function patches() {
+  return vi
+    .mocked(api)
+    .mock.calls.filter(([, init]) => init?.method === "PATCH")
+    .map(([url, init]) => [url, JSON.parse(String(init?.body))]);
+}
+
+async function editorFor(label: string) {
+  const box = await screen.findByRole("textbox", { name: label });
+  const editor = (box as HTMLElement & { editor?: Editor }).editor;
+  if (!editor) throw new Error("The editor has not mounted");
+  return editor;
+}
+
+async function renderPage() {
+  render(<PlotlineDetailPage />);
+  await screen.findByRole("heading", { level: 1, name: "The Tide Debt" });
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  router.replace.mockReset();
+  router.push.mockReset();
+  vi.mocked(api).mockReset();
+  vi.mocked(api).mockImplementation(serve as typeof api);
+});
+
+describe("plotline page", () => {
+  it("offers an Edit button per section and none for the whole page", async () => {
+    await renderPage();
+
+    expect(
+      screen
+        .getAllByRole("button", { name: /^Edit/ })
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Edit name", "Edit description", "Edit thematic statement"]);
+    expect(screen.getByRole("button", { name: "Delete" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Save changes" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("saves a new name alone and moves to the renamed plotline's address", async () => {
+    await renderPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit name" }));
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "  The Salt Debt " },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+
+    expect(patches()).toEqual([[PLOTLINE_URL, { name: "The Salt Debt" }]]);
+    expect(router.replace.mock.calls).toEqual([
+      ["/projects/reach/storyboard/plotlines/the-salt-debt"],
+    ]);
+  });
+
+  it("saves the description alone", async () => {
+    await renderPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit description" }));
+    const editor = await editorFor("Description");
+    act(() => {
+      editor.commands.setContent("Mara owes the sea her brother's life.");
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+
+    expect(patches()).toEqual([
+      [PLOTLINE_URL, { description: "Mara owes the sea her brother's life." }],
+    ]);
+    expect(
+      screen.getByText("Mara owes the sea her brother's life."),
+    ).toBeInTheDocument();
+  });
+
+  it("saves an emptied thematic statement alone, as null", async () => {
+    await renderPage();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit thematic statement" }),
+    );
+    const editor = await editorFor("Thematic statement");
+    act(() => {
+      editor.commands.clearContent(true);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+
+    expect(patches()).toEqual([[PLOTLINE_URL, { thematicStatement: null }]]);
+    expect(screen.getByText("No thematic statement yet.")).toBeInTheDocument();
+  });
+});

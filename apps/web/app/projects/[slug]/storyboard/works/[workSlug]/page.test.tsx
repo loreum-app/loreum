@@ -1,0 +1,184 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Editor } from "@tiptap/core";
+import { api } from "@/lib/api";
+import WorkDetailPage from "./page";
+
+const router = { replace: vi.fn(), push: vi.fn() };
+
+vi.mock("next/navigation", () => ({
+  useParams: () => ({ slug: "reach", workSlug: "the-drowned-bell" }),
+  useRouter: () => router,
+  usePathname: () => "/projects/reach/storyboard/works/the-drowned-bell",
+}));
+
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  api: vi.fn(),
+}));
+
+const WORK_URL = "/projects/reach/storyboard/works/the-drowned-bell";
+
+const work = {
+  id: "work-1",
+  title: "The Drowned Bell",
+  slug: "the-drowned-bell",
+  synopsis: "A bell rings under the bay.",
+  status: "drafting",
+  chronologicalOrder: 1,
+  releaseOrder: 1,
+  publishManuscript: false,
+  chapters: [
+    { id: "chapter-1", title: "Low Water", sequenceNumber: 1, notes: null },
+  ],
+};
+
+/** The API as the page sees it; a PATCH answers with the merged record. */
+function serve(url: string, init?: RequestInit): Promise<unknown> {
+  if (init?.method === "PATCH") {
+    const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+    const slug =
+      typeof body.title === "string" && body.title !== work.title
+        ? "the-sunken-bell"
+        : work.slug;
+    return Promise.resolve({ ...work, ...body, slug });
+  }
+  if (url === WORK_URL) return Promise.resolve(work);
+  if (url.includes("/history?")) {
+    return Promise.resolve({ entries: [], total: 0 });
+  }
+  if (
+    url.includes("/scenes?workId=") ||
+    url.endsWith("/entities") ||
+    url.endsWith("/timeline") ||
+    url.endsWith("/plotlines")
+  ) {
+    return Promise.resolve([]);
+  }
+  // Reference lookups while the editor renders find nothing.
+  return Promise.resolve({});
+}
+
+/** Each PATCH the page sent, as its URL and parsed body. */
+function patches() {
+  return vi
+    .mocked(api)
+    .mock.calls.filter(([, init]) => init?.method === "PATCH")
+    .map(([url, init]) => [url, JSON.parse(String(init?.body))]);
+}
+
+async function renderPage() {
+  render(<WorkDetailPage />);
+  await screen.findByRole("heading", { level: 1, name: "The Drowned Bell" });
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  router.replace.mockReset();
+  router.push.mockReset();
+  vi.mocked(api).mockReset();
+  vi.mocked(api).mockImplementation(serve as typeof api);
+});
+
+describe("work page", () => {
+  it("offers an Edit button per section and none for the whole page", async () => {
+    await renderPage();
+
+    expect(
+      screen
+        .getAllByRole("button", { name: /^Edit/ })
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Edit title", "Edit details", "Edit synopsis"]);
+    expect(
+      screen.getByRole("link", { name: "Read manuscript" }),
+    ).toHaveAttribute("href", `${WORK_URL}/manuscript`);
+    expect(screen.getByRole("button", { name: "Delete" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Save changes" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("saves a new title alone and moves to the renamed work's address", async () => {
+    await renderPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit title" }));
+    fireEvent.change(screen.getByLabelText("Title"), {
+      target: { value: " The Sunken Bell  " },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+
+    expect(patches()).toEqual([[WORK_URL, { title: "The Sunken Bell" }]]);
+    expect(router.replace.mock.calls).toEqual([
+      ["/projects/reach/storyboard/works/the-sunken-bell"],
+    ]);
+  });
+
+  it("does not save an empty title", async () => {
+    await renderPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit title" }));
+    fireEvent.change(screen.getByLabelText("Title"), {
+      target: { value: "   " },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+
+    expect(patches()).toEqual([]);
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a title.");
+  });
+
+  it("saves the synopsis alone", async () => {
+    await renderPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit synopsis" }));
+    const box = await screen.findByRole("textbox", { name: "Synopsis" });
+    const editor = (box as HTMLElement & { editor?: Editor }).editor;
+    if (!editor) throw new Error("The editor has not mounted");
+    act(() => {
+      editor.commands.setContent("A bell rings under the bay at low tide.");
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+
+    expect(patches()).toEqual([
+      [WORK_URL, { synopsis: "A bell rings under the bay at low tide." }],
+    ]);
+  });
+
+  it("saves the status from the Details panel alone", async () => {
+    await renderPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit details" }));
+    const status = screen.getByRole("combobox", { name: "Status" });
+    expect(status).toHaveTextContent("Drafting");
+    fireEvent.click(status);
+    // A mouse click on an option starts with a pointerdown on it; the select
+    // ignores clicks without one, which a menu opening under the cursor sends.
+    const revision = await screen.findByRole("option", { name: "Revision" });
+    fireEvent.pointerDown(revision);
+    fireEvent.click(revision);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+
+    expect(patches()).toEqual([[WORK_URL, { status: "revision" }]]);
+    expect(screen.getByText("Revision")).toBeInTheDocument();
+  });
+
+  it("publishes the manuscript as soon as the button is pressed", async () => {
+    await renderPage();
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Publish manuscript" }),
+      );
+    });
+
+    expect(patches()).toEqual([[WORK_URL, { publishManuscript: true }]]);
+    expect(screen.getByText("Manuscript published")).toBeInTheDocument();
+  });
+});

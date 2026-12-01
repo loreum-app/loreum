@@ -62,8 +62,15 @@ import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { EntityRecord } from "@/components/workspace/entity-record";
 import { SignalPanel } from "@/components/signal-panel";
 import { WorkspaceSection } from "@/components/workspace/section";
+import {
+  SectionEditButton,
+  SectionForm,
+  sectionDraftKey,
+  useSectionEdit,
+} from "@/components/workspace/section-edit";
 import { DraftStatusChip } from "@/components/storyboard/draft-status-chip";
 import { RecordHeader } from "@/components/storyboard/record-header";
+import { RecordTextSection } from "@/components/storyboard/record-text-section";
 import {
   DragHandle,
   reorderAnnouncements,
@@ -108,6 +115,9 @@ const STATUSES: { value: WorkStatus; label: string }[] = [
   { value: "revision", label: "Revision" },
   { value: "complete", label: "Complete" },
 ];
+
+const statusLabel = (status: WorkStatus) =>
+  STATUSES.find((s) => s.value === status)?.label ?? status;
 
 // Chapters and scenes share one drag context; prefixes tell them apart.
 const chapterKey = (id: string) => `chapter:${id}`;
@@ -156,11 +166,6 @@ export default function WorkDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [historyKey, setHistoryKey] = useState(0);
 
-  const [editing, setEditing] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [editTitle, setEditTitle] = useState("");
-  const [editSynopsis, setEditSynopsis] = useState("");
-  const [editStatus, setEditStatus] = useState<WorkStatus>("concept");
   const [publishing, setPublishing] = useState(false);
 
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -364,37 +369,21 @@ export default function WorkDetailPage() {
 
   // ── Work ──
 
-  const startEditing = () => {
+  /**
+   * Saves one section's fields. Rejects on failure so the section shows the
+   * error and keeps its form open.
+   */
+  const patch = async (
+    body: Partial<Pick<Work, "title" | "synopsis" | "status">>,
+  ) => {
     if (!work) return;
-    setEditTitle(work.title);
-    setEditSynopsis(work.synopsis ?? "");
-    setEditStatus(work.status);
-    setError(null);
-    setEditing(true);
-  };
-
-  const handleSave = async () => {
-    if (!work) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const updated = await api<Work>(`${base}/works/${work.slug}`, {
-        method: "PATCH",
-        body: JSON.stringify({
-          title: editTitle.trim(),
-          synopsis: editSynopsis.trim() || null,
-          status: editStatus,
-        }),
-      });
-      setWork(updated);
-      setEditing(false);
-      if (updated.slug !== params.workSlug) {
-        router.replace(`${base}/works/${updated.slug}`);
-      }
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't save");
-    } finally {
-      setSaving(false);
+    const updated = await api<Work>(`${base}/works/${work.slug}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+    setWork(updated);
+    if (updated.slug !== params.workSlug) {
+      router.replace(`${base}/works/${updated.slug}`);
     }
   };
 
@@ -567,31 +556,24 @@ export default function WorkDetailPage() {
     );
   }
 
-  const statusLabel =
-    STATUSES.find((s) => s.value === work.status)?.label ?? work.status;
   const sceneHref = (id: string) => `${base}/works/${work.slug}/scenes/${id}`;
   const manuscriptHref = `${base}/works/${work.slug}/manuscript`;
+
+  const draftKey = (section: string) =>
+    sectionDraftKey(params.slug, work.id, section);
 
   const header = (
     <RecordHeader
       eyebrow="Work"
       title={work.title}
       titleLabel="Title"
-      editTitle={editTitle}
-      onEditTitleChange={setEditTitle}
-      editing={editing}
-      saving={saving}
-      onEdit={startEditing}
-      onSave={handleSave}
-      onCancel={() => {
-        setEditing(false);
-        setError(null);
-      }}
+      draftKey={draftKey("title")}
+      onSaveTitle={(title) => patch({ title })}
       deleteTitle={`Delete ${work.title}?`}
       deleteDescription="This removes the work with all its chapters, scenes, and manuscript text. You can restore it from the project history."
       deleteLabel="Delete work"
       onDelete={handleDeleteWork}
-      meta={`${statusLabel} · ${formatWords(totals.words)}`}
+      meta={`${statusLabel(work.status)} · ${formatWords(totals.words)}`}
       error={error ?? outline.error}
       actions={
         <Link
@@ -605,104 +587,39 @@ export default function WorkDetailPage() {
     />
   );
 
-  const factRow = (label: string, value: React.ReactNode) => (
-    <div className="flex items-baseline justify-between gap-4 px-4 py-2.5">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="text-right font-medium">{value}</dd>
-    </div>
-  );
-
-  const rail = (
-    <div>
-      {editing ? (
-        <div className="space-y-1.5 p-4">
-          <Label htmlFor="work-status">Status</Label>
-          <Select
-            value={editStatus}
-            onValueChange={(v) => v && setEditStatus(v as WorkStatus)}
-          >
-            <SelectTrigger id="work-status" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {STATUSES.map((s) => (
-                <SelectItem key={s.value} value={s.value}>
-                  {s.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      ) : (
-        <dl className="divide-y text-sm">
-          {factRow("Status", statusLabel)}
-          {factRow("Words", totals.words.toLocaleString("en-US"))}
-          {factRow("Chapters", outline.order.length)}
-          {factRow("Scenes", totals.scenes)}
-          {factRow("Final scenes", `${totals.final} of ${totals.scenes}`)}
-          {factRow("Release order", work.releaseOrder)}
-          {factRow("Chronological order", work.chronologicalOrder)}
-        </dl>
-      )}
-      <div className="space-y-3 border-t p-4">
-        <p className="flex items-center gap-2 text-sm font-medium">
-          {work.publishManuscript ? (
-            <Globe aria-hidden className="size-4 text-signal" />
-          ) : (
-            <Lock aria-hidden className="size-4 text-muted-foreground" />
-          )}
-          {work.publishManuscript
-            ? "Manuscript published"
-            : "Manuscript private"}
-        </p>
-        <p className="text-xs text-muted-foreground">
-          {work.publishManuscript
-            ? "If this world is public, wiki readers can read the prose of every scene in this work."
-            : "The public wiki shows chapter and scene titles and descriptions, never the prose."}
-        </p>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={togglePublish}
-          disabled={publishing}
-        >
-          {publishing
-            ? "Saving..."
-            : work.publishManuscript
-              ? "Make manuscript private"
-              : "Publish manuscript"}
-        </Button>
-      </div>
-    </div>
-  );
-
   const chapterIds = shown.map((c) => chapterKey(c.chapterId));
 
   return (
     <EntityRecord
       header={header}
-      rail={<SignalPanel label="Details">{rail}</SignalPanel>}
+      rail={
+        <WorkDetailsPanel
+          work={work}
+          facts={[
+            ["Words", totals.words.toLocaleString("en-US")],
+            ["Chapters", outline.order.length],
+            ["Scenes", totals.scenes],
+            ["Final scenes", `${totals.final} of ${totals.scenes}`],
+            ["Release order", work.releaseOrder],
+            ["Chronological order", work.chronologicalOrder],
+          ]}
+          draftKey={draftKey("details")}
+          onSaveStatus={(status) => patch({ status })}
+          publishing={publishing}
+          onTogglePublish={togglePublish}
+        />
+      }
     >
-      <WorkspaceSection title="Synopsis" icon={FileText}>
-        {editing ? (
-          <ReferenceTextarea
-            projectSlug={params.slug}
-            aria-label="Synopsis"
-            value={editSynopsis}
-            onValueChange={setEditSynopsis}
-            rows={5}
-            placeholder="A summary of the work"
-          />
-        ) : work.synopsis ? (
-          <p className="max-w-[70ch] leading-relaxed">
-            <InlineReferences projectSlug={params.slug} text={work.synopsis} />
-          </p>
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            No synopsis yet. Use Edit to add one.
-          </p>
-        )}
-      </WorkspaceSection>
+      <RecordTextSection
+        projectSlug={params.slug}
+        title="Synopsis"
+        icon={FileText}
+        value={work.synopsis}
+        draftKey={draftKey("synopsis")}
+        onSave={(synopsis) => patch({ synopsis })}
+        rows={5}
+        placeholder="A summary of the work"
+      />
 
       <WorkspaceSection
         title="Chapters"
@@ -1140,6 +1057,108 @@ export default function WorkDetailPage() {
       />
       {pickerDialog}
     </EntityRecord>
+  );
+}
+
+/**
+ * The rail panel of a work: its status, edited as one section with its Edit
+ * button in the panel's header, then counts the outline determines, then the
+ * manuscript's publishing switch, which saves as soon as it is pressed.
+ */
+function WorkDetailsPanel({
+  work,
+  facts,
+  draftKey,
+  onSaveStatus,
+  publishing,
+  onTogglePublish,
+}: {
+  work: Work;
+  /** Read-only rows after the status, as label and value. */
+  facts: [string, React.ReactNode][];
+  /** From sectionDraftKey. */
+  draftKey: string;
+  onSaveStatus: (status: WorkStatus) => Promise<void>;
+  publishing: boolean;
+  onTogglePublish: () => void;
+}) {
+  const section = useSectionEdit<WorkStatus>({
+    draftKey,
+    initial: work.status,
+    onSave: onSaveStatus,
+  });
+  const factRow = (label: string, value: React.ReactNode) => (
+    <div
+      key={label}
+      className="flex items-baseline justify-between gap-4 px-4 py-2.5"
+    >
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="text-right font-medium">{value}</dd>
+    </div>
+  );
+
+  return (
+    <SignalPanel
+      label="Details"
+      action={<SectionEditButton section={section} label="details" />}
+    >
+      {section.editing ? (
+        <SectionForm section={section} className="p-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="work-status">Status</Label>
+            <Select
+              value={section.values}
+              onValueChange={(v) => v && section.setValues(v as WorkStatus)}
+            >
+              <SelectTrigger id="work-status" className="w-full">
+                <SelectValue>{statusLabel(section.values)}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {STATUSES.map((s) => (
+                  <SelectItem key={s.value} value={s.value}>
+                    {s.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </SectionForm>
+      ) : (
+        <dl className="divide-y text-sm">
+          {factRow("Status", statusLabel(work.status))}
+          {facts.map(([label, value]) => factRow(label, value))}
+        </dl>
+      )}
+      <div className="space-y-3 border-t p-4">
+        <p className="flex items-center gap-2 text-sm font-medium">
+          {work.publishManuscript ? (
+            <Globe aria-hidden className="size-4 text-signal" />
+          ) : (
+            <Lock aria-hidden className="size-4 text-muted-foreground" />
+          )}
+          {work.publishManuscript
+            ? "Manuscript published"
+            : "Manuscript private"}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          {work.publishManuscript
+            ? "If this world is public, wiki readers can read the prose of every scene in this work."
+            : "The public wiki shows chapter and scene titles and descriptions, never the prose."}
+        </p>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onTogglePublish}
+          disabled={publishing}
+        >
+          {publishing
+            ? "Saving..."
+            : work.publishManuscript
+              ? "Make manuscript private"
+              : "Publish manuscript"}
+        </Button>
+      </div>
+    </SignalPanel>
   );
 }
 
