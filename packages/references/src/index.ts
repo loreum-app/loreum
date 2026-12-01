@@ -18,6 +18,9 @@ export interface ParsedReference {
   end: number;
   /** The target as written, between the brackets and before any "|". Trimmed. */
   target: string;
+  /** Offsets of the trimmed target inside the text, so a rewrite can replace only it. */
+  targetStart: number;
+  targetEnd: number;
   /** Visible text after "|", or null when the target doubles as the text. */
   label: string | null;
 }
@@ -41,11 +44,61 @@ const OPEN = "[[";
 const CLOSE = "]]";
 const ESCAPED_OPEN = "\\[[";
 
-/** Finds every reference in `text`, in order. */
+/**
+ * Character ranges that markdown renders as code: fenced blocks (``` or ~~~)
+ * and inline spans between matching backtick runs. References inside them
+ * are literal text, so the API, the index, and the renderer agree.
+ */
+function codeRanges(text: string): [number, number][] {
+  const ranges: [number, number][] = [];
+  const fence = /^ {0,3}(`{3,}|~{3,})[^\n]*$/gm;
+  let open: { start: number; marker: string } | null = null;
+  for (const m of text.matchAll(fence)) {
+    const marker = m[1]!;
+    const at = m.index ?? 0;
+    if (!open) {
+      open = { start: at, marker };
+    } else if (
+      marker[0] === open.marker[0] &&
+      marker.length >= open.marker.length
+    ) {
+      ranges.push([open.start, at + m[0].length]);
+      open = null;
+    }
+  }
+  if (open) ranges.push([open.start, text.length]);
+
+  const inFence = (i: number) => ranges.some(([a, b]) => i >= a && i < b);
+  const ticks = /`+/g;
+  const runs = [...text.matchAll(ticks)].filter((m) => !inFence(m.index ?? 0));
+  for (let i = 0; i < runs.length; i++) {
+    const opener = runs[i]!;
+    const close = runs.findIndex(
+      (r, j) => j > i && r[0].length === opener[0].length,
+    );
+    if (close === -1) continue;
+    ranges.push([
+      opener.index ?? 0,
+      (runs[close]!.index ?? 0) + runs[close]![0].length,
+    ]);
+    i = close;
+  }
+  return ranges;
+}
+
+/** Finds every reference in `text`, in order, outside code. */
 export function parseReferences(text: string): ParsedReference[] {
+  const code =
+    text.includes("`") || text.includes("~~~") ? codeRanges(text) : [];
+  const codeEnd = (i: number) => code.find(([a, b]) => i >= a && i < b)?.[1];
   const found: ParsedReference[] = [];
   let i = 0;
   while (i < text.length) {
+    const skip = codeEnd(i);
+    if (skip !== undefined) {
+      i = skip;
+      continue;
+    }
     if (text.startsWith(ESCAPED_OPEN, i)) {
       i += ESCAPED_OPEN.length;
       continue;
@@ -64,16 +117,25 @@ export function parseReferences(text: string): ParsedReference[] {
       i += OPEN.length + nested;
       continue;
     }
-    if (inner.includes("\n")) {
+    if (inner.includes("\n") || code.some(([a]) => a > i && a < close)) {
       i += OPEN.length;
       continue;
     }
 
     const bar = inner.indexOf("|");
-    const target = (bar === -1 ? inner : inner.slice(0, bar)).trim();
+    const rawTarget = bar === -1 ? inner : inner.slice(0, bar);
+    const target = rawTarget.trim();
     const label = bar === -1 ? null : inner.slice(bar + 1).trim() || null;
     if (target) {
-      found.push({ start: i, end: close + CLOSE.length, target, label });
+      const targetStart = i + OPEN.length + rawTarget.indexOf(target);
+      found.push({
+        start: i,
+        end: close + CLOSE.length,
+        target,
+        targetStart,
+        targetEnd: targetStart + target.length,
+        label,
+      });
     }
     i = close + CLOSE.length;
   }
@@ -107,12 +169,16 @@ export function splitTarget(target: string): TargetParts {
 }
 
 /**
- * The form names are compared in: Unicode-normalised, trimmed, inner
- * whitespace collapsed, lower-cased. The database side must match:
- * lower(regexp_replace(btrim(name), '\s+', ' ', 'g')).
+ * The form names are compared in: ASCII whitespace trimmed and collapsed to
+ * single spaces, lower-cased, then Unicode NFC. The database side must match
+ * step for step; see REFERENCE_KEY_SQL in the API.
  */
 export function referenceKey(name: string): string {
-  return name.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+  return name
+    .replace(/^[ \t\n\r\f\v]+|[ \t\n\r\f\v]+$/g, "")
+    .replace(/[ \t\n\r\f\v]+/g, " ")
+    .toLowerCase()
+    .normalize("NFC");
 }
 
 /** Writes a reference back out. */
@@ -122,7 +188,8 @@ export function formatReference(target: string, label: string | null): string {
 
 /**
  * Rewrites references in `text`. `replace` returns the new target for a
- * reference, or null to leave it untouched. Labels are kept.
+ * reference, or null to leave it untouched. Only the target text changes:
+ * brackets, padding, the bar, and the label stay exactly as written.
  */
 export function rewriteTargets(
   text: string,
@@ -133,9 +200,8 @@ export function rewriteTargets(
   for (const reference of parseReferences(text)) {
     const next = replace(reference);
     if (next === null) continue;
-    out += text.slice(cursor, reference.start);
-    out += formatReference(next, reference.label);
-    cursor = reference.end;
+    out += text.slice(cursor, reference.targetStart) + next;
+    cursor = reference.targetEnd;
   }
   return out + text.slice(cursor);
 }

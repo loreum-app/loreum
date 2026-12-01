@@ -8,10 +8,12 @@
   "scripts": {
     "build": "tsc",
     "check-types": "tsc --noEmit",
-    "dev": "tsc --watch"
+    "dev": "tsc --watch",
+    "test": "tsc -p tsconfig.test.json && node --test test-dist/"
   },
   "devDependencies": {
     "@loreum/typescript-config": "workspace:*",
+    "@types/node": "^26.4.1",
     "typescript": "6.0.3"
   }
 }
