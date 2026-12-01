@@ -11,9 +11,16 @@ export default function NotFound() {
       />
       <p className="eyebrow flex items-center gap-2.5 text-muted-foreground">
         <SignalDot />
-        Error 404
+        Error
       </p>
-      <h1 className="mt-5 text-[clamp(2.5rem,6vw,4.5rem)] leading-[1.02] tracking-[-0.04em]">
+      <p
+        aria-hidden
+        className="mt-2 font-mono text-[clamp(6rem,22vw,13rem)] leading-none tracking-[-0.06em] text-signal"
+      >
+        404
+      </p>
+      <h1 className="mt-6 text-[clamp(2rem,5vw,3.5rem)] leading-[1.02] tracking-[-0.04em]">
+        <span className="sr-only">404: </span>
         This page isn&apos;t <span className="text-signal">on the map.</span>
       </h1>
       <p className="mt-5 max-w-xl text-lg leading-relaxed text-muted-foreground">
