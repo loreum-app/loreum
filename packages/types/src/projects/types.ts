@@ -1,3 +1,5 @@
+import type { WorldCreditKind } from "../profiles";
+
 export type ProjectVisibility = "PRIVATE" | "PUBLIC" | "UNLISTED";
 
 export interface Project {
@@ -7,6 +9,9 @@ export interface Project {
   description: string | null;
   visibility: ProjectVisibility;
   ownerId: string;
+  creditKind: WorldCreditKind;
+  creditName: string | null;
+  creditUrl: string | null;
   createdAt: string;
   updatedAt: string;
 }

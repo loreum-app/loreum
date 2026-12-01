@@ -1,6 +1,8 @@
 import { Controller, Get, Query } from "@nestjs/common";
 import { ApiTags, ApiOperation } from "@nestjs/swagger";
+import type { PublicWorldListItem } from "@loreum/types";
 import { PrismaService } from "../prisma/prisma.service";
+import { worldCredit, worldCreditSelect } from "../profiles/profile-rules";
 
 @ApiTags("Public Wiki")
 @Controller("worlds")
@@ -9,7 +11,9 @@ export class PublicWorldsController {
 
   @Get()
   @ApiOperation({ summary: "List public worlds" })
-  async listPublicWorlds(@Query("q") q?: string) {
+  async listPublicWorlds(
+    @Query("q") q?: string,
+  ): Promise<PublicWorldListItem[]> {
     // The directory lists PUBLIC worlds only. UNLISTED worlds are reachable by
     // direct link (GET /worlds/:slug) but must never be discoverable here.
     const where: Record<string, unknown> = { visibility: "PUBLIC" };
@@ -21,7 +25,7 @@ export class PublicWorldsController {
       ];
     }
 
-    return this.prisma.project.findMany({
+    const worlds = await this.prisma.project.findMany({
       where,
       orderBy: { updatedAt: "desc" },
       select: {
@@ -29,7 +33,15 @@ export class PublicWorldsController {
         name: true,
         slug: true,
         description: true,
+        ...worldCreditSelect,
       },
     });
+    return worlds.map(({ id, name, slug, description, ...credit }) => ({
+      id,
+      name,
+      slug,
+      description,
+      credit: worldCredit(credit),
+    }));
   }
 }

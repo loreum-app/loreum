@@ -1,0 +1,202 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import type {
+  MyProfile,
+  WorldCredit,
+  WorldCreditKind,
+  WorldCreditSetting,
+} from "@loreum/types";
+import { Button } from "@loreum/ui/button";
+import { Input } from "@loreum/ui/input";
+import { Label } from "@loreum/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@loreum/ui/select";
+import { api, ApiError } from "@/lib/api";
+import { useProject } from "@/lib/project-context";
+import { CREDIT_LABELS, profileCreditPreview } from "@/lib/profile";
+import { WorldByline } from "@/components/world-byline";
+
+const CREDIT_KINDS = Object.keys(CREDIT_LABELS) as WorldCreditKind[];
+
+/** Who the world's public pages credit. Saved separately from the details form. */
+export function WorldCreditPanel() {
+  const { project, setProject } = useProject();
+  const [kind, setKind] = useState<WorldCreditKind>(project.creditKind);
+  const [name, setName] = useState(project.creditName ?? "");
+  const [url, setUrl] = useState(project.creditUrl ?? "");
+  const [profile, setProfile] = useState<MyProfile | null>(null);
+  const [profileError, setProfileError] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api<MyProfile>("/me/profile")
+      .then(setProfile)
+      .catch(() => setProfileError(true));
+  }, []);
+
+  const request: WorldCreditSetting = {
+    kind,
+    name: kind === "CUSTOM" ? name.trim() || null : null,
+    url: kind === "CUSTOM" ? url.trim() || null : null,
+  };
+  const dirty =
+    request.kind !== project.creditKind ||
+    request.name !== project.creditName ||
+    request.url !== project.creditUrl;
+
+  const preview: WorldCredit =
+    kind === "PROFILE"
+      ? profile?.published
+        ? profileCreditPreview(profile)
+        : null
+      : kind === "CUSTOM" && request.name
+        ? { kind: "custom", name: request.name, url: request.url }
+        : null;
+
+  const handleSave = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (saving || !dirty) return;
+    setSaving(true);
+    setError(null);
+    setSaved(false);
+    try {
+      const credit = await api<WorldCreditSetting>(
+        `/projects/${project.slug}/credit`,
+        { method: "PUT", body: JSON.stringify(request) },
+      );
+      setProject({
+        ...project,
+        creditKind: credit.kind,
+        creditName: credit.name,
+        creditUrl: credit.url,
+      });
+      setSaved(true);
+    } catch (err: unknown) {
+      setError(
+        err instanceof ApiError ? err.message : "Couldn't save the credit.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section id="credit" className="scroll-mt-20 space-y-6">
+      <div>
+        <h2 className="text-lg font-semibold">Credit</h2>
+        <p className="text-sm text-muted-foreground">
+          The byline on this world&apos;s public wiki and in the worlds
+          directory.
+        </p>
+      </div>
+
+      <form onSubmit={handleSave} className="space-y-4">
+        <div className="space-y-2">
+          <Label htmlFor="world-credit-kind">Credit</Label>
+          <Select
+            value={kind}
+            onValueChange={(next) => {
+              const match = CREDIT_KINDS.find((k) => k === next);
+              if (match) {
+                setKind(match);
+                setSaved(false);
+              }
+            }}
+          >
+            <SelectTrigger id="world-credit-kind" className="w-56">
+              <SelectValue>
+                {(value: WorldCreditKind) => CREDIT_LABELS[value]}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {CREDIT_KINDS.map((option) => (
+                <SelectItem key={option} value={option}>
+                  {CREDIT_LABELS[option]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        {kind === "PROFILE" && profile && !profile.published && (
+          <p className="text-sm text-muted-foreground">
+            Your public profile isn&apos;t published, so this world shows no
+            credit until you publish it.{" "}
+            <Link
+              href="/account"
+              className="font-medium text-foreground underline decoration-signal decoration-2 underline-offset-4"
+            >
+              Set up your profile
+            </Link>
+          </p>
+        )}
+
+        {kind === "PROFILE" && profileError && (
+          <p className="text-sm text-destructive">
+            Couldn&apos;t check your public profile.
+          </p>
+        )}
+
+        {kind === "CUSTOM" && (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="world-credit-name">Name</Label>
+              <Input
+                id="world-credit-name"
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setSaved(false);
+                }}
+                placeholder="Pen name, studio, or group"
+                maxLength={80}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="world-credit-url">Link (optional)</Label>
+              <Input
+                id="world-credit-url"
+                type="url"
+                value={url}
+                onChange={(e) => {
+                  setUrl(e.target.value);
+                  setSaved(false);
+                }}
+                placeholder="https://"
+                maxLength={300}
+              />
+            </div>
+          </div>
+        )}
+
+        {preview && (
+          <div className="rounded-lg border px-4 py-3">
+            <WorldByline credit={preview} />
+          </div>
+        )}
+
+        {error && <p className="text-sm text-destructive">{error}</p>}
+        <div className="flex items-center gap-3">
+          <Button
+            type="submit"
+            disabled={saving || !dirty || (kind === "CUSTOM" && !request.name)}
+          >
+            {saving ? "Saving..." : "Save credit"}
+          </Button>
+          {saved && !dirty && (
+            <span className="text-sm text-muted-foreground">Saved</span>
+          )}
+        </div>
+      </form>
+    </section>
+  );
+}

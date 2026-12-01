@@ -51,6 +51,7 @@ describe("Public worlds listing (integration)", () => {
         name: "Open Realm",
         slug: "open-realm",
         description: "Open Realm lore",
+        credit: null,
       },
     ]);
   });

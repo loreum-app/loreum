@@ -2,12 +2,14 @@ import { Injectable, NotFoundException } from "@nestjs/common";
 import type { EntityType } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "./projects.service";
+import { worldCredit, worldCreditSelect } from "../profiles/profile-rules";
 
 /*
  * Read models for the public wiki. Everything here is readable by anyone with
  * the world's URL, so every select is an explicit allow-list: entity
  * `secrets`, character `voiceNotes`, scene prose and style notes, chapter
- * notes, and project settings never leave this file.
+ * notes, and project settings never leave this file. The owner appears only
+ * as the world's resolved credit, built from their public profile.
  */
 
 const BUILT_IN_TYPES: { type: EntityType; label: string }[] = [
@@ -204,34 +206,39 @@ export class PublicWikiService {
     const project = await this.projects.findPublicBySlug(slug);
     const projectId = project.id;
 
-    const [byType, itemTypes, untypedItems, counts] = await Promise.all([
-      this.prisma.entity.groupBy({
-        by: ["type"],
-        where: { projectId },
-        _count: { _all: true },
-      }),
-      this.prisma.itemType.findMany({
-        where: { projectId },
-        orderBy: { name: "asc" },
-        select: {
-          name: true,
-          slug: true,
-          color: true,
-          _count: { select: { items: true } },
-        },
-      }),
-      this.prisma.item.count({
-        where: { itemTypeId: null, entity: { projectId } },
-      }),
-      Promise.all([
-        this.prisma.loreArticle.count({ where: { projectId } }),
-        this.prisma.timelineEvent.count({ where: { projectId } }),
-        this.prisma.era.count({ where: { projectId } }),
-        this.prisma.relationship.count({ where: { projectId } }),
-        this.prisma.plotline.count({ where: { projectId } }),
-        this.prisma.work.count({ where: { projectId } }),
-      ]),
-    ]);
+    const [creditSource, byType, itemTypes, untypedItems, counts] =
+      await Promise.all([
+        this.prisma.project.findUniqueOrThrow({
+          where: { id: projectId },
+          select: worldCreditSelect,
+        }),
+        this.prisma.entity.groupBy({
+          by: ["type"],
+          where: { projectId },
+          _count: { _all: true },
+        }),
+        this.prisma.itemType.findMany({
+          where: { projectId },
+          orderBy: { name: "asc" },
+          select: {
+            name: true,
+            slug: true,
+            color: true,
+            _count: { select: { items: true } },
+          },
+        }),
+        this.prisma.item.count({
+          where: { itemTypeId: null, entity: { projectId } },
+        }),
+        Promise.all([
+          this.prisma.loreArticle.count({ where: { projectId } }),
+          this.prisma.timelineEvent.count({ where: { projectId } }),
+          this.prisma.era.count({ where: { projectId } }),
+          this.prisma.relationship.count({ where: { projectId } }),
+          this.prisma.plotline.count({ where: { projectId } }),
+          this.prisma.work.count({ where: { projectId } }),
+        ]),
+      ]);
 
     const countFor = (type: EntityType) =>
       byType.find((row) => row.type === type)?._count._all ?? 0;
@@ -272,6 +279,7 @@ export class PublicWikiService {
       description: project.description,
       visibility: project.visibility,
       updatedAt: project.updatedAt,
+      credit: worldCredit(creditSource),
       types,
       counts: { lore, events, eras, relationships, plotlines, works },
     };

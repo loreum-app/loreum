@@ -12,6 +12,7 @@ import { SearchModule } from "./search/search.module";
 import { AppThrottlerGuard } from "./common/guards/app-throttler.guard";
 import { QueueModule } from "./queue/queue.module";
 import { ProjectsModule } from "./projects/projects.module";
+import { ProfilesModule } from "./profiles/profiles.module";
 import { EntityTypesModule } from "./entity-types/entity-types.module";
 import { EntitiesModule } from "./entities/entities.module";
 import { EntityFieldSchemasModule } from "./entity-field-schemas/entity-field-schemas.module";
@@ -51,6 +52,7 @@ import { AppController } from "./app.controller";
 
     // Domain modules
     ProjectsModule,
+    ProfilesModule,
     EntityTypesModule,
     EntitiesModule,
     EntityFieldSchemasModule,

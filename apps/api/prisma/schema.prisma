@@ -84,15 +84,29 @@ model Session {
   @@map("sessions")
 }
 
+/// How a public profile shows its avatar. An uploaded image becomes a third
+/// style, stored as an image id, once avatar uploads exist.
+enum ProfileAvatarStyle {
+  NONE
+  INITIALS
+}
+
+/// The one public identity an account controls. It is separate from the
+/// Google-sourced name, email, and picture on User, which are private account
+/// data and never served by public endpoints. Nothing here is public until
+/// `published` is true.
 model UserProfile {
   userId String @id
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  bio      String? @db.Text
-  location String?
-  website  String?
-  twitter  String?
-  isPublic Boolean @default(true)
+  /// Stored lowercase, so the unique index makes handles unique ignoring case.
+  handle      String?            @unique
+  displayName String?
+  bio         String?            @db.Text
+  /// [{ label, url }], at most five, http(s) URLs only. Validated on write.
+  links       Json               @default("[]")
+  avatarStyle ProfileAvatarStyle @default(NONE)
+  published   Boolean            @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -131,6 +145,15 @@ enum Visibility {
   UNLISTED
 }
 
+/// Who a public world credits. NONE keeps the world anonymous; PROFILE shows
+/// the owner's public profile while it is published; CUSTOM shows creditName
+/// (a pen name, studio, or group) with an optional creditUrl.
+enum WorldCreditKind {
+  NONE
+  PROFILE
+  CUSTOM
+}
+
 model Project {
   id                String             @id @default(cuid())
   contentReferences ContentReference[]
@@ -146,6 +169,11 @@ model Project {
   timelineEnd         Float?
   timelineLabelPrefix String?
   timelineLabelSuffix String?
+
+  creditKind WorldCreditKind @default(NONE)
+  /// Set only when creditKind is CUSTOM.
+  creditName String?
+  creditUrl  String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

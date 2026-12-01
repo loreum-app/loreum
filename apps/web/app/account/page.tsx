@@ -2,7 +2,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { BillingSummary, Plan, Session } from "@loreum/types";
+import Link from "next/link";
+import type {
+  BillingSummary,
+  MyProfile,
+  Plan,
+  Project,
+  Session,
+} from "@loreum/types";
 import { Avatar, AvatarFallback, AvatarImage } from "@loreum/ui/avatar";
 import { Button } from "@loreum/ui/button";
 import { Laptop, LogOut } from "lucide-react";
@@ -10,6 +17,8 @@ import { useAuth } from "@/lib/auth-context";
 import { api, ApiError } from "@/lib/api";
 import { PageHeader } from "@/components/page-header";
 import { SignalPanel } from "@/components/signal-panel";
+import { PublicProfilePanel } from "@/components/public-profile-panel";
+import { CREDIT_LABELS } from "@/lib/profile";
 
 const PLAN_NAMES: Record<Plan, string> = {
   FREE: "Free",
@@ -57,6 +66,8 @@ export default function AccountPage() {
   const router = useRouter();
   const [billing, setBilling] = useState<BillingSummary | null>(null);
   const [sessions, setSessions] = useState<Session[] | null>(null);
+  const [profile, setProfile] = useState<MyProfile | null>(null);
+  const [projects, setProjects] = useState<Project[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [signingOutOthers, setSigningOutOthers] = useState(false);
 
@@ -73,6 +84,8 @@ export default function AccountPage() {
     if (!user) return;
     Promise.all([
       api<BillingSummary>("/billing/me").then(setBilling),
+      api<MyProfile>("/me/profile").then(setProfile),
+      api<Project[]>("/projects").then(setProjects),
       loadSessions(),
     ]).catch((err: unknown) =>
       setError(
@@ -114,6 +127,12 @@ export default function AccountPage() {
     .toUpperCase()
     .slice(0, 2);
   const others = sessions?.filter((session) => !session.current) ?? [];
+  // Worlds anyone can open by link, whether or not they are in the directory.
+  const publicWorlds =
+    projects?.filter((project) => project.visibility !== "PRIVATE") ?? [];
+  const uncredited = publicWorlds.filter(
+    (project) => project.creditKind === "NONE",
+  );
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-20">
@@ -127,7 +146,7 @@ export default function AccountPage() {
 
       <div className="mt-12 grid gap-6 lg:grid-cols-[1fr_1.4fr]">
         <div className="space-y-6">
-          <SignalPanel label="Profile">
+          <SignalPanel label="Account">
             <div className="flex items-center gap-4 p-6">
               <Avatar className="size-14">
                 <AvatarImage src={user.avatarUrl || undefined} alt="" />
@@ -153,8 +172,9 @@ export default function AccountPage() {
               </div>
             </dl>
             <p className="border-t px-6 py-4 text-xs leading-relaxed text-muted-foreground">
-              Your name, email, and picture come from your Google account.
-              Change them there and they update here the next time you sign in.
+              Your name, email, and picture come from your Google account and
+              stay private. Change them there and they update here the next time
+              you sign in.
             </p>
           </SignalPanel>
 
@@ -180,56 +200,99 @@ export default function AccountPage() {
           </SignalPanel>
         </div>
 
-        <SignalPanel
-          label="Sessions"
-          meta={sessions ? `${sessions.length} active` : undefined}
-        >
-          {sessions === null ? (
-            <p className="p-6 text-sm text-muted-foreground">Loading...</p>
-          ) : (
-            <>
+        <div className="space-y-6">
+          {publicWorlds.length > 0 && (
+            <SignalPanel
+              label="World credits"
+              meta={
+                uncredited.length > 0
+                  ? `${uncredited.length} without credit`
+                  : undefined
+              }
+            >
+              {uncredited.length > 0 && (
+                <p className="border-b px-6 py-4 text-sm leading-relaxed text-muted-foreground">
+                  {profile?.published
+                    ? "Some of your public worlds don't credit anyone. Choose a credit in each world's settings."
+                    : "Your public worlds don't credit anyone yet. Set up your public profile below, then choose a credit in each world's settings."}
+                </p>
+              )}
               <ul className="divide-y">
-                {sessions.map((session) => (
+                {publicWorlds.map((project) => (
                   <li
-                    key={session.id}
-                    className="flex items-start gap-4 px-6 py-4"
+                    key={project.id}
+                    className="flex items-center justify-between gap-4 px-6 py-3 text-sm"
                   >
-                    <Laptop className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                    <div className="min-w-0 flex-1">
-                      <p className="flex items-center gap-2 text-sm font-medium">
-                        {describeDevice(session.userAgent)}
-                        {session.current && (
-                          <span className="rounded-full border border-signal/50 px-2 py-px text-[10px] font-medium uppercase tracking-wider text-foreground">
-                            This device
-                          </span>
-                        )}
-                      </p>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        Last active {formatDate(session.lastActiveAt)}
-                        {session.ipAddress ? ` · ${session.ipAddress}` : ""}
-                      </p>
-                    </div>
+                    <span className="min-w-0 truncate font-medium">
+                      {project.name}
+                    </span>
+                    <Link
+                      href={`/projects/${project.slug}/settings#credit`}
+                      className="shrink-0 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                    >
+                      {CREDIT_LABELS[project.creditKind]}
+                    </Link>
                   </li>
                 ))}
               </ul>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t px-6 py-4">
-                <Button
-                  variant="outline"
-                  disabled={others.length === 0 || signingOutOthers}
-                  onClick={signOutOthers}
-                >
-                  {signingOutOthers
-                    ? "Signing out..."
-                    : "Sign out other devices"}
-                </Button>
-                <Button variant="ghost" onClick={logout}>
-                  <LogOut className="size-4" />
-                  Sign out
-                </Button>
-              </div>
-            </>
+            </SignalPanel>
           )}
-        </SignalPanel>
+
+          {profile && (
+            <PublicProfilePanel profile={profile} onSaved={setProfile} />
+          )}
+
+          <SignalPanel
+            label="Sessions"
+            meta={sessions ? `${sessions.length} active` : undefined}
+          >
+            {sessions === null ? (
+              <p className="p-6 text-sm text-muted-foreground">Loading...</p>
+            ) : (
+              <>
+                <ul className="divide-y">
+                  {sessions.map((session) => (
+                    <li
+                      key={session.id}
+                      className="flex items-start gap-4 px-6 py-4"
+                    >
+                      <Laptop className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                      <div className="min-w-0 flex-1">
+                        <p className="flex items-center gap-2 text-sm font-medium">
+                          {describeDevice(session.userAgent)}
+                          {session.current && (
+                            <span className="rounded-full border border-signal/50 px-2 py-px text-[10px] font-medium uppercase tracking-wider text-foreground">
+                              This device
+                            </span>
+                          )}
+                        </p>
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                          Last active {formatDate(session.lastActiveAt)}
+                          {session.ipAddress ? ` · ${session.ipAddress}` : ""}
+                        </p>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t px-6 py-4">
+                  <Button
+                    variant="outline"
+                    disabled={others.length === 0 || signingOutOthers}
+                    onClick={signOutOthers}
+                  >
+                    {signingOutOthers
+                      ? "Signing out..."
+                      : "Sign out other devices"}
+                  </Button>
+                  <Button variant="ghost" onClick={logout}>
+                    <LogOut className="size-4" />
+                    Sign out
+                  </Button>
+                </div>
+              </>
+            )}
+          </SignalPanel>
+        </div>
       </div>
     </div>
   );
