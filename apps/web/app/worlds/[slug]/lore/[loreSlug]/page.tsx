@@ -6,8 +6,13 @@ import { wikiGet } from "@/lib/wiki-api";
 import { EntityLink } from "@/components/wiki/entity-link";
 import { EntityThumb } from "@/components/wiki/entity-image";
 import { TagList, WikiPageHeader, WikiSection } from "@/components/wiki/parts";
-import { LoreArticleText, loreCategoryAnchor } from "@/components/wiki/lore";
-import { splitArticle } from "@/lib/lore-contents";
+import { loreCategoryAnchor } from "@/components/wiki/lore";
+import { RichText } from "@/components/wiki/rich-text";
+import {
+  extractArticleOutline,
+  markdownPlainText,
+  referenceWords,
+} from "@/lib/article-outline";
 
 /**
  * No worlds are rendered at build time; each page is rendered on its first
@@ -31,7 +36,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug, loreSlug } = await params;
   const [world, article] = await load(slug, loreSlug);
   if (!world || !article) return {};
-  const description = `${article.title}, a lore article from the ${world.name} wiki.`;
+  const { lead } = extractArticleOutline(article.content, {
+    title: article.title,
+  });
+  const description =
+    leadSummary(lead) ??
+    `${article.title}, a lore article from the ${world.name} wiki.`;
   return {
     title: article.title,
     description,
@@ -67,7 +77,6 @@ export default async function LoreArticlePage({ params }: Props) {
     { label: article.title },
   ];
   const tags = article.loreArticleTags.map(({ tag }) => tag);
-  const text = splitArticle(article.content, article.title);
   const hasInfobox = article.infobox.length > 0;
 
   return (
@@ -108,8 +117,8 @@ export default async function LoreArticlePage({ params }: Props) {
                   className="grid grid-cols-[6.5rem_1fr] gap-3 px-4 py-2"
                 >
                   <dt className="text-muted-foreground">{row.label}</dt>
-                  <dd className="min-w-0 break-words whitespace-pre-line">
-                    {row.value}
+                  <dd className="min-w-0 break-words">
+                    {referenceWords(row.value)}
                   </dd>
                 </div>
               ))}
@@ -117,7 +126,9 @@ export default async function LoreArticlePage({ params }: Props) {
           </aside>
         )}
         <div className="min-w-0 flex-1">
-          <LoreArticleText article={text} />
+          <RichText outline={{ title: article.title }} className="max-w-[72ch]">
+            {article.content}
+          </RichText>
         </div>
       </div>
 
@@ -180,4 +191,11 @@ export default async function LoreArticlePage({ params }: Props) {
       )}
     </>
   );
+}
+
+/** The lead as one plain line for a page description, or null when empty. */
+function leadSummary(lead: string): string | null {
+  const text = markdownPlainText(lead);
+  if (!text) return null;
+  return text.length > 200 ? `${text.slice(0, 199).trimEnd()}…` : text;
 }

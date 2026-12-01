@@ -20,7 +20,10 @@ export default function LoreDocsPage() {
         <Code>##</Code> heading starts a section and each <Code>###</Code>{" "}
         heading a subsection, and the page lists them as its contents. The
         infobox holds short facts as label and value pairs, such as{" "}
-        <Ui>Founded</Ui> and <Ui>Year 412</Ui>, shown beside the article.
+        <Ui>Founded</Ui> and <Ui>Year 412</Ui>, shown beside the article. A
+        value can link to a record with <Code>[[...]]</Code>, like the body
+        text, and the linked record lists the article under <Ui>Linked from</Ui>
+        .
       </P>
 
       <H2 id="categories">Categories</H2>

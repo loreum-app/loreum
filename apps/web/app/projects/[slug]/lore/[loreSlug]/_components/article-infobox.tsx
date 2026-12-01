@@ -4,6 +4,7 @@ import { Plus, X } from "lucide-react";
 import type { LoreInfoboxField } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
+import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
 
 const MAX_FIELDS = 30;
 const row = "flex items-baseline justify-between gap-4 px-4 py-2.5";
@@ -14,9 +15,11 @@ const row = "flex items-baseline justify-between gap-4 px-4 py-2.5";
  * elsewhere on the page.
  */
 export function InfoboxRows({
+  projectSlug,
   fields,
   extraRows,
 }: {
+  projectSlug: string;
   fields: LoreInfoboxField[];
   extraRows: { label: string; value: React.ReactNode }[];
 }) {
@@ -25,8 +28,10 @@ export function InfoboxRows({
       {fields.map((field, index) => (
         <div key={`${field.label}-${index}`} className={row}>
           <dt className="text-muted-foreground">{field.label}</dt>
-          <dd className="text-right font-medium whitespace-pre-line">
-            {field.value}
+          <dd className="text-right font-medium">
+            <ProjectReferenceMarkdown projectSlug={projectSlug} inline>
+              {field.value}
+            </ProjectReferenceMarkdown>
           </dd>
         </div>
       ))}
@@ -67,7 +72,7 @@ export function InfoboxEditor({
             aria-label={`Fact ${index + 1} value`}
             value={field.value}
             onChange={(e) => update(index, { value: e.target.value })}
-            placeholder="Year 412"
+            placeholder="Year 412, or [[Saltmere]]"
             maxLength={500}
             className="flex-1"
           />

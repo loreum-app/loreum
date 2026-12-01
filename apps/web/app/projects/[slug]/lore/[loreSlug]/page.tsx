@@ -12,7 +12,7 @@ import type {
 import { Boxes, Layers, Plus, X } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { appHrefForEntity, invalidateReferences } from "@/lib/references";
-import { splitArticle } from "@/lib/lore-contents";
+import { extractArticleOutline } from "@/lib/article-outline";
 import { selfAndDescendants } from "@/lib/lore-tree";
 import { Button } from "@loreum/ui/button";
 import { Combobox } from "@loreum/ui/combobox";
@@ -139,11 +139,17 @@ export default function LoreArticlePage() {
     };
   }, [base, editing]);
 
-  const split = useMemo(
-    () => (article ? splitArticle(article.content, article.title) : null),
+  // The contents list comes from the same heading step the body renders with;
+  // the page scan only tracks which heading is in view.
+  const outline = useMemo(
+    () =>
+      article
+        ? extractArticleOutline(article.content, { title: article.title })
+        : null,
     [article],
   );
-  const { sections, activeId } = usePageSections(`[${ARTICLE_BODY_ATTRIBUTE}]`);
+  const { activeId } = usePageSections(`[${ARTICLE_BODY_ATTRIBUTE}]`);
+  const sections = outline?.contents ?? [];
 
   const startEditing = () => {
     if (!article) return;
@@ -223,7 +229,7 @@ export default function LoreArticlePage() {
     );
   }
 
-  if (notFound || !article || !split) {
+  if (notFound || !article) {
     return (
       <div className="flex items-center justify-center py-24">
         <p className="text-muted-foreground">Article not found</p>
@@ -327,6 +333,7 @@ export default function LoreArticlePage() {
                 </div>
               ) : (
                 <InfoboxRows
+                  projectSlug={params.slug}
                   fields={article.infobox}
                   extraRows={[
                     {
@@ -401,8 +408,8 @@ export default function LoreArticlePage() {
               {article.content.trim() ? (
                 <ArticleBody
                   projectSlug={params.slug}
+                  title={article.title}
                   content={article.content}
-                  article={split}
                 />
               ) : (
                 <p className="text-sm text-muted-foreground">

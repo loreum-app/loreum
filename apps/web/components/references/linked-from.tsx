@@ -19,6 +19,7 @@ const FIELD_LABEL: Record<string, string> = {
   thematicStatement: "Thematic statement",
   synopsis: "Synopsis",
   styleNotes: "Style notes",
+  infobox: "Infobox",
 };
 
 const MODEL_LABEL: Record<string, string> = {
@@ -100,7 +101,9 @@ export function LinkedFromSection({
               {mentions.map((mention, i) => (
                 <p key={i} className="mt-1 text-sm text-muted-foreground">
                   <span className="mr-1.5 text-xs font-medium text-foreground/70">
-                    {FIELD_LABEL[mention.field] ?? mention.field}:
+                    {/* Infobox values are indexed as "infobox.<index>". */}
+                    {FIELD_LABEL[mention.field.split(".")[0]!] ?? mention.field}
+                    :
                   </span>
                   {mention.snippet}
                 </p>
