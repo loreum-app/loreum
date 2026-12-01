@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import request from "supertest";
+import pg from "pg";
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
 import { PrismaService } from "../prisma/prisma.service";
@@ -16,6 +17,7 @@ describe("Timeline (integration)", () => {
   let authCookie: string;
   let csrfToken: string;
   let projectSlug: string;
+  let projectId: string;
 
   beforeAll(async () => {
     ({ app, prisma, module } = await createTestApp());
@@ -38,6 +40,7 @@ describe("Timeline (integration)", () => {
       .set("x-csrf-token", csrfToken)
       .send({ name: "Timeline World" });
     projectSlug = proj.body.slug;
+    projectId = proj.body.id;
   });
 
   // -------------------------------------------------------------------------
@@ -164,7 +167,10 @@ describe("Timeline (integration)", () => {
   // Eras contain their events, and move with them
   // -------------------------------------------------------------------------
 
-  function call(method: "get" | "post" | "patch" | "put", path: string) {
+  function call(
+    method: "get" | "post" | "patch" | "put" | "delete",
+    path: string,
+  ) {
     return request(app.getHttpServer())
       [method](`/v1/projects/${projectSlug}${path}`)
       .set("Cookie", authCookie)
@@ -419,5 +425,123 @@ describe("Timeline (integration)", () => {
       .expect(400);
 
     expect(res.body.message).toBe("An era can't end before it starts.");
+  });
+
+  it("restores an era and re-links its events when the era's deletion is undone", async () => {
+    await useCustomCalendar();
+    const era = await createEra({
+      name: "The Flood",
+      startDate: 420,
+      endDate: 610,
+    });
+    const event = await createEvent({
+      name: "The Breach",
+      date: "Year 500 AR",
+      dateValue: 500,
+      eraSlug: era.slug,
+    });
+    await call("delete", `/timeline/eras/${era.slug}`).expect(204);
+    expect((await call("get", `/timeline/${event.id}`)).body.era).toBeNull();
+
+    const entry = await latestEntry("Era", era.id);
+    await call("post", `/history/${entry.id}/undo`).expect(200);
+
+    expect(await eraRange(era.slug)).toEqual({ startDate: 420, endDate: 610 });
+    const res = await call("get", `/timeline/${event.id}`).expect(200);
+    expect(res.body.era).toMatchObject({ id: era.id, slug: era.slug });
+  });
+
+  // -------------------------------------------------------------------------
+  // Lock order
+  // -------------------------------------------------------------------------
+
+  /**
+   * A session outside the app that holds one record's advisory lock (the same
+   * key lockRecord uses) until released, to force an interleaving.
+   */
+  async function holdRecordLock(model: string, targetId: string) {
+    const client = new pg.Client({
+      connectionString: process.env.DATABASE_URL,
+    });
+    await client.connect();
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+      `${model}:${projectId}:${targetId}`,
+    ]);
+    return async () => {
+      await client.query("COMMIT");
+      await client.end();
+    };
+  }
+
+  /** Waits until `count` sessions are waiting for advisory locks, `onEra` of them for the era's. */
+  async function waitForLockWaiters(
+    count: number,
+    eraId: string,
+    onEra: number,
+  ) {
+    const eraKey = `Era:${projectId}:${eraId}`;
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const rows = await prisma.$queryRaw<{ total: bigint; on_era: bigint }[]>`
+        SELECT count(*) AS total,
+               count(*) FILTER (
+                 WHERE objid = (hashtext(${eraKey})::bigint & 4294967295)::oid
+               ) AS on_era
+        FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+      if (
+        Number(rows[0]!.total) === count &&
+        Number(rows[0]!.on_era) >= onEra
+      ) {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error(`Timed out waiting for ${count} lock waiters`);
+  }
+
+  it("completes an era-growing event edit and an era move's undo that run at the same time", async () => {
+    await useCustomCalendar();
+    const era = await createEra({
+      name: "The Ember Years",
+      startDate: 610,
+      endDate: 1010,
+    });
+    const event = await createEvent({
+      name: "The Long Burn",
+      date: "Year 700 AR",
+      dateValue: 700,
+      eraSlug: era.slug,
+    });
+    await call("post", `/timeline/eras/${era.slug}/shift`)
+      .send({ amount: -10, unit: "value" })
+      .expect(200);
+    const shiftEntry = await latestEntry("Era", era.id);
+
+    // Hold both records so the two requests queue in a known order: the
+    // undo asks first for whichever record its lock order starts with.
+    const releaseEra = await holdRecordLock("Era", era.id);
+    const releaseEvent = await holdRecordLock("TimelineEvent", event.id);
+
+    const undo = call("post", `/history/${shiftEntry.id}/undo`).then(
+      (res) => res,
+    );
+    await waitForLockWaiters(1, era.id, 0);
+    const edit = call("patch", `/timeline/${event.id}`)
+      .send({ dateValue: 1100, date: "Year 1100 AR" })
+      .then((res) => res);
+    await waitForLockWaiters(2, era.id, 0);
+
+    // Whichever request gets the event next goes on to ask for the era.
+    await releaseEvent();
+    await waitForLockWaiters(2, era.id, 1);
+    await releaseEra();
+
+    const [undone, edited] = await Promise.all([undo, edit]);
+    expect([undone.status, edited.status]).toEqual([200, 200]);
+    expect(await eventDates(event.id)).toMatchObject({ dateValue: 1100 });
+    expect(await eraRange(era.slug)).toEqual({
+      startDate: 610,
+      endDate: 1100,
+    });
   });
 });

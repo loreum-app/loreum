@@ -326,9 +326,22 @@ export class AuditLedgerService {
       // so it queues behind other renames the same way.
       if (found.operationId === entryId) await lockRenames(tx, projectId);
 
-      // Waits for any write or undo in flight on this record, so the checks
-      // below see its committed result.
-      await lockRecord(tx, refOf(projectId, found));
+      // Waits for any write or undo in flight on the records this undo
+      // changes, so the checks below see their committed results. An
+      // operation's entries were all written in one transaction and never
+      // change, so they can be read before locking; locking them all up
+      // front, in the order writes use, keeps the undo from deadlocking
+      // with a write that holds one of them.
+      const members =
+        found.operationId === entryId
+          ? await tx.ledgerEntry.findMany({
+              where: { projectId, operationId: entryId, id: { not: entryId } },
+              select: { targetModel: true, targetId: true },
+            })
+          : [];
+      for (const ref of [found, ...members].sort(compareLockOrder)) {
+        await lockRecord(tx, refOf(projectId, ref));
+      }
       const entry = await tx.ledgerEntry.findFirstOrThrow({
         where: { id: entryId, projectId },
       });
@@ -347,9 +360,6 @@ export class AuditLedgerService {
               orderBy: { targetId: "asc" },
             })
           : [];
-      for (const member of group) {
-        await lockRecord(tx, refOf(projectId, member));
-      }
 
       await assertNoLaterChange(tx, entry, entry.operationId, null);
       for (const member of group) {
@@ -513,6 +523,25 @@ function refOf(
     model: entry.targetModel as LedgerModel,
     targetId: entry.targetId,
   };
+}
+
+/**
+ * The order a transaction locks several records in: an era's events before
+ * the era, then by id. Every write that locks an era and its events (event
+ * edits that grow an era, era moves and deletes) takes them in this order,
+ * so two such transactions never wait on each other in a cycle.
+ */
+const LOCK_RANK: Partial<Record<string, number>> = { Era: 1 };
+
+export function compareLockOrder(
+  a: { targetModel: string; targetId: string },
+  b: { targetModel: string; targetId: string },
+): number {
+  return (
+    (LOCK_RANK[a.targetModel] ?? 0) - (LOCK_RANK[b.targetModel] ?? 0) ||
+    a.targetModel.localeCompare(b.targetModel) ||
+    (a.targetId < b.targetId ? -1 : a.targetId > b.targetId ? 1 : 0)
+  );
 }
 
 function assertUndoable(entry: EntryRow): void {

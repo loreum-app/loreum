@@ -30,6 +30,7 @@ const WRITE_TOOLS = [
   "update_timeline_event",
   "delete_timeline_event",
   "create_era",
+  "shift_era",
   "create_plotline",
   "create_plot_point",
   "update_plot_point",
@@ -662,6 +663,74 @@ describe("MCP endpoint (integration)", () => {
   // ---------------------------------------------------------------------------
   // REST behaviour of API keys is unchanged
   // ---------------------------------------------------------------------------
+
+  describe("era tools", () => {
+    it("moves an era and its events in one change that a single undo reverts", async () => {
+      const project = await module
+        .get(ProjectsService)
+        .create(userId, { name: "Era Move World" });
+      const key = (
+        await module.get(ApiKeysService).create(project.id, userId, {
+          name: "eras",
+          permissions: "READ_WRITE",
+        })
+      ).key;
+      const client = new TestMcpClient(app, `/v1/mcp/${project.slug}`, key);
+
+      const era = await client.call<{ id: string; slug: string }>(
+        "create_era",
+        { name: "Reconstruction", startDate: 2040, endDate: 2045 },
+      );
+      const event = await client.call<{ id: string }>("create_timeline_event", {
+        name: "Founding",
+        date: "2041-03-31",
+        eraSlug: era.data.slug,
+      });
+
+      const moved = await client.call<{
+        era: { startDate: number; endDate: number };
+        events: { id: string; date: string }[];
+      }>("shift_era", { eraSlug: era.data.slug, amount: 2, unit: "year" });
+      expect(moved.ok, moved.text).toBe(true);
+      expect(moved.data.era).toMatchObject({ startDate: 2042, endDate: 2047 });
+      expect(moved.data.events).toEqual([
+        expect.objectContaining({ id: event.data.id, date: "2043-03-31" }),
+      ]);
+
+      const entries = await prisma.ledgerEntry.findMany({
+        where: {
+          projectId: project.id,
+          targetId: { in: [era.data.id, event.data.id] },
+          operation: "UPDATE",
+        },
+        select: { id: true, targetModel: true, operationId: true },
+      });
+      const eraEntry = entries.find((e) => e.targetModel === "Era")!;
+      expect(entries.map((e) => e.operationId)).toEqual([
+        eraEntry.id,
+        eraEntry.id,
+      ]);
+    });
+
+    it("refuses to move a standard-calendar era by a plain value", async () => {
+      const era = await rw.call<{ slug: string }>("create_era", {
+        name: "Long Peace",
+        startDate: 2100,
+        endDate: 2150,
+      });
+      // The read-write key's world uses the standard calendar, so "value"
+      // is the wrong unit for it.
+      const res = await rw.call<{ error: string }>("shift_era", {
+        eraSlug: era.data.slug,
+        amount: 5,
+        unit: "value",
+      });
+      expect(res.ok).toBe(false);
+      expect(res.data.error).toBe(
+        'This world uses the standard calendar, so eras move by "year", "month", or "day".',
+      );
+    });
+  });
 
   describe("REST API keys", () => {
     it("scopes REST access to the key's project", async () => {

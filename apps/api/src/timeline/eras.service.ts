@@ -5,8 +5,11 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
-import { AuditLedgerService } from "../audit/audit-ledger.service";
-import { RecordSnapshot, Tx } from "../audit/record-snapshot";
+import {
+  AuditLedgerService,
+  compareLockOrder,
+} from "../audit/audit-ledger.service";
+import { lockRecord, RecordSnapshot, Tx } from "../audit/record-snapshot";
 import { AuditContext } from "../audit/audit.types";
 import { CreateEraDto } from "./dto/create-era.dto";
 import { UpdateEraDto } from "./dto/update-era.dto";
@@ -126,6 +129,21 @@ export class ErasService {
   async delete(projectId: string, slug: string, audit?: AuditContext) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
       const era = await this.findBySlug(projectId, slug, tx);
+      // The delete clears these events' era, so lock them first, before the
+      // era (see compareLockOrder). An event that joins the era meanwhile
+      // waits on the era's lock and then finds the era gone.
+      for (const event of [...era.timelineEvents].sort((a, b) =>
+        compareLockOrder(
+          { targetModel: "TimelineEvent", targetId: a.id },
+          { targetModel: "TimelineEvent", targetId: b.id },
+        ),
+      )) {
+        await lockRecord(tx, {
+          projectId,
+          model: "TimelineEvent",
+          targetId: event.id,
+        });
+      }
       const before = await ledger.capture(projectId, "Era", era.id, "delete");
 
       await tx.era.delete({ where: { id: era.id } });
@@ -165,10 +183,13 @@ export class ErasService {
       assertShiftUnit(mode, dto);
 
       const era = await this.findBySlug(projectId, slug, tx);
-      // Events are locked before their era, the order an event update takes
-      // them in (it may grow the era), so the two cannot deadlock.
+      // Events are locked before their era (see compareLockOrder).
       const eventsBefore = new Map<string, RecordSnapshot | null>();
-      for (const id of era.timelineEvents.map((e) => e.id).sort()) {
+      const eventIds = era.timelineEvents
+        .map((e) => ({ targetModel: "TimelineEvent", targetId: e.id }))
+        .sort(compareLockOrder)
+        .map((ref) => ref.targetId);
+      for (const id of eventIds) {
         eventsBefore.set(
           id,
           await ledger.capture(projectId, "TimelineEvent", id, "update"),
