@@ -27,18 +27,34 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@loreum/ui/select";
-import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Plus, Trash2, X } from "lucide-react";
 
-const FIELD_TYPES: { value: FieldType; label: string }[] = [
-  { value: "text", label: "Text" },
-  { value: "textarea", label: "Long text" },
-  { value: "number", label: "Number" },
-  { value: "boolean", label: "Yes / No" },
-  { value: "select", label: "Select" },
-  { value: "multi_select", label: "Multi-select" },
-  { value: "date", label: "Date" },
-  { value: "url", label: "URL" },
-  { value: "entity_ref", label: "Entity reference" },
+const FIELD_TYPES: { value: FieldType; label: string; hint: string }[] = [
+  { value: "text", label: "Text", hint: "One line, such as a rank or title" },
+  {
+    value: "textarea",
+    label: "Long text",
+    hint: "Paragraphs, such as a history",
+  },
+  {
+    value: "number",
+    label: "Number",
+    hint: "A stat, with an optional unit and range",
+  },
+  { value: "boolean", label: "Yes / No", hint: "A checkbox" },
+  { value: "select", label: "Select", hint: "One choice from a list" },
+  {
+    value: "multi_select",
+    label: "Multi-select",
+    hint: "Any number of choices from a list",
+  },
+  { value: "date", label: "Date", hint: "A calendar date" },
+  { value: "url", label: "URL", hint: "A web address" },
+  {
+    value: "entity_ref",
+    label: "Entity reference",
+    hint: "A link to another record in this world",
+  },
 ];
 
 const ANY_ENTITY = "__any__";
@@ -67,10 +83,14 @@ interface FieldRowState {
   key: string;
   label: string;
   type: FieldType;
-  /** Raw comma-separated text, parsed on blur and on save. */
-  optionsText: string;
+  /** Choices of a select field, in order, as typed. */
+  options: OptionState[];
   required: boolean;
-  description?: string;
+  description: string;
+  /**
+   * Kept as stored: the dialog no longer edits sections, but a field saved
+   * with one keeps it.
+   */
   section: string;
   unit: string;
   minText: string;
@@ -78,6 +98,12 @@ interface FieldRowState {
   stepText: string;
   /** A built-in type name or a custom type id; "" for any entity. */
   entityTypeId: string;
+}
+
+/** One choice of a select field; the id keeps its input steady while typing. */
+interface OptionState {
+  id: number;
+  value: string;
 }
 
 interface EntityFieldSchemaDialogProps {
@@ -96,15 +122,14 @@ function slugifyKey(label: string): string {
     .replace(/^_|_$/g, "");
 }
 
-function parseOptions(text: string): string[] {
-  return [
-    ...new Set(
-      text
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean),
-    ),
-  ];
+/** The options as saved: trimmed, without blanks. */
+function optionValues(options: OptionState[]): string[] {
+  return options.map((o) => o.value.trim()).filter(Boolean);
+}
+
+let nextOptionId = 0;
+function newOption(value = ""): OptionState {
+  return { id: nextOptionId++, value };
 }
 
 function hasOptions(type: string): boolean {
@@ -126,9 +151,9 @@ function toRow(field: FieldDefinition, rowId: number): FieldRowState {
     key: field.key,
     label: field.label,
     type: field.type,
-    optionsText: (field.options ?? []).join(", "),
+    options: (field.options ?? []).map((value) => newOption(value)),
     required: field.required ?? false,
-    description: field.description,
+    description: field.description ?? "",
     section: field.section ?? "",
     unit: field.unit ?? "",
     minText: field.min !== undefined ? String(field.min) : "",
@@ -148,9 +173,9 @@ function toDefinition(row: FieldRowState): FieldDefinition {
     label: row.label.trim(),
     type: row.type,
   };
-  if (hasOptions(row.type)) field.options = parseOptions(row.optionsText);
+  if (hasOptions(row.type)) field.options = optionValues(row.options);
   if (row.required) field.required = true;
-  if (row.description?.trim()) field.description = row.description.trim();
+  if (row.description.trim()) field.description = row.description.trim();
   if (row.section.trim()) field.section = row.section.trim();
   if (row.type === "number") {
     if (row.unit.trim()) field.unit = row.unit.trim();
@@ -170,12 +195,15 @@ function toDefinition(row: FieldRowState): FieldDefinition {
 function validate(rows: FieldRowState[]): string | null {
   for (const r of rows) {
     const name = r.label.trim() || "A field";
-    if (!r.label.trim()) return "Every field needs a label.";
+    if (!r.label.trim()) return "Every field needs a name.";
     if (!r.saved && !KEY_PATTERN.test(r.key)) {
       return `The key "${r.key}" must be lowercase letters, digits and single underscores, e.g. shield_strength.`;
     }
-    if (hasOptions(r.type) && parseOptions(r.optionsText).length === 0) {
-      return `"${name}" needs at least one option.`;
+    if (hasOptions(r.type)) {
+      const values = optionValues(r.options);
+      if (values.length === 0) return `"${name}" needs at least one option.`;
+      const repeated = values.find((v, i) => values.indexOf(v) !== i);
+      if (repeated) return `"${name}" has the option "${repeated}" twice.`;
     }
     if (r.type === "number") {
       const min = parseNumber(r.minText);
@@ -199,8 +227,8 @@ function validate(rows: FieldRowState[]): string | null {
 
 /**
  * Edits the custom field schema of a built-in entity type or the field schema
- * of a custom type: typed fields, number units and ranges, sections, and their
- * order.
+ * of a custom type: typed fields, their options, number units and ranges, and
+ * their order. One editor serves every type.
  */
 export function EntityFieldSchemaDialog({
   open,
@@ -284,11 +312,10 @@ function SchemaEditor({
         key: "",
         label: "",
         type: "text",
-        optionsText: "",
+        options: [newOption()],
         required: false,
-        // A new field joins the section of the field above it, so building a
-        // stat block section by section takes no retyping.
-        section: prev.at(-1)?.section ?? "",
+        description: "",
+        section: "",
         unit: "",
         minText: "",
         maxText: "",
@@ -362,10 +389,6 @@ function SchemaEditor({
     }
   };
 
-  const sectionNames = [
-    ...new Set(rows.map((r) => r.section.trim()).filter(Boolean)),
-  ];
-  const sectionListId = "field-schema-sections";
   const noun = entityTypeLabel.toLowerCase();
 
   return (
@@ -377,8 +400,7 @@ function SchemaEditor({
         </DialogTitle>
         <DialogDescription>
           Define the fields every entry in {noun} has, such as stats with units
-          and ranges. Fields that share a section are shown together. Changes
-          apply to existing and new {noun}.
+          and ranges. Changes apply to existing and new {noun}.
         </DialogDescription>
       </DialogHeader>
 
@@ -409,17 +431,10 @@ function SchemaEditor({
             </p>
           )}
 
-          <datalist id={sectionListId}>
-            {sectionNames.map((name) => (
-              <option key={name} value={name} />
-            ))}
-          </datalist>
-
           {rows.map((row, index) => (
             <FieldRow
               key={row.rowId}
               row={row}
-              sectionListId={sectionListId}
               customTypes={customTypes}
               isFirst={index === 0}
               isLast={index === rows.length - 1}
@@ -464,7 +479,6 @@ function SchemaEditor({
 
 function FieldRow({
   row,
-  sectionListId,
   customTypes,
   isFirst,
   isLast,
@@ -473,7 +487,6 @@ function FieldRow({
   onRemove,
 }: {
   row: FieldRowState;
-  sectionListId: string;
   customTypes: Pick<ItemType, "id" | "name">[];
   isFirst: boolean;
   isLast: boolean;
@@ -482,7 +495,7 @@ function FieldRow({
   onRemove: () => void;
 }) {
   const id = (part: string) => `field-${row.rowId}-${part}`;
-  const name = row.label || "without a label";
+  const name = row.label || "without a name";
   const refTargets = [
     ...BUILT_IN_TARGETS,
     ...customTypes.map((t) => ({ value: t.id, label: t.name })),
@@ -490,77 +503,11 @@ function FieldRow({
 
   return (
     <div className="space-y-3 rounded-lg border p-3">
-      <div className="flex items-start gap-2">
-        <div className="grid flex-1 gap-3 sm:grid-cols-2">
-          <div className="space-y-1">
-            <Label htmlFor={id("label")} className="text-xs">
-              Label
-            </Label>
-            <Input
-              id={id("label")}
-              value={row.label}
-              onChange={(e) => onChange({ label: e.target.value })}
-              placeholder="e.g. Shield strength"
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor={id("type")} className="text-xs">
-              Type
-            </Label>
-            <Select
-              value={row.type}
-              onValueChange={(v) => v && onChange({ type: v as FieldType })}
-            >
-              <SelectTrigger id={id("type")} className="w-full">
-                <SelectValue>
-                  {FIELD_TYPES.find((t) => t.value === row.type)?.label}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {FIELD_TYPES.map((t) => (
-                  <SelectItem key={t.value} value={t.value}>
-                    {t.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor={id("key")} className="text-xs">
-              Key
-            </Label>
-            <Input
-              id={id("key")}
-              value={row.key}
-              readOnly={row.saved}
-              aria-describedby={row.saved ? id("key-hint") : undefined}
-              onChange={(e) =>
-                onChange({ key: e.target.value, keyEdited: true })
-              }
-              placeholder="e.g. shield_strength"
-              className="font-mono text-xs"
-            />
-            {row.saved && (
-              <p id={id("key-hint")} className="text-xs text-muted-foreground">
-                Saved keys can&apos;t be renamed, because existing values are
-                stored under them.
-              </p>
-            )}
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor={id("section")} className="text-xs">
-              Section
-            </Label>
-            <Input
-              id={id("section")}
-              value={row.section}
-              list={sectionListId}
-              onChange={(e) => onChange({ section: e.target.value })}
-              placeholder="e.g. Defense"
-            />
-          </div>
-        </div>
-        <div className="flex shrink-0 flex-col items-center gap-0.5 pt-5">
+      <div className="flex items-center justify-between gap-2">
+        <p className="min-w-0 truncate text-sm font-medium">
+          {row.label.trim() || "New field"}
+        </p>
+        <div className="flex shrink-0 items-center gap-0.5">
           <Button
             variant="ghost"
             size="icon"
@@ -593,23 +540,100 @@ function FieldRow({
         </div>
       </div>
 
+      <div className="space-y-1">
+        <Label htmlFor={id("label")} className="text-xs">
+          Name
+        </Label>
+        <Input
+          id={id("label")}
+          value={row.label}
+          onChange={(e) => onChange({ label: e.target.value })}
+          placeholder="e.g. Shield strength"
+        />
+      </div>
+
+      <div className="space-y-1">
+        <Label htmlFor={id("type")} className="text-xs">
+          Type
+        </Label>
+        <Select
+          value={row.type}
+          onValueChange={(v) => {
+            if (!v) return;
+            const type = v as FieldType;
+            // A field becoming a select starts with one blank option to fill.
+            onChange(
+              hasOptions(type) && row.options.length === 0
+                ? { type, options: [newOption()] }
+                : { type },
+            );
+          }}
+        >
+          <SelectTrigger id={id("type")} className="w-full">
+            <SelectValue>
+              {FIELD_TYPES.find((t) => t.value === row.type)?.label}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {FIELD_TYPES.map((t) => (
+              <SelectItem key={t.value} value={t.value}>
+                <span className="flex flex-col">
+                  <span>{t.label}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {t.hint}
+                  </span>
+                </span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      <div className="space-y-1">
+        <Label htmlFor={id("key")} className="text-xs">
+          Key
+        </Label>
+        <Input
+          id={id("key")}
+          value={row.key}
+          readOnly={row.saved}
+          aria-describedby={id("key-hint")}
+          onChange={(e) => onChange({ key: e.target.value, keyEdited: true })}
+          placeholder="e.g. shield_strength"
+          className="font-mono text-xs"
+        />
+        <p id={id("key-hint")} className="text-xs text-muted-foreground">
+          {row.saved
+            ? "Saved keys can't be renamed, because existing values are stored under them."
+            : "How MCP and the API name this field. Made from the name unless you change it."}
+        </p>
+      </div>
+
+      <div className="space-y-1">
+        <Label htmlFor={id("description")} className="text-xs">
+          Description
+        </Label>
+        <Input
+          id={id("description")}
+          value={row.description}
+          aria-describedby={id("description-hint")}
+          onChange={(e) => onChange({ description: e.target.value })}
+          placeholder="e.g. Measured at full charge"
+        />
+        <p
+          id={id("description-hint")}
+          className="text-xs text-muted-foreground"
+        >
+          Shown in the empty field as a hint.
+        </p>
+      </div>
+
       {hasOptions(row.type) && (
-        <div className="space-y-1">
-          <Label htmlFor={id("options")} className="text-xs">
-            Options (comma-separated)
-          </Label>
-          <Input
-            id={id("options")}
-            value={row.optionsText}
-            onChange={(e) => onChange({ optionsText: e.target.value })}
-            onBlur={() =>
-              onChange({
-                optionsText: parseOptions(row.optionsText).join(", "),
-              })
-            }
-            placeholder="e.g. Light, Medium, Heavy"
-          />
-        </div>
+        <OptionsEditor
+          fieldName={name}
+          options={row.options}
+          onChange={(options) => onChange({ options })}
+        />
       )}
 
       {row.type === "number" && (
@@ -715,5 +739,100 @@ function FieldRow({
         Required, asked for when creating a new entry
       </label>
     </div>
+  );
+}
+
+/**
+ * The choices of a select field, one input each. Enter in an option adds the
+ * next one below it, and Backspace in an empty option removes it.
+ */
+function OptionsEditor({
+  fieldName,
+  options,
+  onChange,
+}: {
+  fieldName: string;
+  options: OptionState[];
+  onChange: (options: OptionState[]) => void;
+}) {
+  // The option to focus once it renders: a new one, or the one above a
+  // removed one. Its input focuses itself as it mounts or updates.
+  const focusId = useRef<number | null>(null);
+  const focusIfPending = (id: number, el: HTMLInputElement | null) => {
+    if (el && focusId.current === id) {
+      focusId.current = null;
+      el.focus();
+    }
+  };
+
+  const addAfter = (index: number) => {
+    const option = newOption();
+    focusId.current = option.id;
+    onChange([
+      ...options.slice(0, index + 1),
+      option,
+      ...options.slice(index + 1),
+    ]);
+  };
+
+  const remove = (index: number) => {
+    const next = options.filter((_, i) => i !== index);
+    focusId.current = next[Math.max(0, index - 1)]?.id ?? null;
+    onChange(next);
+  };
+
+  return (
+    <fieldset className="space-y-1.5">
+      <legend className="mb-1 text-xs font-medium">Options</legend>
+      {options.map((option, index) => (
+        <div key={option.id} className="flex items-center gap-1.5">
+          <Input
+            ref={(el) => focusIfPending(option.id, el)}
+            aria-label={`Option ${index + 1} of ${fieldName}`}
+            value={option.value}
+            placeholder={index === 0 ? "e.g. Light" : undefined}
+            onChange={(e) =>
+              onChange(
+                options.map((o) =>
+                  o.id === option.id ? { ...o, value: e.target.value } : o,
+                ),
+              )
+            }
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                addAfter(index);
+              } else if (
+                e.key === "Backspace" &&
+                option.value === "" &&
+                options.length > 1
+              ) {
+                e.preventDefault();
+                remove(index);
+              }
+            }}
+          />
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={`Remove option ${option.value.trim() || index + 1}`}
+            className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive"
+            disabled={options.length === 1}
+            onClick={() => remove(index)}
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+      ))}
+      <Button
+        variant="ghost"
+        size="sm"
+        className="text-muted-foreground"
+        onClick={() => addAfter(options.length - 1)}
+      >
+        <Plus className="h-4 w-4" />
+        Add option
+      </Button>
+    </fieldset>
   );
 }

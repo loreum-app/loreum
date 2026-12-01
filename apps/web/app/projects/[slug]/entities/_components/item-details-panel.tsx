@@ -9,6 +9,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@loreum/ui/select";
+import { AddFieldButton } from "@/components/fields/add-field-button";
 import { FieldList } from "@/components/fields/field-list";
 import { SignalPanel } from "@/components/signal-panel";
 import {
@@ -21,7 +22,7 @@ import { changedFieldValues, type FieldValues } from "@/lib/field-values";
 /** Select needs a non-empty value, so "untyped" stands in for a null type. */
 const UNTYPED_VALUE = "__untyped__";
 
-type TypeOption = Pick<ItemType, "id" | "name" | "fieldSchema">;
+type TypeOption = Pick<ItemType, "id" | "name" | "slug" | "fieldSchema">;
 
 interface DetailsValues {
   itemTypeId: string;
@@ -143,6 +144,15 @@ export function ItemDetailsPanel({
           onValuesChange={() => {}}
           emptyText="No details yet."
           idPrefix="item-field"
+        />
+      )}
+      {/* The editor saves the type to the shared custom types, which this
+          panel reads, so new fields show without a reload. */}
+      {!section.editing && itemType && (
+        <AddFieldButton
+          projectSlug={projectSlug}
+          target={{ kind: "customType", typeSlug: itemType.slug }}
+          entityTypeLabel={itemType.name}
         />
       )}
     </SignalPanel>

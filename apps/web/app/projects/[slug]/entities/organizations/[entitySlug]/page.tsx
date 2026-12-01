@@ -349,6 +349,7 @@ export default function OrganizationDetailPage() {
           <CustomFieldsSection
             projectSlug={params.slug}
             entityType="ORGANIZATION"
+            entityTypeLabel="Organizations"
             customFields={entity.organization?.customFields ?? {}}
             draftKey={draftKey("custom-fields")}
             onSave={(customFields: FieldValues) =>

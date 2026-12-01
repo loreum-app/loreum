@@ -249,6 +249,7 @@ export default function LocationDetailPage() {
           <CustomFieldsSection
             projectSlug={params.slug}
             entityType="LOCATION"
+            entityTypeLabel="Locations"
             customFields={entity.location?.customFields ?? {}}
             draftKey={draftKey("custom-fields")}
             onSave={(customFields: FieldValues) =>

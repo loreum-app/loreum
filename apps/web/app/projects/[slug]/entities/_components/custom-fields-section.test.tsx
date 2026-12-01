@@ -40,6 +40,7 @@ describe("CustomFieldsSection", () => {
         <CustomFieldsSection
           projectSlug="reach"
           entityType="CHARACTER"
+          entityTypeLabel="Characters"
           customFields={{ rank: "Bosun", ship: "Gull" }}
           draftKey="reach/entity-1/custom-fields"
           onSave={onSave}

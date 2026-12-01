@@ -272,6 +272,7 @@ export default function CharacterDetailPage() {
           <CustomFieldsSection
             projectSlug={params.slug}
             entityType="CHARACTER"
+            entityTypeLabel="Characters"
             customFields={entity.character?.customFields ?? {}}
             draftKey={draftKey("custom-fields")}
             onSave={(customFields: FieldValues) =>

@@ -9,6 +9,7 @@ import {
   type FieldValues,
 } from "@/lib/field-values";
 import { Button } from "@loreum/ui/button";
+import { AddFieldButton } from "@/components/fields/add-field-button";
 import { FieldList } from "@/components/fields/field-list";
 import {
   SectionEditButton,
@@ -19,6 +20,8 @@ import {
 interface CustomFieldsSectionProps {
   projectSlug: string;
   entityType: "CHARACTER" | "LOCATION" | "ORGANIZATION";
+  /** Plural name of the type, e.g. "Characters", for the field schema dialog. */
+  entityTypeLabel: string;
   /** The values as stored. */
   customFields: FieldValues;
   /** From sectionDraftKey. */
@@ -29,11 +32,14 @@ interface CustomFieldsSectionProps {
 
 /**
  * The project's custom fields for a built-in entity type, loaded from its
- * schema and shown grouped by section, as its own section of the rail.
+ * schema and shown grouped by section, as its own section of the rail. It
+ * ends with a button that adds fields to the type, so the first custom field
+ * can be created from any record.
  */
 export function CustomFieldsSection({
   projectSlug,
   entityType,
+  entityTypeLabel,
   customFields,
   draftKey,
   onSave,
@@ -101,11 +107,23 @@ export function CustomFieldsSection({
   }
 
   if (!schema) return null;
+
+  const addFieldButton = (
+    <AddFieldButton
+      projectSlug={projectSlug}
+      target={{ kind: "builtIn", entityType }}
+      entityTypeLabel={entityTypeLabel}
+      // The editor may have added, changed, or removed fields.
+      onClosed={() => setAttempt((n) => n + 1)}
+    />
+  );
+
   if (
     schema.length === 0 &&
     retiredFieldKeys(schema, customFields).length === 0
-  )
-    return null;
+  ) {
+    return <div className="border-t pt-2">{addFieldButton}</div>;
+  }
 
   const list = (
     <FieldList
@@ -131,7 +149,10 @@ export function CustomFieldsSection({
           {list}
         </SectionForm>
       ) : (
-        list
+        <>
+          {list}
+          {addFieldButton}
+        </>
       )}
     </div>
   );
