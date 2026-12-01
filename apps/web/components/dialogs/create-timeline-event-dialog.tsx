@@ -22,23 +22,23 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@loreum/ui/select";
-import type { TimelineEvent } from "@loreum/types";
+import type { Era, TimelineEvent } from "@loreum/types";
+import { SIGNIFICANCE_LABELS } from "@/components/gantt/gantt-utils";
+import { ApiError } from "@/lib/api";
+import {
+  formatEraRange,
+  formatIsoDate,
+  isoDateToPickerValue,
+  type TimelineConfig,
+} from "@/lib/timeline-dates";
 
-interface Era {
-  id: string;
-  name: string;
-  slug: string;
-  color: string | null;
-  startDate: number;
-  endDate: number;
-}
-
-interface TimelineConfig {
-  timelineMode: string;
-  timelineStart: number | null;
-  timelineEnd: number | null;
-  timelineLabelPrefix: string | null;
-  timelineLabelSuffix: string | null;
+/** Starting values for a new event, e.g. from a click on the gantt chart. */
+export interface NewEventDefaults {
+  /** An ISO date in standard mode; a display label in custom mode. */
+  date: string;
+  /** Custom mode only. */
+  dateValue?: number;
+  eraSlug?: string;
 }
 
 interface CreateTimelineEventDialogProps {
@@ -47,10 +47,9 @@ interface CreateTimelineEventDialogProps {
   projectSlug: string;
   onCreated: (event: TimelineEvent) => void;
   /**
-   * Starting date, e.g. from a click on the gantt chart. Read on mount only,
-   * so give the dialog a new `key` when the starting date changes.
+   * Read on mount only, so give the dialog a new `key` when they change.
    */
-  initialDate?: { label: string; value?: number };
+  defaults?: NewEventDefaults;
 }
 
 export function CreateTimelineEventDialog({
@@ -58,18 +57,18 @@ export function CreateTimelineEventDialog({
   onOpenChange,
   projectSlug,
   onCreated,
-  initialDate,
+  defaults,
 }: CreateTimelineEventDialogProps) {
   const [name, setName] = useState("");
-  const [date, setDate] = useState(initialDate?.label ?? "");
+  const [date, setDate] = useState(defaults?.date ?? "");
   const [endDate, setEndDate] = useState("");
   const [dateValue, setDateValue] = useState(
-    initialDate?.value !== undefined ? String(initialDate.value) : "",
+    defaults?.dateValue !== undefined ? String(defaults.dateValue) : "",
   );
   const [endDateValue, setEndDateValue] = useState("");
   const [description, setDescription] = useState("");
   const [significance, setSignificance] = useState("moderate");
-  const [eraSlug, setEraSlug] = useState("");
+  const [eraSlug, setEraSlug] = useState(defaults?.eraSlug ?? "");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -171,8 +170,12 @@ export function CreateTimelineEventDialog({
       setSignificance("moderate");
       setEraSlug("");
       onCreated(event);
-    } catch {
-      setError("Failed to create event");
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? `Couldn't create the event: ${err.message}`
+          : "Couldn't create the event. Check your connection and try again.",
+      );
     } finally {
       setSubmitting(false);
     }
@@ -212,9 +215,9 @@ export function CreateTimelineEventDialog({
                   <div className="min-w-0 space-y-2">
                     <Label>Start date</Label>
                     <DatePicker
-                      value={date ? new Date(date) : undefined}
+                      value={isoDateToPickerValue(date)}
                       onChange={(d) =>
-                        setDate(d ? d.toISOString().slice(0, 10) : "")
+                        setDate(d ? formatIsoDate(d.getTime()) : "")
                       }
                       className="w-full"
                       minYear={config?.timelineStart ?? undefined}
@@ -229,9 +232,9 @@ export function CreateTimelineEventDialog({
                       </span>
                     </Label>
                     <DatePicker
-                      value={endDate ? new Date(endDate) : undefined}
+                      value={isoDateToPickerValue(endDate)}
                       onChange={(d) =>
-                        setEndDate(d ? d.toISOString().slice(0, 10) : "")
+                        setEndDate(d ? formatIsoDate(d.getTime()) : "")
                       }
                       className="w-full"
                       placeholder="Single point"
@@ -291,6 +294,7 @@ export function CreateTimelineEventDialog({
               <div className="min-w-0 space-y-2">
                 <Label>Significance</Label>
                 <Select
+                  items={SIGNIFICANCE_LABELS}
                   value={significance}
                   onValueChange={(v) => v && setSignificance(v)}
                 >
@@ -318,6 +322,9 @@ export function CreateTimelineEventDialog({
                 >
                   <Label>Era</Label>
                   <Select
+                    items={Object.fromEntries(
+                      eras.map((era) => [era.slug, era.name]),
+                    )}
                     value={eraSlug}
                     onValueChange={(v) => setEraSlug(v ?? "")}
                   >
@@ -334,7 +341,12 @@ export function CreateTimelineEventDialog({
                                 style={{ backgroundColor: era.color }}
                               />
                             )}
-                            {era.name} ({era.startDate} to {era.endDate})
+                            {era.name}
+                            {config && (
+                              <span className="text-muted-foreground">
+                                {formatEraRange(era, config)}
+                              </span>
+                            )}
                           </div>
                         </SelectItem>
                       ))}

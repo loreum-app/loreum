@@ -1,338 +1,221 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { api as apiClient } from "@/lib/api";
+import { useState } from "react";
+import { X } from "lucide-react";
+import { Button } from "@loreum/ui/button";
+import { api, ApiError } from "@/lib/api";
+import type { Era, TimelineEvent } from "@loreum/types";
 import { GanttChart } from "./gantt/gantt-chart";
-import type { GanttEvent, GanttEra, TimelineRange } from "./gantt/gantt-types";
-import { formatDisplayDate } from "./gantt/gantt-utils";
-import type { TimelineEvent } from "@loreum/types";
-
-interface TimelineConfig {
-  timelineMode: string;
-  timelineStart: number | null;
-  timelineEnd: number | null;
-  timelineLabelPrefix: string | null;
-  timelineLabelSuffix: string | null;
-}
-
-interface RawEra {
-  id: string;
-  name: string;
-  slug: string;
-  description: string | null;
-  color: string | null;
-  startDate: number;
-  endDate: number;
-  sortOrder: number;
-}
+import type { EraMove, GanttEvent } from "./gantt/gantt-types";
+import {
+  buildRange,
+  eventDatePatch,
+  toGanttEra,
+  toGanttEvent,
+} from "./gantt/gantt-adapter";
+import type { NewEventDefaults } from "./dialogs/create-timeline-event-dialog";
+import {
+  customDateLabel,
+  formatIsoDate,
+  timelineMode,
+  type TimelineConfig,
+} from "@/lib/timeline-dates";
 
 interface TimelineGanttProps {
   events: TimelineEvent[];
+  eras: Era[];
+  config: TimelineConfig;
   projectSlug: string;
-  onEventClick?: (event: TimelineEvent) => void;
-  onEventUpdated?: (event: TimelineEvent) => void;
-  /**
-   * Click on empty chart space. Receives the start date in the dialog's
-   * terms: an ISO date label in standard mode, or a label and numeric value
-   * in custom mode.
-   */
-  onCreateAt?: (start: { label: string; value?: number }) => void;
+  onEventClick: (event: TimelineEvent) => void;
+  onEraClick: (era: Era) => void;
+  /** An event saved from the chart, with its era's range after any growth. */
+  onEventSaved: (event: TimelineEvent) => void;
+  /** An era and the events in it after a move. */
+  onEraMoved: (result: { era: Era; events: TimelineEvent[] }) => void;
+  /** Reloads events and eras, after a failure leaves their state unknown. */
+  onReload: () => void;
+  /** Opens the new event dialog, starting where the chart was clicked. */
+  onCreateAt: (defaults?: NewEventDefaults) => void;
 }
 
-const DAY_MS = 86400000;
-
+/**
+ * The gantt view of a project's timeline. Saves drags and renames from the
+ * chart, showing each change at once and reverting it if the save fails.
+ */
 export function TimelineGantt({
   events,
+  eras,
+  config,
   projectSlug,
   onEventClick,
-  onEventUpdated,
+  onEraClick,
+  onEventSaved,
+  onEraMoved,
+  onReload,
   onCreateAt,
 }: TimelineGanttProps) {
-  const [config, setConfig] = useState<TimelineConfig | null>(null);
-  const [rawEras, setRawEras] = useState<RawEra[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Changes sent to the server and not yet confirmed, shown in the meantime.
+  const [pendingEvents, setPendingEvents] = useState<
+    Record<string, TimelineEvent>
+  >({});
+  const [pendingEraMove, setPendingEraMove] = useState<{
+    eraId: string;
+    delta: number;
+  } | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  // Fetch config and eras
-  useEffect(() => {
-    Promise.all([
-      apiClient<TimelineConfig>(
-        `/projects/${projectSlug}/timeline-config`,
-      ).catch(
-        () =>
-          ({
-            timelineMode: "standard",
-            timelineStart: null,
-            timelineEnd: null,
-            timelineLabelPrefix: null,
-            timelineLabelSuffix: null,
-          }) as TimelineConfig,
-      ),
-      apiClient<RawEra[]>(`/projects/${projectSlug}/timeline/eras`).catch(
-        () => [] as RawEra[],
-      ),
-    ]).then(([cfg, eras]) => {
-      setConfig(cfg);
-      setRawEras(eras);
-      setLoading(false);
-    });
-  }, [projectSlug]);
-
-  if (loading || !config) {
-    return (
-      <div className="flex items-center justify-center py-12">
-        <p className="text-sm text-muted-foreground">Loading...</p>
-      </div>
-    );
-  }
-
+  const mode = timelineMode(config);
   if (
-    config.timelineMode === "custom" &&
+    mode === "custom" &&
     (config.timelineStart == null || config.timelineEnd == null)
   ) {
     return (
-      <div className="rounded-lg border border-dashed py-12 text-center">
+      <div className="rounded-xl border border-dashed py-12 text-center">
         <p className="text-sm text-muted-foreground">
-          Set a start and end value in the timeline config above to use the
-          gantt view.
+          Set a start and end value in the timeline settings to use the gantt
+          view.
         </p>
       </div>
     );
   }
 
-  // Build the TimelineRange
-  const range: TimelineRange = buildRange(config, events);
-  const prefix = config.timelineLabelPrefix ?? "";
-  const suffix = config.timelineLabelSuffix ?? "";
+  const shownEvents = events.map((event) => pendingEvents[event.id] ?? event);
+  const range = buildRange(config, shownEvents, eras);
+  const eraColors = new Map(
+    eras.map((era) => [era.id, toGanttEra(era, config).color]),
+  );
 
-  // Normalize events
   const ganttEvents: GanttEvent[] = [];
-  for (const event of events) {
-    const normalized = normalizeEvent(event, config, range);
-    if (normalized) ganttEvents.push(normalized);
+  for (const event of shownEvents) {
+    const bar = toGanttEvent(event, config, range, eraColors);
+    if (!bar) continue;
+    if (pendingEraMove && bar.eraId === pendingEraMove.eraId) {
+      bar.start += pendingEraMove.delta;
+      bar.end += pendingEraMove.delta;
+    }
+    ganttEvents.push(bar);
   }
+  const ganttEras = eras.map((era) => {
+    const bar = toGanttEra(era, config);
+    if (pendingEraMove?.eraId === era.id) {
+      bar.start += pendingEraMove.delta;
+      bar.end += pendingEraMove.delta;
+    }
+    return bar;
+  });
 
-  // Normalize eras
-  const ganttEras: GanttEra[] = rawEras.map((era) => ({
-    id: era.id,
-    name: era.name,
-    start:
-      config.timelineMode === "standard"
-        ? new Date(`${era.startDate}-01-01`).getTime()
-        : era.startDate,
-    end:
-      config.timelineMode === "standard"
-        ? new Date(`${era.endDate}-01-01`).getTime()
-        : era.endDate,
-    color: era.color ?? "#888",
-  }));
-
-  if (ganttEvents.length === 0) {
-    return (
-      <div className="rounded-lg border border-dashed py-12 text-center">
-        <p className="text-sm text-muted-foreground">
-          No events with valid dates for the gantt view.
-        </p>
-      </div>
-    );
-  }
-
-  // Map event IDs back for callbacks
   const eventById = new Map(events.map((e) => [e.id, e]));
+  const eraById = new Map(eras.map((e) => [e.id, e]));
 
-  const handleEventClick = (eventId: string) => {
-    const raw = eventById.get(eventId);
-    if (raw && onEventClick) onEventClick(raw);
-  };
+  const failureMessage = (err: unknown, action: string) =>
+    err instanceof ApiError && err.message
+      ? `Couldn't ${action}: ${err.message}`
+      : `Couldn't ${action}. Check your connection and try again.`;
 
-  const handleEventUpdated = (
+  const handleEventUpdated = async (
     eventId: string,
-    patch: { start?: number; end?: number; name?: string },
+    change: { start?: number; end?: number; name?: string },
   ) => {
-    const raw = eventById.get(eventId);
-    if (!raw) return;
+    const event = eventById.get(eventId);
+    if (!event) return;
+    const body = {
+      ...eventDatePatch(event, change, config),
+      ...(change.name !== undefined && { name: change.name }),
+    };
+    if (Object.keys(body).length === 0) return;
 
-    const apiPatch: Record<string, unknown> = {};
-
-    if (patch.name !== undefined) {
-      apiPatch.name = patch.name;
+    setError(null);
+    setPendingEvents((prev) => ({ ...prev, [eventId]: { ...event, ...body } }));
+    const clearPending = () =>
+      setPendingEvents((prev) => {
+        const next = { ...prev };
+        delete next[eventId];
+        return next;
+      });
+    try {
+      const saved = await api<TimelineEvent>(
+        `/projects/${projectSlug}/timeline/${eventId}`,
+        { method: "PATCH", body: JSON.stringify(body) },
+      );
+      onEventSaved(saved);
+      clearPending();
+    } catch (err) {
+      clearPending();
+      setError(failureMessage(err, `save "${event.name}"`));
     }
-
-    if (patch.start !== undefined) {
-      if (config.timelineMode === "standard") {
-        apiPatch.date = new Date(patch.start).toISOString().split("T")[0];
-      } else {
-        apiPatch.dateValue = patch.start;
-        apiPatch.date = `${prefix}${Math.round(patch.start)}${suffix}`;
-      }
-    }
-
-    if (patch.end !== undefined) {
-      if (config.timelineMode === "standard") {
-        apiPatch.endDate = new Date(patch.end).toISOString().split("T")[0];
-      } else {
-        apiPatch.endDateValue = patch.end;
-        apiPatch.endDate = `${prefix}${Math.round(patch.end)}${suffix}`;
-      }
-    }
-
-    if (Object.keys(apiPatch).length === 0) return;
-
-    apiClient<TimelineEvent>(`/projects/${projectSlug}/timeline/${eventId}`, {
-      method: "PATCH",
-      body: JSON.stringify(apiPatch),
-    }).then((updated) => {
-      onEventUpdated?.(updated);
-    });
   };
 
-  const handleEraUpdated = (eraId: string, delta: number) => {
-    // Move era itself
-    const rawEra = rawEras.find((e) => e.id === eraId);
-    if (!rawEra) return;
+  const handleEraMoved = async (eraId: string, move: EraMove) => {
+    const era = eraById.get(eraId);
+    if (!era) return;
+    setError(null);
+    setPendingEraMove({ eraId, delta: move.delta });
+    try {
+      const result = await api<{ era: Era; events: TimelineEvent[] }>(
+        `/projects/${projectSlug}/timeline/eras/${era.slug}/shift`,
+        {
+          method: "POST",
+          body: JSON.stringify({ amount: move.amount, unit: move.unit }),
+        },
+      );
+      onEraMoved(result);
+      setPendingEraMove(null);
+    } catch (err) {
+      setPendingEraMove(null);
+      setError(failureMessage(err, `move "${era.name}"`));
+      onReload();
+    }
+  };
 
-    const newStart =
-      config.timelineMode === "standard"
-        ? rawEra.startDate // eras use year numbers, not ms — need to convert
-        : rawEra.startDate + delta;
-    const newEnd =
-      config.timelineMode === "standard"
-        ? rawEra.endDate
-        : rawEra.endDate + delta;
-
-    apiClient(`/projects/${projectSlug}/timeline/eras/${eraId}`, {
-      method: "PATCH",
-      body: JSON.stringify({ startDate: newStart, endDate: newEnd }),
-    });
-
-    // Move all child events
-    for (const event of events) {
-      if (event.era?.id === eraId) {
-        handleEventUpdated(event.id, {
-          start:
-            (config.timelineMode === "standard"
-              ? new Date(event.date).getTime()
-              : (event.dateValue ?? 0)) + delta,
-          end:
-            (config.timelineMode === "standard"
-              ? event.endDate
-                ? new Date(event.endDate).getTime()
-                : new Date(event.date).getTime() + DAY_MS
-              : (event.endDateValue ?? (event.dateValue ?? 0) + 1)) + delta,
-        });
-      }
+  const handleCreateAt = (value: number, eraId?: string) => {
+    const eraSlug = eraId ? eraById.get(eraId)?.slug : undefined;
+    if (mode === "standard") {
+      onCreateAt({ date: formatIsoDate(value), eraSlug });
+    } else {
+      const rounded = Math.round(value);
+      onCreateAt({
+        date: customDateLabel(rounded, config),
+        dateValue: rounded,
+        eraSlug,
+      });
     }
   };
 
   return (
-    <GanttChart
-      events={ganttEvents}
-      eras={ganttEras}
-      range={range}
-      onEventClick={handleEventClick}
-      onEventUpdated={handleEventUpdated}
-      onEraUpdated={handleEraUpdated}
-      onCreateAt={
-        onCreateAt &&
-        ((value) => {
-          if (config.timelineMode === "standard") {
-            onCreateAt({
-              label: new Date(value).toISOString().split("T")[0]!,
-            });
-          } else {
-            const rounded = Math.round(value);
-            onCreateAt({
-              label: `${prefix}${rounded}${suffix}`,
-              value: rounded,
-            });
-          }
-        })
-      }
-    />
+    <div>
+      {error && (
+        <div
+          role="alert"
+          className="mb-3 flex items-start justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+        >
+          <p>{error}</p>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label="Dismiss"
+            onClick={() => setError(null)}
+          >
+            <X />
+          </Button>
+        </div>
+      )}
+      <GanttChart
+        events={ganttEvents}
+        eras={ganttEras}
+        range={range}
+        onEventClick={(id) => {
+          const event = eventById.get(id);
+          if (event) onEventClick(event);
+        }}
+        onEventUpdated={handleEventUpdated}
+        onEraClick={(id) => {
+          const era = eraById.get(id);
+          if (era) onEraClick(era);
+        }}
+        onEraMoved={handleEraMoved}
+        onCreateAt={handleCreateAt}
+        onAddEvent={() => onCreateAt()}
+      />
+    </div>
   );
-}
-
-// ---- Helpers ----
-
-function buildRange(
-  config: TimelineConfig,
-  events: TimelineEvent[],
-): TimelineRange {
-  if (config.timelineMode === "custom") {
-    return {
-      mode: "custom",
-      min: config.timelineStart!,
-      max: config.timelineEnd!,
-      prefix: config.timelineLabelPrefix ?? undefined,
-      suffix: config.timelineLabelSuffix ?? undefined,
-    };
-  }
-
-  // Standard mode: compute range from events
-  const dates: number[] = [];
-  for (const e of events) {
-    const d = new Date(e.date).getTime();
-    if (!isNaN(d)) dates.push(d);
-    if (e.endDate) {
-      const ed = new Date(e.endDate).getTime();
-      if (!isNaN(ed)) dates.push(ed);
-    }
-  }
-
-  if (dates.length === 0) {
-    const now = Date.now();
-    return {
-      mode: "standard",
-      min: now - DAY_MS * 365,
-      max: now + DAY_MS * 365,
-    };
-  }
-
-  const min = Math.min(...dates);
-  const max = Math.max(...dates);
-  // Add some padding
-  const span = max - min || DAY_MS * 30;
-  return {
-    mode: "standard",
-    min: min - span * 0.1,
-    max: max + span * 0.1,
-  };
-}
-
-function normalizeEvent(
-  event: TimelineEvent,
-  config: TimelineConfig,
-  range: TimelineRange,
-): GanttEvent | null {
-  let start: number;
-  let end: number;
-
-  if (config.timelineMode === "standard") {
-    const startDate = new Date(event.date);
-    if (isNaN(startDate.getTime())) return null;
-    start = startDate.getTime();
-
-    if (event.endDate) {
-      const endDate = new Date(event.endDate);
-      end = isNaN(endDate.getTime()) ? start + DAY_MS : endDate.getTime();
-    } else {
-      end = start + DAY_MS;
-    }
-  } else {
-    if (event.dateValue == null) return null;
-    start = event.dateValue;
-    end = event.endDateValue ?? start + 1;
-  }
-
-  return {
-    id: event.id,
-    name: event.name,
-    start,
-    end,
-    displayStart: formatDisplayDate(start, range),
-    displayEnd: formatDisplayDate(end, range),
-    significance:
-      (event.significance as GanttEvent["significance"]) ?? "moderate",
-    eraId: event.era?.id,
-    eraColor: event.era?.color ?? undefined,
-  };
 }

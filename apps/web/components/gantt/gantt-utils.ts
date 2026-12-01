@@ -1,4 +1,5 @@
 import type {
+  EraMove,
   GanttEvent,
   GanttEra,
   GanttRow,
@@ -17,11 +18,22 @@ export const ROW_HEIGHT = 36;
 export const ERA_ROW_HEIGHT = 32;
 export const SCALE_ROW_HEIGHT = 28;
 
-export const SIGNIFICANCE_COLORS: Record<string, string> = {
-  minor: "#64748b",
-  moderate: "#3b82f6",
-  major: "#f59e0b",
-  critical: "#ef4444",
+export const SIGNIFICANCE_LABELS: Record<GanttEvent["significance"], string> = {
+  minor: "Minor",
+  moderate: "Moderate",
+  major: "Major",
+  critical: "Critical",
+};
+
+/**
+ * Significance colors from the theme tokens, so they follow light and dark
+ * mode. Usable anywhere a CSS color is, including inline styles.
+ */
+export const SIGNIFICANCE_COLORS: Record<GanttEvent["significance"], string> = {
+  minor: "var(--muted-foreground)",
+  moderate: "var(--chart-2)",
+  major: "var(--signal)",
+  critical: "var(--destructive)",
 };
 
 // ============================================================================
@@ -153,20 +165,22 @@ export function computeGrid(
   const rangeStart = paddedStart.getTime();
   const rangeEnd = paddedEnd.getTime();
 
-  // Count cells by iterating calendar units (accounts for variable-length months etc.)
-  let cellCount = 0;
+  // Walk calendar units to find each column boundary (months and years vary
+  // in length, so the boundaries are not evenly spaced).
+  const boundaries = [rangeStart];
   const cursor = new Date(rangeStart);
   while (cursor.getTime() < rangeEnd) {
-    cellCount++;
     advanceByUnitMutate(cursor, finest.unit, finest.step, 1);
+    boundaries.push(cursor.getTime());
   }
-  cellCount = Math.max(1, cellCount);
+  const cellCount = boundaries.length - 1;
 
   return {
     cellCount,
     cellValue: (rangeEnd - rangeStart) / cellCount,
     rangeStart,
-    rangeEnd,
+    rangeEnd: boundaries[cellCount]!,
+    boundaries,
   };
 }
 
@@ -181,27 +195,80 @@ export function gridTemplateColumns(
   containerWidth: number,
 ): string {
   const level = ZOOM_LEVELS[zoomIndex]!;
-  const totalMinWidth = grid.cellCount * level.cellMinWidth;
-
-  if (totalMinWidth > containerWidth) {
+  if (gridContentWidth(grid, zoomIndex, containerWidth) !== undefined) {
     return `repeat(${grid.cellCount}, ${level.cellMinWidth}px)`;
   }
   return `repeat(${grid.cellCount}, 1fr)`;
+}
+
+/**
+ * The chart's width in pixels when its columns are too many to fit and keep
+ * their minimum width (so the chart scrolls), or undefined when they fit.
+ */
+export function gridContentWidth(
+  grid: GridConfig,
+  zoomIndex: number,
+  containerWidth: number,
+): number | undefined {
+  const totalMinWidth = grid.cellCount * ZOOM_LEVELS[zoomIndex]!.cellMinWidth;
+  return totalMinWidth > containerWidth ? totalMinWidth : undefined;
 }
 
 // ============================================================================
 // Value → grid column (1-based)
 // ============================================================================
 
-/** Maps a timeline value to a 1-based grid column index. */
+/**
+ * Maps a timeline value to the 1-based grid column whose left boundary is
+ * nearest to it, clamped to the grid.
+ */
 export function valueToCol(value: number, grid: GridConfig): number {
-  const col = Math.round((value - grid.rangeStart) / grid.cellValue) + 1;
-  return Math.max(1, Math.min(col, grid.cellCount + 1));
+  const { boundaries } = grid;
+  if (!boundaries) {
+    const col = Math.round((value - grid.rangeStart) / grid.cellValue) + 1;
+    return Math.max(1, Math.min(col, grid.cellCount + 1));
+  }
+  // Binary search for the first boundary at or after the value.
+  let low = 0;
+  let high = boundaries.length - 1;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (boundaries[mid]! < value) low = mid + 1;
+    else high = mid;
+  }
+  if (low > 0 && value - boundaries[low - 1]! < boundaries[low]! - value) {
+    low -= 1;
+  }
+  return low + 1;
 }
 
 /** Maps a 1-based grid column index back to a timeline value. */
 export function colToValue(col: number, grid: GridConfig): number {
+  const { boundaries } = grid;
+  if (boundaries) {
+    const index = Math.max(0, Math.min(col - 1, boundaries.length - 1));
+    return boundaries[index]!;
+  }
   return grid.rangeStart + (col - 1) * grid.cellValue;
+}
+
+/**
+ * The horizontal position of a value across the chart, from 0 (left edge) to
+ * 1 (right edge), interpolating within the column it falls in.
+ */
+export function valueToFraction(value: number, grid: GridConfig): number {
+  const { boundaries } = grid;
+  if (!boundaries) {
+    return (value - grid.rangeStart) / (grid.rangeEnd - grid.rangeStart);
+  }
+  const next = boundaries.findIndex((b) => b > value);
+  const col =
+    next === -1
+      ? grid.cellCount - 1
+      : Math.min(Math.max(0, next - 1), grid.cellCount - 1);
+  const left = boundaries[col]!;
+  const right = boundaries[col + 1]!;
+  return (col + (value - left) / (right - left)) / grid.cellCount;
 }
 
 /**
@@ -215,14 +282,55 @@ export function pointToValue(
   snap: boolean,
 ): number {
   const clamped = Math.max(0, Math.min(1, fraction));
-  if (snap) {
-    const col = Math.min(
-      Math.floor(clamped * grid.cellCount) + 1,
-      grid.cellCount,
-    );
-    return colToValue(col, grid);
+  const col = Math.min(
+    Math.floor(clamped * grid.cellCount) + 1,
+    grid.cellCount,
+  );
+  if (snap) return colToValue(col, grid);
+  // Columns share the width equally, so interpolate within the column.
+  const within = clamped * grid.cellCount - (col - 1);
+  const left = colToValue(col, grid);
+  return left + within * (colToValue(col + 1, grid) - left);
+}
+
+/**
+ * How far dragging an era by `deltaCols` columns moves it. In standard mode
+ * the move is whole calendar units of the finest scale, so dragging three
+ * month columns moves the era and its events by exactly three months, however
+ * long those months are.
+ */
+export function eraMoveFor(
+  deltaCols: number,
+  startCol: number,
+  zoomIndex: number,
+  grid: GridConfig,
+  mode: TimelineRange["mode"],
+): EraMove {
+  const delta =
+    colToValue(startCol + deltaCols, grid) - colToValue(startCol, grid);
+  if (mode === "custom") {
+    // Whole values, as event drags and clicks on the chart use.
+    const amount = Math.round(deltaCols * grid.cellValue);
+    return { amount, unit: "value", delta: amount };
   }
-  return grid.rangeStart + clamped * (grid.rangeEnd - grid.rangeStart);
+  const { unit, step } = ZOOM_LEVELS[zoomIndex]!.scales.at(-1)!;
+  const cols = deltaCols * step;
+  switch (unit) {
+    case "century":
+      return { amount: cols * 100, unit: "year", delta };
+    case "decade":
+      return { amount: cols * 10, unit: "year", delta };
+    case "year":
+      return { amount: cols, unit: "year", delta };
+    case "quarter":
+      return { amount: cols * 3, unit: "month", delta };
+    case "month":
+      return { amount: cols, unit: "month", delta };
+    case "week":
+      return { amount: cols * 7, unit: "day", delta };
+    case "day":
+      return { amount: cols, unit: "day", delta };
+  }
 }
 
 // ============================================================================
@@ -372,19 +480,6 @@ function generateStandardHeaders(
 // Calendar helpers
 // ============================================================================
 
-// function scaleUnitToMs(unit: ZoomScale["unit"], step: number): number {
-//   const DAY = 86400000;
-//   switch (unit) {
-//     case "day": return DAY * step;
-//     case "week": return DAY * 7 * step;
-//     case "month": return DAY * 30.44 * step;
-//     case "quarter": return DAY * 91.31 * step;
-//     case "year": return DAY * 365.25 * step;
-//     case "decade": return DAY * 365.25 * 10 * step;
-//     case "century": return DAY * 365.25 * 100 * step;
-//   }
-// }
-
 function floorToUnit(date: Date, unit: ZoomScale["unit"], step: number): Date {
   const d = new Date(date);
   switch (unit) {
@@ -492,7 +587,7 @@ export function formatDuration(
   zoomIndex: number,
 ): string {
   const span = endCol - startCol;
-  if (span <= 0) return "—";
+  if (span <= 0) return "Point";
 
   const unit = ZOOM_LEVELS[zoomIndex]!.durationUnit;
   const singular = unit.replace(/s$/, "");
@@ -541,8 +636,9 @@ export function buildRows(events: GanttEvent[], eras: GanttEra[]): GanttRow[] {
 // Bar color
 // ============================================================================
 
+/** An event's bar takes its era's color, or its significance color outside an era. */
 export function getBarColor(event: GanttEvent): string {
-  return event.eraColor ?? SIGNIFICANCE_COLORS[event.significance] ?? "#3b82f6";
+  return event.eraColor ?? SIGNIFICANCE_COLORS[event.significance];
 }
 
 // ============================================================================
