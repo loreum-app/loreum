@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { Users } from "lucide-react";
 import type { GalleryImage } from "@loreum/types";
 import { API_URL } from "@/lib/api";
@@ -137,5 +143,62 @@ describe("EntityGallery", () => {
     );
     expect(init.method).toBe("PATCH");
     expect(JSON.parse(init.body as string)).toEqual({ isProfile: true });
+  });
+
+  it("keeps the caption editable while the label saves, so Tab lands in it", () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>(() => {})),
+    );
+    renderGallery([cloneWars], true);
+    const label = screen.getByRole("textbox", { name: "Image label" });
+    const caption = screen.getByRole("textbox", { name: "Image caption" });
+
+    label.focus();
+    fireEvent.change(label, { target: { value: "Season 7" } });
+    act(() => caption.focus());
+
+    expect(caption).toBeEnabled();
+    expect(caption).toHaveFocus();
+  });
+
+  it("saves a label and then a caption in order, showing the gallery as last saved", async () => {
+    const afterLabel = [{ ...cloneWars, label: "Season 7" }];
+    const afterCaption = [
+      { ...cloneWars, label: "Season 7", caption: "On Mandalore" },
+    ];
+    const pending: Array<(response: Response) => void> = [];
+    const fetchMock = vi.fn(
+      () => new Promise<Response>((resolve) => pending.push(resolve)),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const onChange = renderGallery([cloneWars], true);
+    const label = screen.getByRole("textbox", { name: "Image label" });
+    const caption = screen.getByRole("textbox", { name: "Image caption" });
+
+    label.focus();
+    fireEvent.change(label, { target: { value: "Season 7" } });
+    caption.focus();
+    fireEvent.change(caption, { target: { value: "On Mandalore" } });
+    caption.blur();
+
+    // The caption is not sent until the label's save has answered.
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    pending[0]!(Response.json(afterLabel));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    pending[1]!(Response.json(afterCaption));
+    await waitFor(() =>
+      expect(onChange).toHaveBeenLastCalledWith(afterCaption),
+    );
+
+    const bodies = fetchMock.mock.calls.map((call) =>
+      JSON.parse((call as unknown as [string, RequestInit])[1].body as string),
+    );
+    expect(bodies).toEqual([
+      { label: "Season 7" },
+      { caption: "On Mandalore" },
+    ]);
   });
 });

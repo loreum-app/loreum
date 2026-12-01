@@ -87,6 +87,9 @@ export function EntityGallery({
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  // Every save answers with the whole gallery, so saves run one at a time:
+  // otherwise an earlier save answering last would show a stale gallery.
+  const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
 
   // Opens on the profile image until the user picks a tab; falls back to
   // the profile (or first) image when the picked one is gone.
@@ -100,19 +103,31 @@ export function EntityGallery({
         );
   const shown = gallery[shownIndex] ?? null;
 
-  async function run(label: string, change: () => Promise<GalleryImage[]>) {
-    setBusy(label);
-    setError(null);
-    try {
-      const next = await change();
-      onChange(next);
-      return next;
-    } catch (err) {
-      setError(message(err, "Couldn't save the gallery. Try again."));
-      return null;
-    } finally {
-      setBusy(null);
-    }
+  /**
+   * Queues a gallery change. With a label, the image shows it as an overlay
+   * and the buttons wait; without one (label and caption edits) the fields
+   * stay usable, so focus can move between them while a save runs.
+   */
+  function run(
+    label: string | null,
+    change: () => Promise<GalleryImage[]>,
+  ): Promise<GalleryImage[] | null> {
+    const task = saveQueue.current.then(async () => {
+      if (label) setBusy(label);
+      setError(null);
+      try {
+        const next = await change();
+        onChange(next);
+        return next;
+      } catch (err) {
+        setError(message(err, "Couldn't save the gallery. Try again."));
+        return null;
+      } finally {
+        if (label) setBusy(null);
+      }
+    });
+    saveQueue.current = task;
+    return task;
   }
 
   async function addFiles(files: File[]) {
@@ -308,9 +323,8 @@ export function EntityGallery({
             <GalleryEntryEditor
               key={shown.imageId}
               image={shown}
-              disabled={busy !== null}
               onSave={(change) =>
-                run("Saving...", () =>
+                run(null, () =>
                   updateGalleryImage(
                     projectSlug,
                     entitySlug,
@@ -409,11 +423,9 @@ export function EntityGallery({
 /** Label and caption of one image, saved when a field loses focus. */
 function GalleryEntryEditor({
   image,
-  disabled,
   onSave,
 }: {
   image: GalleryImage;
-  disabled: boolean;
   onSave: (change: { label?: string | null; caption?: string | null }) => void;
 }) {
   const [label, setLabel] = useState(image.label ?? "");
@@ -425,7 +437,6 @@ function GalleryEntryEditor({
         placeholder="Label, e.g. Clone Wars"
         maxLength={60}
         value={label}
-        disabled={disabled}
         onChange={(e) => setLabel(e.target.value)}
         onBlur={() => {
           if (label.trim() !== (image.label ?? "")) {
@@ -439,7 +450,6 @@ function GalleryEntryEditor({
         maxLength={1000}
         rows={2}
         value={caption}
-        disabled={disabled}
         onChange={(e) => setCaption(e.target.value)}
         onBlur={() => {
           if (caption.trim() !== (image.caption ?? "")) {
