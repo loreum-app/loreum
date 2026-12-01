@@ -258,15 +258,12 @@ export default function CharacterDetailPage() {
   };
 
   const handleDelete = async () => {
-    if (!entity || !confirm("Delete this character?")) return;
-    try {
-      await api(`/projects/${params.slug}/entities/${entity.slug}`, {
-        method: "DELETE",
-      });
-      router.push(`/projects/${params.slug}/entities/characters`);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to delete");
-    }
+    if (!entity) return;
+    // Errors propagate to the confirmation dialog, which shows them.
+    await api(`/projects/${params.slug}/entities/${entity.slug}`, {
+      method: "DELETE",
+    });
+    router.push(`/projects/${params.slug}/entities/characters`);
   };
 
   if (loading)

@@ -1,23 +1,19 @@
 "use client";
 
+import { useState } from "react";
 import type { LucideIcon } from "lucide-react";
-import { MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { Pencil, Trash2 } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@loreum/ui/dropdown-menu";
+import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { SignalDot } from "@/components/signal-panel";
 import { EntityPortrait } from "./entity-portrait";
 
 /**
  * Top of an entity record: portrait slot, type, name, lede, and tags, with
  * the edit controls. Editing is page-wide (one Save for every section), so
- * the controls swap between Edit and Cancel / Save here. Delete sits in a
- * menu so it is never one stray click away.
+ * the controls swap between Edit and Cancel / Save here. Delete asks for
+ * confirmation first.
  */
 export function EntityHeader({
   kind,
@@ -47,12 +43,14 @@ export function EntityHeader({
   onEdit: () => void;
   onSave: () => void;
   onCancel: () => void;
-  onDelete: () => void;
+  /** Runs after the user confirms; reject to show the error in the dialog. */
+  onDelete: () => Promise<void>;
   error?: string | null;
   /** Summary, read or edit form. */
   lede?: React.ReactNode;
   tags?: React.ReactNode;
 }) {
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   return (
     <header className="flex flex-col gap-6 sm:flex-row sm:items-start">
       <EntityPortrait imageUrl={imageUrl} name={name} icon={icon} />
@@ -79,27 +77,26 @@ export function EntityHeader({
                   <Pencil />
                   Edit
                 </Button>
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    aria-label={`More actions for ${name}`}
-                    className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  >
-                    <MoreHorizontal className="size-4" />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem
-                      onClick={onDelete}
-                      className="text-destructive"
-                    >
-                      <Trash2 className="mr-1 size-4" />
-                      Delete {kind.toLowerCase()}
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                <Button
+                  variant="ghost"
+                  onClick={() => setConfirmingDelete(true)}
+                  className="text-muted-foreground hover:text-destructive"
+                >
+                  <Trash2 />
+                  Delete
+                </Button>
               </>
             )}
           </div>
         </div>
+        <ConfirmDeleteDialog
+          open={confirmingDelete}
+          onOpenChange={setConfirmingDelete}
+          title={`Delete ${name}?`}
+          description={`This removes the ${kind.toLowerCase()} and its relationships from your world. You can restore it from the project history.`}
+          confirmLabel={`Delete ${kind.toLowerCase()}`}
+          onConfirm={onDelete}
+        />
 
         {editing ? (
           <Input
