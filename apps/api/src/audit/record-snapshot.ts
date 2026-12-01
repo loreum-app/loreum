@@ -624,6 +624,16 @@ async function captureDependents(
  * Without it, an undo can pass its "changed since?" check while an edit is in
  * flight and then overwrite that edit once it commits.
  */
+/**
+ * Serialises renames within a project. A write that may rename a record, and
+ * an undo of a rename, take it before locking any record, so two renames that
+ * rewrite each other's references queue instead of deadlocking.
+ */
+export async function lockRenames(tx: Tx, projectId: string): Promise<void> {
+  const key = `rename:${projectId}`;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+}
+
 export async function lockRecord(tx: Tx, ref: RecordRef): Promise<void> {
   const key = `${ref.model}:${ref.projectId}:${ref.targetId}`;
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;

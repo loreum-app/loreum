@@ -4,6 +4,10 @@ import { z } from "zod";
 import { McpAuthContext } from "../oauth/oauth.types";
 import type { ReferencesService } from "../references/references.service";
 import type { SourceModel, TargetModel } from "../references/reference-index";
+import {
+  isReferenceSafeName,
+  referenceSafeNameMessage,
+} from "../references/name-rules";
 
 const REFERENCE_SYNTAX =
   " Text fields can link to other records by name: [[Ilsa Vane]], [[Ilsa Vane|shown text]], or [[Location:Saltmere]] with a type prefix (Character, Location, Organization, Item, a custom type name, Lore, or Event) when a name is shared. The response's `references` lists links that resolved, that match nothing, and that match more than one record, so you can fix the text.";
@@ -172,7 +176,7 @@ export class ToolRegistrar {
         const started = Date.now();
         const who = `${this.ctx.kind}:${this.ctx.credentialId}`;
         try {
-          const data = await this.withReferences(opts, await run(args));
+          const data = await this.reportOrNote(opts, await run(args), name);
           this.logger.log(
             `tool=${name} project=${this.ctx.projectSlug} cred=${who} ok ${Date.now() - started}ms`,
           );
@@ -186,6 +190,33 @@ export class ToolRegistrar {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- SDK generic bridging
       }) as any,
     );
+  }
+
+  /**
+   * The tool's write has already committed by now, so a failure building the
+   * reference report must not turn it into an error: the client would retry
+   * and create a duplicate. The result goes back with a note instead.
+   */
+  private async reportOrNote<S extends z.ZodObject<z.ZodRawShape>>(
+    opts: ToolOptions<S>,
+    data: unknown,
+    tool: string,
+  ): Promise<unknown> {
+    try {
+      return await this.withReferences(opts, data);
+    } catch (err) {
+      this.logger.warn(
+        `tool=${tool} project=${this.ctx.projectSlug} reference report failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      if (typeof data !== "object" || data === null || isToolResult(data)) {
+        return data;
+      }
+      return {
+        ...data,
+        referencesNote:
+          "The write succeeded, but the reference report is unavailable right now.",
+      };
+    }
   }
 
   /** Adds the reference report or backlinks a tool asked for, by the record's id. */
@@ -260,3 +291,11 @@ export const limitArg = (def: number, max = 200) =>
     .max(max)
     .optional()
     .describe(`Max results to return (default ${def}, max ${max})`);
+
+/** A name or title that references can point at (no [[, ]], |, or line breaks). */
+export const referenceSafeName = (field: "name" | "title", max: number) =>
+  z
+    .string()
+    .min(1)
+    .max(max)
+    .refine(isReferenceSafeName, { message: referenceSafeNameMessage(field) });

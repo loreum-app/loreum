@@ -10,7 +10,7 @@
     "lint": "eslint --max-warnings 25",
     "check-types": "tsc --noEmit",
     "test": "vitest run",
-    "test:unit": "vitest run src/common",
+    "test:unit": "vitest run src/common && pnpm --filter @loreum/references test",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:push": "prisma db push",

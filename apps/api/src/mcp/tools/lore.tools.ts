@@ -4,7 +4,12 @@ import { CreateLoreArticleDto } from "../../lore/dto/create-lore-article.dto";
 import { UpdateLoreArticleDto } from "../../lore/dto/update-lore-article.dto";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import { auditContextFromMcp } from "../../audit/audit.types";
-import { ToolRegistrar, slugArg, textResult } from "../tool-utils";
+import {
+  ToolRegistrar,
+  slugArg,
+  textResult,
+  referenceSafeName,
+} from "../tool-utils";
 
 function shapeArticle<
   T extends {
@@ -74,7 +79,7 @@ export function registerLoreTools(
       access: "write",
       references: "LoreArticle",
       input: z.object({
-        title: z.string().min(1).max(200),
+        title: referenceSafeName("title", 200),
         content: z.string().min(1).describe("Article body in markdown"),
         category: z
           .string()
@@ -114,7 +119,7 @@ export function registerLoreTools(
       idempotent: true,
       input: z.object({
         articleSlug: slugArg("lore article"),
-        title: z.string().min(1).max(200).optional(),
+        title: referenceSafeName("title", 200).optional(),
         content: z.string().min(1).optional(),
         category: z.string().max(100).optional(),
         entitySlugs: z.array(z.string()).max(100).optional(),

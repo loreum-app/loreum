@@ -84,6 +84,11 @@ fresh database, is harmless.
 | --------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | References (`content_references`) | `pnpm --filter api db:backfill-references` | Indexes `[[...]]` references in existing entities, lore, events, and storyboard text so backlinks and rename rewriting cover content written before the release. |
 
+The references migration also creates `ledger_entries_operationId_idx` with a
+plain `CREATE INDEX`, which blocks writes to `ledger_entries` while it builds.
+At current table sizes that takes moments; on a much larger ledger, apply it in
+a quiet window or create the index `CONCURRENTLY` by hand first.
+
 ## CI/CD
 
 The public repository runs CI (lint, test, build) on every pull request via GitHub Actions.

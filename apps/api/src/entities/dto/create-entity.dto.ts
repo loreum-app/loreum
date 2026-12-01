@@ -11,6 +11,7 @@ import {
 import { Type } from "class-transformer";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import type { CreateEntityRequest } from "@loreum/types";
+import { IsReferenceSafeName } from "../../references/name-rules";
 
 const ENTITY_TYPES = ["CHARACTER", "LOCATION", "ORGANIZATION", "ITEM"] as const;
 
@@ -51,6 +52,7 @@ export class CreateEntityDto implements CreateEntityRequest {
   @IsString()
   @MinLength(1)
   @MaxLength(100)
+  @IsReferenceSafeName()
   name!: string;
 
   @ApiPropertyOptional()

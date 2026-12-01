@@ -6,7 +6,13 @@ import { UpdateTimelineEventDto } from "../../timeline/dto/update-timeline-event
 import { CreateEraDto } from "../../timeline/dto/create-era.dto";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import { auditContextFromMcp } from "../../audit/audit.types";
-import { ToolRegistrar, idArg, slugArg, textResult } from "../tool-utils";
+import {
+  ToolRegistrar,
+  idArg,
+  slugArg,
+  textResult,
+  referenceSafeName,
+} from "../tool-utils";
 
 const SIGNIFICANCE = ["minor", "moderate", "major", "critical"] as const;
 
@@ -127,7 +133,7 @@ export function registerTimelineTools(
       references: "TimelineEvent",
       input: z.object({
         ...eventFields,
-        name: z.string().min(1).max(200),
+        name: referenceSafeName("name", 200),
         date: z.string().min(1).max(100).describe(DATE_DESCRIPTION),
       }),
     },
@@ -159,7 +165,7 @@ export function registerTimelineTools(
       idempotent: true,
       input: z.object({
         eventId: idArg("timeline event"),
-        name: z.string().min(1).max(200).optional(),
+        name: referenceSafeName("name", 200).optional(),
         ...eventFields,
       }),
     },

@@ -1,6 +1,6 @@
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import {
   createTestApp,
   createAuthenticatedUser,
@@ -10,6 +10,7 @@ import { TestMcpClient } from "../test/mcp-client";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "../projects/projects.service";
 import { ApiKeysService } from "../api-keys/api-keys.service";
+import { ReferencesService } from "../references/references.service";
 
 describe("References over MCP (integration)", () => {
   let app: INestApplication;
@@ -105,6 +106,28 @@ describe("References over MCP (integration)", () => {
         ],
       },
     ]);
+  });
+
+  it("returns a committed write even when the reference report fails", async () => {
+    const references = module.get(ReferencesService);
+    vi.spyOn(references, "reportForSource").mockRejectedValueOnce(
+      new Error("connection reset"),
+    );
+
+    const res = await rw.call<Record<string, unknown>>("create_entity", {
+      type: "CHARACTER",
+      name: "Sera",
+      description: "Prays with [[Kael]].",
+    });
+
+    expect(res.ok).toBe(true);
+    expect(res.data).toMatchObject({
+      name: "Sera",
+      referencesNote:
+        "The write succeeded, but the reference report is unavailable right now.",
+    });
+    expect(res.data).not.toHaveProperty("references");
+    expect(await prisma.entity.count({ where: { name: "Sera" } })).toBe(1);
   });
 
   it("documents the syntax on tools that write text", async () => {

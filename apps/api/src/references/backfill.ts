@@ -1,4 +1,5 @@
 import { PrismaClient } from "../../generated/prisma/client";
+import { lockRecord } from "../audit/record-snapshot";
 import { reindexSource, SOURCE_MODELS, SourceModel } from "./reference-index";
 
 const BATCH = 200;
@@ -82,6 +83,9 @@ export async function backfillReferences(
       if (!batch.length) break;
       await prisma.$transaction(async (tx) => {
         for (const { id, projectId } of batch) {
+          // Same lock as live writes, so a concurrent edit can't interleave
+          // with the rebuild and leave duplicate rows.
+          await lockRecord(tx, { projectId, model, targetId: id });
           await reindexSource(tx, projectId, model, id);
         }
       });

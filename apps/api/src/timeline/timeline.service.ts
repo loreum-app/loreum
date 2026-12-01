@@ -131,6 +131,7 @@ export class TimelineService {
         "TimelineEvent",
         event.id,
         "update",
+        { renaming: dto.name !== undefined },
       );
 
       const data: Record<string, unknown> = {};

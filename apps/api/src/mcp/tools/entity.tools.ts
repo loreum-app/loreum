@@ -6,7 +6,12 @@ import { CreateEntityDto } from "../../entities/dto/create-entity.dto";
 import { UpdateEntityDto } from "../../entities/dto/update-entity.dto";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import { auditContextFromMcp } from "../../audit/audit.types";
-import { ToolRegistrar, slugArg, textResult } from "../tool-utils";
+import {
+  ToolRegistrar,
+  slugArg,
+  textResult,
+  referenceSafeName,
+} from "../tool-utils";
 
 const ENTITY_TYPES = ["CHARACTER", "LOCATION", "ORGANIZATION", "ITEM"] as const;
 
@@ -204,7 +209,7 @@ export function registerEntityTools(
       references: "Entity",
       input: z.object({
         type: z.enum(ENTITY_TYPES),
-        name: z.string().min(1).max(100),
+        name: referenceSafeName("name", 100),
         ...contentFields,
       }),
     },
@@ -229,7 +234,7 @@ export function registerEntityTools(
       idempotent: true,
       input: z.object({
         entitySlug: slugArg("entity"),
-        name: z.string().min(1).max(100).optional(),
+        name: referenceSafeName("name", 100).optional(),
         ...contentFields,
       }),
     },

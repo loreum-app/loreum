@@ -7,6 +7,7 @@ import {
   readSourceTexts,
   RenameableModel,
   SourceModel,
+  TargetInfo,
   targetsByKeys,
   writeSourceTexts,
 } from "./reference-index";
@@ -63,19 +64,44 @@ export interface Rename {
   to: string;
 }
 
-/** A source record and the new text for the fields a rename changes. */
+/** One reference a rename changes: what it says now and what it will say. */
+export interface PlannedChange {
+  from: string;
+  to: string;
+}
+
+/** A source record and the references in it that a rename changes. */
 export interface PlannedRewrite {
   model: SourceModel;
   id: string;
-  /** Reference positions to rewrite, per field, mapped to their new target. */
-  changes: Map<string, Map<number, string>>;
+  /** Per field, reference positions mapped to their planned change. */
+  changes: Map<string, Map<number, PlannedChange>>;
+}
+
+/** The prefix that names a target's own type, for writing it unambiguously. */
+function ownPrefix(target: TargetInfo): string {
+  switch (target.kind) {
+    case "CHARACTER":
+      return "Character";
+    case "LOCATION":
+      return "Location";
+    case "ORGANIZATION":
+      return "Organization";
+    case "ITEM":
+      return target.itemTypeName ?? "Item";
+    case "LORE":
+      return "Lore";
+    case "EVENT":
+      return "Event";
+  }
 }
 
 /**
  * Works out which references pointed at the renamed record under its old name
  * and what they should now say. A reference only counts if, before the rename,
  * it resolved to this record alone: one that was ambiguous, or that named a
- * different record of the same name, is left as written.
+ * different record of the same name, is left as written. Callers must hold
+ * the locks of every source they apply a plan to and plan again under them.
  */
 export async function planRenameRewrites(
   db: Db,
@@ -85,21 +111,25 @@ export async function planRenameRewrites(
   const prefixes = await loadPrefixes(db, rename.projectId);
   const plans = new Map<string, PlannedRewrite>();
   const plan = (
-    model: string,
-    id: string,
-    field: string,
-    position: number,
-    next: string,
+    ref: {
+      sourceModel: string;
+      sourceId: string;
+      field: string;
+      position: number;
+      target: string;
+    },
+    to: string,
   ) => {
-    const key = `${model}:${id}`;
+    const key = `${ref.sourceModel}:${ref.sourceId}`;
     const entry = plans.get(key) ?? {
-      model: model as SourceModel,
-      id,
+      model: ref.sourceModel as SourceModel,
+      id: ref.sourceId,
       changes: new Map(),
     };
-    const fieldChanges = entry.changes.get(field) ?? new Map<number, string>();
-    fieldChanges.set(position, next);
-    entry.changes.set(field, fieldChanges);
+    const fieldChanges =
+      entry.changes.get(ref.field) ?? new Map<number, PlannedChange>();
+    fieldChanges.set(ref.position, { from: ref.target, to });
+    entry.changes.set(ref.field, fieldChanges);
     plans.set(key, entry);
   };
 
@@ -111,13 +141,7 @@ export async function planRenameRewrites(
     for (const ref of refs) {
       const { prefix, name } = splitTarget(ref.target);
       if (!prefix || referenceKey(prefix) !== oldKey) continue;
-      plan(
-        ref.sourceModel,
-        ref.sourceId,
-        ref.field,
-        ref.position,
-        `${rename.to}:${name}`,
-      );
+      plan(ref, `${rename.to}:${name}`);
     }
   } else {
     const targets = await targetsByKeys(db, rename.projectId, [
@@ -131,6 +155,9 @@ export async function planRenameRewrites(
     const others = (targets.get(oldKey) ?? []).filter(
       (t) => t.id !== rename.targetId,
     );
+    // "Location: Deep" written bare would read as a Location named "Deep".
+    const newNameReadsPrefixed =
+      interpret(rename.to, prefixes).matcher !== null;
 
     const refs = await db.contentReference.findMany({
       where: {
@@ -143,31 +170,37 @@ export async function planRenameRewrites(
       if (reading.key !== oldKey) continue;
       if (!accepts(reading.matcher, renamed)) continue;
       if (others.some((other) => accepts(reading.matcher, other))) continue;
-      const prefix = reading.matcher ? splitTarget(ref.target).prefix : null;
-      plan(
-        ref.sourceModel,
-        ref.sourceId,
-        ref.field,
-        ref.position,
-        prefix ? `${prefix}:${rename.to}` : rename.to,
-      );
+      const prefix = reading.matcher
+        ? splitTarget(ref.target).prefix
+        : newNameReadsPrefixed
+          ? ownPrefix(renamed)
+          : null;
+      plan(ref, prefix ? `${prefix}:${rename.to}` : rename.to);
     }
   }
 
-  return [...plans.values()].sort((a, b) =>
-    a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
-  );
+  return [...plans.values()].sort((a, b) => sourceOrder(a, b));
+}
+
+/** Lock order for source records: by model, then id. */
+export function sourceOrder(
+  a: { model: string; id: string },
+  b: { model: string; id: string },
+): number {
+  const x = `${a.model}:${a.id}`;
+  const y = `${b.model}:${b.id}`;
+  return x < y ? -1 : x > y ? 1 : 0;
 }
 
 /**
- * Applies one planned rewrite to the record's current text. References are
- * matched by position and the target as written, so text that moved since
- * the index was built is left alone. Returns null when nothing changes.
+ * Applies a plan to the record's current text. A reference changes only if it
+ * still sits at the planned position with the planned target, so the caller's
+ * locks plus a fresh plan guarantee nothing else is rewritten. Returns null
+ * when nothing changes.
  */
 export async function applyRewrite(
   db: Db,
   rewrite: PlannedRewrite,
-  originalTargets: Map<string, Map<number, string>>,
 ): Promise<Record<string, string> | null> {
   const texts = await readSourceTexts(db, rewrite.model, rewrite.id);
   if (!texts) return null;
@@ -175,34 +208,13 @@ export async function applyRewrite(
   for (const { field, text } of texts) {
     const changes = rewrite.changes.get(field);
     if (!changes) continue;
-    const written = originalTargets.get(field);
     const next = rewriteTargets(text, (ref) => {
-      const to = changes.get(ref.start);
-      if (to === undefined || written?.get(ref.start) !== ref.target)
-        return null;
-      return to;
+      const change = changes.get(ref.start);
+      return change && change.from === ref.target ? change.to : null;
     });
     if (next !== text) values[field] = next;
   }
   if (!Object.keys(values).length) return null;
   await writeSourceTexts(db, rewrite.model, rewrite.id, values);
   return values;
-}
-
-/** The targets as written at each planned position, read from the index. */
-export async function writtenTargets(
-  db: Db,
-  rewrite: PlannedRewrite,
-): Promise<Map<string, Map<number, string>>> {
-  const rows = await db.contentReference.findMany({
-    where: { sourceModel: rewrite.model, sourceId: rewrite.id },
-    select: { field: true, position: true, target: true },
-  });
-  const out = new Map<string, Map<number, string>>();
-  for (const row of rows) {
-    const field = out.get(row.field) ?? new Map<number, string>();
-    field.set(row.position, row.target);
-    out.set(row.field, field);
-  }
-  return out;
 }

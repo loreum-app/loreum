@@ -11,6 +11,7 @@ import {
   splitTarget,
   type ParsedReference,
 } from "@loreum/references";
+import { isPublicReferenceField } from "./public-fields";
 
 type Db = Prisma.TransactionClient;
 
@@ -61,7 +62,7 @@ const SOURCE_FK: Record<SourceModel, string> = {
 export interface SourceText {
   field: string;
   text: string;
-  /** Never shown publicly, so its references never appear in public backlinks. */
+  /** Not a field the public wiki serves (see PUBLIC_REFERENCE_FIELDS). */
   isPrivate: boolean;
 }
 
@@ -74,13 +75,12 @@ export async function readSourceTexts(
   const fields = (
     row: Record<string, string | null | undefined> | null,
     names: string[],
-    privateNames: string[] = [],
   ): SourceText[] | null =>
     row
       ? names.map((field) => ({
           field,
           text: row[field] ?? "",
-          isPrivate: privateNames.includes(field),
+          isPrivate: !isPublicReferenceField(model, field),
         }))
       : null;
 
@@ -99,18 +99,14 @@ export async function readSourceTexts(
       });
       if (!row) return null;
       const { character, ...own } = row;
-      return fields(
-        { ...own, voiceNotes: character?.voiceNotes ?? null },
-        [
-          "summary",
-          "description",
-          "backstory",
-          "notes",
-          "secrets",
-          "voiceNotes",
-        ],
-        ["secrets"],
-      );
+      return fields({ ...own, voiceNotes: character?.voiceNotes ?? null }, [
+        "summary",
+        "description",
+        "backstory",
+        "notes",
+        "secrets",
+        "voiceNotes",
+      ]);
     }
     case "LoreArticle":
       return fields(
@@ -317,6 +313,15 @@ export function accepts(
   return !matcher.itemTypeId || matcher.itemTypeId === target.itemTypeId;
 }
 
+/**
+ * referenceKey() in SQL, step for step: ASCII whitespace trimmed and collapsed
+ * to single spaces, lower-cased, then Unicode NFC (Postgres 13+). E-strings
+ * have no \v escape, so vertical tab is written \x0B.
+ */
+export function referenceKeySql(column: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`normalize(lower(regexp_replace(btrim(${column}, E' \\t\\n\\r\\f\\x0B'), E'[ \\t\\n\\r\\f\\x0B]+', ' ', 'g')), NFC)`;
+}
+
 /** Every target in the project whose name has one of the given keys. */
 export async function targetsByKeys(
   db: Db,
@@ -326,10 +331,7 @@ export async function targetsByKeys(
   const byKey = new Map<string, TargetInfo[]>();
   if (!keys.length) return byKey;
   const unique = [...new Set(keys)];
-  // Same normalisation as referenceKey(), minus Unicode normalisation, which
-  // the JS side re-checks below.
-  const norm = (column: Prisma.Sql) =>
-    Prisma.sql`lower(regexp_replace(btrim(${column}), '\\s+', ' ', 'g'))`;
+  const norm = referenceKeySql;
 
   const [entities, lore, events] = await Promise.all([
     db.$queryRaw<

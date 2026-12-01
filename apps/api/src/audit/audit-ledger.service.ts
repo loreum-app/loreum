@@ -14,14 +14,13 @@ import {
   isRenameableModel,
   isSourceModel,
   reindexSource,
-  RenameableModel,
   SourceModel,
 } from "../references/reference-index";
 import {
   applyRewrite,
   nameOf,
   planRenameRewrites,
-  writtenTargets,
+  Rename,
 } from "../references/reference-rewrite";
 import {
   captureRecord,
@@ -31,6 +30,7 @@ import {
   isReversible,
   LedgerModel,
   lockRecord,
+  lockRenames,
   RecordSnapshot,
   restoreDeleted,
   restoreUpdated,
@@ -76,6 +76,13 @@ export interface LedgerWriter {
     model: LedgerModel,
     targetId: string,
     purpose: "update" | "delete",
+    options?: {
+      /**
+       * The update may change the record's name. Takes the project's rename
+       * lock first, so it must be the transaction's first capture.
+       */
+      renaming?: boolean;
+    },
   ): Promise<RecordSnapshot | null>;
   record(input: LedgerRecordInput): Promise<void>;
 }
@@ -116,8 +123,9 @@ export class AuditLedgerService {
 
       const ledger: LedgerWriter = {
         enabled: audit !== undefined,
-        capture: async (projectId, model, targetId, purpose) => {
+        capture: async (projectId, model, targetId, purpose, options) => {
           const ref = { projectId, model, targetId };
+          if (options?.renaming) await lockRenames(tx, projectId);
           await lockRecord(tx, ref);
           if (purpose === "update" && isRenameableModel(model)) {
             priorNames.set(
@@ -153,7 +161,7 @@ export class AuditLedgerService {
             );
           }
           if (rename) {
-            await rewriteReferences(tx, ledger, rename, operationId);
+            await this.rewriteReferences(tx, ledger, rename, operationId);
           }
         },
       };
@@ -249,9 +257,12 @@ export class AuditLedgerService {
     return this.transact(actor, async (tx) => {
       const found = await tx.ledgerEntry.findFirst({
         where: { id: entryId, projectId },
-        select: { targetModel: true, targetId: true },
+        select: { targetModel: true, targetId: true, operationId: true },
       });
       if (!found) throw new NotFoundException("Ledger entry not found");
+      // Undoing a rename changes names and rewrites text like a rename does,
+      // so it queues behind other renames the same way.
+      if (found.operationId === entryId) await lockRenames(tx, projectId);
 
       // Waits for any write or undo in flight on this record, so the checks
       // below see its committed result.
@@ -287,6 +298,58 @@ export class AuditLedgerService {
       for (const member of group) await reverseEntry(tx, member, actor);
       return reverseEntry(tx, entry, actor);
     });
+  }
+
+  /** Which records a rename's reference rewrites touch, and how. */
+  async planReferenceRewrites(tx: Tx, rename: Rename) {
+    return planRenameRewrites(tx, rename);
+  }
+
+  /**
+   * Rewrites references that used a record's old name, one ledger entry per
+   * changed record, all in the rename's operation. The rename already holds
+   * the project's rename lock, so no other rename runs; every source a plan
+   * names is locked (in a fixed order) before planning again, so an edit
+   * that committed in between is seen and never overwritten.
+   */
+  private async rewriteReferences(
+    tx: Tx,
+    ledger: LedgerWriter,
+    rename: Rename,
+    operationId: string | undefined,
+  ): Promise<void> {
+    const before = new Map<string, RecordSnapshot | null>();
+    const lock = async (source: { model: SourceModel; id: string }) => {
+      const key = `${source.model}:${source.id}`;
+      if (before.has(key)) return;
+      before.set(
+        key,
+        await ledger.capture(
+          rename.projectId,
+          source.model,
+          source.id,
+          "update",
+        ),
+      );
+    };
+
+    for (const source of await this.planReferenceRewrites(tx, rename)) {
+      await lock(source);
+    }
+    const plans = await planRenameRewrites(tx, rename);
+    for (const plan of plans) await lock(plan);
+
+    for (const plan of plans) {
+      if (!(await applyRewrite(tx, plan))) continue;
+      await ledger.record({
+        projectId: rename.projectId,
+        operation: "UPDATE",
+        model: plan.model,
+        targetId: plan.id,
+        before: before.get(`${plan.model}:${plan.id}`) ?? null,
+        operationId,
+      });
+    }
   }
 
   private schedulePrune(projectId: string) {
@@ -351,20 +414,12 @@ function json(
   return value === null ? Prisma.JsonNull : (value as Prisma.InputJsonValue);
 }
 
-interface DetectedRename {
-  projectId: string;
-  model: RenameableModel;
-  targetId: string;
-  from: string;
-  to: string;
-}
-
 /** A write renamed the record when its name changed other than by case. */
 async function renameOf(
   tx: Tx,
   input: LedgerRecordInput,
   priorNames: Map<string, string | null>,
-): Promise<DetectedRename | null> {
+): Promise<Rename | null> {
   if (input.operation !== "UPDATE" || !isRenameableModel(input.model)) {
     return null;
   }
@@ -383,38 +438,6 @@ async function renameOf(
     from,
     to,
   };
-}
-
-/**
- * Rewrites references that used a record's old name, one ledger entry per
- * changed record, all in the rename's operation. Records are locked in id
- * order so two renames touching the same records can't deadlock.
- */
-async function rewriteReferences(
-  tx: Tx,
-  ledger: LedgerWriter,
-  rename: DetectedRename,
-  operationId: string | undefined,
-): Promise<void> {
-  for (const plan of await planRenameRewrites(tx, rename)) {
-    const before = await ledger.capture(
-      rename.projectId,
-      plan.model,
-      plan.id,
-      "update",
-    );
-    const written = await writtenTargets(tx, plan);
-    const changed = await applyRewrite(tx, plan, written);
-    if (!changed) continue;
-    await ledger.record({
-      projectId: rename.projectId,
-      operation: "UPDATE",
-      model: plan.model,
-      targetId: plan.id,
-      before,
-      operationId,
-    });
-  }
 }
 
 type EntryRow = Awaited<ReturnType<Tx["ledgerEntry"]["findFirstOrThrow"]>>;

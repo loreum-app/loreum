@@ -89,6 +89,7 @@ export class EntityTypesService {
         "ItemType",
         itemType.id,
         "update",
+        { renaming: dto.name !== undefined },
       );
 
       const data: Record<string, unknown> = {};

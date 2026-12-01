@@ -14,6 +14,7 @@ import type {
   UnresolvedReferenceSource,
 } from "@loreum/types";
 import { PrismaService } from "../prisma/prisma.service";
+import { PUBLIC_REFERENCE_WHERE } from "./public-fields";
 import {
   readSourceTexts,
   resolveTargets,
@@ -68,7 +69,7 @@ export class ReferencesService {
       where: {
         projectId,
         OR: [{ targetKey: key }, { nameKey: key }],
-        ...(includePrivate ? {} : { isPrivate: false }),
+        ...(includePrivate ? {} : { AND: [PUBLIC_REFERENCE_WHERE] }),
       },
       orderBy: [{ sourceId: "asc" }, { field: "asc" }, { position: "asc" }],
     });
