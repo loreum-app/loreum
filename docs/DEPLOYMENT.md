@@ -60,11 +60,13 @@ NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=
 ## Build & Deploy
 
 ```sh
-# Build all packages
-pnpm build
+# Apply database migrations and regenerate the Prisma client.
+# db:migrate runs `prisma migrate dev`, which is for development only.
+pnpm --filter api exec prisma migrate deploy
+pnpm --filter api exec prisma generate
 
-# Run database migrations
-pnpm --filter api db:migrate
+# Build all packages (shared packages first, then the API and web app)
+pnpm build
 
 # One-off backfills that a release asks for (safe to re-run)
 pnpm --filter api db:backfill-references

@@ -106,7 +106,7 @@ Custom types can define fields such as game stats, and items store typed values.
 Run the migrations, then the three one-off backfills (all safe to re-run):
 
 ```bash
-pnpm --filter api db:migrate
+pnpm --filter api exec prisma migrate deploy
 pnpm --filter api db:backfill-references
 pnpm --filter api db:backfill-word-counts
 pnpm --filter api images:backfill-variants
