@@ -458,7 +458,7 @@ export default async function EntityArticlePage({ params }: Props) {
 
       <aside
         aria-label={`${entity.name} at a glance`}
-        className="order-2 mt-8 w-full self-start overflow-hidden md:order-none rounded-xl border bg-card md:sticky md:top-28 md:col-start-2 md:row-span-2 md:row-start-1 md:mt-0"
+        className="order-2 mt-8 w-full self-start overflow-hidden md:order-none rounded-xl border bg-card md:col-start-2 md:row-span-2 md:row-start-1 md:mt-0"
       >
         <InfoboxGallery
           gallery={entity.gallery}

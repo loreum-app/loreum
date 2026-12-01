@@ -2,7 +2,9 @@ import { SignalPanel } from "@/components/signal-panel";
 
 /**
  * Page frame for an entity record: the header, then the main column of
- * sections beside a sticky rail of the image gallery and the facts. On small
+ * sections beside a rail of the image gallery and the facts. The rail scrolls
+ * with the page: a sticky rail taller than the window could only be scrolled
+ * to its end by scrolling the whole page to the bottom. On small
  * screens the rail comes first, so the facts read before the prose.
  */
 export function EntityRecord({
@@ -26,7 +28,7 @@ export function EntityRecord({
       {header}
       <div className="mt-10 grid gap-10 lg:grid-cols-[minmax(0,1fr)_19rem]">
         <aside className="lg:col-start-2 lg:row-start-1">
-          <div className="space-y-6 lg:sticky lg:top-6">
+          <div className="space-y-6">
             {gallery}
             <SignalPanel label={railLabel}>{rail}</SignalPanel>
           </div>

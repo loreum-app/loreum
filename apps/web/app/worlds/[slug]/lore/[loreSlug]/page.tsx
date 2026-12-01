@@ -98,7 +98,7 @@ export default async function LoreArticlePage({ params }: Props) {
         {hasInfobox && (
           <aside
             aria-label={`${article.title} at a glance`}
-            className="w-full shrink-0 overflow-hidden rounded-xl border bg-card md:sticky md:top-28 md:w-64 xl:w-72"
+            className="w-full shrink-0 overflow-hidden rounded-xl border bg-card md:w-64 xl:w-72"
           >
             <div className="p-4">
               <p className="font-display font-semibold tracking-[-0.02em]">

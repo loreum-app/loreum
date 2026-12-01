@@ -290,7 +290,7 @@ export default function LoreArticlePage() {
 
       <div className="mt-10 grid gap-10 lg:grid-cols-[minmax(0,1fr)_19rem]">
         <aside className="lg:col-start-2 lg:row-start-1">
-          <div className="space-y-8 lg:sticky lg:top-6">
+          <div className="space-y-8">
             <SignalPanel label="Infobox">
               {editing ? (
                 <div className="space-y-4 p-4">
