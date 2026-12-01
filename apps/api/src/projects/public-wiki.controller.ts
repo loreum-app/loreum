@@ -132,6 +132,13 @@ export class PublicWikiController {
     return this.wiki.listLore(slug);
   }
 
+  // A path of its own: under lore/ it would collide with article slugs.
+  @Get("lore-categories")
+  @ApiOperation({ summary: "List a public world's lore categories in order" })
+  listLoreCategories(@Param("slug") slug: string) {
+    return this.wiki.listLoreCategories(slug);
+  }
+
   @Get("lore/:loreSlug")
   @ApiOperation({ summary: "Get a public lore article" })
   getLoreArticle(

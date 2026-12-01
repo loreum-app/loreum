@@ -1,5 +1,9 @@
 import { z } from "zod";
+import { BadRequestException } from "@nestjs/common";
 import { LoreService } from "../../lore/lore.service";
+import { LoreCategoriesService } from "../../lore/lore-categories.service";
+import { CATEGORY_NAME_MAX } from "../../lore/dto/lore-category.dto";
+import { INFOBOX_LIMITS } from "../../lore/dto/lore-infobox-field.dto";
 import { CreateLoreArticleDto } from "../../lore/dto/create-lore-article.dto";
 import { UpdateLoreArticleDto } from "../../lore/dto/update-lore-article.dto";
 import { McpAuthContext } from "../../oauth/oauth.types";
@@ -32,17 +36,115 @@ function shapeArticle<
   };
 }
 
+const infoboxArg = z
+  .array(
+    z.object({
+      label: z.string().min(1).max(INFOBOX_LIMITS.label),
+      value: z.string().min(1).max(INFOBOX_LIMITS.value),
+    }),
+  )
+  .max(INFOBOX_LIMITS.fields)
+  .describe(
+    'Infobox facts shown beside the article, e.g. [{label: "Founded", value: "Year 412"}]. Replaces the whole list; [] removes it.',
+  );
+
+const categoryHint =
+  "Category name, matched ignoring case. An unknown name creates the category; list_lore_categories shows the existing ones.";
+
 export function registerLoreTools(
   reg: ToolRegistrar,
   ctx: McpAuthContext,
   lore: LoreService,
+  categories: LoreCategoriesService,
 ) {
+  /** A category's id from its name, ignoring case. */
+  const categoryIdByName = async (name: string) => {
+    const all = await categories.list(ctx.projectId);
+    const key = name.trim().toLowerCase();
+    const found = all.find((c) => c.name.toLowerCase() === key);
+    if (!found) {
+      throw new BadRequestException(
+        `No lore category is called "${name}". Existing categories: ${all.map((c) => `"${c.name}"`).join(", ") || "none"}.`,
+      );
+    }
+    return { found, all };
+  };
+
+  reg.tool(
+    "list_lore_categories",
+    {
+      title: "List lore categories",
+      description:
+        "The categories that organize lore articles, in the order the lore index shows them, with how many articles each holds.",
+      access: "read",
+      input: z.object({}),
+    },
+    async () => categories.list(ctx.projectId),
+  );
+
+  reg.tool(
+    "update_lore_category",
+    {
+      title: "Rename lore category",
+      description:
+        "Rename a lore category. Every article filed in it moves with it.",
+      access: "write",
+      idempotent: true,
+      input: z.object({
+        category: z.string().min(1).describe("Current category name"),
+        name: z.string().min(1).max(CATEGORY_NAME_MAX).describe("New name"),
+      }),
+    },
+    async ({ category, name }) => {
+      const { found } = await categoryIdByName(category);
+      return categories.rename(
+        ctx.projectId,
+        found.id,
+        name,
+        auditContextFromMcp(ctx),
+      );
+    },
+  );
+
+  reg.tool(
+    "reorder_lore_categories",
+    {
+      title: "Reorder lore categories",
+      description:
+        "Set the order of lore categories in the lore index. Pass every category name exactly once, in the new order.",
+      access: "write",
+      idempotent: true,
+      input: z.object({
+        categories: z
+          .array(z.string().min(1))
+          .min(1)
+          .max(500)
+          .describe("All category names, in the new order"),
+      }),
+    },
+    async ({ categories: names }) => {
+      const all = await categories.list(ctx.projectId);
+      const byName = new Map(all.map((c) => [c.name.toLowerCase(), c.id]));
+      const unknown = names.filter((n) => !byName.has(n.trim().toLowerCase()));
+      if (unknown.length) {
+        throw new BadRequestException(
+          `Unknown lore categories: ${unknown.map((n) => `"${n}"`).join(", ")}.`,
+        );
+      }
+      return categories.reorder(
+        ctx.projectId,
+        names.map((n) => byName.get(n.trim().toLowerCase())!),
+        auditContextFromMcp(ctx),
+      );
+    },
+  );
+
   reg.tool(
     "list_lore_articles",
     {
       title: "List lore articles",
       description:
-        "Lore articles are the world's encyclopedia: history, cultures, magic systems, religions, technology. Returns titles, slugs, and categories (not the body). Filter by category, title text, or linked entity.",
+        "Lore articles are the world's encyclopedia: history, cultures, magic systems, religions, technology. Returns titles, slugs, categories, and parent articles (not the body). Filter by category name, title text, or linked entity.",
       access: "read",
       input: z.object({
         q: z.string().max(200).optional().describe("Title contains this text"),
@@ -61,7 +163,7 @@ export function registerLoreTools(
     {
       title: "Get lore article",
       description:
-        "Full markdown content of one lore article plus its linked entities and tags.",
+        "Full markdown content of one lore article plus its category, infobox, parent chain (ancestors), sub-articles (childArticles), linked entities, and tags.",
       access: "read",
       linkedFrom: "LoreArticle",
       input: z.object({ articleSlug: slugArg("lore article") }),
@@ -75,7 +177,7 @@ export function registerLoreTools(
     {
       title: "Create lore article",
       description:
-        "Write a new lore article (markdown). Link it to the entities it discusses via entitySlugs so it appears on their pages.",
+        "Write a new lore article (markdown). Open with a lead paragraph, then use ## and ### headings for sections; the article page builds its contents list from them. Link it to the entities it discusses via entitySlugs so it appears on their pages. Set parentArticleSlug to make it a sub-article of a broader article.",
       access: "write",
       references: "LoreArticle",
       input: z.object({
@@ -83,9 +185,9 @@ export function registerLoreTools(
         content: z.string().min(1).describe("Article body in markdown"),
         category: z
           .string()
-          .max(100)
+          .max(CATEGORY_NAME_MAX)
           .optional()
-          .describe("e.g. history, religion, magic, technology"),
+          .describe(`e.g. History, Religion, Magic. ${categoryHint}`),
         entitySlugs: z
           .array(z.string())
           .max(100)
@@ -96,6 +198,7 @@ export function registerLoreTools(
           .string()
           .optional()
           .describe("Parent article slug for hierarchy"),
+        infobox: infoboxArg.optional(),
       }),
     },
     async (input) =>
@@ -121,7 +224,14 @@ export function registerLoreTools(
         articleSlug: slugArg("lore article"),
         title: z.string().min(1).max(200).optional(),
         content: z.string().min(1).optional(),
-        category: z.string().max(100).optional(),
+        category: z
+          .string()
+          .max(CATEGORY_NAME_MAX)
+          .nullable()
+          .optional()
+          .describe(
+            `${categoryHint} null removes the article from its category.`,
+          ),
         entitySlugs: z.array(z.string()).max(100).optional(),
         tags: z.array(z.string().min(1).max(50)).max(50).optional(),
         parentArticleSlug: z
@@ -129,6 +239,7 @@ export function registerLoreTools(
           .nullable()
           .optional()
           .describe("Parent article slug; null to unset"),
+        infobox: infoboxArg.optional(),
       }),
     },
     async ({ articleSlug, ...updates }) =>

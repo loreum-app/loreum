@@ -19,6 +19,7 @@ export type LedgerModel =
   | "Entity"
   | "Relationship"
   | "LoreArticle"
+  | "LoreCategory"
   | "TimelineEvent"
   | "Era"
   | "Plotline"
@@ -50,6 +51,7 @@ export type Table =
   | "entityTag"
   | "timelineEvent"
   | "timelineEventEntity"
+  | "loreCategory"
   | "loreArticle"
   | "loreArticleEntity"
   | "loreArticleTag"
@@ -108,6 +110,7 @@ const INSERT_ORDER: Table[] = [
   "entityTag",
   "timelineEvent",
   "timelineEventEntity",
+  "loreCategory",
   "loreArticle",
   "loreArticleEntity",
   "loreArticleTag",
@@ -138,6 +141,7 @@ const TABLE_KEY: Record<Table, string[]> = {
   entityTag: ["entityId", "tagId"],
   timelineEvent: ["id"],
   timelineEventEntity: ["timelineEventId", "entityId"],
+  loreCategory: ["id"],
   loreArticle: ["id"],
   loreArticleEntity: ["loreArticleId", "entityId"],
   loreArticleTag: ["loreArticleId", "tagId"],
@@ -182,7 +186,10 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
     ["timelineEventId", "timelineEvent", "id"],
     ["entityId", "entity", "id"],
   ],
-  loreArticle: [["parentArticleId", "loreArticle", "id"]],
+  loreArticle: [
+    ["parentArticleId", "loreArticle", "id"],
+    ["categoryId", "loreCategory", "id"],
+  ],
   loreArticleEntity: [
     ["loreArticleId", "loreArticle", "id"],
     ["entityId", "entity", "id"],
@@ -218,6 +225,7 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
 // Nullable Json columns must be written as DbNull, not null.
 const NULLABLE_JSON: Partial<Record<Table, string[]>> = {
   relationship: ["metadata"],
+  loreArticle: ["infobox"],
 };
 
 const NOUN: Record<Table, [string, string]> = {
@@ -238,6 +246,7 @@ const NOUN: Record<Table, [string, string]> = {
   entityTag: ["tag link", "tag links"],
   timelineEvent: ["timeline event", "timeline events"],
   timelineEventEntity: ["timeline event link", "timeline event links"],
+  loreCategory: ["lore category", "lore categories"],
   loreArticle: ["lore article", "lore articles"],
   loreArticleEntity: ["lore article link", "lore article links"],
   loreArticleTag: ["lore tag link", "lore tag links"],
@@ -254,6 +263,7 @@ const MAIN_TABLE: Record<LedgerModel, Table> = {
   Entity: "entity",
   Relationship: "relationship",
   LoreArticle: "loreArticle",
+  LoreCategory: "loreCategory",
   TimelineEvent: "timelineEvent",
   Era: "era",
   Plotline: "plotline",
@@ -429,6 +439,8 @@ async function captureOwnRows(
           loreArticleId: id,
         }),
       }));
+    case "LoreCategory":
+      return single("loreCategory", { id });
     case "TimelineEvent":
       return single("timelineEvent", { id }, async () => ({
         timelineEventEntity: await rowsWhere(tx, "timelineEventEntity", {
@@ -538,6 +550,11 @@ async function captureDependents(
       return {
         cascade: {},
         pointers: await pointersTo(tx, "loreArticle", "parentArticleId", id),
+      };
+    case "LoreCategory":
+      return {
+        cascade: {},
+        pointers: await pointersTo(tx, "loreArticle", "categoryId", id),
       };
     case "TimelineEvent":
       return {
@@ -651,6 +668,7 @@ const NAME_SOURCE: Partial<Record<Table, [Table, string]>> = {
   era: ["era", "name"],
   timelineEvent: ["timelineEvent", "name"],
   loreArticle: ["loreArticle", "title"],
+  loreCategory: ["loreCategory", "name"],
   plotline: ["plotline", "name"],
   work: ["work", "title"],
   chapter: ["chapter", "title"],

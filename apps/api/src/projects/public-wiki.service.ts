@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
 import type { EntityType } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { ancestorsOf, infoboxOf } from "../lore/lore.service";
 import { ProjectsService } from "./projects.service";
 
 /*
@@ -137,7 +138,12 @@ const entityArticleSelect = {
   loreArticleEntities: {
     select: {
       loreArticle: {
-        select: { id: true, title: true, slug: true, category: true },
+        select: {
+          id: true,
+          title: true,
+          slug: true,
+          category: { select: { name: true } },
+        },
       },
     },
   },
@@ -319,6 +325,12 @@ export class PublicWikiService {
 
     return {
       ...entity,
+      loreArticleEntities: entity.loreArticleEntities.map((link) => ({
+        loreArticle: {
+          ...link.loreArticle,
+          category: link.loreArticle.category?.name ?? null,
+        },
+      })),
       character: entity.character && {
         ...entity.character,
         customFields: jsonObject(entity.character.customFields),
@@ -351,10 +363,12 @@ export class PublicWikiService {
         id: true,
         title: true,
         slug: true,
-        category: true,
+        categoryId: true,
+        category: { select: { name: true } },
         content: true,
         createdAt: true,
         updatedAt: true,
+        parentArticleId: true,
         parentArticle: { select: { title: true, slug: true } },
         loreArticleTags: {
           select: { tag: { select: { id: true, name: true, color: true } } },
@@ -362,10 +376,21 @@ export class PublicWikiService {
         _count: { select: { entities: true } },
       },
     });
-    return articles.map(({ content, ...article }) => ({
+    return articles.map(({ content, category, ...article }) => ({
       ...article,
+      category: category?.name ?? null,
       excerpt: excerpt(content),
     }));
+  }
+
+  /** The categories that order a public world's lore index. */
+  async listLoreCategories(slug: string) {
+    const project = await this.projects.findPublicBySlug(slug);
+    return this.prisma.loreCategory.findMany({
+      where: { projectId: project.id },
+      orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+      select: { id: true, name: true, sortOrder: true },
+    });
   }
 
   async loreArticle(slug: string, loreSlug: string) {
@@ -376,14 +401,20 @@ export class PublicWikiService {
         id: true,
         title: true,
         slug: true,
-        category: true,
+        category: { select: { name: true } },
         content: true,
+        infobox: true,
         createdAt: true,
         updatedAt: true,
+        parentArticleId: true,
         parentArticle: { select: { title: true, slug: true } },
         childArticles: {
           orderBy: { title: "asc" },
-          select: { title: true, slug: true, category: true },
+          select: {
+            title: true,
+            slug: true,
+            category: { select: { name: true } },
+          },
         },
         loreArticleTags: {
           select: { tag: { select: { id: true, name: true, color: true } } },
@@ -392,7 +423,19 @@ export class PublicWikiService {
       },
     });
     if (!article) throw new NotFoundException("Lore article not found");
-    return article;
+    const { parentArticleId, category, infobox, childArticles, ...rest } =
+      article;
+    const ancestors = await ancestorsOf(this.prisma, parentArticleId);
+    return {
+      ...rest,
+      category: category?.name ?? null,
+      infobox: infoboxOf(infobox),
+      ancestors: ancestors.map(({ title, slug }) => ({ title, slug })),
+      childArticles: childArticles.map((child) => ({
+        ...child,
+        category: child.category?.name ?? null,
+      })),
+    };
   }
 
   async storyboard(slug: string) {
@@ -563,7 +606,7 @@ export class PublicWikiService {
             id: true,
             title: true,
             slug: true,
-            category: true,
+            category: { select: { name: true } },
             content: true,
           },
         }),
@@ -620,7 +663,7 @@ export class PublicWikiService {
         id: article.id,
         slug: article.slug,
         title: article.title,
-        label: article.category,
+        label: article.category?.name ?? null,
         summary: excerpt(article.content, 160),
       })),
       ...events.map((event) => ({

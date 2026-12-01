@@ -73,7 +73,12 @@ const hubInclude = {
   loreArticleEntities: {
     include: {
       loreArticle: {
-        select: { id: true, title: true, slug: true, category: true },
+        select: {
+          id: true,
+          title: true,
+          slug: true,
+          category: { select: { name: true } },
+        },
       },
     },
   },
@@ -83,6 +88,22 @@ const hubInclude = {
     },
   },
 } as const;
+
+type HubRow = Prisma.EntityGetPayload<{ include: typeof hubInclude }>;
+
+/** Lore links carry the category name, as they did before categories were records. */
+function toHub(entity: HubRow) {
+  return {
+    ...entity,
+    loreArticleEntities: entity.loreArticleEntities.map((link) => ({
+      ...link,
+      loreArticle: {
+        ...link.loreArticle,
+        category: link.loreArticle.category?.name ?? null,
+      },
+    })),
+  };
+}
 
 type ExtensionKey = "character" | "location" | "organization";
 
@@ -358,7 +379,7 @@ export class EntitiesService {
       throw new NotFoundException("Entity not found");
     }
 
-    return entity;
+    return toHub(entity);
   }
 
   async update(
@@ -500,10 +521,12 @@ export class EntitiesService {
         before,
       });
 
-      return tx.entity.findUniqueOrThrow({
-        where: { id: entity.id },
-        include: hubInclude,
-      });
+      return toHub(
+        await tx.entity.findUniqueOrThrow({
+          where: { id: entity.id },
+          include: hubInclude,
+        }),
+      );
     });
   }
 
@@ -603,10 +626,12 @@ export class EntitiesService {
         before,
       });
 
-      return tx.entity.findUniqueOrThrow({
-        where: { id: org.id },
-        include: hubInclude,
-      });
+      return toHub(
+        await tx.entity.findUniqueOrThrow({
+          where: { id: org.id },
+          include: hubInclude,
+        }),
+      );
     });
   }
 
@@ -656,10 +681,12 @@ export class EntitiesService {
         before,
       });
 
-      return tx.entity.findUniqueOrThrow({
-        where: { id: org.id },
-        include: hubInclude,
-      });
+      return toHub(
+        await tx.entity.findUniqueOrThrow({
+          where: { id: org.id },
+          include: hubInclude,
+        }),
+      );
     });
   }
 }

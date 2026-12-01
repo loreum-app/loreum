@@ -26,6 +26,8 @@ const WRITE_TOOLS = [
   "create_lore_article",
   "update_lore_article",
   "delete_lore_article",
+  "update_lore_category",
+  "reorder_lore_categories",
   "create_timeline_event",
   "update_timeline_event",
   "delete_timeline_event",
@@ -50,6 +52,7 @@ const READ_TOOLS = [
   "list_relationships",
   "list_lore_articles",
   "get_lore_article",
+  "list_lore_categories",
   "get_timeline",
   "get_timeline_event",
   "list_eras",
@@ -481,6 +484,100 @@ describe("MCP endpoint (integration)", () => {
         entitySlug: "gandalf",
       });
       expect(list.data).toHaveLength(1);
+    });
+
+    it("organizes lore with categories, sub-articles, and an infobox", async () => {
+      const parent = await rw.call<{ slug: string; category: string }>(
+        "create_lore_article",
+        {
+          title: "Orders of Wizards",
+          content: "Lead.\n\n## The Istari\n\nFive were sent.",
+          category: "Peoples",
+        },
+      );
+      expect(parent.ok, parent.text).toBe(true);
+      expect(parent.data.category).toBe("Peoples");
+
+      const child = await rw.call<{
+        slug: string;
+        category: string;
+        infobox: { label: string; value: string }[];
+        parentArticle: { slug: string };
+      }>("create_lore_article", {
+        title: "The Blue Wizards",
+        content: "They went east.",
+        category: "peoples",
+        parentArticleSlug: parent.data.slug,
+        infobox: [{ label: "Number", value: "Two" }],
+      });
+      expect(child.ok, child.text).toBe(true);
+      expect({
+        category: child.data.category,
+        parent: child.data.parentArticle.slug,
+        infobox: child.data.infobox,
+      }).toEqual({
+        category: "Peoples",
+        parent: parent.data.slug,
+        infobox: [{ label: "Number", value: "Two" }],
+      });
+
+      const fetched = await ro.call<{
+        ancestors: { slug: string }[];
+      }>("get_lore_article", { articleSlug: child.data.slug });
+      expect(fetched.data.ancestors.map((a) => a.slug)).toEqual([
+        parent.data.slug,
+      ]);
+
+      const renamed = await rw.call<{ name: string }>("update_lore_category", {
+        category: "PEOPLES",
+        name: "Peoples and orders",
+      });
+      expect(renamed.ok, renamed.text).toBe(true);
+      expect(renamed.data.name).toBe("Peoples and orders");
+
+      await rw.call("create_lore_article", {
+        title: "The Long Count",
+        content: "Years are counted from the founding.",
+        category: "Calendars",
+      });
+      const reordered = await rw.call<{ name: string }[]>(
+        "reorder_lore_categories",
+        { categories: ["Calendars", "history", "Peoples and orders"] },
+      );
+      expect(reordered.ok, reordered.text).toBe(true);
+
+      const listed = await ro.call<
+        { name: string; sortOrder: number; articleCount: number }[]
+      >("list_lore_categories", {});
+      expect(
+        listed.data.map(({ name, sortOrder, articleCount }) => ({
+          name,
+          sortOrder,
+          articleCount,
+        })),
+      ).toEqual([
+        { name: "Calendars", sortOrder: 0, articleCount: 1 },
+        { name: "history", sortOrder: 1, articleCount: 1 },
+        { name: "Peoples and orders", sortOrder: 2, articleCount: 2 },
+      ]);
+
+      const uncategorized = await rw.call<{ category?: string }>(
+        "update_lore_article",
+        { articleSlug: child.data.slug, category: null },
+      );
+      expect(uncategorized.ok, uncategorized.text).toBe(true);
+      expect(uncategorized.data.category).toBeUndefined();
+    });
+
+    it("reports an unknown category by name when renaming", async () => {
+      const res = await rw.call("update_lore_category", {
+        category: "Nonexistent",
+        name: "Anything",
+      });
+      expect(res.ok).toBe(false);
+      expect((JSON.parse(res.text) as { error: string }).error).toMatch(
+        /^No lore category is called "Nonexistent"\. Existing categories: /,
+      );
     });
 
     it("builds a timeline with eras", async () => {

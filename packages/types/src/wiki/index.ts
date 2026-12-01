@@ -168,14 +168,22 @@ export interface WikiEntityArticle extends Omit<
   }[];
 }
 
+export interface WikiLoreCategory {
+  id: string;
+  name: string;
+  sortOrder: number;
+}
+
 export interface WikiLoreListItem {
   id: string;
   title: string;
   slug: string;
   category: string | null;
+  categoryId: string | null;
   excerpt: string | null;
   createdAt: string;
   updatedAt: string;
+  parentArticleId: string | null;
   parentArticle: { title: string; slug: string } | null;
   loreArticleTags: { tag: WikiTag }[];
   _count: { entities: number };
@@ -187,9 +195,12 @@ export interface WikiLoreArticle {
   slug: string;
   category: string | null;
   content: string;
+  infobox: { label: string; value: string }[];
   createdAt: string;
   updatedAt: string;
   parentArticle: { title: string; slug: string } | null;
+  /** Parent chain from the top-level article down to the direct parent. */
+  ancestors: { title: string; slug: string }[];
   childArticles: { title: string; slug: string; category: string | null }[];
   loreArticleTags: { tag: WikiTag }[];
   entities: { entity: WikiEntityRef }[];

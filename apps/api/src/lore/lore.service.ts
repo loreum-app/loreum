@@ -11,6 +11,9 @@ import { AuditContext } from "../audit/audit.types";
 import { CreateLoreArticleDto } from "./dto/create-lore-article.dto";
 import { UpdateLoreArticleDto } from "./dto/update-lore-article.dto";
 import { generateUniqueSlug } from "../common/utils/slug";
+import { Prisma } from "../../generated/prisma/client";
+import { LoreCategoriesService } from "./lore-categories.service";
+import { LoreInfoboxFieldDto } from "./dto/lore-infobox-field.dto";
 
 const articleInclude = {
   entities: {
@@ -21,6 +24,7 @@ const articleInclude = {
           name: true,
           slug: true,
           type: true,
+          item: { select: { itemType: { select: { slug: true } } } },
         },
       },
     },
@@ -30,6 +34,7 @@ const articleInclude = {
       tag: { select: { id: true, name: true, color: true } },
     },
   },
+  category: { select: { name: true } },
   parentArticle: { select: { id: true, title: true, slug: true } },
   childArticles: {
     select: { id: true, title: true, slug: true },
@@ -37,11 +42,58 @@ const articleInclude = {
   },
 };
 
+type ArticleRow = Prisma.LoreArticleGetPayload<{
+  include: typeof articleInclude;
+}>;
+
+/** Ancestors are read one row at a time; real hierarchies are shallow. */
+const MAX_ANCESTORS = 50;
+
+/**
+ * The API shape of an article: the category as its name (the contract
+ * clients had before categories became records) and the infobox as a list.
+ */
+function toArticle(row: ArticleRow) {
+  return {
+    ...row,
+    category: row.category?.name ?? null,
+    infobox: infoboxOf(row.infobox),
+    // Custom-typed items are routed by their type's slug.
+    entities: row.entities.map(({ entity: { item, ...entity }, ...link }) => ({
+      ...link,
+      entity: { ...entity, itemTypeSlug: item?.itemType?.slug ?? null },
+    })),
+  };
+}
+
+/** Stored infobox JSON as a list of fields; malformed items are dropped. */
+export function infoboxOf(value: unknown): { label: string; value: string }[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item: unknown) => {
+    if (!item || typeof item !== "object") return [];
+    const { label, value: text } = item as Record<string, unknown>;
+    return typeof label === "string" && typeof text === "string"
+      ? [{ label, value: text }]
+      : [];
+  });
+}
+
+/** Trimmed infobox fields for storage; an empty list clears the column. */
+function infoboxData(
+  fields: LoreInfoboxFieldDto[],
+): Prisma.InputJsonValue | typeof Prisma.DbNull {
+  const clean = fields
+    .map((f) => ({ label: f.label.trim(), value: f.value.trim() }))
+    .filter((f) => f.label && f.value);
+  return clean.length ? clean : Prisma.DbNull;
+}
+
 @Injectable()
 export class LoreService {
   constructor(
     private prisma: PrismaService,
     private auditLedger: AuditLedgerService,
+    private categories: LoreCategoriesService,
   ) {}
 
   async create(
@@ -66,6 +118,12 @@ export class LoreService {
       const parentArticleId = dto.parentArticleSlug
         ? (await this.findParent(tx, projectId, dto.parentArticleSlug)).id
         : undefined;
+      const categoryId = await this.categories.resolveForArticle(
+        tx,
+        ledger,
+        projectId,
+        dto.category,
+      );
 
       const created = await tx.loreArticle.create({
         data: {
@@ -73,8 +131,9 @@ export class LoreService {
           title: dto.title,
           slug,
           content: dto.content,
-          category: dto.category,
+          categoryId,
           parentArticleId,
+          ...(dto.infobox && { infobox: infoboxData(dto.infobox) }),
           entities: {
             create: entityIds.map((entityId) => ({ entityId })),
           },
@@ -92,7 +151,7 @@ export class LoreService {
         targetId: created.id,
       });
 
-      return created;
+      return toArticle(created);
     });
   }
 
@@ -113,10 +172,12 @@ export class LoreService {
     projectId: string,
     filters?: { q?: string; category?: string; entity?: string },
   ) {
-    const where: Record<string, unknown> = { projectId };
+    const where: Prisma.LoreArticleWhereInput = { projectId };
 
     if (filters?.category) {
-      where.category = filters.category;
+      where.category = {
+        name: { equals: filters.category.trim(), mode: "insensitive" },
+      };
     }
 
     if (filters?.q) {
@@ -129,22 +190,34 @@ export class LoreService {
       };
     }
 
-    return this.prisma.loreArticle.findMany({
+    const articles = await this.prisma.loreArticle.findMany({
       where,
       orderBy: { title: "asc" },
       select: {
         id: true,
         title: true,
         slug: true,
-        category: true,
+        categoryId: true,
+        category: { select: { name: true } },
+        parentArticleId: true,
         createdAt: true,
         updatedAt: true,
         parentArticle: { select: { id: true, title: true, slug: true } },
       },
     });
+    return articles.map((a) => ({ ...a, category: a.category?.name ?? null }));
   }
 
-  async findBySlug(projectId: string, slug: string, db: Tx = this.prisma) {
+  /** One article with its links, category name, and parent chain. */
+  async findBySlug(projectId: string, slug: string) {
+    const article = toArticle(await this.findRow(projectId, slug));
+    return {
+      ...article,
+      ancestors: await ancestorsOf(this.prisma, article.parentArticleId),
+    };
+  }
+
+  private async findRow(projectId: string, slug: string, db: Tx = this.prisma) {
     const article = await db.loreArticle.findUnique({
       where: { projectId_slug: { projectId, slug } },
       include: articleInclude,
@@ -164,7 +237,7 @@ export class LoreService {
     audit?: AuditContext,
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const article = await this.findBySlug(projectId, slug, tx);
+      const article = await this.findRow(projectId, slug, tx);
       const before = await ledger.capture(
         projectId,
         "LoreArticle",
@@ -173,9 +246,16 @@ export class LoreService {
         { newName: dto.title },
       );
 
-      const data: Record<string, unknown> = {};
+      const data: Prisma.LoreArticleUncheckedUpdateInput = {};
       if (dto.content !== undefined) data.content = dto.content;
-      if (dto.category !== undefined) data.category = dto.category;
+      const categoryId = await this.categories.resolveForArticle(
+        tx,
+        ledger,
+        projectId,
+        dto.category,
+      );
+      if (categoryId !== undefined) data.categoryId = categoryId;
+      if (dto.infobox !== undefined) data.infobox = infoboxData(dto.infobox);
 
       if (dto.title !== undefined) {
         data.title = dto.title;
@@ -235,7 +315,7 @@ export class LoreService {
         before,
       });
 
-      return updated;
+      return toArticle(updated);
     });
   }
 
@@ -271,7 +351,7 @@ export class LoreService {
 
   async delete(projectId: string, slug: string, audit?: AuditContext) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
-      const article = await this.findBySlug(projectId, slug, tx);
+      const article = await this.findRow(projectId, slug, tx);
       const before = await ledger.capture(
         projectId,
         "LoreArticle",
@@ -319,4 +399,28 @@ export class LoreService {
     });
     return tags.map((t) => t.id);
   }
+}
+
+/**
+ * The parent chain of an article, from its top-level ancestor down to
+ * `parentId`. Stops at a repeated id, so a loop in stored data still returns.
+ */
+export async function ancestorsOf(
+  db: Tx,
+  parentId: string | null,
+): Promise<{ id: string; title: string; slug: string }[]> {
+  const chain: { id: string; title: string; slug: string }[] = [];
+  const seen = new Set<string>();
+  let current = parentId;
+  while (current && !seen.has(current) && chain.length < MAX_ANCESTORS) {
+    seen.add(current);
+    const row = await db.loreArticle.findUnique({
+      where: { id: current },
+      select: { id: true, title: true, slug: true, parentArticleId: true },
+    });
+    if (!row) break;
+    chain.unshift({ id: row.id, title: row.title, slug: row.slug });
+    current = row.parentArticleId;
+  }
+  return chain;
 }
