@@ -29,6 +29,13 @@ import {
 } from "@xyflow/react";
 import { GripVertical, ExternalLink } from "lucide-react";
 import "@xyflow/react/dist/style.css";
+import { useTheme } from "./use-theme";
+
+// Theme tokens resolve at paint time, so edges follow the light/dark switch
+// without rebuilding the edge list.
+const GRAPH_EDGE = "color-mix(in oklch, var(--foreground) 40%, transparent)";
+const GRAPH_MARKER = "color-mix(in oklch, var(--foreground) 35%, transparent)";
+const GRAPH_GRID = "color-mix(in oklch, var(--foreground) 10%, transparent)";
 
 // --- Types ---
 
@@ -164,11 +171,13 @@ function FloatingEdge({
         label={label}
         labelStyle={
           hovered
-            ? { ...labelStyle, fill: "rgba(255,255,255,0.95)" }
+            ? { ...labelStyle, fill: "var(--primary-foreground)" }
             : labelStyle
         }
         labelBgStyle={
-          hovered ? { ...labelBgStyle, fill: "rgba(0,0,0,0.85)" } : labelBgStyle
+          hovered
+            ? { ...labelBgStyle, fill: "var(--primary)", stroke: "none" }
+            : labelBgStyle
         }
         labelBgPadding={labelBgPadding}
         labelBgBorderRadius={labelBgBorderRadius}
@@ -196,7 +205,7 @@ function FloatingConnectionLine({
     <g>
       <path
         fill="none"
-        stroke="rgba(255, 255, 255, 0.4)"
+        style={{ stroke: GRAPH_EDGE }}
         strokeWidth={1.5}
         d={path}
       />
@@ -389,16 +398,16 @@ export function RelationshipGraph({
         target: tgt.slug,
         type: "floating",
         label: rel.label,
-        style: { stroke: "rgba(255, 255, 255, 0.45)", strokeWidth: 2 },
-        labelStyle: { fill: "rgba(255, 255, 255, 0.85)", fontSize: 12 },
-        labelBgStyle: { fill: "rgba(0, 0, 0, 0.7)" },
+        style: { stroke: GRAPH_EDGE, strokeWidth: 2 },
+        labelStyle: { fill: "var(--foreground)", fontSize: 12 },
+        labelBgStyle: { fill: "var(--card)", stroke: "var(--border)" },
         labelBgPadding: [8, 5] as [number, number],
         labelBgBorderRadius: 4,
         markerEnd: rel.bidirectional
           ? undefined
           : {
               type: MarkerType.ArrowClosed,
-              color: "rgba(255,255,255,0.3)",
+              color: GRAPH_MARKER,
               width: 16,
               height: 16,
             },
@@ -437,6 +446,7 @@ export function RelationshipGraph({
     return { initialNodes: nodes, initialEdges: edges };
   }, [relationships, savedLayout, layoutLoaded, projectSlug]);
 
+  const { theme } = useTheme();
   const [nodes, setNodes] = useState<Node[]>(initialNodes);
   const [edges, setEdges] = useState<Edge[]>(initialEdges);
 
@@ -518,9 +528,9 @@ export function RelationshipGraph({
         fitView
         fitViewOptions={{ padding: 0.3 }}
         proOptions={{ hideAttribution: true }}
-        colorMode="dark"
+        colorMode={theme}
       >
-        <Background color="rgba(255, 255, 255, 0.03)" gap={20} />
+        <Background color={GRAPH_GRID} gap={20} />
         <Controls
           showInteractive={false}
           className="bg-card! border-border! shadow-none! [&>button]:bg-card! [&>button]:border-border! [&>button]:text-foreground! [&>button:hover]:bg-muted!"

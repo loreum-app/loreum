@@ -1,0 +1,153 @@
+"use client";
+
+import { cn } from "@/lib/utils";
+import { tileClass, tileGridClass } from "@/lib/tile-grid";
+import { useEffect, useState } from "react";
+import { useParams } from "next/navigation";
+import Link from "next/link";
+import { Box, Building2, MapPin, Users, type LucideIcon } from "lucide-react";
+import type { ItemTypeWithCount, ProjectSummaryResponse } from "@loreum/types";
+import { api, ApiError } from "@/lib/api";
+import { SignalDot } from "@/components/signal-panel";
+
+interface TypeTile {
+  href: string;
+  name: string;
+  description: string | null;
+  count: number;
+  Icon: LucideIcon;
+  color?: string | null;
+}
+
+/**
+ * Overview of every entity type in a project: the three built-in types and
+ * any custom types, each with how many entities it holds. This is the target
+ * of the "Entities" breadcrumb and the mobile bottom bar.
+ */
+export default function EntitiesOverviewPage() {
+  const params = useParams<{ slug: string }>();
+  const [summary, setSummary] = useState<ProjectSummaryResponse | null>(null);
+  const [customTypes, setCustomTypes] = useState<ItemTypeWithCount[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let stale = false;
+    Promise.all([
+      api<ProjectSummaryResponse>(`/projects/${params.slug}/summary`),
+      api<ItemTypeWithCount[]>(`/projects/${params.slug}/entity-types`),
+    ])
+      .then(([projectSummary, types]) => {
+        if (stale) return;
+        setSummary(projectSummary);
+        setCustomTypes(types);
+      })
+      .catch((err: unknown) => {
+        if (stale) return;
+        setError(
+          err instanceof ApiError ? err.message : "Couldn't load entities.",
+        );
+      });
+    return () => {
+      stale = true;
+    };
+  }, [params.slug]);
+
+  const base = `/projects/${params.slug}/entities`;
+  const counts = summary?.counts.entities ?? {};
+
+  const tiles: TypeTile[] = [
+    {
+      href: `${base}/characters`,
+      name: "Characters",
+      description: "People, creatures, and minds",
+      count: counts.CHARACTER ?? 0,
+      Icon: Users,
+    },
+    {
+      href: `${base}/locations`,
+      name: "Locations",
+      description: "Places, regions, and landmarks",
+      count: counts.LOCATION ?? 0,
+      Icon: MapPin,
+    },
+    {
+      href: `${base}/organizations`,
+      name: "Organizations",
+      description: "Factions, orders, and institutions",
+      count: counts.ORGANIZATION ?? 0,
+      Icon: Building2,
+    },
+    ...customTypes.map((type) => ({
+      href: `${base}/${type.slug}`,
+      name: type.name,
+      description: type.description,
+      count: type._count.items,
+      Icon: Box,
+      color: type.color,
+    })),
+  ];
+
+  return (
+    <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
+      <p className="eyebrow flex items-center gap-2.5 text-muted-foreground">
+        <SignalDot />
+        {summary?.name ?? "Project"}
+      </p>
+      <h1 className="mt-3 text-3xl tracking-[-0.035em]">Entities</h1>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Every kind of thing in your world, and how many of each.
+      </p>
+
+      {error ? (
+        <p role="alert" className="mt-10 text-sm text-destructive">
+          {error}
+        </p>
+      ) : !summary ? (
+        <p className="mt-10 text-sm text-muted-foreground">Loading...</p>
+      ) : (
+        <ul
+          className={cn(
+            "mt-10 grid gap-px overflow-hidden rounded-xl border bg-border",
+            tileGridClass(tiles.length),
+          )}
+        >
+          {tiles.map(
+            ({ href, name, description, count, Icon, color }, tileIndex) => (
+              <li
+                key={href}
+                className={cn("bg-card", tileClass(tileIndex, tiles.length))}
+              >
+                <Link
+                  href={href}
+                  className="group flex h-full flex-col gap-6 p-6 transition-colors hover:bg-muted/50"
+                >
+                  <div className="flex items-start justify-between">
+                    <span
+                      className="flex size-10 items-center justify-center rounded-lg border bg-background text-muted-foreground transition-[color,box-shadow] group-hover:text-foreground group-hover:shadow-[0_0_18px_-6px_var(--signal)]"
+                      style={color ? { color } : undefined}
+                    >
+                      <Icon className="size-4" />
+                    </span>
+                    <span className="font-display text-3xl font-semibold tracking-[-0.04em] tabular-nums">
+                      {count}
+                    </span>
+                  </div>
+                  <div>
+                    <p className="font-display text-lg font-semibold tracking-[-0.02em]">
+                      {name}
+                    </p>
+                    {description && (
+                      <p className="mt-1 text-sm text-muted-foreground">
+                        {description}
+                      </p>
+                    )}
+                  </div>
+                </Link>
+              </li>
+            ),
+          )}
+        </ul>
+      )}
+    </div>
+  );
+}

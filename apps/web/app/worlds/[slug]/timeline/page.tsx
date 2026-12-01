@@ -1,93 +1,144 @@
-"use client";
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import type { WikiEra, WikiOverview, WikiTimelineEvent } from "@loreum/types";
+import { cn } from "@/lib/utils";
+import { wikiGet } from "@/lib/wiki-api";
+import { EntityLink } from "@/components/wiki/entity-link";
+import { WikiPageHeader, WikiSection } from "@/components/wiki/parts";
 
-import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
-import Link from "next/link";
-import { api } from "@/lib/api";
-import { Card, CardContent, CardHeader, CardTitle } from "@loreum/ui/card";
+type Props = { params: Promise<{ slug: string }> };
 
-const significanceColors: Record<string, string> = {
-  minor: "bg-slate-400",
-  moderate: "bg-blue-500",
-  major: "bg-amber-500",
-  critical: "bg-red-500",
+const SIGNIFICANCE: Record<string, string> = {
+  minor: "Minor",
+  moderate: "Moderate",
+  major: "Major",
+  critical: "Critical",
 };
 
-interface WikiTimelineEvent {
-  id: string;
-  name: string;
-  date: string;
-  description: string | null;
-  significance: string;
-  era: { name: string; color: string | null } | null;
-  entities: { entity: { id: string; name: string; slug: string } }[];
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const { slug } = await params;
+  const world = await wikiGet<WikiOverview>(`/worlds/${slug}`);
+  if (!world) return {};
+  return {
+    title: "Timeline",
+    description: `The history of ${world.name}, era by era.`,
+  };
 }
 
-export default function WikiTimelinePage() {
-  const params = useParams<{ slug: string }>();
-  const [events, setEvents] = useState<WikiTimelineEvent[]>([]);
-  const [loading, setLoading] = useState(true);
+export default async function TimelinePage({ params }: Props) {
+  const { slug } = await params;
+  const [world, events, eras] = await Promise.all([
+    wikiGet<WikiOverview>(`/worlds/${slug}`),
+    wikiGet<WikiTimelineEvent[]>(`/worlds/${slug}/timeline`),
+    wikiGet<WikiEra[]>(`/worlds/${slug}/eras`),
+  ]);
+  if (!world || !events || !eras) notFound();
 
-  useEffect(() => {
-    api<WikiTimelineEvent[]>(`/worlds/${params.slug}/timeline`)
-      .then(setEvents)
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [params.slug]);
-
-  if (loading) return <p className="text-muted-foreground">Loading...</p>;
+  const sections = [
+    ...eras.map((era) => ({
+      id: `era-${era.slug}`,
+      title: era.name,
+      description: era.description,
+      color: era.color,
+      events: events.filter((event) => event.era?.id === era.id),
+    })),
+    {
+      id: "other-events",
+      title: eras.length > 0 ? "Outside any era" : "Events",
+      description: null,
+      color: null,
+      events: events.filter((event) => !event.era),
+    },
+  ].filter((section) => section.events.length > 0);
 
   return (
-    <div className="max-w-3xl">
-      <h2 className="mb-6 text-xl font-semibold">Timeline</h2>
-      {events.length === 0 ? (
-        <p className="text-muted-foreground">No timeline events.</p>
+    <>
+      <WikiPageHeader
+        trail={[
+          { label: world.name, href: `/worlds/${slug}` },
+          { label: "Timeline" },
+        ]}
+        title="Timeline"
+        lede={`${events.length} ${events.length === 1 ? "event" : "events"}${eras.length > 0 ? ` across ${eras.length} ${eras.length === 1 ? "era" : "eras"}` : ""}.`}
+      />
+      {sections.length === 0 ? (
+        <p className="py-10 text-muted-foreground">No events yet.</p>
       ) : (
-        <div className="space-y-3">
-          {events.map((event) => (
-            <Card key={event.id}>
-              <CardHeader>
-                <div className="flex items-center gap-2">
-                  <div
-                    className={`h-2.5 w-2.5 rounded-full ${significanceColors[event.significance] ?? "bg-muted"}`}
-                  />
-                  <CardTitle className="text-base">{event.name}</CardTitle>
-                  <span className="ml-auto text-xs text-muted-foreground">
-                    {event.date}
-                  </span>
-                </div>
-                {event.era && (
-                  <span className="text-xs text-muted-foreground">
-                    {event.era.name}
-                  </span>
-                )}
-              </CardHeader>
-              {(event.description || event.entities.length > 0) && (
-                <CardContent>
-                  {event.description && (
-                    <p className="text-sm text-muted-foreground">
-                      {event.description}
+        sections.map((section) => (
+          <WikiSection
+            key={section.id}
+            id={section.id}
+            title={section.title}
+            meta={`${section.events.length}`}
+          >
+            {section.description && (
+              <p className="-mt-2 mb-5 max-w-3xl text-sm text-muted-foreground">
+                {section.description}
+              </p>
+            )}
+            <ol
+              className="relative space-y-6 border-l pl-6"
+              style={
+                section.color
+                  ? {
+                      borderColor: `color-mix(in oklch, ${section.color} 55%, transparent)`,
+                    }
+                  : undefined
+              }
+            >
+              {section.events.map((event) => {
+                const important =
+                  event.significance === "major" ||
+                  event.significance === "critical";
+                return (
+                  <li
+                    key={event.id}
+                    id={`event-${event.id}`}
+                    className="relative scroll-mt-28"
+                  >
+                    <span
+                      aria-hidden
+                      className={cn(
+                        "absolute -left-[1.85rem] top-1.5 size-2.5 rounded-full border-2 border-background",
+                        important
+                          ? "bg-signal shadow-[0_0_10px_var(--signal)]"
+                          : "bg-muted-foreground/60",
+                      )}
+                    />
+                    <p className="font-mono text-xs text-muted-foreground">
+                      {event.date}
+                      {event.endDate ? ` to ${event.endDate}` : ""}
+                      {" · "}
+                      {SIGNIFICANCE[event.significance] ?? event.significance}
                     </p>
-                  )}
-                  {event.entities.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1">
-                      {event.entities.map(({ entity }) => (
-                        <Link
-                          key={entity.id}
-                          href={`/worlds/${params.slug}/entities/${entity.slug}`}
-                          className="rounded-md border px-2 py-0.5 text-xs transition-colors hover:bg-muted"
-                        >
-                          {entity.name}
-                        </Link>
-                      ))}
-                    </div>
-                  )}
-                </CardContent>
-              )}
-            </Card>
-          ))}
-        </div>
+                    <h3 className="mt-1 text-base tracking-[-0.015em]">
+                      {event.name}
+                    </h3>
+                    {event.description && (
+                      <p className="mt-1 max-w-3xl text-sm leading-relaxed text-muted-foreground">
+                        {event.description}
+                      </p>
+                    )}
+                    {event.entities.length > 0 && (
+                      <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm">
+                        {event.entities.map(({ entity }) => (
+                          <EntityLink
+                            key={entity.id}
+                            slug={entity.slug}
+                            className="underline decoration-signal/60 underline-offset-[3px]"
+                          >
+                            {entity.name}
+                          </EntityLink>
+                        ))}
+                      </p>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </WikiSection>
+        ))
       )}
-    </div>
+    </>
   );
 }

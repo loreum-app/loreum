@@ -1,27 +1,15 @@
 import { ExecutionContext, Injectable } from "@nestjs/common";
+import { isSafeReturnTo } from "../../common/utils/return-to";
 import { AuthGuard } from "@nestjs/passport";
 import { Request, Response } from "express";
 import { AppConfig } from "../../config/app.config";
 
 export const RETURN_TO_COOKIE = "return_to";
 
-/** Only same-site relative paths may be used as a post-login destination. */
-export function isSafeReturnTo(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.length > 1 &&
-    value.length <= 2048 &&
-    value.startsWith("/") &&
-    !value.startsWith("//") &&
-    !value.startsWith("/\\") &&
-    !/[\r\n]/.test(value)
-  );
-}
-
 /**
  * Starts the Google OAuth login. Remembers an optional `?return_to=/path` in a
  * short-lived cookie so the callback can send the user back to where they came
- * from (e.g. the MCP consent screen) instead of the home page.
+ * from (e.g. the MCP consent screen) instead of their projects page.
  */
 @Injectable()
 export class GoogleAuthGuard extends AuthGuard("google") {

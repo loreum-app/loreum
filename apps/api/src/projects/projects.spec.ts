@@ -270,6 +270,80 @@ describe("Projects (integration)", () => {
     });
   });
 
+  describe("GET /v1/projects/:slug/summary", () => {
+    it("counts a project's entities by type alongside its other content", async () => {
+      const post = (path: string, body: object) =>
+        request(app.getHttpServer())
+          .post(path)
+          .set("Cookie", authCookie)
+          .set("x-csrf-token", csrfToken)
+          .send(body)
+          .expect(201);
+
+      await post("/v1/projects", {
+        name: "Ashen Reach",
+        description: "Drowned kingdoms",
+      });
+      await post("/v1/projects/ashen-reach/entities", {
+        type: "CHARACTER",
+        name: "Ilsa Vane",
+      });
+      await post("/v1/projects/ashen-reach/entities", {
+        type: "CHARACTER",
+        name: "Corvin Hale",
+      });
+      await post("/v1/projects/ashen-reach/entities", {
+        type: "LOCATION",
+        name: "Saltmere",
+      });
+      await post("/v1/projects/ashen-reach/relationships", {
+        sourceEntitySlug: "ilsa-vane",
+        targetEntitySlug: "corvin-hale",
+        label: "apprentice of",
+      });
+
+      const res = await request(app.getHttpServer())
+        .get("/v1/projects/ashen-reach/summary")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .expect(200);
+
+      expect(res.body).toMatchObject({
+        name: "Ashen Reach",
+        slug: "ashen-reach",
+        description: "Drowned kingdoms",
+        counts: {
+          entities: { CHARACTER: 2, LOCATION: 1 },
+          relationships: 1,
+          loreArticles: 0,
+          timelineEvents: 0,
+          eras: 0,
+          plotlines: 0,
+          works: 0,
+          tags: 0,
+        },
+      });
+    });
+
+    it("refuses another user's project", async () => {
+      await request(app.getHttpServer())
+        .post("/v1/projects")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ name: "Private" });
+
+      const other = await createAuthenticatedUser(prisma, module, {
+        email: "intruder@example.com",
+      });
+
+      await request(app.getHttpServer())
+        .get("/v1/projects/private/summary")
+        .set("Cookie", other.cookie)
+        .set("x-csrf-token", other.csrfToken)
+        .expect(403);
+    });
+  });
+
   // -------------------------------------------------------------------------
   // UPDATE
   // -------------------------------------------------------------------------

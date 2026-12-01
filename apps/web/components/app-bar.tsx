@@ -15,7 +15,6 @@ import {
   Globe,
   Bot,
   FileText,
-  Gamepad2,
   PenTool,
   Sparkles,
   ArrowUpRight,
@@ -23,7 +22,12 @@ import {
   History,
   Menu,
   X,
+  Sun,
+  Moon,
 } from "lucide-react";
+import { useTheme } from "./use-theme";
+import { Logo } from "./logo";
+import { audiences } from "./audiences";
 
 interface NavItem {
   icon: typeof BookOpen;
@@ -37,7 +41,7 @@ const productItems: NavItem[] = [
     icon: Globe,
     title: "Features",
     description: "Everything Loreum can do",
-    href: "/about",
+    href: "/features",
   },
   {
     icon: Sparkles,
@@ -58,37 +62,37 @@ const productFeatures: NavItem[] = [
     icon: Bot,
     title: "AI / MCP",
     description: "Read and write world data from any AI",
-    href: "/about#mcp",
+    href: "/features/mcp",
   },
   {
     icon: PenTool,
     title: "Style Guide",
     description: "Voice, tone, POV, character voices",
-    href: "/about#style-guide",
+    href: "/features/style-guide",
   },
   {
     icon: Users,
     title: "Entities",
     description: "Characters, locations, orgs, custom types",
-    href: "/about#entities",
+    href: "/features/entities",
   },
   {
     icon: Network,
     title: "Knowledge Graph",
     description: "Visual relationship editor",
-    href: "/about#knowledge-graph",
+    href: "/features/knowledge-graph",
   },
   {
     icon: Clock,
     title: "Timeline & Gantt",
     description: "Events, eras, custom calendars",
-    href: "/about#timeline",
+    href: "/features/timeline",
   },
   {
     icon: ScrollText,
     title: "Change History",
-    description: "Revert any change (coming soon)",
-    href: "/about#change-history",
+    description: "Revert any change, by you or AI",
+    href: "/features/change-history",
   },
 ];
 
@@ -198,6 +202,28 @@ function NavItemList({ items }: { items: NavItem[] }) {
   );
 }
 
+function ThemeToggle() {
+  const { theme, toggleTheme } = useTheme();
+  const label =
+    theme === "dark" ? "Switch to light theme" : "Switch to dark theme";
+
+  return (
+    <button
+      type="button"
+      onClick={toggleTheme}
+      className="rounded-md p-2 text-muted-foreground transition-colors hover:text-foreground"
+      aria-label={label}
+      title={label}
+    >
+      {theme === "dark" ? (
+        <Sun className="h-4 w-4" />
+      ) : (
+        <Moon className="h-4 w-4" />
+      )}
+    </button>
+  );
+}
+
 export function AppBar() {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -206,27 +232,25 @@ export function AppBar() {
 
   if (isProjectPage) {
     return (
-      <header className="sticky top-0 z-50 w-full border-b bg-background/95 backdrop-blur supports-backdrop-filter:bg-background/60">
+      <header className="sticky top-0 z-50 w-full border-b bg-background">
         <div className="flex h-12 items-center justify-between px-4">
-          <Link
-            href="/"
-            className="flex items-center gap-2 text-sm font-semibold"
-          >
-            <BookOpen className="h-4 w-4" />
-            Loreum
+          <Link href="/" aria-label="Loreum home">
+            <Logo size="sm" />
           </Link>
-          <UserMenu />
+          <div className="flex items-center gap-1">
+            <ThemeToggle />
+            <UserMenu />
+          </div>
         </div>
       </header>
     );
   }
 
   return (
-    <header className="sticky top-0 z-50 w-full border-b bg-background/95 backdrop-blur supports-backdrop-filter:bg-background/60">
+    <header className="sticky top-0 z-50 w-full border-b bg-background">
       <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4">
-        <Link href="/" className="flex items-center gap-2 font-semibold">
-          <BookOpen className="h-5 w-5" />
-          Loreum
+        <Link href="/" aria-label="Loreum home">
+          <Logo />
         </Link>
 
         <nav className="hidden items-center gap-1 md:flex">
@@ -252,34 +276,26 @@ export function AppBar() {
                     </Link>
                   ))}
                 </div>
-                <div className="mt-3 border-t pt-3">
-                  <p className="mb-2 px-2 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                    Built for
-                  </p>
-                  <div className="flex gap-3 px-2">
-                    <Link
-                      href="/about"
-                      className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-                    >
-                      <PenTool className="h-3 w-3" />
-                      Writers
-                    </Link>
-                    <Link
-                      href="/about"
-                      className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-                    >
-                      <Gamepad2 className="h-3 w-3" />
-                      Game Designers
-                    </Link>
-                    <Link
-                      href="/blog/organize-dnd-campaign"
-                      className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-                    >
-                      <BookOpen className="h-3 w-3" />
-                      Game Masters
-                    </Link>
-                  </div>
-                </div>
+                <Link
+                  href="/about#audience"
+                  className="group mt-3 block rounded-lg p-2 transition-colors hover:bg-muted"
+                >
+                  <span className="flex items-center justify-between text-[10px] font-medium uppercase tracking-wider text-muted-foreground group-hover:text-foreground">
+                    Who it&apos;s for
+                    <ArrowUpRight className="h-3 w-3" />
+                  </span>
+                  <ul className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5">
+                    {audiences.map((audience) => (
+                      <li
+                        key={audience.title}
+                        className="flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground"
+                      >
+                        <audience.icon className="h-3 w-3 shrink-0" />
+                        {audience.short}
+                      </li>
+                    ))}
+                  </ul>
+                </Link>
               </div>
             </div>
           </NavDropdown>
@@ -315,7 +331,8 @@ export function AppBar() {
           </NavDropdown>
         </nav>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1">
+          <ThemeToggle />
           <div className="hidden md:block">
             <UserMenu />
           </div>

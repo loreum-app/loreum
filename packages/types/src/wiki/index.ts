@@ -1,0 +1,379 @@
+import type { EntityType, FieldDefinition } from "../entity-types";
+
+/*
+ * Response shapes of the public wiki API (GET /worlds/:slug/...). Dates are
+ * ISO strings on the wire. These are allow-listed read models: they never
+ * carry secrets, voice notes, scene prose, style notes, or owner data.
+ */
+
+export type WikiVisibility = "PUBLIC" | "UNLISTED";
+
+export interface WikiEntityRef {
+  id: string;
+  name: string;
+  slug: string;
+  type: EntityType;
+  summary: string | null;
+  imageUrl: string | null;
+}
+
+export interface WikiTag {
+  id: string;
+  name: string;
+  color: string | null;
+}
+
+export interface WikiTypeNav {
+  type: EntityType;
+  label: string;
+  /** Custom item type slug, "none" for untyped items, null for built-in types. */
+  itemTypeSlug: string | null;
+  color: string | null;
+  count: number;
+}
+
+export interface WikiOverview {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  visibility: WikiVisibility;
+  updatedAt: string;
+  types: WikiTypeNav[];
+  counts: {
+    lore: number;
+    events: number;
+    eras: number;
+    relationships: number;
+    plotlines: number;
+    works: number;
+  };
+}
+
+export interface WikiEntityListItem extends WikiEntityRef {
+  updatedAt: string;
+  character: {
+    status: string | null;
+    species: string | null;
+    role: string | null;
+  } | null;
+  location: { region: string | null; condition: string | null } | null;
+  organization: { status: string | null; territory: string | null } | null;
+  item: {
+    itemType: { name: string; slug: string; color: string | null } | null;
+  } | null;
+  entityTags: { tag: WikiTag }[];
+}
+
+export interface WikiSceneRef {
+  id: string;
+  title: string | null;
+  sequenceNumber: number;
+  chapter: {
+    title: string;
+    sequenceNumber: number;
+    work: { title: string; slug: string };
+  };
+}
+
+export interface WikiEntityArticle extends Omit<
+  WikiEntityListItem,
+  "character" | "location" | "organization" | "item"
+> {
+  description: string | null;
+  backstory: string | null;
+  notes: string | null;
+  createdAt: string;
+  fieldSchema: FieldDefinition[];
+  character: {
+    status: string | null;
+    species: string | null;
+    age: string | null;
+    role: string | null;
+    customFields: Record<string, unknown>;
+    orgMemberships: {
+      role: string | null;
+      organization: { entity: WikiEntityRef };
+    }[];
+  } | null;
+  location: {
+    region: string | null;
+    condition: string | null;
+    customFields: Record<string, unknown>;
+  } | null;
+  organization: {
+    ideology: string | null;
+    territory: string | null;
+    status: string | null;
+    customFields: Record<string, unknown>;
+    parentOrg: { entity: WikiEntityRef } | null;
+    childOrgs: { entity: WikiEntityRef }[];
+    members: { role: string | null; character: { entity: WikiEntityRef } }[];
+  } | null;
+  item: {
+    fields: Record<string, unknown>;
+    itemType: {
+      name: string;
+      slug: string;
+      color: string | null;
+      fieldSchema: FieldDefinition[];
+    } | null;
+  } | null;
+  sourceRelationships: {
+    id: string;
+    label: string;
+    description: string | null;
+    bidirectional: boolean;
+    targetEntity: WikiEntityRef;
+  }[];
+  targetRelationships: {
+    id: string;
+    label: string;
+    description: string | null;
+    bidirectional: boolean;
+    sourceEntity: WikiEntityRef;
+  }[];
+  timelineEventEntities: {
+    timelineEvent: {
+      id: string;
+      name: string;
+      date: string;
+      dateValue: number | null;
+      significance: string;
+      era: { name: string; color: string | null } | null;
+    };
+  }[];
+  loreArticleEntities: {
+    loreArticle: {
+      id: string;
+      title: string;
+      slug: string;
+      category: string | null;
+    };
+  }[];
+  sceneCharacters: {
+    isPov: boolean;
+    role: string | null;
+    scene: WikiSceneRef;
+  }[];
+  locationScenes: WikiSceneRef[];
+  plotPointEntities: {
+    plotPoint: {
+      id: string;
+      title: string;
+      label: string | null;
+      sequenceNumber: number;
+      plotline: { name: string; slug: string };
+    };
+  }[];
+}
+
+export interface WikiLoreListItem {
+  id: string;
+  title: string;
+  slug: string;
+  category: string | null;
+  excerpt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  parentArticle: { title: string; slug: string } | null;
+  loreArticleTags: { tag: WikiTag }[];
+  _count: { entities: number };
+}
+
+export interface WikiLoreArticle {
+  id: string;
+  title: string;
+  slug: string;
+  category: string | null;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+  parentArticle: { title: string; slug: string } | null;
+  childArticles: { title: string; slug: string; category: string | null }[];
+  loreArticleTags: { tag: WikiTag }[];
+  entities: { entity: WikiEntityRef }[];
+}
+
+export interface WikiTimelineEvent {
+  id: string;
+  name: string;
+  description: string | null;
+  date: string;
+  dateValue: number | null;
+  endDate: string | null;
+  endDateValue: number | null;
+  periodStart: string | null;
+  periodEnd: string | null;
+  significance: string;
+  sortOrder: number;
+  era: { id: string; name: string; slug: string; color: string | null } | null;
+  entities: { entity: WikiEntityRef }[];
+}
+
+export interface WikiEra {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  color: string | null;
+  startDate: number;
+  endDate: number;
+  sortOrder: number;
+}
+
+export interface WikiRelationship {
+  id: string;
+  label: string;
+  description: string | null;
+  bidirectional: boolean;
+  sourceEntity: WikiEntityRef;
+  targetEntity: WikiEntityRef;
+}
+
+export interface WikiStoryboard {
+  plotlines: {
+    id: string;
+    name: string;
+    slug: string;
+    description: string | null;
+    thematicStatement: string | null;
+    plotPoints: {
+      id: string;
+      title: string;
+      label: string | null;
+      description: string | null;
+      sequenceNumber: number;
+      entities: { entity: WikiEntityRef }[];
+    }[];
+  }[];
+  works: {
+    id: string;
+    title: string;
+    slug: string;
+    synopsis: string | null;
+    status: string;
+    chronologicalOrder: number;
+    releaseOrder: number;
+    chapters: {
+      id: string;
+      title: string;
+      sequenceNumber: number;
+      scenes: {
+        id: string;
+        title: string | null;
+        sequenceNumber: number;
+        characters: { entity: WikiEntityRef }[];
+        location: WikiEntityRef | null;
+      }[];
+    }[];
+  }[];
+}
+
+export interface WikiEventRef {
+  id: string;
+  name: string;
+  date: string;
+}
+
+export interface WikiPlotlineArticle {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  thematicStatement: string | null;
+  parentPlotline: { name: string; slug: string } | null;
+  childPlotlines: { name: string; slug: string }[];
+  plotPoints: {
+    id: string;
+    title: string;
+    label: string | null;
+    description: string | null;
+    sequenceNumber: number;
+    entities: { entity: WikiEntityRef }[];
+    location: WikiEntityRef | null;
+    scene: WikiSceneRef | null;
+    timelineEvent: WikiEventRef | null;
+  }[];
+}
+
+/** A work with chapters and scenes. Scene prose, style notes, and chapter notes are never included. */
+export interface WikiWorkArticle {
+  id: string;
+  title: string;
+  slug: string;
+  synopsis: string | null;
+  status: string;
+  chronologicalOrder: number;
+  releaseOrder: number;
+  chapters: {
+    id: string;
+    title: string;
+    sequenceNumber: number;
+    scenes: {
+      id: string;
+      title: string | null;
+      sequenceNumber: number;
+      description: string | null;
+      characters: {
+        isPov: boolean;
+        role: string | null;
+        entity: WikiEntityRef;
+      }[];
+      location: WikiEntityRef | null;
+      timelineEvent: WikiEventRef | null;
+      plotline: { name: string; slug: string } | null;
+    }[];
+  }[];
+}
+
+export type WikiSearchEntry =
+  | {
+      kind: "entity";
+      id: string;
+      slug: string;
+      title: string;
+      entityType: EntityType;
+      /** Custom item type name, when the entity has one. */
+      label: string | null;
+      summary: string | null;
+      imageUrl: string | null;
+    }
+  | {
+      kind: "lore";
+      id: string;
+      slug: string;
+      title: string;
+      label: string | null;
+      summary: string | null;
+    }
+  | {
+      kind: "event";
+      id: string;
+      title: string;
+      label: string;
+      summary: string | null;
+    }
+  | {
+      kind: "plotline";
+      id: string;
+      slug: string;
+      title: string;
+      summary: string | null;
+    }
+  | {
+      kind: "work";
+      id: string;
+      slug: string;
+      title: string;
+      summary: string | null;
+    }
+  | {
+      kind: "scene";
+      id: string;
+      title: string;
+      /** The work the scene belongs to; scenes are sections of the work page. */
+      workSlug: string;
+      label: string;
+      summary: string | null;
+    };

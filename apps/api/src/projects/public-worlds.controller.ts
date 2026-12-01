@@ -10,9 +10,9 @@ export class PublicWorldsController {
   @Get()
   @ApiOperation({ summary: "List public worlds" })
   async listPublicWorlds(@Query("q") q?: string) {
-    const where: Record<string, unknown> = {
-      visibility: { in: ["PUBLIC", "UNLISTED"] },
-    };
+    // The directory lists PUBLIC worlds only. UNLISTED worlds are reachable by
+    // direct link (GET /worlds/:slug) but must never be discoverable here.
+    const where: Record<string, unknown> = { visibility: "PUBLIC" };
 
     if (q) {
       where.OR = [

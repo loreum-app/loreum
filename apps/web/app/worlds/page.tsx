@@ -1,12 +1,15 @@
 "use client";
 
+import { cn } from "@/lib/utils";
+import { tileClass, tileGridClass } from "@/lib/tile-grid";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api";
-import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
-import { Card, CardHeader, CardTitle, CardDescription } from "@loreum/ui/card";
-import { Search, Globe, Sparkles } from "lucide-react";
+import { Search, Globe, ArrowUpRight } from "lucide-react";
+import { PageHeader } from "@/components/page-header";
+import { SignalPanel } from "@/components/signal-panel";
+import { primaryCta } from "@/components/landing/cta-styles";
 
 interface PublicProject {
   id: string;
@@ -15,113 +18,144 @@ interface PublicProject {
   description: string | null;
 }
 
+type LoadState =
+  | { status: "loading" }
+  | { status: "error" }
+  | { status: "ready"; worlds: PublicProject[] };
+
 export default function WorldsPage() {
-  const [worlds, setWorlds] = useState<PublicProject[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [state, setState] = useState<LoadState>({ status: "loading" });
   const [search, setSearch] = useState("");
 
   useEffect(() => {
     api<PublicProject[]>("/worlds")
-      .then(setWorlds)
-      .catch(() => setWorlds([]))
-      .finally(() => setLoading(false));
+      .then((worlds) => setState({ status: "ready", worlds }))
+      .catch(() => setState({ status: "error" }));
   }, []);
 
-  const filtered = search
+  const query = search.trim().toLowerCase();
+  const worlds = state.status === "ready" ? state.worlds : [];
+  const filtered = query
     ? worlds.filter(
         (w) =>
-          w.name.toLowerCase().includes(search.toLowerCase()) ||
-          w.description?.toLowerCase().includes(search.toLowerCase()),
+          w.name.toLowerCase().includes(query) ||
+          w.description?.toLowerCase().includes(query),
       )
     : worlds;
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-16">
-      <div className="mb-10 text-center">
-        <h1 className="mb-4 text-3xl font-bold">Explore Worlds</h1>
-        <p className="text-muted-foreground">
-          Browse public worlds built by the Loreum community. Get inspired or
-          dive into the lore.
+    <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-24">
+      <PageHeader
+        eyebrow="Explore"
+        title="Worlds built in Loreum."
+        lede="Browse public worlds from the community. Get inspired, or dive into the lore."
+      />
+
+      <div className="relative mt-10 max-w-md">
+        <Search
+          aria-hidden
+          className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+        />
+        <Input
+          aria-label="Search worlds"
+          placeholder="Search worlds"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="h-10 pl-9"
+        />
+      </div>
+
+      <section className="mt-14">
+        <p className="eyebrow text-muted-foreground">
+          <span className="mr-3 text-signal">01</span>Featured
         </p>
-      </div>
-
-      {/* Search */}
-      <div className="mx-auto mb-8 max-w-md">
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            placeholder="Search worlds..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="pl-9"
-          />
-        </div>
-      </div>
-
-      {/* Featured section */}
-      <section className="mb-12">
-        <div className="mb-4 flex items-center gap-2">
-          <Sparkles className="h-4 w-4 text-yellow-500" />
-          <h2 className="text-sm font-medium">Featured</h2>
-        </div>
-        <Link href="/worlds/star-wars">
-          <Card className="transition-colors hover:border-foreground/20">
-            <CardHeader>
-              <div className="flex items-center gap-2">
-                <Globe className="h-5 w-5 text-muted-foreground" />
-                <CardTitle>Star Wars</CardTitle>
+        <Link href="/worlds/star-wars" className="group mt-5 block">
+          <SignalPanel label="Demo world" meta="loreum.app/worlds/star-wars">
+            <div className="flex items-start justify-between gap-6 p-6 sm:p-8">
+              <div>
+                <h2 className="text-2xl tracking-[-0.03em]">Star Wars</h2>
+                <p className="mt-2 max-w-[60ch] leading-relaxed text-muted-foreground">
+                  The original trilogy as a Loreum world: characters, factions,
+                  timeline, relationships, and storyboard.
+                </p>
               </div>
-              <CardDescription>
-                The original Star Wars trilogy: characters, factions, timeline,
-                relationships, and storyboard. A demo of what Loreum can do.
-              </CardDescription>
-            </CardHeader>
-          </Card>
+              <ArrowUpRight
+                aria-hidden
+                className="size-5 shrink-0 text-muted-foreground transition-colors group-hover:text-signal"
+              />
+            </div>
+          </SignalPanel>
         </Link>
       </section>
 
-      {/* All worlds */}
-      <section>
-        <h2 className="mb-4 text-sm font-medium">
-          {search ? `Results for "${search}"` : "All Worlds"}
-        </h2>
+      <section className="mt-16">
+        <p className="eyebrow text-muted-foreground">
+          <span className="mr-3 text-signal">02</span>
+          {query ? `Results for "${search.trim()}"` : "All worlds"}
+        </p>
 
-        {loading ? (
-          <p className="text-muted-foreground">Loading...</p>
+        {state.status === "loading" ? (
+          <p className="mt-6 text-muted-foreground">Loading worlds…</p>
+        ) : state.status === "error" ? (
+          <div className="mt-6 rounded-xl border bg-card p-10 text-center">
+            <p className="text-lg font-medium">
+              Worlds couldn&apos;t be loaded
+            </p>
+            <p className="mt-2 text-sm text-muted-foreground">
+              Check your connection and refresh the page.
+            </p>
+          </div>
         ) : filtered.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-16">
-            <Globe className="mb-4 h-10 w-10 text-muted-foreground" />
+          <div className="mt-6 flex flex-col items-center justify-center rounded-xl border border-dashed py-16 text-center">
+            <Globe aria-hidden className="mb-4 size-10 text-muted-foreground" />
             <p className="mb-2 text-lg font-medium">
-              {search ? "No worlds found" : "No public worlds yet"}
+              {query ? "No worlds found" : "No public worlds yet"}
             </p>
             <p className="mb-6 text-sm text-muted-foreground">
-              {search
+              {query
                 ? "Try a different search term."
                 : "Be the first to share your world with the community."}
             </p>
-            {!search && (
-              <Link href="/auth/signup">
-                <Button>Create a world</Button>
+            {!query && (
+              <Link href="/auth/signup" className={primaryCta}>
+                Create a world
               </Link>
             )}
           </div>
         ) : (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {filtered.map((world) => (
-              <Link key={world.id} href={`/worlds/${world.slug}`}>
-                <Card className="transition-colors hover:border-foreground/20">
-                  <CardHeader>
-                    <CardTitle className="text-base">{world.name}</CardTitle>
-                    {world.description && (
-                      <CardDescription className="line-clamp-2">
-                        {world.description}
-                      </CardDescription>
-                    )}
-                  </CardHeader>
-                </Card>
-              </Link>
+          <ul
+            className={cn(
+              "mt-6 grid gap-px overflow-hidden rounded-xl border bg-border",
+              tileGridClass(filtered.length),
+            )}
+          >
+            {filtered.map((world, tileIndex) => (
+              <li
+                key={world.id}
+                className={cn("bg-card", tileClass(tileIndex, filtered.length))}
+              >
+                <Link
+                  href={`/worlds/${world.slug}`}
+                  className="group flex h-full flex-col p-6 transition-colors hover:bg-muted/50"
+                >
+                  <span className="flex items-start justify-between gap-4">
+                    <span className="font-display text-lg font-semibold tracking-[-0.02em]">
+                      {world.name}
+                    </span>
+                    <ArrowUpRight
+                      aria-hidden
+                      className="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-signal"
+                    />
+                  </span>
+                  {world.description && (
+                    <span className="mt-2 line-clamp-2 text-sm leading-relaxed text-muted-foreground">
+                      {world.description}
+                    </span>
+                  )}
+                </Link>
+              </li>
             ))}
-          </div>
+          </ul>
         )}
       </section>
     </div>

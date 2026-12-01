@@ -1,152 +1,161 @@
-"use client";
-
-import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
 import Link from "next/link";
-import { api } from "@/lib/api";
-import { Card, CardHeader, CardTitle, CardDescription } from "@loreum/ui/card";
-import { Users, MapPin, Building2, Box, type LucideIcon } from "lucide-react";
+import { notFound } from "next/navigation";
+import type {
+  WikiEntityListItem,
+  WikiLoreListItem,
+  WikiOverview,
+} from "@loreum/types";
+import { wikiGet } from "@/lib/wiki-api";
+import {
+  EntityRow,
+  WikiPageHeader,
+  WikiSection,
+} from "@/components/wiki/parts";
+import { headingId } from "@/components/wiki/rich-text";
 
-interface WikiEntity {
-  id: string;
-  type: string;
-  name: string;
-  slug: string;
-  item?: { itemType?: { name: string; slug: string } | null } | null;
-}
+const PREVIEW_ROWS = 6;
 
-interface Group {
-  icon: LucideIcon;
-  label: string;
-  href: string;
-  entities: WikiEntity[];
-}
+type Params = { params: Promise<{ slug: string }> };
 
-/** Singular form for the count line, good enough for the built-in labels. */
-function singular(label: string): string {
-  return label.endsWith("s") ? label.slice(0, -1) : label;
-}
+export default async function WorldOverviewPage({ params }: Params) {
+  const { slug } = await params;
+  const [world, entities, lore] = await Promise.all([
+    wikiGet<WikiOverview>(`/worlds/${slug}`),
+    wikiGet<WikiEntityListItem[]>(`/worlds/${slug}/entities`),
+    wikiGet<WikiLoreListItem[]>(`/worlds/${slug}/lore`),
+  ]);
+  if (!world || !entities || !lore) notFound();
 
-export default function WikiHomePage() {
-  const params = useParams<{ slug: string }>();
-  const [entities, setEntities] = useState<WikiEntity[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    api<WikiEntity[]>(`/worlds/${params.slug}/entities`)
-      .then(setEntities)
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [params.slug]);
-
-  if (loading) {
-    return <p className="text-muted-foreground">Loading...</p>;
-  }
-
-  const byType = (type: string) => entities.filter((e) => e.type === type);
-
-  const groups: Group[] = [
+  const base = `/worlds/${slug}`;
+  const stats = [
+    ...world.types
+      .filter((type) => type.count > 0)
+      .map((type) => {
+        const query = new URLSearchParams({ type: type.type });
+        if (type.itemTypeSlug) query.set("itemType", type.itemTypeSlug);
+        return {
+          label: type.label,
+          count: type.count,
+          href: `${base}/entities?${query}`,
+        };
+      }),
     {
-      icon: Users,
-      label: "Characters",
-      href: "entities?type=CHARACTER",
-      entities: byType("CHARACTER"),
+      label: "Relationships",
+      count: world.counts.relationships,
+      href: `${base}/relationships`,
     },
-    {
-      icon: MapPin,
-      label: "Locations",
-      href: "entities?type=LOCATION",
-      entities: byType("LOCATION"),
-    },
-    {
-      icon: Building2,
-      label: "Organizations",
-      href: "entities?type=ORGANIZATION",
-      entities: byType("ORGANIZATION"),
-    },
-  ];
+    { label: "Events", count: world.counts.events, href: `${base}/timeline` },
+    { label: "Lore articles", count: world.counts.lore, href: `${base}/lore` },
+  ].filter((stat) => stat.count > 0);
 
-  // Items are grouped by their custom type, which means more to a reader than
-  // "Items" does. Items with no custom type fall into one plain group.
-  const items = byType("ITEM");
-  const customTypes = new Map<string, { name: string; slug: string }>();
-  for (const item of items) {
-    const t = item.item?.itemType;
-    if (t && !customTypes.has(t.slug)) customTypes.set(t.slug, t);
-  }
-  for (const [slug, type] of [...customTypes].sort((a, b) =>
-    a[1].name.localeCompare(b[1].name),
-  )) {
-    groups.push({
-      icon: Box,
-      label: type.name,
-      href: `entities?type=ITEM&itemType=${encodeURIComponent(slug)}`,
-      entities: items.filter((e) => e.item?.itemType?.slug === slug),
+  const groups = world.types
+    .filter((type) => type.count > 0)
+    .map((type) => {
+      const members = entities.filter((entity) => {
+        if (entity.type !== type.type) return false;
+        if (type.type !== "ITEM") return true;
+        const itemTypeSlug = entity.item?.itemType?.slug ?? "none";
+        return itemTypeSlug === type.itemTypeSlug;
+      });
+      const query = new URLSearchParams({ type: type.type });
+      if (type.itemTypeSlug) query.set("itemType", type.itemTypeSlug);
+      return { ...type, members, href: `${base}/entities?${query}` };
     });
-  }
-  const untyped = items.filter((e) => !e.item?.itemType);
-  if (untyped.length) {
-    groups.push({
-      icon: Box,
-      label: "Items",
-      href: "entities?type=ITEM&itemType=none",
-      entities: untyped,
-    });
-  }
-
-  const present = groups.filter((g) => g.entities.length > 0);
-
-  if (present.length === 0) {
-    return <p className="text-muted-foreground">This world is empty.</p>;
-  }
 
   return (
-    <div className="space-y-8">
-      <div className="grid gap-4 sm:grid-cols-3">
-        {present.map((g) => (
-          <Link key={g.href} href={`/worlds/${params.slug}/${g.href}`}>
-            <Card className="transition-colors hover:border-foreground/20">
-              <CardHeader>
-                <div className="flex items-center gap-2">
-                  <g.icon className="h-4 w-4 text-muted-foreground" />
-                  <CardTitle className="text-base">{g.label}</CardTitle>
-                </div>
-                <CardDescription>
-                  {g.entities.length}{" "}
-                  {g.entities.length === 1
-                    ? singular(g.label).toLowerCase()
-                    : g.label.toLowerCase()}
-                </CardDescription>
-              </CardHeader>
-            </Card>
-          </Link>
-        ))}
-      </div>
-
-      {present.map((g) => (
-        <section key={g.href}>
-          <h2 className="mb-3 text-lg font-semibold">{g.label}</h2>
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {g.entities.slice(0, 9).map((e) => (
-              <Link
-                key={e.id}
-                href={`/worlds/${params.slug}/entities/${e.slug}`}
-                className="rounded-md border p-3 text-sm transition-colors hover:border-foreground/20"
-              >
-                {e.name}
-              </Link>
+    <>
+      <WikiPageHeader
+        trail={[{ label: "Worlds", href: "/worlds" }, { label: world.name }]}
+        title={world.name}
+        lede={world.description}
+      >
+        {stats.length > 0 && (
+          <ul className="mt-8 grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-3 lg:grid-cols-4">
+            {stats.map((stat) => (
+              <li key={stat.label} className="bg-card">
+                <Link
+                  href={stat.href}
+                  className="block p-4 transition-colors hover:bg-muted/50"
+                >
+                  <span className="block font-display text-2xl font-semibold tabular-nums tracking-[-0.03em]">
+                    {stat.count}
+                  </span>
+                  <span className="text-sm text-muted-foreground">
+                    {stat.label}
+                  </span>
+                </Link>
+              </li>
             ))}
-          </div>
-          {g.entities.length > 9 && (
-            <Link
-              href={`/worlds/${params.slug}/${g.href}`}
-              className="mt-2 inline-block text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
-            >
-              See all {g.entities.length}
-            </Link>
-          )}
-        </section>
+          </ul>
+        )}
+      </WikiPageHeader>
+
+      {groups.length === 0 && lore.length === 0 && (
+        <p className="py-10 text-muted-foreground">
+          This world has no entries yet.
+        </p>
+      )}
+
+      {groups.map((group) => (
+        <WikiSection
+          key={group.href}
+          id={headingId(group.label)}
+          title={group.label}
+          meta={
+            group.members.length > PREVIEW_ROWS ? (
+              <Link
+                href={group.href}
+                className="font-medium text-foreground underline decoration-signal decoration-2 underline-offset-4"
+              >
+                All {group.members.length}
+              </Link>
+            ) : undefined
+          }
+        >
+          <ul className="divide-y">
+            {group.members.slice(0, PREVIEW_ROWS).map((entity) => (
+              <EntityRow key={entity.id} worldSlug={slug} entity={entity} />
+            ))}
+          </ul>
+        </WikiSection>
       ))}
-    </div>
+
+      {lore.length > 0 && (
+        <WikiSection
+          id="lore"
+          title="Lore"
+          meta={
+            lore.length > PREVIEW_ROWS ? (
+              <Link
+                href={`${base}/lore`}
+                className="font-medium text-foreground underline decoration-signal decoration-2 underline-offset-4"
+              >
+                All {lore.length}
+              </Link>
+            ) : undefined
+          }
+        >
+          <ul className="divide-y">
+            {lore.slice(0, PREVIEW_ROWS).map((article) => (
+              <li key={article.id}>
+                <Link
+                  href={`${base}/lore/${article.slug}`}
+                  className="group block py-3.5"
+                >
+                  <p className="font-medium group-hover:underline group-hover:decoration-signal group-hover:underline-offset-4">
+                    {article.title}
+                  </p>
+                  {article.excerpt && (
+                    <p className="mt-0.5 line-clamp-1 text-sm text-muted-foreground">
+                      {article.excerpt}
+                    </p>
+                  )}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </WikiSection>
+      )}
+    </>
   );
 }

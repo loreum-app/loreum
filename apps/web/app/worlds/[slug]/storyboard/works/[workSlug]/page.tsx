@@ -1,0 +1,234 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import type { WikiOverview, WikiWorkArticle } from "@loreum/types";
+import { plotlinePath, wikiGet, worldPath } from "@/lib/wiki-api";
+import { EntityLink } from "@/components/wiki/entity-link";
+import { EntityThumb } from "@/components/wiki/entity-image";
+import { WikiPageHeader, WikiSection } from "@/components/wiki/parts";
+
+/** Rendered on first visit and then served from cache (see WIKI_REVALIDATE_SECONDS). */
+export function generateStaticParams() {
+  return [];
+}
+
+type Props = { params: Promise<{ slug: string; workSlug: string }> };
+
+const STATUS: Record<string, string> = {
+  concept: "Concept",
+  outlining: "Outlining",
+  drafting: "Drafting",
+  revision: "In revision",
+  complete: "Complete",
+};
+
+async function load(slug: string, workSlug: string) {
+  return Promise.all([
+    wikiGet<WikiOverview>(`/worlds/${slug}`),
+    wikiGet<WikiWorkArticle>(`/worlds/${slug}/works/${workSlug}`),
+  ]);
+}
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const { slug, workSlug } = await params;
+  const [world, work] = await load(slug, workSlug);
+  if (!world || !work) return {};
+  const description = work.synopsis ?? `${work.title}, set in ${world.name}.`;
+  return {
+    title: work.title,
+    description,
+    openGraph: {
+      title: `${work.title} · ${world.name}`,
+      description,
+      type: "article",
+    },
+  };
+}
+
+const linkClass =
+  "underline decoration-signal/60 decoration-[1.5px] underline-offset-[3px] hover:decoration-signal";
+
+export default async function WorkPage({ params }: Props) {
+  const { slug, workSlug } = await params;
+  const [world, work] = await load(slug, workSlug);
+  if (!world || !work) notFound();
+
+  const sceneCount = work.chapters.reduce(
+    (total, chapter) => total + chapter.scenes.length,
+    0,
+  );
+
+  return (
+    <>
+      <WikiPageHeader
+        trail={[
+          { label: world.name, href: worldPath(slug) },
+          { label: "Storyboard", href: worldPath(slug, "/storyboard") },
+          { label: work.title },
+        ]}
+        title={work.title}
+        lede={work.synopsis}
+      >
+        <p className="eyebrow mt-4 flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+          <span>{STATUS[work.status] ?? work.status}</span>
+          <span>Release order {work.releaseOrder}</span>
+          <span>Chronological order {work.chronologicalOrder}</span>
+          <span>
+            {work.chapters.length}{" "}
+            {work.chapters.length === 1 ? "chapter" : "chapters"}, {sceneCount}{" "}
+            {sceneCount === 1 ? "scene" : "scenes"}
+          </span>
+        </p>
+      </WikiPageHeader>
+
+      {work.chapters.length === 0 && (
+        <p className="py-10 text-muted-foreground">No chapters yet.</p>
+      )}
+
+      {work.chapters.map((chapter) => (
+        <WikiSection
+          key={chapter.id}
+          id={`chapter-${chapter.sequenceNumber}`}
+          title={`Chapter ${chapter.sequenceNumber}: ${chapter.title}`}
+          meta={`${chapter.scenes.length} ${chapter.scenes.length === 1 ? "scene" : "scenes"}`}
+        >
+          {chapter.scenes.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No scenes yet.</p>
+          ) : (
+            <ol className="divide-y rounded-xl border">
+              {chapter.scenes.map((scene) => {
+                const pov = scene.characters.filter((c) => c.isPov);
+                const cast = scene.characters.filter((c) => !c.isPov);
+                return (
+                  <li key={scene.id} className="flex gap-4 p-5">
+                    <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                      {String(scene.sequenceNumber).padStart(2, "0")}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <h3
+                        id={`scene-${scene.id}`}
+                        className="scroll-mt-28 text-base tracking-[-0.02em]"
+                      >
+                        {scene.title ?? `Scene ${scene.sequenceNumber}`}
+                      </h3>
+                      {scene.description && (
+                        <p className="mt-2 max-w-3xl leading-relaxed text-muted-foreground">
+                          {scene.description}
+                        </p>
+                      )}
+                      <dl className="mt-3 grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[auto_1fr]">
+                        {pov.length > 0 && (
+                          <>
+                            <dt className="text-muted-foreground">
+                              Point of view
+                            </dt>
+                            <dd className="flex flex-wrap gap-x-4 gap-y-1">
+                              {pov.map(({ entity }) => (
+                                <span
+                                  key={entity.id}
+                                  className="flex items-center gap-2"
+                                >
+                                  <EntityThumb
+                                    imageUrl={entity.imageUrl}
+                                    type={entity.type}
+                                    size="xs"
+                                  />
+                                  <EntityLink
+                                    slug={entity.slug}
+                                    className={linkClass}
+                                  >
+                                    {entity.name}
+                                  </EntityLink>
+                                </span>
+                              ))}
+                            </dd>
+                          </>
+                        )}
+                        {cast.length > 0 && (
+                          <>
+                            <dt className="text-muted-foreground">Also here</dt>
+                            <dd className="flex flex-wrap gap-x-4 gap-y-1">
+                              {cast.map(({ entity, role }) => (
+                                <span
+                                  key={entity.id}
+                                  className="flex items-center gap-2"
+                                >
+                                  <EntityThumb
+                                    imageUrl={entity.imageUrl}
+                                    type={entity.type}
+                                    size="xs"
+                                  />
+                                  <EntityLink
+                                    slug={entity.slug}
+                                    className={linkClass}
+                                  >
+                                    {entity.name}
+                                  </EntityLink>
+                                  {role && (
+                                    <span className="text-muted-foreground">
+                                      {role}
+                                    </span>
+                                  )}
+                                </span>
+                              ))}
+                            </dd>
+                          </>
+                        )}
+                        {scene.location && (
+                          <>
+                            <dt className="text-muted-foreground">Where</dt>
+                            <dd>
+                              <EntityLink
+                                slug={scene.location.slug}
+                                className={linkClass}
+                              >
+                                {scene.location.name}
+                              </EntityLink>
+                            </dd>
+                          </>
+                        )}
+                        {scene.timelineEvent && (
+                          <>
+                            <dt className="text-muted-foreground">When</dt>
+                            <dd>
+                              <Link
+                                href={worldPath(
+                                  slug,
+                                  `/timeline#event-${scene.timelineEvent.id}`,
+                                )}
+                                className={linkClass}
+                              >
+                                {scene.timelineEvent.name}
+                              </Link>
+                              <span className="text-muted-foreground">
+                                {" "}
+                                ({scene.timelineEvent.date})
+                              </span>
+                            </dd>
+                          </>
+                        )}
+                        {scene.plotline && (
+                          <>
+                            <dt className="text-muted-foreground">Plotline</dt>
+                            <dd>
+                              <Link
+                                href={plotlinePath(slug, scene.plotline.slug)}
+                                className={linkClass}
+                              >
+                                {scene.plotline.name}
+                              </Link>
+                            </dd>
+                          </>
+                        )}
+                      </dl>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+        </WikiSection>
+      ))}
+    </>
+  );
+}

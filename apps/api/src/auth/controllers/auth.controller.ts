@@ -16,11 +16,8 @@ import { Request, Response } from "express";
 import { AuthService } from "../services/auth.service";
 import { CookieService } from "../services/cookie.service";
 import { JwtAuthGuard } from "../guards/jwt-auth.guard";
-import {
-  GoogleAuthGuard,
-  RETURN_TO_COOKIE,
-  isSafeReturnTo,
-} from "../guards/google-auth.guard";
+import { GoogleAuthGuard, RETURN_TO_COOKIE } from "../guards/google-auth.guard";
+import { postLoginRedirect } from "../../common/utils/return-to";
 import { User } from "../decorators/user.decorator";
 import { AuthUser, OAuthUserData } from "../types/jwt.types";
 import { AppConfig } from "../../config/app.config";
@@ -65,11 +62,7 @@ export class AuthController {
     // start (e.g. the MCP consent screen).
     const returnTo = req.cookies?.[RETURN_TO_COOKIE];
     res.clearCookie(RETURN_TO_COOKIE, { ...this.config.cookies, maxAge: 0 });
-    res.redirect(
-      isSafeReturnTo(returnTo)
-        ? `${this.config.webUrl}${returnTo}`
-        : this.config.webUrl,
-    );
+    res.redirect(postLoginRedirect(this.config.webUrl, returnTo));
   }
 
   // ---------------------------------------------------------------------------
@@ -89,7 +82,7 @@ export class AuthController {
   @ApiCookieAuth("auth_token")
   @ApiOperation({ summary: "List active sessions" })
   async getSessions(@User() user: AuthUser) {
-    return this.authService.getUserSessions(user.id);
+    return this.authService.getUserSessions(user.id, user.sessionId);
   }
 
   @Delete("sessions/:sessionId")

@@ -1,0 +1,70 @@
+import { PageHeader } from "@/components/page-header";
+import {
+  Callout,
+  Code,
+  DefinitionTable,
+  DocLink,
+  H2,
+  List,
+  P,
+  Ui,
+} from "@/components/docs/prose";
+
+export const metadata = { title: "Public wiki" };
+
+export default function PublicWikiDocsPage() {
+  return (
+    <>
+      <PageHeader
+        eyebrow="Sharing & safety"
+        title="Public wiki"
+        lede="Publish your world as a read-only wiki for readers, players, or collaborators, without giving away its secrets."
+      />
+
+      <H2 id="visibility">Visibility</H2>
+      <P>
+        Set visibility under <Ui>Settings</Ui> in the project sidebar. You can
+        change it at any time.
+      </P>
+      <DefinitionTable
+        head={["Setting", "Who can see the wiki"]}
+        rows={[
+          ["Private", "Only you. This is the default."],
+          [
+            "Public",
+            <>
+              Anyone. The world is listed on{" "}
+              <DocLink href="/worlds">Explore worlds</DocLink>.
+            </>,
+          ],
+          ["Unlisted", "Anyone with the direct link. The world is not listed."],
+        ]}
+      />
+
+      <H2 id="readers">What readers see</H2>
+      <P>
+        The wiki lives at <Code>loreum.app/worlds/your-world</Code> and covers:
+      </P>
+      <List
+        items={[
+          "Every entity, with its fields, relationships, and tags",
+          "The relationship graph",
+          "The timeline and its eras",
+          "Lore articles",
+          "The storyboard",
+        ]}
+      />
+      <Callout title="Secrets stay private">
+        Each entity&apos;s secrets field is never sent to the wiki, whatever the
+        visibility. Readers can&apos;t edit anything.
+      </Callout>
+
+      <H2 id="ai">From an AI client</H2>
+      <P>
+        <Code>update_project</Code> can change visibility. Clients are asked to
+        confirm with you before making a world public. See the{" "}
+        <DocLink href="/docs/mcp/tools">tool reference</DocLink>.
+      </P>
+    </>
+  );
+}

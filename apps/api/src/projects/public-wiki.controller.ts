@@ -2,57 +2,15 @@ import { Controller, Get, Param, Query } from "@nestjs/common";
 import { ApiTags, ApiOperation } from "@nestjs/swagger";
 import { ProjectsService } from "./projects.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { PublicWikiService } from "./public-wiki.service";
 
-const entityListSelect = {
+const entityRef = {
   id: true,
-  type: true,
   name: true,
   slug: true,
+  type: true,
   summary: true,
   imageUrl: true,
-  character: { select: { status: true, species: true, role: true } },
-  location: { select: { region: true, condition: true } },
-  organization: { select: { status: true, territory: true } },
-  item: { include: { itemType: { select: { name: true, slug: true } } } },
-  entityTags: {
-    include: { tag: { select: { id: true, name: true, color: true } } },
-  },
-} as const;
-
-const entityHubSelect = {
-  ...entityListSelect,
-  description: true,
-  backstory: true,
-  notes: true,
-  // secrets intentionally omitted
-  sourceRelationships: {
-    include: {
-      targetEntity: {
-        select: { id: true, name: true, slug: true, type: true },
-      },
-    },
-  },
-  targetRelationships: {
-    include: {
-      sourceEntity: {
-        select: { id: true, name: true, slug: true, type: true },
-      },
-    },
-  },
-  timelineEventEntities: {
-    include: {
-      timelineEvent: {
-        select: { id: true, name: true, date: true, significance: true },
-      },
-    },
-  },
-  loreArticleEntities: {
-    include: {
-      loreArticle: {
-        select: { id: true, title: true, slug: true, category: true },
-      },
-    },
-  },
 } as const;
 
 @ApiTags("Public Wiki")
@@ -61,48 +19,46 @@ export class PublicWikiController {
   constructor(
     private projectsService: ProjectsService,
     private prisma: PrismaService,
+    private wiki: PublicWikiService,
   ) {}
 
   @Get()
-  @ApiOperation({ summary: "Get public project overview" })
-  async getProject(@Param("slug") slug: string) {
-    const project = await this.projectsService.findPublicBySlug(slug);
-    return {
-      id: project.id,
-      name: project.name,
-      slug: project.slug,
-      description: project.description,
-    };
+  @ApiOperation({
+    summary:
+      "Public world overview: identity, entity types with counts, and section counts",
+  })
+  getProject(@Param("slug") slug: string) {
+    return this.wiki.overview(slug);
+  }
+
+  @Get("search-index")
+  @ApiOperation({
+    summary:
+      "Compact index of a public world's entities, lore, events, plotlines, and works",
+  })
+  searchIndex(@Param("slug") slug: string) {
+    return this.wiki.searchIndex(slug);
   }
 
   @Get("entities")
   @ApiOperation({ summary: "List public entities" })
-  async listEntities(
+  listEntities(
     @Param("slug") slug: string,
     @Query("type") type?: string,
+    @Query("itemType") itemType?: string,
   ) {
-    const project = await this.projectsService.findPublicBySlug(slug);
-    return this.prisma.entity.findMany({
-      where: {
-        projectId: project.id,
-        ...(type ? { type: type as never } : {}),
-      },
-      orderBy: { name: "asc" },
-      select: entityListSelect,
-    });
+    return this.wiki.listEntities(slug, { type, itemType });
   }
 
   @Get("entities/:entitySlug")
-  @ApiOperation({ summary: "Get a public entity with hub data" })
-  async getEntity(
+  @ApiOperation({
+    summary: "Get a public entity article with its linked context",
+  })
+  getEntity(
     @Param("slug") slug: string,
     @Param("entitySlug") entitySlug: string,
   ) {
-    const project = await this.projectsService.findPublicBySlug(slug);
-    return this.prisma.entity.findUniqueOrThrow({
-      where: { projectId_slug: { projectId: project.id, slug: entitySlug } },
-      select: entityHubSelect,
-    });
+    return this.wiki.entityArticle(slug, entitySlug);
   }
 
   @Get("relationships")
@@ -111,13 +67,14 @@ export class PublicWikiController {
     const project = await this.projectsService.findPublicBySlug(slug);
     return this.prisma.relationship.findMany({
       where: { projectId: project.id },
-      include: {
-        sourceEntity: {
-          select: { id: true, name: true, slug: true, type: true },
-        },
-        targetEntity: {
-          select: { id: true, name: true, slug: true, type: true },
-        },
+      orderBy: { label: "asc" },
+      select: {
+        id: true,
+        label: true,
+        description: true,
+        bidirectional: true,
+        sourceEntity: { select: entityRef },
+        targetEntity: { select: entityRef },
       },
     });
   }
@@ -129,15 +86,22 @@ export class PublicWikiController {
     return this.prisma.timelineEvent.findMany({
       where: { projectId: project.id },
       orderBy: { sortOrder: "asc" },
-      include: {
-        era: true,
-        entities: {
-          include: {
-            entity: {
-              select: { id: true, name: true, slug: true, type: true },
-            },
-          },
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        date: true,
+        dateValue: true,
+        endDate: true,
+        endDateValue: true,
+        periodStart: true,
+        periodEnd: true,
+        significance: true,
+        sortOrder: true,
+        era: {
+          select: { id: true, name: true, slug: true, color: true },
         },
+        entities: { select: { entity: { select: entityRef } } },
       },
     });
   }
@@ -149,66 +113,61 @@ export class PublicWikiController {
     return this.prisma.era.findMany({
       where: { projectId: project.id },
       orderBy: { sortOrder: "asc" },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        description: true,
+        color: true,
+        startDate: true,
+        endDate: true,
+        sortOrder: true,
+      },
     });
   }
 
   @Get("lore")
   @ApiOperation({ summary: "List public lore articles" })
-  async listLore(@Param("slug") slug: string) {
-    const project = await this.projectsService.findPublicBySlug(slug);
-    return this.prisma.loreArticle.findMany({
-      where: { projectId: project.id },
-      orderBy: { title: "asc" },
-      select: {
-        id: true,
-        title: true,
-        slug: true,
-        category: true,
-        createdAt: true,
-        updatedAt: true,
-      },
-    });
+  listLore(@Param("slug") slug: string) {
+    return this.wiki.listLore(slug);
   }
 
   @Get("lore/:loreSlug")
   @ApiOperation({ summary: "Get a public lore article" })
-  async getLoreArticle(
+  getLoreArticle(
     @Param("slug") slug: string,
     @Param("loreSlug") loreSlug: string,
   ) {
-    const project = await this.projectsService.findPublicBySlug(slug);
-    return this.prisma.loreArticle.findUniqueOrThrow({
-      where: { projectId_slug: { projectId: project.id, slug: loreSlug } },
-      include: {
-        entities: {
-          include: {
-            entity: {
-              select: { id: true, name: true, slug: true, type: true },
-            },
-          },
-        },
-      },
-    });
+    return this.wiki.loreArticle(slug, loreSlug);
   }
 
   @Get("storyboard")
-  @ApiOperation({ summary: "Get public storyboard overview" })
-  async getStoryboard(@Param("slug") slug: string) {
-    const project = await this.projectsService.findPublicBySlug(slug);
+  @ApiOperation({
+    summary:
+      "Public storyboard: plotlines with plot points, works with chapters and scene titles",
+  })
+  getStoryboard(@Param("slug") slug: string) {
+    return this.wiki.storyboard(slug);
+  }
 
-    const [plotlines, works] = await Promise.all([
-      this.prisma.plotline.findMany({
-        where: { projectId: project.id },
-        orderBy: { sortOrder: "asc" },
-        include: { _count: { select: { plotPoints: true } } },
-      }),
-      this.prisma.work.findMany({
-        where: { projectId: project.id },
-        orderBy: { releaseOrder: "asc" },
-        include: { _count: { select: { chapters: true } } },
-      }),
-    ]);
+  @Get("plotlines/:plotlineSlug")
+  @ApiOperation({
+    summary:
+      "Public plotline: plot points in order with their entities, location, scene, and timeline event",
+  })
+  getPlotline(
+    @Param("slug") slug: string,
+    @Param("plotlineSlug") plotlineSlug: string,
+  ) {
+    return this.wiki.plotlineArticle(slug, plotlineSlug);
+  }
 
-    return { plotlines, works };
+  @Get("works/:workSlug")
+  @ApiOperation({
+    summary:
+      "Public work: chapters and scenes in order, without scene prose or private notes",
+  })
+  getWork(@Param("slug") slug: string, @Param("workSlug") workSlug: string) {
+    return this.wiki.workArticle(slug, workSlug);
   }
 }

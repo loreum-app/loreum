@@ -80,6 +80,27 @@ describe("Auth (integration)", () => {
       expect(res.body).toHaveLength(1);
       expect(res.body[0].id).toBe(auth.session.id);
     });
+
+    it("returns only the public session fields and marks the caller's own session", async () => {
+      const auth = await createAuthenticatedUser(prisma, module);
+
+      const res = await request(app.getHttpServer())
+        .get("/v1/auth/sessions")
+        .set("Cookie", auth.cookie)
+        .set("x-csrf-token", auth.csrfToken)
+        .expect(200);
+
+      expect(Object.keys(res.body[0]).sort()).toEqual([
+        "createdAt",
+        "current",
+        "expiresAt",
+        "id",
+        "ipAddress",
+        "lastActiveAt",
+        "userAgent",
+      ]);
+      expect(res.body[0].current).toBe(true);
+    });
   });
 
   // -------------------------------------------------------------------------

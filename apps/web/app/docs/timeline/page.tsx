@@ -1,0 +1,91 @@
+import { PageHeader } from "@/components/page-header";
+import {
+  Code,
+  DefinitionTable,
+  DocLink,
+  H2,
+  H3,
+  List,
+  P,
+  Ui,
+} from "@/components/docs/prose";
+
+export const metadata = { title: "Timeline" };
+
+export default function TimelineDocsPage() {
+  return (
+    <>
+      <PageHeader
+        eyebrow="Building your world"
+        title="Timeline"
+        lede="Events and eras on a Gantt-style chart, with standard dates or a calendar of your own."
+      />
+
+      <H2 id="events">Events</H2>
+      <P>
+        An event has a name, a description, a date, and an optional end date for
+        events that span time. You can link the entities involved, tag it,
+        assign it to an era, and give it a significance.
+      </P>
+      <DefinitionTable
+        mono
+        head={["Significance", "Use it for"]}
+        rows={[
+          ["minor", "Background detail"],
+          ["moderate", "Events that matter to a few characters"],
+          ["major", "Turning points"],
+          ["critical", "Events that reshape the world"],
+        ]}
+      />
+      <P>
+        On the chart you can drag an event to move it and drag its edges to
+        resize it. Events also appear on the pages of the entities linked to
+        them.
+      </P>
+
+      <H2 id="eras">Eras</H2>
+      <P>
+        Eras are named periods with a start, an end, and a colour. They run
+        along the top of the chart so every event sits in its historical
+        context.
+      </P>
+
+      <H2 id="calendars">Calendars</H2>
+      <P>
+        Open <Ui>Timeline Configuration</Ui> on the timeline page to choose how
+        dates work in this world.
+      </P>
+      <H3 id="standard">Standard</H3>
+      <P>Real-world dates. Set the earliest and latest year the chart shows.</P>
+      <H3 id="custom">Custom</H3>
+      <P>
+        A numbered scale for worlds that don&apos;t count years the way ours
+        does. Set a start value, an end value, and an optional label prefix and
+        suffix, so year 1182 can read as <Ui>Year 1182 AR</Ui>.
+      </P>
+
+      <H2 id="ai">From an AI client</H2>
+      <List
+        items={[
+          <>
+            <Code>get_timeline</Code>, <Code>get_timeline_event</Code>, and{" "}
+            <Code>list_eras</Code> read the timeline.
+          </>,
+          <>
+            <Code>create_timeline_event</Code>,{" "}
+            <Code>update_timeline_event</Code>,{" "}
+            <Code>delete_timeline_event</Code>, and <Code>create_era</Code>{" "}
+            change it.
+          </>,
+          <>
+            <Code>get_project</Code> returns a date guide that tells the client
+            which date fields to fill for this world&apos;s calendar.
+          </>,
+        ]}
+      />
+      <P>
+        See the <DocLink href="/docs/mcp/tools">tool reference</DocLink>.
+      </P>
+    </>
+  );
+}
