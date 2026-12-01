@@ -1,82 +1,95 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
+import type {
+  LoreArticle,
+  LoreArticleSummary,
+  LoreCategory,
+  LoreInfoboxField,
+} from "@loreum/types";
+import { Boxes, Layers, Plus, X } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
-import type { LoreArticle } from "@loreum/types";
+import { appHrefForEntity, invalidateReferences } from "@/lib/references";
+import { splitArticle } from "@/lib/lore-contents";
+import { selfAndDescendants } from "@/lib/lore-tree";
 import { Button } from "@loreum/ui/button";
-import { Input } from "@loreum/ui/input";
-import { Label } from "@loreum/ui/label";
-import { Card, CardContent } from "@loreum/ui/card";
-import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
-import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { Combobox } from "@loreum/ui/combobox";
+import { Label } from "@loreum/ui/label";
+import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { HistorySection } from "@/components/history-section";
 import { LinkedFromSection } from "@/components/references/linked-from";
-
-import Link from "next/link";
-import type { LoreArticleSummary } from "@loreum/types";
 import { LoadFailure } from "@/components/load-failure";
+import { SignalPanel } from "@/components/signal-panel";
+import { WorkspaceSection } from "@/components/workspace/section";
+import {
+  OnThisPage,
+  SectionSwitcher,
+  usePageSections,
+} from "@/components/page-sections";
+import { CategoryPicker } from "@/components/lore/category-picker";
+import { CreateLoreArticleDialog } from "@/components/dialogs/create-lore-article-dialog";
+import { ArticleHeader, type Crumb } from "./_components/article-header";
+import {
+  ARTICLE_BODY_ATTRIBUTE,
+  ArticleBody,
+} from "./_components/article-body";
+import { InfoboxEditor, InfoboxRows } from "./_components/article-infobox";
 
-/** Slugs of an article and everything below it, none of which can be its parent. */
-function selfAndDescendants(
-  slug: string,
-  articles: LoreArticleSummary[],
-): Set<string> {
-  const blocked = new Set([slug]);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const a of articles) {
-      const parent = a.parentArticle?.slug;
-      if (parent && blocked.has(parent) && !blocked.has(a.slug)) {
-        blocked.add(a.slug);
-        grew = true;
-      }
-    }
-  }
-  return blocked;
+interface EntityOption {
+  id: string;
+  name: string;
+  slug: string;
+  type: string;
 }
-import { Pencil, Trash2, Save, X, Plus } from "lucide-react";
+
+const editedFormat = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
 
 export default function LoreArticlePage() {
   const params = useParams<{ slug: string; loreSlug: string }>();
   const router = useRouter();
+  const base = `/projects/${params.slug}`;
+
   const [article, setArticle] = useState<LoreArticle | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
+  // Bumped to refetch, e.g. after an undo from the history list.
   const [reloadKey, setReloadKey] = useState(0);
+  // Bumped after a save so the history list shows the new entry.
   const [historyKey, setHistoryKey] = useState(0);
+
+  const [allArticles, setAllArticles] = useState<LoreArticleSummary[]>([]);
+  const [categories, setCategories] = useState<LoreCategory[]>([]);
+  const [allEntities, setAllEntities] = useState<EntityOption[]>([]);
+
   const [editing, setEditing] = useState(false);
-  const [title, setTitle] = useState("");
-  const [content, setContent] = useState("");
-  const [category, setCategory] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
+  const [editTitle, setEditTitle] = useState("");
+  const [editContent, setEditContent] = useState("");
+  const [editCategory, setEditCategory] = useState("");
   const [editParentSlug, setEditParentSlug] = useState("");
-  const [allArticles, setAllArticles] = useState<LoreArticleSummary[]>([]);
-
-  const [editingEntities, setEditingEntities] = useState(false);
-  const [selectedEntitySlugs, setSelectedEntitySlugs] = useState<string[]>([]);
-  const [savingEntities, setSavingEntities] = useState(false);
-  const [allEntities, setAllEntities] = useState<
-    { id: string; name: string; slug: string; type: string }[]
-  >([]);
+  const [editInfobox, setEditInfobox] = useState<LoreInfoboxField[]>([]);
+  const [editEntitySlugs, setEditEntitySlugs] = useState<string[]>([]);
+  const [creatingSubArticle, setCreatingSubArticle] = useState(false);
 
   useEffect(() => {
-    api<LoreArticle>(`/projects/${params.slug}/lore/${params.loreSlug}`)
-      .then((a) => {
-        setArticle(a);
-        setTitle(a.title);
-        setContent(a.content);
-        setCategory(a.category ?? "");
-        setEditParentSlug(a.parentArticle?.slug ?? "");
+    let stale = false;
+    api<LoreArticle>(`${base}/lore/${params.loreSlug}`)
+      .then((loaded) => {
+        if (stale) return;
+        setArticle(loaded);
         setLoadError(null);
         setNotFound(false);
       })
-      .catch((err) => {
+      .catch((err: unknown) => {
+        if (stale) return;
         if (err instanceof ApiError && err.status === 404) {
           setNotFound(true);
         } else {
@@ -85,53 +98,63 @@ export default function LoreArticlePage() {
           );
         }
       })
-      .finally(() => setLoading(false));
-  }, [params.slug, params.loreSlug, reloadKey]);
+      .finally(() => {
+        if (!stale) setLoading(false);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [base, params.loreSlug, reloadKey]);
 
+  // Options for the edit form: other articles (for the parent), categories,
+  // and entities. A failure leaves the pickers empty; the page still works.
   useEffect(() => {
-    api<{ id: string; name: string; slug: string; type: string }[]>(
-      `/projects/${params.slug}/entities`,
-    )
-      .then(setAllEntities)
-      .catch(() => {});
-  }, [params.slug]);
+    if (!editing) return;
+    let stale = false;
+    Promise.all([
+      api<LoreArticleSummary[]>(`${base}/lore`),
+      api<LoreCategory[]>(`${base}/lore-categories`),
+      api<EntityOption[]>(`${base}/entities`),
+    ])
+      .then(([articles, loadedCategories, entities]) => {
+        if (stale) return;
+        setAllArticles(articles);
+        setCategories(loadedCategories);
+        setAllEntities(entities);
+      })
+      .catch((err: unknown) => {
+        if (stale) return;
+        setError(
+          err instanceof ApiError
+            ? `Couldn't load the edit options: ${err.message}`
+            : "Couldn't load the edit options",
+        );
+      });
+    return () => {
+      stale = true;
+    };
+  }, [base, editing]);
 
-  useEffect(() => {
-    api<LoreArticleSummary[]>(`/projects/${params.slug}/lore`)
-      .then(setAllArticles)
-      .catch(() => {});
-  }, [params.slug]);
+  const split = useMemo(
+    () => (article ? splitArticle(article.content, article.title) : null),
+    [article],
+  );
+  const { sections, activeId } = usePageSections(`[${ARTICLE_BODY_ATTRIBUTE}]`);
 
-  const startEditingEntities = () => {
-    setSelectedEntitySlugs(
-      (article?.entities ?? [])
-        .filter((link) => link.entity)
-        .map((link) => link.entity!.slug),
-    );
-    setEditingEntities(true);
-  };
-
-  const handleSaveEntities = async () => {
+  const startEditing = () => {
     if (!article) return;
-    setSavingEntities(true);
-    try {
-      const updated = await api<LoreArticle>(
-        `/projects/${params.slug}/lore/${article.slug}`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({ entitySlugs: selectedEntitySlugs }),
-        },
-      );
-      setArticle(updated);
-      setEditingEntities(false);
-      setHistoryKey((k) => k + 1);
-    } catch (err) {
-      setError(
-        err instanceof ApiError ? err.message : "Failed to update entities",
-      );
-    } finally {
-      setSavingEntities(false);
-    }
+    setEditTitle(article.title);
+    setEditContent(article.content);
+    setEditCategory(article.category ?? "");
+    setEditParentSlug(article.parentArticle?.slug ?? "");
+    setEditInfobox(article.infobox);
+    setEditEntitySlugs(
+      (article.entities ?? []).flatMap((link) =>
+        link.entity ? [link.entity.slug] : [],
+      ),
+    );
+    setError(null);
+    setEditing(true);
   };
 
   const handleSave = async () => {
@@ -139,24 +162,27 @@ export default function LoreArticlePage() {
     setSaving(true);
     setError(null);
     try {
-      const updated = await api<LoreArticle>(
-        `/projects/${params.slug}/lore/${article.slug}`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({
-            title: title.trim(),
-            content: content.trim(),
-            category: category.trim() || null,
-            parentArticleSlug: editParentSlug || null,
-          }),
-        },
-      );
-      setArticle(updated);
+      const updated = await api<LoreArticle>(`${base}/lore/${article.slug}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          title: editTitle.trim(),
+          content: editContent.trim(),
+          category: editCategory.trim() || null,
+          parentArticleSlug: editParentSlug || null,
+          infobox: editInfobox
+            .map((f) => ({ label: f.label.trim(), value: f.value.trim() }))
+            .filter((f) => f.label && f.value),
+          entitySlugs: editEntitySlugs,
+        }),
+      });
+      invalidateReferences(params.slug);
       setEditing(false);
       setHistoryKey((k) => k + 1);
-      // If slug changed, navigate to new URL
       if (updated.slug !== params.loreSlug) {
-        router.replace(`/projects/${params.slug}/lore/${updated.slug}`);
+        router.replace(`${base}/lore/${updated.slug}`);
+      } else {
+        // The PATCH response has no ancestor chain; reload for it.
+        setReloadKey((k) => k + 1);
       }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to save");
@@ -166,25 +192,11 @@ export default function LoreArticlePage() {
   };
 
   const handleDelete = async () => {
-    if (!article || !confirm("Delete this lore article?")) return;
-    try {
-      await api(`/projects/${params.slug}/lore/${article.slug}`, {
-        method: "DELETE",
-      });
-      router.push(`/projects/${params.slug}/lore`);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to delete");
-    }
-  };
-
-  const handleCancel = () => {
-    if (article) {
-      setTitle(article.title);
-      setContent(article.content);
-      setCategory(article.category ?? "");
-      setEditParentSlug(article.parentArticle?.slug ?? "");
-    }
-    setEditing(false);
+    if (!article) return;
+    // Errors propagate to the confirmation dialog, which shows them.
+    await api(`${base}/lore/${article.slug}`, { method: "DELETE" });
+    invalidateReferences(params.slug);
+    router.push(`${base}/lore`);
   };
 
   if (loading) {
@@ -207,7 +219,7 @@ export default function LoreArticlePage() {
     );
   }
 
-  if (notFound || !article) {
+  if (notFound || !article || !split) {
     return (
       <div className="flex items-center justify-center py-24">
         <p className="text-muted-foreground">Article not found</p>
@@ -215,286 +227,357 @@ export default function LoreArticlePage() {
     );
   }
 
+  const trail: Crumb[] = [
+    { label: "Lore", href: `${base}/lore` },
+    ...(article.category
+      ? [
+          {
+            label: article.category,
+            href: `${base}/lore#category-${article.categoryId}`,
+          },
+        ]
+      : []),
+    ...(article.ancestors ?? []).map((ancestor) => ({
+      label: ancestor.title,
+      href: `${base}/lore/${ancestor.slug}`,
+    })),
+  ];
+
+  const blockedParents = selfAndDescendants(article.id, allArticles);
+  const parentOptions = allArticles
+    .filter((a) => !blockedParents.has(a.id))
+    .map((a) => ({
+      value: a.slug,
+      label: a.title,
+      sublabel: a.category ?? undefined,
+    }));
+  const childArticles = article.childArticles ?? [];
+  const linkedEntities = (article.entities ?? []).flatMap((link) =>
+    link.entity ? [link.entity] : [],
+  );
+
   return (
-    <div className="mx-auto max-w-4xl px-4 py-8">
-      {/* Header */}
-      <div className="mb-8">
-        <div className="flex items-center justify-between mb-4">
+    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
+      <ArticleHeader
+        trail={trail}
+        title={article.title}
+        editTitle={editTitle}
+        onEditTitleChange={setEditTitle}
+        editing={editing}
+        saving={saving}
+        onEdit={startEditing}
+        onSave={handleSave}
+        onCancel={() => {
+          setEditing(false);
+          setError(null);
+        }}
+        onDelete={handleDelete}
+        hasSubArticles={childArticles.length > 0}
+        error={error}
+      />
+
+      <div className="mt-10 grid gap-10 lg:grid-cols-[minmax(0,1fr)_19rem]">
+        <aside className="lg:col-start-2 lg:row-start-1">
+          <div className="space-y-8 lg:sticky lg:top-6">
+            <SignalPanel label="Infobox">
+              {editing ? (
+                <div className="space-y-4 p-4">
+                  <div className="space-y-1">
+                    <Label>Category</Label>
+                    <CategoryPicker
+                      categories={categories.map((c) => c.name)}
+                      value={editCategory}
+                      onValueChange={setEditCategory}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label>Sub-article of</Label>
+                    <div className="flex items-center gap-1.5">
+                      <Combobox
+                        options={parentOptions}
+                        value={editParentSlug}
+                        onValueChange={setEditParentSlug}
+                        placeholder="None (top level)"
+                        searchPlaceholder="Search articles..."
+                      />
+                      {editParentSlug && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label="Clear parent article"
+                          onClick={() => setEditParentSlug("")}
+                        >
+                          <X />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <Label>Facts</Label>
+                    <InfoboxEditor
+                      fields={editInfobox}
+                      onChange={setEditInfobox}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <InfoboxRows
+                  fields={article.infobox}
+                  extraRows={[
+                    {
+                      label: "Category",
+                      value: article.category ?? "Uncategorized",
+                    },
+                    ...(article.parentArticle
+                      ? [
+                          {
+                            label: "Sub-article of",
+                            value: (
+                              <Link
+                                href={`${base}/lore/${article.parentArticle.slug}`}
+                                className="underline decoration-signal/60 underline-offset-[3px]"
+                              >
+                                {article.parentArticle.title}
+                              </Link>
+                            ),
+                          },
+                        ]
+                      : []),
+                    {
+                      label: "Last edited",
+                      value: (
+                        <time dateTime={article.updatedAt}>
+                          {editedFormat.format(new Date(article.updatedAt))}
+                        </time>
+                      ),
+                    },
+                  ]}
+                />
+              )}
+            </SignalPanel>
+            {!editing && (
+              <div className="hidden lg:block">
+                <OnThisPage sections={sections} activeId={activeId} />
+              </div>
+            )}
+          </div>
+        </aside>
+
+        <div className="min-w-0 space-y-10 lg:col-start-1 lg:row-start-1">
           {editing ? (
-            <div className="flex-1 space-y-3">
-              <Input
-                aria-label="Title"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                className="text-2xl"
+            <div className="space-y-2">
+              <Label htmlFor="lore-content">Article</Label>
+              <p className="text-sm text-muted-foreground">
+                Open with a short summary. Each ## heading starts a section and
+                each ### heading a subsection; the contents list is built from
+                them.
+              </p>
+              <ReferenceTextarea
+                projectSlug={params.slug}
+                id="lore-content"
+                value={editContent}
+                onValueChange={setEditContent}
+                className="min-h-[480px] font-mono text-sm"
               />
-              <div className="flex items-center gap-2">
-                <Label
-                  htmlFor="lore-category"
-                  className="text-sm text-muted-foreground"
-                >
-                  Category:
-                </Label>
-                <Input
-                  id="lore-category"
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  placeholder="e.g. artifacts, history..."
-                  className="w-48"
-                />
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="text-sm text-muted-foreground">Parent:</Label>
-                <Combobox
-                  options={(() => {
-                    const blocked = selfAndDescendants(
-                      article.slug,
-                      allArticles,
-                    );
-                    return allArticles
-                      .filter((a) => !blocked.has(a.slug))
-                      .map((a) => ({ value: a.slug, label: a.title }));
-                  })()}
-                  value={editParentSlug}
-                  onValueChange={(slug) => setEditParentSlug(slug ?? "")}
-                  placeholder="None (top-level)"
-                  searchPlaceholder="Search articles..."
-                />
-                {editParentSlug && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-6 px-1.5"
-                    aria-label="Clear parent article"
-                    onClick={() => setEditParentSlug("")}
-                  >
-                    <X className="h-3 w-3" />
-                  </Button>
-                )}
-              </div>
             </div>
           ) : (
             <div>
-              <h1>{article.title}</h1>
-              {article.category && (
-                <span className="mt-1 inline-block rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-                  {article.category}
-                </span>
-              )}
-            </div>
-          )}
-          <div className="flex gap-2 ml-4">
-            {editing ? (
-              <>
-                <Button size="sm" variant="ghost" onClick={handleCancel}>
-                  <X className="mr-1 h-4 w-4" />
-                  Cancel
-                </Button>
-                <Button size="sm" onClick={handleSave} disabled={saving}>
-                  <Save className="mr-1 h-4 w-4" />
-                  {saving ? "Saving..." : "Save"}
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setEditing(true)}
-                >
-                  <Pencil className="mr-1 h-4 w-4" />
-                  Edit
-                </Button>
-                <Button size="sm" variant="destructive" onClick={handleDelete}>
-                  <Trash2 className="mr-1 h-4 w-4" />
-                  Delete
-                </Button>
-              </>
-            )}
-          </div>
-        </div>
-        {error && <p className="text-sm text-destructive">{error}</p>}
-      </div>
-
-      {/* Content */}
-      {editing ? (
-        <ReferenceTextarea
-          projectSlug={params.slug}
-          aria-label="Article content"
-          value={content}
-          onValueChange={setContent}
-          className="min-h-[400px] font-mono text-sm"
-        />
-      ) : (
-        <Card>
-          <CardContent>
-            <ProjectReferenceMarkdown projectSlug={params.slug}>
-              {article.content}
-            </ProjectReferenceMarkdown>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Child Articles */}
-      {article.childArticles && article.childArticles.length > 0 && (
-        <div className="mt-6">
-          <h2 className="mb-2 text-sm text-muted-foreground">Sub-articles</h2>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {article.childArticles.map((child) => (
-              <Link
-                key={child.id}
-                href={`/projects/${params.slug}/lore/${child.slug}`}
-                className="rounded-lg border px-3 py-2 text-sm hover:border-foreground/20 transition-colors"
-              >
-                {child.title}
-              </Link>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Tags */}
-      {article.loreArticleTags && article.loreArticleTags.length > 0 && (
-        <div className="mt-6">
-          <h2 className="mb-2 text-sm text-muted-foreground">Tags</h2>
-          <div className="flex flex-wrap gap-1.5">
-            {article.loreArticleTags.map((link) => (
-              <span
-                key={link.tag.id}
-                className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs"
-              >
-                {link.tag.color && (
-                  <div
-                    className="h-2 w-2 rounded-full"
-                    style={{ backgroundColor: link.tag.color }}
-                  />
-                )}
-                {link.tag.name}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Connected Entities */}
-      <div className="mt-6">
-        <div className="mb-2 flex items-center gap-2">
-          <h2 className="text-sm text-muted-foreground">Connected Entities</h2>
-          {!editingEntities && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-6 px-1.5"
-              onClick={startEditingEntities}
-            >
-              {article.entities && article.entities.length > 0 ? (
-                <Pencil className="h-3 w-3" />
-              ) : (
-                <>
-                  <Plus className="mr-1 h-3 w-3" />
-                  <span className="text-xs">Add</span>
-                </>
-              )}
-            </Button>
-          )}
-        </div>
-        {editingEntities ? (
-          <div className="space-y-3">
-            <div className="flex flex-wrap gap-1.5">
-              {selectedEntitySlugs.map((slug) => {
-                const ent = allEntities.find((e) => e.slug === slug);
-                return (
-                  <span
-                    key={slug}
-                    className="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-xs"
-                  >
-                    {ent?.name ?? slug}
-                    <button
-                      type="button"
-                      className="ml-0.5 hover:text-destructive"
-                      onClick={() =>
-                        setSelectedEntitySlugs((prev) =>
-                          prev.filter((s) => s !== slug),
-                        )
-                      }
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
+              {sections.length > 0 && (
+                <div className="sticky top-0 z-10 -mx-4 mb-6 flex h-11 items-center gap-3 border-b bg-background/90 px-4 backdrop-blur sm:-mx-6 sm:px-6 lg:hidden">
+                  <span className="eyebrow shrink-0 text-muted-foreground">
+                    Contents
                   </span>
-                );
-              })}
+                  <span aria-hidden className="h-4 w-px shrink-0 bg-border" />
+                  <div className="min-w-0 flex-1">
+                    <SectionSwitcher sections={sections} activeId={activeId} />
+                  </div>
+                </div>
+              )}
+              {article.content.trim() ? (
+                <ArticleBody
+                  projectSlug={params.slug}
+                  content={article.content}
+                  article={split}
+                />
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  This article has no text yet. Use Edit to write it.
+                </p>
+              )}
             </div>
-            <Combobox
-              options={allEntities
-                .filter((e) => !selectedEntitySlugs.includes(e.slug))
-                .map((e) => ({
-                  value: e.slug,
-                  label: e.name,
-                  sublabel: e.type.toLowerCase(),
-                }))}
-              value=""
-              onValueChange={(slug) => {
-                if (slug && !selectedEntitySlugs.includes(slug)) {
-                  setSelectedEntitySlugs((prev) => [...prev, slug]);
-                }
-              }}
-              placeholder="Add entity..."
-              searchPlaceholder="Search entities..."
-            />
-            <div className="flex gap-2">
+          )}
+
+          <WorkspaceSection
+            title="Sub-articles"
+            icon={Layers}
+            count={childArticles.length}
+            action={
               <Button
-                size="sm"
-                onClick={handleSaveEntities}
-                disabled={savingEntities}
-              >
-                <Save className="mr-1 h-3 w-3" />
-                {savingEntities ? "Saving..." : "Save"}
-              </Button>
-              <Button
-                size="sm"
                 variant="ghost"
-                onClick={() => setEditingEntities(false)}
+                size="sm"
+                onClick={() => setCreatingSubArticle(true)}
               >
-                Cancel
+                <Plus />
+                New sub-article
               </Button>
-            </div>
-          </div>
-        ) : article.entities && article.entities.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5">
-            {article.entities.map((link) =>
-              link.entity ? (
-                <span
-                  key={link.entity.id}
-                  className="rounded bg-muted px-2 py-0.5 text-xs"
-                >
-                  {link.entity.name}
-                </span>
-              ) : null,
+            }
+          >
+            {childArticles.length > 0 ? (
+              <ul className="divide-y rounded-xl border">
+                {childArticles.map((child) => (
+                  <li key={child.id}>
+                    <Link
+                      href={`${base}/lore/${child.slug}`}
+                      className="block px-4 py-3 text-sm font-medium transition-colors hover:bg-muted/50"
+                    >
+                      {child.title}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                No sub-articles. Break a long topic into sub-articles to keep
+                each page focused.
+              </p>
             )}
-          </div>
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            No connected entities.
-          </p>
-        )}
+          </WorkspaceSection>
+
+          <WorkspaceSection
+            title="Related entities"
+            icon={Boxes}
+            count={editing ? editEntitySlugs.length : linkedEntities.length}
+          >
+            {editing ? (
+              <RelatedEntitiesEditor
+                allEntities={allEntities}
+                selected={editEntitySlugs}
+                onChange={setEditEntitySlugs}
+              />
+            ) : linkedEntities.length > 0 ? (
+              <ul className="flex flex-wrap gap-1.5">
+                {linkedEntities.map((entity) => (
+                  <li key={entity.id}>
+                    <Link
+                      href={appHrefForEntity(params.slug, entity)}
+                      className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-sm transition-colors hover:bg-muted/50"
+                    >
+                      {entity.name}
+                      <span className="text-xs capitalize text-muted-foreground">
+                        {entity.type.toLowerCase()}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                No related entities. Use Edit to connect the characters, places,
+                and organizations this article is about.
+              </p>
+            )}
+          </WorkspaceSection>
+
+          {(article.loreArticleTags?.length ?? 0) > 0 && (
+            <ul className="flex flex-wrap gap-1.5">
+              {article.loreArticleTags!.map(({ tag }) => (
+                <li
+                  key={tag.id}
+                  className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs"
+                >
+                  {tag.color && (
+                    <span
+                      aria-hidden
+                      className="size-2 rounded-full"
+                      style={{ backgroundColor: tag.color }}
+                    />
+                  )}
+                  {tag.name}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <LinkedFromSection
+            projectSlug={params.slug}
+            targetModel="LoreArticle"
+            targetId={article.id}
+            reloadKey={historyKey}
+          />
+          <HistorySection
+            projectSlug={params.slug}
+            targetModel="LoreArticle"
+            targetId={article.id}
+            reloadKey={historyKey}
+            onUndone={() => setReloadKey((k) => k + 1)}
+          />
+        </div>
       </div>
 
-      {/* Change History */}
-      <div className="mt-6">
-        <LinkedFromSection
-          projectSlug={params.slug}
-          targetModel="LoreArticle"
-          targetId={article.id}
-          reloadKey={historyKey}
-        />
-        <HistorySection
-          projectSlug={params.slug}
-          targetModel="LoreArticle"
-          targetId={article.id}
-          reloadKey={historyKey}
-          onUndone={() => setReloadKey((k) => k + 1)}
-        />
-      </div>
+      <CreateLoreArticleDialog
+        open={creatingSubArticle}
+        onOpenChange={setCreatingSubArticle}
+        projectSlug={params.slug}
+        categories={categories.map((c) => c.name)}
+        defaultCategory={article.category}
+        parentArticle={{ slug: article.slug, title: article.title }}
+        onCreated={(created) => {
+          setCreatingSubArticle(false);
+          router.push(`${base}/lore/${created.slug}`);
+        }}
+      />
+    </div>
+  );
+}
+
+function RelatedEntitiesEditor({
+  allEntities,
+  selected,
+  onChange,
+}: {
+  allEntities: EntityOption[];
+  selected: string[];
+  onChange: (slugs: string[]) => void;
+}) {
+  return (
+    <div className="space-y-3">
+      {selected.length > 0 && (
+        <ul className="flex flex-wrap gap-1.5">
+          {selected.map((slug) => (
+            <li
+              key={slug}
+              className="inline-flex items-center gap-1 rounded-md border py-0.5 pl-2.5 pr-1 text-sm"
+            >
+              {allEntities.find((e) => e.slug === slug)?.name ?? slug}
+              <button
+                type="button"
+                aria-label={`Remove ${allEntities.find((e) => e.slug === slug)?.name ?? slug}`}
+                className="rounded p-0.5 text-muted-foreground hover:text-destructive"
+                onClick={() => onChange(selected.filter((s) => s !== slug))}
+              >
+                <X className="size-3.5" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Combobox
+        options={allEntities
+          .filter((e) => !selected.includes(e.slug))
+          .map((e) => ({
+            value: e.slug,
+            label: e.name,
+            sublabel: e.type.toLowerCase(),
+          }))}
+        value=""
+        onValueChange={(slug) => {
+          if (slug && !selected.includes(slug)) onChange([...selected, slug]);
+        }}
+        placeholder="Add an entity..."
+        searchPlaceholder="Search entities..."
+        className="max-w-sm"
+      />
     </div>
   );
 }

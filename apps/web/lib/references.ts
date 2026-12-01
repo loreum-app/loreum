@@ -26,6 +26,14 @@ function entityPath(
   return `/projects/${projectSlug}/entities/${segment}/${slug ?? ""}`;
 }
 
+/** The app page of an entity. */
+export function appHrefForEntity(
+  projectSlug: string,
+  entity: { type: string; slug: string; itemTypeSlug: string | null },
+): string {
+  return entityPath(projectSlug, entity.type, entity.itemTypeSlug, entity.slug);
+}
+
 /** Where a resolved reference links to inside the app. */
 export function appHrefForTarget(
   projectSlug: string,
