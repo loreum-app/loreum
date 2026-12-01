@@ -2,6 +2,7 @@
 
 import { MapPin } from "lucide-react";
 import { BuiltInEntityList } from "../_components/built-in-entity-list";
+import { LOCATION_CONDITION_OPTIONS, optionLabel } from "@/lib/entity-options";
 
 export default function LocationsPage() {
   return (
@@ -14,7 +15,7 @@ export default function LocationsPage() {
       icon={MapPin}
       facts={(entity) => [
         entity.location?.region,
-        entity.location?.condition?.replace(/_/g, " "),
+        optionLabel(LOCATION_CONDITION_OPTIONS, entity.location?.condition),
       ]}
     />
   );

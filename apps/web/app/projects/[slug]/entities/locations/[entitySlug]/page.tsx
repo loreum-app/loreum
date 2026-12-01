@@ -23,6 +23,7 @@ import { EntityGallery } from "@/components/workspace/entity-gallery";
 import type { GalleryImage } from "@loreum/types";
 import { MapPin } from "lucide-react";
 import { EntityFacts, type FieldConfig } from "@/components/entity-facts";
+import { LOCATION_CONDITION_OPTIONS } from "@/lib/entity-options";
 
 interface EntityHub {
   id: string;
@@ -75,14 +76,6 @@ interface EntityHub {
   entityTags: { tag: { id: string; name: string; color: string | null } }[];
 }
 
-const CONDITION_OPTIONS = [
-  "ruins",
-  "partially_restored",
-  "functional",
-  "fortified",
-  "overgrown",
-  "contested",
-];
 const LOCATION_FIELDS: FieldConfig[] = [
   {
     key: "region",
@@ -94,11 +87,7 @@ const LOCATION_FIELDS: FieldConfig[] = [
     key: "condition",
     label: "Condition",
     type: "select",
-    capitalize: true,
-    options: CONDITION_OPTIONS.map((o) => ({
-      value: o,
-      label: o.replace(/_/g, " "),
-    })),
+    options: LOCATION_CONDITION_OPTIONS,
     placeholder: "Select condition",
   },
 ];

@@ -2,6 +2,7 @@
 
 import { Building2 } from "lucide-react";
 import { BuiltInEntityList } from "../_components/built-in-entity-list";
+import { ORGANIZATION_STATUS_OPTIONS, optionLabel } from "@/lib/entity-options";
 
 export default function OrganizationsPage() {
   return (
@@ -13,7 +14,7 @@ export default function OrganizationsPage() {
       emptyHint="Create your first organization to start building your world's power structures."
       icon={Building2}
       facts={(entity) => [
-        entity.organization?.status,
+        optionLabel(ORGANIZATION_STATUS_OPTIONS, entity.organization?.status),
         entity.organization?.territory,
       ]}
     />

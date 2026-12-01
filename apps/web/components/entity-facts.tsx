@@ -16,8 +16,6 @@ interface FieldConfig {
   type: "text" | "select";
   options?: { value: string; label: string }[];
   placeholder?: string;
-  /** Apply CSS capitalize to the displayed value. */
-  capitalize?: boolean;
 }
 
 interface EntityFactsProps {
@@ -55,6 +53,9 @@ export function EntityFacts({
   const input = (field: FieldConfig) =>
     field.type === "select" && field.options ? (
       <Select
+        // The trigger shows an option's label only when it knows the options;
+        // otherwise it shows the stored value.
+        items={field.options}
         value={values[field.key] ?? ""}
         onValueChange={(v) => onChange?.(field.key, v ?? "")}
       >
@@ -109,11 +110,7 @@ export function EntityFacts({
       {populated.map((field) => (
         <div key={field.key} className={row}>
           <dt className="text-muted-foreground">{field.label}</dt>
-          <dd
-            className={`text-right font-medium${field.capitalize ? " capitalize" : ""}`}
-          >
-            {displayOf(field)}
-          </dd>
+          <dd className="text-right font-medium">{displayOf(field)}</dd>
         </div>
       ))}
       {extraRows.map((extra) => (

@@ -36,6 +36,13 @@ import {
   SelectValue,
 } from "@loreum/ui/select";
 import { ChevronDown, ChevronUp } from "lucide-react";
+import {
+  CHARACTER_ROLE_OPTIONS,
+  CHARACTER_SPECIES_OPTIONS,
+  CHARACTER_STATUS_OPTIONS,
+  LOCATION_CONDITION_OPTIONS,
+  ORGANIZATION_STATUS_OPTIONS,
+} from "@/lib/entity-options";
 
 type EntityType = "CHARACTER" | "LOCATION" | "ORGANIZATION" | "ITEM";
 
@@ -45,31 +52,6 @@ const ENTITY_TYPES: { value: EntityType; label: string }[] = [
   { value: "ORGANIZATION", label: "Organization" },
   { value: "ITEM", label: "Item" },
 ];
-
-const STATUS_OPTIONS = [
-  "alive",
-  "deceased",
-  "unknown",
-  "dormant",
-  "distributed",
-];
-const SPECIES_OPTIONS = ["human", "synth", "ai", "hybrid"];
-const ROLE_OPTIONS = [
-  "protagonist",
-  "antagonist",
-  "deuteragonist",
-  "supporting",
-  "minor",
-];
-const CONDITION_OPTIONS = [
-  "ruins",
-  "partially_restored",
-  "functional",
-  "fortified",
-  "overgrown",
-  "contested",
-];
-const ORG_STATUS_OPTIONS = ["active", "dissolved", "underground", "emerging"];
 
 interface CreateEntityDialogProps {
   open: boolean;
@@ -363,6 +345,7 @@ export function CreateEntityDialog({
                 <div className="space-y-1">
                   <Label>Status</Label>
                   <Select
+                    items={CHARACTER_STATUS_OPTIONS}
                     value={charStatus}
                     onValueChange={(v) => setCharStatus(v ?? "")}
                   >
@@ -371,9 +354,9 @@ export function CreateEntityDialog({
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value={null}>None</SelectItem>
-                      {STATUS_OPTIONS.map((o) => (
-                        <SelectItem key={o} value={o}>
-                          {o}
+                      {CHARACTER_STATUS_OPTIONS.map((o) => (
+                        <SelectItem key={o.value} value={o.value}>
+                          {o.label}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -382,6 +365,7 @@ export function CreateEntityDialog({
                 <div className="space-y-1">
                   <Label>Species</Label>
                   <Select
+                    items={CHARACTER_SPECIES_OPTIONS}
                     value={charSpecies}
                     onValueChange={(v) => setCharSpecies(v ?? "")}
                   >
@@ -390,9 +374,9 @@ export function CreateEntityDialog({
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value={null}>None</SelectItem>
-                      {SPECIES_OPTIONS.map((o) => (
-                        <SelectItem key={o} value={o}>
-                          {o}
+                      {CHARACTER_SPECIES_OPTIONS.map((o) => (
+                        <SelectItem key={o.value} value={o.value}>
+                          {o.label}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -409,6 +393,7 @@ export function CreateEntityDialog({
                 <div className="space-y-1">
                   <Label>Role</Label>
                   <Select
+                    items={CHARACTER_ROLE_OPTIONS}
                     value={charRole}
                     onValueChange={(v) => setCharRole(v ?? "")}
                   >
@@ -417,9 +402,9 @@ export function CreateEntityDialog({
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value={null}>None</SelectItem>
-                      {ROLE_OPTIONS.map((o) => (
-                        <SelectItem key={o} value={o}>
-                          {o}
+                      {CHARACTER_ROLE_OPTIONS.map((o) => (
+                        <SelectItem key={o.value} value={o.value}>
+                          {o.label}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -442,6 +427,7 @@ export function CreateEntityDialog({
                 <div className="space-y-1">
                   <Label>Condition</Label>
                   <Select
+                    items={LOCATION_CONDITION_OPTIONS}
                     value={locCondition}
                     onValueChange={(v) => setLocCondition(v ?? "")}
                   >
@@ -450,9 +436,9 @@ export function CreateEntityDialog({
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value={null}>None</SelectItem>
-                      {CONDITION_OPTIONS.map((o) => (
-                        <SelectItem key={o} value={o}>
-                          {o.replace(/_/g, " ")}
+                      {LOCATION_CONDITION_OPTIONS.map((o) => (
+                        <SelectItem key={o.value} value={o.value}>
+                          {o.label}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -468,6 +454,7 @@ export function CreateEntityDialog({
                   <div className="space-y-1">
                     <Label>Status</Label>
                     <Select
+                      items={ORGANIZATION_STATUS_OPTIONS}
                       value={orgStatus}
                       onValueChange={(v) => setOrgStatus(v ?? "")}
                     >
@@ -476,9 +463,9 @@ export function CreateEntityDialog({
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value={null}>None</SelectItem>
-                        {ORG_STATUS_OPTIONS.map((o) => (
-                          <SelectItem key={o} value={o}>
-                            {o}
+                        {ORGANIZATION_STATUS_OPTIONS.map((o) => (
+                          <SelectItem key={o.value} value={o.value}>
+                            {o.label}
                           </SelectItem>
                         ))}
                       </SelectContent>

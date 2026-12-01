@@ -17,6 +17,14 @@ import { EntityLink } from "./entity-link";
 import { cn } from "@/lib/utils";
 import { SignalDot } from "@/components/signal-panel";
 import { EntityThumb } from "./entity-image";
+import {
+  CHARACTER_ROLE_OPTIONS,
+  CHARACTER_SPECIES_OPTIONS,
+  CHARACTER_STATUS_OPTIONS,
+  LOCATION_CONDITION_OPTIONS,
+  ORGANIZATION_STATUS_OPTIONS,
+  optionLabel,
+} from "@/lib/entity-options";
 
 export const TYPE_SINGULAR: Record<EntityType, string> = {
   CHARACTER: "Character",
@@ -126,13 +134,13 @@ export function TagList({ tags }: { tags: WikiTag[] }) {
 /** The two or three facts worth showing in a list row, by entity type. */
 export function entityFacts(entity: WikiEntityListItem): string[] {
   const facts = [
-    entity.character?.role,
-    entity.character?.species,
-    entity.character?.status,
+    optionLabel(CHARACTER_ROLE_OPTIONS, entity.character?.role),
+    optionLabel(CHARACTER_SPECIES_OPTIONS, entity.character?.species),
+    optionLabel(CHARACTER_STATUS_OPTIONS, entity.character?.status),
     entity.location?.region,
-    entity.location?.condition,
+    optionLabel(LOCATION_CONDITION_OPTIONS, entity.location?.condition),
     entity.organization?.territory,
-    entity.organization?.status,
+    optionLabel(ORGANIZATION_STATUS_OPTIONS, entity.organization?.status),
     entity.item?.itemType?.name,
   ];
   return facts.filter((fact): fact is string => Boolean(fact)).slice(0, 3);

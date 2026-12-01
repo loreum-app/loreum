@@ -133,7 +133,7 @@ export function EntityList({
                     {row.facts.map((fact) => (
                       <li
                         key={fact}
-                        className="rounded-md border px-2 py-0.5 text-xs capitalize text-muted-foreground"
+                        className="rounded-md border px-2 py-0.5 text-xs text-muted-foreground"
                       >
                         {fact}
                       </li>

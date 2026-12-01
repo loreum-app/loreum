@@ -23,6 +23,11 @@ import { EntityGallery } from "@/components/workspace/entity-gallery";
 import type { GalleryImage } from "@loreum/types";
 import { Users } from "lucide-react";
 import { EntityFacts, type FieldConfig } from "@/components/entity-facts";
+import {
+  CHARACTER_ROLE_OPTIONS,
+  CHARACTER_SPECIES_OPTIONS,
+  CHARACTER_STATUS_OPTIONS,
+} from "@/lib/entity-options";
 
 interface EntityHub {
   id: string;
@@ -79,37 +84,19 @@ interface EntityHub {
   }[];
 }
 
-const STATUS_OPTIONS = [
-  "alive",
-  "deceased",
-  "unknown",
-  "dormant",
-  "distributed",
-];
-const SPECIES_OPTIONS = ["human", "synth", "ai", "hybrid"];
-const ROLE_OPTIONS = [
-  "protagonist",
-  "antagonist",
-  "deuteragonist",
-  "supporting",
-  "minor",
-];
-
 const CHARACTER_FIELDS: FieldConfig[] = [
   {
     key: "status",
     label: "Status",
     type: "select",
-    capitalize: true,
-    options: STATUS_OPTIONS.map((o) => ({ value: o, label: o })),
+    options: CHARACTER_STATUS_OPTIONS,
     placeholder: "Select status",
   },
   {
     key: "species",
     label: "Species",
     type: "select",
-    capitalize: true,
-    options: SPECIES_OPTIONS.map((o) => ({ value: o, label: o })),
+    options: CHARACTER_SPECIES_OPTIONS,
     placeholder: "Select species",
   },
   {
@@ -122,8 +109,7 @@ const CHARACTER_FIELDS: FieldConfig[] = [
     key: "role",
     label: "Narrative Role",
     type: "select",
-    capitalize: true,
-    options: ROLE_OPTIONS.map((o) => ({ value: o, label: o })),
+    options: CHARACTER_ROLE_OPTIONS,
     placeholder: "Select role",
   },
 ];

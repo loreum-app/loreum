@@ -27,6 +27,14 @@ import {
   customFieldRows,
   type InfoboxRow,
 } from "@/components/wiki/parts";
+import {
+  CHARACTER_ROLE_OPTIONS,
+  CHARACTER_SPECIES_OPTIONS,
+  CHARACTER_STATUS_OPTIONS,
+  LOCATION_CONDITION_OPTIONS,
+  ORGANIZATION_STATUS_OPTIONS,
+  optionLabel,
+} from "@/lib/entity-options";
 
 /**
  * No worlds are rendered at build time; each page is rendered on its first
@@ -122,12 +130,22 @@ export default async function EntityArticlePage({ params }: Props) {
   const push = (label: string, value: string | null | undefined) => {
     if (value) builtIn.push({ label, value });
   };
-  push("Role", entity.character?.role);
-  push("Species", entity.character?.species);
+  push("Role", optionLabel(CHARACTER_ROLE_OPTIONS, entity.character?.role));
+  push(
+    "Species",
+    optionLabel(CHARACTER_SPECIES_OPTIONS, entity.character?.species),
+  );
   push("Age", entity.character?.age);
-  push("Status", entity.character?.status ?? entity.organization?.status);
+  push(
+    "Status",
+    optionLabel(CHARACTER_STATUS_OPTIONS, entity.character?.status) ??
+      optionLabel(ORGANIZATION_STATUS_OPTIONS, entity.organization?.status),
+  );
   push("Region", entity.location?.region);
-  push("Condition", entity.location?.condition);
+  push(
+    "Condition",
+    optionLabel(LOCATION_CONDITION_OPTIONS, entity.location?.condition),
+  );
   push("Ideology", entity.organization?.ideology);
   push("Territory", entity.organization?.territory);
   if (entity.organization?.parentOrg) {

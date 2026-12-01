@@ -30,6 +30,7 @@ import { EntityFacts, type FieldConfig } from "@/components/entity-facts";
 import { Combobox } from "@loreum/ui/combobox";
 import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 import { Building2, Users, X, Plus } from "lucide-react";
+import { ORGANIZATION_STATUS_OPTIONS } from "@/lib/entity-options";
 
 interface OrgMember {
   character: { entity: { id: string; name: string; slug: string } };
@@ -97,14 +98,12 @@ interface CharacterListItem {
   type: string;
 }
 
-const STATUS_OPTIONS = ["active", "dissolved", "underground", "emerging"];
 const ORGANIZATION_FIELDS: FieldConfig[] = [
   {
     key: "status",
     label: "Status",
     type: "select",
-    capitalize: true,
-    options: STATUS_OPTIONS.map((o) => ({ value: o, label: o })),
+    options: ORGANIZATION_STATUS_OPTIONS,
     placeholder: "Select status",
   },
   {
