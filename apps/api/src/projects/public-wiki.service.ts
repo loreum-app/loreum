@@ -458,6 +458,87 @@ export class PublicWikiService {
     return { plotlines, works };
   }
 
+  async plotlineArticle(slug: string, plotlineSlug: string) {
+    const project = await this.projects.findPublicBySlug(slug);
+    const plotline = await this.prisma.plotline.findFirst({
+      where: { projectId: project.id, slug: plotlineSlug },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        description: true,
+        thematicStatement: true,
+        parentPlotline: { select: { name: true, slug: true } },
+        childPlotlines: {
+          orderBy: { sortOrder: "asc" },
+          select: { name: true, slug: true },
+        },
+        plotPoints: {
+          orderBy: { sequenceNumber: "asc" },
+          select: {
+            id: true,
+            title: true,
+            label: true,
+            description: true,
+            sequenceNumber: true,
+            entities: { select: { entity: { select: entityRef } } },
+            location: { select: entityRef },
+            scene: { select: sceneRef },
+            timelineEvent: { select: { id: true, name: true, date: true } },
+          },
+        },
+      },
+    });
+    if (!plotline) throw new NotFoundException("Plotline not found");
+    return plotline;
+  }
+
+  /** A work with its chapters and scenes. Scene prose, scene style notes, and chapter notes are never selected. */
+  async workArticle(slug: string, workSlug: string) {
+    const project = await this.projects.findPublicBySlug(slug);
+    const work = await this.prisma.work.findFirst({
+      where: { projectId: project.id, slug: workSlug },
+      select: {
+        id: true,
+        title: true,
+        slug: true,
+        synopsis: true,
+        status: true,
+        chronologicalOrder: true,
+        releaseOrder: true,
+        chapters: {
+          orderBy: { sequenceNumber: "asc" },
+          select: {
+            id: true,
+            title: true,
+            sequenceNumber: true,
+            scenes: {
+              orderBy: { sequenceNumber: "asc" },
+              select: {
+                id: true,
+                title: true,
+                sequenceNumber: true,
+                description: true,
+                characters: {
+                  select: {
+                    isPov: true,
+                    role: true,
+                    entity: { select: entityRef },
+                  },
+                },
+                location: { select: entityRef },
+                timelineEvent: { select: { id: true, name: true, date: true } },
+                plotline: { select: { name: true, slug: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!work) throw new NotFoundException("Work not found");
+    return work;
+  }
+
   /**
    * A compact index of everything a reader can open, for in-browser search
    * and link previews. One request per world; no bodies, only excerpts.
@@ -465,42 +546,63 @@ export class PublicWikiService {
   async searchIndex(slug: string) {
     const project = await this.projects.findPublicBySlug(slug);
     const projectId = project.id;
-    const [entities, lore, events, plotlines, works] = await Promise.all([
-      this.prisma.entity.findMany({
-        where: { projectId },
-        orderBy: { name: "asc" },
-        select: {
-          ...entityRef,
-          item: { select: { itemType: { select: { name: true } } } },
-        },
-      }),
-      this.prisma.loreArticle.findMany({
-        where: { projectId },
-        orderBy: { title: "asc" },
-        select: {
-          id: true,
-          title: true,
-          slug: true,
-          category: true,
-          content: true,
-        },
-      }),
-      this.prisma.timelineEvent.findMany({
-        where: { projectId },
-        orderBy: { sortOrder: "asc" },
-        select: { id: true, name: true, date: true, description: true },
-      }),
-      this.prisma.plotline.findMany({
-        where: { projectId },
-        orderBy: { sortOrder: "asc" },
-        select: { id: true, name: true, slug: true, description: true },
-      }),
-      this.prisma.work.findMany({
-        where: { projectId },
-        orderBy: { releaseOrder: "asc" },
-        select: { id: true, title: true, slug: true, synopsis: true },
-      }),
-    ]);
+    const [entities, lore, events, plotlines, works, scenes] =
+      await Promise.all([
+        this.prisma.entity.findMany({
+          where: { projectId },
+          orderBy: { name: "asc" },
+          select: {
+            ...entityRef,
+            item: { select: { itemType: { select: { name: true } } } },
+          },
+        }),
+        this.prisma.loreArticle.findMany({
+          where: { projectId },
+          orderBy: { title: "asc" },
+          select: {
+            id: true,
+            title: true,
+            slug: true,
+            category: true,
+            content: true,
+          },
+        }),
+        this.prisma.timelineEvent.findMany({
+          where: { projectId },
+          orderBy: { sortOrder: "asc" },
+          select: { id: true, name: true, date: true, description: true },
+        }),
+        this.prisma.plotline.findMany({
+          where: { projectId },
+          orderBy: { sortOrder: "asc" },
+          select: { id: true, name: true, slug: true, description: true },
+        }),
+        this.prisma.work.findMany({
+          where: { projectId },
+          orderBy: { releaseOrder: "asc" },
+          select: { id: true, title: true, slug: true, synopsis: true },
+        }),
+        this.prisma.scene.findMany({
+          where: { chapter: { work: { projectId } } },
+          orderBy: [
+            { chapter: { work: { releaseOrder: "asc" } } },
+            { chapter: { sequenceNumber: "asc" } },
+            { sequenceNumber: "asc" },
+          ],
+          select: {
+            id: true,
+            title: true,
+            sequenceNumber: true,
+            description: true,
+            chapter: {
+              select: {
+                sequenceNumber: true,
+                work: { select: { title: true, slug: true } },
+              },
+            },
+          },
+        }),
+      ]);
 
     return [
       ...entities.map((entity) => ({
@@ -541,6 +643,14 @@ export class PublicWikiService {
         slug: work.slug,
         title: work.title,
         summary: excerpt(work.synopsis, 160),
+      })),
+      ...scenes.map((scene) => ({
+        kind: "scene" as const,
+        id: scene.id,
+        title: scene.title ?? `Scene ${scene.sequenceNumber}`,
+        workSlug: scene.chapter.work.slug,
+        label: `${scene.chapter.work.title}, chapter ${scene.chapter.sequenceNumber}`,
+        summary: excerpt(scene.description, 160),
       })),
     ];
   }

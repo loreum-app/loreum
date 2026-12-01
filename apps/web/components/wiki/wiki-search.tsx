@@ -2,7 +2,14 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { BookOpen, Clock, ScrollText, Search, Spline } from "lucide-react";
+import {
+  BookOpen,
+  Clapperboard,
+  Clock,
+  ScrollText,
+  Search,
+  Spline,
+} from "lucide-react";
 import type { WikiSearchEntry } from "@loreum/types";
 import { Dialog, DialogContent, DialogTitle } from "@loreum/ui/dialog";
 import { cn } from "@/lib/utils";
@@ -15,6 +22,7 @@ const KIND_LABEL: Record<WikiSearchEntry["kind"], string> = {
   event: "Event",
   plotline: "Plotline",
   work: "Work",
+  scene: "Scene",
 };
 
 const TYPE_LABEL = {
@@ -41,7 +49,9 @@ function ResultIcon({ entry }: { entry: WikiSearchEntry }) {
         ? Clock
         : entry.kind === "plotline"
           ? Spline
-          : BookOpen;
+          : entry.kind === "scene"
+            ? Clapperboard
+            : BookOpen;
   return (
     <span className="flex size-7 shrink-0 items-center justify-center rounded-md border bg-muted text-muted-foreground">
       <Icon aria-hidden className="size-3.5" />
@@ -52,7 +62,12 @@ function ResultIcon({ entry }: { entry: WikiSearchEntry }) {
 function detail(entry: WikiSearchEntry) {
   if (entry.kind === "entity")
     return entry.label ?? TYPE_LABEL[entry.entityType];
-  if ((entry.kind === "lore" || entry.kind === "event") && entry.label) {
+  if (
+    (entry.kind === "lore" ||
+      entry.kind === "event" ||
+      entry.kind === "scene") &&
+    entry.label
+  ) {
     return `${KIND_LABEL[entry.kind]} · ${entry.label}`;
   }
   return KIND_LABEL[entry.kind];

@@ -227,6 +227,8 @@ describe("Public wiki (integration)", () => {
         "/worlds/ashen-reach/timeline",
         "/worlds/ashen-reach/relationships",
         "/worlds/ashen-reach/storyboard",
+        "/worlds/ashen-reach/plotlines/the-unmapped-sea",
+        "/worlds/ashen-reach/works/the-cartographers-daughter",
       ]) {
         await get(path).expect(404);
       }
@@ -248,6 +250,8 @@ describe("Public wiki (integration)", () => {
           "/worlds/ashen-reach/timeline",
           "/worlds/ashen-reach/relationships",
           "/worlds/ashen-reach/storyboard",
+          "/worlds/ashen-reach/plotlines/the-unmapped-sea",
+          "/worlds/ashen-reach/works/the-cartographers-daughter",
         ].map(async (path) =>
           JSON.stringify((await get(path).expect(200)).body),
         ),
@@ -260,6 +264,181 @@ describe("Public wiki (integration)", () => {
         expect(body).not.toContain("Private chapter notes");
         expect(body).not.toMatch(/"(secrets|voiceNotes|styleNotes|ownerId)"/);
       }
+    });
+  });
+
+  describe("GET /worlds/:slug/plotlines/:plotlineSlug", () => {
+    it("returns the plotline with its plot points in sequence and their links", async () => {
+      const project = await seedWorld("PUBLIC");
+      const plotline = await prisma.plotline.findFirstOrThrow({
+        where: { slug: "the-unmapped-sea" },
+      });
+      const saltmere = await prisma.entity.findFirstOrThrow({
+        where: { slug: "saltmere" },
+      });
+      const scene = await prisma.scene.findFirstOrThrow({
+        where: { title: "A price in salt" },
+      });
+      const event = await prisma.timelineEvent.findFirstOrThrow({
+        where: { name: "Ilsa charts the coast" },
+      });
+      // Created out of order, so the response must sort by sequence.
+      await prisma.plotPoint.create({
+        data: {
+          plotlineId: plotline.id,
+          sequenceNumber: 3,
+          title: "The drowned towers",
+        },
+      });
+      await prisma.plotPoint.create({
+        data: {
+          plotlineId: plotline.id,
+          sequenceNumber: 2,
+          title: "Passage to Saltmere",
+          label: "rising action",
+          description: "Nyra names her price.",
+          locationId: saltmere.id,
+          sceneId: scene.id,
+          timelineEventId: event.id,
+        },
+      });
+      await prisma.plotline.create({
+        data: {
+          projectId: project.id,
+          name: "The Lantern Riots",
+          slug: "the-lantern-riots",
+          parentPlotlineId: plotline.id,
+        },
+      });
+
+      const res = await get(
+        "/worlds/ashen-reach/plotlines/the-unmapped-sea",
+      ).expect(200);
+
+      expect(res.body).toMatchObject({
+        name: "The Unmapped Sea",
+        slug: "the-unmapped-sea",
+        description: "Ilsa follows the last survey.",
+        thematicStatement: null,
+        parentPlotline: null,
+        childPlotlines: [
+          { name: "The Lantern Riots", slug: "the-lantern-riots" },
+        ],
+      });
+      expect(
+        res.body.plotPoints.map((p: { title: string }) => p.title),
+      ).toEqual([
+        "The sealed atlas",
+        "Passage to Saltmere",
+        "The drowned towers",
+      ]);
+      expect(res.body.plotPoints[0].entities).toEqual([
+        { entity: expect.objectContaining({ slug: "ilsa-vane" }) },
+      ]);
+      expect(res.body.plotPoints[1]).toMatchObject({
+        sequenceNumber: 2,
+        label: "rising action",
+        description: "Nyra names her price.",
+        location: expect.objectContaining({ slug: "saltmere" }),
+        scene: {
+          id: scene.id,
+          title: "A price in salt",
+          sequenceNumber: 1,
+          chapter: {
+            title: "Lanterns over Saltmere",
+            sequenceNumber: 1,
+            work: {
+              title: "The Cartographer's Daughter",
+              slug: "the-cartographers-daughter",
+            },
+          },
+        },
+        timelineEvent: {
+          id: event.id,
+          name: "Ilsa charts the coast",
+          date: "Year 1182 AR",
+        },
+      });
+    });
+
+    it("returns 404 for a plotline the world doesn't have", async () => {
+      await seedWorld("PUBLIC");
+      await get("/worlds/ashen-reach/plotlines/no-such-arc").expect(404);
+    });
+  });
+
+  describe("GET /worlds/:slug/works/:workSlug", () => {
+    it("returns the work with chapters and scenes in sequence, without prose or notes", async () => {
+      await seedWorld("PUBLIC");
+      const work = await prisma.work.findFirstOrThrow({
+        where: { slug: "the-cartographers-daughter" },
+      });
+      // Chapter 2 first and its scenes out of order, so sorting is tested.
+      await prisma.chapter.create({
+        data: {
+          workId: work.id,
+          title: "The drowned towers",
+          sequenceNumber: 2,
+          scenes: {
+            create: [
+              { sequenceNumber: 2, title: "Lit from within" },
+              {
+                sequenceNumber: 1,
+                description: "The survey reaches the coast.",
+              },
+            ],
+          },
+        },
+      });
+
+      const res = await get(
+        "/worlds/ashen-reach/works/the-cartographers-daughter",
+      ).expect(200);
+
+      expect(res.body).toMatchObject({
+        title: "The Cartographer's Daughter",
+        slug: "the-cartographers-daughter",
+        synopsis: "Book one.",
+        status: "concept",
+        chronologicalOrder: 1,
+        releaseOrder: 1,
+      });
+      expect(
+        res.body.chapters.map(
+          (c: {
+            title: string;
+            scenes: { title: string | null; sequenceNumber: number }[];
+          }) => [
+            c.title,
+            c.scenes.map((s) => s.title ?? `#${s.sequenceNumber}`),
+          ],
+        ),
+      ).toEqual([
+        ["Lanterns over Saltmere", ["A price in salt"]],
+        ["The drowned towers", ["#1", "Lit from within"]],
+      ]);
+      expect(res.body.chapters[0].scenes[0]).toMatchObject({
+        title: "A price in salt",
+        description: null,
+        location: expect.objectContaining({ slug: "saltmere" }),
+        timelineEvent: null,
+        plotline: { name: "The Unmapped Sea", slug: "the-unmapped-sea" },
+        characters: [
+          {
+            isPov: true,
+            role: null,
+            entity: expect.objectContaining({ slug: "ilsa-vane" }),
+          },
+        ],
+      });
+      expect(res.body.chapters[0]).not.toHaveProperty("notes");
+      expect(res.body.chapters[0].scenes[0]).not.toHaveProperty("content");
+      expect(res.body.chapters[0].scenes[0]).not.toHaveProperty("styleNotes");
+    });
+
+    it("returns 404 for a work the world doesn't have", async () => {
+      await seedWorld("PUBLIC");
+      await get("/worlds/ashen-reach/works/no-such-book").expect(404);
     });
   });
 
@@ -364,8 +543,16 @@ describe("Public wiki (integration)", () => {
         kind: "work",
         slug: "the-cartographers-daughter",
       });
-      // 5 entities, 1 lore article, 1 event, 1 plotline, 1 work.
-      expect(res.body).toHaveLength(9);
+      expect(byTitle("A price in salt")).toEqual({
+        kind: "scene",
+        id: expect.any(String),
+        title: "A price in salt",
+        workSlug: "the-cartographers-daughter",
+        label: "The Cartographer's Daughter, chapter 1",
+        summary: null,
+      });
+      // 5 entities, 1 lore article, 1 event, 1 plotline, 1 work, 1 scene.
+      expect(res.body).toHaveLength(10);
     });
   });
 

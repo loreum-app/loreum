@@ -1,7 +1,15 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import type { WikiOverview, WikiStoryboard } from "@loreum/types";
-import { wikiGet } from "@/lib/wiki-api";
+import Link from "next/link";
+import {
+  chapterPath,
+  plotPointPath,
+  plotlinePath,
+  scenePath,
+  wikiGet,
+  workPath,
+} from "@/lib/wiki-api";
 import { EntityLink } from "@/components/wiki/entity-link";
 import { WikiPageHeader, WikiSection } from "@/components/wiki/parts";
 
@@ -66,7 +74,14 @@ export default async function StoryboardPage({ params }: Props) {
                 id={`plotline-${plotline.slug}`}
                 className="scroll-mt-28"
               >
-                <h3 className="text-lg tracking-[-0.02em]">{plotline.name}</h3>
+                <h3 className="text-lg tracking-[-0.02em]">
+                  <Link
+                    href={plotlinePath(slug, plotline.slug)}
+                    className={linkClass}
+                  >
+                    {plotline.name}
+                  </Link>
+                </h3>
                 {plotline.thematicStatement && (
                   <p className="mt-1 border-l-2 border-signal/60 pl-3 text-sm italic text-muted-foreground">
                     {plotline.thematicStatement}
@@ -86,7 +101,16 @@ export default async function StoryboardPage({ params }: Props) {
                         </span>
                         <div className="min-w-0 text-sm">
                           <p className="font-medium">
-                            {point.title}
+                            <Link
+                              href={plotPointPath(
+                                slug,
+                                plotline.slug,
+                                point.id,
+                              )}
+                              className={linkClass}
+                            >
+                              {point.title}
+                            </Link>
                             {point.label && (
                               <span className="ml-2 text-xs font-normal text-muted-foreground">
                                 {point.label}
@@ -132,7 +156,14 @@ export default async function StoryboardPage({ params }: Props) {
                 className="scroll-mt-28"
               >
                 <div className="flex flex-wrap items-baseline gap-x-3">
-                  <h3 className="text-lg tracking-[-0.02em]">{work.title}</h3>
+                  <h3 className="text-lg tracking-[-0.02em]">
+                    <Link
+                      href={workPath(slug, work.slug)}
+                      className={linkClass}
+                    >
+                      {work.title}
+                    </Link>
+                  </h3>
                   <span className="eyebrow text-muted-foreground">
                     {STATUS[work.status] ?? work.status}
                   </span>
@@ -147,10 +178,19 @@ export default async function StoryboardPage({ params }: Props) {
                     {work.chapters.map((chapter) => (
                       <li key={chapter.id} className="rounded-xl border">
                         <p className="border-b px-4 py-2.5 text-sm font-medium">
-                          <span className="mr-2 font-mono text-xs text-muted-foreground">
-                            Chapter {chapter.sequenceNumber}
-                          </span>
-                          {chapter.title}
+                          <Link
+                            href={chapterPath(
+                              slug,
+                              work.slug,
+                              chapter.sequenceNumber,
+                            )}
+                            className="hover:underline"
+                          >
+                            <span className="mr-2 font-mono text-xs text-muted-foreground">
+                              Chapter {chapter.sequenceNumber}
+                            </span>
+                            {chapter.title}
+                          </Link>
                         </p>
                         {chapter.scenes.length > 0 && (
                           <ol className="divide-y">
@@ -160,8 +200,13 @@ export default async function StoryboardPage({ params }: Props) {
                                 className="flex flex-wrap items-baseline gap-x-4 gap-y-1 px-4 py-2.5 text-sm"
                               >
                                 <span className="min-w-0 flex-1">
-                                  {scene.title ??
-                                    `Scene ${scene.sequenceNumber}`}
+                                  <Link
+                                    href={scenePath(slug, work.slug, scene.id)}
+                                    className={linkClass}
+                                  >
+                                    {scene.title ??
+                                      `Scene ${scene.sequenceNumber}`}
+                                  </Link>
                                 </span>
                                 {scene.characters.length > 0 && (
                                   <span className="text-xs text-muted-foreground">

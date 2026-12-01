@@ -149,4 +149,25 @@ export class PublicWikiController {
   getStoryboard(@Param("slug") slug: string) {
     return this.wiki.storyboard(slug);
   }
+
+  @Get("plotlines/:plotlineSlug")
+  @ApiOperation({
+    summary:
+      "Public plotline: plot points in order with their entities, location, scene, and timeline event",
+  })
+  getPlotline(
+    @Param("slug") slug: string,
+    @Param("plotlineSlug") plotlineSlug: string,
+  ) {
+    return this.wiki.plotlineArticle(slug, plotlineSlug);
+  }
+
+  @Get("works/:workSlug")
+  @ApiOperation({
+    summary:
+      "Public work: chapters and scenes in order, without scene prose or private notes",
+  })
+  getWork(@Param("slug") slug: string, @Param("workSlug") workSlug: string) {
+    return this.wiki.workArticle(slug, workSlug);
+  }
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { plotlinePath, scenePath, workPath } from "@/lib/wiki-api";
 import { createContext, useCallback, useContext, useRef } from "react";
 import type { WikiSearchEntry } from "@loreum/types";
 
@@ -63,9 +64,11 @@ export function entryHref(worldSlug: string, entry: WikiSearchEntry) {
     case "event":
       return `${base}/timeline#event-${entry.id}`;
     case "plotline":
-      return `${base}/storyboard#plotline-${entry.slug}`;
+      return plotlinePath(worldSlug, entry.slug);
     case "work":
-      return `${base}/storyboard#work-${entry.slug}`;
+      return workPath(worldSlug, entry.slug);
+    case "scene":
+      return scenePath(worldSlug, entry.workSlug, entry.id);
   }
 }
 

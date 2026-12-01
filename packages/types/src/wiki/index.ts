@@ -270,6 +270,63 @@ export interface WikiStoryboard {
   }[];
 }
 
+export interface WikiEventRef {
+  id: string;
+  name: string;
+  date: string;
+}
+
+export interface WikiPlotlineArticle {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  thematicStatement: string | null;
+  parentPlotline: { name: string; slug: string } | null;
+  childPlotlines: { name: string; slug: string }[];
+  plotPoints: {
+    id: string;
+    title: string;
+    label: string | null;
+    description: string | null;
+    sequenceNumber: number;
+    entities: { entity: WikiEntityRef }[];
+    location: WikiEntityRef | null;
+    scene: WikiSceneRef | null;
+    timelineEvent: WikiEventRef | null;
+  }[];
+}
+
+/** A work with chapters and scenes. Scene prose, style notes, and chapter notes are never included. */
+export interface WikiWorkArticle {
+  id: string;
+  title: string;
+  slug: string;
+  synopsis: string | null;
+  status: string;
+  chronologicalOrder: number;
+  releaseOrder: number;
+  chapters: {
+    id: string;
+    title: string;
+    sequenceNumber: number;
+    scenes: {
+      id: string;
+      title: string | null;
+      sequenceNumber: number;
+      description: string | null;
+      characters: {
+        isPov: boolean;
+        role: string | null;
+        entity: WikiEntityRef;
+      }[];
+      location: WikiEntityRef | null;
+      timelineEvent: WikiEventRef | null;
+      plotline: { name: string; slug: string } | null;
+    }[];
+  }[];
+}
+
 export type WikiSearchEntry =
   | {
       kind: "entity";
@@ -309,5 +366,14 @@ export type WikiSearchEntry =
       id: string;
       slug: string;
       title: string;
+      summary: string | null;
+    }
+  | {
+      kind: "scene";
+      id: string;
+      title: string;
+      /** The work the scene belongs to; scenes are sections of the work page. */
+      workSlug: string;
+      label: string;
       summary: string | null;
     };

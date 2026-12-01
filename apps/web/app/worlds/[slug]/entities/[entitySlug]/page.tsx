@@ -7,7 +7,13 @@ import type {
   WikiOverview,
   WikiSceneRef,
 } from "@loreum/types";
-import { wikiGet } from "@/lib/wiki-api";
+import {
+  plotPointPath,
+  plotlinePath,
+  scenePath,
+  wikiGet,
+  workPath,
+} from "@/lib/wiki-api";
 import { EntityLink } from "@/components/wiki/entity-link";
 import { EntityPortrait, EntityThumb } from "@/components/wiki/entity-image";
 import { RichText } from "@/components/wiki/rich-text";
@@ -302,14 +308,20 @@ export default async function EntityArticlePage({ params }: Props) {
                     className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2.5 text-sm"
                   >
                     <Link
-                      href={`${base}/storyboard#work-${scene.chapter.work.slug}`}
+                      href={scenePath(slug, scene.chapter.work.slug, scene.id)}
                       className="font-medium underline decoration-signal/60 underline-offset-[3px]"
                     >
                       {sceneLabel(scene)}
                     </Link>
                     <span className="text-muted-foreground">
-                      {scene.chapter.work.title}, chapter{" "}
-                      {scene.chapter.sequenceNumber}: {scene.chapter.title}
+                      <Link
+                        href={workPath(slug, scene.chapter.work.slug)}
+                        className="underline decoration-signal/40 underline-offset-[3px] hover:text-foreground"
+                      >
+                        {scene.chapter.work.title}
+                      </Link>
+                      , chapter {scene.chapter.sequenceNumber}:{" "}
+                      {scene.chapter.title}
                     </span>
                     {pov && (
                       <span className="rounded-full border border-signal/60 px-2 py-px text-[10px] font-medium uppercase tracking-wider">
@@ -335,14 +347,24 @@ export default async function EntityArticlePage({ params }: Props) {
                     </span>
                     <div className="min-w-0">
                       <Link
-                        href={`${base}/storyboard#plotline-${plotPoint.plotline.slug}`}
+                        href={plotPointPath(
+                          slug,
+                          plotPoint.plotline.slug,
+                          plotPoint.id,
+                        )}
                         className="font-medium underline decoration-signal/60 underline-offset-[3px]"
                       >
                         {plotPoint.title}
                       </Link>
                       <span className="text-muted-foreground">
                         {" "}
-                        in {plotPoint.plotline.name}
+                        in{" "}
+                        <Link
+                          href={plotlinePath(slug, plotPoint.plotline.slug)}
+                          className="underline decoration-signal/40 underline-offset-[3px] hover:text-foreground"
+                        >
+                          {plotPoint.plotline.name}
+                        </Link>
                         {plotPoint.label ? ` (${plotPoint.label})` : ""}
                       </span>
                     </div>
