@@ -38,14 +38,20 @@ export type LedgerModel =
  * The order of a parent's children, recorded as one ledger entry per reorder
  * so one undo restores the whole previous order. Targeted at the parent:
  * WorkOutline at a work (its chapter order and which chapter each scene is in,
- * in what position), PlotlineOutline at a plotline (its plot point order).
+ * in what position), PlotlineOutline at a plotline (its plot point order),
+ * LoreCategoryOrder at a project (its lore category order).
  * Snapshots hold only the ordering columns, so undoing a reorder never touches
  * titles or prose edited since.
  */
-export type OutlineModel = "WorkOutline" | "PlotlineOutline";
+export type OutlineModel =
+  "WorkOutline" | "PlotlineOutline" | "LoreCategoryOrder";
 
 export function isOutlineModel(model: string): model is OutlineModel {
-  return model === "WorkOutline" || model === "PlotlineOutline";
+  return (
+    model === "WorkOutline" ||
+    model === "PlotlineOutline" ||
+    model === "LoreCategoryOrder"
+  );
 }
 
 export type Table =
@@ -312,6 +318,7 @@ const MAIN_TABLE: Record<LedgerModel, Table> = {
   Project: "project",
   WorkOutline: "work",
   PlotlineOutline: "plotline",
+  LoreCategoryOrder: "project",
 };
 
 /** Join rows a record owns: an UPDATE reversal replaces the whole set. */
@@ -523,6 +530,7 @@ async function captureOwnRows(
     }
     case "WorkOutline":
     case "PlotlineOutline":
+    case "LoreCategoryOrder":
       return outlineRows(tx, ref);
   }
 }
@@ -532,6 +540,19 @@ async function captureOwnRows(
  * is gone.
  */
 async function outlineRows(tx: Tx, ref: RecordRef): Promise<TableRows | null> {
+  if (ref.model === "LoreCategoryOrder") {
+    const project = await tx.project.findUnique({
+      where: { id: ref.targetId },
+      select: { id: true },
+    });
+    if (!project) return null;
+    const loreCategory = await tx.loreCategory.findMany({
+      where: { projectId: project.id },
+      select: { id: true, sortOrder: true },
+      orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
+    });
+    return { loreCategory };
+  }
   if (ref.model === "WorkOutline") {
     const work = await tx.work.findFirst({
       where: { id: ref.targetId, projectId: ref.projectId },
@@ -571,6 +592,15 @@ async function outlineLabels(
 ): Promise<Record<string, string>> {
   const labels: Record<string, string> = {};
   const ids = (table: Table) => (rows[table] ?? []).map((r) => String(r.id));
+  if (ref.model === "LoreCategoryOrder") {
+    for (const c of await tx.loreCategory.findMany({
+      where: { id: { in: ids("loreCategory") } },
+      select: { id: true, name: true },
+    })) {
+      labels[c.id] = c.name;
+    }
+    return labels;
+  }
   if (ref.model === "WorkOutline") {
     const work = await tx.work.findUnique({
       where: { id: ref.targetId },
@@ -986,6 +1016,18 @@ function bySequence(a: Row, b: Row): number {
  */
 function outlineView(snapshot: RecordSnapshot): Row {
   const name = (id: unknown) => labelOf(snapshot, id);
+  if (snapshot.model === "LoreCategoryOrder") {
+    return {
+      name: "Lore category order",
+      categories: [...(snapshot.rows.loreCategory ?? [])]
+        .sort(
+          (a, b) =>
+            Number(a.sortOrder) - Number(b.sortOrder) ||
+            String(a.id).localeCompare(String(b.id)),
+        )
+        .map((c) => name(c.id)),
+    };
+  }
   if (snapshot.model === "PlotlineOutline") {
     return {
       name: name(snapshot.targetId),

@@ -18,6 +18,7 @@ describe("Lore organization: categories, hierarchy, and infobox (integration)", 
   let authCookie: string;
   let csrfToken: string;
   let projectSlug: string;
+  let projectId: string;
 
   beforeAll(async () => {
     ({ app, prisma, module } = await createTestApp());
@@ -39,6 +40,7 @@ describe("Lore organization: categories, hierarchy, and infobox (integration)", 
       .set("x-csrf-token", csrfToken)
       .send({ name: "Lore World" });
     projectSlug = res.body.slug;
+    projectId = res.body.id;
   });
 
   function call(method: Method, path: string, body?: object) {
@@ -186,6 +188,112 @@ describe("Lore organization: categories, hierarchy, and infobox (integration)", 
       const restored = await call("get", `/lore/${article.slug}`).expect(200);
       expect(restored.body.category).toBe("History");
       expect((await categories()).map((c) => c.name)).toEqual(["History"]);
+    });
+  });
+
+  describe("reordering categories", () => {
+    async function createCategories(...names: string[]) {
+      const ids: string[] = [];
+      for (const name of names) {
+        const res = await call("post", "/lore-categories", { name }).expect(
+          201,
+        );
+        ids.push(res.body.id as string);
+      }
+      return ids;
+    }
+
+    async function orderEntries() {
+      const res = await call(
+        "get",
+        `/history?targetModel=LoreCategoryOrder&targetId=${projectId}`,
+      ).expect(200);
+      return res.body.entries as {
+        id: string;
+        operation: string;
+        beforeData: unknown;
+        afterData: unknown;
+      }[];
+    }
+
+    const names = async () => (await categories()).map((c) => c.name);
+
+    it("records a reorder as one ledger entry for the whole order", async () => {
+      const [a, b, c] = await createCategories("A", "B", "C");
+
+      await call("put", "/lore-categories/order", {
+        categoryIds: [c, b, a],
+      }).expect(200);
+
+      expect(await orderEntries()).toEqual([
+        expect.objectContaining({
+          operation: "UPDATE",
+          beforeData: {
+            name: "Lore category order",
+            categories: ["A", "B", "C"],
+          },
+          afterData: {
+            name: "Lore category order",
+            categories: ["C", "B", "A"],
+          },
+        }),
+      ]);
+      const categoryUpdates = await call(
+        "get",
+        "/history?targetModel=LoreCategory",
+      ).expect(200);
+      expect(
+        categoryUpdates.body.entries.map(
+          (e: { operation: string }) => e.operation,
+        ),
+      ).toEqual(["CREATE", "CREATE", "CREATE"]);
+    });
+
+    it("restores the whole previous order with one undo", async () => {
+      const [a, b, c, d] = await createCategories("A", "B", "C", "D");
+      await call("put", "/lore-categories/order", {
+        categoryIds: [d, c, a, b],
+      }).expect(200);
+
+      const [entry] = await orderEntries();
+      await call("post", `/history/${entry!.id}/undo`).expect(200);
+
+      expect(await names()).toEqual(["A", "B", "C", "D"]);
+    });
+
+    it("refuses to undo a reorder after a later reorder, keeping the later order", async () => {
+      const [a, b, c] = await createCategories("A", "B", "C");
+      await call("put", "/lore-categories/order", {
+        categoryIds: [b, a, c],
+      }).expect(200);
+      await call("put", "/lore-categories/order", {
+        categoryIds: [c, b, a],
+      }).expect(200);
+
+      const entries = await orderEntries();
+      const first = entries[entries.length - 1]!;
+      const res = await call("post", `/history/${first.id}/undo`).expect(409);
+
+      expect(res.body.message).toBe(
+        "This item was changed after this entry; undo the later change first.",
+      );
+      expect(await names()).toEqual(["C", "B", "A"]);
+    });
+
+    it("refuses to undo a reorder after a category was added", async () => {
+      const [a, b] = await createCategories("A", "B");
+      await call("put", "/lore-categories/order", {
+        categoryIds: [b, a],
+      }).expect(200);
+      await createCategories("C");
+
+      const [entry] = await orderEntries();
+      const res = await call("post", `/history/${entry!.id}/undo`).expect(409);
+
+      expect(res.body.message).toBe(
+        "This reorder can't be undone: the order changed after it (items were moved, added, or removed). Undo the later change first.",
+      );
+      expect(await names()).toEqual(["B", "A", "C"]);
     });
   });
 

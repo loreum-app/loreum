@@ -10,7 +10,7 @@ import {
   LedgerWriter,
 } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
-import { Tx } from "../audit/record-snapshot";
+import { lockRecord, Tx } from "../audit/record-snapshot";
 import { CATEGORY_NAME_MAX } from "./dto/lore-category.dto";
 
 const categorySelect = { id: true, name: true, sortOrder: true } as const;
@@ -83,14 +83,21 @@ export class LoreCategoriesService {
   }
 
   /**
-   * Puts the categories in the given order. The list must name every category
-   * of the project exactly once, so a client working from a stale list gets a
-   * conflict instead of silently misplacing a category it never saw. Only
-   * categories whose position changes are written, one ledger entry each.
+   * Puts the categories in the given order as one undoable change: a single
+   * LoreCategoryOrder ledger entry, so one undo restores the whole previous
+   * order. The list must name every category of the project exactly once, so
+   * a client working from a stale list gets a conflict instead of silently
+   * misplacing a category it never saw.
    */
   async reorder(projectId: string, ids: string[], audit?: AuditContext) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
       await lockCategoryNames(tx, projectId);
+      const before = await ledger.capture(
+        projectId,
+        "LoreCategoryOrder",
+        projectId,
+        "update",
+      );
       const current = await tx.loreCategory.findMany({
         where: { projectId },
         select: { id: true, sortOrder: true },
@@ -107,35 +114,21 @@ export class LoreCategoriesService {
       }
 
       const position = new Map(current.map((c) => [c.id, c.sortOrder]));
-      const moved = ids
-        .map((id, index) => ({ id, index }))
-        .filter(({ id, index }) => position.get(id) !== index)
-        // Lock in a fixed order so two reorders cannot deadlock.
-        .sort((a, b) => a.id.localeCompare(b.id));
-
-      const before = new Map<
-        string,
-        Awaited<ReturnType<LedgerWriter["capture"]>>
-      >();
-      for (const { id } of moved) {
-        before.set(
-          id,
-          await ledger.capture(projectId, "LoreCategory", id, "update"),
-        );
-      }
-      for (const { id, index } of moved) {
+      for (const [index, id] of ids.entries()) {
+        if (position.get(id) === index) continue;
         await tx.loreCategory.update({
           where: { id },
           data: { sortOrder: index },
         });
-        await ledger.record({
-          projectId,
-          operation: "UPDATE",
-          model: "LoreCategory",
-          targetId: id,
-          before: before.get(id) ?? null,
-        });
       }
+
+      await ledger.record({
+        projectId,
+        operation: "UPDATE",
+        model: "LoreCategoryOrder",
+        targetId: projectId,
+        before,
+      });
     });
     return this.list(projectId);
   }
@@ -150,6 +143,8 @@ export class LoreCategoriesService {
         id,
         "delete",
       );
+      // Removing a category changes the order a reorder undo would restore.
+      await lockCategoryOrder(tx, projectId);
       await tx.loreCategory.delete({ where: { id } });
       await ledger.record({
         projectId,
@@ -188,6 +183,8 @@ export class LoreCategoriesService {
     projectId: string,
     name: string,
   ) {
+    // Adding a category changes the order a reorder undo would restore.
+    await lockCategoryOrder(tx, projectId);
     const last = await tx.loreCategory.findFirst({
       where: { projectId },
       orderBy: { sortOrder: "desc" },
@@ -251,8 +248,23 @@ function findByName(db: Tx, projectId: string, name: string) {
 /**
  * Serializes category creation, renames, and reordering within a project, so
  * two writers cannot both find a name free (ignoring case) and both take it.
+ * Taken before the category order lock.
  */
 async function lockCategoryNames(tx: Tx, projectId: string): Promise<void> {
   const key = `lore-categories:${projectId}`;
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+}
+
+/**
+ * The lock of the project's category order (the LoreCategoryOrder record).
+ * Every write that adds, removes, or moves a category takes it, as an undo
+ * of a reorder does, so an undo never runs against an order that is
+ * changing.
+ */
+function lockCategoryOrder(tx: Tx, projectId: string): Promise<void> {
+  return lockRecord(tx, {
+    projectId,
+    model: "LoreCategoryOrder",
+    targetId: projectId,
+  });
 }
