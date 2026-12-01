@@ -5,12 +5,12 @@ import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { api, ApiError } from "@/lib/api";
-import { changedFieldValues, type FieldValues } from "@/lib/field-values";
+import type { FieldValues } from "@/lib/field-values";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import {
-  EntityTags,
+  FactsPanel,
   RelationshipsSection,
   TimelineSection,
   LoreSection,
@@ -23,10 +23,12 @@ import { LinkedFromSection } from "@/components/references/linked-from";
 import { LoadFailure } from "@/components/load-failure";
 import { EntityHeader } from "@/components/workspace/entity-header";
 import { EntityRecord } from "@/components/workspace/entity-record";
-import { EntityGallery } from "@/components/workspace/entity-gallery";
+import { GallerySection } from "@/components/workspace/gallery-section";
+import { TagsSection } from "@/components/workspace/tags-section";
+import { sectionDraftKey } from "@/components/workspace/section-edit";
 import type { GalleryImage } from "@loreum/types";
 import { WorkspaceSection } from "@/components/workspace/section";
-import { EntityFacts, type FieldConfig } from "@/components/entity-facts";
+import type { FieldConfig } from "@/components/entity-facts";
 import { Combobox } from "@loreum/ui/combobox";
 import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 import { Building2, Users, X, Plus } from "lucide-react";
@@ -132,26 +134,12 @@ export default function OrganizationDetailPage() {
   const [historyKey, setHistoryKey] = useState(0);
   // Bumped to refetch after a relationship is edited or deleted.
   const [reloadKey, setReloadKey] = useState(0);
-  const [editing, setEditing] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const [editName, setEditName] = useState("");
-  const [editSummary, setEditSummary] = useState("");
-  const [editDescription, setEditDescription] = useState("");
-  const [editBackstory, setEditBackstory] = useState("");
-  const [editSecrets, setEditSecrets] = useState("");
-  const [editNotes, setEditNotes] = useState("");
-  const [editStatus, setEditStatus] = useState("");
-  const [editTerritory, setEditTerritory] = useState("");
-  const [editIdeology, setEditIdeology] = useState("");
-  const [editCustomFields, setEditCustomFields] = useState<FieldValues>({});
-  const [customFieldKeys, setCustomFieldKeys] = useState<string[]>([]);
 
   const [characters, setCharacters] = useState<CharacterListItem[]>([]);
   const [addMemberSlug, setAddMemberSlug] = useState("");
   const [addMemberRole, setAddMemberRole] = useState("");
   const [addingMember, setAddingMember] = useState(false);
+  const [memberError, setMemberError] = useState<string | null>(null);
   const { openCreate, dialog: pickerCreateDialog } = usePickerCreate(
     params.slug,
   );
@@ -187,64 +175,26 @@ export default function OrganizationDetailPage() {
       .finally(() => setLoading(false));
   }, [params.slug, params.entitySlug, router, reloadKey]);
 
-  const startEditing = () => {
+  /**
+   * Saves one section's fields. Rejects on failure so the section shows the
+   * error and keeps its form open.
+   */
+  const patch = async (body: Record<string, unknown>) => {
     if (!entity) return;
-    setEditName(entity.name);
-    setEditSummary(entity.summary ?? "");
-    setEditDescription(entity.description ?? "");
-    setEditBackstory(entity.backstory ?? "");
-    setEditSecrets(entity.secrets ?? "");
-    setEditNotes(entity.notes ?? "");
-    setEditStatus(entity.organization?.status ?? "");
-    setEditTerritory(entity.organization?.territory ?? "");
-    setEditIdeology(entity.organization?.ideology ?? "");
-    setEditCustomFields(entity.organization?.customFields ?? {});
-    setEditing(true);
-  };
-
-  const handleSave = async () => {
-    if (!entity) return;
-    setSaving(true);
-    setError(null);
-    const customFields = changedFieldValues(
-      customFieldKeys,
-      entity.organization?.customFields ?? {},
-      editCustomFields,
+    const updated = await api<EntityHub>(
+      `/projects/${params.slug}/entities/${entity.slug}`,
+      { method: "PATCH", body: JSON.stringify(body) },
     );
-    try {
-      const updated = await api<EntityHub>(
-        `/projects/${params.slug}/entities/${entity.slug}`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({
-            name: editName.trim(),
-            summary: editSummary.trim() || null,
-            description: editDescription.trim() || null,
-            backstory: editBackstory.trim() || null,
-            secrets: editSecrets.trim() || null,
-            notes: editNotes.trim() || null,
-            organization: {
-              status: editStatus || null,
-              territory: editTerritory.trim() || null,
-              ideology: editIdeology.trim() || null,
-              ...(Object.keys(customFields).length > 0 && { customFields }),
-            },
-          }),
-        },
+    setEntity(updated);
+    setHistoryKey((k) => k + 1);
+    if (updated.slug !== params.entitySlug) {
+      router.replace(
+        `/projects/${params.slug}/entities/organizations/${updated.slug}`,
       );
-      setEntity(updated);
-      setEditing(false);
-      setHistoryKey((k) => k + 1);
-      if (updated.slug !== params.entitySlug)
-        router.replace(
-          `/projects/${params.slug}/entities/organizations/${updated.slug}`,
-        );
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to save");
-    } finally {
-      setSaving(false);
     }
   };
+  const saveOrganization = (fields: Record<string, unknown>) =>
+    patch({ organization: fields });
 
   const handleDelete = async () => {
     if (!entity) return;
@@ -258,7 +208,7 @@ export default function OrganizationDetailPage() {
   const handleAddMember = async () => {
     if (!entity || !addMemberSlug) return;
     setAddingMember(true);
-    setError(null);
+    setMemberError(null);
     try {
       const updated = await api<EntityHub>(
         `/projects/${params.slug}/entities/${entity.slug}/members`,
@@ -275,7 +225,9 @@ export default function OrganizationDetailPage() {
       setAddMemberRole("");
       setHistoryKey((k) => k + 1);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to add member");
+      setMemberError(
+        err instanceof ApiError ? err.message : "Failed to add member",
+      );
     } finally {
       setAddingMember(false);
     }
@@ -283,7 +235,7 @@ export default function OrganizationDetailPage() {
 
   const handleRemoveMember = async (characterSlug: string) => {
     if (!entity) return;
-    setError(null);
+    setMemberError(null);
     try {
       await api(
         `/projects/${params.slug}/entities/${entity.slug}/members/${characterSlug}`,
@@ -292,7 +244,7 @@ export default function OrganizationDetailPage() {
       setReloadKey((k) => k + 1);
       setHistoryKey((k) => k + 1);
     } catch (err) {
-      setError(
+      setMemberError(
         err instanceof ApiError ? err.message : "Failed to remove member",
       );
     }
@@ -328,18 +280,34 @@ export default function OrganizationDetailPage() {
   const members = entity.organization?.members ?? [];
 
   const parentOrg = entity.organization?.parentOrg;
+  const parentRows = parentOrg
+    ? [
+        {
+          label: "Parent",
+          value: (
+            <Link
+              href={`/projects/${params.slug}/entities/organizations/${parentOrg.entity.slug}`}
+              className="hover:underline"
+            >
+              {parentOrg.entity.name}
+            </Link>
+          ),
+        },
+      ]
+    : [];
+
+  const draftKey = (section: string) =>
+    sectionDraftKey(params.slug, entity.id, section);
 
   return (
     <EntityRecord
-      railLabel="Charter"
       gallery={
-        <EntityGallery
+        <GallerySection
           projectSlug={params.slug}
           entitySlug={entity.slug}
           entityName={entity.name}
           icon={Building2}
           gallery={entity.gallery}
-          editing={editing}
           onChange={(gallery) => {
             setEntity((current) => current && { ...current, gallery });
             setHistoryKey((k) => k + 1);
@@ -348,109 +316,77 @@ export default function OrganizationDetailPage() {
       }
       header={
         <EntityHeader
+          projectSlug={params.slug}
           kind="Organization"
           name={entity.name}
-          editName={editName}
-          onEditNameChange={setEditName}
-          editing={editing}
-          saving={saving}
-          onEdit={startEditing}
-          onSave={handleSave}
-          onCancel={() => {
-            setEditing(false);
-            setError(null);
-          }}
+          summary={entity.summary}
+          draftKey={draftKey("header")}
+          onSave={patch}
           onDelete={handleDelete}
-          error={error}
-          lede={
-            <RichTextSection
-              title="Summary"
-              value={entity.summary}
-              editing={editing}
-              editValue={editSummary}
-              onEditChange={setEditSummary}
-              rows={3}
-              placeholder="A brief summary..."
-              isSummary
+          tags={
+            <TagsSection
+              projectSlug={params.slug}
+              tags={entity.entityTags.map((t) => t.tag)}
+              draftKey={draftKey("tags")}
+              onSave={(tags) => patch({ tags })}
+              className="mt-3"
             />
           }
-          tags={<EntityTags tags={entity.entityTags} />}
         />
       }
       rail={
-        <>
-          <EntityFacts
-            fields={ORGANIZATION_FIELDS}
-            values={
-              editing
-                ? { status: editStatus, territory: editTerritory }
-                : {
-                    status: entity.organization?.status,
-                    territory: entity.organization?.territory,
-                  }
-            }
-            editing={editing}
-            onChange={(key, value) => {
-              if (key === "status") setEditStatus(value);
-              if (key === "territory") setEditTerritory(value);
-            }}
-            extraRows={
-              parentOrg
-                ? [
-                    {
-                      label: "Parent",
-                      value: (
-                        <Link
-                          href={`/projects/${params.slug}/entities/organizations/${parentOrg.entity.slug}`}
-                          className="hover:underline"
-                        >
-                          {parentOrg.entity.name}
-                        </Link>
-                      ),
-                    },
-                  ]
-                : []
-            }
-          />
+        <FactsPanel
+          label="Charter"
+          fields={ORGANIZATION_FIELDS}
+          values={{
+            status: entity.organization?.status,
+            territory: entity.organization?.territory,
+          }}
+          draftKey={draftKey("facts")}
+          onSave={saveOrganization}
+          extraRows={parentRows}
+        >
           <CustomFieldsSection
             projectSlug={params.slug}
             entityType="ORGANIZATION"
             customFields={entity.organization?.customFields ?? {}}
-            editing={editing}
-            editCustomFields={editCustomFields}
-            onEditCustomFieldsChange={setEditCustomFields}
-            onSchemaKeysChange={setCustomFieldKeys}
+            draftKey={draftKey("custom-fields")}
+            onSave={(customFields: FieldValues) =>
+              saveOrganization({ customFields })
+            }
           />
-        </>
+        </FactsPanel>
       }
     >
       <RichTextSection
         title="Description"
         value={entity.description}
-        editing={editing}
-        editValue={editDescription}
-        onEditChange={setEditDescription}
+        draftKey={draftKey("description")}
+        onSave={(description) => patch({ description })}
         placeholder="Detailed description..."
       />
       <RichTextSection
         title="Ideology"
         value={entity.organization?.ideology ?? null}
-        editing={editing}
-        editValue={editIdeology}
-        onEditChange={setEditIdeology}
+        draftKey={draftKey("ideology")}
+        onSave={(ideology) => saveOrganization({ ideology })}
         rows={3}
         placeholder="Core ideology or mission..."
       />
       <RichTextSection
         title="Backstory"
         value={entity.backstory}
-        editing={editing}
-        editValue={editBackstory}
-        onEditChange={setEditBackstory}
+        draftKey={draftKey("backstory")}
+        onSave={(backstory) => patch({ backstory })}
         placeholder="Organization history..."
       />
 
       <WorkspaceSection title="Members" icon={Users} count={members.length}>
+        {memberError && (
+          <p role="alert" className="mb-3 text-sm text-destructive">
+            {memberError}
+          </p>
+        )}
         {members.length > 0 && (
           <ul className="mb-4 divide-y rounded-xl border">
             {members.map((m) => (
@@ -547,9 +483,8 @@ export default function OrganizationDetailPage() {
       <RichTextSection
         title="Secrets"
         value={entity.secrets}
-        editing={editing}
-        editValue={editSecrets}
-        onEditChange={setEditSecrets}
+        draftKey={draftKey("secrets")}
+        onSave={(secrets) => patch({ secrets })}
         rows={4}
         placeholder="Hidden information..."
         privateNote="Private. Never shown on the public wiki."
@@ -557,9 +492,8 @@ export default function OrganizationDetailPage() {
       <RichTextSection
         title="Notes"
         value={entity.notes}
-        editing={editing}
-        editValue={editNotes}
-        onEditChange={setEditNotes}
+        draftKey={draftKey("notes")}
+        onSave={(notes) => patch({ notes })}
         rows={4}
         placeholder="Personal notes..."
       />

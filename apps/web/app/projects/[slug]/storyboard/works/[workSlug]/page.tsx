@@ -60,6 +60,7 @@ import { LoadFailure } from "@/components/load-failure";
 import { InlineReferences } from "@/components/references/inline-references";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { EntityRecord } from "@/components/workspace/entity-record";
+import { SignalPanel } from "@/components/signal-panel";
 import { WorkspaceSection } from "@/components/workspace/section";
 import { DraftStatusChip } from "@/components/storyboard/draft-status-chip";
 import { RecordHeader } from "@/components/storyboard/record-header";
@@ -678,7 +679,10 @@ export default function WorkDetailPage() {
   const chapterIds = shown.map((c) => chapterKey(c.chapterId));
 
   return (
-    <EntityRecord header={header} railLabel="Details" rail={rail}>
+    <EntityRecord
+      header={header}
+      rail={<SignalPanel label="Details">{rail}</SignalPanel>}
+    >
       <WorkspaceSection title="Synopsis" icon={FileText}>
         {editing ? (
           <ReferenceTextarea

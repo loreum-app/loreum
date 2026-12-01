@@ -4,16 +4,7 @@ import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
-import { Label } from "@loreum/ui/label";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@loreum/ui/select";
-import {
-  EntityTags,
   RelationshipsSection,
   TimelineSection,
   LoreSection,
@@ -25,21 +16,17 @@ import { LinkedFromSection } from "@/components/references/linked-from";
 import { LoadFailure } from "@/components/load-failure";
 import { EntityHeader } from "@/components/workspace/entity-header";
 import { EntityRecord } from "@/components/workspace/entity-record";
-import { FieldList } from "@/components/fields/field-list";
 import { PackageOpen } from "lucide-react";
-import type { FieldDefinition, ItemType } from "@loreum/types";
+import type { ItemType } from "@loreum/types";
 import { entityTypeIcon } from "@/lib/entity-type-icons";
 import { useCustomTypes } from "@/lib/custom-types-context";
-import {
-  changedFieldValues,
-  fieldValuesOf,
-  type FieldValues,
-} from "@/lib/field-values";
-import { EntityGallery } from "@/components/workspace/entity-gallery";
+import { fieldValuesOf } from "@/lib/field-values";
+import { GallerySection } from "@/components/workspace/gallery-section";
+import { TagsSection } from "@/components/workspace/tags-section";
+import { sectionDraftKey } from "@/components/workspace/section-edit";
+import { ItemDetailsPanel } from "../../_components/item-details-panel";
 import type { GalleryImage } from "@loreum/types";
 
-/** Select needs a non-empty value, so "untyped" stands in for a null type. */
-const UNTYPED_VALUE = "__untyped__";
 const UNTYPED_TYPE_SLUG = "items";
 
 type TypeOption = Pick<
@@ -119,29 +106,8 @@ export default function ItemDetailPage() {
   const [historyKey, setHistoryKey] = useState(0);
   // Bumped to refetch after a relationship is edited or deleted.
   const [reloadKey, setReloadKey] = useState(0);
-  const [editing, setEditing] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const [editName, setEditName] = useState("");
-  const [editSummary, setEditSummary] = useState("");
-  const [editDescription, setEditDescription] = useState("");
-  const [editBackstory, setEditBackstory] = useState("");
-  const [editSecrets, setEditSecrets] = useState("");
-  const [editNotes, setEditNotes] = useState("");
-  const [editFields, setEditFields] = useState<FieldValues>({});
   const { types } = useCustomTypes();
   const itemTypes = types ?? [];
-  const [editItemTypeId, setEditItemTypeId] = useState<string>(UNTYPED_VALUE);
-  // While editing, the fields are those of the type chosen in the editor, so
-  // moving an item to another type and filling in its fields is one save.
-  const editSchema: FieldDefinition[] =
-    editItemTypeId === UNTYPED_VALUE
-      ? []
-      : (itemTypes.find((t) => t.id === editItemTypeId)?.fieldSchema ??
-        (entity?.item?.itemType?.id === editItemTypeId
-          ? entity.item.itemType.fieldSchema
-          : []));
 
   useEffect(() => {
     api<EntityHub>(`/projects/${params.slug}/entities/${params.entitySlug}`)
@@ -168,67 +134,24 @@ export default function ItemDetailPage() {
       .finally(() => setLoading(false));
   }, [params.slug, params.entitySlug, router, reloadKey]);
 
-  const startEditing = () => {
+  /**
+   * Saves one section's fields. Rejects on failure so the section shows the
+   * error and keeps its form open.
+   */
+  const patch = async (body: Record<string, unknown>) => {
     if (!entity) return;
-    setEditName(entity.name);
-    setEditSummary(entity.summary ?? "");
-    setEditDescription(entity.description ?? "");
-    setEditBackstory(entity.backstory ?? "");
-    setEditSecrets(entity.secrets ?? "");
-    setEditNotes(entity.notes ?? "");
-    // The form starts from the stored values; inputs read legacy strings
-    // as their type, and only fields the user changes are sent.
-    setEditFields(fieldValuesOf(entity.item?.fields));
-    setEditItemTypeId(entity.item?.itemTypeId ?? UNTYPED_VALUE);
-    setEditing(true);
-  };
-
-  const handleSave = async () => {
-    if (!entity) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const fields = changedFieldValues(
-        editSchema.map((f) => f.key),
-        fieldValuesOf(entity.item?.fields),
-        editFields,
+    const updated = await api<EntityHub>(
+      `/projects/${params.slug}/entities/${entity.slug}`,
+      { method: "PATCH", body: JSON.stringify(body) },
+    );
+    setEntity(updated);
+    setHistoryKey((k) => k + 1);
+    // Moving the item to another type moves its page too.
+    const nextTypeSlug = updated.item?.itemType?.slug ?? UNTYPED_TYPE_SLUG;
+    if (updated.slug !== params.entitySlug || nextTypeSlug !== params.typeSlug)
+      router.replace(
+        `/projects/${params.slug}/entities/${nextTypeSlug}/${updated.slug}`,
       );
-      const updated = await api<EntityHub>(
-        `/projects/${params.slug}/entities/${entity.slug}`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({
-            name: editName.trim(),
-            summary: editSummary.trim() || null,
-            description: editDescription.trim() || null,
-            backstory: editBackstory.trim() || null,
-            secrets: editSecrets.trim() || null,
-            notes: editNotes.trim() || null,
-            item: {
-              ...(Object.keys(fields).length > 0 && { fields }),
-              itemTypeId:
-                editItemTypeId === UNTYPED_VALUE ? null : editItemTypeId,
-            },
-          }),
-        },
-      );
-      setEntity(updated);
-      setEditing(false);
-      setHistoryKey((k) => k + 1);
-      // Moving the item to another type moves its page too.
-      const nextTypeSlug = updated.item?.itemType?.slug ?? UNTYPED_TYPE_SLUG;
-      if (
-        updated.slug !== params.entitySlug ||
-        nextTypeSlug !== params.typeSlug
-      )
-        router.replace(
-          `/projects/${params.slug}/entities/${nextTypeSlug}/${updated.slug}`,
-        );
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to save");
-    } finally {
-      setSaving(false);
-    }
   };
 
   const handleDelete = async () => {
@@ -278,18 +201,19 @@ export default function ItemDetailPage() {
 
   const typeName = itemType?.name ?? "Item";
 
+  const draftKey = (section: string) =>
+    sectionDraftKey(params.slug, entity.id, section);
+
   return (
     <EntityRecord
-      railLabel="Details"
       gallery={
-        <EntityGallery
+        <GallerySection
           projectSlug={params.slug}
           entitySlug={entity.slug}
           entityName={entity.name}
           icon={itemType ? entityTypeIcon(itemType.icon) : PackageOpen}
           iconColor={itemType?.color}
           gallery={entity.gallery}
-          editing={editing}
           onChange={(gallery) => {
             setEntity((current) => current && { ...current, gallery });
             setHistoryKey((k) => k + 1);
@@ -298,90 +222,47 @@ export default function ItemDetailPage() {
       }
       header={
         <EntityHeader
+          projectSlug={params.slug}
           kind={typeName}
           name={entity.name}
-          editName={editName}
-          onEditNameChange={setEditName}
-          editing={editing}
-          saving={saving}
-          onEdit={startEditing}
-          onSave={handleSave}
-          onCancel={() => {
-            setEditing(false);
-            setError(null);
-          }}
+          summary={entity.summary}
+          draftKey={draftKey("header")}
+          onSave={patch}
           onDelete={handleDelete}
-          error={error}
-          lede={
-            <RichTextSection
-              title="Summary"
-              value={entity.summary}
-              editing={editing}
-              editValue={editSummary}
-              onEditChange={setEditSummary}
-              rows={3}
-              placeholder="A brief summary..."
-              isSummary
+          tags={
+            <TagsSection
+              projectSlug={params.slug}
+              tags={entity.entityTags.map((t) => t.tag)}
+              draftKey={draftKey("tags")}
+              onSave={(tags) => patch({ tags })}
+              className="mt-3"
             />
           }
-          tags={<EntityTags tags={entity.entityTags} />}
         />
       }
       rail={
-        <>
-          {editing && (
-            <div className="space-y-1 border-b p-4">
-              <Label htmlFor="item-type">Type</Label>
-              <Select
-                value={editItemTypeId}
-                onValueChange={(v) => v && setEditItemTypeId(v)}
-              >
-                <SelectTrigger id="item-type" className="w-full">
-                  <SelectValue>
-                    {editItemTypeId === UNTYPED_VALUE
-                      ? "No type"
-                      : (itemTypes.find((t) => t.id === editItemTypeId)?.name ??
-                        "No type")}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={UNTYPED_VALUE}>No type</SelectItem>
-                  {itemTypes.map((t) => (
-                    <SelectItem key={t.id} value={t.id}>
-                      {t.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-          <FieldList
-            projectSlug={params.slug}
-            schema={editing ? editSchema : (itemType?.fieldSchema ?? [])}
-            stored={storedFields}
-            editing={editing}
-            values={editFields}
-            onValuesChange={setEditFields}
-            emptyText="No details yet. Use Edit to add them."
-            idPrefix="item-field"
-          />
-        </>
+        <ItemDetailsPanel
+          projectSlug={params.slug}
+          itemTypes={itemTypes}
+          itemType={itemType}
+          storedFields={storedFields}
+          draftKey={draftKey("details")}
+          onSave={(item) => patch({ item })}
+        />
       }
     >
       <RichTextSection
         title="Description"
         value={entity.description}
-        editing={editing}
-        editValue={editDescription}
-        onEditChange={setEditDescription}
+        draftKey={draftKey("description")}
+        onSave={(description) => patch({ description })}
         placeholder="Detailed description..."
       />
       <RichTextSection
         title="Backstory"
         value={entity.backstory}
-        editing={editing}
-        editValue={editBackstory}
-        onEditChange={setEditBackstory}
+        draftKey={draftKey("backstory")}
+        onSave={(backstory) => patch({ backstory })}
         placeholder="Item history..."
       />
       <RelationshipsSection
@@ -400,9 +281,8 @@ export default function ItemDetailPage() {
       <RichTextSection
         title="Secrets"
         value={entity.secrets}
-        editing={editing}
-        editValue={editSecrets}
-        onEditChange={setEditSecrets}
+        draftKey={draftKey("secrets")}
+        onSave={(secrets) => patch({ secrets })}
         rows={4}
         placeholder="Hidden information..."
         privateNote="Private. Never shown on the public wiki."
@@ -410,9 +290,8 @@ export default function ItemDetailPage() {
       <RichTextSection
         title="Notes"
         value={entity.notes}
-        editing={editing}
-        editValue={editNotes}
-        onEditChange={setEditNotes}
+        draftKey={draftKey("notes")}
+        onSave={(notes) => patch({ notes })}
         rows={4}
         placeholder="Personal notes..."
       />
