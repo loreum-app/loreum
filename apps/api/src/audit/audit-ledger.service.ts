@@ -63,6 +63,12 @@ export interface LedgerRecordInput {
    * rewrites it caused. The group's first entry carries its own id here.
    */
   operationId?: string;
+  /**
+   * Starts a group with this entry, for an action that changes several
+   * records (moving an era moves its events). Pass the id `record` returns
+   * as `operationId` on the other entries; undoing this entry undoes them all.
+   */
+  opensOperation?: boolean;
 }
 
 /**
@@ -93,7 +99,12 @@ export interface LedgerWriter {
       newName?: string;
     },
   ): Promise<RecordSnapshot | null>;
-  record(input: LedgerRecordInput): Promise<void>;
+  /**
+   * Appends the entry. Resolves to the id of the group the entry belongs to
+   * (its own id when it opens one or is a rename), or undefined when it
+   * belongs to none or nothing was recorded.
+   */
+  record(input: LedgerRecordInput): Promise<string | undefined>;
 }
 
 interface FindOptions {
@@ -194,7 +205,7 @@ export class AuditLedgerService {
           if (audit) {
             const id = await this.appendEntry(tx, input, audit);
             touchedProjects.add(input.projectId);
-            if (rename && !operationId) {
+            if ((rename || input.opensOperation) && !operationId) {
               operationId = id;
               await tx.ledgerEntry.update({
                 where: { id },
@@ -213,6 +224,7 @@ export class AuditLedgerService {
           if (rename) {
             await this.rewriteReferences(tx, ledger, rename, operationId);
           }
+          return operationId;
         },
       };
       return work(tx, ledger);

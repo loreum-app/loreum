@@ -1,11 +1,25 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
-import { Tx } from "../audit/record-snapshot";
+import { RecordSnapshot, Tx } from "../audit/record-snapshot";
 import { AuditContext } from "../audit/audit.types";
 import { CreateEraDto } from "./dto/create-era.dto";
 import { UpdateEraDto } from "./dto/update-era.dto";
+import { ShiftEraDto } from "./dto/shift-era.dto";
 import { generateUniqueSlug } from "../common/utils/slug";
+import { timelineEventInclude } from "./timeline.service";
+import {
+  EraShiftUnit,
+  shiftEraYear,
+  shiftEventDates,
+  TimelineMode,
+  timelineMode,
+} from "./era-calendar";
 
 @Injectable()
 export class ErasService {
@@ -15,6 +29,7 @@ export class ErasService {
   ) {}
 
   async create(projectId: string, dto: CreateEraDto, audit?: AuditContext) {
+    assertRange(dto.startDate, dto.endDate);
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const slug = await generateUniqueSlug(tx, "era", dto.name, projectId);
 
@@ -75,6 +90,7 @@ export class ErasService {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const era = await this.findBySlug(projectId, slug, tx);
       const before = await ledger.capture(projectId, "Era", era.id, "update");
+      assertRange(dto.startDate ?? era.startDate, dto.endDate ?? era.endDate);
 
       let newSlug = slug;
       if (dto.name && dto.name !== era.name) {
@@ -122,5 +138,141 @@ export class ErasService {
         before,
       });
     });
+  }
+
+  /**
+   * Moves an era and every event in it by the same amount, as one operation:
+   * undoing the era's entry moves them all back. Events with no position on
+   * the project's calendar (see shiftEventDates) keep their dates. Returns the
+   * moved era and the events in it.
+   */
+  async shift(
+    projectId: string,
+    slug: string,
+    dto: ShiftEraDto,
+    audit?: AuditContext,
+  ) {
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const project = await tx.project.findUniqueOrThrow({
+        where: { id: projectId },
+        select: {
+          timelineMode: true,
+          timelineLabelPrefix: true,
+          timelineLabelSuffix: true,
+        },
+      });
+      const mode = timelineMode(project.timelineMode);
+      assertShiftUnit(mode, dto);
+
+      const era = await this.findBySlug(projectId, slug, tx);
+      // Events are locked before their era, the order an event update takes
+      // them in (it may grow the era), so the two cannot deadlock.
+      const eventsBefore = new Map<string, RecordSnapshot | null>();
+      for (const id of era.timelineEvents.map((e) => e.id).sort()) {
+        eventsBefore.set(
+          id,
+          await ledger.capture(projectId, "TimelineEvent", id, "update"),
+        );
+      }
+      const eraBefore = await ledger.capture(
+        projectId,
+        "Era",
+        era.id,
+        "update",
+      );
+
+      const [current, events] = await Promise.all([
+        tx.era.findUniqueOrThrow({ where: { id: era.id } }),
+        tx.timelineEvent.findMany({
+          where: { eraId: era.id },
+          select: {
+            id: true,
+            date: true,
+            endDate: true,
+            dateValue: true,
+            endDateValue: true,
+          },
+        }),
+      ]);
+      if (
+        events.length !== eventsBefore.size ||
+        events.some((event) => !eventsBefore.has(event.id))
+      ) {
+        throw new ConflictException(
+          "Events joined or left this era while it was being moved. Try again.",
+        );
+      }
+
+      const shiftBound = (value: number) =>
+        dto.unit === "value"
+          ? value + dto.amount
+          : shiftEraYear(value, dto.amount, dto.unit);
+      const moved = await tx.era.update({
+        where: { id: era.id },
+        data: {
+          startDate: shiftBound(current.startDate),
+          endDate: shiftBound(current.endDate),
+        },
+      });
+      const operationId = await ledger.record({
+        projectId,
+        operation: "UPDATE",
+        model: "Era",
+        targetId: era.id,
+        before: eraBefore,
+        opensOperation: true,
+      });
+
+      for (const event of events) {
+        const dates = shiftEventDates(event, dto.amount, dto.unit, {
+          prefix: project.timelineLabelPrefix,
+          suffix: project.timelineLabelSuffix,
+        });
+        if (!dates) continue;
+        await tx.timelineEvent.update({ where: { id: event.id }, data: dates });
+        await ledger.record({
+          projectId,
+          operation: "UPDATE",
+          model: "TimelineEvent",
+          targetId: event.id,
+          before: eventsBefore.get(event.id),
+          operationId,
+        });
+      }
+
+      return {
+        era: moved,
+        events: await tx.timelineEvent.findMany({
+          where: { eraId: era.id },
+          orderBy: { sortOrder: "asc" },
+          include: timelineEventInclude,
+        }),
+      };
+    });
+  }
+}
+
+function assertRange(startDate: number, endDate: number): void {
+  if (endDate < startDate) {
+    throw new BadRequestException("An era can't end before it starts.");
+  }
+}
+
+function assertShiftUnit(mode: TimelineMode, dto: ShiftEraDto): void {
+  const calendarUnits: EraShiftUnit[] = ["year", "month", "day"];
+  if (mode === "custom" && dto.unit !== "value") {
+    throw new BadRequestException(
+      'This world uses a custom calendar, so eras move by "value".',
+    );
+  }
+  if (mode === "standard" && !calendarUnits.includes(dto.unit)) {
+    throw new BadRequestException(
+      'This world uses the standard calendar, so eras move by "year", "month", or "day".',
+    );
+  }
+  if (dto.unit !== "value" && !Number.isInteger(dto.amount)) {
+    throw new BadRequestException(
+      "Move an era by a whole number of years, months, or days.",
+    );
   }
 }

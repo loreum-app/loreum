@@ -19,6 +19,7 @@ import { ErasService } from "./eras.service";
 import { auditContextFromUser } from "../audit/audit.types";
 import { CreateEraDto } from "./dto/create-era.dto";
 import { UpdateEraDto } from "./dto/update-era.dto";
+import { ShiftEraDto } from "./dto/shift-era.dto";
 
 @ApiTags("Timeline")
 @Controller("projects/:projectSlug/timeline/eras")
@@ -72,6 +73,28 @@ export class ErasController {
   ) {
     const project = await this.projectsService.findBySlug(projectSlug, user.id);
     return this.erasService.update(
+      project.id,
+      slug,
+      dto,
+      auditContextFromUser(user),
+    );
+  }
+
+  @Post(":slug/shift")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: "Move an era and its events",
+    description:
+      "Moves the era and every event in it by the same amount in one undoable change.",
+  })
+  async shift(
+    @Param("projectSlug") projectSlug: string,
+    @User() user: AuthUser,
+    @Param("slug") slug: string,
+    @Body() dto: ShiftEraDto,
+  ) {
+    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    return this.erasService.shift(
       project.id,
       slug,
       dto,

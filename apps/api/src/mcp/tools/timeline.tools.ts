@@ -62,7 +62,9 @@ const eventFields = {
   eraSlug: z
     .string()
     .optional()
-    .describe("Slug of the era this event belongs to (see list_eras)"),
+    .describe(
+      "Slug of the era this event belongs to (see list_eras). When an event's dates or era change and the event falls outside its era, the era grows to contain it.",
+    ),
   entitySlugs: z
     .array(z.string())
     .max(100)

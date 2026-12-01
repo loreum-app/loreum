@@ -4,14 +4,19 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
-import { AuditLedgerService } from "../audit/audit-ledger.service";
-import { Tx } from "../audit/record-snapshot";
+import {
+  AuditLedgerService,
+  LedgerChange,
+  LedgerWriter,
+} from "../audit/audit-ledger.service";
+import { RecordSnapshot, Tx } from "../audit/record-snapshot";
 import { resolveEntitySlugs } from "../common/utils/resolve-slugs";
 import { AuditContext } from "../audit/audit.types";
 import { CreateTimelineEventDto } from "./dto/create-timeline-event.dto";
 import { UpdateTimelineEventDto } from "./dto/update-timeline-event.dto";
+import { expandEraToContain, timelineMode } from "./era-calendar";
 
-const eventInclude = {
+export const timelineEventInclude = {
   entities: {
     include: {
       entity: {
@@ -24,7 +29,16 @@ const eventInclude = {
       },
     },
   },
-  era: { select: { id: true, name: true, slug: true, color: true } },
+  era: {
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+      color: true,
+      startDate: true,
+      endDate: true,
+    },
+  },
 };
 
 @Injectable()
@@ -68,17 +82,15 @@ export class TimelineService {
             create: entityIds.map((entityId) => ({ entityId })),
           },
         },
-        include: eventInclude,
+        include: timelineEventInclude,
       });
 
-      await ledger.record({
-        projectId,
+      const eraExpanded = await this.recordWithinEra(tx, ledger, projectId, {
         operation: "CREATE",
-        model: "TimelineEvent",
-        targetId: created.id,
+        event: created,
       });
 
-      return created;
+      return eraExpanded ? this.findById(projectId, created.id, tx) : created;
     });
   }
 
@@ -101,14 +113,14 @@ export class TimelineService {
     return this.prisma.timelineEvent.findMany({
       where,
       orderBy: { sortOrder: "asc" },
-      include: eventInclude,
+      include: timelineEventInclude,
     });
   }
 
   async findById(projectId: string, id: string, db: Tx = this.prisma) {
     const event = await db.timelineEvent.findFirst({
       where: { id, projectId },
-      include: eventInclude,
+      include: timelineEventInclude,
     });
 
     if (!event) {
@@ -168,18 +180,27 @@ export class TimelineService {
       const updated = await tx.timelineEvent.update({
         where: { id: event.id },
         data,
-        include: eventInclude,
+        include: timelineEventInclude,
       });
 
-      await ledger.record({
-        projectId,
+      // Only a change to where the event sits, or to which era it is in, can
+      // move it out of its era; other edits leave the era alone even when
+      // older data already has the event outside it.
+      const placementChanged =
+        dto.date !== undefined ||
+        dto.endDate !== undefined ||
+        dto.dateValue !== undefined ||
+        dto.endDateValue !== undefined ||
+        dto.eraSlug !== undefined;
+
+      const eraExpanded = await this.recordWithinEra(tx, ledger, projectId, {
         operation: "UPDATE",
-        model: "TimelineEvent",
-        targetId: updated.id,
+        event: updated,
         before,
+        containInEra: placementChanged,
       });
 
-      return updated;
+      return eraExpanded ? this.findById(projectId, updated.id, tx) : updated;
     });
   }
 
@@ -203,6 +224,79 @@ export class TimelineService {
         before,
       });
     });
+  }
+
+  /**
+   * Records an event's CREATE or UPDATE entry and keeps the event inside its
+   * era. When the write leaves the event outside its era's range, the era
+   * grows to contain it (see expandEraToContain), and the era's entry joins
+   * the event's operation so one undo reverts both. Returns whether the era
+   * changed.
+   */
+  private async recordWithinEra(
+    tx: Tx,
+    ledger: LedgerWriter,
+    projectId: string,
+    write: {
+      operation: Extract<LedgerChange, "CREATE" | "UPDATE">;
+      event: {
+        id: string;
+        eraId: string | null;
+        date: string;
+        endDate: string | null;
+        dateValue: number | null;
+        endDateValue: number | null;
+      };
+      before?: RecordSnapshot | null;
+      containInEra?: boolean;
+    },
+  ): Promise<boolean> {
+    const { event } = write;
+    let eraBefore: RecordSnapshot | null = null;
+    let expanded: { startDate: number; endDate: number } | null = null;
+
+    if (event.eraId && write.containInEra !== false) {
+      eraBefore = await ledger.capture(projectId, "Era", event.eraId, "update");
+      const [era, project] = await Promise.all([
+        tx.era.findUniqueOrThrow({
+          where: { id: event.eraId },
+          select: { startDate: true, endDate: true },
+        }),
+        tx.project.findUniqueOrThrow({
+          where: { id: projectId },
+          select: { timelineMode: true },
+        }),
+      ]);
+      expanded = expandEraToContain(
+        era,
+        event,
+        timelineMode(project.timelineMode),
+      );
+      if (expanded) {
+        await tx.era.update({ where: { id: event.eraId }, data: expanded });
+      }
+    }
+
+    const operationId = await ledger.record({
+      projectId,
+      operation: write.operation,
+      model: "TimelineEvent",
+      targetId: event.id,
+      before: write.before,
+      opensOperation: expanded !== null,
+    });
+
+    if (expanded && event.eraId) {
+      await ledger.record({
+        projectId,
+        operation: "UPDATE",
+        model: "Era",
+        targetId: event.eraId,
+        before: eraBefore,
+        operationId,
+      });
+    }
+    return expanded !== null;
   }
 
   private async resolveEraSlug(
