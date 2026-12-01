@@ -1,6 +1,75 @@
 # Changelog
 
-## [Unreleased]
+## [0.3.0] - 2026-12-01
+
+A redesign of the whole site and workspace, plus images, a rich text editor, manuscripts, links between records, and real undo.
+
+### Workspace redesign
+
+- Entity records (characters, locations, organizations, and custom types) share one layout: a header with the type, name, summary, and tags; ruled sections for the text, relationships, timeline, lore, "Linked from", and history; and a sticky side panel with the image gallery and the record's facts. Voice notes and secrets are marked as private.
+- Entity lists are rows with a thumbnail, summary, key facts, and an instant filter. A failed load now shows an error with a retry instead of an empty list.
+- Delete asks for confirmation in a dialog that shows any error, instead of the browser's prompt.
+- Every dropdown can clear its selection and, where it makes sense, create a new entity, location, character, timeline event, or plotline from the search text, which is then selected. Optional selects have a None option, and menus are wide enough to read long names.
+- Sidebar sections animate open and closed.
+
+### Rich text editor
+
+- Long text fields use a WYSIWYG editor that saves Markdown: headings, lists, quotes, code, tables, links, and images, with Markdown shortcuts and a source view.
+- Wikipedia-style linking: type `[[` to search the world, or select text and press Ctrl+K to link it to a record or a URL. Links whose target is missing or shared by several records are marked.
+- Text you open and save without changing is stored exactly as before; editing rewrites only the paragraph or list you changed.
+
+### Images
+
+- Characters, locations, organizations, and custom type entries have an image gallery: upload by button, drag and drop, or paste; label, caption, and reorder images; and choose the profile image, which lists, search, the wiki, and MCP show.
+- Images can be placed inside any text, written as `![caption](image:<id>)`.
+- Images are stored privately in Cloudflare R2 and served by the API: anyone can view images of public and unlisted worlds, and only the owner can view a private world's images. Gallery changes are in the change history and can be undone. Images nothing uses any more are deleted by a daily sweep.
+- Image storage per account: 250 MB while billing is off, with an admin override (`pnpm --filter api admin:storage <email> <size>`). The account page shows usage.
+
+### Storyboard and manuscript
+
+- Each scene has a manuscript written in Loreum, with a focused writing view, live word count, draft status (outline, drafting, revising, or final), the scene outline beside it, and previous and next scene navigation. Saving is explicit (button or Ctrl+S); unsaved text survives a reload, and a save based on outdated text is refused.
+- Works and chapters can be read as one continuous manuscript with word counts per scene, chapter, and work.
+- Drag and drop (or keyboard) reorders chapters, scenes (including between chapters), and plot points. Each reorder is one history entry that a single undo reverts.
+- Manuscripts stay private on the public wiki unless a work is published.
+- MCP: `get_scene_manuscript`, `write_scene_manuscript`, `reorder_chapters`, `reorder_scenes`, and `reorder_plot_points`. `list_scenes` returns word counts and draft status instead of the prose.
+
+### Timeline
+
+- Eras can be created, edited, and deleted in the app. Dragging an era moves it and its events in one undoable change, on calendar and custom timelines.
+- Dragging or resizing an event past its era's edge stretches the era to contain it, in the same change.
+- Event edges can be dragged to change dates, and drags keep the day of the month. Clicking empty chart space or the "Add event" row creates an event at that date.
+- The list view groups events by era and sorts them by date.
+- MCP: `shift_era`.
+
+### Lore
+
+- Lore is organized as Wikipedia-style articles: categories you can rename and reorder, sub-articles, a lead paragraph, a contents list from the article's headings, an infobox whose values can link to records, related entities, "Linked from", and history.
+- Existing category names become categories during the migration.
+- MCP: `list_lore_categories`, `update_lore_category`, and `reorder_lore_categories`; articles accept `category` and `infobox`.
+
+### Public profiles and world credits
+
+- Each account can publish a public profile (display name, @handle, bio, and links) with a page at `/creators/<handle>` listing the public worlds credited to it. Google account details are never shown publicly.
+- Each world can credit your profile, a custom name such as a pen name or studio, or no one. Worlds stay anonymous until their owner chooses a credit.
+
+### Public wiki
+
+- `[[references]]` in public text link to the entries they name, with hover previews for entities.
+- Preview cards stay open while the pointer is on them, so their text can be selected and their links followed.
+- The infobox column starts at the top of an entry, beside its title.
+- Rebuilt wiki shell: sidebar navigation, "On this page" contents, instant search, and pages for plotlines and works.
+
+### Change history
+
+- **Undo now reverses changes.** Before this release, undo only marked an entry as undone and did not restore the data. Entries recorded before 0.3.0 cannot be undone.
+- Each write and its history entry are saved in one transaction, so neither can be saved without the other.
+- History is kept by time with a floor and a cap: Free keeps 7 days, Pro 30 days, and Team 60 days; every project always keeps its newest 100, 1,000, or 5,000 changes however old; and a safety cap of 2,000, 25,000, or 100,000 entries per project bounds bulk writes. A nightly job prunes projects nobody writes to. While billing is off, every account gets Team history.
+
+### Site
+
+- A sci-fi redesign of the landing page, docs, features, pricing, and auth pages, in light and dark themes that follow the system until you choose.
+- Pricing: Free (1 project, 250 MB of images), Pro at $3 a month (unlimited projects, 10 GB, storage add-ons), and Team at $6 per seat (collaborators, 25 GB per seat). AI comes from your own tools through MCP. Paid plans are not on sale yet.
+- After signing in you land on your projects.
 
 ### References between records
 
@@ -30,6 +99,18 @@ Custom types can define fields such as game stats, and items store typed values.
 - Entity reference fields name the entities their picker offers with `entityTypeId`, a built-in type or a custom type's id, so renaming the type keeps the filter. `entityTypeSlug` is still accepted and converted on save. Pickers can clear the value and create an entity of the target type from the search text.
 - **Operator:** migration `20261202000000_entity_ref_target_ids` converts stored `entityTypeSlug` targets to ids.
 - MCP: `create_entity_type` and `update_entity_type` accept `fieldSchema`; `get_entity` returns `fieldValues` with labels, sections, units, and resolved entity references.
+
+### Upgrading
+
+Run the migrations, then the two one-off backfills (both safe to re-run):
+
+```bash
+pnpm --filter api db:migrate
+pnpm --filter api db:backfill-references
+pnpm --filter api db:backfill-word-counts
+```
+
+The API now needs `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET` (see `apps/api/.env.example`) and refuses to start without them.
 
 ## [0.2.4] - 2026-11-27
 
