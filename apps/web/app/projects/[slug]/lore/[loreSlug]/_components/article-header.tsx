@@ -2,11 +2,17 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Pencil, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
+import { Label } from "@loreum/ui/label";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { SignalDot } from "@/components/signal-panel";
+import {
+  SectionEditButton,
+  SectionForm,
+  useSectionEdit,
+} from "@/components/workspace/section-edit";
 
 export interface Crumb {
   label: string;
@@ -14,39 +20,35 @@ export interface Crumb {
 }
 
 /**
- * Top of a lore article: the category and parent breadcrumb, the title, and
- * the page-wide edit controls. It mirrors the entity header without the
- * portrait, since articles have none. Delete asks for confirmation first.
+ * Top of a lore article: the category and parent breadcrumb and the title,
+ * which is its own section with an Edit button. It mirrors the entity
+ * header. Delete asks for confirmation first.
  */
 export function ArticleHeader({
   trail,
   title,
-  editTitle,
-  onEditTitleChange,
-  editing,
-  saving,
-  onEdit,
+  draftKey,
   onSave,
-  onCancel,
   onDelete,
   hasSubArticles,
-  error,
 }: {
   trail: Crumb[];
   title: string;
-  editTitle: string;
-  onEditTitleChange: (title: string) => void;
-  editing: boolean;
-  saving: boolean;
-  onEdit: () => void;
-  onSave: () => void;
-  onCancel: () => void;
+  /** From sectionDraftKey. */
+  draftKey: string;
+  /** Receives the trimmed title. */
+  onSave: (title: string) => Promise<void>;
   /** Runs after the user confirms; reject to show the error in the dialog. */
   onDelete: () => Promise<void>;
   hasSubArticles: boolean;
-  error?: string | null;
 }) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const section = useSectionEdit({
+    draftKey,
+    initial: title,
+    validate: (edited) => (edited.trim() ? null : "Enter a title."),
+    onSave: (edited) => onSave(edited.trim()),
+  });
 
   return (
     <header>
@@ -71,33 +73,14 @@ export function ArticleHeader({
             ))}
           </ol>
         </nav>
-        <div className="flex items-center gap-2">
-          {editing ? (
-            <>
-              <Button variant="ghost" onClick={onCancel} disabled={saving}>
-                Cancel
-              </Button>
-              <Button onClick={onSave} disabled={saving}>
-                {saving ? "Saving..." : "Save changes"}
-              </Button>
-            </>
-          ) : (
-            <>
-              <Button variant="outline" onClick={onEdit}>
-                <Pencil />
-                Edit
-              </Button>
-              <Button
-                variant="ghost"
-                onClick={() => setConfirmingDelete(true)}
-                className="text-muted-foreground hover:text-destructive"
-              >
-                <Trash2 />
-                Delete
-              </Button>
-            </>
-          )}
-        </div>
+        <Button
+          variant="ghost"
+          onClick={() => setConfirmingDelete(true)}
+          className="text-muted-foreground hover:text-destructive"
+        >
+          <Trash2 />
+          Delete
+        </Button>
       </div>
       <ConfirmDeleteDialog
         open={confirmingDelete}
@@ -112,22 +95,29 @@ export function ArticleHeader({
         onConfirm={onDelete}
       />
 
-      {editing ? (
-        <Input
-          aria-label="Title"
-          value={editTitle}
-          onChange={(e) => onEditTitleChange(e.target.value)}
-          className="mt-3 h-12 font-display text-2xl font-semibold tracking-[-0.03em]"
-        />
+      {section.editing ? (
+        <SectionForm section={section} className="mt-3 max-w-[70ch]">
+          <div className="space-y-1">
+            <Label htmlFor="article-title">Title</Label>
+            <Input
+              id="article-title"
+              value={section.values}
+              onChange={(e) => section.setValues(e.target.value)}
+              className="h-12 font-display text-2xl font-semibold tracking-[-0.03em]"
+            />
+          </div>
+        </SectionForm>
       ) : (
-        <h1 className="mt-3 text-[clamp(1.9rem,3.4vw,2.6rem)] leading-[1.08] tracking-[-0.035em]">
-          {title}
-        </h1>
-      )}
-      {error && (
-        <p role="alert" className="mt-3 text-sm text-destructive">
-          {error}
-        </p>
+        <div className="mt-3 flex items-start justify-between gap-3">
+          <h1 className="min-w-0 text-[clamp(1.9rem,3.4vw,2.6rem)] leading-[1.08] tracking-[-0.035em] [overflow-wrap:anywhere]">
+            {title}
+          </h1>
+          <SectionEditButton
+            section={section}
+            label="title"
+            className="mt-1 shrink-0"
+          />
+        </div>
       )}
     </header>
   );
