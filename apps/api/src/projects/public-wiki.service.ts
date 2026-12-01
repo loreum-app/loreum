@@ -1,7 +1,8 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
 import type { EntityType } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
-import { ancestorsOf, infoboxOf } from "../lore/lore.service";
+import { ancestorsOf } from "../lore/lore.service";
+import { infoboxOf } from "../lore/infobox";
 import { ProjectsService } from "./projects.service";
 
 /*

@@ -12,6 +12,7 @@ import {
   type ParsedReference,
 } from "@loreum/references";
 import { isPublicReferenceField } from "./public-fields";
+import { infoboxOf } from "../lore/infobox";
 
 type Db = Prisma.TransactionClient;
 
@@ -108,14 +109,24 @@ export async function readSourceTexts(
         "voiceNotes",
       ]);
     }
-    case "LoreArticle":
-      return fields(
-        await db.loreArticle.findUnique({
-          where: { id },
-          select: { content: true },
-        }),
-        ["content"],
+    case "LoreArticle": {
+      const row = await db.loreArticle.findUnique({
+        where: { id },
+        select: { content: true, infobox: true },
+      });
+      if (!row) return null;
+      // Each infobox value is its own field, "infobox.<index>".
+      const values = Object.fromEntries(
+        infoboxOf(row.infobox).map((fact, index) => [
+          `infobox.${index}`,
+          fact.value,
+        ]),
       );
+      return fields({ content: row.content, ...values }, [
+        "content",
+        ...Object.keys(values),
+      ]);
+    }
     case "TimelineEvent":
       return fields(
         await db.timelineEvent.findUnique({
@@ -181,6 +192,10 @@ export async function writeSourceTexts(
     }
     return;
   }
+  if (model === "LoreArticle") {
+    await writeLoreArticleTexts(db, id, values);
+    return;
+  }
   const delegate = {
     LoreArticle: db.loreArticle,
     TimelineEvent: db.timelineEvent,
@@ -196,6 +211,32 @@ export async function writeSourceTexts(
     }): Promise<unknown>;
   };
   await delegate.update({ where: { id }, data: values });
+}
+
+/** Writes article content and infobox values ("infobox.<index>"). */
+async function writeLoreArticleTexts(
+  db: Db,
+  id: string,
+  values: Record<string, string>,
+): Promise<void> {
+  const data: Prisma.LoreArticleUpdateInput = {};
+  if (values.content !== undefined) data.content = values.content;
+  const infoboxValues = Object.entries(values).filter(([field]) =>
+    field.startsWith("infobox."),
+  );
+  if (infoboxValues.length) {
+    const row = await db.loreArticle.findUniqueOrThrow({
+      where: { id },
+      select: { infobox: true },
+    });
+    const infobox = infoboxOf(row.infobox);
+    for (const [field, value] of infoboxValues) {
+      const fact = infobox[Number(field.slice("infobox.".length))];
+      if (fact) fact.value = value;
+    }
+    data.infobox = infobox.map((fact) => ({ ...fact }));
+  }
+  await db.loreArticle.update({ where: { id }, data });
 }
 
 function keysOf(target: string): { targetKey: string; nameKey: string | null } {

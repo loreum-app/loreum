@@ -14,6 +14,7 @@ import { generateUniqueSlug } from "../common/utils/slug";
 import { Prisma } from "../../generated/prisma/client";
 import { LoreCategoriesService } from "./lore-categories.service";
 import { LoreInfoboxFieldDto } from "./dto/lore-infobox-field.dto";
+import { infoboxOf } from "./infobox";
 
 const articleInclude = {
   entities: {
@@ -64,18 +65,6 @@ function toArticle(row: ArticleRow) {
       entity: { ...entity, itemTypeSlug: item?.itemType?.slug ?? null },
     })),
   };
-}
-
-/** Stored infobox JSON as a list of fields; malformed items are dropped. */
-export function infoboxOf(value: unknown): { label: string; value: string }[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((item: unknown) => {
-    if (!item || typeof item !== "object") return [];
-    const { label, value: text } = item as Record<string, unknown>;
-    return typeof label === "string" && typeof text === "string"
-      ? [{ label, value: text }]
-      : [];
-  });
 }
 
 /** Trimmed infobox fields for storage; an empty list clears the column. */
