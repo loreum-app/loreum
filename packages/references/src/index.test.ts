@@ -210,3 +210,52 @@ describe("snippetAround", () => {
     assert.equal(snippetAround(text, ref!, 5), "…xxxx [[A]] yyyy…");
   });
 });
+
+describe("parsing large text", () => {
+  it(
+    "parses 500 KB of code spans and stray brackets in well under a second",
+    { timeout: 15_000 },
+    () => {
+      const noise = "`a` [[ nope\n `[[code]]` x ";
+      let text = "";
+      let refs = 0;
+      while (text.length < 500_000) {
+        text += noise;
+        if (text.length % 50_000 < noise.length) {
+          text += `[[Kael ${refs}]] `;
+          refs += 1;
+        }
+      }
+
+      const started = performance.now();
+      const found = parseReferences(text);
+      const elapsed = performance.now() - started;
+
+      assert.deepEqual(
+        found.map((r) => r.target),
+        Array.from({ length: refs }, (_, i) => `Kael ${i}`),
+      );
+      assert.ok(elapsed < 750, `took ${elapsed.toFixed(0)} ms`);
+    },
+  );
+});
+
+describe("parsing large single-line text", () => {
+  it(
+    "parses 500 KB on one line with many references in well under a second",
+    { timeout: 15_000 },
+    () => {
+      const parts: string[] = [];
+      for (let i = 0; i < 20_000; i++) parts.push(`see [[Name ${i}]] and ok`);
+      const text = parts.join(" ");
+
+      const started = performance.now();
+      const found = parseReferences(text);
+      const elapsed = performance.now() - started;
+
+      assert.equal(found.length, 20_000);
+      assert.equal(found[19_999]?.target, "Name 19999");
+      assert.ok(elapsed < 750, `took ${elapsed.toFixed(0)} ms`);
+    },
+  );
+});
