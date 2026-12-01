@@ -12,6 +12,7 @@ import {
   WikiSection,
 } from "@/components/wiki/parts";
 import { headingId } from "@/components/wiki/rich-text";
+import { WorldByline } from "@/components/world-byline";
 
 const PREVIEW_ROWS = 6;
 
@@ -69,6 +70,7 @@ export default async function WorldOverviewPage({ params }: Params) {
         title={world.name}
         lede={world.description}
       >
+        <WorldByline credit={world.credit} className="mt-5" />
         {stats.length > 0 && (
           <ul className="mt-8 grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-3 lg:grid-cols-4">
             {stats.map((stat) => (

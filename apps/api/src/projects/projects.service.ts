@@ -9,6 +9,7 @@ import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import { CreateProjectDto } from "./dto/create-project.dto";
 import { UpdateProjectDto } from "./dto/update-project.dto";
+import { UpdateWorldCreditDto } from "./dto/update-world-credit.dto";
 import { slugify } from "../common/utils/slug";
 import { ImagesService } from "../images/images.service";
 
@@ -290,6 +291,52 @@ export class ProjectsService {
       });
 
       return updated;
+    });
+  }
+
+  /**
+   * Sets the world's public credit. A custom name and URL are kept only for
+   * CUSTOM credits, so switching away clears them.
+   */
+  async saveCredit(
+    slug: string,
+    userId: string,
+    dto: UpdateWorldCreditDto,
+    audit?: AuditContext,
+  ) {
+    const project = await this.findBySlug(slug, userId);
+    const custom = dto.kind === "CUSTOM";
+
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const before = await ledger.capture(
+        project.id,
+        "Project",
+        project.id,
+        "update",
+      );
+      const updated = await tx.project.update({
+        where: { id: project.id },
+        data: {
+          creditKind: dto.kind,
+          creditName: custom ? dto.name : null,
+          creditUrl: custom ? (dto.url ?? null) : null,
+        },
+        select: { creditKind: true, creditName: true, creditUrl: true },
+      });
+
+      await ledger.record({
+        projectId: project.id,
+        operation: "UPDATE",
+        model: "Project",
+        targetId: project.id,
+        before,
+      });
+
+      return {
+        kind: updated.creditKind,
+        name: updated.creditName,
+        url: updated.creditUrl,
+      };
     });
   }
 

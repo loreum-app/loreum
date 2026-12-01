@@ -16,3 +16,4 @@ export * from "./style-guide";
 export * from "./references";
 export * from "./wiki";
 export * from "./images";
+export * from "./profiles";

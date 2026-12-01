@@ -1,10 +1,11 @@
 import type { EntityType, FieldDefinition } from "../entity-types";
 import type { GalleryImage } from "../images";
+import type { WorldCredit } from "../profiles";
 
 /*
  * Response shapes of the public wiki API (GET /worlds/:slug/...). Dates are
  * ISO strings on the wire. These are allow-listed read models: they never
- * carry secrets, voice notes, scene prose, style notes, or owner data.
+ * carry secrets, voice notes, scene prose, style notes, or owner account data.
  */
 
 export type WikiVisibility = "PUBLIC" | "UNLISTED";
@@ -45,6 +46,7 @@ export interface WikiOverview {
   description: string | null;
   visibility: WikiVisibility;
   updatedAt: string;
+  credit: WorldCredit;
   types: WikiTypeNav[];
   counts: {
     lore: number;

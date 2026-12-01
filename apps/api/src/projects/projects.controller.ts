@@ -27,6 +27,7 @@ import {
 import { auditContextFromUser } from "../audit/audit.types";
 import { CreateProjectDto } from "./dto/create-project.dto";
 import { UpdateProjectDto } from "./dto/update-project.dto";
+import { UpdateWorldCreditDto } from "./dto/update-world-credit.dto";
 
 @ApiTags("Projects")
 @Controller("projects")
@@ -118,6 +119,32 @@ export class ProjectsController {
       slug,
       user.id,
       config,
+      auditContextFromUser(user),
+    );
+  }
+
+  @Get(":slug/credit")
+  @ApiOperation({ summary: "Get who this world credits on its public pages" })
+  async getCredit(@Param("slug") slug: string, @User() user: AuthUser) {
+    const project = await this.projectsService.findBySlug(slug, user.id);
+    return {
+      kind: project.creditKind,
+      name: project.creditName,
+      url: project.creditUrl,
+    };
+  }
+
+  @Put(":slug/credit")
+  @ApiOperation({ summary: "Set who this world credits on its public pages" })
+  saveCredit(
+    @Param("slug") slug: string,
+    @User() user: AuthUser,
+    @Body() dto: UpdateWorldCreditDto,
+  ) {
+    return this.projectsService.saveCredit(
+      slug,
+      user.id,
+      dto,
       auditContextFromUser(user),
     );
   }
