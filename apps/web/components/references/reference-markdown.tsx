@@ -2,6 +2,7 @@ import Link from "next/link";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
+  parseReferences,
   referenceKey,
   segments,
   splitTarget,
@@ -19,7 +20,7 @@ import "../markdown.css";
  * for private-use placeholder characters before markdown parses the text,
  * because markdown would otherwise turn an escaped "\[[" into a plain "[["
  * that then looked like a reference. A remark step turns placeholders back
- * into links in ordinary text, and into the original text inside code.
+ * into links. The parser skips code, so code never holds a placeholder.
  *
  * Pure: no fetching. The app and the public wiki pass in resolutions and a
  * way to build hrefs, so this renders on the server and the client alike.
@@ -42,21 +43,18 @@ function tokenize(text: string): {
   refs: ParsedReference[];
   raw: string[];
 } {
-  const refs: ParsedReference[] = [];
-  const raw: string[] = [];
+  // Everything outside reference spans is passed through exactly as written:
+  // markdown renders "\[[" as "[[" outside code and keeps code literal, and
+  // the parser already ignores references inside code.
+  const refs = parseReferences(text);
+  const raw = refs.map((r) => text.slice(r.start, r.end));
   let out = "";
-  for (const segment of segments(text)) {
-    if (segment.kind === "text") {
-      // segments() unescapes "\[[", but markdown needs the backslash kept.
-      out += segment.text.split("[[").join("\\[[");
-      continue;
-    }
-    const { reference } = segment;
-    out += `${OPEN}${refs.length}${CLOSE}`;
-    refs.push(reference);
-    raw.push(text.slice(reference.start, reference.end));
-  }
-  return { text: out, refs, raw };
+  let cursor = 0;
+  refs.forEach((ref, i) => {
+    out += text.slice(cursor, ref.start) + `${OPEN}${i}${CLOSE}`;
+    cursor = ref.end;
+  });
+  return { text: out + text.slice(cursor), refs, raw };
 }
 
 function remarkReferences(raw: string[]) {
