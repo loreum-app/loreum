@@ -2,11 +2,14 @@ import Image from "next/image";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
+// Each bracket overlays the frame's 1px border and shares its corner radius,
+// so it traces the rounded corner in amber. The brackets sit outside the
+// clipping layer; inside it the rounded edge would cut them to fragments.
 const corners = [
-  "left-0 top-0 border-l border-t",
-  "right-0 top-0 border-r border-t",
-  "bottom-0 left-0 border-b border-l",
-  "bottom-0 right-0 border-b border-r",
+  "-left-px -top-px rounded-tl-xl border-l border-t",
+  "-right-px -top-px rounded-tr-xl border-r border-t",
+  "-bottom-px -left-px rounded-bl-xl border-b border-l",
+  "-bottom-px -right-px rounded-br-xl border-b border-r",
 ] as const;
 
 /**
@@ -32,7 +35,7 @@ export function EntityPortrait({
   return (
     <div
       className={cn(
-        "relative aspect-square shrink-0 overflow-hidden border bg-muted/40",
+        "relative aspect-square shrink-0 border bg-muted/40",
         small ? "size-10 rounded-lg" : "w-28 rounded-xl sm:w-36",
         className,
       )}
@@ -43,36 +46,38 @@ export function EntityPortrait({
             key={corner}
             aria-hidden
             className={cn(
-              "pointer-events-none absolute z-10 size-2.5 border-signal",
+              "pointer-events-none absolute z-10 size-6 border-signal",
               corner,
             )}
           />
         ))}
-      {imageUrl ? (
-        <Image
-          src={imageUrl}
-          alt={name}
-          fill
-          unoptimized
-          sizes={small ? "40px" : "144px"}
-          className="object-cover"
-        />
-      ) : (
-        <div
-          aria-hidden
-          className={cn(
-            "flex h-full w-full items-center justify-center",
-            !small && "hud-grid",
-          )}
-        >
-          <Icon
-            className={cn(
-              "text-muted-foreground/70",
-              small ? "size-4" : "size-10",
-            )}
+      <div className="absolute inset-0 overflow-hidden rounded-[inherit]">
+        {imageUrl ? (
+          <Image
+            src={imageUrl}
+            alt={name}
+            fill
+            unoptimized
+            sizes={small ? "40px" : "144px"}
+            className="object-cover"
           />
-        </div>
-      )}
+        ) : (
+          <div
+            aria-hidden
+            className={cn(
+              "flex h-full w-full items-center justify-center",
+              !small && "hud-grid",
+            )}
+          >
+            <Icon
+              className={cn(
+                "text-muted-foreground/70",
+                small ? "size-4" : "size-10",
+              )}
+            />
+          </div>
+        )}
+      </div>
     </div>
   );
 }
