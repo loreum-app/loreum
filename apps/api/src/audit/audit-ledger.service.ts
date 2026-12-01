@@ -491,6 +491,30 @@ export class AuditLedgerService {
   }
 
   /**
+   * Prunes every project that has history. Writes already prune their own
+   * project; this catches projects nobody has written to, whose entries age
+   * out of the window without a write to trigger it. One project at a time,
+   * so a failure in one is logged and the rest still run.
+   */
+  async pruneAllProjects(): Promise<{ projects: number; pruned: number }> {
+    const projects = await this.prisma.ledgerEntry.findMany({
+      distinct: ["projectId"],
+      select: { projectId: true },
+    });
+    let pruned = 0;
+    for (const { projectId } of projects) {
+      try {
+        pruned += await this.pruneForProject(projectId);
+      } catch (err) {
+        this.logger.warn(
+          `Ledger prune failed for project ${projectId}: ${(err as Error).message}`,
+        );
+      }
+    }
+    return { projects: projects.length, pruned };
+  }
+
+  /**
    * Deletes the entries the plan no longer keeps (see retainedFilter). Keyed
    * on the oldest kept entry, so concurrent runs are safe: entries written
    * meanwhile are newer and kept, and a second run finds nothing to delete.

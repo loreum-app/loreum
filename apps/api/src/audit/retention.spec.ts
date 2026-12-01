@@ -144,6 +144,33 @@ describe("Change history retention on the Free plan (integration)", () => {
       .expect(404);
   });
 
+  it("trims an idle project in the nightly run and leaves a quiet one alone", async () => {
+    await seed(150, 30, "old");
+    // Free allows one project through the API, so the second is made directly.
+    const { id: quietId } = await prisma.project.create({
+      data: { name: "Quiet World", slug: "quiet-world", ownerId: userId },
+    });
+    await prisma.ledgerEntry.createMany({
+      data: Array.from({ length: 20 }, (_, i) => ({
+        projectId: quietId,
+        createdAt: new Date(Date.now() - 200 * DAY_MS - i * 1000),
+        operation: "UPDATE" as const,
+        targetModel: "Entity",
+        targetId: `quiet-${i}`,
+        actorType: "user",
+        actorId: userId,
+      })),
+    });
+
+    const result = await ledger.pruneAllProjects();
+
+    expect(result).toEqual({ projects: 2, pruned: 50 });
+    expect(await prisma.ledgerEntry.count({ where: { projectId } })).toBe(100);
+    expect(
+      await prisma.ledgerEntry.count({ where: { projectId: quietId } }),
+    ).toBe(20);
+  });
+
   it("applies no limit while billing is off", async () => {
     delete process.env.BILLING_ENABLED;
     await seed(150, 70, "old");

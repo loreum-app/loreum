@@ -24,6 +24,14 @@ export class MaintenanceListener implements OnModuleInit {
       { name: "image-sweep", data: {} },
     );
 
+    // Trims change history past each plan's retention for projects that have
+    // not been written to (writes prune their own project as they go).
+    await this.maintenanceQueue.upsertJobScheduler(
+      "history-prune-scheduler",
+      { pattern: "0 3 * * *" }, // 03:00 UTC daily
+      { name: "history-prune", data: {} },
+    );
+
     this.logger.log("Registered maintenance job schedulers");
   }
 }
