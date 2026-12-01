@@ -114,6 +114,27 @@ describe("EntityGallery", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("captions the shown image inside its frame with its label and caption", () => {
+    renderGallery([cloneWars, rebels, unlabelled], false);
+    const frame = screen.getByRole("figure");
+
+    expect(
+      [...frame.querySelectorAll("figcaption p")].map((p) => p.textContent),
+    ).toEqual(["Rebels", "Older, on Lothal"]);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Image 3" }));
+    expect(frame.querySelector("figcaption")).toBeNull();
+  });
+
+  it("leaves the caption to the edit fields while editing", () => {
+    renderGallery([rebels], true);
+
+    expect(screen.getByRole("figure").querySelector("figcaption")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Image caption" })).toHaveValue(
+      "Older, on Lothal",
+    );
+  });
+
   it("steps through the images with the arrow buttons, wrapping at the ends", () => {
     renderGallery([cloneWars, rebels, unlabelled], false);
 

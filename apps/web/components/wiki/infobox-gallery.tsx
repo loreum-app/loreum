@@ -2,6 +2,7 @@
 
 import { useId, useState } from "react";
 import type { WikiGalleryImage } from "@loreum/types";
+import { GalleryCaption } from "@/components/gallery/gallery-caption";
 import { GalleryLightbox } from "@/components/gallery/gallery-lightbox";
 import { GalleryStage } from "@/components/gallery/gallery-stage";
 import {
@@ -53,21 +54,17 @@ export function InfoboxGallery({
           labelledBy={thumbTabId(panelId, shown.imageId)}
         />
       </div>
-      {(shown.caption || gallery.length > 1) && (
-        <figcaption className="space-y-3 px-4 py-3 text-sm">
-          {gallery.length > 1 && (
-            <GalleryThumbnails
-              images={gallery}
-              index={index}
-              onSelect={setSelected}
-              name={name}
-              panelId={panelId}
-            />
-          )}
-          {shown.caption && (
-            <p className="text-muted-foreground">{shown.caption}</p>
-          )}
-        </figcaption>
+      <GalleryCaption image={shown} />
+      {gallery.length > 1 && (
+        <div className="border-t px-4 py-3">
+          <GalleryThumbnails
+            images={gallery}
+            index={index}
+            onSelect={setSelected}
+            name={name}
+            panelId={panelId}
+          />
+        </div>
       )}
       <GalleryLightbox
         images={gallery}

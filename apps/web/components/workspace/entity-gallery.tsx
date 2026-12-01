@@ -13,6 +13,7 @@ import type { GalleryImage } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Textarea } from "@loreum/ui/textarea";
+import { GalleryCaption } from "@/components/gallery/gallery-caption";
 import { GalleryLightbox } from "@/components/gallery/gallery-lightbox";
 import { GalleryStage } from "@/components/gallery/gallery-stage";
 import {
@@ -103,6 +104,8 @@ export function EntityGallery({
           images.findIndex((g) => g.isProfile),
         );
   const shown = images[shownIndex] ?? null;
+  const captionShown =
+    !editing && Boolean(shown && (shown.label || shown.caption));
 
   function select(index: number) {
     setSelectedId(images[index]?.imageId ?? null);
@@ -217,12 +220,10 @@ export function EntityGallery({
 
   return (
     <div data-testid="entity-gallery">
-      <div
+      <figure
         {...dropHandlers}
         className={cn(
           "relative w-full rounded-xl border bg-muted/40",
-          // An empty drop zone needs less height than a portrait.
-          shown ? "aspect-3/4" : "aspect-4/3",
           dragging && "border-signal",
         )}
       >
@@ -236,47 +237,56 @@ export function EntityGallery({
             )}
           />
         ))}
-        {shown ? (
-          <GalleryStage
-            images={images}
-            index={shownIndex}
-            onSelect={select}
-            name={entityName}
-            sizes="19rem"
-            onOpen={() => setViewerOpen(true)}
-            panelId={panelId}
-            labelledBy={thumbTabId(panelId, shown.imageId)}
-          >
-            {busy && <BusyOverlay label={busy} />}
-          </GalleryStage>
-        ) : (
-          <div className="absolute inset-0 overflow-hidden rounded-[inherit]">
-            <div className="hud-grid flex size-full flex-col items-center justify-center gap-3 px-6 text-center text-muted-foreground">
-              <Icon
-                aria-hidden
-                className="size-10 opacity-60"
-                style={iconColor ? { color: iconColor } : undefined}
-              />
-              <span className="eyebrow">No images yet</span>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => fileInput.current?.click()}
-                disabled={busy !== null}
-              >
-                <ImagePlus />
-                Upload image
-              </Button>
-              <span className="text-xs">Or drop or paste an image here.</span>
+        <div
+          className={cn(
+            "relative w-full",
+            // An empty drop zone needs less height than a portrait.
+            shown ? "aspect-3/4" : "aspect-4/3",
+            // The picture's corners round with the frame's, except where
+            // the caption continues below it.
+            captionShown ? "rounded-t-[11px]" : "rounded-[11px]",
+          )}
+        >
+          {shown ? (
+            <GalleryStage
+              images={images}
+              index={shownIndex}
+              onSelect={select}
+              name={entityName}
+              sizes="19rem"
+              onOpen={() => setViewerOpen(true)}
+              panelId={panelId}
+              labelledBy={thumbTabId(panelId, shown.imageId)}
+            >
+              {busy && <BusyOverlay label={busy} />}
+            </GalleryStage>
+          ) : (
+            <div className="absolute inset-0 overflow-hidden rounded-[inherit]">
+              <div className="hud-grid flex size-full flex-col items-center justify-center gap-3 px-6 text-center text-muted-foreground">
+                <Icon
+                  aria-hidden
+                  className="size-10 opacity-60"
+                  style={iconColor ? { color: iconColor } : undefined}
+                />
+                <span className="eyebrow">No images yet</span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => fileInput.current?.click()}
+                  disabled={busy !== null}
+                >
+                  <ImagePlus />
+                  Upload image
+                </Button>
+                <span className="text-xs">Or drop or paste an image here.</span>
+              </div>
+              {busy && <BusyOverlay label={busy} />}
             </div>
-            {busy && <BusyOverlay label={busy} />}
-          </div>
-        )}
-      </div>
-
-      {shown?.caption && !editing && (
-        <p className="mt-2 text-sm text-muted-foreground">{shown.caption}</p>
-      )}
+          )}
+        </div>
+        {/* While editing, the label and caption fields below show them. */}
+        {captionShown && shown && <GalleryCaption image={shown} />}
+      </figure>
 
       {images.length > 1 && (
         <div className="mt-3">
