@@ -24,6 +24,7 @@ import { StyleGuideModule } from "./style-guide/style-guide.module";
 import { McpModule } from "./mcp/mcp.module";
 import { AuditModule } from "./audit/audit.module";
 import { ReferencesModule } from "./references/references.module";
+import { ImagesModule } from "./images/images.module";
 import { AppController } from "./app.controller";
 
 @Module({
@@ -59,6 +60,7 @@ import { AppController } from "./app.controller";
     TimelineModule,
     LoreModule,
     ReferencesModule,
+    ImagesModule,
     StoryboardModule,
     StyleGuideModule,
     SearchModule,

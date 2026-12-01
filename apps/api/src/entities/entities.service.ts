@@ -15,6 +15,12 @@ import {
 import { CreateEntityDto } from "./dto/create-entity.dto";
 import { UpdateEntityDto } from "./dto/update-entity.dto";
 import { generateUniqueSlug } from "../common/utils/slug";
+import { AppConfig } from "../config/app.config";
+import {
+  galleryImageView,
+  galleryInclude,
+  GalleryRow,
+} from "../images/gallery-view";
 import {
   assertItemTypeInProject,
   assertMapInProject,
@@ -82,6 +88,7 @@ const hubInclude = {
       tag: { select: { id: true, name: true, color: true } },
     },
   },
+  gallery: galleryInclude,
 } as const;
 
 type ExtensionKey = "character" | "location" | "organization";
@@ -97,7 +104,18 @@ export class EntitiesService {
   constructor(
     private prisma: PrismaService,
     private auditLedger: AuditLedgerService,
+    private config: AppConfig,
   ) {}
+
+  /** An entity with its gallery rows in the API's gallery shape. */
+  private withGalleryView<T extends { gallery: GalleryRow[] }>(entity: T) {
+    return {
+      ...entity,
+      gallery: entity.gallery.map((row) =>
+        galleryImageView(row, (id) => this.config.imageUrl(id)),
+      ),
+    };
+  }
 
   private async assertReferences(
     db: Tx,
@@ -358,7 +376,7 @@ export class EntitiesService {
       throw new NotFoundException("Entity not found");
     }
 
-    return entity;
+    return this.withGalleryView(entity);
   }
 
   async update(
@@ -386,7 +404,15 @@ export class EntitiesService {
       if (dto.backstory !== undefined) data.backstory = dto.backstory;
       if (dto.secrets !== undefined) data.secrets = dto.secrets;
       if (dto.notes !== undefined) data.notes = dto.notes;
-      if (dto.imageUrl !== undefined) data.imageUrl = dto.imageUrl;
+      if (dto.imageUrl !== undefined && dto.imageUrl !== entity.imageUrl) {
+        data.imageUrl = dto.imageUrl;
+        // A directly set URL replaces the gallery's profile image as what the
+        // entity shows, so the two never disagree. The gallery itself stays.
+        await tx.entityImage.updateMany({
+          where: { entityId: entity.id, isProfile: true },
+          data: { isProfile: false },
+        });
+      }
 
       // Moving an item to another type can collide there just as a rename
       // can, so the check runs whenever either side of (name, type) changes.
@@ -500,10 +526,12 @@ export class EntitiesService {
         before,
       });
 
-      return tx.entity.findUniqueOrThrow({
-        where: { id: entity.id },
-        include: hubInclude,
-      });
+      return this.withGalleryView(
+        await tx.entity.findUniqueOrThrow({
+          where: { id: entity.id },
+          include: hubInclude,
+        }),
+      );
     });
   }
 
@@ -603,10 +631,12 @@ export class EntitiesService {
         before,
       });
 
-      return tx.entity.findUniqueOrThrow({
-        where: { id: org.id },
-        include: hubInclude,
-      });
+      return this.withGalleryView(
+        await tx.entity.findUniqueOrThrow({
+          where: { id: org.id },
+          include: hubInclude,
+        }),
+      );
     });
   }
 
@@ -656,10 +686,12 @@ export class EntitiesService {
         before,
       });
 
-      return tx.entity.findUniqueOrThrow({
-        where: { id: org.id },
-        include: hubInclude,
-      });
+      return this.withGalleryView(
+        await tx.entity.findUniqueOrThrow({
+          where: { id: org.id },
+          include: hubInclude,
+        }),
+      );
     });
   }
 }

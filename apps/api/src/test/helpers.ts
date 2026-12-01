@@ -13,21 +13,31 @@ import { AppConfig } from "../config/app.config";
 import { corsOptionsDelegate } from "../common/cors";
 import { PrismaExceptionFilter } from "../common/filters/prisma-exception.filter";
 import { assertTestDatabase } from "./db-guard";
+import { IMAGE_STORAGE, ImageStorage } from "../images/image-storage";
+import { InMemoryImageStorage } from "./in-memory-image-storage";
 
 /**
  * Boots a full NestJS app for integration tests.
- * Uses the real AppModule with a test database.
+ * Uses the real AppModule with a test database. Image storage is held in
+ * memory unless a test passes its own (the R2 integration test does).
  */
-export async function createTestApp(): Promise<{
+export async function createTestApp(options?: {
+  imageStorage?: ImageStorage;
+}): Promise<{
   app: INestApplication;
   prisma: PrismaService;
   module: TestingModule;
+  imageStorage: ImageStorage;
 }> {
   assertTestDatabase();
 
+  const imageStorage = options?.imageStorage ?? new InMemoryImageStorage();
   const module = await Test.createTestingModule({
     imports: [AppModule],
-  }).compile();
+  })
+    .overrideProvider(IMAGE_STORAGE)
+    .useValue(imageStorage)
+    .compile();
 
   const app = module.createNestApplication();
 
@@ -49,7 +59,7 @@ export async function createTestApp(): Promise<{
 
   const prisma = module.get(PrismaService);
 
-  return { app, prisma, module };
+  return { app, prisma, module, imageStorage };
 }
 
 /**

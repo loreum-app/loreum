@@ -2,6 +2,8 @@ import { Injectable, NotFoundException } from "@nestjs/common";
 import type { EntityType } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "./projects.service";
+import { AppConfig } from "../config/app.config";
+import { galleryInclude } from "../images/gallery-view";
 
 /*
  * Read models for the public wiki. Everything here is readable by anyone with
@@ -60,6 +62,16 @@ const entityArticleSelect = {
   backstory: true,
   notes: true,
   createdAt: true,
+  gallery: {
+    orderBy: galleryInclude.orderBy,
+    select: {
+      imageId: true,
+      label: true,
+      caption: true,
+      isProfile: true,
+      image: { select: { width: true, height: true } },
+    },
+  },
   character: {
     select: {
       status: true,
@@ -197,6 +209,7 @@ export class PublicWikiService {
   constructor(
     private prisma: PrismaService,
     private projects: ProjectsService,
+    private config: AppConfig,
   ) {}
 
   /** World identity plus everything the wiki's navigation needs. */
@@ -317,8 +330,15 @@ export class PublicWikiService {
             select: { fieldSchema: true },
           });
 
+    const { gallery, ...rest } = entity;
     return {
-      ...entity,
+      ...rest,
+      gallery: gallery.map(({ image, ...entry }) => ({
+        ...entry,
+        url: this.config.imageUrl(entry.imageId),
+        width: image.width,
+        height: image.height,
+      })),
       character: entity.character && {
         ...entity.character,
         customFields: jsonObject(entity.character.customFields),

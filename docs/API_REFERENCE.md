@@ -231,7 +231,7 @@ Create an entity.
 | `backstory`    | string   | no       | History/origin                                     |
 | `secrets`      | string   | no       | Never shown in public wiki                         |
 | `notes`        | string   | no       | Author's private notes                             |
-| `imageUrl`     | string   | no       | Entity image URL                                   |
+| `imageUrl`     | string   | no       | External image URL; replaces the profile image     |
 | `tags`         | string[] | no       | Tag names (created if they don't exist)            |
 | `character`    | object   | no       | `{ status?, species?, age?, role? }`               |
 | `location`     | object   | no       | `{ region?, condition?, mapId? }`                  |
@@ -260,6 +260,38 @@ Update an entity. Same body shape as create, all fields optional.
 #### `DELETE /projects/:projectSlug/entities/:slug` - Built
 
 **Response:** 204 No Content
+
+---
+
+### Images and galleries
+
+#### `POST /projects/:projectSlug/images` - Built
+
+Upload an image as multipart field `file`. PNG, JPEG, WebP, or GIF, at most 8 MB. The type is detected from the file's bytes; the declared content type is ignored.
+
+**Response:** 201, `{ id, url, width, height, contentType, byteSize }`. Markdown refers to the image as `![caption](image:<id>)`.
+
+**Errors:** 400 no file, 413 over 8 MB, 415 not an accepted image, 403 not the project's owner.
+
+#### `GET /images/:imageId` - Built
+
+The image's bytes, streamed from private storage. Images of `PUBLIC` and `UNLISTED` projects need no auth and are served with `Cache-Control: public, max-age=31536000, immutable`. Images of private projects need the owner's session or an API key of the project, and are served with `Cache-Control: private, max-age=86400`. Any refusal is a 404. The ETag is the image id, and `If-None-Match` is answered with 304. Responses carry `Cross-Origin-Resource-Policy: cross-origin` so the web app can display them.
+
+The API streams images rather than redirecting to presigned R2 URLs: that keeps the bucket and its address private, and presigned URLs expire while the public wiki caches rendered HTML.
+
+#### Entity gallery: `/projects/:projectSlug/entities/:slug/images` - Built
+
+Every route answers with the whole gallery in display order: `[{ imageId, url, label, caption, position, isProfile, width, height, contentType, byteSize }]`. Changes are recorded in the project history as updates of the entity and can be undone.
+
+| Route              | Body                                        | Effect                                                                                                                                   |
+| ------------------ | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /`            |                                             | List the gallery                                                                                                                         |
+| `POST /`           | `{ imageId, label?, caption?, isProfile? }` | Add an image uploaded to the same project at the end. It becomes the profile image when the entity has none, unless `isProfile` is false |
+| `PUT /order`       | `{ imageIds }`                              | Reorder; the list must name every image once                                                                                             |
+| `PATCH /:imageId`  | `{ label?, caption?, isProfile? }`          | Relabel, recaption, or set (`true`) or clear (`false`) the profile image                                                                 |
+| `DELETE /:imageId` |                                             | Remove from the gallery. If it was the profile image, the first remaining image becomes it. The file is kept for undo                    |
+
+`GET /projects/:projectSlug/entities/:slug` includes the same `gallery` array. The public wiki's entity article includes `gallery` with `imageId`, `url`, `label`, `caption`, `isProfile`, `width`, and `height`.
 
 ---
 
@@ -820,16 +852,20 @@ Requests are rate limited per credential (hash of the bearer token) rather than 
 
 ### Required Environment Variables
 
-| Variable               | Description                   |
-| ---------------------- | ----------------------------- |
-| `DATABASE_URL`         | PostgreSQL connection string  |
-| `JWT_SECRET`           | Secret key for JWT signing    |
-| `GOOGLE_CLIENT_ID`     | Google OAuth client ID        |
-| `GOOGLE_CLIENT_SECRET` | Google OAuth client secret    |
-| `GOOGLE_CALLBACK_URL`  | Google OAuth callback URL     |
-| `CORS_ORIGIN`          | Allowed origin for CORS       |
-| `API_PORT`             | API port (default: 3021)      |
-| `NODE_ENV`             | `production` or `development` |
+| Variable               | Description                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------------ |
+| `DATABASE_URL`         | PostgreSQL connection string                                                               |
+| `JWT_SECRET`           | Secret key for JWT signing                                                                 |
+| `GOOGLE_CLIENT_ID`     | Google OAuth client ID                                                                     |
+| `GOOGLE_CLIENT_SECRET` | Google OAuth client secret                                                                 |
+| `GOOGLE_CALLBACK_URL`  | Google OAuth callback URL                                                                  |
+| `CORS_ORIGIN`          | Allowed origin for CORS                                                                    |
+| `API_PORT`             | API port (default: 3021)                                                                   |
+| `NODE_ENV`             | `production` or `development`                                                              |
+| `R2_ENDPOINT`          | Cloudflare R2 S3 endpoint, `https://<account-id>.r2.cloudflarestorage.com`                 |
+| `R2_ACCESS_KEY_ID`     | R2 token access key (object read and write on the bucket)                                  |
+| `R2_SECRET_ACCESS_KEY` | R2 token secret                                                                            |
+| `R2_BUCKET`            | Private bucket for uploaded images. The API refuses to start without the four R2 variables |
 
 ### Optional Environment Variables
 
@@ -846,11 +882,7 @@ Requests are rate limited per credential (hash of the bearer token) rather than 
 | `OAUTH_REFRESH_TOKEN_TTL_SECONDS` | `7776000`                | MCP OAuth refresh token lifetime (90 days)                                                    |
 | `OAUTH_ALLOWED_REDIRECT_URIS`     | -                        | Extra redirect URIs accepted for any client (comma separated)                                 |
 | `BILLING_ENABLED`                 | `false`                  | Enforce plan features/limits. Off = every account has everything                              |
-| `R2_ACCOUNT_ID`                   | -                        | Cloudflare R2 account                                                                         |
-| `R2_ACCESS_KEY_ID`                | -                        | R2 access key                                                                                 |
-| `R2_SECRET_ACCESS_KEY`            | -                        | R2 secret key                                                                                 |
-| `R2_BUCKET_NAME`                  | -                        | R2 bucket name                                                                                |
-| `R2_PUBLIC_URL`                   | -                        | R2 public URL                                                                                 |
+| `R2_KEY_PREFIX`                   | (empty)                  | Folder for new image objects, e.g. `dev/` to keep development uploads apart                   |
 
 ---
 

@@ -1,0 +1,121 @@
+import { pipeline } from "stream/promises";
+import {
+  Controller,
+  Get,
+  Logger,
+  Param,
+  Post,
+  Req,
+  Res,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
+import { Throttle } from "@nestjs/throttler";
+import {
+  ApiBody,
+  ApiConsumes,
+  ApiCookieAuth,
+  ApiOperation,
+  ApiTags,
+} from "@nestjs/swagger";
+import { Response } from "express";
+import type { UploadedImage } from "@loreum/types";
+import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
+import { User } from "../auth/decorators/user.decorator";
+import { AuthUser } from "../auth/types/jwt.types";
+import { ProjectsService } from "../projects/projects.service";
+import { MAX_IMAGE_BYTES } from "./image-files";
+import { ImageReadGuard, ImageRequest } from "./image-read.guard";
+import { ImagesService } from "./images.service";
+
+// An image's bytes never change, so a cached copy never goes stale.
+const PUBLIC_CACHE = "public, max-age=31536000, immutable";
+// Private images stay out of shared caches; a day bounds how long a browser
+// keeps one after access is lost.
+const PRIVATE_CACHE = "private, max-age=86400";
+
+@ApiTags("Images")
+@Controller()
+export class ImagesController {
+  private readonly logger = new Logger(ImagesController.name);
+
+  constructor(
+    private images: ImagesService,
+    private projects: ProjectsService,
+  ) {}
+
+  @Post("projects/:projectSlug/images")
+  @UseGuards(ApiKeyAuthGuard)
+  @ApiCookieAuth("auth_token")
+  @ApiConsumes("multipart/form-data")
+  @ApiBody({
+    schema: {
+      type: "object",
+      properties: { file: { type: "string", format: "binary" } },
+    },
+  })
+  @ApiOperation({
+    summary: "Upload a PNG, JPEG, WebP, or GIF image (at most 8 MB)",
+  })
+  // Multer's own limit stops reading at the cap, so an oversized upload is
+  // refused (413) without being held in memory.
+  @UseInterceptors(
+    FileInterceptor("file", {
+      limits: { fileSize: MAX_IMAGE_BYTES, files: 1 },
+    }),
+  )
+  async upload(
+    @Param("projectSlug") projectSlug: string,
+    @User() user: AuthUser,
+    @UploadedFile() file: { buffer: Buffer; size: number } | undefined,
+  ): Promise<UploadedImage> {
+    const project = await this.projects.findBySlug(projectSlug, user.id);
+    return this.images.upload(project.id, user.id, file);
+  }
+
+  @Get("images/:imageId")
+  @UseGuards(ImageReadGuard)
+  // A page can show dozens of images, and the web app's image optimiser
+  // fetches them from one address, so the per-IP limit is higher here.
+  @Throttle({
+    short: { limit: 60, ttl: 1000 },
+    medium: { limit: 300, ttl: 10000 },
+    long: { limit: 1200, ttl: 60000 },
+  })
+  @ApiOperation({
+    summary:
+      "Image bytes. Public and unlisted projects: no auth. Private projects: the owner's session or a project API key.",
+  })
+  async serve(@Req() request: ImageRequest, @Res() res: Response) {
+    const image = request.image!;
+    const etag = `"${image.id}"`;
+    res.setHeader(
+      "Cache-Control",
+      image.project.visibility === "PRIVATE" ? PRIVATE_CACHE : PUBLIC_CACHE,
+    );
+    res.setHeader("ETag", etag);
+    // Helmet's default (same-origin) would stop the web app, which runs on
+    // another origin, from displaying the image.
+    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+
+    if (request.headers["if-none-match"] === etag) {
+      res.status(304).end();
+      return;
+    }
+
+    const body = await this.images.open(image);
+    res.setHeader("Content-Type", image.contentType);
+    res.setHeader("Content-Length", String(image.byteSize));
+    res.setHeader("Content-Disposition", "inline");
+    try {
+      await pipeline(body, res);
+    } catch (err) {
+      // Headers are sent; the client sees a truncated body and may retry.
+      this.logger.warn(
+        `Streaming image ${image.id} failed: ${(err as Error).message}`,
+      );
+    }
+  }
+}

@@ -95,7 +95,13 @@ const contentFields = {
     .optional()
     .describe("Hidden truths; never shown on public wikis"),
   notes: z.string().optional().describe("Author notes"),
-  imageUrl: z.string().url().optional(),
+  imageUrl: z
+    .string()
+    .url()
+    .optional()
+    .describe(
+      "External image URL to show for the entity. Normally this is the URL of the profile image chosen in the entity's gallery; setting it directly makes no gallery image the profile image.",
+    ),
   tags: z
     .array(z.string().min(1).max(50))
     .max(50)
@@ -154,7 +160,7 @@ export function registerEntityTools(
     {
       title: "Get entity",
       description:
-        "Everything about one entity: all text fields (including secrets and notes), relationships in both directions, timeline events it appears in, linked lore articles, tags, and organization membership.",
+        "Everything about one entity: all text fields (including secrets and notes), relationships in both directions, timeline events it appears in, linked lore articles, tags, organization membership, and its image gallery (gallery: url, label, caption, and size per image in display order; imageUrl is the profile image's url). Image URLs of private worlds need the owner's session or an API key to open.",
       access: "read",
       linkedFrom: "Entity",
       input: z.object({ entitySlug: slugArg("entity") }),

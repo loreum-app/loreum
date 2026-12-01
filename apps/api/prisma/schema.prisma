@@ -38,6 +38,7 @@ model User {
   preferences UserPreferences?
 
   projects Project[]
+  images   Image[]
 
   // MCP / OAuth
   mcpConnections McpConnection[]
@@ -161,6 +162,7 @@ model Project {
   tags           Tag[]
   eras           Era[]
   maps           Map[]
+  images         Image[]
 
   // Storyboard
   plotlines Plotline[]
@@ -215,6 +217,7 @@ model Entity {
   timelineEventEntities TimelineEventEntity[]
   loreArticleEntities   LoreArticleEntity[]
   entityTags            EntityTag[]
+  gallery               EntityImage[]
 
   // Storyboard
   locationScenes     Scene[]           @relation("SceneLocation")
@@ -501,6 +504,59 @@ model LoreArticleTag {
 
   @@id([loreArticleId, tagId])
   @@map("lore_article_tags")
+}
+
+// ── Images ──
+
+/// One uploaded image file. The bytes are stored in object storage (R2) under
+/// `storageKey`, which is never reused or overwritten, so a served image never
+/// changes and can be cached indefinitely. Rows are created by upload and
+/// deleted only by the image sweep once nothing references them (see
+/// ImageSweepService).
+model Image {
+  id           String   @id @default(cuid())
+  projectId    String
+  storageKey   String   @unique
+  /// Detected from the file's bytes, never taken from the client.
+  contentType  String
+  byteSize     Int
+  width        Int
+  height       Int
+  uploadedById String?
+  createdAt    DateTime @default(now())
+
+  project    Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  uploadedBy User?         @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  galleries  EntityImage[]
+
+  @@index([projectId, createdAt])
+  @@index([uploadedById])
+  @@map("images")
+}
+
+/// An image in an entity's gallery. Part of the entity's state: gallery
+/// changes are recorded as UPDATEs of the entity in the audit ledger. At most
+/// one row per entity has isProfile set, enforced by the partial unique index
+/// entity_images_one_profile_per_entity (created in SQL; Prisma cannot
+/// express partial indexes).
+model EntityImage {
+  entityId  String
+  imageId   String
+  label     String?
+  caption   String?  @db.Text
+  position  Int
+  isProfile Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  entity Entity @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  // NoAction: an image row is only deleted once no gallery uses it. Unlike
+  // Restrict it is checked at the end of the statement, so deleting a project
+  // (which cascades to both tables) is not refused.
+  image  Image  @relation(fields: [imageId], references: [id], onDelete: NoAction)
+
+  @@id([entityId, imageId])
+  @@index([imageId])
+  @@map("entity_images")
 }
 
 // ============================================================================

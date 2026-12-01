@@ -45,6 +45,8 @@ export type Table =
   | "location"
   | "organization"
   | "item"
+  | "image"
+  | "entityImage"
   | "orgMember"
   | "relationship"
   | "entityTag"
@@ -106,6 +108,7 @@ const INSERT_ORDER: Table[] = [
   "orgMember",
   "relationship",
   "entityTag",
+  "entityImage",
   "timelineEvent",
   "timelineEventEntity",
   "loreArticle",
@@ -133,6 +136,8 @@ const TABLE_KEY: Record<Table, string[]> = {
   location: ["entityId"],
   organization: ["entityId"],
   item: ["entityId"],
+  image: ["id"],
+  entityImage: ["entityId", "imageId"],
   orgMember: ["characterId", "organizationId"],
   relationship: ["id"],
   entityTag: ["entityId", "tagId"],
@@ -176,6 +181,13 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
   entityTag: [
     ["entityId", "entity", "id"],
     ["tagId", "tag", "id"],
+  ],
+  // Image rows are not part of any record's snapshot; undo needs the file to
+  // still exist, which the image sweep guarantees while a ledger entry
+  // mentions it.
+  entityImage: [
+    ["entityId", "entity", "id"],
+    ["imageId", "image", "id"],
   ],
   timelineEvent: [["eraId", "era", "id"]],
   timelineEventEntity: [
@@ -233,6 +245,8 @@ const NOUN: Record<Table, [string, string]> = {
   location: ["location", "locations"],
   organization: ["organization", "organizations"],
   item: ["item", "items"],
+  image: ["uploaded image", "uploaded images"],
+  entityImage: ["gallery image", "gallery images"],
   orgMember: ["organization membership", "organization memberships"],
   relationship: ["relationship", "relationships"],
   entityTag: ["tag link", "tag links"],
@@ -277,6 +291,7 @@ function ownedSets(
     case "Entity":
       return {
         entityTag: { entityId: targetId },
+        entityImage: { entityId: targetId },
         orgMember: { organizationId: targetId },
       };
     case "LoreArticle":
@@ -406,6 +421,7 @@ async function captureOwnRows(
       const rows: TableRows = {
         entity: [entity],
         entityTag: await rowsWhere(tx, "entityTag", { entityId: id }),
+        entityImage: await rowsWhere(tx, "entityImage", { entityId: id }),
       };
       const extension = EXTENSION_TABLE[String(entity.type)];
       if (extension) {
@@ -749,6 +765,8 @@ function setView(
     case "entityTag":
     case "loreArticleTag":
       return ["tags", labelOf(snapshot, row.tagId)];
+    case "entityImage":
+      return ["images", galleryEntryView(row)];
     case "orgMember":
       return ["members", withRole(labelOf(snapshot, row.characterId))];
     case "loreArticleEntity":
@@ -766,6 +784,19 @@ function setView(
     default:
       return null;
   }
+}
+
+/**
+ * One gallery entry for the history view, e.g. `2. Clone Wars (profile)`.
+ * The position leads so the sorted list keeps gallery order and a reorder
+ * shows as a change.
+ */
+function galleryEntryView(row: Row): string {
+  if (row.position === undefined) return "";
+  const name = row.label ? String(row.label) : "Untitled image";
+  const caption = row.caption ? `: ${String(row.caption)}` : "";
+  const profile = row.isProfile ? " (profile)" : "";
+  return `${Number(row.position) + 1}. ${name}${caption}${profile}`;
 }
 
 /**

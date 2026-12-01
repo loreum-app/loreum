@@ -2,12 +2,16 @@ import { Processor, WorkerHost } from "@nestjs/bullmq";
 import { Logger } from "@nestjs/common";
 import { Job } from "bullmq";
 import { PrismaService } from "../../prisma/prisma.service";
+import { ImageSweepService } from "../../images/image-sweep.service";
 
 @Processor("maintenance")
 export class MaintenanceProcessor extends WorkerHost {
   private readonly logger = new Logger(MaintenanceProcessor.name);
 
-  constructor(private prisma: PrismaService) {
+  constructor(
+    private prisma: PrismaService,
+    private imageSweep: ImageSweepService,
+  ) {
     super();
   }
 
@@ -18,6 +22,10 @@ export class MaintenanceProcessor extends WorkerHost {
       switch (job.name) {
         case "session-cleanup":
           await this.handleSessionCleanup();
+          break;
+
+        case "image-sweep":
+          await this.imageSweep.sweep();
           break;
 
         default:

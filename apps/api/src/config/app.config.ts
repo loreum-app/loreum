@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { R2Settings, r2SettingsFromEnv } from "../images/image-storage";
 
 @Injectable()
 export class AppConfig {
@@ -39,6 +40,29 @@ export class AppConfig {
       `http://localhost:${this.api.port}`;
     // Tolerate the web app's spelling (…/v1): the API adds the prefix itself.
     return raw.replace(/\/+$/, "").replace(/\/v1$/, "");
+  }
+
+  /**
+   * Public URL of an uploaded image. It never changes for an image, so it can
+   * be stored in Entity.imageUrl, embedded in cached pages, and cached itself.
+   */
+  imageUrl(imageId: string): string {
+    return `${this.publicUrl}/v1/images/${imageId}`;
+  }
+
+  /** Cloudflare R2 settings; throws naming any missing variable. */
+  get r2(): R2Settings {
+    return r2SettingsFromEnv(
+      Object.fromEntries(
+        [
+          "R2_ENDPOINT",
+          "R2_ACCESS_KEY_ID",
+          "R2_SECRET_ACCESS_KEY",
+          "R2_BUCKET",
+          "R2_KEY_PREFIX",
+        ].map((name) => [name, this.configService.get<string>(name)]),
+      ),
+    );
   }
 
   /** Public origin of the web app (consent screen, sign-in). */
