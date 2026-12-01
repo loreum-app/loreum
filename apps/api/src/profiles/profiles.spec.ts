@@ -98,6 +98,8 @@ describe("Public profiles and world credits (integration)", () => {
         bio: null,
         links: [],
         avatarStyle: "NONE",
+        avatarImageId: null,
+        avatarImageUrl: null,
         published: false,
       });
     });
@@ -115,6 +117,8 @@ describe("Public profiles and world credits (integration)", () => {
         bio: "Maps drowned kingdoms.",
         links: [{ label: "Newsletter", url: "https://ada.example.com" }],
         avatarStyle: "INITIALS",
+        avatarImageId: null,
+        avatarImageUrl: null,
         published: true,
       });
     });

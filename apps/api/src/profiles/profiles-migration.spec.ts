@@ -23,8 +23,12 @@ function withDatabase(url: string, database: string): string {
 
 describe("public profiles migration", () => {
   const testUrl = process.env.DATABASE_URL!;
-  const scratchDb = `${databaseNameFromUrl(testUrl)!.replace(/_test$/, "")}_profiles_migration_test`;
-  const templateDb = `${databaseNameFromUrl(testUrl)!.replace(/_test$/, "")}_profiles_premigration_test`;
+  const base = databaseNameFromUrl(testUrl)!.replace(/_test$/, "");
+  const templateDb = `${base}_profiles_premigration_test`;
+  // One scratch database per test, all dropped at the end: dropping a
+  // database forces a checkpoint, which after the rest of the suite can take
+  // longer than a test is allowed.
+  const scratchDbs: string[] = [];
   const adminUrl = withDatabase(testUrl, "postgres");
   const earlier = readdirSync(migrationsDir, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && entry.name < MIGRATION)
@@ -71,6 +75,9 @@ describe("public profiles migration", () => {
 
   async function freshDatabaseBeforeMigration() {
     await client?.end();
+    const scratchDb = `${base}_profiles_migration_${scratchDbs.length + 1}_test`;
+    assertTestDatabase(withDatabase(testUrl, scratchDb));
+    scratchDbs.push(scratchDb);
     await admin(`DROP DATABASE IF EXISTS "${scratchDb}" WITH (FORCE)`);
     await admin(`CREATE DATABASE "${scratchDb}" TEMPLATE "${templateDb}"`);
     client = new pg.Client({
@@ -80,16 +87,16 @@ describe("public profiles migration", () => {
   }
 
   beforeAll(async () => {
-    assertTestDatabase(withDatabase(testUrl, scratchDb));
     assertTestDatabase(withDatabase(testUrl, templateDb));
     await buildTemplate();
   }, 120_000);
 
   afterAll(async () => {
     await client?.end();
-    await admin(`DROP DATABASE IF EXISTS "${scratchDb}" WITH (FORCE)`);
-    await admin(`DROP DATABASE IF EXISTS "${templateDb}" WITH (FORCE)`);
-  });
+    for (const db of [...scratchDbs, templateDb]) {
+      await admin(`DROP DATABASE IF EXISTS "${db}" WITH (FORCE)`);
+    }
+  }, 120_000);
 
   it("leaves every existing world uncredited and every profile unpublished and empty", async () => {
     await freshDatabaseBeforeMigration();

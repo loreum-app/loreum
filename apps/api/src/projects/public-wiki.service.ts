@@ -312,7 +312,7 @@ export class PublicWikiService {
       description: project.description,
       visibility: project.visibility,
       updatedAt: project.updatedAt,
-      credit: worldCredit(creditSource),
+      credit: worldCredit(creditSource, (id) => this.imageUrls.urlFor(id)),
       types,
       counts: { lore, events, eras, relationships, plotlines, works },
     };

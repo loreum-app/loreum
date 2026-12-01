@@ -4,7 +4,7 @@
  * private and never appear in these shapes.
  */
 
-export type ProfileAvatarStyle = "NONE" | "INITIALS";
+export type ProfileAvatarStyle = "NONE" | "INITIALS" | "IMAGE";
 
 export interface ProfileLink {
   label: string;
@@ -13,11 +13,13 @@ export interface ProfileLink {
 }
 
 /**
- * How a profile's avatar renders. A discriminated union so an uploaded image
- * can be added as another kind without changing the existing ones.
+ * How a profile's avatar renders. An image URL is built from the API's
+ * current address when the response is made; it is never stored.
  */
 export type PublicAvatar =
-  { kind: "none" } | { kind: "initials"; initials: string };
+  | { kind: "none" }
+  | { kind: "initials"; initials: string }
+  | { kind: "image"; url: string };
 
 /** GET/PUT /me/profile: the signed-in user's own profile. */
 export interface MyProfile {
@@ -27,6 +29,10 @@ export interface MyProfile {
   bio: string | null;
   links: ProfileLink[];
   avatarStyle: ProfileAvatarStyle;
+  /** An account image (see POST /me/images); set only when avatarStyle is IMAGE. */
+  avatarImageId: string | null;
+  /** URL of avatarImageId. Before the profile is published only you can load it. */
+  avatarImageUrl: string | null;
   /** Public endpoints serve the profile only while this is true. */
   published: boolean;
 }
@@ -37,6 +43,8 @@ export interface UpdateMyProfileRequest {
   bio: string | null;
   links: ProfileLink[];
   avatarStyle: ProfileAvatarStyle;
+  /** Required when avatarStyle is IMAGE and ignored otherwise. */
+  avatarImageId: string | null;
   published: boolean;
 }
 

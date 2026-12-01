@@ -13,6 +13,7 @@ const BATCH = 100;
  *
  * An image is kept while any of these holds:
  * - it is in a gallery;
+ * - it is a profile's avatar (the only reference an account image has);
  * - a ledger entry of its project mentions it, so undoing a gallery change or
  *   an entity deletion can still put it back (entries are pruned by plan, so
  *   this ends);
@@ -49,6 +50,7 @@ export class ImageSweepService {
         where: {
           createdAt: { lt: cutoff },
           galleries: { none: {} },
+          avatarProfiles: { none: {} },
           ...(cursor && { id: { gt: cursor } }),
         },
         orderBy: { id: "asc" },
@@ -80,13 +82,19 @@ export class ImageSweepService {
     imageId: string,
   ): Promise<string | null> {
     const [image] = await tx.$queryRaw<
-      { projectId: string; storageKey: string }[]
+      { projectId: string | null; storageKey: string }[]
     >`SELECT "projectId", "storageKey" FROM "images" WHERE "id" = ${imageId} FOR UPDATE`;
     if (!image) return null;
 
     const inGallery = await tx.entityImage.count({ where: { imageId } });
     if (inGallery) return null;
-    if (await isMentioned(tx, image.projectId, imageId)) return null;
+    const isAvatar = await tx.userProfile.count({
+      where: { avatarImageId: imageId },
+    });
+    if (isAvatar) return null;
+    if (image.projectId && (await isMentioned(tx, image.projectId, imageId))) {
+      return null;
+    }
 
     await tx.image.delete({ where: { id: imageId } });
     return image.storageKey;

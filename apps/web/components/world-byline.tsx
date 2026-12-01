@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { PublicAvatar, WorldCredit } from "@loreum/types";
-import { Avatar, AvatarFallback } from "@loreum/ui/avatar";
+import { Avatar, AvatarFallback, AvatarImage } from "@loreum/ui/avatar";
 import { cn } from "@/lib/utils";
 import { creatorPath } from "@/lib/profile";
 
@@ -16,7 +16,16 @@ export function ProfileAvatar({
   if (avatar.kind === "none") return null;
   return (
     <Avatar size={size} className={className}>
-      <AvatarFallback className="font-medium">{avatar.initials}</AvatarFallback>
+      {avatar.kind === "image" ? (
+        // A plain <img> (no optimiser): the browser sends the owner's session,
+        // so an unpublished avatar still previews on the account page. The
+        // image is cropped to a square by object-cover.
+        <AvatarImage src={avatar.url} alt="" />
+      ) : (
+        <AvatarFallback className="font-medium">
+          {avatar.initials}
+        </AvatarFallback>
+      )}
     </Avatar>
   );
 }

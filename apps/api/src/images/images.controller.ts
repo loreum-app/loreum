@@ -23,6 +23,7 @@ import {
 import { Response } from "express";
 import type { UploadedImage } from "@loreum/types";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
+import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
 import { ProjectsService } from "../projects/projects.service";
@@ -35,8 +36,9 @@ import { ImagesService } from "./images.service";
 // revalidate with its ETag. ImageReadGuard checks access before the ETag is
 // compared, so a revalidation of an image that is no longer readable gets a
 // 404, not a 304. The cost is a small conditional request per image every
-// five minutes; after a project goes private, copies already held by a
-// browser or CDN can still be shown for up to that long.
+// five minutes; after a project goes private or a profile is unpublished,
+// copies already held by a browser or CDN can still be shown for up to that
+// long.
 const PUBLIC_CACHE = "public, max-age=300, must-revalidate";
 // Private images stay out of shared caches.
 const PRIVATE_CACHE = "private, max-age=300, must-revalidate";
@@ -77,7 +79,35 @@ export class ImagesController {
     @UploadedFile() file: { buffer: Buffer; size: number } | undefined,
   ): Promise<UploadedImage> {
     const project = await this.projects.findBySlug(projectSlug, user.id);
-    return this.images.upload(project.id, user.id, file);
+    return this.images.upload({ projectId: project.id }, user.id, file);
+  }
+
+  @Post("me/images")
+  // Session only: a project API key must not add images to its owner's
+  // account.
+  @UseGuards(JwtAuthGuard)
+  @ApiCookieAuth("auth_token")
+  @ApiConsumes("multipart/form-data")
+  @ApiBody({
+    schema: {
+      type: "object",
+      properties: { file: { type: "string", format: "binary" } },
+    },
+  })
+  @ApiOperation({
+    summary:
+      "Upload a PNG, JPEG, WebP, or GIF image (at most 8 MB) to your account, such as a profile avatar",
+  })
+  @UseInterceptors(
+    FileInterceptor("file", {
+      limits: { fileSize: MAX_IMAGE_BYTES, files: 1 },
+    }),
+  )
+  uploadToAccount(
+    @User() user: AuthUser,
+    @UploadedFile() file: { buffer: Buffer; size: number } | undefined,
+  ): Promise<UploadedImage> {
+    return this.images.upload({ accountOwnerId: user.id }, user.id, file);
   }
 
   @Get("images/:imageId")
@@ -91,14 +121,14 @@ export class ImagesController {
   })
   @ApiOperation({
     summary:
-      "Image bytes. Public and unlisted projects: no auth. Private projects: the owner's session or a project API key.",
+      "Image bytes. Public and unlisted projects, and published profile avatars: no auth. Private projects: the owner's session or a project API key. Other account images: the owner's session.",
   })
   async serve(@Req() request: ImageRequest, @Res() res: Response) {
     const image = request.image!;
     const etag = `"${image.id}"`;
     res.setHeader(
       "Cache-Control",
-      image.project.visibility === "PRIVATE" ? PRIVATE_CACHE : PUBLIC_CACHE,
+      request.imageIsPublic ? PUBLIC_CACHE : PRIVATE_CACHE,
     );
     res.setHeader("ETag", etag);
     // Helmet's default (same-origin) would stop the web app, which runs on

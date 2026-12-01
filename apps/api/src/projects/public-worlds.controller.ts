@@ -3,11 +3,15 @@ import { ApiTags, ApiOperation } from "@nestjs/swagger";
 import type { PublicWorldListItem } from "@loreum/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { worldCredit, worldCreditSelect } from "../profiles/profile-rules";
+import { EntityImageUrls } from "../images/entity-image-urls";
 
 @ApiTags("Public Wiki")
 @Controller("worlds")
 export class PublicWorldsController {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private imageUrls: EntityImageUrls,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: "List public worlds" })
@@ -41,7 +45,7 @@ export class PublicWorldsController {
       name,
       slug,
       description,
-      credit: worldCredit(credit),
+      credit: worldCredit(credit, (imageId) => this.imageUrls.urlFor(imageId)),
     }));
   }
 }

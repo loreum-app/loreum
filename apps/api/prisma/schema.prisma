@@ -42,8 +42,11 @@ model User {
   profile     UserProfile?
   preferences UserPreferences?
 
-  projects Project[]
-  images   Image[]
+  projects      Project[]
+  /// Images this user uploaded, to a project or to the account.
+  images        Image[]   @relation("ImageUploader")
+  /// Images owned by the account itself rather than a project.
+  accountImages Image[]   @relation("AccountImages")
 
   // MCP / OAuth
   mcpConnections McpConnection[]
@@ -90,11 +93,11 @@ model Session {
   @@map("sessions")
 }
 
-/// How a public profile shows its avatar. An uploaded image becomes a third
-/// style, stored as an image id, once avatar uploads exist.
+/// How a public profile shows its avatar. IMAGE uses avatarImageId.
 enum ProfileAvatarStyle {
   NONE
   INITIALS
+  IMAGE
 }
 
 /// The one public identity an account controls. It is separate from the
@@ -106,17 +109,27 @@ model UserProfile {
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   /// Stored lowercase, so the unique index makes handles unique ignoring case.
-  handle      String?            @unique
-  displayName String?
-  bio         String?            @db.Text
+  handle        String?            @unique
+  displayName   String?
+  bio           String?            @db.Text
   /// [{ label, url }], at most five, http(s) URLs only. Validated on write.
-  links       Json               @default("[]")
-  avatarStyle ProfileAvatarStyle @default(NONE)
-  published   Boolean            @default(false)
+  links         Json               @default("[]")
+  avatarStyle   ProfileAvatarStyle @default(NONE)
+  /// An account image of this user (images.accountOwnerId = userId). Set
+  /// only while avatarStyle is IMAGE; clearing it leaves the image to the
+  /// sweep.
+  avatarImageId String?
+  published     Boolean            @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  // Keyed on (image, owner) so the database itself refuses an avatar that is
+  // not one of this user's account images. NoAction, as for galleries: the
+  // sweep deletes an image only once nothing refers to it.
+  avatarImage Image? @relation("ProfileAvatar", fields: [avatarImageId, userId], references: [id, accountOwnerId], onDelete: NoAction)
+
+  @@index([avatarImageId])
   @@map("user_profiles")
 }
 
@@ -571,23 +584,33 @@ model LoreArticleTag {
 /// changes and its ETag stays valid. Rows are created by upload and
 /// deleted only by the image sweep once nothing references them (see
 /// ImageSweepService).
+/// An uploaded image. It belongs either to a project (projectId) or to an
+/// account (accountOwnerId, for images such as a profile avatar that are not
+/// part of any world); exactly one is set, enforced by the CHECK constraint
+/// images_one_owner (created in SQL). Account images count toward their
+/// owner's storage like the images of the projects they own.
 model Image {
-  id           String   @id @default(cuid())
-  projectId    String
-  storageKey   String   @unique
+  id             String   @id @default(cuid())
+  projectId      String?
+  accountOwnerId String?
+  storageKey     String   @unique
   /// Detected from the file's bytes, never taken from the client.
-  contentType  String
-  byteSize     Int
-  width        Int
-  height       Int
-  uploadedById String?
-  createdAt    DateTime @default(now())
+  contentType    String
+  byteSize       Int
+  width          Int
+  height         Int
+  uploadedById   String?
+  createdAt      DateTime @default(now())
 
-  project    Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  uploadedBy User?         @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
-  galleries  EntityImage[]
+  project        Project?      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  accountOwner   User?         @relation("AccountImages", fields: [accountOwnerId], references: [id], onDelete: Cascade)
+  uploadedBy     User?         @relation("ImageUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  galleries      EntityImage[]
+  avatarProfiles UserProfile[] @relation("ProfileAvatar")
 
+  @@unique([id, accountOwnerId])
   @@index([projectId, createdAt])
+  @@index([accountOwnerId])
   @@index([uploadedById])
   @@map("images")
 }

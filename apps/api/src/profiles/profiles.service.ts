@@ -7,6 +7,7 @@ import {
 import type { MyProfile, PublicProfile } from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { EntityImageUrls } from "../images/entity-image-urls";
 import { UpdateProfileDto } from "./dto/update-profile.dto";
 import { normalizeHandle, publicAvatar, storedLinks } from "./profile-rules";
 
@@ -16,6 +17,7 @@ const myProfileSelect = {
   bio: true,
   links: true,
   avatarStyle: true,
+  avatarImageId: true,
   published: true,
 } as const;
 
@@ -29,13 +31,10 @@ const EMPTY_PROFILE: MyProfile = {
   bio: null,
   links: [],
   avatarStyle: "NONE",
+  avatarImageId: null,
+  avatarImageUrl: null,
   published: false,
 };
-
-function toMyProfile(profile: StoredProfile | null): MyProfile {
-  if (!profile) return EMPTY_PROFILE;
-  return { ...profile, links: storedLinks(profile.links) };
-}
 
 /*
  * The public profile is the only identity public endpoints serve for a user.
@@ -44,22 +43,55 @@ function toMyProfile(profile: StoredProfile | null): MyProfile {
  */
 @Injectable()
 export class ProfilesService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private imageUrls: EntityImageUrls,
+  ) {}
+
+  private toMyProfile(profile: StoredProfile | null): MyProfile {
+    if (!profile) return EMPTY_PROFILE;
+    return {
+      ...profile,
+      links: storedLinks(profile.links),
+      avatarImageUrl: profile.avatarImageId
+        ? this.imageUrls.urlFor(profile.avatarImageId)
+        : null,
+    };
+  }
 
   async getMine(userId: string): Promise<MyProfile> {
     const profile = await this.prisma.userProfile.findUnique({
       where: { userId },
       select: myProfileSelect,
     });
-    return toMyProfile(profile);
+    return this.toMyProfile(profile);
   }
 
-  /** Replaces the user's profile. Publishing needs a handle and a display name. */
+  /**
+   * Replaces the user's profile. Publishing needs a handle and a display
+   * name. An IMAGE avatar needs one of the user's account images; any other
+   * style clears the avatar image, which leaves it to the image sweep.
+   */
   async updateMine(userId: string, dto: UpdateProfileDto): Promise<MyProfile> {
     if (dto.published && (!dto.handle || !dto.displayName)) {
       throw new BadRequestException(
         "Choose a handle and a display name before publishing your profile",
       );
+    }
+
+    const avatarImageId =
+      dto.avatarStyle === "IMAGE" ? dto.avatarImageId : null;
+    if (avatarImageId) {
+      // The composite foreign key refuses another user's or a project's
+      // image too; this check turns that into a clear message.
+      const owned = await this.prisma.image.count({
+        where: { id: avatarImageId, accountOwnerId: userId },
+      });
+      if (!owned) {
+        throw new BadRequestException(
+          "Upload an image to use it as your avatar",
+        );
+      }
     }
 
     const data = {
@@ -68,6 +100,7 @@ export class ProfilesService {
       bio: dto.bio,
       links: dto.links.map(({ label, url }) => ({ label, url })),
       avatarStyle: dto.avatarStyle,
+      avatarImageId,
       published: dto.published,
     };
 
@@ -78,7 +111,7 @@ export class ProfilesService {
         update: data,
         select: myProfileSelect,
       });
-      return toMyProfile(profile);
+      return this.toMyProfile(profile);
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -104,6 +137,7 @@ export class ProfilesService {
         bio: true,
         links: true,
         avatarStyle: true,
+        avatarImageId: true,
         published: true,
       },
     });
@@ -126,7 +160,10 @@ export class ProfilesService {
       displayName: profile.displayName,
       bio: profile.bio,
       links: storedLinks(profile.links),
-      avatar: publicAvatar(profile.avatarStyle, profile.displayName),
+      avatar: publicAvatar(
+        { ...profile, displayName: profile.displayName },
+        (id) => this.imageUrls.urlFor(id),
+      ),
       worlds,
     };
   }

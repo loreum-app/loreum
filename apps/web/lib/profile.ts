@@ -31,10 +31,16 @@ export function initialsFor(name: string): string {
 export function avatarFor(
   style: ProfileAvatarStyle,
   displayName: string,
+  imageUrl: string | null,
 ): PublicAvatar {
-  return style === "INITIALS"
-    ? { kind: "initials", initials: initialsFor(displayName) }
-    : { kind: "none" };
+  switch (style) {
+    case "INITIALS":
+      return { kind: "initials", initials: initialsFor(displayName) };
+    case "IMAGE":
+      return imageUrl ? { kind: "image", url: imageUrl } : { kind: "none" };
+    case "NONE":
+      return { kind: "none" };
+  }
 }
 
 /** How the handle field reads as typed: no leading @, lowercase, trimmed. */
@@ -47,7 +53,10 @@ export function normalizeHandleInput(value: string): string {
  * account page preview. Null until the draft has a name and a handle.
  */
 export function profileCreditPreview(
-  draft: Pick<MyProfile, "handle" | "displayName" | "avatarStyle">,
+  draft: Pick<
+    MyProfile,
+    "handle" | "displayName" | "avatarStyle" | "avatarImageUrl"
+  >,
 ): WorldCredit {
   const name = draft.displayName?.trim();
   const handle = draft.handle ? normalizeHandleInput(draft.handle) : "";
@@ -56,7 +65,7 @@ export function profileCreditPreview(
     kind: "profile",
     handle,
     name,
-    avatar: avatarFor(draft.avatarStyle, name),
+    avatar: avatarFor(draft.avatarStyle, name, draft.avatarImageUrl),
   };
 }
 

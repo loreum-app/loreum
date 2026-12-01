@@ -40,6 +40,7 @@ describe("byline preview", () => {
         handle: "@Ada",
         displayName: " Ada Quill ",
         avatarStyle: "INITIALS",
+        avatarImageUrl: null,
       }),
     ).toEqual({
       kind: "profile",
@@ -55,6 +56,7 @@ describe("byline preview", () => {
         handle: "ada",
         displayName: "Ada Quill",
         avatarStyle: "NONE",
+        avatarImageUrl: null,
       }),
     ).toEqual({
       kind: "profile",
@@ -64,12 +66,29 @@ describe("byline preview", () => {
     });
   });
 
+  it("previews the uploaded image as the avatar", () => {
+    expect(
+      profileCreditPreview({
+        handle: "ada",
+        displayName: "Ada Quill",
+        avatarStyle: "IMAGE",
+        avatarImageUrl: "https://api.example.com/v1/images/img1",
+      }),
+    ).toEqual({
+      kind: "profile",
+      handle: "ada",
+      name: "Ada Quill",
+      avatar: { kind: "image", url: "https://api.example.com/v1/images/img1" },
+    });
+  });
+
   it("shows nothing until the draft has both a name and a handle", () => {
     expect(
       profileCreditPreview({
         handle: "ada",
         displayName: "  ",
         avatarStyle: "INITIALS",
+        avatarImageUrl: null,
       }),
     ).toBeNull();
     expect(
@@ -77,6 +96,7 @@ describe("byline preview", () => {
         handle: null,
         displayName: "Ada Quill",
         avatarStyle: "INITIALS",
+        avatarImageUrl: null,
       }),
     ).toBeNull();
   });
