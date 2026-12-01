@@ -1,14 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { api, ApiError } from "@/lib/api";
+import { closestCenter, DndContext, type DragEndEvent } from "@dnd-kit/core";
+import {
+  SortableContext,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
 import { Button } from "@loreum/ui/button";
+import { Combobox } from "@loreum/ui/combobox";
+import { DropdownMenuItem } from "@loreum/ui/dropdown-menu";
 import { Input } from "@loreum/ui/input";
-import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { Label } from "@loreum/ui/label";
-import { Card, CardContent, CardHeader, CardTitle } from "@loreum/ui/card";
 import {
   Select,
   SelectContent,
@@ -16,11 +20,35 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@loreum/ui/select";
-import { Combobox } from "@loreum/ui/combobox";
-
-import { Pencil, Save, X, Trash2, Plus } from "lucide-react";
-import { InlineReferences } from "@/components/references/inline-references";
+import {
+  FileText,
+  Milestone,
+  Pencil,
+  Plus,
+  Quote,
+  Trash2,
+  X,
+} from "lucide-react";
+import { api, ApiError } from "@/lib/api";
+import { moveBy, moveItem } from "@/lib/storyboard";
+import { useOptimisticOrder } from "@/lib/use-optimistic-order";
 import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
+import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
+import { HistorySection } from "@/components/history-section";
+import { LoadFailure } from "@/components/load-failure";
+import { InlineReferences } from "@/components/references/inline-references";
+import { ReferenceTextarea } from "@/components/references/reference-textarea";
+import { EntityRecord } from "@/components/workspace/entity-record";
+import { WorkspaceSection } from "@/components/workspace/section";
+import { RecordHeader } from "@/components/storyboard/record-header";
+import {
+  DragHandle,
+  reorderAnnouncements,
+  reorderInstructions,
+  RowMenu,
+  SortableRow,
+  useReorderSensors,
+} from "@/components/storyboard/sortable";
 
 interface PlotPoint {
   id: string;
@@ -74,62 +102,118 @@ const PLOT_POINT_TYPES = [
   "denouement",
 ];
 
+const ENTITY_ROUTE: Record<string, string> = {
+  CHARACTER: "characters",
+  LOCATION: "locations",
+  ORGANIZATION: "organizations",
+};
+
+interface PointFormValues {
+  title: string;
+  description: string;
+  label: string;
+  entitySlugs: string[];
+  locationSlug: string;
+  timelineEventId: string;
+}
+
+const emptyPoint: PointFormValues = {
+  title: "",
+  description: "",
+  label: "",
+  entitySlugs: [],
+  locationSlug: "",
+  timelineEventId: "",
+};
+
+function pointValues(point: PlotPoint): PointFormValues {
+  return {
+    title: point.title,
+    description: point.description ?? "",
+    label: point.label ?? "",
+    entitySlugs: point.entities.map((pe) => pe.entity.slug),
+    locationSlug: point.location?.slug ?? "",
+    timelineEventId: point.timelineEvent?.id ?? "",
+  };
+}
+
 export default function PlotlineDetailPage() {
   const params = useParams<{ slug: string; plotlineSlug: string }>();
   const router = useRouter();
+  const base = `/projects/${params.slug}/storyboard`;
+
   const [plotline, setPlotline] = useState<Plotline | null>(null);
+  const [points, setPoints] = useState<Record<string, PlotPoint>>({});
+  const order = useOptimisticOrder<string[]>([]);
+  const replaceOrder = order.replace;
   const [loading, setLoading] = useState(true);
+  const [notFound, setNotFound] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [historyKey, setHistoryKey] = useState(0);
+
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
   const [editName, setEditName] = useState("");
   const [editDescription, setEditDescription] = useState("");
   const [editThematic, setEditThematic] = useState("");
 
-  // New plot point form
-  const [addingPoint, setAddingPoint] = useState(false);
-  const [newPointTitle, setNewPointTitle] = useState("");
-  const [newPointDescription, setNewPointDescription] = useState("");
-  const [newPointLabel, setNewPointLabel] = useState("");
-  const [newPointEntitySlugs, setNewPointEntitySlugs] = useState<string[]>([]);
-  const [newPointLocationSlug, setNewPointLocationSlug] = useState("");
-  const [newPointTimelineEventId, setNewPointTimelineEventId] = useState("");
-  const [creatingPoint, setCreatingPoint] = useState(false);
+  const [pointDraft, setPointDraft] = useState<{
+    id: string | null;
+    values: PointFormValues;
+  } | null>(null);
+  const [submittingPoint, setSubmittingPoint] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<PlotPoint | null>(null);
 
-  // Edit plot point
-  const [editingPointId, setEditingPointId] = useState<string | null>(null);
-  const [editPointTitle, setEditPointTitle] = useState("");
-  const [editPointDescription, setEditPointDescription] = useState("");
-  const [editPointLabel, setEditPointLabel] = useState("");
-  const [editPointEntitySlugs, setEditPointEntitySlugs] = useState<string[]>(
-    [],
-  );
-  const [editPointLocationSlug, setEditPointLocationSlug] = useState("");
-  const [editPointTimelineEventId, setEditPointTimelineEventId] = useState("");
-
-  // Reference data for dropdowns
   const [entities, setEntities] = useState<EntityOption[]>([]);
   const [timelineEvents, setTimelineEvents] = useState<TimelineOption[]>([]);
+  const sensors = useReorderSensors();
+
+  const fetchPlotline = useCallback(
+    () => api<Plotline>(`${base}/plotlines/${params.plotlineSlug}`),
+    [base, params.plotlineSlug],
+  );
+
+  const applyPlotline = useCallback(
+    (loaded: Plotline) => {
+      setPlotline(loaded);
+      setPoints(Object.fromEntries(loaded.plotPoints.map((p) => [p.id, p])));
+      replaceOrder(loaded.plotPoints.map((p) => p.id));
+      setLoadError(null);
+    },
+    [replaceOrder],
+  );
 
   useEffect(() => {
-    api<Plotline>(
-      `/projects/${params.slug}/storyboard/plotlines/${params.plotlineSlug}`,
-    )
-      .then(setPlotline)
-      .catch(() => setPlotline(null))
-      .finally(() => setLoading(false));
+    let stale = false;
+    fetchPlotline()
+      .then((loaded) => !stale && applyPlotline(loaded))
+      .catch((err: unknown) => {
+        if (stale) return;
+        if (err instanceof ApiError && err.status === 404) setNotFound(true);
+        else
+          setLoadError(
+            err instanceof ApiError
+              ? err.message
+              : "Couldn't load this plotline",
+          );
+      })
+      .finally(() => !stale && setLoading(false));
+    return () => {
+      stale = true;
+    };
+  }, [fetchPlotline, applyPlotline, attempt]);
 
-    // Load reference data for dropdowns
+  // Picker options; a list that fails to load leaves its picker empty.
+  useEffect(() => {
     api<EntityOption[]>(`/projects/${params.slug}/entities`)
       .then(setEntities)
       .catch(() => {});
     api<TimelineOption[]>(`/projects/${params.slug}/timeline`)
       .then(setTimelineEvents)
       .catch(() => {});
-  }, [params.slug, params.plotlineSlug]);
-
-  const locations = entities.filter((e) => e.type === "LOCATION");
+  }, [params.slug]);
 
   const { openCreate, dialog: pickerCreateDialog } = usePickerCreate(
     params.slug,
@@ -158,17 +242,30 @@ export default function PlotlineDetailPage() {
       },
     });
 
+  const saveOrder = (next: string[]) =>
+    void order.move(next, async () => {
+      await api(`${base}/plotlines/${params.plotlineSlug}/points/order`, {
+        method: "PUT",
+        body: JSON.stringify({ plotPointIds: next }),
+      });
+      setHistoryKey((k) => k + 1);
+    });
+
+  const handleDragEnd = ({ active, over }: DragEndEvent) => {
+    if (!over || active.id === over.id) return;
+    const from = order.order.indexOf(String(active.id));
+    const to = order.order.indexOf(String(over.id));
+    if (from === -1 || to === -1) return;
+    saveOrder(moveItem(order.order, from, to));
+  };
+
   const startEditing = () => {
     if (!plotline) return;
     setEditName(plotline.name);
     setEditDescription(plotline.description ?? "");
     setEditThematic(plotline.thematicStatement ?? "");
-    setEditing(true);
-  };
-
-  const handleCancel = () => {
-    setEditing(false);
     setError(null);
+    setEditing(true);
   };
 
   const handleSave = async () => {
@@ -177,7 +274,7 @@ export default function PlotlineDetailPage() {
     setError(null);
     try {
       const updated = await api<Plotline>(
-        `/projects/${params.slug}/storyboard/plotlines/${plotline.slug}`,
+        `${base}/plotlines/${plotline.slug}`,
         {
           method: "PATCH",
           body: JSON.stringify({
@@ -187,128 +284,78 @@ export default function PlotlineDetailPage() {
           }),
         },
       );
-      setPlotline(updated);
+      setPlotline((prev) => (prev ? { ...prev, ...updated } : prev));
       setEditing(false);
       if (updated.slug !== params.plotlineSlug) {
-        router.replace(
-          `/projects/${params.slug}/storyboard/plotlines/${updated.slug}`,
-        );
+        router.replace(`${base}/plotlines/${updated.slug}`);
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to save");
+      setError(err instanceof ApiError ? err.message : "Couldn't save");
     } finally {
       setSaving(false);
     }
   };
 
   const handleDelete = async () => {
-    if (!plotline || !confirm("Delete this plotline?")) return;
-    try {
-      await api(
-        `/projects/${params.slug}/storyboard/plotlines/${plotline.slug}`,
-        { method: "DELETE" },
-      );
-      router.push(`/projects/${params.slug}/storyboard`);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to delete");
-    }
+    if (!plotline) return;
+    await api(`${base}/plotlines/${plotline.slug}`, { method: "DELETE" });
+    router.push(`${base}/plotlines`);
   };
 
-  const handleAddPoint = async () => {
-    if (!plotline || !newPointTitle.trim()) return;
-    setCreatingPoint(true);
+  const handleSubmitPoint = async () => {
+    if (!plotline || !pointDraft || !pointDraft.values.title.trim()) return;
+    const v = pointDraft.values;
+    setSubmittingPoint(true);
+    setError(null);
     try {
-      const point = await api<PlotPoint>(
-        `/projects/${params.slug}/storyboard/plotlines/${plotline.slug}/points`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            title: newPointTitle.trim(),
-            description: newPointDescription.trim() || undefined,
-            label: newPointLabel || undefined,
-            entitySlugs:
-              newPointEntitySlugs.length > 0 ? newPointEntitySlugs : undefined,
-            locationSlug: newPointLocationSlug || undefined,
-            timelineEventId: newPointTimelineEventId || undefined,
-          }),
-        },
-      );
-      setPlotline({
-        ...plotline,
-        plotPoints: [...plotline.plotPoints, point],
-      });
-      setNewPointTitle("");
-      setNewPointDescription("");
-      setNewPointLabel("");
-      setNewPointEntitySlugs([]);
-      setNewPointLocationSlug("");
-      setNewPointTimelineEventId("");
-      setAddingPoint(false);
+      if (pointDraft.id) {
+        const updated = await api<PlotPoint>(
+          `${base}/points/${pointDraft.id}`,
+          {
+            method: "PATCH",
+            body: JSON.stringify({
+              title: v.title.trim(),
+              description: v.description.trim() || null,
+              label: v.label || null,
+              entitySlugs: v.entitySlugs,
+              locationSlug: v.locationSlug || null,
+              timelineEventId: v.timelineEventId || null,
+            }),
+          },
+        );
+        setPoints((prev) => ({ ...prev, [updated.id]: updated }));
+      } else {
+        const created = await api<PlotPoint>(
+          `${base}/plotlines/${plotline.slug}/points`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              title: v.title.trim(),
+              description: v.description.trim() || undefined,
+              label: v.label || undefined,
+              entitySlugs: v.entitySlugs.length ? v.entitySlugs : undefined,
+              locationSlug: v.locationSlug || undefined,
+              timelineEventId: v.timelineEventId || undefined,
+            }),
+          },
+        );
+        setPoints((prev) => ({ ...prev, [created.id]: created }));
+        order.replace((current) => [...current, created.id]);
+      }
+      setPointDraft(null);
     } catch (err) {
       setError(
-        err instanceof ApiError ? err.message : "Failed to add plot point",
+        err instanceof ApiError ? err.message : "Couldn't save the plot point",
       );
     } finally {
-      setCreatingPoint(false);
+      setSubmittingPoint(false);
     }
   };
 
-  const startEditingPoint = (point: PlotPoint) => {
-    setEditingPointId(point.id);
-    setEditPointTitle(point.title);
-    setEditPointDescription(point.description ?? "");
-    setEditPointLabel(point.label ?? "");
-    setEditPointEntitySlugs(point.entities.map((pe) => pe.entity.slug));
-    setEditPointLocationSlug(point.location?.slug ?? "");
-    setEditPointTimelineEventId(point.timelineEvent?.id ?? "");
-  };
-
-  const handleSavePoint = async (pointId: string) => {
-    if (!plotline) return;
-    try {
-      const updated = await api<PlotPoint>(
-        `/projects/${params.slug}/storyboard/points/${pointId}`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({
-            title: editPointTitle.trim(),
-            description: editPointDescription.trim() || null,
-            label: editPointLabel || null,
-            entitySlugs: editPointEntitySlugs,
-            locationSlug: editPointLocationSlug || null,
-            timelineEventId: editPointTimelineEventId || null,
-          }),
-        },
-      );
-      setPlotline({
-        ...plotline,
-        plotPoints: plotline.plotPoints.map((p) =>
-          p.id === pointId ? updated : p,
-        ),
-      });
-      setEditingPointId(null);
-    } catch (err) {
-      setError(
-        err instanceof ApiError ? err.message : "Failed to save plot point",
-      );
-    }
-  };
-
-  const handleDeletePoint = async (pointId: string) => {
-    if (!plotline) return;
-    try {
-      await api(`/projects/${params.slug}/storyboard/points/${pointId}`, {
-        method: "DELETE",
-      });
-      setPlotline({
-        ...plotline,
-        plotPoints: plotline.plotPoints.filter((p) => p.id !== pointId),
-      });
-    } catch (err) {
-      setError(
-        err instanceof ApiError ? err.message : "Failed to delete plot point",
-      );
-    }
+  const confirmDeletePoint = async () => {
+    if (!pendingDelete) return;
+    await api(`${base}/points/${pendingDelete.id}`, { method: "DELETE" });
+    order.replace((current) => current.filter((id) => id !== pendingDelete.id));
   };
 
   if (loading) {
@@ -318,583 +365,559 @@ export default function PlotlineDetailPage() {
       </div>
     );
   }
-
-  if (!plotline) {
+  if (notFound) {
     return (
       <div className="flex items-center justify-center py-24">
         <p className="text-muted-foreground">Plotline not found</p>
       </div>
     );
   }
+  if (loadError || !plotline) {
+    return (
+      <LoadFailure
+        message={loadError ?? "Couldn't load this plotline"}
+        onRetry={() => {
+          setLoading(true);
+          setAttempt((n) => n + 1);
+        }}
+      />
+    );
+  }
 
-  return (
-    <div className="mx-auto max-w-4xl px-4 py-8">
-      {/* Header */}
-      <div className="mb-8">
-        <div className="mb-4 flex items-center justify-between">
-          {editing ? (
-            <div className="flex-1 space-y-3">
-              <div className="space-y-1">
-                <Label>Name</Label>
-                <Input
-                  value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                />
-              </div>
-            </div>
-          ) : (
-            <h1>{plotline.name}</h1>
-          )}
-          <div className="ml-4 flex gap-2">
-            {editing ? (
-              <>
-                <Button size="sm" variant="ghost" onClick={handleCancel}>
-                  <X className="mr-1 h-4 w-4" /> Cancel
-                </Button>
-                <Button size="sm" onClick={handleSave} disabled={saving}>
-                  <Save className="mr-1 h-4 w-4" />{" "}
-                  {saving ? "Saving..." : "Save"}
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button size="sm" variant="outline" onClick={startEditing}>
-                  <Pencil className="mr-1 h-4 w-4" /> Edit
-                </Button>
-                <Button size="sm" variant="destructive" onClick={handleDelete}>
-                  <Trash2 className="mr-1 h-4 w-4" /> Delete
-                </Button>
-              </>
-            )}
-          </div>
-        </div>
-        {error && <p className="text-sm text-destructive">{error}</p>}
+  const pointForm = (idPrefix: string) =>
+    pointDraft && (
+      <PlotPointForm
+        idPrefix={idPrefix}
+        projectSlug={params.slug}
+        values={pointDraft.values}
+        onChange={(values) => setPointDraft({ ...pointDraft, values })}
+        entities={entities}
+        timelineEvents={timelineEvents}
+        createEntity={createEntity}
+        createTimelineEvent={createTimelineEvent}
+        onSubmit={handleSubmitPoint}
+        onCancel={() => setPointDraft(null)}
+        submitLabel={pointDraft.id ? "Save plot point" : "Add plot point"}
+        submitting={submittingPoint}
+      />
+    );
+
+  const header = (
+    <RecordHeader
+      eyebrow="Plotline"
+      title={plotline.name}
+      titleLabel="Name"
+      editTitle={editName}
+      onEditTitleChange={setEditName}
+      editing={editing}
+      saving={saving}
+      onEdit={startEditing}
+      onSave={handleSave}
+      onCancel={() => {
+        setEditing(false);
+        setError(null);
+      }}
+      deleteTitle={`Delete ${plotline.name}?`}
+      deleteDescription="This removes the plotline and its plot points. Scenes stay, unlinked from it. You can restore it from the project history."
+      deleteLabel="Delete plotline"
+      onDelete={handleDelete}
+      meta={`${order.order.length} ${order.order.length === 1 ? "plot point" : "plot points"}`}
+      error={error ?? order.error}
+    />
+  );
+
+  const rail = (
+    <dl className="divide-y text-sm">
+      <div className="flex items-baseline justify-between gap-4 px-4 py-2.5">
+        <dt className="text-muted-foreground">Plot points</dt>
+        <dd className="font-medium">{order.order.length}</dd>
       </div>
-
-      <div className="space-y-6">
-        {/* Description */}
-        {editing ? (
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Description</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <ReferenceTextarea
-                projectSlug={params.slug}
-                value={editDescription}
-                onValueChange={(value) => setEditDescription(value)}
-                rows={4}
-                placeholder="What is this plotline about?"
-              />
-            </CardContent>
-          </Card>
-        ) : (
-          plotline.description && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">Description</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-sm leading-relaxed">
-                  <InlineReferences
-                    projectSlug={params.slug}
-                    text={plotline.description}
-                  />
-                </p>
-              </CardContent>
-            </Card>
-          )
-        )}
-
-        {/* Thematic Statement */}
-        {editing ? (
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Thematic Statement</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <ReferenceTextarea
-                projectSlug={params.slug}
-                value={editThematic}
-                onValueChange={(value) => setEditThematic(value)}
-                rows={3}
-                placeholder="The central theme or message..."
-              />
-            </CardContent>
-          </Card>
-        ) : (
-          plotline.thematicStatement && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">Thematic Statement</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-sm italic leading-relaxed text-muted-foreground">
-                  <InlineReferences
-                    projectSlug={params.slug}
-                    text={plotline.thematicStatement}
-                  />
-                </p>
-              </CardContent>
-            </Card>
-          )
-        )}
-
-        {/* Plot Points */}
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle className="text-base">
-              Plot Points ({plotline.plotPoints.length})
-            </CardTitle>
-            {!addingPoint && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setAddingPoint(true)}
-              >
-                <Plus className="mr-1 h-4 w-4" /> Add point
-              </Button>
-            )}
-          </CardHeader>
-          <CardContent>
-            {plotline.plotPoints.length === 0 && !addingPoint && (
-              <p className="text-sm text-muted-foreground">
-                No plot points yet. Add cards to outline this plotline.
-              </p>
-            )}
-            <div className="space-y-2">
-              {plotline.plotPoints.map((point, i) =>
-                editingPointId === point.id ? (
-                  <div
-                    key={point.id}
-                    className="space-y-2 rounded-md border border-dashed p-3"
-                  >
-                    <div className="space-y-1">
-                      <Label className="text-xs">Title</Label>
-                      <Input
-                        value={editPointTitle}
-                        onChange={(e) => setEditPointTitle(e.target.value)}
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <Label className="text-xs">Description</Label>
-                      <ReferenceTextarea
-                        projectSlug={params.slug}
-                        value={editPointDescription}
-                        onValueChange={(value) =>
-                          setEditPointDescription(value)
-                        }
-                        rows={2}
-                      />
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div className="space-y-1">
-                        <Label className="text-xs">Type</Label>
-                        <Select
-                          value={editPointLabel}
-                          onValueChange={(v) => setEditPointLabel(v ?? "")}
-                        >
-                          <SelectTrigger>
-                            <SelectValue placeholder="Select type..." />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value={null}>None</SelectItem>
-                            {PLOT_POINT_TYPES.map((l) => (
-                              <SelectItem key={l} value={l}>
-                                {l}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <div className="space-y-1">
-                        <Label className="text-xs">Entities</Label>
-                        <div className="flex flex-wrap items-center gap-1">
-                          {editPointEntitySlugs.map((slug) => {
-                            const ent = entities.find((e) => e.slug === slug);
-                            return (
-                              <span
-                                key={slug}
-                                className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs"
-                              >
-                                {ent?.name ?? slug}
-                                <button
-                                  type="button"
-                                  className="ml-0.5 text-muted-foreground hover:text-foreground"
-                                  onClick={() =>
-                                    setEditPointEntitySlugs((prev) =>
-                                      prev.filter((s) => s !== slug),
-                                    )
-                                  }
-                                >
-                                  &times;
-                                </button>
-                              </span>
-                            );
-                          })}
-                          <Combobox
-                            options={entities
-                              .filter(
-                                (e) => !editPointEntitySlugs.includes(e.slug),
-                              )
-                              .map((e) => ({
-                                value: e.slug,
-                                label: e.name,
-                              }))}
-                            value=""
-                            onValueChange={(slug) =>
-                              slug &&
-                              setEditPointEntitySlugs((prev) => [...prev, slug])
-                            }
-                            placeholder="Add entity..."
-                            searchPlaceholder="Search entities..."
-                            createLabel="New entity"
-                            onCreate={(name) =>
-                              createEntity(name, undefined, (slug) =>
-                                setEditPointEntitySlugs((prev) => [
-                                  ...prev,
-                                  slug,
-                                ]),
-                              )
-                            }
-                          />
-                        </div>
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div className="space-y-1">
-                        <Label className="text-xs">Location</Label>
-                        <Combobox
-                          options={locations.map((e) => ({
-                            value: e.slug,
-                            label: e.name,
-                          }))}
-                          value={editPointLocationSlug}
-                          onValueChange={setEditPointLocationSlug}
-                          placeholder="Link a location..."
-                          searchPlaceholder="Search locations..."
-                          createLabel="New location"
-                          onCreate={(name) =>
-                            createEntity(
-                              name,
-                              "LOCATION",
-                              setEditPointLocationSlug,
-                            )
-                          }
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <Label className="text-xs">Timeline Event</Label>
-                        <Combobox
-                          options={timelineEvents.map((e) => ({
-                            value: e.id,
-                            label: e.name,
-                            sublabel: e.date,
-                          }))}
-                          value={editPointTimelineEventId}
-                          onValueChange={setEditPointTimelineEventId}
-                          placeholder="Link a timeline event..."
-                          searchPlaceholder="Search events..."
-                          createLabel="New timeline event"
-                          onCreate={(name) =>
-                            createTimelineEvent(
-                              name,
-                              setEditPointTimelineEventId,
-                            )
-                          }
-                        />
-                      </div>
-                    </div>
-                    <div className="flex gap-2">
-                      <Button
-                        size="sm"
-                        onClick={() => handleSavePoint(point.id)}
-                      >
-                        <Save className="mr-1 h-3 w-3" /> Save
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setEditingPointId(null)}
-                      >
-                        Cancel
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <div
-                    key={point.id}
-                    className="flex items-start gap-3 rounded-md border p-3"
-                  >
-                    <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium">
-                      {i + 1}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium text-sm">
-                          {point.title}
-                        </span>
-                        {point.label && (
-                          <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-                            {point.label}
-                          </span>
-                        )}
-                      </div>
-                      {point.description && (
-                        <p className="mt-1 text-sm text-muted-foreground">
-                          <InlineReferences
-                            projectSlug={params.slug}
-                            text={point.description}
-                          />
-                        </p>
-                      )}
-                      <div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground">
-                        {point.entities.map((pe) => (
-                          <Link
-                            key={pe.entity.slug}
-                            href={`/projects/${params.slug}/entities/${{ CHARACTER: "characters", LOCATION: "locations", ORGANIZATION: "organizations" }[pe.entity.type] ?? pe.entity.type.toLowerCase()}/${pe.entity.slug}`}
-                            className="hover:underline"
-                          >
-                            {pe.entity.name}
-                          </Link>
-                        ))}
-                        {point.location && (
-                          <Link
-                            href={`/projects/${params.slug}/entities/locations/${point.location.slug}`}
-                            className="hover:underline"
-                          >
-                            {point.location.name}
-                          </Link>
-                        )}
-                        {point.timelineEvent && (
-                          <span>
-                            {point.timelineEvent.name} (
-                            {point.timelineEvent.date})
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 gap-1">
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        className="text-muted-foreground hover:text-foreground"
-                        onClick={() => startEditingPoint(point)}
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        className="text-muted-foreground hover:text-destructive"
-                        onClick={() => handleDeletePoint(point.id)}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  </div>
-                ),
-              )}
-            </div>
-
-            {addingPoint && (
-              <div className="mt-3 space-y-3 rounded-md border border-dashed p-3">
-                <div className="space-y-1">
-                  <Label className="text-xs">Title</Label>
-                  <Input
-                    placeholder="Plot point title"
-                    value={newPointTitle}
-                    onChange={(e) => setNewPointTitle(e.target.value)}
-                    autoFocus
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">Description</Label>
-                  <ReferenceTextarea
-                    projectSlug={params.slug}
-                    placeholder="Details..."
-                    value={newPointDescription}
-                    onValueChange={(value) => setNewPointDescription(value)}
-                    rows={2}
-                  />
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <Label className="text-xs">Type</Label>
-                    <Select
-                      value={newPointLabel}
-                      onValueChange={(v) => setNewPointLabel(v ?? "")}
-                    >
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select type..." />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value={null}>None</SelectItem>
-                        {PLOT_POINT_TYPES.map((l) => (
-                          <SelectItem key={l} value={l}>
-                            {l}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-xs">Entities</Label>
-                    <div className="flex flex-wrap items-center gap-1">
-                      {newPointEntitySlugs.map((slug) => {
-                        const ent = entities.find((e) => e.slug === slug);
-                        return (
-                          <span
-                            key={slug}
-                            className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs"
-                          >
-                            {ent?.name ?? slug}
-                            <button
-                              type="button"
-                              className="ml-0.5 text-muted-foreground hover:text-foreground"
-                              onClick={() =>
-                                setNewPointEntitySlugs((prev) =>
-                                  prev.filter((s) => s !== slug),
-                                )
-                              }
-                            >
-                              &times;
-                            </button>
-                          </span>
-                        );
-                      })}
-                      <Combobox
-                        options={entities
-                          .filter((e) => !newPointEntitySlugs.includes(e.slug))
-                          .map((e) => ({
-                            value: e.slug,
-                            label: e.name,
-                          }))}
-                        value=""
-                        onValueChange={(slug) =>
-                          slug &&
-                          setNewPointEntitySlugs((prev) => [...prev, slug])
-                        }
-                        placeholder="Add entity..."
-                        searchPlaceholder="Search entities..."
-                        createLabel="New entity"
-                        onCreate={(name) =>
-                          createEntity(name, undefined, (slug) =>
-                            setNewPointEntitySlugs((prev) => [...prev, slug]),
-                          )
-                        }
-                      />
-                    </div>
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <Label className="text-xs">Location</Label>
-                    <Combobox
-                      options={locations.map((e) => ({
-                        value: e.slug,
-                        label: e.name,
-                      }))}
-                      value={newPointLocationSlug}
-                      onValueChange={setNewPointLocationSlug}
-                      placeholder="Link a location..."
-                      searchPlaceholder="Search locations..."
-                      createLabel="New location"
-                      onCreate={(name) =>
-                        createEntity(name, "LOCATION", setNewPointLocationSlug)
-                      }
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-xs">Timeline Event</Label>
-                    <Combobox
-                      options={timelineEvents.map((e) => ({
-                        value: e.id,
-                        label: e.name,
-                        sublabel: e.date,
-                      }))}
-                      value={newPointTimelineEventId}
-                      onValueChange={setNewPointTimelineEventId}
-                      placeholder="Link a timeline event..."
-                      searchPlaceholder="Search events..."
-                      createLabel="New timeline event"
-                      onCreate={(name) =>
-                        createTimelineEvent(name, setNewPointTimelineEventId)
-                      }
-                    />
-                  </div>
-                </div>
-                <div className="flex gap-2">
-                  <Button
-                    size="sm"
-                    onClick={handleAddPoint}
-                    disabled={creatingPoint || !newPointTitle.trim()}
-                  >
-                    {creatingPoint ? "Adding..." : "Add"}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setAddingPoint(false);
-                      setNewPointTitle("");
-                      setNewPointDescription("");
-                      setNewPointLabel("");
-                      setNewPointEntitySlugs([]);
-                      setNewPointLocationSlug("");
-                      setNewPointTimelineEventId("");
-                    }}
-                  >
-                    Cancel
-                  </Button>
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Parent Plotline */}
-        {plotline.parentPlotline && (
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Parent Plotline</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <Link
-                href={`/projects/${params.slug}/storyboard/plotlines/${plotline.parentPlotline.slug}`}
-                className="text-sm hover:underline"
-              >
-                {plotline.parentPlotline.name}
-              </Link>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* Child Plotlines */}
-        {plotline.childPlotlines.length > 0 && (
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">
-                Sub-Plotlines ({plotline.childPlotlines.length})
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="space-y-1">
-                {plotline.childPlotlines.map((child) => (
+      <div className="flex items-baseline justify-between gap-4 px-4 py-2.5">
+        <dt className="text-muted-foreground">Parent plotline</dt>
+        <dd className="text-right font-medium">
+          {plotline.parentPlotline ? (
+            <Link
+              className="hover:underline"
+              href={`${base}/plotlines/${plotline.parentPlotline.slug}`}
+            >
+              {plotline.parentPlotline.name}
+            </Link>
+          ) : (
+            <span className="text-muted-foreground">None</span>
+          )}
+        </dd>
+      </div>
+      <div className="px-4 py-2.5">
+        <dt className="text-muted-foreground">Subplots</dt>
+        <dd className="mt-1 font-medium">
+          {plotline.childPlotlines.length ? (
+            <ul className="space-y-1">
+              {plotline.childPlotlines.map((child) => (
+                <li key={child.id}>
                   <Link
-                    key={child.id}
-                    href={`/projects/${params.slug}/storyboard/plotlines/${child.slug}`}
-                    className="block rounded-md p-2 text-sm hover:bg-muted"
+                    className="hover:underline"
+                    href={`${base}/plotlines/${child.slug}`}
                   >
                     {child.name}
                   </Link>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
-        )}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <span className="text-muted-foreground">None</span>
+          )}
+        </dd>
       </div>
+    </dl>
+  );
+
+  return (
+    <EntityRecord header={header} railLabel="Details" rail={rail}>
+      <WorkspaceSection title="Description" icon={FileText}>
+        {editing ? (
+          <ReferenceTextarea
+            projectSlug={params.slug}
+            aria-label="Description"
+            value={editDescription}
+            onValueChange={setEditDescription}
+            rows={4}
+            placeholder="What is this plotline about?"
+          />
+        ) : plotline.description ? (
+          <p className="max-w-[70ch] leading-relaxed">
+            <InlineReferences
+              projectSlug={params.slug}
+              text={plotline.description}
+            />
+          </p>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            No description yet. Use Edit to add one.
+          </p>
+        )}
+      </WorkspaceSection>
+
+      {(editing || plotline.thematicStatement) && (
+        <WorkspaceSection title="Thematic statement" icon={Quote}>
+          {editing ? (
+            <ReferenceTextarea
+              projectSlug={params.slug}
+              aria-label="Thematic statement"
+              value={editThematic}
+              onValueChange={setEditThematic}
+              rows={3}
+              placeholder="The central theme or message"
+            />
+          ) : (
+            <p className="max-w-[70ch] italic leading-relaxed text-muted-foreground">
+              <InlineReferences
+                projectSlug={params.slug}
+                text={plotline.thematicStatement!}
+              />
+            </p>
+          )}
+        </WorkspaceSection>
+      )}
+
+      <WorkspaceSection
+        title="Plot points"
+        icon={Milestone}
+        count={order.order.length}
+        action={
+          <div className="flex items-center gap-2">
+            {order.saving && (
+              <span className="eyebrow text-muted-foreground">
+                Saving order
+              </span>
+            )}
+            {!pointDraft && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setPointDraft({ id: null, values: emptyPoint })}
+              >
+                <Plus />
+                Add plot point
+              </Button>
+            )}
+          </div>
+        }
+      >
+        {order.order.length === 0 && !pointDraft ? (
+          <div className="rounded-xl border border-dashed py-12 text-center">
+            <p className="mb-1 font-medium">No plot points yet</p>
+            <p className="mb-5 text-sm text-muted-foreground">
+              Add the beats of this plotline, then drag them into order.
+            </p>
+            <Button
+              onClick={() => setPointDraft({ id: null, values: emptyPoint })}
+            >
+              <Plus />
+              Add plot point
+            </Button>
+          </div>
+        ) : (
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCenter}
+            onDragEnd={handleDragEnd}
+            accessibility={{
+              announcements: reorderAnnouncements(
+                (id) => `plot point ${points[String(id)]?.title ?? ""}`,
+              ),
+              screenReaderInstructions: reorderInstructions,
+            }}
+          >
+            <SortableContext
+              items={order.order}
+              strategy={verticalListSortingStrategy}
+            >
+              <ol
+                aria-label="Plot points"
+                className={
+                  order.order.length ? "divide-y rounded-xl border" : "hidden"
+                }
+              >
+                {order.order.map((id, index) => {
+                  const point = points[id];
+                  if (!point) return null;
+                  if (pointDraft?.id === point.id) {
+                    return (
+                      <li key={id} className="p-4">
+                        {pointForm(`point-${id}`)}
+                      </li>
+                    );
+                  }
+                  return (
+                    <SortableRow
+                      key={id}
+                      id={id}
+                      className="first:rounded-t-xl last:rounded-b-xl"
+                    >
+                      {(handle) => (
+                        <div className="flex items-start gap-2 px-2 py-3 sm:px-3">
+                          <DragHandle
+                            label={`Reorder plot point ${point.title}`}
+                            handle={handle}
+                          />
+                          <span className="mt-1 w-6 shrink-0 font-mono text-xs text-muted-foreground">
+                            {String(index + 1).padStart(2, "0")}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-baseline gap-2">
+                              <span className="font-medium">{point.title}</span>
+                              {point.label && (
+                                <span className="rounded-md border px-1.5 py-px text-xs text-muted-foreground">
+                                  {point.label}
+                                </span>
+                              )}
+                            </div>
+                            {point.description && (
+                              <p className="mt-1 text-sm text-muted-foreground">
+                                <InlineReferences
+                                  projectSlug={params.slug}
+                                  text={point.description}
+                                />
+                              </p>
+                            )}
+                            <PointFacts
+                              point={point}
+                              projectSlug={params.slug}
+                            />
+                          </div>
+                          <RowMenu
+                            label={`Actions for plot point ${point.title}`}
+                            onMoveUp={
+                              index > 0
+                                ? () => saveOrder(moveBy(order.order, id, -1))
+                                : undefined
+                            }
+                            onMoveDown={
+                              index < order.order.length - 1
+                                ? () => saveOrder(moveBy(order.order, id, 1))
+                                : undefined
+                            }
+                          >
+                            <DropdownMenuItem
+                              onClick={() =>
+                                setPointDraft({
+                                  id: point.id,
+                                  values: pointValues(point),
+                                })
+                              }
+                            >
+                              <Pencil />
+                              Edit plot point
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              variant="destructive"
+                              onClick={() => setPendingDelete(point)}
+                            >
+                              <Trash2 />
+                              Delete plot point
+                            </DropdownMenuItem>
+                          </RowMenu>
+                        </div>
+                      )}
+                    </SortableRow>
+                  );
+                })}
+              </ol>
+            </SortableContext>
+          </DndContext>
+        )}
+
+        {pointDraft && pointDraft.id === null && (
+          <div className="mt-4 rounded-xl border border-dashed p-4">
+            {pointForm("new-point")}
+          </div>
+        )}
+      </WorkspaceSection>
+
+      <HistorySection
+        projectSlug={params.slug}
+        targetModel="PlotlineOutline"
+        targetId={plotline.id}
+        title="Order history"
+        reloadKey={historyKey}
+        onUndone={() =>
+          void fetchPlotline()
+            .then(applyPlotline)
+            .catch(() =>
+              setError("Undone. Reload the page to see the restored order."),
+            )
+        }
+      />
+
+      <ConfirmDeleteDialog
+        open={pendingDelete !== null}
+        onOpenChange={(open) => !open && setPendingDelete(null)}
+        title={`Delete ${pendingDelete?.title ?? ""}?`}
+        description="This removes the plot point from the plotline. You can restore it from the project history."
+        confirmLabel="Delete plot point"
+        onConfirm={confirmDeletePoint}
+      />
       {pickerCreateDialog}
-    </div>
+    </EntityRecord>
+  );
+}
+
+function PointFacts({
+  point,
+  projectSlug,
+}: {
+  point: PlotPoint;
+  projectSlug: string;
+}) {
+  const links = [
+    ...point.entities.map(({ entity }) => ({
+      key: entity.id,
+      href: `/projects/${projectSlug}/entities/${ENTITY_ROUTE[entity.type] ?? entity.type.toLowerCase()}/${entity.slug}`,
+      label: entity.name,
+    })),
+    ...(point.location
+      ? [
+          {
+            key: `location-${point.location.id}`,
+            href: `/projects/${projectSlug}/entities/locations/${point.location.slug}`,
+            label: point.location.name,
+          },
+        ]
+      : []),
+  ];
+  if (!links.length && !point.timelineEvent) return null;
+  return (
+    <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+      {links.map((link) => (
+        <Link key={link.key} href={link.href} className="hover:underline">
+          {link.label}
+        </Link>
+      ))}
+      {point.timelineEvent && (
+        <span>
+          {point.timelineEvent.name} ({point.timelineEvent.date})
+        </span>
+      )}
+    </p>
+  );
+}
+
+function PlotPointForm({
+  idPrefix,
+  projectSlug,
+  values,
+  onChange,
+  entities,
+  timelineEvents,
+  createEntity,
+  createTimelineEvent,
+  onSubmit,
+  onCancel,
+  submitLabel,
+  submitting,
+}: {
+  idPrefix: string;
+  projectSlug: string;
+  values: PointFormValues;
+  onChange: (values: PointFormValues) => void;
+  entities: EntityOption[];
+  timelineEvents: TimelineOption[];
+  createEntity: (
+    name: string,
+    type: "LOCATION" | undefined,
+    select: (slug: string) => void,
+  ) => void;
+  createTimelineEvent: (name: string, select: (id: string) => void) => void;
+  onSubmit: () => void;
+  onCancel: () => void;
+  submitLabel: string;
+  submitting: boolean;
+}) {
+  const set = <K extends keyof PointFormValues>(
+    key: K,
+    value: PointFormValues[K],
+  ) => onChange({ ...values, [key]: value });
+  const addEntity = (slug: string) =>
+    slug &&
+    !values.entitySlugs.includes(slug) &&
+    set("entitySlugs", [...values.entitySlugs, slug]);
+
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSubmit();
+      }}
+    >
+      <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_13rem]">
+        <div className="space-y-1.5">
+          <Label htmlFor={`${idPrefix}-title`}>Title</Label>
+          <Input
+            id={`${idPrefix}-title`}
+            value={values.title}
+            onChange={(e) => set("title", e.target.value)}
+            placeholder="Plot point title"
+            autoFocus
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor={`${idPrefix}-type`}>Type</Label>
+          <Select
+            value={values.label}
+            onValueChange={(v) => set("label", v ?? "")}
+          >
+            <SelectTrigger id={`${idPrefix}-type`} className="w-full">
+              <SelectValue placeholder="Select type..." />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={null}>None</SelectItem>
+              {PLOT_POINT_TYPES.map((l) => (
+                <SelectItem key={l} value={l}>
+                  {l}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor={`${idPrefix}-description`}>Description</Label>
+        <ReferenceTextarea
+          id={`${idPrefix}-description`}
+          projectSlug={projectSlug}
+          value={values.description}
+          onValueChange={(v) => set("description", v)}
+          rows={2}
+          placeholder="Details"
+        />
+      </div>
+      <div className="space-y-1.5">
+        <Label>Entities</Label>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {values.entitySlugs.map((slug) => {
+            const name = entities.find((e) => e.slug === slug)?.name ?? slug;
+            return (
+              <span
+                key={slug}
+                className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs"
+              >
+                {name}
+                <button
+                  type="button"
+                  aria-label={`Remove ${name}`}
+                  className="text-muted-foreground hover:text-foreground"
+                  onClick={() =>
+                    set(
+                      "entitySlugs",
+                      values.entitySlugs.filter((s) => s !== slug),
+                    )
+                  }
+                >
+                  <X aria-hidden className="size-3" />
+                </button>
+              </span>
+            );
+          })}
+          <Combobox
+            options={entities
+              .filter((e) => !values.entitySlugs.includes(e.slug))
+              .map((e) => ({ value: e.slug, label: e.name }))}
+            value=""
+            onValueChange={addEntity}
+            placeholder="Add entity..."
+            searchPlaceholder="Search entities..."
+            createLabel="New entity"
+            onCreate={(name) => createEntity(name, undefined, addEntity)}
+          />
+        </div>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label>Location</Label>
+          <Combobox
+            options={entities
+              .filter((e) => e.type === "LOCATION")
+              .map((e) => ({ value: e.slug, label: e.name }))}
+            value={values.locationSlug}
+            onValueChange={(v) => set("locationSlug", v)}
+            placeholder="Link a location..."
+            searchPlaceholder="Search locations..."
+            createLabel="New location"
+            onCreate={(name) =>
+              createEntity(name, "LOCATION", (slug) =>
+                set("locationSlug", slug),
+              )
+            }
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label>Timeline event</Label>
+          <Combobox
+            options={timelineEvents.map((e) => ({
+              value: e.id,
+              label: e.name,
+              sublabel: e.date,
+            }))}
+            value={values.timelineEventId}
+            onValueChange={(v) => set("timelineEventId", v)}
+            placeholder="Link a timeline event..."
+            searchPlaceholder="Search events..."
+            createLabel="New timeline event"
+            onCreate={(name) =>
+              createTimelineEvent(name, (id) => set("timelineEventId", id))
+            }
+          />
+        </div>
+      </div>
+      <div className="flex gap-2">
+        <Button type="submit" disabled={submitting || !values.title.trim()}>
+          {submitting ? "Saving..." : submitLabel}
+        </Button>
+        <Button type="button" variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </form>
   );
 }

@@ -52,6 +52,8 @@ interface HistorySectionProps {
   reloadKey?: number;
   /** Called after an undo succeeds, so the page can refetch the record. */
   onUndone?: () => void;
+  /** Section title; defaults to "Change history". */
+  title?: string;
 }
 
 export function HistorySection({
@@ -60,6 +62,7 @@ export function HistorySection({
   targetId,
   reloadKey = 0,
   onUndone,
+  title = "Change history",
 }: HistorySectionProps) {
   const [data, setData] = useState<HistoryResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -123,7 +126,7 @@ export function HistorySection({
 
   if (loadError && !data) {
     return (
-      <WorkspaceSection title="Change history" icon={History}>
+      <WorkspaceSection title={title} icon={History}>
         <div className="flex items-center justify-between gap-3 text-sm">
           <span className="text-destructive">{loadError}</span>
           <Button
@@ -144,7 +147,7 @@ export function HistorySection({
 
   return (
     <WorkspaceSection
-      title="Change history"
+      title={title}
       icon={History}
       count={data.total}
       action={
