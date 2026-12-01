@@ -327,7 +327,7 @@ export default function LoreArticlePage() {
           aria-label="Article content"
           value={content}
           onValueChange={setContent}
-          className="min-h-[400px] font-mono text-sm"
+          className="min-h-[400px]"
         />
       ) : (
         <Card>
