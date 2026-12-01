@@ -195,7 +195,9 @@ export class EntitlementsService {
   /**
    * Bytes of every image in projects the user owns plus the user's account
    * images (such as avatars). Images waiting for the sweep count until they
-   * are deleted.
+   * are deleted. Only the uploaded originals count: the resized variants
+   * the API generates (image_variants) are its own overhead, not the user's
+   * upload, so they are left out.
    */
   async imageStorageUsed(
     userId: string,

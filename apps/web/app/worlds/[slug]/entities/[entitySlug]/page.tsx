@@ -18,6 +18,7 @@ import { EntityLink } from "@/components/wiki/entity-link";
 import { EntityThumb } from "@/components/wiki/entity-image";
 import { InfoboxGallery } from "@/components/wiki/infobox-gallery";
 import { RichText } from "@/components/wiki/rich-text";
+import { sizedImageUrl } from "@/lib/images";
 import {
   TagList,
   TYPE_SINGULAR,
@@ -58,7 +59,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       title: `${entity.name} · ${world.name}`,
       description,
       type: "article",
-      ...(entity.imageUrl ? { images: [{ url: entity.imageUrl }] } : {}),
+      // Link previews show images up to about 1200 pixels wide.
+      ...(entity.imageUrl
+        ? { images: [{ url: sizedImageUrl(entity.imageUrl, 1600) }] }
+        : {}),
     },
   };
 }

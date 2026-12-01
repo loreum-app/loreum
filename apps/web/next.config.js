@@ -1,31 +1,11 @@
-import process from "node:process";
-
-const apiUrl = new URL(
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:3021/v1",
-);
-const apiPath = apiUrl.pathname.replace(/\/+$/, "");
-
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  images: {
-    // Uploaded images are served by the API at <API_URL>/images/<id>. The
-    // optimiser fetches them without cookies, so only public worlds' images
-    // (the wiki) use it; workspace images load directly.
-    remotePatterns: [
-      {
-        protocol: apiUrl.protocol.replace(":", ""),
-        hostname: apiUrl.hostname,
-        port: apiUrl.port,
-        pathname: `${apiPath}/images/**`,
-      },
-    ],
-    // The optimiser refuses local addresses by default (SSRF protection).
-    // Allow them only when the configured API itself is local, as in
-    // development; a deployed API has a public host and keeps the default.
-    dangerouslyAllowLocalIP: ["localhost", "127.0.0.1", "[::1]"].includes(
-      apiUrl.hostname,
-    ),
-  },
+  // Uploaded images do not go through the Next image optimiser, so no remote
+  // pattern is configured: the API stores resized copies at upload and
+  // serves them at <API_URL>/images/<id>?w=<width> (see lib/images.ts), and
+  // browsers load them directly, which also sends the session cookie a
+  // private world's images need. next/image is used only for files under
+  // /public.
 };
 
 export default nextConfig;

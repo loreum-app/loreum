@@ -1,8 +1,7 @@
 import { createElement } from "react";
-import Image from "next/image";
 import { Box, Building2, MapPin, Users, type LucideIcon } from "lucide-react";
 import type { EntityType } from "@loreum/types";
-import { isUploadedImageUrl } from "@/lib/images";
+import { responsiveImage } from "@/lib/images";
 import { cn } from "@/lib/utils";
 import { EntityTypeIcon } from "@/components/entity-type-icon";
 
@@ -53,8 +52,8 @@ const SIZES = {
 /**
  * An entity's picture (its profile image) in a fixed-size slot, so nothing
  * shifts when it loads. Without an image the slot shows the entity type's
- * icon. Uploaded images go through the Next image optimiser (the API host is
- * in `images.remotePatterns`); an external URL set directly is shown as is.
+ * icon. Uploaded images load the API's 160-pixel copy; an external URL set
+ * directly is shown as is.
  */
 export function EntityThumb({
   imageUrl,
@@ -80,12 +79,14 @@ export function EntityThumb({
       )}
     >
       {imageUrl ? (
-        <Image
-          src={imageUrl}
+        // eslint-disable-next-line @next/next/no-img-element -- the API serves stored sizes; see responsiveImage
+        <img
+          {...responsiveImage(imageUrl, 160, `${px}px`)}
           alt=""
           width={px}
           height={px}
-          unoptimized={!isUploadedImageUrl(imageUrl)}
+          loading="lazy"
+          decoding="async"
           className="size-full object-cover"
         />
       ) : (
@@ -94,6 +95,10 @@ export function EntityThumb({
     </span>
   );
 }
+
+/** How wide the infobox picture is drawn, for choosing an image size. */
+export const INFOBOX_IMAGE_SIZES =
+  "(min-width: 1280px) 18rem, (min-width: 768px) 16rem, 100vw";
 
 /**
  * The large picture slot at the top of an infobox, for one image. Renders
@@ -110,13 +115,12 @@ export function EntityPortrait({
   if (!imageUrl) return null;
   return (
     <div className="relative aspect-3/4 w-full overflow-hidden border-b bg-muted">
-      <Image
-        src={imageUrl}
+      {/* eslint-disable-next-line @next/next/no-img-element -- the API serves stored sizes; see responsiveImage */}
+      <img
+        {...responsiveImage(imageUrl, 640, INFOBOX_IMAGE_SIZES)}
         alt={name}
-        fill
-        unoptimized={!isUploadedImageUrl(imageUrl)}
-        sizes="(min-width: 1280px) 18rem, (min-width: 768px) 16rem, 100vw"
-        className="object-cover"
+        decoding="async"
+        className="absolute inset-0 size-full object-cover"
       />
     </div>
   );

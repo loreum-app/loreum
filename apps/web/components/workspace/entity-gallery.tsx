@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import Image from "next/image";
 import type { LucideIcon } from "lucide-react";
 import {
   ChevronLeft,
@@ -20,6 +19,7 @@ import {
   addToGallery,
   removeFromGallery,
   reorderGallery,
+  responsiveImage,
   updateGalleryImage,
   uploadImage,
 } from "@/lib/images";
@@ -215,16 +215,18 @@ export function EntityGallery({
           className="absolute inset-0 overflow-hidden rounded-[inherit]"
         >
           {shown ? (
-            <Image
+            // Loaded directly from the API, so the browser sends the session
+            // cookie a private world's images need.
+            // eslint-disable-next-line @next/next/no-img-element -- the API serves stored sizes; see responsiveImage
+            <img
               key={shown.imageId}
-              src={shown.url}
+              {...responsiveImage(shown.url, 640, "19rem")}
               alt={shown.caption ?? shown.label ?? entityName}
-              fill
-              // Private worlds' images need the session cookie, which the
-              // image optimiser would not send, so they load directly.
-              unoptimized
-              sizes="19rem"
-              className={fillsFrame(shown) ? "object-cover" : "object-contain"}
+              decoding="async"
+              className={cn(
+                "absolute inset-0 size-full",
+                fillsFrame(shown) ? "object-cover" : "object-contain",
+              )}
             />
           ) : (
             <div className="hud-grid flex size-full flex-col items-center justify-center gap-3 px-6 text-center text-muted-foreground">

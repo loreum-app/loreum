@@ -69,6 +69,7 @@ pnpm --filter api db:migrate
 # One-off backfills that a release asks for (safe to re-run)
 pnpm --filter api db:backfill-references
 pnpm --filter api db:backfill-word-counts
+pnpm --filter api images:backfill-variants
 
 # Start production
 pnpm --filter api start
@@ -81,15 +82,27 @@ Some releases add an index over existing content and ask for a one-off backfill
 after migrating. Each backfill is idempotent, so running it twice, or on a
 fresh database, is harmless.
 
-| Release                           | Command                                     | What it does                                                                                                                                                     |
-| --------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| References (`content_references`) | `pnpm --filter api db:backfill-references`  | Indexes `[[...]]` references in existing entities, lore, events, and storyboard text so backlinks and rename rewriting cover content written before the release. |
-| Manuscripts (`scene_manuscript`)  | `pnpm --filter api db:backfill-word-counts` | Stores the word count of scene prose written before the release, so scene, chapter, and work totals include it.                                                  |
+| Release                           | Command                                      | What it does                                                                                                                                                                                                                                                                                         |
+| --------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| References (`content_references`) | `pnpm --filter api db:backfill-references`   | Indexes `[[...]]` references in existing entities, lore, events, and storyboard text so backlinks and rename rewriting cover content written before the release.                                                                                                                                     |
+| Manuscripts (`scene_manuscript`)  | `pnpm --filter api db:backfill-word-counts`  | Stores the word count of scene prose written before the release, so scene, chapter, and work totals include it.                                                                                                                                                                                      |
+| Image sizes (`image_variants`)    | `pnpm --filter api images:backfill-variants` | Generates the 160, 640, and 1600 pixel WebP copies of images uploaded before the release. Reads and writes R2, so it needs the R2 variables; until an image is processed, every size request gets its original. Exits non-zero and names any image it could not process; run it again to retry them. |
 
 The references migration also creates `ledger_entries_operationId_idx` with a
 plain `CREATE INDEX`, which blocks writes to `ledger_entries` while it builds.
 At current table sizes that takes moments; on a much larger ledger, apply it in
 a quiet window or create the index `CONCURRENTLY` by hand first.
+
+### Image resizing (sharp)
+
+The API resizes uploaded images with [sharp](https://sharp.pixelplumbing.com/),
+which ships prebuilt libvips binaries as optional packages per platform
+(`@img/sharp-linux-x64`, `@img/sharp-win32-x64`, and so on). `pnpm install`
+fetches only the binary for the machine it runs on, so run it on the server
+or inside the Linux image; a `node_modules` copied from another operating
+system makes the API fail at startup because sharp cannot load. No build
+tools are needed, and sharp has no install script to allow in
+`pnpm-workspace.yaml`.
 
 ## CI/CD
 

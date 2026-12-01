@@ -3,6 +3,7 @@ import type { PublicAvatar, WorldCredit } from "@loreum/types";
 import { Avatar, AvatarFallback, AvatarImage } from "@loreum/ui/avatar";
 import { cn } from "@/lib/utils";
 import { creatorPath } from "@/lib/profile";
+import { responsiveImage } from "@/lib/images";
 
 export function ProfileAvatar({
   avatar,
@@ -19,8 +20,9 @@ export function ProfileAvatar({
       {avatar.kind === "image" ? (
         // A plain <img> (no optimiser): the browser sends the owner's session,
         // so an unpublished avatar still previews on the account page. The
-        // image is cropped to a square by object-cover.
-        <AvatarImage src={avatar.url} alt="" />
+        // image is cropped to a square by object-cover. 3.5rem is the largest
+        // avatar drawn (the creator page).
+        <AvatarImage {...responsiveImage(avatar.url, 160, "3.5rem")} alt="" />
       ) : (
         <AvatarFallback className="font-medium">
           {avatar.initials}

@@ -1,10 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import Image from "next/image";
 import type { WikiGalleryImage } from "@loreum/types";
+import { responsiveImage } from "@/lib/images";
 import { cn } from "@/lib/utils";
-import { EntityPortrait } from "./entity-image";
+import { EntityPortrait, INFOBOX_IMAGE_SIZES } from "./entity-image";
 
 /**
  * The picture at the top of a public infobox. It opens on the profile image;
@@ -38,18 +38,19 @@ export function InfoboxGallery({
         role={gallery.length > 1 ? "tabpanel" : undefined}
         className="relative aspect-[3/4] w-full overflow-hidden bg-muted"
       >
-        <Image
+        {/* eslint-disable-next-line @next/next/no-img-element -- the API serves stored sizes; see responsiveImage */}
+        <img
           key={shown.imageId}
-          src={shown.url}
+          {...responsiveImage(shown.url, 640, INFOBOX_IMAGE_SIZES)}
           alt={shown.caption ?? shown.label ?? name}
-          fill
-          sizes="(min-width: 1280px) 18rem, (min-width: 768px) 16rem, 100vw"
-          className={
+          decoding="async"
+          className={cn(
+            "absolute inset-0 size-full",
             shown.width / shown.height >= 0.6 &&
-            shown.width / shown.height <= 0.9
+              shown.width / shown.height <= 0.9
               ? "object-cover"
-              : "object-contain"
-          }
+              : "object-contain",
+          )}
         />
       </div>
       {(shown.caption || gallery.length > 1) && (

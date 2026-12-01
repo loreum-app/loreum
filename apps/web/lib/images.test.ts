@@ -4,6 +4,8 @@ import {
   formatBytes,
   imageSrc,
   isUploadedImageUrl,
+  responsiveImage,
+  sizedImageUrl,
   uploadImage,
 } from "./images";
 
@@ -17,9 +19,59 @@ describe("imageSrc", () => {
     expect(imageSrc("cm1abc")).toBe(`${API_URL}/images/cm1abc`);
   });
 
+  it("asks for a stored width when given one", () => {
+    expect(imageSrc("cm1abc", 640)).toBe(`${API_URL}/images/cm1abc?w=640`);
+  });
+
   it("recognises its own URLs and not external ones", () => {
     expect(isUploadedImageUrl(imageSrc("cm1abc"))).toBe(true);
     expect(isUploadedImageUrl("https://example.com/images/cm1abc")).toBe(false);
+  });
+});
+
+describe("sizedImageUrl", () => {
+  it("adds the width to an uploaded image URL the API returned", () => {
+    expect(sizedImageUrl(`${API_URL}/images/cm1abc`, 160)).toBe(
+      `${API_URL}/images/cm1abc?w=160`,
+    );
+  });
+
+  it("replaces a width already in the URL", () => {
+    expect(sizedImageUrl(`${API_URL}/images/cm1abc?w=1600`, 160)).toBe(
+      `${API_URL}/images/cm1abc?w=160`,
+    );
+  });
+
+  it("leaves an external URL untouched", () => {
+    expect(sizedImageUrl("https://example.com/ahsoka.png?v=2", 160)).toBe(
+      "https://example.com/ahsoka.png?v=2",
+    );
+  });
+});
+
+describe("responsiveImage", () => {
+  it("offers every stored width to the browser, with the slot's width as the fallback", () => {
+    expect(
+      responsiveImage(
+        `${API_URL}/images/cm1abc`,
+        640,
+        "(min-width: 768px) 16rem, 100vw",
+      ),
+    ).toEqual({
+      src: `${API_URL}/images/cm1abc?w=640`,
+      srcSet: [
+        `${API_URL}/images/cm1abc?w=160 160w`,
+        `${API_URL}/images/cm1abc?w=640 640w`,
+        `${API_URL}/images/cm1abc?w=1600 1600w`,
+      ].join(", "),
+      sizes: "(min-width: 768px) 16rem, 100vw",
+    });
+  });
+
+  it("gives an external URL as the only source", () => {
+    expect(
+      responsiveImage("https://example.com/ahsoka.png", 160, "40px"),
+    ).toEqual({ src: "https://example.com/ahsoka.png" });
   });
 });
 

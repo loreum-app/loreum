@@ -24,6 +24,7 @@ A redesign of the whole site and workspace, plus images, a rich text editor, man
 - Images can be placed inside any text, written as `![caption](image:<id>)`.
 - Images are stored privately in Cloudflare R2 and served by the API: anyone can view images of public and unlisted worlds, and only the owner can view a private world's images. Gallery changes are in the change history and can be undone. Images nothing uses any more are deleted by a daily sweep.
 - Image storage per account: 250 MB while billing is off, with an admin override (`pnpm --filter api admin:storage <email> <size>`). The account page shows usage.
+- Each upload is also stored as WebP copies 160, 640, and 1600 pixels wide (never wider than the original, and upright for rotated phone photos). `GET /v1/images/:id?w=160|640|1600` returns the narrowest copy at least that wide, or the original when it is narrower. The app loads the 160 copy for thumbnails and avatars, the 640 copy for the gallery and the wiki infobox, and the 1600 copy for images in text, with a srcset so 2x screens get sharper copies. Animated GIFs and WebPs keep their animation and get only a still 160 thumbnail. The copies do not count toward storage. Uploads larger than 50 megapixels are refused, and the wiki no longer resizes images through Next.js.
 
 ### Storyboard and manuscript
 
@@ -102,13 +103,16 @@ Custom types can define fields such as game stats, and items store typed values.
 
 ### Upgrading
 
-Run the migrations, then the two one-off backfills (both safe to re-run):
+Run the migrations, then the three one-off backfills (all safe to re-run):
 
 ```bash
 pnpm --filter api db:migrate
 pnpm --filter api db:backfill-references
 pnpm --filter api db:backfill-word-counts
+pnpm --filter api images:backfill-variants
 ```
+
+`images:backfill-variants` generates the resized copies of images uploaded before this release; until it has run, those images are served at their original size. The API now depends on `sharp`, whose prebuilt binary `pnpm install` fetches for the platform it runs on (see `docs/DEPLOYMENT.md`).
 
 The API now needs `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET` (see `apps/api/.env.example`) and refuses to start without them.
 

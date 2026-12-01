@@ -1,13 +1,13 @@
-import Image from "next/image";
 import type { LucideIcon } from "lucide-react";
+import { responsiveImage } from "@/lib/images";
 import { cn } from "@/lib/utils";
 
 /**
  * An entity's small avatar: its profile image cropped square, or the entity
  * type's icon when it has none. Fixed size, so rows never shift when an
- * image arrives. Images load directly rather than through the image
- * optimiser: a private world's images need the session cookie, which the
- * optimiser would not send, and `imageUrl` may still be an external URL.
+ * image arrives. Uploaded images load the API's 160-pixel copy directly, so
+ * the browser sends the session cookie a private world's images need;
+ * `imageUrl` may also be an external URL, shown as is.
  */
 export function EntityPortrait({
   imageUrl,
@@ -31,13 +31,13 @@ export function EntityPortrait({
       )}
     >
       {imageUrl ? (
-        <Image
-          src={imageUrl}
+        // eslint-disable-next-line @next/next/no-img-element -- the API serves stored sizes; see responsiveImage
+        <img
+          {...responsiveImage(imageUrl, 160, "40px")}
           alt={name}
-          fill
-          unoptimized
-          sizes="40px"
-          className="object-cover"
+          loading="lazy"
+          decoding="async"
+          className="absolute inset-0 size-full object-cover"
         />
       ) : (
         <div

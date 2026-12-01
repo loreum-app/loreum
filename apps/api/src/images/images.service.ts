@@ -13,8 +13,17 @@ import type { ImageContentType, UploadedImage } from "@loreum/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { AppConfig } from "../config/app.config";
 import { EntitlementsService } from "../billing/entitlements.service";
+import { Tx } from "../audit/record-snapshot";
 import { detectImage, MAX_IMAGE_BYTES } from "./image-files";
 import { IMAGE_STORAGE, ImageStorage } from "./image-storage";
+import {
+  generateVariants,
+  GeneratedVariant,
+  MAX_IMAGE_PIXELS,
+  storeVariants,
+  VARIANT_CONTENT_TYPE,
+  VariantWidth,
+} from "./image-variants";
 
 /**
  * Who an upload belongs to: a project, or the uploader's account for images
@@ -30,6 +39,8 @@ export interface ServableImage {
   storageKey: string;
   contentType: string;
   byteSize: number;
+  /** The resized copies that exist, in no particular order. */
+  variants: { width: number; storageKey: string; byteSize: number }[];
   project: {
     ownerId: string;
     visibility: "PRIVATE" | "PUBLIC" | "UNLISTED";
@@ -61,6 +72,70 @@ export function isPubliclyReadable(image: ServableImage): boolean {
     profile.avatarStyle === "IMAGE" &&
     profile.avatarImageId === image.id
   );
+}
+
+/** One stored file of an image, the original or a variant, as it is served. */
+export interface ImageFile {
+  storageKey: string;
+  contentType: string;
+  byteSize: number;
+  /** Differs between an image's files, so caches never mix them up. */
+  etag: string;
+}
+
+/**
+ * The file that answers a request for `width`: the narrowest variant at
+ * least that wide, otherwise the original, which is wider than every variant
+ * it has. Without a width, the original.
+ */
+export function fileFor(
+  image: ServableImage,
+  width: VariantWidth | undefined,
+): ImageFile {
+  const variant =
+    width === undefined
+      ? undefined
+      : image.variants
+          .filter((v) => v.width >= width)
+          .sort((a, b) => a.width - b.width)[0];
+  if (variant) {
+    return {
+      storageKey: variant.storageKey,
+      contentType: VARIANT_CONTENT_TYPE,
+      byteSize: variant.byteSize,
+      etag: `"${image.id}@w${variant.width}"`,
+    };
+  }
+  return {
+    storageKey: image.storageKey,
+    contentType: image.contentType,
+    byteSize: image.byteSize,
+    etag: `"${image.id}"`,
+  };
+}
+
+/**
+ * Every object key (originals and variants) of a project's images, for the
+ * transaction that deletes the project. The image rows are locked first
+ * (FOR UPDATE). The variant backfill holds an image's row lock while it
+ * writes that image's variants, so here either the backfill has committed
+ * and its variants are listed, or it skips the locked image.
+ */
+export async function lockProjectImageObjectKeys(
+  tx: Tx,
+  projectId: string,
+): Promise<string[]> {
+  const images = await tx.$queryRaw<{ id: string; storageKey: string }[]>`
+    SELECT "id", "storageKey" FROM "images" WHERE "projectId" = ${projectId} FOR UPDATE`;
+  if (!images.length) return [];
+  const variants = await tx.imageVariant.findMany({
+    where: { imageId: { in: images.map((i) => i.id) } },
+    select: { storageKey: true },
+  });
+  return [
+    ...images.map((i) => i.storageKey),
+    ...variants.map((v) => v.storageKey),
+  ];
 }
 
 @Injectable()
@@ -99,20 +174,41 @@ export class ImagesService {
         "Upload a PNG, JPEG, WebP, or GIF image.",
       );
     }
+    if (detected.width * detected.height > MAX_IMAGE_PIXELS) {
+      throw new PayloadTooLargeException(
+        `Images can be at most ${MAX_IMAGE_PIXELS / 1_000_000} megapixels.`,
+      );
+    }
+
+    // Resized before the transaction so the owner's storage lock is not held
+    // while the CPU works.
+    let variants: GeneratedVariant[];
+    try {
+      variants = await generateVariants(file.buffer, detected.width);
+    } catch (err) {
+      // The header parsed but the image data did not, e.g. a truncated file.
+      this.logger.warn(
+        `Could not resize an uploaded image: ${(err as Error).message}`,
+      );
+      throw new UnsupportedMediaTypeException(
+        "This image could not be read. It may be damaged or incomplete.",
+      );
+    }
 
     const storageKey =
       "projectId" in owner
         ? `${this.storage.keyPrefix}projects/${owner.projectId}/images/${randomUUID()}`
         : `${this.storage.keyPrefix}accounts/${owner.accountOwnerId}/images/${randomUUID()}`;
     const byteSize = file.buffer.byteLength;
-    let stored = false;
+    const written: string[] = [];
 
     let image;
     try {
-      // The quota check, the object write, and the row insert share one
+      // The quota check, the object writes, and the row insert share one
       // transaction holding the owner's storage lock, so concurrent uploads
       // are counted one after another and nothing is written to storage for
-      // an upload that does not fit.
+      // an upload that does not fit. Only the original's bytes are counted;
+      // see EntitlementsService.imageStorageUsed.
       image = await this.prisma.$transaction(
         async (tx) => {
           // Account images count toward the same per-account storage as
@@ -127,8 +223,14 @@ export class ImagesService {
                 ).ownerId
               : owner.accountOwnerId;
           await this.entitlements.reserveImageStorage(tx, ownerId, byteSize);
+          written.push(storageKey);
           await this.storage.put(storageKey, file.buffer, detected.contentType);
-          stored = true;
+          const variantRows = await storeVariants(
+            this.storage,
+            storageKey,
+            variants,
+            written,
+          );
           return tx.image.create({
             data: {
               ...owner,
@@ -138,6 +240,8 @@ export class ImagesService {
               width: detected.width,
               height: detected.height,
               uploadedById,
+              variantsGeneratedAt: new Date(),
+              variants: { create: variantRows },
             },
           });
         },
@@ -145,16 +249,8 @@ export class ImagesService {
         { maxWait: 10_000, timeout: 60_000 },
       );
     } catch (err) {
-      // Without its row nothing can reach or later delete the object.
-      if (stored) {
-        await this.storage
-          .delete(storageKey)
-          .catch((cleanup: Error) =>
-            this.logger.error(
-              `Could not delete object ${storageKey} after a failed upload: ${cleanup.message}`,
-            ),
-          );
-      }
+      // Without its row nothing can reach or later delete the objects.
+      await this.deleteObjects(written);
       throw err;
     }
 
@@ -178,6 +274,7 @@ export class ImagesService {
         storageKey: true,
         contentType: true,
         byteSize: true,
+        variants: { select: { width: true, storageKey: true, byteSize: true } },
         project: { select: { ownerId: true, visibility: true } },
         accountOwner: {
           select: {
@@ -194,12 +291,15 @@ export class ImagesService {
     });
   }
 
-  /** The image's bytes. A row whose object is missing is reported as not found. */
-  async open(image: ServableImage): Promise<Readable> {
-    const body = await this.storage.get(image.storageKey);
+  /**
+   * The bytes of an original or variant. A row whose object is missing is
+   * reported as not found.
+   */
+  async open(image: ServableImage, file: ImageFile): Promise<Readable> {
+    const body = await this.storage.get(file.storageKey);
     if (!body) {
       this.logger.error(
-        `Image ${image.id} has no object at ${image.storageKey} in storage`,
+        `Image ${image.id} has no object at ${file.storageKey} in storage`,
       );
       throw new NotFoundException("Image not found");
     }

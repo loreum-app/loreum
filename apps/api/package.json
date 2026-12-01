@@ -18,7 +18,8 @@
     "db:backfill-references": "tsx prisma/backfill-references.ts",
     "db:backfill-word-counts": "tsx prisma/backfill-word-counts.ts",
     "db:reset": "prisma migrate reset",
-    "admin:storage": "tsx scripts/admin-storage.ts"
+    "admin:storage": "tsx scripts/admin-storage.ts",
+    "images:backfill-variants": "tsx scripts/backfill-image-variants.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1180.0",
@@ -54,6 +55,7 @@
     "pg": "^8.23.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
+    "sharp": "0.35.4",
     "zod": "^4.5.4"
   },
   "devDependencies": {
