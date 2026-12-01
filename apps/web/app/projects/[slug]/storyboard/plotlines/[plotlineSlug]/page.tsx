@@ -42,7 +42,9 @@ import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { EntityRecord } from "@/components/workspace/entity-record";
 import { SignalPanel } from "@/components/signal-panel";
 import { WorkspaceSection } from "@/components/workspace/section";
+import { sectionDraftKey } from "@/components/workspace/section-edit";
 import { RecordHeader } from "@/components/storyboard/record-header";
+import { RecordTextSection } from "@/components/storyboard/record-text-section";
 import {
   DragHandle,
   reorderAnnouncements,
@@ -156,12 +158,6 @@ export default function PlotlineDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [historyKey, setHistoryKey] = useState(0);
 
-  const [editing, setEditing] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [editName, setEditName] = useState("");
-  const [editDescription, setEditDescription] = useState("");
-  const [editThematic, setEditThematic] = useState("");
-
   const [pointDraft, setPointDraft] = useState<{
     id: string | null;
     values: PointFormValues;
@@ -262,40 +258,21 @@ export default function PlotlineDetailPage() {
     saveOrder(moveItem(order.order, from, to));
   };
 
-  const startEditing = () => {
+  /**
+   * Saves one section's fields. Rejects on failure so the section shows the
+   * error and keeps its form open.
+   */
+  const patch = async (
+    body: Partial<Pick<Plotline, "name" | "description" | "thematicStatement">>,
+  ) => {
     if (!plotline) return;
-    setEditName(plotline.name);
-    setEditDescription(plotline.description ?? "");
-    setEditThematic(plotline.thematicStatement ?? "");
-    setError(null);
-    setEditing(true);
-  };
-
-  const handleSave = async () => {
-    if (!plotline) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const updated = await api<Plotline>(
-        `${base}/plotlines/${plotline.slug}`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({
-            name: editName.trim(),
-            description: editDescription.trim() || null,
-            thematicStatement: editThematic.trim() || null,
-          }),
-        },
-      );
-      setPlotline((prev) => (prev ? { ...prev, ...updated } : prev));
-      setEditing(false);
-      if (updated.slug !== params.plotlineSlug) {
-        router.replace(`${base}/plotlines/${updated.slug}`);
-      }
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't save");
-    } finally {
-      setSaving(false);
+    const updated = await api<Plotline>(`${base}/plotlines/${plotline.slug}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+    setPlotline((prev) => (prev ? { ...prev, ...updated } : prev));
+    if (updated.slug !== params.plotlineSlug) {
+      router.replace(`${base}/plotlines/${updated.slug}`);
     }
   };
 
@@ -405,21 +382,16 @@ export default function PlotlineDetailPage() {
       />
     );
 
+  const draftKey = (section: string) =>
+    sectionDraftKey(params.slug, plotline.id, section);
+
   const header = (
     <RecordHeader
       eyebrow="Plotline"
       title={plotline.name}
       titleLabel="Name"
-      editTitle={editName}
-      onEditTitleChange={setEditName}
-      editing={editing}
-      saving={saving}
-      onEdit={startEditing}
-      onSave={handleSave}
-      onCancel={() => {
-        setEditing(false);
-        setError(null);
-      }}
+      draftKey={draftKey("name")}
+      onSaveTitle={(name) => patch({ name })}
       deleteTitle={`Delete ${plotline.name}?`}
       deleteDescription="This removes the plotline and its plot points. Scenes stay, unlinked from it. You can restore it from the project history."
       deleteLabel="Delete plotline"
@@ -479,51 +451,28 @@ export default function PlotlineDetailPage() {
       header={header}
       rail={<SignalPanel label="Details">{rail}</SignalPanel>}
     >
-      <WorkspaceSection title="Description" icon={FileText}>
-        {editing ? (
-          <ReferenceTextarea
-            projectSlug={params.slug}
-            aria-label="Description"
-            value={editDescription}
-            onValueChange={setEditDescription}
-            rows={4}
-            placeholder="What is this plotline about?"
-          />
-        ) : plotline.description ? (
-          <p className="max-w-[70ch] leading-relaxed">
-            <InlineReferences
-              projectSlug={params.slug}
-              text={plotline.description}
-            />
-          </p>
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            No description yet. Use Edit to add one.
-          </p>
-        )}
-      </WorkspaceSection>
+      <RecordTextSection
+        projectSlug={params.slug}
+        title="Description"
+        icon={FileText}
+        value={plotline.description}
+        draftKey={draftKey("description")}
+        onSave={(description) => patch({ description })}
+        rows={4}
+        placeholder="What is this plotline about?"
+      />
 
-      {(editing || plotline.thematicStatement) && (
-        <WorkspaceSection title="Thematic statement" icon={Quote}>
-          {editing ? (
-            <ReferenceTextarea
-              projectSlug={params.slug}
-              aria-label="Thematic statement"
-              value={editThematic}
-              onValueChange={setEditThematic}
-              rows={3}
-              placeholder="The central theme or message"
-            />
-          ) : (
-            <p className="max-w-[70ch] italic leading-relaxed text-muted-foreground">
-              <InlineReferences
-                projectSlug={params.slug}
-                text={plotline.thematicStatement!}
-              />
-            </p>
-          )}
-        </WorkspaceSection>
-      )}
+      <RecordTextSection
+        projectSlug={params.slug}
+        title="Thematic statement"
+        icon={Quote}
+        value={plotline.thematicStatement}
+        draftKey={draftKey("thematic-statement")}
+        onSave={(thematicStatement) => patch({ thematicStatement })}
+        rows={3}
+        placeholder="The central theme or message"
+        textClassName="italic text-muted-foreground"
+      />
 
       <WorkspaceSection
         title="Plot points"
