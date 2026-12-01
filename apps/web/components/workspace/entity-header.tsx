@@ -1,50 +1,61 @@
 "use client";
 
 import { useState } from "react";
-import { Pencil, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
+import { Label } from "@loreum/ui/label";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { SignalDot } from "@/components/signal-panel";
+import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
+import { RichTextField } from "./rich-text-field";
+import { SectionEditButton, SectionForm, useSectionEdit } from "./section-edit";
+
+export interface HeaderValues {
+  name: string;
+  summary: string;
+}
 
 /**
- * Top of an entity record: type, name, lede, and tags, with
- * the edit controls. Editing is page-wide (one Save for every section), so
- * the controls swap between Edit and Cancel / Save here. Delete asks for
+ * Top of an entity record: type, name, summary, and tags. The name and
+ * summary are one section with its own Edit button; Delete asks for
  * confirmation first.
  */
 export function EntityHeader({
+  projectSlug,
   kind,
   name,
-  editName,
-  onEditNameChange,
-  editing,
-  saving,
-  onEdit,
+  summary,
+  draftKey,
   onSave,
-  onCancel,
   onDelete,
-  error,
-  lede,
   tags,
 }: {
+  projectSlug: string;
   kind: string;
   name: string;
-  editName: string;
-  onEditNameChange: (name: string) => void;
-  editing: boolean;
-  saving: boolean;
-  onEdit: () => void;
-  onSave: () => void;
-  onCancel: () => void;
+  summary: string | null;
+  /** From sectionDraftKey. */
+  draftKey: string;
+  /** Receives the trimmed name and the summary, null when emptied. */
+  onSave: (values: { name: string; summary: string | null }) => Promise<void>;
   /** Runs after the user confirms; reject to show the error in the dialog. */
   onDelete: () => Promise<void>;
-  error?: string | null;
-  /** Summary, read or edit form. */
-  lede?: React.ReactNode;
+  /** The tags section, shown under the summary. */
   tags?: React.ReactNode;
 }) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const section = useSectionEdit<HeaderValues>({
+    draftKey,
+    initial: { name, summary: summary ?? "" },
+    validate: (values) => (values.name.trim() ? null : "Enter a name."),
+    onSave: (values) =>
+      onSave({
+        name: values.name.trim(),
+        summary: values.summary.trim() || null,
+      }),
+  });
+
   return (
     <header>
       <div className="min-w-0">
@@ -53,33 +64,14 @@ export function EntityHeader({
             <SignalDot />
             {kind}
           </p>
-          <div className="flex items-center gap-2">
-            {editing ? (
-              <>
-                <Button variant="ghost" onClick={onCancel} disabled={saving}>
-                  Cancel
-                </Button>
-                <Button onClick={onSave} disabled={saving}>
-                  {saving ? "Saving..." : "Save changes"}
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button variant="outline" onClick={onEdit}>
-                  <Pencil />
-                  Edit
-                </Button>
-                <Button
-                  variant="ghost"
-                  onClick={() => setConfirmingDelete(true)}
-                  className="text-muted-foreground hover:text-destructive"
-                >
-                  <Trash2 />
-                  Delete
-                </Button>
-              </>
-            )}
-          </div>
+          <Button
+            variant="ghost"
+            onClick={() => setConfirmingDelete(true)}
+            className="text-muted-foreground hover:text-destructive"
+          >
+            <Trash2 />
+            Delete
+          </Button>
         </div>
         <ConfirmDeleteDialog
           open={confirmingDelete}
@@ -90,26 +82,62 @@ export function EntityHeader({
           onConfirm={onDelete}
         />
 
-        {editing ? (
-          <Input
-            aria-label="Name"
-            value={editName}
-            onChange={(e) => onEditNameChange(e.target.value)}
-            className="mt-3 h-12 font-display text-2xl font-semibold tracking-[-0.03em]"
-          />
+        {section.editing ? (
+          <SectionForm section={section} className="mt-3 max-w-[70ch]">
+            <div className="space-y-4">
+              <div className="space-y-1">
+                <Label htmlFor="record-name">Name</Label>
+                <Input
+                  id="record-name"
+                  value={section.values.name}
+                  onChange={(e) =>
+                    section.setValues((v) => ({ ...v, name: e.target.value }))
+                  }
+                  className="h-12 font-display text-2xl font-semibold tracking-[-0.03em]"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="record-summary">Summary</Label>
+                <RichTextField
+                  projectSlug={projectSlug}
+                  id="record-summary"
+                  label="Summary"
+                  value={section.values.summary}
+                  onChange={(summary) =>
+                    section.setValues((v) => ({ ...v, summary }))
+                  }
+                  rows={3}
+                  placeholder="A brief summary..."
+                />
+              </div>
+            </div>
+          </SectionForm>
         ) : (
-          <h1 className="mt-2 text-[clamp(1.9rem,3.4vw,2.6rem)] leading-[1.08] tracking-[-0.035em]">
-            {name}
-          </h1>
+          <>
+            <div className="mt-2 flex items-start justify-between gap-3">
+              <h1 className="min-w-0 text-[clamp(1.9rem,3.4vw,2.6rem)] leading-[1.08] tracking-[-0.035em] [overflow-wrap:anywhere]">
+                {name}
+              </h1>
+              <SectionEditButton
+                section={section}
+                label="name and summary"
+                className="mt-1 shrink-0"
+              />
+            </div>
+            {summary && (
+              <div className="mt-3 max-w-[70ch]">
+                <ProjectReferenceMarkdown
+                  projectSlug={projectSlug}
+                  className="text-lg leading-relaxed text-muted-foreground"
+                >
+                  {summary}
+                </ProjectReferenceMarkdown>
+              </div>
+            )}
+          </>
         )}
 
-        {lede && <div className="mt-3 max-w-[70ch]">{lede}</div>}
         {tags}
-        {error && (
-          <p role="alert" className="mt-3 text-sm text-destructive">
-            {error}
-          </p>
-        )}
       </div>
     </header>
   );

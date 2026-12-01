@@ -98,11 +98,7 @@ export function EntityFacts({
   }
   const populated = fields.filter((f) => values[f.key]);
   if (populated.length === 0 && extraRows.length === 0) {
-    return (
-      <p className="p-4 text-sm text-muted-foreground">
-        No details yet. Use Edit to add them.
-      </p>
-    );
+    return <p className="p-4 text-sm text-muted-foreground">No details yet.</p>;
   }
   const row = "flex items-baseline justify-between gap-4 px-4 py-2.5";
   return (

@@ -40,6 +40,7 @@ import { LoadFailure } from "@/components/load-failure";
 import { InlineReferences } from "@/components/references/inline-references";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { EntityRecord } from "@/components/workspace/entity-record";
+import { SignalPanel } from "@/components/signal-panel";
 import { WorkspaceSection } from "@/components/workspace/section";
 import { RecordHeader } from "@/components/storyboard/record-header";
 import {
@@ -474,7 +475,10 @@ export default function PlotlineDetailPage() {
   );
 
   return (
-    <EntityRecord header={header} railLabel="Details" rail={rail}>
+    <EntityRecord
+      header={header}
+      rail={<SignalPanel label="Details">{rail}</SignalPanel>}
+    >
       <WorkspaceSection title="Description" icon={FileText}>
         {editing ? (
           <ReferenceTextarea

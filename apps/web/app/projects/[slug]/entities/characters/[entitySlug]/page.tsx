@@ -4,9 +4,9 @@ import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
-import { changedFieldValues, type FieldValues } from "@/lib/field-values";
+import type { FieldValues } from "@/lib/field-values";
 import {
-  EntityTags,
+  FactsPanel,
   RelationshipsSection,
   TimelineSection,
   LoreSection,
@@ -19,10 +19,12 @@ import { HistorySection } from "@/components/history-section";
 import { LinkedFromSection } from "@/components/references/linked-from";
 import { EntityHeader } from "@/components/workspace/entity-header";
 import { EntityRecord } from "@/components/workspace/entity-record";
-import { EntityGallery } from "@/components/workspace/entity-gallery";
+import { GallerySection } from "@/components/workspace/gallery-section";
+import { TagsSection } from "@/components/workspace/tags-section";
+import { sectionDraftKey } from "@/components/workspace/section-edit";
 import type { GalleryImage } from "@loreum/types";
 import { Users } from "lucide-react";
-import { EntityFacts, type FieldConfig } from "@/components/entity-facts";
+import type { FieldConfig } from "@/components/entity-facts";
 import {
   CHARACTER_ROLE_OPTIONS,
   CHARACTER_SPECIES_OPTIONS,
@@ -133,24 +135,6 @@ export default function CharacterDetailPage() {
   const [historyKey, setHistoryKey] = useState(0);
   // Bumped to refetch after a relationship is edited or deleted.
   const [reloadKey, setReloadKey] = useState(0);
-  const [editing, setEditing] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const [editName, setEditName] = useState("");
-  const [editSummary, setEditSummary] = useState("");
-  const [editDescription, setEditDescription] = useState("");
-  const [editBackstory, setEditBackstory] = useState("");
-  const [editSecrets, setEditSecrets] = useState("");
-  const [editNotes, setEditNotes] = useState("");
-  const [editStatus, setEditStatus] = useState("");
-  const [editSpecies, setEditSpecies] = useState("");
-  const [editAge, setEditAge] = useState("");
-  const [editRole, setEditRole] = useState("");
-  const [editVoiceNotes, setEditVoiceNotes] = useState("");
-  const [editCustomFields, setEditCustomFields] = useState<FieldValues>({});
-  const [customFieldKeys, setCustomFieldKeys] = useState<string[]>([]);
-
   useEffect(() => {
     api<EntityHub>(`/projects/${params.slug}/entities/${params.entitySlug}`)
       .then((data) => {
@@ -176,69 +160,26 @@ export default function CharacterDetailPage() {
       .finally(() => setLoading(false));
   }, [params.slug, params.entitySlug, router, reloadKey]);
 
-  const startEditing = () => {
+  /**
+   * Saves one section's fields. Rejects on failure so the section shows the
+   * error and keeps its form open.
+   */
+  const patch = async (body: Record<string, unknown>) => {
     if (!entity) return;
-    setEditName(entity.name);
-    setEditSummary(entity.summary ?? "");
-    setEditDescription(entity.description ?? "");
-    setEditBackstory(entity.backstory ?? "");
-    setEditSecrets(entity.secrets ?? "");
-    setEditNotes(entity.notes ?? "");
-    setEditStatus(entity.character?.status ?? "");
-    setEditSpecies(entity.character?.species ?? "");
-    setEditAge(entity.character?.age ?? "");
-    setEditRole(entity.character?.role ?? "");
-    setEditVoiceNotes(entity.character?.voiceNotes ?? "");
-    setEditCustomFields(entity.character?.customFields ?? {});
-    setEditing(true);
-  };
-
-  const handleSave = async () => {
-    if (!entity) return;
-    setSaving(true);
-    setError(null);
-    const customFields = changedFieldValues(
-      customFieldKeys,
-      entity.character?.customFields ?? {},
-      editCustomFields,
+    const updated = await api<EntityHub>(
+      `/projects/${params.slug}/entities/${entity.slug}`,
+      { method: "PATCH", body: JSON.stringify(body) },
     );
-    try {
-      const updated = await api<EntityHub>(
-        `/projects/${params.slug}/entities/${entity.slug}`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({
-            name: editName.trim(),
-            summary: editSummary.trim() || null,
-            description: editDescription.trim() || null,
-            backstory: editBackstory.trim() || null,
-            secrets: editSecrets.trim() || null,
-            notes: editNotes.trim() || null,
-            character: {
-              status: editStatus || null,
-              species: editSpecies || null,
-              age: editAge.trim() || null,
-              role: editRole || null,
-              voiceNotes: editVoiceNotes.trim() || null,
-              ...(Object.keys(customFields).length > 0 && { customFields }),
-            },
-          }),
-        },
+    setEntity(updated);
+    setHistoryKey((k) => k + 1);
+    if (updated.slug !== params.entitySlug) {
+      router.replace(
+        `/projects/${params.slug}/entities/characters/${updated.slug}`,
       );
-      setEntity(updated);
-      setEditing(false);
-      setHistoryKey((k) => k + 1);
-      if (updated.slug !== params.entitySlug) {
-        router.replace(
-          `/projects/${params.slug}/entities/characters/${updated.slug}`,
-        );
-      }
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to save");
-    } finally {
-      setSaving(false);
     }
   };
+  const saveCharacter = (fields: Record<string, unknown>) =>
+    patch({ character: fields });
 
   const handleDelete = async () => {
     if (!entity) return;
@@ -277,17 +218,18 @@ export default function CharacterDetailPage() {
     entity.targetRelationships,
   );
 
+  const draftKey = (section: string) =>
+    sectionDraftKey(params.slug, entity.id, section);
+
   return (
     <EntityRecord
-      railLabel="Dossier"
       gallery={
-        <EntityGallery
+        <GallerySection
           projectSlug={params.slug}
           entitySlug={entity.slug}
           entityName={entity.name}
           icon={Users}
           gallery={entity.gallery}
-          editing={editing}
           onChange={(gallery) => {
             setEntity((current) => current && { ...current, gallery });
             setHistoryKey((k) => k + 1);
@@ -296,99 +238,68 @@ export default function CharacterDetailPage() {
       }
       header={
         <EntityHeader
+          projectSlug={params.slug}
           kind="Character"
           name={entity.name}
-          editName={editName}
-          onEditNameChange={setEditName}
-          editing={editing}
-          saving={saving}
-          onEdit={startEditing}
-          onSave={handleSave}
-          onCancel={() => {
-            setEditing(false);
-            setError(null);
-          }}
+          summary={entity.summary}
+          draftKey={draftKey("header")}
+          onSave={patch}
           onDelete={handleDelete}
-          error={error}
-          lede={
-            <RichTextSection
-              title="Summary"
-              value={entity.summary}
-              editing={editing}
-              editValue={editSummary}
-              onEditChange={setEditSummary}
-              rows={3}
-              placeholder="A brief summary..."
-              isSummary
+          tags={
+            <TagsSection
+              projectSlug={params.slug}
+              tags={entity.entityTags.map((t) => t.tag)}
+              draftKey={draftKey("tags")}
+              onSave={(tags) => patch({ tags })}
+              className="mt-3"
             />
           }
-          tags={<EntityTags tags={entity.entityTags} />}
         />
       }
       rail={
-        <>
-          <EntityFacts
-            fields={CHARACTER_FIELDS}
-            values={
-              editing
-                ? {
-                    status: editStatus,
-                    species: editSpecies,
-                    age: editAge,
-                    role: editRole,
-                  }
-                : {
-                    status: entity.character?.status,
-                    species: entity.character?.species,
-                    age: entity.character?.age,
-                    role: entity.character?.role,
-                  }
-            }
-            editing={editing}
-            onChange={(key, value) => {
-              const setters: Record<string, (v: string) => void> = {
-                status: setEditStatus,
-                species: setEditSpecies,
-                age: setEditAge,
-                role: setEditRole,
-              };
-              setters[key]?.(value);
-            }}
-          />
+        <FactsPanel
+          label="Dossier"
+          fields={CHARACTER_FIELDS}
+          values={{
+            status: entity.character?.status,
+            species: entity.character?.species,
+            age: entity.character?.age,
+            role: entity.character?.role,
+          }}
+          draftKey={draftKey("facts")}
+          onSave={saveCharacter}
+        >
           <CustomFieldsSection
             projectSlug={params.slug}
             entityType="CHARACTER"
             customFields={entity.character?.customFields ?? {}}
-            editing={editing}
-            editCustomFields={editCustomFields}
-            onEditCustomFieldsChange={setEditCustomFields}
-            onSchemaKeysChange={setCustomFieldKeys}
+            draftKey={draftKey("custom-fields")}
+            onSave={(customFields: FieldValues) =>
+              saveCharacter({ customFields })
+            }
           />
-        </>
+        </FactsPanel>
       }
     >
       <RichTextSection
         title="Description"
         value={entity.description}
-        editing={editing}
-        editValue={editDescription}
-        onEditChange={setEditDescription}
+        draftKey={draftKey("description")}
+        onSave={(description) => patch({ description })}
         placeholder="Detailed description..."
       />
       <RichTextSection
         title="Backstory"
         value={entity.backstory}
-        editing={editing}
-        editValue={editBackstory}
-        onEditChange={setEditBackstory}
+        draftKey={draftKey("backstory")}
+        onSave={(backstory) => patch({ backstory })}
         placeholder="Character backstory..."
       />
       <RichTextSection
         title="Voice notes"
         value={entity.character?.voiceNotes ?? null}
-        editing={editing}
-        editValue={editVoiceNotes}
-        onEditChange={setEditVoiceNotes}
+        draftKey={draftKey("voice-notes")}
+        onSave={(voiceNotes) => saveCharacter({ voiceNotes })}
         rows={4}
         placeholder="Speech patterns, verbal tics, vocabulary level..."
         privateNote="Private. Used by your AI, never shown on the public wiki."
@@ -411,9 +322,8 @@ export default function CharacterDetailPage() {
       <RichTextSection
         title="Secrets"
         value={entity.secrets}
-        editing={editing}
-        editValue={editSecrets}
-        onEditChange={setEditSecrets}
+        draftKey={draftKey("secrets")}
+        onSave={(secrets) => patch({ secrets })}
         rows={4}
         placeholder="Hidden information..."
         privateNote="Private. Never shown on the public wiki."
@@ -421,9 +331,8 @@ export default function CharacterDetailPage() {
       <RichTextSection
         title="Notes"
         value={entity.notes}
-        editing={editing}
-        editValue={editNotes}
-        onEditChange={setEditNotes}
+        draftKey={draftKey("notes")}
+        onSave={(notes) => patch({ notes })}
         rows={4}
         placeholder="Personal notes..."
       />
