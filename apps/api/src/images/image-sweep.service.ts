@@ -9,7 +9,8 @@ export const SWEEP_GRACE_MS = 24 * 60 * 60 * 1000;
 const BATCH = 100;
 
 /**
- * Deletes uploaded images nothing refers to any more, row and stored object.
+ * Deletes uploaded images nothing refers to any more: the row, the stored
+ * original, and its resized variants.
  *
  * An image is kept while any of these holds:
  * - it is in a gallery;
@@ -61,11 +62,11 @@ export class ImageSweepService {
       cursor = candidates[candidates.length - 1]!.id;
 
       for (const { id } of candidates) {
-        const storageKey = await this.prisma.$transaction((tx) =>
+        const objectKeys = await this.prisma.$transaction((tx) =>
           this.deleteIfUnreferenced(tx, id),
         );
-        if (storageKey) {
-          await this.images.deleteObjects([storageKey]);
+        if (objectKeys) {
+          await this.images.deleteObjects(objectKeys);
           deleted.push(id);
         }
       }
@@ -77,10 +78,16 @@ export class ImageSweepService {
     return deleted;
   }
 
+  /**
+   * Deletes the image row when nothing refers to it and returns the keys of
+   * its objects, original and variants; null when the image is kept. The
+   * variant backfill holds the same row lock while it writes variants, so
+   * either it has committed and they are listed, or it skips this image.
+   */
   private async deleteIfUnreferenced(
     tx: Tx,
     imageId: string,
-  ): Promise<string | null> {
+  ): Promise<string[] | null> {
     const [image] = await tx.$queryRaw<
       { projectId: string | null; storageKey: string }[]
     >`SELECT "projectId", "storageKey" FROM "images" WHERE "id" = ${imageId} FOR UPDATE`;
@@ -96,8 +103,13 @@ export class ImageSweepService {
       return null;
     }
 
+    const variants = await tx.imageVariant.findMany({
+      where: { imageId },
+      select: { storageKey: true },
+    });
+    // Deleting the image row deletes its variant rows (cascade).
     await tx.image.delete({ where: { id: imageId } });
-    return image.storageKey;
+    return [image.storageKey, ...variants.map((v) => v.storageKey)];
   }
 }
 

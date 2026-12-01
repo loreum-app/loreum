@@ -1,6 +1,7 @@
 import path from "path";
 import { config } from "dotenv";
 import request from "supertest";
+import sharp from "sharp";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
@@ -88,5 +89,57 @@ describe.skipIf(!configured)("Images in Cloudflare R2 (integration)", () => {
       uploaded.body.id,
     ]);
     expect(await storage.get(storageKey)).toBeNull();
+  });
+
+  it("stores resized variants in the bucket, serves one by width, and sweeps them with the original", async () => {
+    const auth = await createAuthenticatedUser(prisma, module, {
+      email: "variants@example.com",
+    });
+    const project = await request(app.getHttpServer())
+      .post("/v1/projects")
+      .set("Cookie", auth.cookie)
+      .set("x-csrf-token", auth.csrfToken)
+      .send({ name: "R2 Variant World", visibility: "PUBLIC" })
+      .expect(201);
+    const large = await sharp({
+      create: { width: 2000, height: 1000, channels: 3, background: "#336699" },
+    })
+      .png()
+      .toBuffer();
+
+    const uploaded = await request(app.getHttpServer())
+      .post(`/v1/projects/${project.body.slug}/images`)
+      .set("Cookie", auth.cookie)
+      .set("x-csrf-token", auth.csrfToken)
+      .attach("file", large, { filename: "l.png", contentType: "image/png" })
+      .expect(201);
+    const { storageKey } = await prisma.image.findUniqueOrThrow({
+      where: { id: uploaded.body.id },
+    });
+    const variantKeys = [160, 640, 1600].map((w) => `${storageKey}@w${w}.webp`);
+    written.push(storageKey, ...variantKeys);
+    for (const key of variantKeys) {
+      expect(await storage.get(key)).not.toBeNull();
+    }
+
+    const served = await request(app.getHttpServer())
+      .get(`/v1/images/${uploaded.body.id}?w=160`)
+      .buffer(true)
+      .parse((res, done) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c: Buffer) => chunks.push(c));
+        res.on("end", () => done(null, Buffer.concat(chunks)));
+      })
+      .expect(200);
+    expect(served.headers["content-type"]).toBe("image/webp");
+    expect((await sharp(served.body as Buffer).metadata()).width).toBe(160);
+
+    const later = new Date(Date.now() + SWEEP_GRACE_MS + 60_000);
+    await expect(module.get(ImageSweepService).sweep(later)).resolves.toEqual([
+      uploaded.body.id,
+    ]);
+    for (const key of [storageKey, ...variantKeys]) {
+      expect(await storage.get(key)).toBeNull();
+    }
   });
 });

@@ -11,7 +11,10 @@ import { CreateProjectDto } from "./dto/create-project.dto";
 import { UpdateProjectDto } from "./dto/update-project.dto";
 import { UpdateWorldCreditDto } from "./dto/update-world-credit.dto";
 import { slugify } from "../common/utils/slug";
-import { ImagesService } from "../images/images.service";
+import {
+  ImagesService,
+  lockProjectImageObjectKeys,
+} from "../images/images.service";
 
 /**
  * Tells API/MCP callers how to fill timeline date fields for this world. The
@@ -223,22 +226,20 @@ export class ProjectsService {
   }
 
   /**
-   * Deletes the project and every row it owns, then its uploaded image files.
-   * Project deletion is not recorded in the ledger and cannot be undone, so
-   * nothing can refer to those files afterwards.
+   * Deletes the project and every row it owns, then its uploaded image files
+   * and their resized variants. Project deletion is not recorded in the
+   * ledger and cannot be undone, so nothing can refer to those files
+   * afterwards.
    */
   async delete(slug: string, userId: string) {
     const project = await this.findBySlug(slug, userId);
 
-    const images = await this.prisma.$transaction(async (tx) => {
-      const rows = await tx.image.findMany({
-        where: { projectId: project.id },
-        select: { storageKey: true },
-      });
+    const objectKeys = await this.prisma.$transaction(async (tx) => {
+      const keys = await lockProjectImageObjectKeys(tx, project.id);
       await tx.project.delete({ where: { id: project.id } });
-      return rows;
+      return keys;
     });
-    await this.images.deleteObjects(images.map((i) => i.storageKey));
+    await this.images.deleteObjects(objectKeys);
   }
 
   async saveTimelineConfig(

@@ -601,18 +601,40 @@ model Image {
   height         Int
   uploadedById   String?
   createdAt      DateTime @default(now())
+  /// When the resized variants were generated (see image-variants.ts); null
+  /// for an image uploaded before variants existed that the backfill has not
+  /// reached yet. Such an image is served at its original size.
+  variantsGeneratedAt DateTime?
 
-  project        Project?      @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  accountOwner   User?         @relation("AccountImages", fields: [accountOwnerId], references: [id], onDelete: Cascade)
-  uploadedBy     User?         @relation("ImageUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  project        Project?       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  accountOwner   User?          @relation("AccountImages", fields: [accountOwnerId], references: [id], onDelete: Cascade)
+  uploadedBy     User?          @relation("ImageUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
   galleries      EntityImage[]
-  avatarProfiles UserProfile[] @relation("ProfileAvatar")
+  avatarProfiles UserProfile[]  @relation("ProfileAvatar")
+  variants       ImageVariant[]
 
   @@unique([id, accountOwnerId])
   @@index([projectId, createdAt])
   @@index([accountOwnerId])
   @@index([uploadedById])
   @@map("images")
+}
+
+/// A smaller WebP copy of an image, generated from the original at upload
+/// (or by the variant backfill) and never changed afterwards. Its object key
+/// is the original's key with "@w<width>.webp" appended, so every object of
+/// an image shares one prefix. Variants do not count toward storage quotas.
+model ImageVariant {
+  imageId    String
+  /// Width in pixels; one of VARIANT_WIDTHS, always below the original's.
+  width      Int
+  storageKey String @unique
+  byteSize   Int
+
+  image Image @relation(fields: [imageId], references: [id], onDelete: Cascade)
+
+  @@id([imageId, width])
+  @@map("image_variants")
 }
 
 /// An image in an entity's gallery. Part of the entity's state: gallery

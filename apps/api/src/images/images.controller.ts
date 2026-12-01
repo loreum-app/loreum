@@ -1,10 +1,12 @@
 import { pipeline } from "stream/promises";
 import {
+  BadRequestException,
   Controller,
   Get,
   Logger,
   Param,
   Post,
+  Query,
   Req,
   Res,
   UploadedFile,
@@ -18,6 +20,7 @@ import {
   ApiConsumes,
   ApiCookieAuth,
   ApiOperation,
+  ApiQuery,
   ApiTags,
 } from "@nestjs/swagger";
 import { Response } from "express";
@@ -29,7 +32,8 @@ import { AuthUser } from "../auth/types/jwt.types";
 import { ProjectsService } from "../projects/projects.service";
 import { MAX_IMAGE_BYTES } from "./image-files";
 import { ImageReadGuard, ImageRequest } from "./image-read.guard";
-import { ImagesService } from "./images.service";
+import { fileFor, ImagesService } from "./images.service";
+import { isVariantWidth, VARIANT_WIDTHS, VariantWidth } from "./image-variants";
 
 // An image's bytes never change, but who may read it can: a public project
 // can be made private. Caches therefore keep an image only briefly and then
@@ -42,6 +46,18 @@ import { ImagesService } from "./images.service";
 const PUBLIC_CACHE = "public, max-age=300, must-revalidate";
 // Private images stay out of shared caches.
 const PRIVATE_CACHE = "private, max-age=300, must-revalidate";
+
+/** The `w` query parameter: absent, or one of VARIANT_WIDTHS. */
+function parseWidth(w: unknown): VariantWidth | undefined {
+  if (w === undefined) return undefined;
+  const width = typeof w === "string" && /^\d+$/.test(w) ? Number(w) : NaN;
+  if (!isVariantWidth(width)) {
+    throw new BadRequestException(
+      `w must be one of ${VARIANT_WIDTHS.join(", ")}.`,
+    );
+  }
+  return width;
+}
 
 @ApiTags("Images")
 @Controller()
@@ -112,20 +128,31 @@ export class ImagesController {
 
   @Get("images/:imageId")
   @UseGuards(ImageReadGuard)
-  // A page can show dozens of images, and the web app's image optimiser
-  // fetches them from one address, so the per-IP limit is higher here.
+  // A page can show dozens of images, so the per-IP limit is higher here.
   @Throttle({
     short: { limit: 60, ttl: 1000 },
     medium: { limit: 300, ttl: 10000 },
     long: { limit: 1200, ttl: 60000 },
   })
+  @ApiQuery({
+    name: "w",
+    required: false,
+    enum: [...VARIANT_WIDTHS],
+    description:
+      "Width wanted, in pixels. The answer is the narrowest stored WebP copy at least that wide, or the original when none is (the original is never upscaled). Without w, the original.",
+  })
   @ApiOperation({
     summary:
       "Image bytes. Public and unlisted projects, and published profile avatars: no auth. Private projects: the owner's session or a project API key. Other account images: the owner's session.",
   })
-  async serve(@Req() request: ImageRequest, @Res() res: Response) {
+  async serve(
+    @Req() request: ImageRequest,
+    @Res() res: Response,
+    @Query("w") w: unknown,
+  ) {
     const image = request.image!;
-    const etag = `"${image.id}"`;
+    const file = fileFor(image, parseWidth(w));
+    const etag = file.etag;
     res.setHeader(
       "Cache-Control",
       request.imageIsPublic ? PUBLIC_CACHE : PRIVATE_CACHE,
@@ -140,9 +167,9 @@ export class ImagesController {
       return;
     }
 
-    const body = await this.images.open(image);
-    res.setHeader("Content-Type", image.contentType);
-    res.setHeader("Content-Length", String(image.byteSize));
+    const body = await this.images.open(image, file);
+    res.setHeader("Content-Type", file.contentType);
+    res.setHeader("Content-Length", String(file.byteSize));
     res.setHeader("Content-Disposition", "inline");
     try {
       await pipeline(body, res);
