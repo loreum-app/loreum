@@ -6,8 +6,10 @@ A redesign of the whole site and workspace, plus images, a rich text editor, man
 
 ### Workspace redesign
 
-- Entity records (characters, locations, organizations, and custom types) share one layout: a header with the type, name, summary, and tags; ruled sections for the text, relationships, timeline, lore, "Linked from", and history; and a sticky side panel with the image gallery and the record's facts. Voice notes and secrets are marked as private.
+- Entity records (characters, locations, organizations, and custom types) share one layout: a header with the type, name, summary, and tags; ruled sections for the text, relationships, timeline, lore, "Linked from", and history; and a side panel with the image gallery and the record's facts. Voice notes and secrets are marked as private.
+- Records are edited one section at a time: each section has its own Edit button, with Cancel and Save beneath it, so several can be open at once and each saves only its own fields. Ctrl+S or Ctrl+Enter saves the section you are in, the app warns before you leave with unsaved changes, and an unsaved section is restored from a draft when you come back. Entity records, lore articles, plotlines, and works work this way; tags are now editable on records and articles.
 - Entity lists are rows with a thumbnail, summary, key facts, and an instant filter. A failed load now shows an error with a retry instead of an empty list.
+- Built-in choices such as status, species, and condition show their labels (Alive, AI, Partially restored) everywhere, including the dropdown after you pick one.
 - Delete asks for confirmation in a dialog that shows any error, instead of the browser's prompt.
 - Every dropdown can clear its selection and, where it makes sense, create a new entity, location, character, timeline event, or plotline from the search text, which is then selected. Optional selects have a None option, and menus are wide enough to read long names.
 - Sidebar sections animate open and closed.
@@ -15,12 +17,12 @@ A redesign of the whole site and workspace, plus images, a rich text editor, man
 ### Rich text editor
 
 - Long text fields use a WYSIWYG editor that saves Markdown: headings, lists, quotes, code, tables, links, and images, with Markdown shortcuts and a source view.
-- Wikipedia-style linking: type `[[` to search the world, or select text and press Ctrl+K to link it to a record or a URL. Links whose target is missing or shared by several records are marked.
+- Wikipedia-style linking: type `[[` to search the world, or select text and press Ctrl+K to link it to a record or a URL. The link menu has a search field, type filters (including custom types), and results grouped by type with a one-line summary; a record picked under a type filter is linked with its type prefix, such as `[[Character:Sera Mournwood]]`. Links whose target is missing or shared by several records are marked.
 - Text you open and save without changing is stored exactly as before; editing rewrites only the paragraph or list you changed.
 
 ### Images
 
-- Characters, locations, organizations, and custom type entries have an image gallery: upload by button, drag and drop, or paste; label, caption, and reorder images; and choose the profile image, which lists, search, the wiki, and MCP show.
+- Characters, locations, organizations, and custom type entries have an image gallery: upload by button, drag and drop, or paste; label, caption, and reorder images; and choose the profile image, which lists, search, the wiki, and MCP show. Galleries in the workspace and on the wiki have previous and next arrows, keyboard and swipe navigation, a thumbnail strip, and a full-screen viewer with zoom; in edit mode, thumbnails can be dragged to reorder.
 - Images can be placed inside any text, written as `![caption](image:<id>)`.
 - Images are stored privately in Cloudflare R2 and served by the API: anyone can view images of public and unlisted worlds, and only the owner can view a private world's images. Gallery changes are in the change history and can be undone. Images nothing uses any more are deleted by a daily sweep.
 - Image storage per account: 250 MB while billing is off, with an admin override (`pnpm --filter api admin:storage <email> <size>`). The account page shows usage.
@@ -62,6 +64,7 @@ A redesign of the whole site and workspace, plus images, a rich text editor, man
 
 ### Change history
 
+- Each entry says what changed, such as "Changed Status from Alive to Deceased" or "Edited Description", with a word-level comparison for long text. The project history page and each record's history panel show the same descriptions, and the undo dialog lists what it will reverse.
 - **Undo now reverses changes.** Before this release, undo only marked an entry as undone and did not restore the data. Entries recorded before 0.3.0 cannot be undone.
 - Each write and its history entry are saved in one transaction, so neither can be saved without the other.
 - History is kept by time with a floor and a cap: Free keeps 7 days, Pro 30 days, and Team 60 days; every project always keeps its newest 100, 1,000, or 5,000 changes however old; and a safety cap of 2,000, 25,000, or 100,000 entries per project bounds bulk writes. A nightly job prunes projects nobody writes to. While billing is off, every account gets Team history.
@@ -84,6 +87,8 @@ Body text can link to other records MediaWiki style: `[[Ilsa Vane]]`, `[[Ilsa Va
 - Names of entities, custom types, timeline events, and lore article titles can no longer contain `[[`, `]]`, `|`, or line breaks (REST and MCP return 400). Existing records with such names keep working.
 - Public backlinks only come from fields the public wiki serves (`PUBLIC_REFERENCE_FIELDS`); secrets, voice notes, scene text, and chapter notes never appear.
 - References inside inline code and fenced code blocks are literal text.
+- API: `GET /projects/:slug/search` accepts `entityType` (a built-in entity type) and `itemType` (a custom type slug, or `none`) to narrow entity results, returns each entity's custom type, and lists records in name order when `q` is empty. `itemType` with a non-item `entityType`, an entity filter without `entity` in `types`, or `limit=0` returns 400.
+- API: history entries from `GET /projects/:slug/history` and `GET /projects/:slug/history/:id` include `record`, `summary`, and `changes`, a structured description of what changed. `beforeData` and `afterData` are unchanged.
 
 **Operator:** run the migration, then `pnpm --filter api db:backfill-references` once to index existing content. See `docs/DEPLOYMENT.md`.
 
