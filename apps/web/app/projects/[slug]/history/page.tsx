@@ -54,6 +54,7 @@ const TARGET_MODELS = [
   "Scene",
   "WorkOutline",
   "PlotlineOutline",
+  "LoreCategoryOrder",
   "Tag",
   "StyleGuide",
   "EntityFieldSchema",
