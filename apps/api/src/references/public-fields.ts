@@ -7,7 +7,9 @@ import type { SourceModel } from "./reference-index";
  * records of a type with no listed fields (chapters, scenes) never appear as
  * public sources at all. Entity secrets, character voice notes, scene prose
  * and style notes, and chapter notes are deliberately absent; scene
- * descriptions are public because work pages show them.
+ * descriptions are public because work pages show them. A work can publish
+ * its manuscript on its wiki page, but references in that prose stay out of
+ * public backlinks: publishing is per work, and this list is per field.
  *
  * This is the single allow-list; the public wiki service should read it too
  * so the two can't drift apart.

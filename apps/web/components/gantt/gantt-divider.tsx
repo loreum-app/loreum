@@ -34,7 +34,7 @@ export function GanttDivider({ onDrag }: GanttDividerProps) {
 
   return (
     <div
-      className="w-1 shrink-0 cursor-col-resize bg-border hover:bg-primary/30 transition-colors"
+      className="w-1 shrink-0 cursor-col-resize bg-border transition-colors hover:bg-signal/40"
       onPointerDown={handlePointerDown}
     />
   );

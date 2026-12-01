@@ -1,7 +1,20 @@
-import { IsString, IsOptional, IsEnum, MinLength, MaxLength } from 'class-validator';
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  IsBoolean,
+  IsString,
+  IsOptional,
+  IsEnum,
+  MinLength,
+  MaxLength,
+} from "class-validator";
+import { ApiPropertyOptional } from "@nestjs/swagger";
 
-const WORK_STATUS = ['concept', 'outlining', 'drafting', 'revision', 'complete'] as const;
+const WORK_STATUS = [
+  "concept",
+  "outlining",
+  "drafting",
+  "revision",
+  "complete",
+] as const;
 
 export class UpdateWorkDto {
   @ApiPropertyOptional()
@@ -19,5 +32,12 @@ export class UpdateWorkDto {
   @ApiPropertyOptional({ enum: WORK_STATUS })
   @IsOptional()
   @IsEnum(WORK_STATUS)
-  status?: 'concept' | 'outlining' | 'drafting' | 'revision' | 'complete';
+  status?: "concept" | "outlining" | "drafting" | "revision" | "complete";
+
+  @ApiPropertyOptional({
+    description: "Show the scenes' manuscript text on the public wiki",
+  })
+  @IsOptional()
+  @IsBoolean()
+  publishManuscript?: boolean;
 }

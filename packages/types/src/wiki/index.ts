@@ -308,7 +308,10 @@ export interface WikiPlotlineArticle {
   }[];
 }
 
-/** A work with chapters and scenes. Scene prose, style notes, and chapter notes are never included. */
+/**
+ * A work with chapters and scenes. Style notes and chapter notes are never
+ * included; scene prose and word counts only when publishManuscript is true.
+ */
 export interface WikiWorkArticle {
   id: string;
   title: string;
@@ -317,6 +320,7 @@ export interface WikiWorkArticle {
   status: string;
   chronologicalOrder: number;
   releaseOrder: number;
+  publishManuscript: boolean;
   chapters: {
     id: string;
     title: string;
@@ -334,6 +338,9 @@ export interface WikiWorkArticle {
       location: WikiEntityRef | null;
       timelineEvent: WikiEventRef | null;
       plotline: { name: string; slug: string } | null;
+      /** Present only when the work publishes its manuscript. */
+      content?: string | null;
+      wordCount?: number;
     }[];
   }[];
 }

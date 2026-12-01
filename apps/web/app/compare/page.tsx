@@ -167,7 +167,7 @@ const comparison: ComparisonRow[] = [
   },
   {
     feature: "Price (full features)",
-    loreum: "$0 Free, $9 Pro (coming)",
+    loreum: "$0 Free, $3 Pro (coming)",
     worldAnvil: "$50/year+",
     campfire: "$45 one-time",
     notion: "$10/month",

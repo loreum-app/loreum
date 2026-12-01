@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import request from "supertest";
+import pg from "pg";
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
 import { PrismaService } from "../prisma/prisma.service";
@@ -16,6 +17,7 @@ describe("Timeline (integration)", () => {
   let authCookie: string;
   let csrfToken: string;
   let projectSlug: string;
+  let projectId: string;
 
   beforeAll(async () => {
     ({ app, prisma, module } = await createTestApp());
@@ -38,6 +40,7 @@ describe("Timeline (integration)", () => {
       .set("x-csrf-token", csrfToken)
       .send({ name: "Timeline World" });
     projectSlug = proj.body.slug;
+    projectId = proj.body.id;
   });
 
   // -------------------------------------------------------------------------
@@ -158,5 +161,387 @@ describe("Timeline (integration)", () => {
       .set("Cookie", authCookie)
       .set("x-csrf-token", csrfToken)
       .expect(204);
+  });
+
+  // -------------------------------------------------------------------------
+  // Eras contain their events, and move with them
+  // -------------------------------------------------------------------------
+
+  function call(
+    method: "get" | "post" | "patch" | "put" | "delete",
+    path: string,
+  ) {
+    return request(app.getHttpServer())
+      [method](`/v1/projects/${projectSlug}${path}`)
+      .set("Cookie", authCookie)
+      .set("x-csrf-token", csrfToken);
+  }
+
+  async function useCustomCalendar() {
+    await call("put", "/timeline-config")
+      .send({
+        timelineMode: "custom",
+        timelineStart: 0,
+        timelineEnd: 1200,
+        timelineLabelPrefix: "Year ",
+        timelineLabelSuffix: " AR",
+      })
+      .expect(200);
+  }
+
+  async function createEra(body: object) {
+    const res = await call("post", "/timeline/eras").send(body).expect(201);
+    return res.body as { id: string; slug: string };
+  }
+
+  async function createEvent(body: object) {
+    const res = await call("post", "/timeline")
+      .send({ sortOrder: 0, ...body })
+      .expect(201);
+    return res.body as { id: string };
+  }
+
+  async function eraRange(slug: string) {
+    const res = await call("get", `/timeline/eras/${slug}`).expect(200);
+    return { startDate: res.body.startDate, endDate: res.body.endDate };
+  }
+
+  async function eventDates(id: string) {
+    const res = await call("get", `/timeline/${id}`).expect(200);
+    return {
+      date: res.body.date,
+      dateValue: res.body.dateValue,
+      endDate: res.body.endDate,
+      endDateValue: res.body.endDateValue,
+    };
+  }
+
+  async function latestEntry(targetModel: string, targetId: string) {
+    const res = await call(
+      "get",
+      `/history?targetModel=${targetModel}&targetId=${targetId}`,
+    ).expect(200);
+    return res.body.entries[0] as { id: string };
+  }
+
+  it("grows an era to contain an event dragged past its end, and one undo reverts both", async () => {
+    await useCustomCalendar();
+    const era = await createEra({
+      name: "The Flood",
+      startDate: 420,
+      endDate: 610,
+    });
+    const event = await createEvent({
+      name: "The Breach",
+      date: "Year 500 AR",
+      dateValue: 500,
+      eraSlug: era.slug,
+    });
+
+    const res = await call("patch", `/timeline/${event.id}`)
+      .send({ dateValue: 590, endDateValue: 655, date: "Year 590 AR" })
+      .expect(200);
+
+    expect(res.body.era).toMatchObject({ startDate: 420, endDate: 655 });
+    expect(await eraRange(era.slug)).toEqual({ startDate: 420, endDate: 655 });
+
+    const entry = await latestEntry("TimelineEvent", event.id);
+    await call("post", `/history/${entry.id}/undo`).expect(200);
+
+    expect(await eraRange(era.slug)).toEqual({ startDate: 420, endDate: 610 });
+    expect(await eventDates(event.id)).toEqual({
+      date: "Year 500 AR",
+      dateValue: 500,
+      endDate: null,
+      endDateValue: null,
+    });
+  });
+
+  it("grows a standard-calendar era back to the whole year of a new event that starts before it", async () => {
+    const era = await createEra({
+      name: "Reconstruction",
+      startDate: 2040,
+      endDate: 2071,
+    });
+    await createEvent({
+      name: "Founding",
+      date: "2038-09-14",
+      eraSlug: era.slug,
+    });
+
+    expect(await eraRange(era.slug)).toEqual({
+      startDate: 2038,
+      endDate: 2071,
+    });
+  });
+
+  it("leaves an era alone when an edit does not move an event already outside it", async () => {
+    await useCustomCalendar();
+    const era = await createEra({
+      name: "Age of Glass",
+      startDate: 0,
+      endDate: 100,
+    });
+    const event = await createEvent({
+      name: "Outlier",
+      date: "Year 50 AR",
+      dateValue: 50,
+      eraSlug: era.slug,
+    });
+    // Older data can already sit outside its era.
+    await prisma.timelineEvent.update({
+      where: { id: event.id },
+      data: { dateValue: 150 },
+    });
+
+    await call("patch", `/timeline/${event.id}`)
+      .send({ name: "Renamed outlier" })
+      .expect(200);
+
+    expect(await eraRange(era.slug)).toEqual({ startDate: 0, endDate: 100 });
+  });
+
+  it("moves a custom-calendar era and its events together, and one undo moves them all back", async () => {
+    await useCustomCalendar();
+    const era = await createEra({
+      name: "The Ember Years",
+      startDate: 610,
+      endDate: 1010,
+    });
+    const span = await createEvent({
+      name: "The Long Burn",
+      date: "Year 700 AR",
+      dateValue: 700,
+      endDate: "Year 720 AR",
+      endDateValue: 720,
+      eraSlug: era.slug,
+    });
+    const point = await createEvent({
+      name: "First Spark",
+      date: "Year 650 AR",
+      dateValue: 650,
+      eraSlug: era.slug,
+    });
+    const outside = await createEvent({
+      name: "Unrelated",
+      date: "Year 50 AR",
+      dateValue: 50,
+    });
+
+    const res = await call("post", `/timeline/eras/${era.slug}/shift`)
+      .send({ amount: -10, unit: "value" })
+      .expect(200);
+
+    expect(res.body.era).toMatchObject({ startDate: 600, endDate: 1000 });
+    expect(await eventDates(span.id)).toEqual({
+      date: "Year 690 AR",
+      dateValue: 690,
+      endDate: "Year 710 AR",
+      endDateValue: 710,
+    });
+    expect(await eventDates(point.id)).toEqual({
+      date: "Year 640 AR",
+      dateValue: 640,
+      endDate: null,
+      endDateValue: null,
+    });
+    expect(await eventDates(outside.id)).toEqual({
+      date: "Year 50 AR",
+      dateValue: 50,
+      endDate: null,
+      endDateValue: null,
+    });
+
+    const entry = await latestEntry("Era", era.id);
+    await call("post", `/history/${entry.id}/undo`).expect(200);
+
+    expect(await eraRange(era.slug)).toEqual({
+      startDate: 610,
+      endDate: 1010,
+    });
+    expect(await eventDates(span.id)).toEqual({
+      date: "Year 700 AR",
+      dateValue: 700,
+      endDate: "Year 720 AR",
+      endDateValue: 720,
+    });
+    expect(await eventDates(point.id)).toEqual({
+      date: "Year 650 AR",
+      dateValue: 650,
+      endDate: null,
+      endDateValue: null,
+    });
+  });
+
+  it("moves a standard-calendar era by months, clamping event days to shorter months", async () => {
+    const era = await createEra({
+      name: "Winter Campaign",
+      startDate: 2071,
+      endDate: 2072,
+    });
+    const event = await createEvent({
+      name: "March on the Pass",
+      date: "2071-01-31",
+      endDate: "2071-03-15",
+      eraSlug: era.slug,
+    });
+
+    const res = await call("post", `/timeline/eras/${era.slug}/shift`)
+      .send({ amount: 1, unit: "month" })
+      .expect(200);
+
+    // 1 February is 31 days into both 2071 (365 days) and 2072 (366 days).
+    expect(res.body.era.startDate).toBeCloseTo(2071 + 31 / 365, 10);
+    expect(res.body.era.endDate).toBeCloseTo(2072 + 31 / 366, 10);
+    expect(await eventDates(event.id)).toEqual({
+      date: "2071-02-28",
+      dateValue: null,
+      endDate: "2071-04-15",
+      endDateValue: null,
+    });
+  });
+
+  it("refuses to move a custom-calendar era by calendar units", async () => {
+    await useCustomCalendar();
+    const era = await createEra({
+      name: "Age of Glass",
+      startDate: 0,
+      endDate: 420,
+    });
+
+    const res = await call("post", `/timeline/eras/${era.slug}/shift`)
+      .send({ amount: 1, unit: "year" })
+      .expect(400);
+
+    expect(res.body.message).toBe(
+      'This world uses a custom calendar, so eras move by "value".',
+    );
+    expect(await eraRange(era.slug)).toEqual({ startDate: 0, endDate: 420 });
+  });
+
+  it("refuses an era that ends before it starts", async () => {
+    const res = await call("post", "/timeline/eras")
+      .send({ name: "Backwards", startDate: 2071, endDate: 2040 })
+      .expect(400);
+
+    expect(res.body.message).toBe("An era can't end before it starts.");
+  });
+
+  it("restores an era and re-links its events when the era's deletion is undone", async () => {
+    await useCustomCalendar();
+    const era = await createEra({
+      name: "The Flood",
+      startDate: 420,
+      endDate: 610,
+    });
+    const event = await createEvent({
+      name: "The Breach",
+      date: "Year 500 AR",
+      dateValue: 500,
+      eraSlug: era.slug,
+    });
+    await call("delete", `/timeline/eras/${era.slug}`).expect(204);
+    expect((await call("get", `/timeline/${event.id}`)).body.era).toBeNull();
+
+    const entry = await latestEntry("Era", era.id);
+    await call("post", `/history/${entry.id}/undo`).expect(200);
+
+    expect(await eraRange(era.slug)).toEqual({ startDate: 420, endDate: 610 });
+    const res = await call("get", `/timeline/${event.id}`).expect(200);
+    expect(res.body.era).toMatchObject({ id: era.id, slug: era.slug });
+  });
+
+  // -------------------------------------------------------------------------
+  // Lock order
+  // -------------------------------------------------------------------------
+
+  /**
+   * A session outside the app that holds one record's advisory lock (the same
+   * key lockRecord uses) until released, to force an interleaving.
+   */
+  async function holdRecordLock(model: string, targetId: string) {
+    const client = new pg.Client({
+      connectionString: process.env.DATABASE_URL,
+    });
+    await client.connect();
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+      `${model}:${projectId}:${targetId}`,
+    ]);
+    return async () => {
+      await client.query("COMMIT");
+      await client.end();
+    };
+  }
+
+  /** Waits until `count` sessions are waiting for advisory locks, `onEra` of them for the era's. */
+  async function waitForLockWaiters(
+    count: number,
+    eraId: string,
+    onEra: number,
+  ) {
+    const eraKey = `Era:${projectId}:${eraId}`;
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const rows = await prisma.$queryRaw<{ total: bigint; on_era: bigint }[]>`
+        SELECT count(*) AS total,
+               count(*) FILTER (
+                 WHERE objid = (hashtext(${eraKey})::bigint & 4294967295)::oid
+               ) AS on_era
+        FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+      if (
+        Number(rows[0]!.total) === count &&
+        Number(rows[0]!.on_era) >= onEra
+      ) {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error(`Timed out waiting for ${count} lock waiters`);
+  }
+
+  it("completes an era-growing event edit and an era move's undo that run at the same time", async () => {
+    await useCustomCalendar();
+    const era = await createEra({
+      name: "The Ember Years",
+      startDate: 610,
+      endDate: 1010,
+    });
+    const event = await createEvent({
+      name: "The Long Burn",
+      date: "Year 700 AR",
+      dateValue: 700,
+      eraSlug: era.slug,
+    });
+    await call("post", `/timeline/eras/${era.slug}/shift`)
+      .send({ amount: -10, unit: "value" })
+      .expect(200);
+    const shiftEntry = await latestEntry("Era", era.id);
+
+    // Hold both records so the two requests queue in a known order: the
+    // undo asks first for whichever record its lock order starts with.
+    const releaseEra = await holdRecordLock("Era", era.id);
+    const releaseEvent = await holdRecordLock("TimelineEvent", event.id);
+
+    const undo = call("post", `/history/${shiftEntry.id}/undo`).then(
+      (res) => res,
+    );
+    await waitForLockWaiters(1, era.id, 0);
+    const edit = call("patch", `/timeline/${event.id}`)
+      .send({ dateValue: 1100, date: "Year 1100 AR" })
+      .then((res) => res);
+    await waitForLockWaiters(2, era.id, 0);
+
+    // Whichever request gets the event next goes on to ask for the era.
+    await releaseEvent();
+    await waitForLockWaiters(2, era.id, 1);
+    await releaseEra();
+
+    const [undone, edited] = await Promise.all([undo, edit]);
+    expect([undone.status, edited.status]).toEqual([200, 200]);
+    expect(await eventDates(event.id)).toMatchObject({ dateValue: 1100 });
+    expect(await eraRange(era.slug)).toEqual({
+      startDate: 610,
+      endDate: 1100,
+    });
   });
 });

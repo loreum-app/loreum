@@ -1,12 +1,14 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
+import { Plus } from "lucide-react";
 import { Input } from "@loreum/ui/input";
 import type { GanttRow, GridConfig } from "./gantt-types";
 import {
   ROW_HEIGHT,
   ERA_ROW_HEIGHT,
   SCALE_ROW_HEIGHT,
+  SIGNIFICANCE_COLORS,
   formatDuration,
   valueToCol,
 } from "./gantt-utils";
@@ -18,7 +20,9 @@ interface GanttTableProps {
   zoomIndex: number;
   selectedId: string | null;
   onSelect: (id: string) => void;
+  onEraSelect: (eraId: string) => void;
   onNameChange: (eventId: string, name: string) => void;
+  onAddEvent?: () => void;
   scrollTop: number;
   onScroll: (scrollTop: number) => void;
 }
@@ -30,7 +34,9 @@ export function GanttTable({
   zoomIndex,
   selectedId,
   onSelect,
+  onEraSelect,
   onNameChange,
+  onAddEvent,
   scrollTop,
   onScroll,
 }: GanttTableProps) {
@@ -66,38 +72,39 @@ export function GanttTable({
   };
 
   return (
-    <div className="flex flex-col h-full border-r border-border">
+    <div className="flex h-full flex-col border-r">
       <div
-        className="sticky top-0 z-10 bg-card border-b border-border grid grid-cols-[1fr_80px] gap-0"
+        className="sticky top-0 z-10 grid grid-cols-[1fr_80px] border-b bg-card"
         style={{ height: headerRows * SCALE_ROW_HEIGHT }}
       >
-        <div className="flex items-end px-2 pb-1 text-[10px] font-medium text-muted-foreground">
+        <div className="eyebrow flex items-end px-3 pb-1.5 text-muted-foreground">
           Event
         </div>
-        <div className="flex items-end px-2 pb-1 text-[10px] font-medium text-muted-foreground">
-          Duration
+        <div className="eyebrow flex items-end px-2 pb-1.5 text-muted-foreground">
+          Length
         </div>
       </div>
 
       <div
         ref={scrollRef}
-        className="flex-1 overflow-y-auto overflow-x-hidden"
+        className="flex-1 overflow-x-hidden overflow-y-auto"
         onScroll={handleScroll}
       >
         {rows.map((row) => {
           if (row.type === "era") {
             return (
-              <div
+              <button
+                type="button"
                 key={`era-${row.era.id}`}
-                className="flex items-center px-2 font-bold text-xs truncate"
+                className="eyebrow flex w-full items-center gap-2 truncate border-l-[3px] px-3 text-left text-foreground transition-colors hover:bg-muted/50"
                 style={{
                   height: ERA_ROW_HEIGHT,
-                  borderLeft: `3px solid ${row.era.color}`,
-                  color: row.era.color,
+                  borderLeftColor: row.era.color,
                 }}
+                onClick={() => onEraSelect(row.era.id)}
               >
-                {row.era.name}
-              </div>
+                <span className="truncate">{row.era.name}</span>
+              </button>
             );
           }
 
@@ -108,17 +115,25 @@ export function GanttTable({
           return (
             <div
               key={`event-${event.id}`}
-              className={`grid grid-cols-[1fr_80px] gap-0 items-center cursor-pointer hover:bg-muted/50 ${isSelected ? "bg-accent" : ""}`}
+              className={`grid cursor-pointer grid-cols-[1fr_80px] items-center transition-colors hover:bg-muted/50 ${isSelected ? "bg-accent" : ""}`}
               style={{ height: ROW_HEIGHT }}
               onClick={() => onSelect(event.id)}
             >
-              <div className="px-2 truncate">
+              <div className="flex min-w-0 items-center gap-2 px-3">
+                <span
+                  aria-hidden
+                  className="size-1.5 shrink-0 rounded-full"
+                  style={{
+                    backgroundColor: SIGNIFICANCE_COLORS[event.significance],
+                  }}
+                />
                 {isEditing ? (
                   <Input
-                    className="h-6 text-xs py-0 px-1"
+                    className="h-6 px-1 py-0 text-xs"
                     value={editValue}
                     onChange={(e) => setEditValue(e.target.value)}
                     onBlur={commitEdit}
+                    onClick={(e) => e.stopPropagation()}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") commitEdit();
                       if (e.key === "Escape") setEditingId(null);
@@ -127,14 +142,15 @@ export function GanttTable({
                   />
                 ) : (
                   <span
-                    className="text-xs truncate block"
+                    className="block truncate text-xs"
+                    title="Double-click to rename"
                     onDoubleClick={() => startEditing(event.id, event.name)}
                   >
                     {event.name}
                   </span>
                 )}
               </div>
-              <div className="px-2 text-[10px] text-muted-foreground truncate">
+              <div className="truncate px-2 font-mono text-[10px] text-muted-foreground">
                 {formatDuration(
                   valueToCol(event.start, grid),
                   valueToCol(event.end, grid),
@@ -144,6 +160,18 @@ export function GanttTable({
             </div>
           );
         })}
+
+        {onAddEvent && (
+          <button
+            type="button"
+            className="flex w-full items-center gap-1.5 border-t border-dashed px-3 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+            style={{ height: ROW_HEIGHT }}
+            onClick={onAddEvent}
+          >
+            <Plus className="size-3.5" />
+            Add event
+          </button>
+        )}
       </div>
     </div>
   );

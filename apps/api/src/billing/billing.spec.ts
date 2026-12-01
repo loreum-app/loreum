@@ -48,8 +48,18 @@ describe("Billing (integration)", () => {
         plan: "FREE",
         effectivePlan: "TEAM",
         features: { mcp: true, api_keys: true, public_wiki: true },
-        limits: { maxLedgerEntries: 50_000, maxProjects: null },
-        planLimits: { maxLedgerEntries: 500, maxProjects: 1 },
+        limits: {
+          maxProjects: null,
+          historyRetentionDays: 60,
+          minHistoryEntries: 5_000,
+          maxHistoryEntries: 100_000,
+        },
+        planLimits: {
+          maxProjects: 1,
+          historyRetentionDays: 7,
+          minHistoryEntries: 100,
+          maxHistoryEntries: 2_000,
+        },
       });
     });
 
@@ -68,8 +78,18 @@ describe("Billing (integration)", () => {
           plan: "PRO",
           effectivePlan: "PRO",
           features: { mcp: true, api_keys: true, public_wiki: true },
-          limits: { maxLedgerEntries: 5_000, maxProjects: null },
-          planLimits: { maxLedgerEntries: 5_000, maxProjects: null },
+          limits: {
+            maxProjects: null,
+            historyRetentionDays: 30,
+            minHistoryEntries: 1_000,
+            maxHistoryEntries: 25_000,
+          },
+          planLimits: {
+            maxProjects: null,
+            historyRetentionDays: 30,
+            minHistoryEntries: 1_000,
+            maxHistoryEntries: 25_000,
+          },
         });
       } finally {
         delete process.env.BILLING_ENABLED;

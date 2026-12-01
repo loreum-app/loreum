@@ -244,3 +244,4 @@ export function snippetAround(
   const body = text.slice(from, to).replace(/\s+/g, " ").trim();
   return `${from > 0 ? "…" : ""}${body}${to < text.length ? "…" : ""}`;
 }
+export { countWords } from "./word-count";

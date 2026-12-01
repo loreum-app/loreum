@@ -11,6 +11,8 @@ import {
   PanelLeftOpen,
 } from "lucide-react";
 import type {
+  DragMode,
+  ColumnShift,
   GanttEvent,
   GanttEra,
   GanttRow,
@@ -23,7 +25,9 @@ import {
   buildRows,
   computeFitLevel,
   computeGrid,
+  columnShift,
   formatDisplayDate,
+  gridContentWidth,
   gridTemplateColumns,
   generateHeaders,
 } from "./gantt-utils";
@@ -36,13 +40,18 @@ interface GanttChartProps {
   eras: GanttEra[];
   range: TimelineRange;
   onEventClick?: (eventId: string) => void;
-  onEventUpdated?: (
-    eventId: string,
-    patch: { start?: number; end?: number; name?: string },
-  ) => void;
-  onEraUpdated?: (eraId: string, delta: number) => void;
-  /** Click on empty chart space; `value` is in the range's units. */
-  onCreateAt?: (value: number) => void;
+  /** A bar moved, or one of its edges, by `shift`. */
+  onEventMoved?: (eventId: string, mode: DragMode, shift: ColumnShift) => void;
+  onEventRenamed?: (eventId: string, name: string) => void;
+  onEraClick?: (eraId: string) => void;
+  onEraMoved?: (eraId: string, shift: ColumnShift) => void;
+  /**
+   * Click on empty chart space; `value` is in the range's units and `eraId`
+   * is the era of the row clicked, if any.
+   */
+  onCreateAt?: (value: number, eraId?: string) => void;
+  /** The table's "Add event" row, which has no date to start from. */
+  onAddEvent?: () => void;
 }
 
 const MIN_TABLE_WIDTH = 0;
@@ -53,9 +62,12 @@ export function GanttChart({
   eras,
   range,
   onEventClick,
-  onEventUpdated,
-  onEraUpdated,
+  onEventMoved,
+  onEventRenamed,
+  onEraClick,
+  onEraMoved,
   onCreateAt,
+  onAddEvent,
 }: GanttChartProps) {
   const outerRef = useRef<HTMLDivElement>(null);
   const [measuredWidth, setMeasuredWidth] = useState(0);
@@ -84,6 +96,7 @@ export function GanttChart({
   const currentZoom = zoomLevel ?? fitLevel;
   const grid: GridConfig = computeGrid(currentZoom, range);
   const gridTemplate = gridTemplateColumns(grid, currentZoom, canvasWidth);
+  const contentWidth = gridContentWidth(grid, currentZoom, canvasWidth);
   const headerRows: HeaderCell[][] = generateHeaders(currentZoom, grid, range);
 
   // Handlers
@@ -100,18 +113,32 @@ export function GanttChart({
 
   const handleEventDragEnd = (
     eventId: string,
-    newStart: number,
-    newEnd: number,
+    mode: DragMode,
+    deltaCols: number,
+    fromCol: number,
   ) => {
-    onEventUpdated?.(eventId, { start: newStart, end: newEnd });
+    onEventMoved?.(
+      eventId,
+      mode,
+      columnShift(deltaCols, fromCol, currentZoom, grid, range.mode),
+    );
   };
 
-  const handleEraDragEnd = (eraId: string, delta: number) => {
-    onEraUpdated?.(eraId, delta);
+  const handleEraDragEnd = (
+    eraId: string,
+    startCol: number,
+    deltaCols: number,
+  ) => {
+    onEraMoved?.(
+      eraId,
+      columnShift(deltaCols, startCol, currentZoom, grid, range.mode),
+    );
   };
+
+  const handleEraSelect = (eraId: string) => onEraClick?.(eraId);
 
   const handleNameChange = (eventId: string, name: string) => {
-    onEventUpdated?.(eventId, { name });
+    onEventRenamed?.(eventId, name);
   };
 
   const handleDividerDrag = (deltaX: number) => {
@@ -129,75 +156,76 @@ export function GanttChart({
     }
   };
 
-  if (events.length === 0 && eras.length === 0) {
-    return (
-      <div className="rounded-lg border border-dashed py-12 text-center">
-        <p className="text-sm text-muted-foreground">
-          No events for the gantt view.
-        </p>
-      </div>
-    );
-  }
-
   return (
     <div ref={outerRef}>
-      {/* Toolbar */}
-      <div className="mb-2 flex items-center justify-between">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1">
           <Button
-            size="sm"
-            variant={tableExpanded ? "default" : "ghost"}
+            size="icon-sm"
+            variant={tableExpanded ? "secondary" : "ghost"}
             onClick={toggleTable}
-            title={tableExpanded ? "Collapse table" : "Expand table"}
+            aria-pressed={tableExpanded}
+            aria-label={tableExpanded ? "Hide event table" : "Show event table"}
+            title={tableExpanded ? "Hide event table" : "Show event table"}
           >
-            {tableExpanded ? (
-              <PanelLeftClose className="h-4 w-4" />
-            ) : (
-              <PanelLeftOpen className="h-4 w-4" />
-            )}
+            {tableExpanded ? <PanelLeftClose /> : <PanelLeftOpen />}
           </Button>
           <Button
-            size="sm"
-            variant={snapEnabled ? "default" : "ghost"}
+            size="icon-sm"
+            variant={snapEnabled ? "secondary" : "ghost"}
             onClick={() => setSnapEnabled(!snapEnabled)}
-            title={snapEnabled ? "Snap enabled" : "Snap disabled"}
+            aria-pressed={snapEnabled}
+            aria-label="Snap new events to the grid"
+            title={
+              snapEnabled
+                ? "New events start on a grid line"
+                : "New events start where you click"
+            }
           >
-            <Magnet className="h-4 w-4" />
+            <Magnet />
           </Button>
+          {onCreateAt && (
+            <p className="ml-2 hidden text-xs text-muted-foreground md:block">
+              Click empty space to add an event. Drag a bar to move it, or its
+              edges to change its dates.
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-1">
           <Button
-            size="sm"
+            size="icon-sm"
             variant="ghost"
             onClick={handleZoomOut}
             disabled={currentZoom === 0}
+            aria-label="Zoom out"
             title="Zoom out"
           >
-            <ZoomOut className="h-4 w-4" />
+            <ZoomOut />
           </Button>
           <Button
-            size="sm"
+            size="icon-sm"
             variant="ghost"
             onClick={handleFit}
-            title="Fit to data"
+            aria-label="Fit to view"
+            title="Fit to view"
           >
-            <Maximize2 className="h-4 w-4" />
+            <Maximize2 />
           </Button>
           <Button
-            size="sm"
+            size="icon-sm"
             variant="ghost"
             onClick={handleZoomIn}
             disabled={currentZoom === ZOOM_LEVELS.length - 1}
+            aria-label="Zoom in"
             title="Zoom in"
           >
-            <ZoomIn className="h-4 w-4" />
+            <ZoomIn />
           </Button>
         </div>
       </div>
 
-      {/* Main gantt area */}
       <div
-        className="flex rounded-lg border bg-card overflow-hidden"
+        className="flex overflow-hidden rounded-xl border bg-card"
         style={{ height: 550, width: measuredWidth || "100%" }}
       >
         {tableExpanded && (
@@ -210,7 +238,9 @@ export function GanttChart({
                 zoomIndex={currentZoom}
                 selectedId={selectedId}
                 onSelect={handleSelect}
+                onEraSelect={handleEraSelect}
                 onNameChange={handleNameChange}
+                onAddEvent={onAddEvent}
                 scrollTop={scrollTop}
                 onScroll={setScrollTop}
               />
@@ -223,11 +253,13 @@ export function GanttChart({
           rows={rows}
           grid={grid}
           gridTemplate={gridTemplate}
+          contentWidth={contentWidth}
           headerRows={headerRows}
           snapEnabled={snapEnabled}
           selectedId={selectedId}
           onSelect={handleSelect}
           onEventDragEnd={handleEventDragEnd}
+          onEraSelect={handleEraSelect}
           onEraDragEnd={handleEraDragEnd}
           onCreateAt={onCreateAt}
           formatValue={(value) => formatDisplayDate(value, range)}

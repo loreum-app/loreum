@@ -22,65 +22,55 @@ const tiers: Tier[] = [
     price: "$0",
     period: "forever",
     description:
-      "The full worldbuilding platform with AI integration. Bring your own AI.",
+      "Every worldbuilding feature for one world. Bring your own AI through MCP.",
     cta: "Get started free",
     href: "/auth/signup",
     highlighted: false,
     features: [
       "1 project",
       "All entity types (characters, locations, organizations, and custom)",
+      "Image galleries and images in your text, with 250 MB of storage",
       "Knowledge graph with a visual editor",
-      "Timeline with a Gantt chart",
-      "Lore wiki with categories and tags",
-      "Storyboard (plotlines, works, chapters, and scenes)",
+      "Timeline with a Gantt chart and eras",
+      "Lore wiki with categories and sub-articles",
+      "Storyboard with your manuscript (plotlines, works, chapters, and scenes)",
       "Style guide (voice, tone, POV, pacing, and character voices)",
       "MCP server with read and write tools",
       "Connect Claude, Cursor, and other AI apps with OAuth",
-      "API key authentication",
       "Public wiki",
-      "Change history of your latest 500 changes",
+      "7 days of change history, and always your last 100 changes",
     ],
   },
   {
     name: "Pro",
-    price: "$9",
+    price: "$3",
     period: "/month",
-    description: "Hosted AI that writes in your style, with no setup required.",
+    description: "Unlimited worlds and room for all your art.",
     cta: "Coming soon",
     href: null,
     highlighted: true,
     features: [
       "Everything in Free, plus:",
       "Unlimited projects",
-      "In-app AI chat (query your world, talk to characters)",
-      "AI writing assistance in the scene editor",
-      "AI image generation (portraits, locations, and scenes)",
-      "AI consistency checking",
-      "Style-aware generation (base guide, scene, and character voices)",
-      "500 AI requests a month",
-      "Change history of your latest 5,000 changes",
-      "PDF export (world bible)",
-      "Priority support",
+      "10 GB of image storage",
+      "More storage in 10 GB add-ons",
+      "30 days of change history, and always your last 1,000 changes",
     ],
   },
   {
     name: "Team",
-    price: "$12",
+    price: "$6",
     period: "/seat/month",
-    description: "Collaborate on shared worlds with real-time editing.",
+    description: "Build shared worlds with collaborators.",
     cta: "Coming soon",
     href: null,
     highlighted: false,
     features: [
       "Everything in Pro, plus:",
       "Invite editors, viewers, and commenters",
-      "Real-time co-editing",
-      "Collaborator suggestion mode",
-      "Activity feed",
-      "500 AI requests per seat a month",
       "Role-based permissions",
-      "Team dashboard",
-      "Change history of your latest 50,000 changes",
+      "25 GB of image storage per seat, shared by the team",
+      "60 days of change history, and always your last 5,000 changes",
     ],
   },
 ];
@@ -115,54 +105,48 @@ const comparison: ComparisonRow[] = [
   },
   { feature: "API key authentication", free: true, pro: true, team: true },
   {
+    feature: "Image storage",
+    free: "250 MB",
+    pro: "10 GB",
+    team: "25 GB per seat",
+  },
+  { feature: "Storage add-ons", free: false, pro: true, team: true },
+  {
     feature: "Change history and undo",
-    free: "500 changes",
-    pro: "5,000 changes",
-    team: "50,000 changes",
+    free: "7 days",
+    pro: "30 days",
+    team: "60 days",
   },
-  { feature: "In-app AI chat", free: false, pro: true, team: true },
-  { feature: "AI writing assistance", free: false, pro: true, team: true },
-  { feature: "Style-aware generation", free: false, pro: true, team: true },
-  { feature: "AI image generation", free: false, pro: true, team: true },
   {
-    feature: "AI requests",
-    free: false,
-    pro: "500 a month",
-    team: "500 per seat a month",
+    feature: "Changes always kept",
+    free: "Last 100",
+    pro: "Last 1,000",
+    team: "Last 5,000",
   },
-  { feature: "Team collaboration", free: false, pro: false, team: true },
-  { feature: "Real-time co-editing", free: false, pro: false, team: true },
-  {
-    feature: "Collaborator suggestion mode",
-    free: false,
-    pro: false,
-    team: true,
-  },
-  { feature: "Activity feed", free: false, pro: false, team: true },
-  { feature: "PDF export", free: false, pro: true, team: true },
-  { feature: "Priority support", free: false, pro: true, team: true },
+  { feature: "Collaborators", free: false, pro: false, team: true },
+  { feature: "Role-based permissions", free: false, pro: false, team: true },
 ];
 
 const faqs = [
   {
-    q: "What counts as an AI request?",
-    a: "Each in-app AI action (a chat message, a writing suggestion, an image generation, or a consistency check) counts as one request. Using the MCP server with your own AI does not count.",
+    q: "Does Loreum include AI?",
+    a: "Loreum works with the AI you already use. The MCP server is free on every plan with full read and write access: connect Claude, Cursor, or any MCP client with your project's URL, or use a project-scoped API key. If we add AI built into the app later, it will be paid for with token packages, separate from your plan.",
   },
   {
-    q: "Can I use my own AI?",
-    a: "Yes. The MCP server is free on every plan with full read and write access. Connect Claude, Cursor, or any MCP client with your project's URL, or generate a project-scoped API key from project settings. The paid AI features are the in-app tools where Loreum makes the AI calls for you.",
+    q: "What happens when I run out of image storage?",
+    a: "Uploads stop until you free up space or add storage. Pro and Team accounts can add storage in 10 GB blocks; on Free, upgrading to Pro gives you 10 GB. Images you remove stop counting once they are no longer used anywhere, including your change history.",
   },
   {
     q: "What is change history?",
-    a: "Every change to your world, whether you or an AI made it, is logged with who made it and when. You can undo any single change after previewing what will be restored. Free keeps your latest 500 entries, Pro keeps 5,000, and Team keeps 50,000.",
+    a: "Every change to your world, whether you or an AI made it, is logged with who made it and when, and you can undo it after previewing what will be restored. Free keeps 7 days, Pro 30 days, and Team 60 days. Quiet worlds lose nothing: each project always keeps its most recent changes (100 on Free, 1,000 on Pro, and 5,000 on Team), however old. A safety limit of 2,000, 25,000, and 100,000 changes per project applies to very busy projects.",
   },
   {
     q: "Can I self-host?",
-    a: "Yes. Loreum is open source under AGPL-3.0, and you can self-host the full platform including every Free feature. Pro and Team features that depend on hosted infrastructure (AI calls, collaboration servers, and expanded storage) require the hosted platform.",
+    a: "Yes. Loreum is open source under AGPL-3.0, and you can self-host the full platform including every Free feature. Hosted storage and collaboration servers require the hosted platform.",
   },
   {
     q: "How does Team pricing work?",
-    a: "$12 per seat per month, so a team of five is $60 a month. Each seat gets the same 500 AI requests as Pro, plus real-time collaboration, role-based permissions, and a shared team dashboard. The $3 over Pro covers the collaboration infrastructure.",
+    a: "$6 per seat per month, so a team of five is $30 a month. Each seat adds 25 GB of image storage to the team's shared pool.",
   },
 ];
 
@@ -244,8 +228,8 @@ export default function PricingPage() {
     <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-24">
       <PageHeader
         eyebrow="Pricing"
-        title="Start free. Add AI when you want it."
-        lede="Every worldbuilding feature is free. Pro adds hosted AI, and Team adds collaboration. Both are on the way."
+        title="Start free. Upgrade when your world outgrows it."
+        lede="Every worldbuilding feature is free for one world. Pro adds unlimited worlds and more storage, and Team adds collaborators. Both are on the way."
       />
 
       <div className="mt-14 grid gap-6 lg:grid-cols-3">

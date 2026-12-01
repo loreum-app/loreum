@@ -18,10 +18,30 @@ export interface TimelineEvent {
   eraId?: string | null;
   createdAt: string;
   // Populated when included
-  era?: { id: string; name: string; slug: string; color: string | null } | null;
+  era?: Pick<
+    Era,
+    "id" | "name" | "slug" | "color" | "startDate" | "endDate"
+  > | null;
   entities: TimelineEventEntityLink[];
   tags?: import("../tags").Tag[];
   timelineEventTags?: { tag: import("../tags").Tag }[];
+}
+
+/**
+ * A named span of the timeline. `startDate` and `endDate` are calendar years
+ * in standard-calendar worlds (2040 is the start of 1 January 2040; a fraction
+ * is part of that year) and positions on the number line in custom-calendar
+ * worlds.
+ */
+export interface Era {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  color: string | null;
+  startDate: number;
+  endDate: number;
+  sortOrder: number;
 }
 
 export interface TimelineEventEntityLink {

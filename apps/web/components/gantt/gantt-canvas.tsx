@@ -2,24 +2,38 @@
 
 import { useRef, useEffect, useState } from "react";
 import { Plus } from "lucide-react";
-import type { GanttRow, GridConfig, HeaderCell } from "./gantt-types";
+import type { DragMode, GanttRow, GridConfig, HeaderCell } from "./gantt-types";
 import { GanttTimeAxis } from "./gantt-time-axis";
 import { GanttBar } from "./gantt-bar";
 import { GanttEraBar } from "./gantt-era-bar";
-import { pointToValue } from "./gantt-utils";
+import { pointToValue, ROW_HEIGHT, valueToFraction } from "./gantt-utils";
 
 interface GanttCanvasProps {
   rows: GanttRow[];
   grid: GridConfig;
   gridTemplate: string;
+  /**
+   * Width of the chart in pixels when its columns have fixed widths and
+   * scroll; undefined when they stretch to fill the view.
+   */
+  contentWidth?: number;
   headerRows: HeaderCell[][];
   snapEnabled: boolean;
   selectedId: string | null;
   onSelect: (id: string) => void;
-  onEventDragEnd: (eventId: string, newStart: number, newEnd: number) => void;
-  onEraDragEnd: (eraId: string, delta: number) => void;
-  /** Click on empty chart space: create an event starting at `value`. */
-  onCreateAt?: (value: number) => void;
+  onEventDragEnd: (
+    eventId: string,
+    mode: DragMode,
+    deltaCols: number,
+    fromCol: number,
+  ) => void;
+  onEraSelect: (eraId: string) => void;
+  onEraDragEnd: (eraId: string, startCol: number, deltaCols: number) => void;
+  /**
+   * Click on empty chart space: create an event starting at `value`. `eraId`
+   * is the era of the row clicked, if it belongs to one.
+   */
+  onCreateAt?: (value: number, eraId?: string) => void;
   /** Formats a timeline value for the hover guide, e.g. "Year 35421". */
   formatValue: (value: number) => string;
   scrollTop: number;
@@ -30,11 +44,13 @@ export function GanttCanvas({
   rows,
   grid,
   gridTemplate,
+  contentWidth,
   headerRows,
   snapEnabled,
   selectedId,
   onSelect,
   onEventDragEnd,
+  onEraSelect,
   onEraDragEnd,
   onCreateAt,
   formatValue,
@@ -69,31 +85,31 @@ export function GanttCanvas({
 
   const pointAt = (e: React.PointerEvent | React.MouseEvent) => {
     const el = rowsRef.current;
-    if (!el || (e.target as HTMLElement).closest("[data-gantt-item]"))
-      return null;
+    const target = e.target as HTMLElement;
+    if (!el || target.closest("[data-gantt-item]")) return null;
     const rect = el.getBoundingClientRect();
     const fraction = (e.clientX - rect.left) / rect.width;
     if (fraction < 0 || fraction > 1) return null;
     const value = pointToValue(fraction, grid, snapEnabled);
     // Draw the guide where the event would start, not under the cursor.
-    const x =
-      ((value - grid.rangeStart) / (grid.rangeEnd - grid.rangeStart)) *
-      rect.width;
-    return { x, value };
+    const x = valueToFraction(value, grid) * rect.width;
+    const eraId =
+      target.closest<HTMLElement>("[data-era-id]")?.dataset.eraId || undefined;
+    return { x, value, eraId };
   };
 
   return (
     <div
-      className="h-full overflow-auto"
+      className="h-full min-w-0 flex-1 overflow-auto"
       ref={scrollRef}
       onScroll={handleScroll}
     >
-      <div className="flex min-h-full flex-col">
+      <div className="flex min-h-full flex-col" style={{ width: contentWidth }}>
         <GanttTimeAxis headerRows={headerRows} gridTemplate={gridTemplate} />
 
         <div
           ref={rowsRef}
-          className={`relative flex-1 ${onCreateAt ? "cursor-crosshair" : ""}`}
+          className={`relative flex flex-1 flex-col ${onCreateAt ? "cursor-crosshair" : ""}`}
           onPointerMove={onCreateAt ? (e) => setGuide(pointAt(e)) : undefined}
           onPointerLeave={() => setGuide(null)}
           onPointerDown={(e) => {
@@ -107,7 +123,7 @@ export function GanttCanvas({
                   // Ignore drags (e.g. text selection or a scroll gesture).
                   if (start === null || Math.abs(e.clientX - start) > 4) return;
                   const point = pointAt(e);
-                  if (point) onCreateAt(point.value);
+                  if (point) onCreateAt(point.value, point.eraId);
                 }
               : undefined
           }
@@ -120,8 +136,8 @@ export function GanttCanvas({
                   era={row.era}
                   grid={grid}
                   gridTemplate={gridTemplate}
-                  snapEnabled={snapEnabled}
-                  onEraDragEnd={onEraDragEnd}
+                  onSelect={onEraSelect}
+                  onDragEnd={onEraDragEnd}
                 />
               );
             }
@@ -132,13 +148,26 @@ export function GanttCanvas({
                 event={row.event}
                 grid={grid}
                 gridTemplate={gridTemplate}
-                snapEnabled={snapEnabled}
                 isSelected={selectedId === row.event.id}
                 onSelect={onSelect}
                 onDragEnd={onEventDragEnd}
               />
             );
           })}
+
+          {onCreateAt && (
+            // An empty row to add events on, so there is always open space
+            // to click even when the rows fill the chart.
+            <div
+              className="flex shrink-0 items-center border-t border-dashed px-3 text-xs text-muted-foreground"
+              style={{ height: ROW_HEIGHT }}
+            >
+              <span className="pointer-events-none sticky left-3 flex items-center gap-1.5">
+                <Plus className="size-3.5" />
+                Click a date to add an event
+              </span>
+            </div>
+          )}
 
           {guide && (
             <div

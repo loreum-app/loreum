@@ -52,6 +52,8 @@ const TARGET_MODELS = [
   "Work",
   "Chapter",
   "Scene",
+  "WorkOutline",
+  "PlotlineOutline",
   "Tag",
   "StyleGuide",
   "EntityFieldSchema",

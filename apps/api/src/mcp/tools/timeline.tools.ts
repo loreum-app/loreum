@@ -62,7 +62,9 @@ const eventFields = {
   eraSlug: z
     .string()
     .optional()
-    .describe("Slug of the era this event belongs to (see list_eras)"),
+    .describe(
+      "Slug of the era this event belongs to (see list_eras). When an event's dates or era change and the event falls outside its era, the era grows to contain it.",
+    ),
   entitySlugs: z
     .array(z.string())
     .max(100)
@@ -230,6 +232,35 @@ export function registerTimelineTools(
       deps.eras.create(
         ctx.projectId,
         input as CreateEraDto,
+        auditContextFromMcp(ctx),
+      ),
+  );
+
+  reg.tool(
+    "shift_era",
+    {
+      title: "Move era",
+      description: `Move an era and every event in it by the same amount, as one change that a single undo reverts. Standard-calendar worlds move by whole years, months, or days (event dates keep their day of the month, clamped to shorter months); custom-calendar worlds move by a number on their own scale. ${DATE_GUIDE_HINT}`,
+      access: "write",
+      input: z.object({
+        eraSlug: slugArg("era"),
+        amount: z
+          .number()
+          .describe(
+            "How far to move; negative moves earlier. A whole number for year, month, and day.",
+          ),
+        unit: z
+          .enum(["year", "month", "day", "value"])
+          .describe(
+            '"year", "month", or "day" in standard-calendar worlds; "value" in custom-calendar worlds',
+          ),
+      }),
+    },
+    async ({ eraSlug, amount, unit }) =>
+      deps.eras.shift(
+        ctx.projectId,
+        eraSlug,
+        { amount, unit },
         auditContextFromMcp(ctx),
       ),
   );

@@ -186,293 +186,292 @@ export default async function EntityArticlePage({ params }: Props) {
     .map((link) => link.timelineEvent)
     .sort((a, b) => (a.dateValue ?? 0) - (b.dateValue ?? 0));
 
+  // The infobox spans the full height beside the header and article on wide
+  // screens, as on Wikipedia; on phones it sits between the header and text.
   return (
-    <>
-      <WikiPageHeader
-        trail={[
-          { label: world.name, href: base },
-          { label: listLabel, href: `${base}/entities?${listQuery}` },
-          { label: entity.name },
-        ]}
-        title={entity.name}
-        lede={entity.summary}
-      >
-        <p className="eyebrow mt-4 text-muted-foreground">
-          {typeLabel(entity)}
-        </p>
-      </WikiPageHeader>
-
-      <div className="flex flex-col-reverse gap-8 pt-8 md:flex-row md:items-start">
-        <div className="min-w-0 flex-1">
-          {entity.description && (
-            <WikiSection id="overview" title="Overview" className="pt-0">
-              <RichText idPrefix="overview">{entity.description}</RichText>
-            </WikiSection>
-          )}
-          {entity.backstory && (
-            <WikiSection id="backstory" title="Backstory">
-              <RichText idPrefix="backstory">{entity.backstory}</RichText>
-            </WikiSection>
-          )}
-          {entity.notes && (
-            <WikiSection id="notes" title="Notes">
-              <RichText idPrefix="notes">{entity.notes}</RichText>
-            </WikiSection>
-          )}
-
-          {relationGroups.size > 0 && (
-            <WikiSection id="relationships" title="Relationships">
-              <div className="grid gap-x-8 gap-y-6 sm:grid-cols-2">
-                {[...relationGroups.entries()].map(([label, others]) => (
-                  <div key={label}>
-                    <p className="eyebrow text-muted-foreground">
-                      {label.startsWith("←") ? (
-                        <>
-                          <span aria-hidden>{label}</span>
-                          <span className="sr-only">
-                            {`Entries that are ${label.slice(2)} ${entity.name}`}
-                          </span>
-                        </>
-                      ) : (
-                        label
-                      )}
-                    </p>
-                    <ul className="mt-1 divide-y">
-                      {others.map(({ entity: other, description }) => (
-                        <RefRow key={other.id} entity={other}>
-                          {description && (
-                            <p className="truncate text-xs text-muted-foreground">
-                              {description}
-                            </p>
-                          )}
-                        </RefRow>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
-              </div>
-            </WikiSection>
-          )}
-
-          {memberships.length > 0 && (
-            <WikiSection id="memberships" title="Memberships">
-              <ul className="divide-y">
-                {memberships.map((m) => (
-                  <RefRow
-                    key={m.organization.entity.id}
-                    entity={m.organization.entity}
-                  >
-                    {m.role && (
-                      <p className="text-xs text-muted-foreground">{m.role}</p>
-                    )}
-                  </RefRow>
-                ))}
-              </ul>
-            </WikiSection>
-          )}
-
-          {(members.length > 0 || childOrgs.length > 0) && (
-            <WikiSection id="members" title="Members">
-              <ul className="divide-y">
-                {members.map((m) => (
-                  <RefRow
-                    key={m.character.entity.id}
-                    entity={m.character.entity}
-                  >
-                    {m.role && (
-                      <p className="text-xs text-muted-foreground">{m.role}</p>
-                    )}
-                  </RefRow>
-                ))}
-                {childOrgs.map((child) => (
-                  <RefRow key={child.entity.id} entity={child.entity}>
-                    <p className="text-xs text-muted-foreground">
-                      Suborganization
-                    </p>
-                  </RefRow>
-                ))}
-              </ul>
-            </WikiSection>
-          )}
-
-          {appearances.length > 0 && (
-            <WikiSection
-              id="appearances"
-              title="Appearances"
-              meta={`${appearances.length}`}
-            >
-              <ul className="divide-y">
-                {appearances.map(({ scene, pov }) => (
-                  <li
-                    key={scene.id}
-                    className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2.5 text-sm"
-                  >
-                    <Link
-                      href={scenePath(slug, scene.chapter.work.slug, scene.id)}
-                      className="font-medium underline decoration-signal/60 underline-offset-[3px]"
-                    >
-                      {sceneLabel(scene)}
-                    </Link>
-                    <span className="text-muted-foreground">
-                      <Link
-                        href={workPath(slug, scene.chapter.work.slug)}
-                        className="underline decoration-signal/40 underline-offset-[3px] hover:text-foreground"
-                      >
-                        {scene.chapter.work.title}
-                      </Link>
-                      , chapter {scene.chapter.sequenceNumber}:{" "}
-                      {scene.chapter.title}
-                    </span>
-                    {pov && (
-                      <span className="rounded-full border border-signal/60 px-2 py-px text-[10px] font-medium uppercase tracking-wider">
-                        Point of view
-                      </span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </WikiSection>
-          )}
-
-          {entity.plotPointEntities.length > 0 && (
-            <WikiSection id="plot" title="In the plot">
-              <ul className="divide-y">
-                {entity.plotPointEntities.map(({ plotPoint }) => (
-                  <li
-                    key={plotPoint.id}
-                    className="flex items-baseline gap-3 py-2.5 text-sm"
-                  >
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {String(plotPoint.sequenceNumber).padStart(2, "0")}
-                    </span>
-                    <div className="min-w-0">
-                      <Link
-                        href={plotPointPath(
-                          slug,
-                          plotPoint.plotline.slug,
-                          plotPoint.id,
-                        )}
-                        className="font-medium underline decoration-signal/60 underline-offset-[3px]"
-                      >
-                        {plotPoint.title}
-                      </Link>
-                      <span className="text-muted-foreground">
-                        {" "}
-                        in{" "}
-                        <Link
-                          href={plotlinePath(slug, plotPoint.plotline.slug)}
-                          className="underline decoration-signal/40 underline-offset-[3px] hover:text-foreground"
-                        >
-                          {plotPoint.plotline.name}
-                        </Link>
-                        {plotPoint.label ? ` (${plotPoint.label})` : ""}
-                      </span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </WikiSection>
-          )}
-
-          {events.length > 0 && (
-            <WikiSection id="timeline" title="Timeline">
-              <ol className="relative space-y-4 border-l pl-5">
-                {events.map((event) => (
-                  <li key={event.id} className="relative">
-                    <span
-                      aria-hidden
-                      className="absolute -left-[1.4rem] top-1.5 size-2 rounded-full border-2 border-background bg-signal"
-                    />
-                    <p className="font-mono text-xs text-muted-foreground">
-                      {event.date}
-                      {event.era ? ` · ${event.era.name}` : ""}
-                    </p>
-                    <Link
-                      href={`${base}/timeline#event-${event.id}`}
-                      className="text-sm font-medium underline decoration-signal/60 underline-offset-[3px]"
-                    >
-                      {event.name}
-                    </Link>
-                  </li>
-                ))}
-              </ol>
-            </WikiSection>
-          )}
-
-          {entity.loreArticleEntities.length > 0 && (
-            <WikiSection id="lore" title="Lore">
-              <ul className="divide-y">
-                {entity.loreArticleEntities.map(({ loreArticle }) => (
-                  <li
-                    key={loreArticle.id}
-                    className="flex items-baseline justify-between gap-3 py-2.5 text-sm"
-                  >
-                    <Link
-                      href={`${base}/lore/${loreArticle.slug}`}
-                      className="font-medium underline decoration-signal/60 underline-offset-[3px]"
-                    >
-                      {loreArticle.title}
-                    </Link>
-                    {loreArticle.category && (
-                      <span className="text-xs text-muted-foreground">
-                        {loreArticle.category}
-                      </span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </WikiSection>
-          )}
-
-          {!entity.description &&
-            !entity.backstory &&
-            !entity.notes &&
-            relationGroups.size === 0 &&
-            appearances.length === 0 &&
-            events.length === 0 && (
-              <p className="py-10 text-muted-foreground">
-                There&apos;s nothing more about {entity.name} in this wiki yet.
-              </p>
-            )}
-        </div>
-
-        <aside
-          aria-label={`${entity.name} at a glance`}
-          className="w-full shrink-0 overflow-hidden rounded-xl border bg-card md:sticky md:top-28 md:w-64 xl:w-72"
+    <div className="grid gap-x-8 md:grid-cols-[minmax(0,1fr)_16rem] xl:grid-cols-[minmax(0,1fr)_18rem]">
+      <div className="order-1 min-w-0 md:order-none md:col-start-1 md:row-start-1">
+        <WikiPageHeader
+          trail={[
+            { label: world.name, href: base },
+            { label: listLabel, href: `${base}/entities?${listQuery}` },
+            { label: entity.name },
+          ]}
+          title={entity.name}
+          lede={entity.summary}
         >
-          <EntityPortrait
-            imageUrl={entity.imageUrl}
-            type={entity.type}
-            name={entity.name}
-          />
-          <div className="p-4">
-            <p className="font-display font-semibold tracking-[-0.02em]">
-              {entity.name}
-            </p>
-            <p className="eyebrow mt-0.5 text-muted-foreground">
-              {typeLabel(entity)}
-            </p>
-          </div>
-          {infobox.length > 0 && (
-            <dl className="divide-y border-t text-sm">
-              {infobox.map((row) => (
-                <div
-                  key={row.label}
-                  className="grid grid-cols-[6.5rem_1fr] gap-3 px-4 py-2"
-                >
-                  <dt className="text-muted-foreground">{row.label}</dt>
-                  <dd className="min-w-0 break-words">{row.value}</dd>
+          <p className="eyebrow mt-4 text-muted-foreground">
+            {typeLabel(entity)}
+          </p>
+        </WikiPageHeader>
+      </div>
+
+      <div className="order-3 min-w-0 pt-8 md:order-none md:col-start-1 md:row-start-2">
+        {entity.description && (
+          <WikiSection id="overview" title="Overview" className="pt-0">
+            <RichText idPrefix="overview">{entity.description}</RichText>
+          </WikiSection>
+        )}
+        {entity.backstory && (
+          <WikiSection id="backstory" title="Backstory">
+            <RichText idPrefix="backstory">{entity.backstory}</RichText>
+          </WikiSection>
+        )}
+        {entity.notes && (
+          <WikiSection id="notes" title="Notes">
+            <RichText idPrefix="notes">{entity.notes}</RichText>
+          </WikiSection>
+        )}
+
+        {relationGroups.size > 0 && (
+          <WikiSection id="relationships" title="Relationships">
+            <div className="grid gap-x-8 gap-y-6 sm:grid-cols-2">
+              {[...relationGroups.entries()].map(([label, others]) => (
+                <div key={label}>
+                  <p className="eyebrow text-muted-foreground">
+                    {label.startsWith("←") ? (
+                      <>
+                        <span aria-hidden>{label}</span>
+                        <span className="sr-only">
+                          {`Entries that are ${label.slice(2)} ${entity.name}`}
+                        </span>
+                      </>
+                    ) : (
+                      label
+                    )}
+                  </p>
+                  <ul className="mt-1 divide-y">
+                    {others.map(({ entity: other, description }) => (
+                      <RefRow key={other.id} entity={other}>
+                        {description && (
+                          <p className="truncate text-xs text-muted-foreground">
+                            {description}
+                          </p>
+                        )}
+                      </RefRow>
+                    ))}
+                  </ul>
                 </div>
               ))}
-            </dl>
-          )}
-          {tags.length > 0 && (
-            <div className="border-t p-4">
-              <TagList tags={tags} />
             </div>
+          </WikiSection>
+        )}
+
+        {memberships.length > 0 && (
+          <WikiSection id="memberships" title="Memberships">
+            <ul className="divide-y">
+              {memberships.map((m) => (
+                <RefRow
+                  key={m.organization.entity.id}
+                  entity={m.organization.entity}
+                >
+                  {m.role && (
+                    <p className="text-xs text-muted-foreground">{m.role}</p>
+                  )}
+                </RefRow>
+              ))}
+            </ul>
+          </WikiSection>
+        )}
+
+        {(members.length > 0 || childOrgs.length > 0) && (
+          <WikiSection id="members" title="Members">
+            <ul className="divide-y">
+              {members.map((m) => (
+                <RefRow key={m.character.entity.id} entity={m.character.entity}>
+                  {m.role && (
+                    <p className="text-xs text-muted-foreground">{m.role}</p>
+                  )}
+                </RefRow>
+              ))}
+              {childOrgs.map((child) => (
+                <RefRow key={child.entity.id} entity={child.entity}>
+                  <p className="text-xs text-muted-foreground">
+                    Suborganization
+                  </p>
+                </RefRow>
+              ))}
+            </ul>
+          </WikiSection>
+        )}
+
+        {appearances.length > 0 && (
+          <WikiSection
+            id="appearances"
+            title="Appearances"
+            meta={`${appearances.length}`}
+          >
+            <ul className="divide-y">
+              {appearances.map(({ scene, pov }) => (
+                <li
+                  key={scene.id}
+                  className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2.5 text-sm"
+                >
+                  <Link
+                    href={scenePath(slug, scene.chapter.work.slug, scene.id)}
+                    className="font-medium underline decoration-signal/60 underline-offset-[3px]"
+                  >
+                    {sceneLabel(scene)}
+                  </Link>
+                  <span className="text-muted-foreground">
+                    <Link
+                      href={workPath(slug, scene.chapter.work.slug)}
+                      className="underline decoration-signal/40 underline-offset-[3px] hover:text-foreground"
+                    >
+                      {scene.chapter.work.title}
+                    </Link>
+                    , chapter {scene.chapter.sequenceNumber}:{" "}
+                    {scene.chapter.title}
+                  </span>
+                  {pov && (
+                    <span className="rounded-full border border-signal/60 px-2 py-px text-[10px] font-medium uppercase tracking-wider">
+                      Point of view
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </WikiSection>
+        )}
+
+        {entity.plotPointEntities.length > 0 && (
+          <WikiSection id="plot" title="In the plot">
+            <ul className="divide-y">
+              {entity.plotPointEntities.map(({ plotPoint }) => (
+                <li
+                  key={plotPoint.id}
+                  className="flex items-baseline gap-3 py-2.5 text-sm"
+                >
+                  <span className="font-mono text-xs text-muted-foreground">
+                    {String(plotPoint.sequenceNumber).padStart(2, "0")}
+                  </span>
+                  <div className="min-w-0">
+                    <Link
+                      href={plotPointPath(
+                        slug,
+                        plotPoint.plotline.slug,
+                        plotPoint.id,
+                      )}
+                      className="font-medium underline decoration-signal/60 underline-offset-[3px]"
+                    >
+                      {plotPoint.title}
+                    </Link>
+                    <span className="text-muted-foreground">
+                      {" "}
+                      in{" "}
+                      <Link
+                        href={plotlinePath(slug, plotPoint.plotline.slug)}
+                        className="underline decoration-signal/40 underline-offset-[3px] hover:text-foreground"
+                      >
+                        {plotPoint.plotline.name}
+                      </Link>
+                      {plotPoint.label ? ` (${plotPoint.label})` : ""}
+                    </span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </WikiSection>
+        )}
+
+        {events.length > 0 && (
+          <WikiSection id="timeline" title="Timeline">
+            <ol className="relative space-y-4 border-l pl-5">
+              {events.map((event) => (
+                <li key={event.id} className="relative">
+                  <span
+                    aria-hidden
+                    className="absolute -left-[1.4rem] top-1.5 size-2 rounded-full border-2 border-background bg-signal"
+                  />
+                  <p className="font-mono text-xs text-muted-foreground">
+                    {event.date}
+                    {event.era ? ` · ${event.era.name}` : ""}
+                  </p>
+                  <Link
+                    href={`${base}/timeline#event-${event.id}`}
+                    className="text-sm font-medium underline decoration-signal/60 underline-offset-[3px]"
+                  >
+                    {event.name}
+                  </Link>
+                </li>
+              ))}
+            </ol>
+          </WikiSection>
+        )}
+
+        {entity.loreArticleEntities.length > 0 && (
+          <WikiSection id="lore" title="Lore">
+            <ul className="divide-y">
+              {entity.loreArticleEntities.map(({ loreArticle }) => (
+                <li
+                  key={loreArticle.id}
+                  className="flex items-baseline justify-between gap-3 py-2.5 text-sm"
+                >
+                  <Link
+                    href={`${base}/lore/${loreArticle.slug}`}
+                    className="font-medium underline decoration-signal/60 underline-offset-[3px]"
+                  >
+                    {loreArticle.title}
+                  </Link>
+                  {loreArticle.category && (
+                    <span className="text-xs text-muted-foreground">
+                      {loreArticle.category}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </WikiSection>
+        )}
+
+        {!entity.description &&
+          !entity.backstory &&
+          !entity.notes &&
+          relationGroups.size === 0 &&
+          appearances.length === 0 &&
+          events.length === 0 && (
+            <p className="py-10 text-muted-foreground">
+              There&apos;s nothing more about {entity.name} in this wiki yet.
+            </p>
           )}
-        </aside>
       </div>
-    </>
+
+      <aside
+        aria-label={`${entity.name} at a glance`}
+        className="order-2 mt-8 w-full self-start overflow-hidden md:order-none rounded-xl border bg-card md:sticky md:top-28 md:col-start-2 md:row-span-2 md:row-start-1 md:mt-0"
+      >
+        <EntityPortrait
+          imageUrl={entity.imageUrl}
+          type={entity.type}
+          name={entity.name}
+        />
+        <div className="p-4">
+          <p className="font-display font-semibold tracking-[-0.02em]">
+            {entity.name}
+          </p>
+          <p className="eyebrow mt-0.5 text-muted-foreground">
+            {typeLabel(entity)}
+          </p>
+        </div>
+        {infobox.length > 0 && (
+          <dl className="divide-y border-t text-sm">
+            {infobox.map((row) => (
+              <div
+                key={row.label}
+                className="grid grid-cols-[6.5rem_1fr] gap-3 px-4 py-2"
+              >
+                <dt className="text-muted-foreground">{row.label}</dt>
+                <dd className="min-w-0 break-words">{row.value}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {tags.length > 0 && (
+          <div className="border-t p-4">
+            <TagList tags={tags} />
+          </div>
+        )}
+      </aside>
+    </div>
   );
 }

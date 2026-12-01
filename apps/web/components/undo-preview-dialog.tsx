@@ -30,6 +30,12 @@ export interface LedgerEntry {
 
 const SKIP_FIELDS = new Set(["id", "createdAt", "updatedAt"]);
 
+/** Reorder entries record an order, not a record; what that order is. */
+const ORDER_OF: Record<string, string> = {
+  WorkOutline: "chapter and scene order",
+  PlotlineOutline: "plot point order",
+};
+
 // Referenced records appear by name next to their raw id (e.g. "location"
 // beside "locationId"); only the name is worth showing.
 function isShown(key: string): boolean {
@@ -160,7 +166,13 @@ export function UndoPreviewDialog({
                 {entry.targetModel.toLowerCase()} &ldquo;{String(name)}&rdquo;.
               </>
             )}
-            {entry.operation === "UPDATE" && (
+            {entry.operation === "UPDATE" && ORDER_OF[entry.targetModel] && (
+              <>
+                Undoing this will <strong>restore</strong> the previous{" "}
+                {ORDER_OF[entry.targetModel]} of &ldquo;{String(name)}&rdquo;.
+              </>
+            )}
+            {entry.operation === "UPDATE" && !ORDER_OF[entry.targetModel] && (
               <>
                 Undoing this will <strong>revert</strong> the{" "}
                 {entry.targetModel.toLowerCase()} &ldquo;{String(name)}&rdquo;

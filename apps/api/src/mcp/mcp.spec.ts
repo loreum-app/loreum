@@ -32,6 +32,7 @@ const WRITE_TOOLS = [
   "update_timeline_event",
   "delete_timeline_event",
   "create_era",
+  "shift_era",
   "create_plotline",
   "create_plot_point",
   "update_plot_point",
@@ -39,6 +40,10 @@ const WRITE_TOOLS = [
   "create_chapter",
   "create_scene",
   "update_scene",
+  "write_scene_manuscript",
+  "reorder_chapters",
+  "reorder_scenes",
+  "reorder_plot_points",
 ];
 
 const READ_TOOLS = [
@@ -60,6 +65,7 @@ const READ_TOOLS = [
   "get_plotline",
   "get_work",
   "list_scenes",
+  "get_scene_manuscript",
 ];
 
 describe("MCP endpoint (integration)", () => {
@@ -657,20 +663,41 @@ describe("MCP endpoint (integration)", () => {
 
       const scenes = await ro.call<
         {
-          content: string;
+          wordCount: number;
+          draftStatus: string;
           characters: { entity: { slug: string } }[];
           location: { slug: string };
         }[]
       >("list_scenes", { chapterId: chapter.data.id });
-      expect(scenes.data[0]?.content).toContain("Bilbo Baggins");
+      expect(scenes.data[0]).not.toHaveProperty("content");
+      expect(scenes.data[0]?.wordCount).toBe(8);
+      expect(scenes.data[0]?.draftStatus).toBe("outline");
       expect(scenes.data[0]?.characters[0]?.entity.slug).toBe("frodo");
       expect(scenes.data[0]?.location.slug).toBe("the-shire");
 
-      const edited = await rw.call<{ content: string }>("update_scene", {
+      const prose = await ro.call<{ text: string; nextOffset: number | null }>(
+        "get_scene_manuscript",
+        { sceneId: scene.data.id },
+      );
+      expect(prose.data.text).toBe(
+        "When Mr. Bilbo Baggins of Bag End announced...",
+      );
+      expect(prose.data).not.toHaveProperty("nextOffset");
+
+      const edited = await rw.call<{
+        content: string;
+        wordCount: number;
+        draftStatus: string;
+      }>("update_scene", {
         sceneId: scene.data.id,
         content: "Revised opening.",
+        draftStatus: "drafting",
       });
-      expect(edited.data.content).toBe("Revised opening.");
+      expect(edited.data).toMatchObject({
+        content: "Revised opening.",
+        wordCount: 2,
+        draftStatus: "drafting",
+      });
 
       const plotline = await rw.call<{ slug: string }>("create_plotline", {
         name: "The Ring",
@@ -754,11 +781,191 @@ describe("MCP endpoint (integration)", () => {
       const gone = await ro.call("get_entity", { entitySlug: "the-shire" });
       expect(gone.ok).toBe(false);
     });
+
+    it("drafts a long scene in appended parts and reads it back a page at a time", async () => {
+      const work = await rw.call<{ slug: string }>("create_work", {
+        title: "The Long Draft",
+      });
+      const chapter = await rw.call<{ id: string }>("create_chapter", {
+        workSlug: work.data.slug,
+        title: "Opening",
+      });
+      const scene = await rw.call<{ id: string }>("create_scene", {
+        chapterId: chapter.data.id,
+        title: "Arrival",
+      });
+
+      // Each part is 600 five-letter words plus spaces: 3,600 characters.
+      const part = (word: string) => Array(600).fill(word).join(" ");
+      const first = await rw.call<{ wordCount: number }>(
+        "write_scene_manuscript",
+        { sceneId: scene.data.id, content: part("alpha") },
+      );
+      expect(first.ok, first.text).toBe(true);
+      expect(first.data.wordCount).toBe(600);
+      const second = await rw.call<{
+        id: string;
+        wordCount: number;
+        draftStatus: string;
+      }>("write_scene_manuscript", {
+        sceneId: scene.data.id,
+        content: part("omega"),
+        mode: "append",
+        draftStatus: "drafting",
+      });
+      expect(second.data).toMatchObject({
+        id: scene.data.id,
+        wordCount: 1200,
+        draftStatus: "drafting",
+      });
+      expect(second.data).not.toHaveProperty("content");
+
+      const whole = `${part("alpha")}\n\n${part("omega")}`;
+      const pages: string[] = [];
+      let offset: number | null = 0;
+      while (offset !== null) {
+        const page: {
+          ok: boolean;
+          text: string;
+          data: {
+            text: string;
+            nextOffset: number | null;
+            totalCharacters: number;
+          };
+        } = await ro.call("get_scene_manuscript", {
+          sceneId: scene.data.id,
+          offset,
+          maxCharacters: 2000,
+        });
+        expect(page.ok, page.text).toBe(true);
+        expect(page.data.totalCharacters).toBe(whole.length);
+        expect(page.data.text.length).toBeLessThanOrEqual(2000);
+        // Pages break between words, never inside one.
+        expect(page.data.text).toMatch(/^(alpha|omega|\n)/);
+        pages.push(page.data.text);
+        offset = page.data.nextOffset ?? null;
+      }
+      expect(pages.length).toBeGreaterThan(3);
+      expect(pages.join("")).toBe(whole);
+    });
+
+    it("reorders chapters and moves scenes through MCP", async () => {
+      const work = await rw.call<{ slug: string }>("create_work", {
+        title: "Order Book",
+      });
+      const one = await rw.call<{ id: string }>("create_chapter", {
+        workSlug: work.data.slug,
+        title: "One",
+      });
+      const two = await rw.call<{ id: string }>("create_chapter", {
+        workSlug: work.data.slug,
+        title: "Two",
+      });
+      const a = await rw.call<{ id: string }>("create_scene", {
+        chapterId: one.data.id,
+        title: "A",
+      });
+      const b = await rw.call<{ id: string }>("create_scene", {
+        chapterId: two.data.id,
+        title: "B",
+      });
+
+      const reordered = await rw.call<{ chapters: { title: string }[] }>(
+        "reorder_chapters",
+        { workSlug: work.data.slug, chapterIds: [two.data.id, one.data.id] },
+      );
+      expect(reordered.ok, reordered.text).toBe(true);
+      expect(reordered.data.chapters.map((c) => c.title)).toEqual([
+        "Two",
+        "One",
+      ]);
+
+      const moved = await rw.call<{ title: string }[]>("reorder_scenes", {
+        chapterId: two.data.id,
+        sceneIds: [a.data.id, b.data.id],
+      });
+      expect(moved.ok, moved.text).toBe(true);
+      expect(moved.data.map((s) => s.title)).toEqual(["A", "B"]);
+
+      const stale = await rw.call<{ error: string }>("reorder_scenes", {
+        chapterId: two.data.id,
+        sceneIds: [b.data.id],
+      });
+      expect(stale.ok).toBe(false);
+    });
   });
 
   // ---------------------------------------------------------------------------
   // REST behaviour of API keys is unchanged
   // ---------------------------------------------------------------------------
+
+  describe("era tools", () => {
+    it("moves an era and its events in one change that a single undo reverts", async () => {
+      const project = await module
+        .get(ProjectsService)
+        .create(userId, { name: "Era Move World" });
+      const key = (
+        await module.get(ApiKeysService).create(project.id, userId, {
+          name: "eras",
+          permissions: "READ_WRITE",
+        })
+      ).key;
+      const client = new TestMcpClient(app, `/v1/mcp/${project.slug}`, key);
+
+      const era = await client.call<{ id: string; slug: string }>(
+        "create_era",
+        { name: "Reconstruction", startDate: 2040, endDate: 2045 },
+      );
+      const event = await client.call<{ id: string }>("create_timeline_event", {
+        name: "Founding",
+        date: "2041-03-31",
+        eraSlug: era.data.slug,
+      });
+
+      const moved = await client.call<{
+        era: { startDate: number; endDate: number };
+        events: { id: string; date: string }[];
+      }>("shift_era", { eraSlug: era.data.slug, amount: 2, unit: "year" });
+      expect(moved.ok, moved.text).toBe(true);
+      expect(moved.data.era).toMatchObject({ startDate: 2042, endDate: 2047 });
+      expect(moved.data.events).toEqual([
+        expect.objectContaining({ id: event.data.id, date: "2043-03-31" }),
+      ]);
+
+      const entries = await prisma.ledgerEntry.findMany({
+        where: {
+          projectId: project.id,
+          targetId: { in: [era.data.id, event.data.id] },
+          operation: "UPDATE",
+        },
+        select: { id: true, targetModel: true, operationId: true },
+      });
+      const eraEntry = entries.find((e) => e.targetModel === "Era")!;
+      expect(entries.map((e) => e.operationId)).toEqual([
+        eraEntry.id,
+        eraEntry.id,
+      ]);
+    });
+
+    it("refuses to move a standard-calendar era by a plain value", async () => {
+      const era = await rw.call<{ slug: string }>("create_era", {
+        name: "Long Peace",
+        startDate: 2100,
+        endDate: 2150,
+      });
+      // The read-write key's world uses the standard calendar, so "value"
+      // is the wrong unit for it.
+      const res = await rw.call<{ error: string }>("shift_era", {
+        eraSlug: era.data.slug,
+        amount: 5,
+        unit: "value",
+      });
+      expect(res.ok).toBe(false);
+      expect(res.data.error).toBe(
+        'This world uses the standard calendar, so eras move by "year", "month", or "day".',
+      );
+    });
+  });
 
   describe("REST API keys", () => {
     it("scopes REST access to the key's project", async () => {

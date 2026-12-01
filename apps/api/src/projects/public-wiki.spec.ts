@@ -441,6 +441,51 @@ describe("Public wiki (integration)", () => {
       expect(res.body.chapters[0].scenes[0]).not.toHaveProperty("styleNotes");
     });
 
+    it("keeps manuscript prose private by default, even when the world is public", async () => {
+      await seedWorld("PUBLIC");
+      const res = await get(
+        "/worlds/ashen-reach/works/the-cartographers-daughter",
+      ).expect(200);
+      expect(res.body.publishManuscript).toBe(false);
+      expect(JSON.stringify(res.body)).not.toContain(
+        "Private manuscript prose",
+      );
+      expect(res.body.chapters[0].scenes[0]).not.toHaveProperty("wordCount");
+    });
+
+    it("serves the prose and word count of a work that publishes its manuscript, still without style notes", async () => {
+      await seedWorld("PUBLIC");
+      await prisma.work.update({
+        where: {
+          projectId_slug: {
+            projectId: (
+              await prisma.project.findFirstOrThrow({
+                where: { slug: "ashen-reach" },
+              })
+            ).id,
+            slug: "the-cartographers-daughter",
+          },
+        },
+        data: { publishManuscript: true },
+      });
+      await prisma.scene.updateMany({
+        where: { title: "A price in salt" },
+        data: { wordCount: 3 },
+      });
+
+      const res = await get(
+        "/worlds/ashen-reach/works/the-cartographers-daughter",
+      ).expect(200);
+      expect(res.body.publishManuscript).toBe(true);
+      expect(res.body.chapters[0].scenes[0]).toMatchObject({
+        title: "A price in salt",
+        content: "Private manuscript prose",
+        wordCount: 3,
+      });
+      expect(res.body.chapters[0].scenes[0]).not.toHaveProperty("styleNotes");
+      expect(res.body.chapters[0]).not.toHaveProperty("notes");
+    });
+
     it("returns 404 for a work the world doesn't have", async () => {
       await seedWorld("PUBLIC");
       await get("/worlds/ashen-reach/works/no-such-book").expect(404);
