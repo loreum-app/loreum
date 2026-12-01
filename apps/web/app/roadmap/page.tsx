@@ -199,7 +199,8 @@ const phases: RoadmapPhase[] = [
   {
     version: "v0.5",
     name: "Pro and billing",
-    description: "A subscription tier, hosted AI, and more sign-in options.",
+    description:
+      "Paid plans for more worlds, storage, and history, and more sign-in options.",
     items: [
       {
         title: "Stripe integration",
@@ -208,13 +209,14 @@ const phases: RoadmapPhase[] = [
       },
       {
         title: "Free and Pro plans",
-        description: "Unlimited projects, AI features, and expanded storage",
+        description:
+          "Pro at $3 a month: unlimited projects, 10 GB of image storage, and 30 days of history. Storage add-ons in 10 GB blocks.",
         status: "planned",
       },
       {
-        title: "Hosted AI conversation loop",
+        title: "Optional in-app AI",
         description:
-          "In-app AI chat that queries your world data and writes in your style, with Loreum making the AI calls.",
+          "AI built into the app, paid for with token packages. Bringing your own AI through MCP stays free.",
         status: "planned",
       },
       {
@@ -232,8 +234,14 @@ const phases: RoadmapPhase[] = [
   {
     version: "v0.6",
     name: "Collaboration",
-    description: "Teams and real-time editing.",
+    description: "The Team plan: shared worlds with collaborators.",
     items: [
+      {
+        title: "Team plan",
+        description:
+          "$6 per seat a month, with 25 GB of image storage per seat and 60 days of history",
+        status: "planned",
+      },
       {
         title: "Team invitations",
         description: "Invite editors, viewers, and commenters",

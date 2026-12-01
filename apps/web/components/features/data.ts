@@ -328,7 +328,7 @@ export const features: Feature[] = [
       },
       {
         title: "Retention by plan",
-        body: "Projects keep their latest 500, 5,000, or 50,000 entries depending on plan. While Loreum is in early access, every account keeps the largest.",
+        body: "Free keeps 7 days of history, Pro 30 days, and Team 60 days, and every project always keeps its most recent changes, however old. While Loreum is in early access, every account gets Team history.",
       },
     ],
     related: ["mcp", "entities", "connections"],

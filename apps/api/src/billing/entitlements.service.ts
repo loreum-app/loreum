@@ -8,7 +8,20 @@ export type Feature = "mcp" | "api_keys" | "public_wiki";
 export interface PlanLimits {
   /** null = unlimited */
   maxProjects: number | null;
-  maxLedgerEntries: number;
+  /** How long change history is kept and can be undone, in days. */
+  historyRetentionDays: number;
+  /**
+   * The newest entries a project always keeps, however old. A quiet project
+   * gains nothing from losing history, so the time window only trims beyond
+   * this floor.
+   */
+  minHistoryEntries: number;
+  /**
+   * Safety cap on history entries per project, which wins over the window
+   * and the floor. Entries hold full snapshots, so the cap bounds storage
+   * when a script or agent writes in bulk; it sits well above normal use.
+   */
+  maxHistoryEntries: number;
 }
 
 /**
@@ -22,9 +35,24 @@ export const PLAN_FEATURES: Record<Plan, Record<Feature, boolean>> = {
 };
 
 export const PLAN_LIMITS: Record<Plan, PlanLimits> = {
-  FREE: { maxProjects: 1, maxLedgerEntries: 500 },
-  PRO: { maxProjects: null, maxLedgerEntries: 5_000 },
-  TEAM: { maxProjects: null, maxLedgerEntries: 50_000 },
+  FREE: {
+    maxProjects: 1,
+    historyRetentionDays: 7,
+    minHistoryEntries: 100,
+    maxHistoryEntries: 2_000,
+  },
+  PRO: {
+    maxProjects: null,
+    historyRetentionDays: 30,
+    minHistoryEntries: 1_000,
+    maxHistoryEntries: 25_000,
+  },
+  TEAM: {
+    maxProjects: null,
+    historyRetentionDays: 60,
+    minHistoryEntries: 5_000,
+    maxHistoryEntries: 100_000,
+  },
 };
 
 /** The plan everyone is treated as while billing is disabled. */

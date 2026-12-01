@@ -282,8 +282,60 @@ export class AuditLedgerService {
     return created.id;
   }
 
+  /**
+   * Which of a project's entries its plan keeps: the newest
+   * `min(max, max(floor, entries inside the time window))`. That is always a
+   * run of the newest entries, so it is expressed as "at or after the oldest
+   * kept entry" in (createdAt, id) order, the order history is listed in.
+   * Entries outside it are hidden and cannot be undone even before the prune
+   * that deletes them has run, so the rule is exact. Returns null when every
+   * entry is kept.
+   */
+  private async retainedFilter(
+    projectId: string,
+  ): Promise<Prisma.LedgerEntryWhereInput | null> {
+    const project = await this.prisma.project.findUnique({
+      where: { id: projectId },
+      select: { ownerId: true },
+    });
+    if (!project) throw new NotFoundException("Project not found");
+    const { historyRetentionDays, minHistoryEntries, maxHistoryEntries } =
+      await this.entitlements.limits(project.ownerId);
+
+    const windowStart = new Date(Date.now() - historyRetentionDays * DAY_MS);
+    const inWindow = await this.prisma.ledgerEntry.count({
+      where: { projectId, createdAt: { gte: windowStart } },
+    });
+    const keep = Math.min(
+      maxHistoryEntries,
+      Math.max(minHistoryEntries, inWindow),
+    );
+    const oldestKept = await this.prisma.ledgerEntry.findFirst({
+      where: { projectId },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      skip: keep - 1,
+      select: { createdAt: true, id: true },
+    });
+    if (!oldestKept) return null;
+    const anyOlder = await this.prisma.ledgerEntry.findFirst({
+      where: { projectId, ...olderThan(oldestKept) },
+      select: { id: true },
+    });
+    if (!anyOlder) return null;
+    return {
+      OR: [
+        { createdAt: { gt: oldestKept.createdAt } },
+        { createdAt: oldestKept.createdAt, id: { gte: oldestKept.id } },
+      ],
+    };
+  }
+
   async findByProject(projectId: string, options?: FindOptions) {
-    const where: Prisma.LedgerEntryWhereInput = { projectId };
+    const retained = await this.retainedFilter(projectId);
+    const where: Prisma.LedgerEntryWhereInput = {
+      projectId,
+      ...(retained && { AND: [retained] }),
+    };
     if (options?.targetModel) where.targetModel = options.targetModel;
     if (options?.targetId) where.targetId = options.targetId;
 
@@ -302,8 +354,9 @@ export class AuditLedgerService {
   }
 
   async findById(projectId: string, id: string) {
+    const retained = await this.retainedFilter(projectId);
     const entry = await this.prisma.ledgerEntry.findFirst({
-      where: { id, projectId },
+      where: { id, projectId, ...(retained && { AND: [retained] }) },
       omit: { restoreData: true },
     });
     if (!entry) throw new NotFoundException("Ledger entry not found");
@@ -318,9 +371,14 @@ export class AuditLedgerService {
    * reference rewrites); every part is checked before anything changes.
    */
   async undo(projectId: string, entryId: string, actor: AuditContext) {
+    const retained = await this.retainedFilter(projectId);
     return this.transact(actor, async (tx) => {
       const found = await tx.ledgerEntry.findFirst({
-        where: { id: entryId, projectId },
+        where: {
+          id: entryId,
+          projectId,
+          ...(retained && { AND: [retained] }),
+        },
         select: { targetModel: true, targetId: true, operationId: true },
       });
       if (!found) throw new NotFoundException("Ledger entry not found");
@@ -433,36 +491,46 @@ export class AuditLedgerService {
   }
 
   /**
-   * Keeps the newest entries up to the plan's cap. A single statement keyed on
-   * the cap (not on a count taken earlier) is safe to run concurrently: a
-   * second run finds nothing past the cap to delete.
+   * Deletes the entries the plan no longer keeps (see retainedFilter). Keyed
+   * on the oldest kept entry, so concurrent runs are safe: entries written
+   * meanwhile are newer and kept, and a second run finds nothing to delete.
+   * Reads already hide these entries, so how promptly this runs affects
+   * storage, not what users see.
    */
-  private async pruneForProject(projectId: string) {
-    const project = await this.prisma.project.findUnique({
-      where: { id: projectId },
-      select: { ownerId: true },
+  async pruneForProject(projectId: string) {
+    let retained: Prisma.LedgerEntryWhereInput | null;
+    try {
+      retained = await this.retainedFilter(projectId);
+    } catch (err) {
+      if (err instanceof NotFoundException) return 0;
+      throw err;
+    }
+    if (!retained) return 0;
+    const { count: pruned } = await this.prisma.ledgerEntry.deleteMany({
+      where: { projectId, NOT: retained },
     });
-    if (!project) return;
-
-    const { maxLedgerEntries } = await this.entitlements.limits(
-      project.ownerId,
-    );
-
-    const pruned = await this.prisma.$executeRaw`
-      DELETE FROM "ledger_entries"
-      WHERE "id" IN (
-        SELECT "id" FROM "ledger_entries"
-        WHERE "projectId" = ${projectId}
-        ORDER BY "createdAt" DESC, "id" DESC
-        OFFSET ${maxLedgerEntries}
-      )
-    `;
     if (pruned > 0) {
       this.logger.log(
         `Pruned ${pruned} ledger entries for project ${projectId}`,
       );
     }
+    return pruned;
   }
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Entries strictly before `entry` in (createdAt, id) order. */
+function olderThan(entry: {
+  createdAt: Date;
+  id: string;
+}): Prisma.LedgerEntryWhereInput {
+  return {
+    OR: [
+      { createdAt: { lt: entry.createdAt } },
+      { createdAt: entry.createdAt, id: { lt: entry.id } },
+    ],
+  };
 }
 
 /**

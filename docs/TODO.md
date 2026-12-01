@@ -44,7 +44,7 @@ Append-only audit ledger replaces the planned review queue. Design: [audit-ledge
 - [x] History REST endpoints: paginated list with targetModel/targetId filters, single entry, undo
 - [x] History page UI at `/projects/:slug/history` with pagination, filtering, undo
 - [x] History link in project sidebar
-- [x] Plan-gated retention: FREE 500, PRO 5,000, TEAM 50,000 entries per project
+- [x] Plan-gated retention by time with a floor and a cap: FREE 7 days (newest 100 always kept, cap 2,000), PRO 30 days (1,000, 25,000), TEAM 60 days (5,000, 100,000) per project
 - [x] History tab on entity, lore, and scene detail pages (filter by targetModel + targetId)
 - [x] Undo preview dialog (show before/after data diff before confirming)
 
