@@ -19,6 +19,7 @@ export type LedgerModel =
   | "Entity"
   | "Relationship"
   | "LoreArticle"
+  | "LoreCategory"
   | "TimelineEvent"
   | "Era"
   | "Plotline"
@@ -65,6 +66,7 @@ export type Table =
   | "entityTag"
   | "timelineEvent"
   | "timelineEventEntity"
+  | "loreCategory"
   | "loreArticle"
   | "loreArticleEntity"
   | "loreArticleTag"
@@ -128,6 +130,7 @@ const INSERT_ORDER: Table[] = [
   "entityTag",
   "timelineEvent",
   "timelineEventEntity",
+  "loreCategory",
   "loreArticle",
   "loreArticleEntity",
   "loreArticleTag",
@@ -158,6 +161,7 @@ const TABLE_KEY: Record<Table, string[]> = {
   entityTag: ["entityId", "tagId"],
   timelineEvent: ["id"],
   timelineEventEntity: ["timelineEventId", "entityId"],
+  loreCategory: ["id"],
   loreArticle: ["id"],
   loreArticleEntity: ["loreArticleId", "entityId"],
   loreArticleTag: ["loreArticleId", "tagId"],
@@ -202,7 +206,10 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
     ["timelineEventId", "timelineEvent", "id"],
     ["entityId", "entity", "id"],
   ],
-  loreArticle: [["parentArticleId", "loreArticle", "id"]],
+  loreArticle: [
+    ["parentArticleId", "loreArticle", "id"],
+    ["categoryId", "loreCategory", "id"],
+  ],
   loreArticleEntity: [
     ["loreArticleId", "loreArticle", "id"],
     ["entityId", "entity", "id"],
@@ -238,6 +245,7 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
 // Nullable Json columns must be written as DbNull, not null.
 const NULLABLE_JSON: Partial<Record<Table, string[]>> = {
   relationship: ["metadata"],
+  loreArticle: ["infobox"],
 };
 
 const NOUN: Record<Table, [string, string]> = {
@@ -258,6 +266,7 @@ const NOUN: Record<Table, [string, string]> = {
   entityTag: ["tag link", "tag links"],
   timelineEvent: ["timeline event", "timeline events"],
   timelineEventEntity: ["timeline event link", "timeline event links"],
+  loreCategory: ["lore category", "lore categories"],
   loreArticle: ["lore article", "lore articles"],
   loreArticleEntity: ["lore article link", "lore article links"],
   loreArticleTag: ["lore tag link", "lore tag links"],
@@ -274,6 +283,7 @@ const MAIN_TABLE: Record<LedgerModel, Table> = {
   Entity: "entity",
   Relationship: "relationship",
   LoreArticle: "loreArticle",
+  LoreCategory: "loreCategory",
   TimelineEvent: "timelineEvent",
   Era: "era",
   Plotline: "plotline",
@@ -451,6 +461,8 @@ async function captureOwnRows(
           loreArticleId: id,
         }),
       }));
+    case "LoreCategory":
+      return single("loreCategory", { id });
     case "TimelineEvent":
       return single("timelineEvent", { id }, async () => ({
         timelineEventEntity: await rowsWhere(tx, "timelineEventEntity", {
@@ -642,6 +654,11 @@ async function captureDependents(
         cascade: {},
         pointers: await pointersTo(tx, "loreArticle", "parentArticleId", id),
       };
+    case "LoreCategory":
+      return {
+        cascade: {},
+        pointers: await pointersTo(tx, "loreArticle", "categoryId", id),
+      };
     case "TimelineEvent":
       return {
         cascade: {},
@@ -754,6 +771,7 @@ const NAME_SOURCE: Partial<Record<Table, [Table, string]>> = {
   era: ["era", "name"],
   timelineEvent: ["timelineEvent", "name"],
   loreArticle: ["loreArticle", "title"],
+  loreCategory: ["loreCategory", "name"],
   plotline: ["plotline", "name"],
   work: ["work", "title"],
   chapter: ["chapter", "title"],
@@ -1101,10 +1119,29 @@ async function assertNoCycles(
 }
 
 /**
- * Entity names are unique per type (and per custom type for items), ignoring
- * case, so a list never shows two entries a person cannot tell apart.
+ * Entity names are unique per type (and per custom type for items), and lore
+ * category names per project, ignoring case, so a list never shows two
+ * entries a person cannot tell apart.
  */
 async function assertNamesAvailable(tx: Tx, toWrite: TableRows): Promise<void> {
+  const categories = toWrite.loreCategory ?? [];
+  const restoringCategoryIds = categories.map((c) => String(c.id));
+  for (const category of categories) {
+    const clash = await tx.loreCategory.findFirst({
+      where: {
+        projectId: String(category.projectId),
+        name: { equals: String(category.name).trim(), mode: "insensitive" },
+        id: { notIn: restoringCategoryIds },
+      },
+      select: { name: true },
+    });
+    if (clash) {
+      throw new ConflictException(
+        `This change can't be undone: another lore category is already called "${clash.name}". Rename it first.`,
+      );
+    }
+  }
+
   const entities = toWrite.entity ?? [];
   const restoringIds = entities.map((e) => String(e.id));
   for (const entity of entities) {

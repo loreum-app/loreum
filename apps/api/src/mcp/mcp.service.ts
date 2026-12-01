@@ -17,6 +17,7 @@ import { EntityTypesService } from "../entity-types/entity-types.service";
 import { StoryboardService } from "../storyboard/storyboard.service";
 import { RelationshipsService } from "../relationships/relationships.service";
 import { LoreService } from "../lore/lore.service";
+import { LoreCategoriesService } from "../lore/lore-categories.service";
 import { TimelineService } from "../timeline/timeline.service";
 import { ErasService } from "../timeline/eras.service";
 import { TagsService } from "../tags/tags.service";
@@ -65,6 +66,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private storyboardService: StoryboardService,
     private relationshipsService: RelationshipsService,
     private loreService: LoreService,
+    private loreCategoriesService: LoreCategoriesService,
     private timelineService: TimelineService,
     private erasService: ErasService,
     private tagsService: TagsService,
@@ -161,7 +163,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       this.entityFieldSchemasService,
     );
     registerRelationshipTools(reg, ctx, this.relationshipsService);
-    registerLoreTools(reg, ctx, this.loreService);
+    registerLoreTools(reg, ctx, this.loreService, this.loreCategoriesService);
     registerTimelineTools(reg, ctx, {
       timeline: this.timelineService,
       eras: this.erasService,

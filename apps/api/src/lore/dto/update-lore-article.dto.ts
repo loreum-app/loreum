@@ -1,5 +1,16 @@
-import { IsString, IsOptional, IsArray, MinLength } from "class-validator";
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsOptional,
+  IsString,
+  MaxLength,
+  MinLength,
+  ValidateNested,
+} from "class-validator";
+import { Type } from "class-transformer";
 import { ApiPropertyOptional } from "@nestjs/swagger";
+import { CATEGORY_NAME_MAX } from "./lore-category.dto";
+import { INFOBOX_LIMITS, LoreInfoboxFieldDto } from "./lore-infobox-field.dto";
 import type { UpdateLoreArticleRequest } from "@loreum/types";
 
 export class UpdateLoreArticleDto implements UpdateLoreArticleRequest {
@@ -15,10 +26,15 @@ export class UpdateLoreArticleDto implements UpdateLoreArticleRequest {
   @MinLength(1)
   content?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({
+    example: "Artifacts",
+    description:
+      "Category name, matched ignoring case. An unknown name creates the category; null leaves the article uncategorized.",
+  })
   @IsOptional()
   @IsString()
-  category?: string;
+  @MaxLength(CATEGORY_NAME_MAX)
+  category?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -36,4 +52,16 @@ export class UpdateLoreArticleDto implements UpdateLoreArticleRequest {
   @IsOptional()
   @IsString()
   parentArticleSlug?: string | null;
+
+  @ApiPropertyOptional({
+    type: [LoreInfoboxFieldDto],
+    description:
+      "Label/value facts shown beside the article; replaces the whole list.",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(INFOBOX_LIMITS.fields)
+  @ValidateNested({ each: true })
+  @Type(() => LoreInfoboxFieldDto)
+  infobox?: LoreInfoboxFieldDto[];
 }

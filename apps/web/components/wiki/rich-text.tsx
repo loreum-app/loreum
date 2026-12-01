@@ -1,6 +1,16 @@
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cn } from "@/lib/utils";
+import {
+  REF_HREF,
+  remarkReferences,
+  tokenize,
+} from "@/components/references/reference-tokens";
+import {
+  referenceWords,
+  remarkArticleHeadings,
+  type ArticleHeadingOptions,
+} from "@/lib/article-outline";
 import "./wiki-prose.css";
 
 /** URL-safe id for a heading, stable across renders. */
@@ -33,13 +43,45 @@ function textOf(node: React.ReactNode): string {
 export function RichText({
   children,
   idPrefix,
+  outline,
   className,
 }: {
   children: string;
   /** Namespaces heading ids when several bodies share a page. */
   idPrefix?: string;
+  /**
+   * Renders the text as a whole article (a lore article): headings keep
+   * their level as sections (h2) and subsections (h3) with the ids
+   * extractArticleOutline gives, and references read as their words.
+   */
+  outline?: ArticleHeadingOptions;
   className?: string;
 }) {
+  if (outline) {
+    const { text, raw } = tokenize(children);
+    return (
+      <div className={cn("wiki-prose wiki-article", className)}>
+        <ReactMarkdown
+          remarkPlugins={[
+            remarkGfm,
+            remarkReferences(raw),
+            remarkArticleHeadings(outline),
+          ]}
+          components={{
+            a: ({ href, children: content }) =>
+              href?.startsWith(REF_HREF) ? (
+                <span>{referenceWords(textOf(content))}</span>
+              ) : (
+                <ExternalAwareLink href={href}>{content}</ExternalAwareLink>
+              ),
+          }}
+        >
+          {text}
+        </ReactMarkdown>
+      </div>
+    );
+  }
+
   const heading =
     (Tag: "h3" | "h4") =>
     ({ children: content }: { children?: React.ReactNode }) => (
@@ -53,19 +95,9 @@ export function RichText({
     h2: heading("h3"),
     h3: heading("h4"),
     h4: heading("h4"),
-    a: ({ href, children: content }) => {
-      const external = href ? /^https?:\/\//.test(href) : false;
-      return (
-        <a
-          href={href}
-          {...(external
-            ? { target: "_blank", rel: "noopener noreferrer" }
-            : {})}
-        >
-          {content}
-        </a>
-      );
-    },
+    a: ({ href, children: content }) => (
+      <ExternalAwareLink href={href}>{content}</ExternalAwareLink>
+    ),
   };
 
   return (
@@ -74,5 +106,24 @@ export function RichText({
         {children}
       </ReactMarkdown>
     </div>
+  );
+}
+
+/** A link that opens other sites in a new tab. */
+function ExternalAwareLink({
+  href,
+  children,
+}: {
+  href?: string;
+  children?: React.ReactNode;
+}) {
+  const external = href ? /^https?:\/\//.test(href) : false;
+  return (
+    <a
+      href={href}
+      {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+    >
+      {children}
+    </a>
   );
 }

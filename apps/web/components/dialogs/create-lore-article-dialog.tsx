@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { api } from "@/lib/api";
-import type { LoreArticleSummary as LoreArticle } from "@loreum/types";
+import { api, ApiError } from "@/lib/api";
+import type { LoreArticle } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import {
   Dialog,
@@ -15,11 +15,18 @@ import {
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
+import { CategoryPicker } from "@/components/lore/category-picker";
 
 interface CreateLoreArticleDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   projectSlug: string;
+  /** Existing category names, in display order. */
+  categories: string[];
+  /** Category preselected when the dialog opens. */
+  defaultCategory?: string | null;
+  /** Creates the article as a sub-article of this one. */
+  parentArticle?: { slug: string; title: string } | null;
   onCreated: (article: LoreArticle) => void;
 }
 
@@ -27,6 +34,9 @@ export function CreateLoreArticleDialog({
   open,
   onOpenChange,
   projectSlug,
+  categories,
+  defaultCategory,
+  parentArticle,
   onCreated,
 }: CreateLoreArticleDialogProps) {
   const [title, setTitle] = useState("");
@@ -34,6 +44,16 @@ export function CreateLoreArticleDialog({
   const [category, setCategory] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Each opening starts from the caller's default category.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setCategory(defaultCategory ?? "");
+      setError(null);
+    }
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -49,14 +69,17 @@ export function CreateLoreArticleDialog({
           title: title.trim(),
           content: content.trim(),
           category: category.trim() || undefined,
+          parentArticleSlug: parentArticle?.slug,
         }),
       });
       setTitle("");
       setContent("");
       setCategory("");
       onCreated(article);
-    } catch {
-      setError("Failed to create article");
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Couldn't create the article",
+      );
     } finally {
       setSubmitting(false);
     }
@@ -67,9 +90,13 @@ export function CreateLoreArticleDialog({
       <DialogContent>
         <form onSubmit={handleSubmit}>
           <DialogHeader>
-            <DialogTitle>New lore article</DialogTitle>
+            <DialogTitle>
+              {parentArticle ? "New sub-article" : "New lore article"}
+            </DialogTitle>
             <DialogDescription>
-              Document a piece of your world&apos;s lore
+              {parentArticle
+                ? `Write a sub-article of ${parentArticle.title}.`
+                : "Document a piece of your world's lore."}
             </DialogDescription>
           </DialogHeader>
 
@@ -85,12 +112,11 @@ export function CreateLoreArticleDialog({
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="lore-category">Category</Label>
-              <Input
-                id="lore-category"
+              <Label>Category</Label>
+              <CategoryPicker
+                categories={categories}
                 value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                placeholder="artifacts, history, magic..."
+                onValueChange={setCategory}
               />
             </div>
             <div className="space-y-2">
@@ -100,11 +126,15 @@ export function CreateLoreArticleDialog({
                 id="lore-content"
                 value={content}
                 onValueChange={(value) => setContent(value)}
-                placeholder="Write about this piece of lore..."
+                placeholder="Open with a short summary, then add ## headings for sections."
                 rows={6}
               />
             </div>
-            {error && <p className="text-sm text-destructive">{error}</p>}
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
           </div>
 
           <DialogFooter className="mt-4">

@@ -99,7 +99,7 @@ export class SearchService {
               id: true,
               title: true,
               slug: true,
-              category: true,
+              category: { select: { name: true } },
               content: true,
             },
             orderBy: { title: "asc" },
@@ -167,7 +167,7 @@ export class SearchService {
         id: a.id,
         slug: a.slug,
         name: a.title,
-        detail: a.category,
+        detail: a.category?.name ?? null,
         excerpt: excerpt(a.content, q),
       })),
       ...events.map((ev) => ({

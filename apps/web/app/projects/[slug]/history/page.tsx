@@ -43,6 +43,7 @@ const TARGET_MODELS = [
   "Entity",
   "Relationship",
   "LoreArticle",
+  "LoreCategory",
   "TimelineEvent",
   "Era",
   "ItemType",

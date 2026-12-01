@@ -5,8 +5,14 @@ import type { WikiLoreArticle, WikiOverview } from "@loreum/types";
 import { wikiGet } from "@/lib/wiki-api";
 import { EntityLink } from "@/components/wiki/entity-link";
 import { EntityThumb } from "@/components/wiki/entity-image";
-import { RichText } from "@/components/wiki/rich-text";
 import { TagList, WikiPageHeader, WikiSection } from "@/components/wiki/parts";
+import { loreCategoryAnchor } from "@/components/wiki/lore";
+import { RichText } from "@/components/wiki/rich-text";
+import {
+  extractArticleOutline,
+  markdownPlainText,
+  referenceWords,
+} from "@/lib/article-outline";
 
 /**
  * No worlds are rendered at build time; each page is rendered on its first
@@ -30,7 +36,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug, loreSlug } = await params;
   const [world, article] = await load(slug, loreSlug);
   if (!world || !article) return {};
-  const description = `${article.title}, a lore article from the ${world.name} wiki.`;
+  const { lead } = extractArticleOutline(article.content, {
+    title: article.title,
+  });
+  const description =
+    leadSummary(lead) ??
+    `${article.title}, a lore article from the ${world.name} wiki.`;
   return {
     title: article.title,
     description,
@@ -51,17 +62,22 @@ export default async function LoreArticlePage({ params }: Props) {
   const trail = [
     { label: world.name, href: base },
     { label: "Lore", href: `${base}/lore` },
-    ...(article.parentArticle
+    ...(article.category
       ? [
           {
-            label: article.parentArticle.title,
-            href: `${base}/lore/${article.parentArticle.slug}`,
+            label: article.category,
+            href: `${base}/lore#${loreCategoryAnchor(article.category)}`,
           },
         ]
       : []),
+    ...article.ancestors.map((ancestor) => ({
+      label: ancestor.title,
+      href: `${base}/lore/${ancestor.slug}`,
+    })),
     { label: article.title },
   ];
   const tags = article.loreArticleTags.map(({ tag }) => tag);
+  const hasInfobox = article.infobox.length > 0;
 
   return (
     <>
@@ -78,13 +94,47 @@ export default async function LoreArticlePage({ params }: Props) {
         )}
       </WikiPageHeader>
 
-      <div className="max-w-[72ch] pt-8">
-        <RichText>{article.content}</RichText>
+      <div className="flex flex-col gap-8 pt-8 md:flex-row-reverse md:items-start">
+        {hasInfobox && (
+          <aside
+            aria-label={`${article.title} at a glance`}
+            className="w-full shrink-0 overflow-hidden rounded-xl border bg-card md:sticky md:top-28 md:w-64 xl:w-72"
+          >
+            <div className="p-4">
+              <p className="font-display font-semibold tracking-[-0.02em]">
+                {article.title}
+              </p>
+              {article.category && (
+                <p className="eyebrow mt-0.5 text-muted-foreground">
+                  {article.category}
+                </p>
+              )}
+            </div>
+            <dl className="divide-y border-t text-sm">
+              {article.infobox.map((row, index) => (
+                <div
+                  key={`${row.label}-${index}`}
+                  className="grid grid-cols-[6.5rem_1fr] gap-3 px-4 py-2"
+                >
+                  <dt className="text-muted-foreground">{row.label}</dt>
+                  <dd className="min-w-0 break-words">
+                    {referenceWords(row.value)}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </aside>
+        )}
+        <div className="min-w-0 flex-1">
+          <RichText outline={{ title: article.title }} className="max-w-[72ch]">
+            {article.content}
+          </RichText>
+        </div>
       </div>
 
       {article.entities.length > 0 && (
         <WikiSection
-          id="mentioned"
+          id="mentioned-in-this-article"
           title="Mentioned in this article"
           className="mt-10 border-t"
         >
@@ -112,7 +162,11 @@ export default async function LoreArticlePage({ params }: Props) {
       )}
 
       {article.childArticles.length > 0 && (
-        <WikiSection id="subtopics" title="Subtopics">
+        <WikiSection
+          id="sub-articles"
+          title="Sub-articles"
+          meta={`${article.childArticles.length}`}
+        >
           <ul className="divide-y">
             {article.childArticles.map((child) => (
               <li
@@ -137,4 +191,11 @@ export default async function LoreArticlePage({ params }: Props) {
       )}
     </>
   );
+}
+
+/** The lead as one plain line for a page description, or null when empty. */
+function leadSummary(lead: string): string | null {
+  const text = markdownPlainText(lead);
+  if (!text) return null;
+  return text.length > 200 ? `${text.slice(0, 199).trimEnd()}…` : text;
 }

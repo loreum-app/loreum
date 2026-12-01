@@ -204,24 +204,41 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "list_lore_articles",
         access: "read",
         summary:
-          "Article titles, slugs, and categories, filtered by category, title, or linked entity.",
+          "Article titles, slugs, categories, and parent articles, filtered by category, title, or linked entity.",
       },
       {
         name: "get_lore_article",
         access: "read",
         summary:
-          "One article's full Markdown with its linked entities and tags.",
+          "One article's full Markdown with its category, infobox, parent chain, sub-articles, linked entities, and tags.",
+      },
+      {
+        name: "list_lore_categories",
+        access: "read",
+        summary:
+          "The lore categories in index order, with how many articles each holds.",
       },
       {
         name: "create_lore_article",
         access: "write",
-        summary: "Write a new article and link the entities it discusses.",
+        summary:
+          "Write a new article, file it in a category or under a parent article, and link the entities it discusses. An unknown category name creates the category.",
       },
       {
         name: "update_lore_article",
         access: "write",
         summary:
-          "Change an article. Sending a body replaces the whole text, so clients read it first.",
+          "Change an article, including its category, parent, and infobox. Sending a body replaces the whole text, so clients read it first.",
+      },
+      {
+        name: "update_lore_category",
+        access: "write",
+        summary: "Rename a category. Its articles move with it.",
+      },
+      {
+        name: "reorder_lore_categories",
+        access: "write",
+        summary: "Set the order of categories in the lore index.",
       },
       {
         name: "delete_lore_article",

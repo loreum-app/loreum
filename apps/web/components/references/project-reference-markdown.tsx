@@ -3,16 +3,24 @@
 import { useMemo } from "react";
 import { appHrefForTarget, useReferenceResolutions } from "@/lib/references";
 import { useRichTextImages } from "./image-context";
-import { ReferenceMarkdown, targetsIn } from "./reference-markdown";
+import {
+  ReferenceMarkdown,
+  targetsIn,
+  type ReferenceMarkdownProps,
+} from "./reference-markdown";
 
 /** Markdown for the signed-in app, with [[...]] references linked to app pages. */
 export function ProjectReferenceMarkdown({
   projectSlug,
   children,
+  outline,
+  inline,
   className,
 }: {
   projectSlug: string;
   children: string;
+  outline?: ReferenceMarkdownProps["outline"];
+  inline?: boolean;
   className?: string;
 }) {
   const targets = useMemo(() => targetsIn(children), [children]);
@@ -23,6 +31,8 @@ export function ProjectReferenceMarkdown({
       resolutions={resolutions}
       hrefFor={(target) => appHrefForTarget(projectSlug, target)}
       resolveImageSrc={resolveImageSrc}
+      outline={outline}
+      inline={inline}
       className={className}
     >
       {children}

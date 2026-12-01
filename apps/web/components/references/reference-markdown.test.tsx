@@ -155,4 +155,19 @@ describe("ReferenceMarkdown", () => {
       "https://example.com/map.png",
     );
   });
+
+  it("renders an inline value as one span with its reference linked and no blocks", () => {
+    const { container } = render(
+      <ReferenceMarkdown
+        resolutions={{ Kael: { status: "resolved", target: target({}) } }}
+        hrefFor={hrefFor}
+        inline
+      >
+        {"Held by **[[Kael]]**\n\n# Not a heading"}
+      </ReferenceMarkdown>,
+    );
+    expect(container.innerHTML).toBe(
+      '<span>Held by <strong><a class="reference-link" href="/to/kael">Kael</a></strong>\nNot a heading</span>',
+    );
+  });
 });
