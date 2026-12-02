@@ -14,6 +14,7 @@ function entity(
     secrets: null,
     notes: null,
     imageUrl: null,
+    imageCrop: null,
     createdAt: "2026-11-30T00:00:00.000Z",
     updatedAt: "2026-11-30T00:00:00.000Z",
     ...overrides,

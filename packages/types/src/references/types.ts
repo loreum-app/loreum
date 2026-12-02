@@ -28,6 +28,7 @@ export interface ReferenceTarget {
   itemTypeName: string | null;
   summary: string | null;
   imageUrl: string | null;
+  imageCrop: import("../images").ImageCrop | null;
 }
 
 export type ReferenceResolution =

@@ -151,6 +151,7 @@ export default async function WorkPage({ params }: Props) {
                                 >
                                   <EntityThumb
                                     imageUrl={entity.imageUrl}
+                                    imageCrop={entity.imageCrop}
                                     type={entity.type}
                                     size="xs"
                                   />
@@ -176,6 +177,7 @@ export default async function WorkPage({ params }: Props) {
                                 >
                                   <EntityThumb
                                     imageUrl={entity.imageUrl}
+                                    imageCrop={entity.imageCrop}
                                     type={entity.type}
                                     size="xs"
                                   />

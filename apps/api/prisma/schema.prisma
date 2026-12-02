@@ -672,6 +672,11 @@ model EntityImage {
   caption   String?  @db.Text
   position  Int
   isProfile Boolean  @default(false)
+  // Which part of the image a cropping frame keeps, as CSS object-position
+  // percentages: 0 shows the left or top edge, 100 the right or bottom edge,
+  // and 50 centers. One pair serves every frame shape.
+  cropX     Float    @default(50)
+  cropY     Float    @default(50)
   createdAt DateTime @default(now())
 
   entity Entity @relation(fields: [entityId], references: [id], onDelete: Cascade)

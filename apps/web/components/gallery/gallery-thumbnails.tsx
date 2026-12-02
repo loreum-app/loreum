@@ -3,6 +3,7 @@
 import { useRef, type CSSProperties, type ReactNode } from "react";
 import { Star } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@loreum/ui/tooltip";
+import { cropStyle } from "@/lib/image-crop";
 import { sizedImageUrl } from "@/lib/images";
 import { cn } from "@/lib/utils";
 import {
@@ -120,6 +121,7 @@ export function GalleryThumbnails({
                     decoding="async"
                     draggable={false}
                     className="size-full object-cover select-none"
+                    style={cropStyle(image.crop)}
                   />
                   <span className="sr-only">
                     {image.isProfile ? `${label} (profile image)` : label}

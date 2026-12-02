@@ -213,6 +213,7 @@ export default function CustomTypePage() {
               name: entity.name,
               summary: entity.summary ?? null,
               imageUrl: entity.imageUrl ?? null,
+              imageCrop: entity.imageCrop ?? null,
               facts: rowFacts(itemType, entity),
             }))}
           />

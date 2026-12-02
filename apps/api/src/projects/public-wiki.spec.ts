@@ -568,6 +568,7 @@ describe("Public wiki (integration)", () => {
         label: null,
         summary: "A cartographer.",
         imageUrl: null,
+        imageCrop: null,
       });
       expect(byTitle("The Lantern")).toMatchObject({ label: "Ships" });
       expect(byTitle("The Flood of Glass")).toEqual({

@@ -1,5 +1,5 @@
 import type { EntityType, FieldDefinition } from "../entity-types";
-import type { GalleryImage } from "../images";
+import type { GalleryImage, ImageCrop } from "../images";
 import type { WorldCredit } from "../profiles";
 
 /*
@@ -17,11 +17,19 @@ export interface WikiEntityRef {
   type: EntityType;
   summary: string | null;
   imageUrl: string | null;
+  imageCrop: ImageCrop | null;
 }
 
 export type WikiGalleryImage = Pick<
   GalleryImage,
-  "imageId" | "url" | "label" | "caption" | "isProfile" | "width" | "height"
+  | "imageId"
+  | "url"
+  | "label"
+  | "caption"
+  | "isProfile"
+  | "crop"
+  | "width"
+  | "height"
 >;
 
 export interface WikiTag {
@@ -375,6 +383,7 @@ export type WikiSearchEntry =
       label: string | null;
       summary: string | null;
       imageUrl: string | null;
+      imageCrop: ImageCrop | null;
     }
   | {
       kind: "lore";

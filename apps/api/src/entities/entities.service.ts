@@ -21,6 +21,7 @@ import { UpdateEntityDto } from "./dto/update-entity.dto";
 import { generateUniqueSlug } from "../common/utils/slug";
 import {
   EntityImageUrls,
+  effectiveImageCrop,
   effectiveImageUrl,
 } from "../images/entity-image-urls";
 import {
@@ -137,20 +138,18 @@ export class EntitiesService {
   ) {}
 
   /**
-   * An entity with its gallery in the API's gallery shape and imageUrl set
-   * to the image it shows (see effectiveImageUrl).
+   * An entity with its gallery in the API's gallery shape, and imageUrl and
+   * imageCrop set to the image it shows (see effectiveImageUrl).
    */
   private withGalleryView<
     T extends { imageUrl: string | null; gallery: GalleryRow[] },
   >(entity: T) {
     const urlFor = (id: string) => this.imageUrls.urlFor(id);
+    const profile = entity.gallery.find((row) => row.isProfile);
     return {
       ...entity,
-      imageUrl: effectiveImageUrl(
-        entity.imageUrl,
-        entity.gallery.find((row) => row.isProfile)?.imageId,
-        urlFor,
-      ),
+      imageUrl: effectiveImageUrl(entity.imageUrl, profile?.imageId, urlFor),
+      imageCrop: effectiveImageCrop(profile),
       gallery: entity.gallery.map((row) => galleryImageView(row, urlFor)),
     };
   }

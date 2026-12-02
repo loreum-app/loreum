@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import type { LucideIcon } from "lucide-react";
 import { Search } from "lucide-react";
+import type { ImageCrop } from "@loreum/types";
 import { Input } from "@loreum/ui/input";
 import { SignalDot } from "@/components/signal-panel";
 import { EntityPortrait } from "./entity-portrait";
@@ -14,6 +15,7 @@ export interface EntityRowData {
   name: string;
   summary: string | null;
   imageUrl: string | null;
+  imageCrop: ImageCrop | null;
   /** Short facts shown as chips, e.g. role and species. */
   facts: string[];
 }
@@ -116,6 +118,7 @@ export function EntityList({
               >
                 <EntityPortrait
                   imageUrl={row.imageUrl}
+                  imageCrop={row.imageCrop}
                   name={row.name}
                   icon={icon}
                   iconColor={iconColor}

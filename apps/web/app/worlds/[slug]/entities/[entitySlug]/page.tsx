@@ -92,7 +92,12 @@ function RefRow({
 }) {
   return (
     <li className="flex items-center gap-3 py-2.5">
-      <EntityThumb imageUrl={entity.imageUrl} type={entity.type} size="xs" />
+      <EntityThumb
+        imageUrl={entity.imageUrl}
+        imageCrop={entity.imageCrop}
+        type={entity.type}
+        size="xs"
+      />
       <div className="min-w-0 flex-1">
         <EntityLink
           slug={entity.slug}
@@ -481,6 +486,7 @@ export default async function EntityArticlePage({ params }: Props) {
         <InfoboxGallery
           gallery={entity.gallery}
           imageUrl={entity.imageUrl}
+          imageCrop={entity.imageCrop}
           name={entity.name}
         />
         <div className="p-4">

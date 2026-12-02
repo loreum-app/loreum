@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import type { WikiGalleryImage } from "@loreum/types";
+import type { ImageCrop, WikiGalleryImage } from "@loreum/types";
 import { GalleryCaption } from "@/components/gallery/gallery-caption";
 import { GalleryLightbox } from "@/components/gallery/gallery-lightbox";
 import { GalleryStage } from "@/components/gallery/gallery-stage";
@@ -20,10 +20,12 @@ import { EntityPortrait, INFOBOX_IMAGE_SIZES } from "./entity-image";
 export function InfoboxGallery({
   gallery,
   imageUrl,
+  imageCrop,
   name,
 }: {
   gallery: WikiGalleryImage[];
   imageUrl: string | null;
+  imageCrop: ImageCrop | null;
   name: string;
 }) {
   const profileIndex = Math.max(
@@ -37,7 +39,9 @@ export function InfoboxGallery({
   const shown = gallery[index];
 
   if (!shown) {
-    return <EntityPortrait imageUrl={imageUrl} name={name} />;
+    return (
+      <EntityPortrait imageUrl={imageUrl} imageCrop={imageCrop} name={name} />
+    );
   }
 
   return (

@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { Box, Building2, MapPin, Users, type LucideIcon } from "lucide-react";
-import type { EntityType } from "@loreum/types";
+import type { EntityType, ImageCrop } from "@loreum/types";
+import { cropStyle } from "@/lib/image-crop";
 import { responsiveImage } from "@/lib/images";
 import { cn } from "@/lib/utils";
 import { EntityTypeIcon } from "@/components/entity-type-icon";
@@ -63,6 +64,7 @@ const SIZES = {
  */
 export function EntityThumb({
   imageUrl,
+  imageCrop,
   type,
   itemType,
   builtInColor,
@@ -70,6 +72,8 @@ export function EntityThumb({
   className,
 }: {
   imageUrl: string | null;
+  /** Where the square crops the profile image; null centers it. */
+  imageCrop: ImageCrop | null;
   type: EntityType;
   /** An item's custom type, whose icon and color replace the item icon. */
   itemType?: CustomTypeLook | null;
@@ -97,6 +101,7 @@ export function EntityThumb({
           loading="lazy"
           decoding="async"
           className="size-full object-cover"
+          style={cropStyle(imageCrop)}
         />
       ) : (
         <TypeIcon
@@ -121,9 +126,11 @@ export const INFOBOX_IMAGE_SIZES =
  */
 export function EntityPortrait({
   imageUrl,
+  imageCrop,
   name,
 }: {
   imageUrl: string | null;
+  imageCrop: ImageCrop | null;
   name: string;
 }) {
   if (!imageUrl) return null;
@@ -135,6 +142,7 @@ export function EntityPortrait({
         alt={name}
         decoding="async"
         className="absolute inset-0 size-full object-cover"
+        style={cropStyle(imageCrop)}
       />
     </div>
   );

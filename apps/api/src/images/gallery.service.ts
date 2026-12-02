@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import type { GalleryImage } from "@loreum/types";
+import type { GalleryImage, ImageCrop } from "@loreum/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { AppConfig } from "../config/app.config";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
@@ -20,6 +20,8 @@ export interface GalleryEntryChange {
   caption?: string | null;
   /** true makes this the profile image; false leaves the entity without one. */
   isProfile?: boolean;
+  /** Percentages from 0 to 100; see ImageCrop. */
+  crop?: ImageCrop;
 }
 
 /**
@@ -89,6 +91,7 @@ export class GalleryService {
             caption: clean(input.caption),
             position: rows.length,
             isProfile,
+            ...(input.crop && cropColumns(input.crop)),
           },
         });
       },
@@ -128,7 +131,7 @@ export class GalleryService {
     );
   }
 
-  /** Changes an entry's label, caption, or profile status. */
+  /** Changes an entry's label, caption, profile status, or crop. */
   async update(
     projectId: string,
     entitySlug: string,
@@ -162,6 +165,7 @@ export class GalleryService {
             ...(change.isProfile !== undefined && {
               isProfile: change.isProfile,
             }),
+            ...(change.crop && cropColumns(change.crop)),
           },
         });
       },
@@ -271,6 +275,16 @@ export class GalleryService {
       galleryImageView(row, (id) => this.config.imageUrl(id)),
     );
   }
+}
+
+/**
+ * The stored crop, rounded to a tenth of a percent: finer steps are not
+ * visible, and rounding keeps history from reporting a change for a drag
+ * that ends where it started.
+ */
+function cropColumns(crop: ImageCrop): { cropX: number; cropY: number } {
+  const round = (value: number) => Math.round(value * 10) / 10;
+  return { cropX: round(crop.x), cropY: round(crop.y) };
 }
 
 /** Trims text; empty means none. */

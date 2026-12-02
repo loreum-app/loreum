@@ -37,6 +37,7 @@ function ResultIcon({ entry }: { entry: WikiSearchEntry }) {
     return (
       <EntityThumb
         imageUrl={entry.imageUrl}
+        imageCrop={entry.imageCrop}
         type={entry.entityType}
         size="xs"
       />

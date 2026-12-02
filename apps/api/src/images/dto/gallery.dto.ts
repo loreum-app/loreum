@@ -2,11 +2,38 @@ import {
   ArrayMaxSize,
   IsArray,
   IsBoolean,
+  IsNumber,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
+  Min,
+  ValidateNested,
 } from "class-validator";
+import { Type } from "class-transformer";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+
+export class ImageCropDto {
+  @ApiProperty({
+    description: "0 shows the left edge, 100 the right edge, 50 centers",
+    minimum: 0,
+    maximum: 100,
+  })
+  @IsNumber({ allowNaN: false, allowInfinity: false })
+  @Min(0)
+  @Max(100)
+  x!: number;
+
+  @ApiProperty({
+    description: "0 shows the top edge, 100 the bottom edge, 50 centers",
+    minimum: 0,
+    maximum: 100,
+  })
+  @IsNumber({ allowNaN: false, allowInfinity: false })
+  @Min(0)
+  @Max(100)
+  y!: number;
+}
 
 export class GalleryEntryChangeDto {
   @ApiPropertyOptional({
@@ -31,6 +58,16 @@ export class GalleryEntryChangeDto {
   @IsOptional()
   @IsBoolean()
   isProfile?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      "Which part of the image cropping frames (avatars, the gallery frame) keep in view, as CSS object-position percentages",
+    type: ImageCropDto,
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ImageCropDto)
+  crop?: ImageCropDto;
 }
 
 export class AddGalleryImageDto extends GalleryEntryChangeDto {

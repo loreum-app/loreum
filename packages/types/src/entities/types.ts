@@ -45,6 +45,8 @@ export interface Entity {
    * directly (legacy), or null.
    */
   imageUrl: string | null;
+  /** How frames crop the profile image; null when `imageUrl` is not a gallery image. */
+  imageCrop: import("../images").ImageCrop | null;
   createdAt: string;
   updatedAt: string;
   character?: Character | null;

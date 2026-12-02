@@ -16,6 +16,7 @@ const target = (overrides: Partial<ReferenceTarget>): ReferenceTarget => ({
   itemTypeName: null,
   summary: null,
   imageUrl: null,
+  imageCrop: null,
   ...overrides,
 });
 

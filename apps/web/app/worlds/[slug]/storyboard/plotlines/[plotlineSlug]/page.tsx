@@ -104,6 +104,7 @@ export default async function PlotlinePage({ params }: Props) {
                         <li key={entity.id} className="flex items-center gap-2">
                           <EntityThumb
                             imageUrl={entity.imageUrl}
+                            imageCrop={entity.imageCrop}
                             type={entity.type}
                             size="xs"
                           />

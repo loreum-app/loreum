@@ -16,6 +16,18 @@ export interface UploadedImage {
   byteSize: number;
 }
 
+/**
+ * Which part of an image a cropping frame (a square avatar, the 3:4 gallery
+ * frame) keeps in view, as CSS object-position percentages from 0 to 100:
+ * x 0 shows the left edge and 100 the right edge, y 0 the top edge and 100
+ * the bottom edge, and 50 centers. A frame that crops only one axis uses only
+ * that axis's value.
+ */
+export interface ImageCrop {
+  x: number;
+  y: number;
+}
+
 /** One image in an entity's gallery, in display order by `position`. */
 export interface GalleryImage {
   imageId: string;
@@ -26,6 +38,7 @@ export interface GalleryImage {
   position: number;
   /** The image lists, search, and avatars show for the entity; at most one per entity. */
   isProfile: boolean;
+  crop: ImageCrop;
   width: number;
   height: number;
   contentType: string;

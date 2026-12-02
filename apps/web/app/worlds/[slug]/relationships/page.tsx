@@ -38,7 +38,12 @@ export default async function RelationshipsPage({ params }: Props) {
 
   const side = (entity: WikiRelationship["sourceEntity"]) => (
     <span className="flex min-w-0 items-center gap-2">
-      <EntityThumb imageUrl={entity.imageUrl} type={entity.type} size="xs" />
+      <EntityThumb
+        imageUrl={entity.imageUrl}
+        imageCrop={entity.imageCrop}
+        type={entity.type}
+        size="xs"
+      />
       <EntityLink
         slug={entity.slug}
         className="truncate font-medium underline decoration-signal/60 underline-offset-[3px]"

@@ -1,7 +1,9 @@
 import { Injectable } from "@nestjs/common";
+import type { ImageCrop } from "@loreum/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { AppConfig } from "../config/app.config";
 import { Tx } from "../audit/record-snapshot";
+import { cropOf } from "./gallery-view";
 
 /**
  * The image an entity shows, by one rule for every response: its gallery's
@@ -21,6 +23,16 @@ export function effectiveImageUrl(
   return profileImageId ? urlFor(profileImageId) : storedUrl;
 }
 
+/**
+ * The crop that goes with effectiveImageUrl(): the profile image's, or null
+ * when the entity shows an external URL or nothing, which frames center.
+ */
+export function effectiveImageCrop(
+  profile: { cropX: number; cropY: number } | null | undefined,
+): ImageCrop | null {
+  return profile ? cropOf(profile) : null;
+}
+
 type Plain = Record<string, unknown>;
 
 function isPlainObject(value: unknown): value is Plain {
@@ -35,13 +47,14 @@ function isEntityLike(value: Plain): value is Plain & { id: string } {
 }
 
 /**
- * Applies effectiveImageUrl() to read results. Entity rows appear at any
- * depth in response shapes (relationship ends, scene characters, reference
- * targets), so this walks a result, finds every object with an `id` and an
- * `imageUrl`, looks up the profile images of those ids in one query, and
- * returns a copy with each imageUrl replaced. Ids are unique across tables,
- * so an object of another model (a lore reference target with imageUrl
- * null) has no profile image and keeps its value.
+ * Applies effectiveImageUrl() and effectiveImageCrop() to read results.
+ * Entity rows appear at any depth in response shapes (relationship ends,
+ * scene characters, reference targets), so this walks a result, finds every
+ * object with an `id` and an `imageUrl`, looks up the profile images of those
+ * ids in one query, and returns a copy with each imageUrl replaced and an
+ * imageCrop beside it. Ids are unique across tables, so an object of another
+ * model (a lore reference target with imageUrl null) has no profile image,
+ * keeps its imageUrl, and gets a null imageCrop.
  */
 @Injectable()
 export class EntityImageUrls {
@@ -62,16 +75,20 @@ export class EntityImageUrls {
 
     const profiles = await db.entityImage.findMany({
       where: { entityId: { in: [...ids] }, isProfile: true },
-      select: { entityId: true, imageId: true },
+      select: { entityId: true, imageId: true, cropX: true, cropY: true },
     });
-    const profileOf = new Map(profiles.map((p) => [p.entityId, p.imageId]));
-    return rewrite(value, (entity) =>
-      effectiveImageUrl(
-        (entity.imageUrl as string | null) ?? null,
-        profileOf.get(entity.id),
-        (id) => this.urlFor(id),
-      ),
-    ) as T;
+    const profileOf = new Map(profiles.map((p) => [p.entityId, p]));
+    return rewrite(value, (entity) => {
+      const profile = profileOf.get(entity.id);
+      return {
+        imageUrl: effectiveImageUrl(
+          (entity.imageUrl as string | null) ?? null,
+          profile?.imageId,
+          (id) => this.urlFor(id),
+        ),
+        imageCrop: effectiveImageCrop(profile),
+      };
+    }) as T;
   }
 }
 
@@ -86,14 +103,17 @@ function collect(value: unknown, ids: Set<string>): void {
 
 function rewrite(
   value: unknown,
-  imageUrlOf: (entity: Plain & { id: string }) => string | null,
+  imageOf: (entity: Plain & { id: string }) => {
+    imageUrl: string | null;
+    imageCrop: ImageCrop | null;
+  },
 ): unknown {
-  if (Array.isArray(value)) return value.map((v) => rewrite(v, imageUrlOf));
+  if (Array.isArray(value)) return value.map((v) => rewrite(v, imageOf));
   if (!isPlainObject(value)) return value;
   const copy: Plain = {};
   for (const [key, child] of Object.entries(value)) {
-    copy[key] = rewrite(child, imageUrlOf);
+    copy[key] = rewrite(child, imageOf);
   }
-  if (isEntityLike(value)) copy.imageUrl = imageUrlOf(value);
+  if (isEntityLike(value)) Object.assign(copy, imageOf(value));
   return copy;
 }

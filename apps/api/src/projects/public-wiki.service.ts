@@ -9,7 +9,7 @@ import {
   referencedEntityIds,
 } from "../entity-field-schemas/field-schema";
 import { EntityImageUrls } from "../images/entity-image-urls";
-import { galleryInclude } from "../images/gallery-view";
+import { cropOf, galleryInclude } from "../images/gallery-view";
 import { worldCredit, worldCreditSelect } from "../profiles/profile-rules";
 
 /*
@@ -80,6 +80,8 @@ const entityArticleSelect = {
       label: true,
       caption: true,
       isProfile: true,
+      cropX: true,
+      cropY: true,
       image: { select: { width: true, height: true } },
     },
   },
@@ -393,8 +395,9 @@ export class PublicWikiService {
     const { gallery, ...rest } = entity;
     return this.imageUrls.resolve({
       ...rest,
-      gallery: gallery.map(({ image, ...entry }) => ({
+      gallery: gallery.map(({ image, cropX, cropY, ...entry }) => ({
         ...entry,
+        crop: cropOf({ cropX, cropY }),
         url: this.imageUrls.urlFor(entry.imageId),
         width: image.width,
         height: image.height,

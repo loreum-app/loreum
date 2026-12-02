@@ -1203,14 +1203,17 @@ interface GalleryItem {
   label: string | null;
   caption: string | null;
   isProfile: boolean;
+  /** "x%, y%", or null for a centered image. */
+  crop: string | null;
 }
 
 const PROFILE_SUFFIX = " (profile)";
+const CROP_SUFFIX = / \(crop (\d+(?:\.\d+)?%, \d+(?:\.\d+)?%)\)$/;
 
 /**
  * Parses the gallery's history view, e.g. `2. Clone Wars: At the front
- * (profile)` (see galleryEntryView). A label that itself contains ": " is
- * read as label and caption; that only affects wording.
+ * (crop 50%, 20%) (profile)` (see galleryEntryView). A label that itself
+ * contains ": " is read as label and caption; that only affects wording.
  */
 function galleryOf(value: unknown): GalleryItem[] | null {
   if (value === null || value === undefined) return [];
@@ -1222,6 +1225,8 @@ function galleryOf(value: unknown): GalleryItem[] | null {
     let rest = match[1]!;
     const isProfile = rest.endsWith(PROFILE_SUFFIX);
     if (isProfile) rest = rest.slice(0, -PROFILE_SUFFIX.length);
+    const crop = CROP_SUFFIX.exec(rest);
+    if (crop) rest = rest.slice(0, crop.index);
     const split = rest.indexOf(": ");
     const label = split === -1 ? rest : rest.slice(0, split);
     const caption = split === -1 ? null : rest.slice(split + 2);
@@ -1229,6 +1234,7 @@ function galleryOf(value: unknown): GalleryItem[] | null {
       label: label === "Untitled image" ? null : label,
       caption: caption || null,
       isProfile,
+      crop: crop ? crop[1]! : null,
     });
   }
   return items;
@@ -1359,6 +1365,15 @@ function diffGallery(beforeValue: unknown, afterValue: unknown): Found[] {
           before: old.caption,
           after: now.caption,
         },
+      });
+    }
+    if (old.crop !== now.crop) {
+      found.push({
+        change: other(
+          now.crop === null
+            ? `Centered ${imageName(now)}`
+            : `Repositioned ${imageName(now)} in its frame`,
+        ),
       });
     }
   }

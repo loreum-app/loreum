@@ -1,4 +1,4 @@
-import type { GalleryImage, UploadedImage } from "@loreum/types";
+import type { GalleryImage, ImageCrop, UploadedImage } from "@loreum/types";
 import { api, API_URL, ApiError } from "./api";
 
 /*
@@ -131,6 +131,7 @@ export interface GalleryEntryChange {
   label?: string | null;
   caption?: string | null;
   isProfile?: boolean;
+  crop?: ImageCrop;
 }
 
 /** Each gallery call answers with the whole gallery in display order. */

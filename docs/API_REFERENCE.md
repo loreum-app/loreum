@@ -302,17 +302,21 @@ The API streams images rather than redirecting to presigned R2 URLs: that keeps 
 
 #### Entity gallery: `/projects/:projectSlug/entities/:slug/images` - Built
 
-Every route answers with the whole gallery in display order: `[{ imageId, url, label, caption, position, isProfile, width, height, contentType, byteSize }]`. Changes are recorded in the project history as updates of the entity and can be undone.
+Every route answers with the whole gallery in display order: `[{ imageId, url, label, caption, position, isProfile, crop, width, height, contentType, byteSize }]`. Changes are recorded in the project history as updates of the entity and can be undone.
 
-| Route              | Body                                        | Effect                                                                                                                                   |
-| ------------------ | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /`            |                                             | List the gallery                                                                                                                         |
-| `POST /`           | `{ imageId, label?, caption?, isProfile? }` | Add an image uploaded to the same project at the end. It becomes the profile image when the entity has none, unless `isProfile` is false |
-| `PUT /order`       | `{ imageIds }`                              | Reorder; the list must name every image once                                                                                             |
-| `PATCH /:imageId`  | `{ label?, caption?, isProfile? }`          | Relabel, recaption, or set (`true`) or clear (`false`) the profile image                                                                 |
-| `DELETE /:imageId` |                                             | Remove from the gallery. If it was the profile image, the first remaining image becomes it. The file is kept for undo                    |
+`crop` is `{ x, y }`: which part of the image a cropping frame (a square avatar, the 3:4 gallery frame) keeps in view, as CSS `object-position` percentages from 0 to 100. `x` 0 shows the left edge and 100 the right edge, `y` 0 the top edge and 100 the bottom edge, and 50 centers. New entries are centered. Values are stored to a tenth of a percent.
 
-`GET /projects/:projectSlug/entities/:slug` includes the same `gallery` array. The public wiki's entity article includes `gallery` with `imageId`, `url`, `label`, `caption`, `isProfile`, `width`, and `height`.
+| Route              | Body                                               | Effect                                                                                                                                   |
+| ------------------ | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /`            |                                                    | List the gallery                                                                                                                         |
+| `POST /`           | `{ imageId, label?, caption?, isProfile?, crop? }` | Add an image uploaded to the same project at the end. It becomes the profile image when the entity has none, unless `isProfile` is false |
+| `PUT /order`       | `{ imageIds }`                                     | Reorder; the list must name every image once                                                                                             |
+| `PATCH /:imageId`  | `{ label?, caption?, isProfile?, crop? }`          | Relabel, recaption, reposition, or set (`true`) or clear (`false`) the profile image                                                     |
+| `DELETE /:imageId` |                                                    | Remove from the gallery. If it was the profile image, the first remaining image becomes it. The file is kept for undo                    |
+
+`GET /projects/:projectSlug/entities/:slug` includes the same `gallery` array. The public wiki's entity article includes `gallery` with `imageId`, `url`, `label`, `caption`, `isProfile`, `crop`, `width`, and `height`.
+
+Wherever a response includes an entity's `imageUrl` (entity lists and records, relationship ends, reference targets, wiki search entries), it also includes `imageCrop`: the profile image's `crop`, or null when the entity shows an external URL or no image.
 
 ---
 
