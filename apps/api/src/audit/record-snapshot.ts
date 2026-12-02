@@ -959,16 +959,22 @@ function setView(
 }
 
 /**
- * One gallery entry for the history view, e.g. `2. Clone Wars (profile)`.
- * The position leads so the sorted list keeps gallery order and a reorder
- * shows as a change.
+ * One gallery entry for the history view, e.g. `2. Clone Wars (profile)`,
+ * or `1. Turnaround: Side view (crop 50%, 20%)` for an image positioned off
+ * center. The position leads so the sorted list keeps gallery order and a
+ * reorder shows as a change. Snapshots from before crops existed have no
+ * crop columns and read as centered.
  */
 function galleryEntryView(row: Row): string {
   if (row.position === undefined) return "";
   const name = row.label ? String(row.label) : "Untitled image";
   const caption = row.caption ? `: ${String(row.caption)}` : "";
+  const cropX = row.cropX === undefined ? 50 : Number(row.cropX);
+  const cropY = row.cropY === undefined ? 50 : Number(row.cropY);
+  const crop =
+    cropX === 50 && cropY === 50 ? "" : ` (crop ${cropX}%, ${cropY}%)`;
   const profile = row.isProfile ? " (profile)" : "";
-  return `${Number(row.position) + 1}. ${name}${caption}${profile}`;
+  return `${Number(row.position) + 1}. ${name}${caption}${crop}${profile}`;
 }
 
 /**

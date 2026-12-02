@@ -6,14 +6,17 @@ import {
   ChevronLeft,
   ChevronRight,
   ImagePlus,
+  Move,
   Star,
   Trash2,
 } from "lucide-react";
-import type { GalleryImage } from "@loreum/types";
+import type { GalleryImage, ImageCrop } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Textarea } from "@loreum/ui/textarea";
+import { CropSurface } from "@/components/gallery/crop-surface";
 import { GalleryCaption } from "@/components/gallery/gallery-caption";
+import { fillsFrame } from "@/components/gallery/picture";
 import { GalleryLightbox } from "@/components/gallery/gallery-lightbox";
 import { GalleryStage } from "@/components/gallery/gallery-stage";
 import {
@@ -22,6 +25,7 @@ import {
 } from "@/components/gallery/gallery-thumbnails";
 import { SortableGalleryThumbnails } from "@/components/gallery/sortable-gallery-thumbnails";
 import { ApiError } from "@/lib/api";
+import { CENTERED, cropsImage } from "@/lib/image-crop";
 import {
   ACCEPTED_IMAGE_TYPES,
   addToGallery,
@@ -85,8 +89,20 @@ export function EntityGallery({
   // A dragged order, shown until its save answers so the thumbnail does not
   // jump back to where it started in the meantime.
   const [pendingOrder, setPendingOrder] = useState<string[] | null>(null);
+  // The image being repositioned and its unsaved crop. It is dropped when
+  // the user picks another image or the gallery leaves edit mode.
+  const [repositioning, setRepositioning] = useState<{
+    imageId: string;
+    crop: ImageCrop;
+  } | null>(null);
+  const [wasEditing, setWasEditing] = useState(editing);
+  if (wasEditing !== editing) {
+    setWasEditing(editing);
+    setRepositioning(null);
+  }
   const fileInput = useRef<HTMLInputElement>(null);
   const panelId = useId();
+  const cropHintId = useId();
   // Every save answers with the whole gallery, so saves run one at a time:
   // otherwise an earlier save answering last would show a stale gallery.
   const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
@@ -107,9 +123,27 @@ export function EntityGallery({
   const shown = images[shownIndex] ?? null;
   const captionShown =
     !editing && Boolean(shown && (shown.label || shown.caption));
+  const cropDraft =
+    repositioning && repositioning.imageId === shown?.imageId
+      ? repositioning.crop
+      : null;
+  // The gallery frame crops only pictures close to its 3:4 shape (others are
+  // shown whole); square avatars crop anything that isn't square.
+  const frameCrops = Boolean(
+    shown && fillsFrame(shown) && cropsImage(shown, 3 / 4),
+  );
+  const canReposition = Boolean(shown && (frameCrops || cropsImage(shown, 1)));
 
   function select(index: number) {
     setSelectedId(images[index]?.imageId ?? null);
+    setRepositioning(null);
+  }
+
+  async function saveCrop(imageId: string, crop: ImageCrop) {
+    const saved = await run("Saving...", () =>
+      updateGalleryImage(projectSlug, entitySlug, imageId, { crop }),
+    );
+    if (saved) setRepositioning(null);
   }
 
   /**
@@ -248,7 +282,21 @@ export function EntityGallery({
             captionShown ? "rounded-t-[11px]" : "rounded-[11px]",
           )}
         >
-          {shown ? (
+          {shown && cropDraft && frameCrops ? (
+            <>
+              <CropSurface
+                image={shown}
+                crop={cropDraft}
+                onChange={(crop) =>
+                  setRepositioning({ imageId: shown.imageId, crop })
+                }
+                sizes="19rem"
+                label="Image position in the gallery frame"
+                describedBy={cropHintId}
+              />
+              {busy && <BusyOverlay label={busy} />}
+            </>
+          ) : shown ? (
             <GalleryStage
               images={images}
               index={shownIndex}
@@ -337,7 +385,21 @@ export function EntityGallery({
               void addFiles(files);
             }}
           />
-          {shown && (
+          {shown && cropDraft && (
+            <RepositionPanel
+              image={shown}
+              crop={cropDraft}
+              hintId={cropHintId}
+              frameCrops={frameCrops}
+              busy={busy !== null}
+              onChange={(crop) =>
+                setRepositioning({ imageId: shown.imageId, crop })
+              }
+              onCancel={() => setRepositioning(null)}
+              onSave={() => void saveCrop(shown.imageId, cropDraft)}
+            />
+          )}
+          {shown && !cropDraft && (
             <GalleryEntryEditor
               key={shown.imageId}
               image={shown}
@@ -353,7 +415,7 @@ export function EntityGallery({
               }
             />
           )}
-          {shown && (
+          {shown && !cropDraft && (
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
                 variant="outline"
@@ -379,6 +441,22 @@ export function EntityGallery({
                 <Star />
                 {shown.isProfile ? "Profile image" : "Set as profile image"}
               </Button>
+              {canReposition && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy !== null}
+                  onClick={() =>
+                    setRepositioning({
+                      imageId: shown.imageId,
+                      crop: shown.crop,
+                    })
+                  }
+                >
+                  <Move />
+                  Reposition
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 size="icon-sm"
@@ -442,6 +520,76 @@ function BusyOverlay({ label }: { label: string }) {
   return (
     <div className="absolute inset-0 z-20 flex items-center justify-center bg-background/70 text-sm">
       {label}
+    </div>
+  );
+}
+
+/**
+ * Repositioning one image: a square preview of how avatars crop it, which
+ * the user can drag as well as the gallery frame above, and the buttons that
+ * save the position or leave it as it was.
+ */
+function RepositionPanel({
+  image,
+  crop,
+  hintId,
+  frameCrops,
+  busy,
+  onChange,
+  onCancel,
+  onSave,
+}: {
+  image: GalleryImage;
+  crop: ImageCrop;
+  hintId: string;
+  /** Whether the gallery frame above is draggable too. */
+  frameCrops: boolean;
+  busy: boolean;
+  onChange: (crop: ImageCrop) => void;
+  onCancel: () => void;
+  onSave: () => void;
+}) {
+  const centered = crop.x === CENTERED.x && crop.y === CENTERED.y;
+  return (
+    <div className="space-y-3">
+      <div className="flex items-start gap-3">
+        <div className="relative size-24 shrink-0 overflow-hidden rounded-lg border bg-muted">
+          <CropSurface
+            image={image}
+            crop={crop}
+            onChange={onChange}
+            sizes="96px"
+            label="Image position in square avatars"
+            describedBy={hintId}
+          />
+        </div>
+        <div className="space-y-1 text-xs text-muted-foreground">
+          <p className="text-sm font-medium text-foreground">Avatar preview</p>
+          <p id={hintId}>
+            {frameCrops
+              ? "Drag the image here or in the frame above, or use the arrow keys, to choose what stays in view."
+              : "Drag the image, or use the arrow keys, to choose what stays in view."}{" "}
+            Lists and search show this square.
+          </p>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="mr-auto"
+          disabled={busy || centered}
+          onClick={() => onChange(CENTERED)}
+        >
+          Center
+        </Button>
+        <Button variant="ghost" onClick={onCancel} disabled={busy}>
+          Cancel
+        </Button>
+        <Button onClick={onSave} disabled={busy}>
+          Save position
+        </Button>
+      </div>
     </div>
   );
 }

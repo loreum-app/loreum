@@ -18,6 +18,7 @@ const cap: GalleryImage = {
   caption: null,
   position: 0,
   isProfile: true,
+  crop: { x: 50, y: 50 },
   width: 400,
   height: 300,
   contentType: "image/png",

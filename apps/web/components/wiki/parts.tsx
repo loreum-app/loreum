@@ -180,6 +180,7 @@ export function EntityRow({
       >
         <EntityThumb
           imageUrl={entity.imageUrl}
+          imageCrop={entity.imageCrop}
           type={entity.type}
           itemType={entity.item?.itemType}
           builtInColor={typeColors[entity.type]}

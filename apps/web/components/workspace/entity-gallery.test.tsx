@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
   fireEvent,
@@ -24,6 +24,7 @@ function image(
     caption: null,
     position,
     isProfile: false,
+    crop: { x: 50, y: 50 },
     width: 300,
     height: 400,
     contentType: "image/png",
@@ -365,6 +366,97 @@ describe("EntityGallery", () => {
       { label: "Season 7" },
       { caption: "On Mandalore" },
     ]);
+  });
+
+  it("draws a repositioned image cropped where the user placed it", () => {
+    renderGallery(
+      [
+        image("img-1", 0, {
+          width: 300,
+          height: 450,
+          crop: { x: 50, y: 20 },
+        }),
+      ],
+      false,
+    );
+
+    expect(screen.getByRole("img")).toHaveStyle({
+      objectPosition: "50% 20%",
+    });
+  });
+
+  describe("repositioning", () => {
+    // jsdom lays nothing out: the avatar preview is given its real 96px size,
+    // so a 300×400 portrait overflows it by 32px vertically.
+    beforeEach(() => {
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+        DOMRect.fromRect({ width: 96, height: 96 }),
+      );
+      HTMLElement.prototype.setPointerCapture = vi.fn();
+    });
+
+    function dragAvatarDown(pixels: number) {
+      const avatar = screen.getByRole("group", {
+        name: "Image position in square avatars",
+      });
+      fireEvent.pointerDown(avatar, {
+        button: 0,
+        pointerId: 1,
+        clientX: 0,
+        clientY: 0,
+      });
+      fireEvent.pointerMove(avatar, {
+        pointerId: 1,
+        clientX: 0,
+        clientY: pixels,
+      });
+      fireEvent.pointerUp(avatar, { pointerId: 1 });
+    }
+
+    it("saves the position chosen by dragging the avatar preview", async () => {
+      const saved = [{ ...cloneWars, crop: { x: 50, y: 25 } }];
+      const fetchMock = vi.fn(async () => Response.json(saved));
+      vi.stubGlobal("fetch", fetchMock);
+      const onChange = renderGallery([cloneWars], true);
+
+      fireEvent.click(screen.getByRole("button", { name: "Reposition" }));
+      // Dragging down a quarter of the 32px overflow shows more of the top.
+      dragAvatarDown(8);
+      fireEvent.click(screen.getByRole("button", { name: "Save position" }));
+
+      await waitFor(() => expect(onChange).toHaveBeenCalledWith(saved));
+      const [url, init] = fetchMock.mock.calls[0] as unknown as [
+        string,
+        RequestInit,
+      ];
+      expect(url).toBe(
+        `${API_URL}/projects/gallery-world/entities/ahsoka/images/img-1`,
+      );
+      expect(JSON.parse(init.body as string)).toEqual({
+        crop: { x: 50, y: 25 },
+      });
+      expect(
+        await screen.findByRole("button", { name: "Reposition" }),
+      ).toBeInTheDocument();
+    });
+
+    it("discards an unsaved position on Cancel", () => {
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+      renderGallery([cloneWars], true);
+
+      fireEvent.click(screen.getByRole("button", { name: "Reposition" }));
+      dragAvatarDown(8);
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      fireEvent.click(screen.getByRole("button", { name: "Reposition" }));
+
+      expect(
+        screen
+          .getByRole("group", { name: "Image position in square avatars" })
+          .querySelector("img"),
+      ).toHaveStyle({ objectPosition: "50% 50%" });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
   });
 
   it("shows the new order right away and saves it when the shown image moves later", async () => {

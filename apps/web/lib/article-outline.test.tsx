@@ -130,6 +130,7 @@ describe("rendering an article with an outline", () => {
     itemTypeName: null,
     summary: null,
     imageUrl: null,
+    imageCrop: null,
   };
   const resolutions: ReferenceResolutions = {
     Saltmere: { status: "resolved", target: saltmere },

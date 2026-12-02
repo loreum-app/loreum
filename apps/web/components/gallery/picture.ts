@@ -6,7 +6,14 @@ import type { GalleryImage } from "@loreum/types";
  */
 export type GalleryPicture = Pick<
   GalleryImage,
-  "imageId" | "url" | "label" | "caption" | "isProfile" | "width" | "height"
+  | "imageId"
+  | "url"
+  | "label"
+  | "caption"
+  | "isProfile"
+  | "crop"
+  | "width"
+  | "height"
 >;
 
 /** The image's label, or "Image 2" for an unlabelled second image. */

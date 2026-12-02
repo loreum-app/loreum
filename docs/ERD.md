@@ -652,9 +652,13 @@ An image in an entity's gallery. Part of the entity's state: gallery changes are
 | `caption`   | String? (Text) |                                                         |
 | `position`  | Int            | Display order, 0 first                                  |
 | `isProfile` | Boolean        | The image lists, search, and avatars show               |
+| `cropX`     | Float          | Default 50. Horizontal object-position, 0 to 100        |
+| `cropY`     | Float          | Default 50. Vertical object-position, 0 to 100          |
 | `createdAt` | DateTime       |                                                         |
 
-**Indexes:** `[imageId]`; partial unique `entity_images_one_profile_per_entity` on `[entityId] WHERE isProfile` (created in SQL), so an entity has at most one profile image.
+**Indexes:** `[imageId]`; partial unique `entity_images_one_profile_per_entity` on `[entityId] WHERE isProfile` (created in SQL), so an entity has at most one profile image. A check constraint `entity_images_crop_range` keeps `cropX` and `cropY` between 0 and 100.
+
+**Crop:** one `cropX`/`cropY` pair positions the image in every frame that crops it (square avatars, the 3:4 gallery frame); a frame that crops only one axis uses only that value. Responses report it as the entry's `crop` and, for the profile image, as the entity's `imageCrop`.
 
 **Entity.imageUrl:** the stored column holds only an external URL set directly through the API or MCP. The image an entity shows is computed when a response is written, by one helper (`effectiveImageUrl` and `EntityImageUrls` in `apps/api/src/images/entity-image-urls.ts`) that every read path uses: entity lists and records, the public wiki, reference previews, and MCP. The profile image wins, and its URL is built from the current `PUBLIC_API_URL`; without one, the stored external URL is shown. Setting an external URL clears the profile flag, so the latest choice is what shows. Nothing URL-shaped about uploads is stored, and ledger snapshots hold image ids, so changing the API's public URL changes every returned URL without touching data.
 

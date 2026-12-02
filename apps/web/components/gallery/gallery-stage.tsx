@@ -2,6 +2,7 @@
 
 import { useRef, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Expand } from "lucide-react";
+import { cropStyle } from "@/lib/image-crop";
 import { responsiveImage } from "@/lib/images";
 import { cn } from "@/lib/utils";
 import {
@@ -105,6 +106,7 @@ export function GalleryStage({
           "absolute inset-0 size-full select-none",
           fillsFrame(shown) ? "object-cover" : "object-contain",
         )}
+        style={fillsFrame(shown) ? cropStyle(shown.crop) : undefined}
       />
       <button
         type="button"

@@ -14,6 +14,7 @@ function image(
     label: null,
     caption: null,
     isProfile: false,
+    crop: { x: 50, y: 50 },
     width: 300,
     height: 400,
     ...extra,
@@ -27,7 +28,14 @@ const gallery = [
 
 describe("InfoboxGallery", () => {
   it("steps to the next image and shows its caption", () => {
-    render(<InfoboxGallery gallery={gallery} imageUrl={null} name="Ahsoka" />);
+    render(
+      <InfoboxGallery
+        gallery={gallery}
+        imageUrl={null}
+        imageCrop={null}
+        name="Ahsoka"
+      />,
+    );
 
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
       "Clone Wars (profile image)",
@@ -45,7 +53,14 @@ describe("InfoboxGallery", () => {
   });
 
   it("opens the shown image in the full-size viewer", async () => {
-    render(<InfoboxGallery gallery={gallery} imageUrl={null} name="Ahsoka" />);
+    render(
+      <InfoboxGallery
+        gallery={gallery}
+        imageUrl={null}
+        imageCrop={null}
+        name="Ahsoka"
+      />,
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "View full size" }));
 

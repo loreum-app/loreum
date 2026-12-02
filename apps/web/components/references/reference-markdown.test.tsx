@@ -15,6 +15,7 @@ function target(over: Partial<ReferenceTarget>): ReferenceTarget {
     itemTypeName: null,
     summary: null,
     imageUrl: null,
+    imageCrop: null,
     ...over,
   };
 }

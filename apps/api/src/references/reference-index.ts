@@ -426,7 +426,10 @@ export async function targetsByKeys(
       itemTypeSlug: e.itemTypeSlug,
       itemTypeName: e.itemTypeName,
       summary: e.summary,
+      // The stored URL; callers replace both with the profile image's via
+      // EntityImageUrls.resolve.
       imageUrl: e.imageUrl,
+      imageCrop: null,
     });
   }
   for (const a of lore) {
@@ -441,6 +444,7 @@ export async function targetsByKeys(
       itemTypeName: null,
       summary: null,
       imageUrl: null,
+      imageCrop: null,
     });
   }
   for (const ev of events) {
@@ -455,6 +459,7 @@ export async function targetsByKeys(
       itemTypeName: null,
       summary: ev.description,
       imageUrl: null,
+      imageCrop: null,
     });
   }
   return byKey;

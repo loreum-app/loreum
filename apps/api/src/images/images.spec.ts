@@ -361,6 +361,7 @@ describe("Image uploads and entity galleries (integration)", () => {
           caption: null,
           position: 0,
           isProfile: true,
+          crop: { x: 50, y: 50 },
           width: 3,
           height: 2,
           contentType: "image/png",
@@ -373,6 +374,7 @@ describe("Image uploads and entity galleries (integration)", () => {
           caption: "Older, on Lothal",
           position: 1,
           isProfile: false,
+          crop: { x: 50, y: 50 },
           width: 3,
           height: 2,
           contentType: "image/gif",
@@ -382,6 +384,7 @@ describe("Image uploads and entity galleries (integration)", () => {
       expect(await imageUrlOf(slug)).toBe(`${API}/images/${first}`);
       const entity = await call("get", `/entities/${slug}`).expect(200);
       expect(entity.body.gallery).toEqual(gallery);
+      expect(entity.body.imageCrop).toEqual({ x: 50, y: 50 });
       // The URL is computed when read; the column keeps external URLs only.
       const stored = await prisma.entity.findFirstOrThrow({ where: { slug } });
       expect(stored.imageUrl).toBeNull();
@@ -455,6 +458,72 @@ describe("Image uploads and entity galleries (integration)", () => {
         [b, 2, "Turnaround"],
       ]);
       expect(res.body[2].caption).toBe("Front, side, back");
+    });
+
+    it("positions an image in its frame and shows the profile image's position wherever the entity appears", async () => {
+      const ahsoka = await createCharacter("Ahsoka");
+      const anakin = await createCharacter("Anakin");
+      const [profile, other] = [await uploaded(), await uploaded()];
+      await addToGallery(ahsoka, profile);
+      await addToGallery(ahsoka, other);
+      await call("post", "/relationships", {
+        sourceEntitySlug: anakin,
+        targetEntitySlug: ahsoka,
+        label: "Mentor of",
+      }).expect(201);
+
+      const res = await call("patch", `/entities/${ahsoka}/images/${profile}`, {
+        crop: { x: 50, y: 20.04 },
+      }).expect(200);
+
+      expect(
+        res.body.map((g: { imageId: string; crop: object }) => [
+          g.imageId,
+          g.crop,
+        ]),
+      ).toEqual([
+        [profile, { x: 50, y: 20 }],
+        [other, { x: 50, y: 50 }],
+      ]);
+      const entity = await call("get", `/entities/${ahsoka}`).expect(200);
+      expect(entity.body.imageCrop).toEqual({ x: 50, y: 20 });
+      const list = await call("get", "/entities?type=CHARACTER").expect(200);
+      expect(
+        list.body.map((e: { name: string; imageCrop: unknown }) => [
+          e.name,
+          e.imageCrop,
+        ]),
+      ).toEqual(
+        expect.arrayContaining([
+          ["Ahsoka", { x: 50, y: 20 }],
+          ["Anakin", null],
+        ]),
+      );
+      await setVisibility("PUBLIC");
+      const relationships = await request(app.getHttpServer())
+        .get(`/v1/worlds/${projectSlug}/relationships`)
+        .expect(200);
+      expect(relationships.body).toMatchObject([
+        {
+          sourceEntity: { name: "Anakin", imageCrop: null },
+          targetEntity: { name: "Ahsoka", imageCrop: { x: 50, y: 20 } },
+        },
+      ]);
+    });
+
+    it("refuses a crop outside 0 to 100 and leaves the image as it was", async () => {
+      const slug = await createCharacter("Ahsoka");
+      const id = await uploaded();
+      await addToGallery(slug, id);
+
+      for (const crop of [{ x: 50, y: 101 }, { x: -1, y: 50 }, { x: "top" }]) {
+        await call("patch", `/entities/${slug}/images/${id}`, { crop }).expect(
+          400,
+        );
+      }
+
+      const gallery = await call("get", `/entities/${slug}/images`).expect(200);
+      expect(gallery.body[0].crop).toEqual({ x: 50, y: 50 });
     });
 
     it("refuses an order that leaves out an image", async () => {
@@ -598,6 +667,29 @@ describe("Image uploads and entity galleries (integration)", () => {
         [b, 1, false],
       ]);
       expect(await imageUrlOf(slug)).toBe(`${API}/images/${a}`);
+    });
+
+    it("records repositioning an image as its own change, which undo reverses", async () => {
+      const slug = await createCharacter("Han");
+      const id = await uploaded();
+      await addToGallery(slug, id, { label: "Bespin" });
+      await call("patch", `/entities/${slug}/images/${id}`, {
+        crop: { x: 50, y: 15 },
+      }).expect(200);
+
+      const entry = (await latestEntry(slug)) as Awaited<
+        ReturnType<typeof latestEntry>
+      > & { summary: string };
+      expect(entry.beforeData.images).toEqual(["1. Bespin (profile)"]);
+      expect(entry.afterData.images).toEqual([
+        "1. Bespin (crop 50%, 15%) (profile)",
+      ]);
+      expect(entry.summary).toBe("Repositioned image 'Bespin' in its frame");
+
+      await call("post", `/history/${entry.id}/undo`).expect(200);
+
+      const gallery = await call("get", `/entities/${slug}/images`).expect(200);
+      expect(gallery.body[0].crop).toEqual({ x: 50, y: 50 });
     });
 
     it("brings the gallery back when an entity deletion is undone", async () => {
@@ -781,6 +873,9 @@ describe("Image uploads and entity galleries (integration)", () => {
       const slug = await createCharacter("Ahsoka");
       const id = await uploaded();
       await addToGallery(slug, id, { label: "Clone Wars", caption: "Padawan" });
+      await call("patch", `/entities/${slug}/images/${id}`, {
+        crop: { x: 30, y: 50 },
+      }).expect(200);
       await setVisibility("PUBLIC");
 
       const res = await request(app.getHttpServer())
@@ -788,6 +883,7 @@ describe("Image uploads and entity galleries (integration)", () => {
         .expect(200);
 
       expect(res.body.imageUrl).toBe(`${API}/images/${id}`);
+      expect(res.body.imageCrop).toEqual({ x: 30, y: 50 });
       expect(res.body.gallery).toEqual([
         {
           imageId: id,
@@ -795,6 +891,7 @@ describe("Image uploads and entity galleries (integration)", () => {
           label: "Clone Wars",
           caption: "Padawan",
           isProfile: true,
+          crop: { x: 30, y: 50 },
           width: 3,
           height: 2,
         },

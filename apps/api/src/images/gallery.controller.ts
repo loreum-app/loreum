@@ -77,7 +77,7 @@ export class GalleryController {
   @Patch(":imageId")
   @ApiOperation({
     summary:
-      "Change a gallery image's label or caption, or make it the profile image",
+      "Change a gallery image's label, caption, or crop, or make it the profile image",
   })
   async update(
     @Param("projectSlug") projectSlug: string,

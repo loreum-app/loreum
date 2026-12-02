@@ -75,6 +75,7 @@ export function EntityLink({
         <PreviewCardContent className="flex gap-3 text-left shadow-[0_18px_50px_-20px_color-mix(in_oklch,var(--signal)_40%,transparent)]">
           <EntityThumb
             imageUrl={preview.imageUrl}
+            imageCrop={preview.imageCrop}
             type={preview.entityType}
             size="md"
           />

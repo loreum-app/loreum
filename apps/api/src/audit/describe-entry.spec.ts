@@ -694,6 +694,42 @@ describe("describeEntry", () => {
       ]);
     });
 
+    it("reports an image repositioned in its frame, keeping its caption", () => {
+      expect(
+        galleryUpdate(
+          ["1. Box: Front view (profile)", "2. Kumar"],
+          ["1. Box: Front view (crop 50%, 15%) (profile)", "2. Kumar"],
+        ),
+      ).toEqual({
+        record: { kind: "character", name: "Brother Ostin" },
+        summary: "Repositioned image 'Box' in its frame",
+        changes: [
+          {
+            kind: "other",
+            field: "images",
+            label: "Gallery",
+            summary: "Repositioned image 'Box' in its frame",
+          },
+        ],
+      });
+    });
+
+    it("reports an image moved back to the center", () => {
+      expect(
+        galleryUpdate(
+          ["1. Untitled image (crop 20.5%, 50%)"],
+          ["1. Untitled image"],
+        ).changes,
+      ).toEqual([
+        {
+          kind: "other",
+          field: "images",
+          label: "Gallery",
+          summary: "Centered an untitled image",
+        },
+      ]);
+    });
+
     it("reports a reorder of the same images", () => {
       expect(
         galleryUpdate(
