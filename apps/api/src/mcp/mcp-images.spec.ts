@@ -1,0 +1,735 @@
+import { INestApplication } from "@nestjs/common";
+import { TestingModule } from "@nestjs/testing";
+import request from "supertest";
+import sharp from "sharp";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  beforeEach,
+  afterEach,
+  afterAll,
+  vi,
+} from "vitest";
+import {
+  createTestApp,
+  createAuthenticatedUser,
+  cleanDatabase,
+} from "../test/helpers";
+import { TestMcpClient } from "../test/mcp-client";
+import { InMemoryImageStorage } from "../test/in-memory-image-storage";
+import { PrismaService } from "../prisma/prisma.service";
+import { ApiKeysService } from "../api-keys/api-keys.service";
+import {
+  REMOTE_IMAGE_TRANSPORT,
+  RemoteImageTransport,
+  RemoteResponse,
+} from "../images/remote-image";
+
+// A 3 x 2 pixel PNG.
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAFElEQVR4nGM8ISfHAAZMEIqBgQEAEy4BCM4gtFgAAAAASUVORK5CYII=",
+  "base64",
+);
+
+const API = "http://localhost:3021/v1";
+
+const IMAGE_ADDRESS = "93.184.215.14";
+
+describe("MCP image and gallery tools (integration)", () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let module: TestingModule;
+  let storage: InMemoryImageStorage;
+  let transport: RemoteImageTransport;
+  let projectSlug: string;
+  let session: { cookie: string; csrfToken: string };
+  let rw: TestMcpClient;
+  let ro: TestMcpClient;
+
+  beforeAll(async () => {
+    const created = await createTestApp();
+    ({ app, prisma, module } = created);
+    storage = created.imageStorage as InMemoryImageStorage;
+    transport = module.get<RemoteImageTransport>(REMOTE_IMAGE_TRANSPORT);
+  });
+
+  beforeEach(async () => {
+    await cleanDatabase(prisma);
+    storage.objects.clear();
+    const auth = await createAuthenticatedUser(prisma, module, {
+      email: "mcp-images@example.com",
+    });
+    session = { cookie: auth.cookie, csrfToken: auth.csrfToken };
+    const res = await rest("post", "/v1/projects", { name: "Gallery World" });
+    projectSlug = res.body.slug;
+
+    const keys = module.get(ApiKeysService);
+    const readWrite = await keys.create(res.body.id, auth.user.id, {
+      name: "rw",
+      permissions: "READ_WRITE",
+    });
+    const readOnly = await keys.create(res.body.id, auth.user.id, {
+      name: "ro",
+      permissions: "READ_ONLY",
+    });
+    rw = new TestMcpClient(app, `/v1/mcp/${projectSlug}`, readWrite.key);
+    ro = new TestMcpClient(app, `/v1/mcp/${projectSlug}`, readOnly.key);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await cleanDatabase(prisma);
+    await app.close();
+  });
+
+  function rest(
+    method: "get" | "post",
+    path: string,
+    body?: object,
+  ): Promise<request.Response> {
+    const req = request(app.getHttpServer())
+      [method](path)
+      .set("Cookie", session.cookie)
+      .set("x-csrf-token", session.csrfToken);
+    return body ? req.send(body) : req;
+  }
+
+  function response(status: number, body: Buffer[] = []): RemoteResponse {
+    return {
+      status,
+      location: null,
+      body: (async function* () {
+        yield* body;
+      })(),
+      discard: () => {},
+    };
+  }
+
+  /** Stands in for DNS and the remote servers; the fetcher's checks stay real. */
+  function serve(
+    dns: Record<string, string[]>,
+    pages: Record<string, RemoteResponse>,
+  ) {
+    vi.spyOn(transport, "resolve").mockImplementation(
+      async (host) => dns[host] ?? [],
+    );
+    return vi
+      .spyOn(transport, "get")
+      .mockImplementation(async (url) => pages[url.href] ?? response(404));
+  }
+
+  async function uploadPng(): Promise<string> {
+    const res = await rw.call<{ id: string }>("upload_image", {
+      data: PNG.toString("base64"),
+    });
+    expect(res.ok, res.text).toBe(true);
+    return res.data.id;
+  }
+
+  async function createCharacter(name: string): Promise<string> {
+    const res = await rw.call<{ slug: string }>("create_entity", {
+      type: "CHARACTER",
+      name,
+    });
+    expect(res.ok, res.text).toBe(true);
+    return res.data.slug;
+  }
+
+  describe("upload_image", () => {
+    it("stores base64 PNG bytes as a project image", async () => {
+      const res = await rw.call<{ id: string }>("upload_image", {
+        data: PNG.toString("base64"),
+      });
+
+      expect(res.ok, res.text).toBe(true);
+      expect(res.data).toEqual({
+        id: res.data.id,
+        url: `${API}/images/${res.data.id}`,
+        width: 3,
+        height: 2,
+        contentType: "image/png",
+        byteSize: PNG.byteLength,
+      });
+      const stored = await prisma.image.findUniqueOrThrow({
+        where: { id: res.data.id },
+      });
+      expect(storage.objects.get(stored.storageKey)?.body).toEqual(PNG);
+    });
+
+    it("accepts a base64 data URL", async () => {
+      const res = await rw.call<{ contentType: string }>("upload_image", {
+        data: `data:image/png;base64,${PNG.toString("base64")}`,
+      });
+
+      expect(res.ok, res.text).toBe(true);
+      expect(res.data.contentType).toBe("image/png");
+    });
+
+    it("accepts a base64 image larger than the API's default JSON body limit", async () => {
+      const noise = await sharp({
+        create: {
+          width: 256,
+          height: 256,
+          channels: 3,
+          background: "#000000",
+          noise: { type: "gaussian", mean: 128, sigma: 40 },
+        },
+      })
+        .png()
+        .toBuffer();
+      expect(noise.byteLength).toBeGreaterThan(150 * 1024);
+
+      const res = await rw.call<{ byteSize: number; width: number }>(
+        "upload_image",
+        { data: noise.toString("base64") },
+      );
+
+      expect(res.ok, res.text).toBe(true);
+      expect(res.data).toMatchObject({
+        byteSize: noise.byteLength,
+        width: 256,
+      });
+    });
+
+    it("refuses data that is not base64", async () => {
+      const res = await rw.call<{ error: string }>("upload_image", {
+        data: "this is not base64!",
+      });
+
+      expect(res.ok).toBe(false);
+      expect(res.data).toEqual({
+        error: "data must be the image's bytes encoded as base64.",
+      });
+      expect(await prisma.image.count()).toBe(0);
+    });
+
+    it("refuses base64 bytes that are not an image", async () => {
+      const res = await rw.call<{ error: string }>("upload_image", {
+        data: Buffer.from("<svg onload=alert(1)>").toString("base64"),
+      });
+
+      expect(res.ok).toBe(false);
+      expect(res.data).toEqual({
+        error: "Upload a PNG, JPEG, WebP, or GIF image.",
+      });
+      expect(await prisma.image.count()).toBe(0);
+    });
+
+    it("refuses a call with both url and data, and one with neither", async () => {
+      const both = await rw.call<{ error: string }>("upload_image", {
+        url: "https://img.example/a.png",
+        data: PNG.toString("base64"),
+      });
+      const neither = await rw.call<{ error: string }>("upload_image", {});
+
+      expect(both.data).toEqual({
+        error: "Pass either url or data, not both.",
+      });
+      expect(neither.data).toEqual({
+        error: "Pass either url or data, not both.",
+      });
+    });
+
+    it("downloads an image from a public https URL, following a redirect", async () => {
+      const get = serve(
+        { "img.example": [IMAGE_ADDRESS] },
+        {
+          "https://img.example/old.png": {
+            ...response(301),
+            location: "/new.png",
+          },
+          "https://img.example/new.png": response(200, [
+            PNG.subarray(0, 10),
+            PNG.subarray(10),
+          ]),
+        },
+      );
+
+      const res = await rw.call<{ id: string }>("upload_image", {
+        url: "https://img.example/old.png",
+      });
+
+      expect(res.ok, res.text).toBe(true);
+      expect(res.data).toEqual({
+        id: res.data.id,
+        url: `${API}/images/${res.data.id}`,
+        width: 3,
+        height: 2,
+        contentType: "image/png",
+        byteSize: PNG.byteLength,
+      });
+      expect(
+        get.mock.calls.map(([url, address]) => [url.href, address]),
+      ).toEqual([
+        ["https://img.example/old.png", IMAGE_ADDRESS],
+        ["https://img.example/new.png", IMAGE_ADDRESS],
+      ]);
+    });
+
+    it("refuses an http URL without connecting", async () => {
+      const get = serve({ "img.example": [IMAGE_ADDRESS] }, {});
+
+      const res = await rw.call<{ error: string }>("upload_image", {
+        url: "http://img.example/a.png",
+      });
+
+      expect(res.ok).toBe(false);
+      expect(res.data).toEqual({ error: "Only https URLs can be fetched." });
+      expect(get).not.toHaveBeenCalled();
+    });
+
+    it("refuses a host that resolves to a private address without connecting", async () => {
+      const get = serve({ "intranet.example": ["10.0.0.5"] }, {});
+
+      const res = await rw.call<{ error: string }>("upload_image", {
+        url: "https://intranet.example/a.png",
+      });
+
+      expect(res.ok).toBe(false);
+      expect(res.data).toEqual({
+        error:
+          "The image URL leads to a private or reserved network address, which cannot be fetched.",
+      });
+      expect(get).not.toHaveBeenCalled();
+    });
+
+    it("refuses a URL that names a loopback address", async () => {
+      const get = serve({}, {});
+
+      const res = await rw.call<{ error: string }>("upload_image", {
+        url: "https://[::ffff:127.0.0.1]/a.png",
+      });
+
+      expect(res.data).toEqual({
+        error:
+          "The image URL leads to a private or reserved network address, which cannot be fetched.",
+      });
+      expect(get).not.toHaveBeenCalled();
+    });
+
+    it("refuses a redirect to a private address without following it", async () => {
+      const get = serve(
+        {
+          "img.example": [IMAGE_ADDRESS],
+          "metadata.example": ["169.254.169.254"],
+        },
+        {
+          "https://img.example/a.png": {
+            ...response(302),
+            location: "https://metadata.example/latest",
+          },
+        },
+      );
+
+      const res = await rw.call<{ error: string }>("upload_image", {
+        url: "https://img.example/a.png",
+      });
+
+      expect(res.data).toEqual({
+        error:
+          "The image URL leads to a private or reserved network address, which cannot be fetched.",
+      });
+      expect(get.mock.calls.map(([url]) => url.href)).toEqual([
+        "https://img.example/a.png",
+      ]);
+      expect(await prisma.image.count()).toBe(0);
+    });
+
+    it("stops reading a body larger than 8 MB", async () => {
+      const megabyte = Buffer.alloc(1024 * 1024);
+      const chunks: Buffer[] = [PNG, ...Array<Buffer>(9).fill(megabyte)];
+      let read = 0;
+      serve(
+        { "img.example": [IMAGE_ADDRESS] },
+        {
+          "https://img.example/huge.png": {
+            ...response(200),
+            body: (async function* () {
+              for (const chunk of chunks) {
+                read++;
+                yield chunk;
+              }
+            })(),
+          },
+        },
+      );
+
+      const res = await rw.call<{ error: string }>("upload_image", {
+        url: "https://img.example/huge.png",
+      });
+
+      expect(res.data).toEqual({ error: "Images can be at most 8 MB." });
+      // The PNG header plus 8 MB fits; the ninth megabyte crosses the cap.
+      expect(read).toBe(9);
+      expect(await prisma.image.count()).toBe(0);
+    });
+
+    it("refuses downloaded bytes that are not an image, whatever the server calls them", async () => {
+      serve(
+        { "img.example": [IMAGE_ADDRESS] },
+        {
+          "https://img.example/a.png": response(200, [
+            Buffer.from("<html>Not found</html>"),
+          ]),
+        },
+      );
+
+      const res = await rw.call<{ error: string }>("upload_image", {
+        url: "https://img.example/a.png",
+      });
+
+      expect(res.data).toEqual({
+        error: "Upload a PNG, JPEG, WebP, or GIF image.",
+      });
+      expect(await prisma.image.count()).toBe(0);
+    });
+  });
+
+  describe("gallery tools", () => {
+    it("adds, edits, reorders, and removes images, matching the REST gallery", async () => {
+      const slug = await createCharacter("Ahsoka");
+      const [a, b] = [await uploadPng(), await uploadPng()];
+
+      expect(
+        (await rw.call("add_gallery_image", { entitySlug: slug, imageId: a }))
+          .ok,
+      ).toBe(true);
+      const added = await rw.call("add_gallery_image", {
+        entitySlug: slug,
+        imageId: b,
+        label: "Rebels",
+        caption: "On Lothal",
+        crop: { x: 20, y: 80 },
+      });
+      expect(added.ok, added.text).toBe(true);
+
+      const updated = await rw.call("update_gallery_image", {
+        entitySlug: slug,
+        imageId: b,
+        isProfile: true,
+        label: "Rebels era",
+      });
+      expect(updated.ok, updated.text).toBe(true);
+
+      const reordered = await rw.call("reorder_gallery", {
+        entitySlug: slug,
+        imageIds: [b, a],
+      });
+      expect(reordered.ok, reordered.text).toBe(true);
+
+      const entry = (imageId: string, fields: object) => ({
+        imageId,
+        url: `${API}/images/${imageId}`,
+        width: 3,
+        height: 2,
+        contentType: "image/png",
+        byteSize: PNG.byteLength,
+        ...fields,
+      });
+      // jsonResult drops null fields, so a cleared label is absent.
+      expect(reordered.data).toEqual([
+        entry(b, {
+          label: "Rebels era",
+          caption: "On Lothal",
+          position: 0,
+          isProfile: true,
+          crop: { x: 20, y: 80 },
+        }),
+        entry(a, { position: 1, isProfile: false, crop: { x: 50, y: 50 } }),
+      ]);
+
+      const viaRest = await rest(
+        "get",
+        `/v1/projects/${projectSlug}/entities/${slug}/images`,
+      );
+      expect(viaRest.body).toEqual([
+        entry(b, {
+          label: "Rebels era",
+          caption: "On Lothal",
+          position: 0,
+          isProfile: true,
+          crop: { x: 20, y: 80 },
+        }),
+        entry(a, {
+          label: null,
+          caption: null,
+          position: 1,
+          isProfile: false,
+          crop: { x: 50, y: 50 },
+        }),
+      ]);
+
+      const removed = await rw.call("remove_gallery_image", {
+        entitySlug: slug,
+        imageId: b,
+      });
+      expect(removed.ok, removed.text).toBe(true);
+      expect(removed.data).toEqual([
+        entry(a, { position: 0, isProfile: true, crop: { x: 50, y: 50 } }),
+      ]);
+    });
+
+    it("records each gallery change in history as an edit by the API key", async () => {
+      const slug = await createCharacter("Han");
+      const id = await uploadPng();
+      await rw.call("add_gallery_image", {
+        entitySlug: slug,
+        imageId: id,
+        label: "Bespin",
+      });
+      await rw.call("update_gallery_image", {
+        entitySlug: slug,
+        imageId: id,
+        crop: { x: 50, y: 15 },
+      });
+      const entity = await prisma.entity.findFirstOrThrow({ where: { slug } });
+
+      const history = await rest(
+        "get",
+        `/v1/projects/${projectSlug}/history?targetModel=Entity&targetId=${entity.id}`,
+      );
+
+      expect(
+        (
+          history.body.entries as {
+            operation: string;
+            actorType: string;
+            summary: string;
+            beforeData: { images?: string[] } | null;
+            afterData: { images?: string[] } | null;
+          }[]
+        ).map((e) => ({
+          operation: e.operation,
+          actorType: e.actorType,
+          summary: e.summary,
+          before: e.beforeData?.images,
+          after: e.afterData?.images,
+        })),
+      ).toEqual([
+        {
+          operation: "UPDATE",
+          actorType: "api_key",
+          summary: "Repositioned image 'Bespin' in its frame",
+          before: ["1. Bespin (profile)"],
+          after: ["1. Bespin (crop 50%, 15%) (profile)"],
+        },
+        {
+          operation: "UPDATE",
+          actorType: "api_key",
+          summary: "Added image 'Bespin' to the gallery",
+          before: [],
+          after: ["1. Bespin (profile)"],
+        },
+        {
+          operation: "CREATE",
+          actorType: "api_key",
+          summary: "Created character Han",
+          before: undefined,
+          after: [],
+        },
+      ]);
+    });
+
+    it("shows gallery ids, labels, captions, profile, and crop in get_entity", async () => {
+      const slug = await createCharacter("Leia");
+      const id = await uploadPng();
+      await rw.call("add_gallery_image", {
+        entitySlug: slug,
+        imageId: id,
+        label: "Hoth",
+        caption: "Echo Base",
+      });
+
+      const res = await ro.call<{ imageUrl: string; gallery: unknown[] }>(
+        "get_entity",
+        { entitySlug: slug },
+      );
+
+      expect(res.ok, res.text).toBe(true);
+      expect(res.data.imageUrl).toBe(`${API}/images/${id}`);
+      expect(res.data.gallery).toEqual([
+        {
+          imageId: id,
+          url: `${API}/images/${id}`,
+          label: "Hoth",
+          caption: "Echo Base",
+          position: 0,
+          isProfile: true,
+          crop: { x: 50, y: 50 },
+          width: 3,
+          height: 2,
+          contentType: "image/png",
+          byteSize: PNG.byteLength,
+        },
+      ]);
+    });
+
+    it("refuses a crop outside 0 to 100", async () => {
+      const slug = await createCharacter("Rex");
+      const id = await uploadPng();
+
+      const res = await rw.call("add_gallery_image", {
+        entitySlug: slug,
+        imageId: id,
+        crop: { x: 120, y: 50 },
+      });
+
+      expect(res.ok).toBe(false);
+      const gallery = await rest(
+        "get",
+        `/v1/projects/${projectSlug}/entities/${slug}/images`,
+      );
+      expect(gallery.body).toEqual([]);
+    });
+
+    it("refuses an order that leaves out an image", async () => {
+      const slug = await createCharacter("Ezra");
+      const [a, b] = [await uploadPng(), await uploadPng()];
+      await rw.call("add_gallery_image", { entitySlug: slug, imageId: a });
+      await rw.call("add_gallery_image", { entitySlug: slug, imageId: b });
+
+      const res = await rw.call("reorder_gallery", {
+        entitySlug: slug,
+        imageIds: [b],
+      });
+
+      expect(res.data).toEqual({
+        error:
+          "Send every image in the gallery exactly once, in the new order.",
+      });
+    });
+  });
+
+  describe("read-only credentials", () => {
+    const IMAGE_WRITE_TOOLS = [
+      "upload_image",
+      "add_gallery_image",
+      "update_gallery_image",
+      "reorder_gallery",
+      "remove_gallery_image",
+      "update_timeline_config",
+    ];
+
+    it("offers the image, gallery, and timeline calendar tools only to read-write credentials", async () => {
+      const readWrite = await rw.listTools();
+      const readOnly = await ro.listTools();
+
+      expect(readWrite).toEqual(expect.arrayContaining(IMAGE_WRITE_TOOLS));
+      expect(readOnly.filter((t) => IMAGE_WRITE_TOOLS.includes(t))).toEqual([]);
+    });
+
+    it("refuses an upload from a read-only credential and stores nothing", async () => {
+      const res = await ro.call("upload_image", {
+        data: PNG.toString("base64"),
+      });
+
+      expect(res.ok).toBe(false);
+      expect(await prisma.image.count()).toBe(0);
+    });
+
+    it("marks only upload_image as reaching outside the world", async () => {
+      const tools = await rw.listToolsFull();
+      const openWorld = tools
+        .filter((t) => t.annotations?.openWorldHint)
+        .map((t) => t.name);
+
+      expect(openWorld).toEqual(["upload_image"]);
+    });
+  });
+
+  describe("update_timeline_config", () => {
+    it("switches to a custom calendar and get_project's date guide follows", async () => {
+      const res = await rw.call("update_timeline_config", {
+        mode: "custom",
+        start: 35000,
+        end: 36000,
+        labelPrefix: "Year ",
+        labelSuffix: " AE",
+      });
+
+      expect(res.ok, res.text).toBe(true);
+      const dateGuide =
+        'Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number between 35000 and 36000; the gantt ignores the date string, so set date to the display label, e.g. "Year 35000 AE". Eras: startDate and endDate are numbers on the same scale.';
+      expect(res.data).toEqual({
+        mode: "custom",
+        start: 35000,
+        end: 36000,
+        labelPrefix: "Year ",
+        labelSuffix: " AE",
+        dateGuide,
+      });
+
+      const project = await ro.call<{ timeline: unknown }>("get_project");
+      expect(project.data.timeline).toEqual(res.data);
+    });
+
+    it("changes only the fields passed and clears a field set to null", async () => {
+      await rw.call("update_timeline_config", {
+        mode: "custom",
+        start: 0,
+        end: 500,
+        labelPrefix: "Year ",
+      });
+
+      const res = await rw.call("update_timeline_config", {
+        end: 900,
+        labelPrefix: null,
+      });
+
+      expect(res.ok, res.text).toBe(true);
+      expect(res.data).toEqual({
+        mode: "custom",
+        start: 0,
+        end: 900,
+        dateGuide:
+          'Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number between 0 and 900; the gantt ignores the date string, so set date to the display label, e.g. "0". Eras: startDate and endDate are numbers on the same scale.',
+      });
+    });
+
+    it("refuses a start that is not before the end, counting the stored end", async () => {
+      await rw.call("update_timeline_config", { start: 2000, end: 2100 });
+
+      const res = await rw.call("update_timeline_config", { start: 2100 });
+
+      expect(res.data).toEqual({
+        error: "The timeline start (2100) must be less than its end (2100).",
+      });
+      const project = await ro.call<{ timeline: object }>("get_project");
+      expect(project.data.timeline).toMatchObject({ start: 2000, end: 2100 });
+    });
+
+    it("refuses a mode that is not standard or custom", async () => {
+      const res = await rw.call("update_timeline_config", { mode: "lunar" });
+
+      expect(res.ok).toBe(false);
+      const project = await ro.call<{ timeline: object }>("get_project");
+      expect(project.data.timeline).toMatchObject({ mode: "standard" });
+    });
+
+    it("records the change in the world's history", async () => {
+      await rw.call("update_timeline_config", { mode: "custom" });
+      const project = await prisma.project.findFirstOrThrow({
+        where: { slug: projectSlug },
+      });
+
+      const history = await rest(
+        "get",
+        `/v1/projects/${projectSlug}/history?targetModel=Project&targetId=${project.id}`,
+      );
+
+      expect(
+        (
+          history.body.entries as { operation: string; actorType: string }[]
+        ).map((e) => [e.operation, e.actorType]),
+      ).toEqual([
+        ["UPDATE", "api_key"],
+        ["CREATE", "user"],
+      ]);
+    });
+  });
+});

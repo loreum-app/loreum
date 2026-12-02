@@ -24,6 +24,9 @@ import { ErasService } from "../timeline/eras.service";
 import { TagsService } from "../tags/tags.service";
 import { SearchService } from "../search/search.service";
 import { StyleGuideService } from "../style-guide/style-guide.service";
+import { ImagesService } from "../images/images.service";
+import { GalleryService } from "../images/gallery.service";
+import { RemoteImageFetcher } from "../images/remote-image";
 import { AppConfig } from "../config/app.config";
 import { McpAuthContext } from "../oauth/oauth.types";
 import { mcpContextFromAuthInfo } from "./mcp-auth.guard";
@@ -33,6 +36,7 @@ import {
   registerProjectWriteTools,
 } from "./tools/project.tools";
 import { registerEntityTools } from "./tools/entity.tools";
+import { registerImageTools } from "./tools/image.tools";
 import { registerRelationshipTools } from "./tools/relationship.tools";
 import { registerLoreTools } from "./tools/lore.tools";
 import { registerTimelineTools } from "./tools/timeline.tools";
@@ -75,6 +79,9 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private searchService: SearchService,
     private styleGuideService: StyleGuideService,
     private referencesService: ReferencesService,
+    private imagesService: ImagesService,
+    private galleryService: GalleryService,
+    private remoteImageFetcher: RemoteImageFetcher,
     private config: AppConfig,
   ) {}
 
@@ -166,11 +173,17 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       this.entitiesService,
       this.entityFieldSchemasService,
     );
+    registerImageTools(reg, ctx, {
+      images: this.imagesService,
+      gallery: this.galleryService,
+      remoteImages: this.remoteImageFetcher,
+    });
     registerRelationshipTools(reg, ctx, this.relationshipsService);
     registerLoreTools(reg, ctx, this.loreService, this.loreCategoriesService);
     registerTimelineTools(reg, ctx, {
       timeline: this.timelineService,
       eras: this.erasService,
+      projects: this.projectsService,
     });
     registerStoryboardTools(reg, ctx, this.storyboardService);
 

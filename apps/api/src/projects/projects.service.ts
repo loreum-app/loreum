@@ -245,12 +245,13 @@ export class ProjectsService {
   async saveTimelineConfig(
     slug: string,
     userId: string,
+    /** Omitted fields keep their value; null clears one. */
     config: {
       timelineMode?: string;
-      timelineStart?: number;
-      timelineEnd?: number;
-      timelineLabelPrefix?: string;
-      timelineLabelSuffix?: string;
+      timelineStart?: number | null;
+      timelineEnd?: number | null;
+      timelineLabelPrefix?: string | null;
+      timelineLabelSuffix?: string | null;
     },
     audit?: AuditContext,
   ) {

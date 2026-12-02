@@ -122,6 +122,8 @@ export interface ToolOptions<S extends z.ZodObject<z.ZodRawShape>> {
   /** Marks tools that delete or overwrite data (shown to users by clients). */
   destructive?: boolean;
   idempotent?: boolean;
+  /** The tool reaches outside this world, such as fetching a URL. */
+  openWorld?: boolean;
   input: S;
   /** The tool writes text of this kind; its result gets a `references` report. */
   references?: SourceModel;
@@ -160,7 +162,7 @@ export class ToolRegistrar {
       destructiveHint:
         opts.access === "write" ? Boolean(opts.destructive) : false,
       idempotentHint: opts.access === "read" ? true : Boolean(opts.idempotent),
-      openWorldHint: false,
+      openWorldHint: Boolean(opts.openWorld),
     };
 
     this.server.registerTool(

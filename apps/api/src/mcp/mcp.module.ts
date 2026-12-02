@@ -13,6 +13,13 @@ import { SearchModule } from "../search/search.module";
 import { StyleGuideModule } from "../style-guide/style-guide.module";
 import { OAuthModule } from "../oauth/oauth.module";
 import { ReferencesModule } from "../references/references.module";
+import { ImagesModule } from "../images/images.module";
+import { ImageStorageModule } from "../images/image-storage.module";
+import {
+  NodeRemoteImageTransport,
+  REMOTE_IMAGE_TRANSPORT,
+  RemoteImageFetcher,
+} from "../images/remote-image";
 import { McpController } from "./mcp.controller";
 import { McpService } from "./mcp.service";
 import { McpAuthGuard } from "./mcp-auth.guard";
@@ -34,9 +41,16 @@ import { McpAccessLogMiddleware } from "./mcp-access-log.middleware";
     StyleGuideModule,
     OAuthModule,
     ReferencesModule,
+    ImagesModule,
+    ImageStorageModule,
   ],
   controllers: [McpController],
-  providers: [McpService, McpAuthGuard],
+  providers: [
+    McpService,
+    McpAuthGuard,
+    RemoteImageFetcher,
+    { provide: REMOTE_IMAGE_TRANSPORT, useClass: NodeRemoteImageTransport },
+  ],
 })
 export class McpModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {

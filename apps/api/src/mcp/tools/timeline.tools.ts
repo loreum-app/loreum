@@ -1,9 +1,14 @@
+import { BadRequestException } from "@nestjs/common";
 import { z } from "zod";
 import { TimelineService } from "../../timeline/timeline.service";
 import { ErasService } from "../../timeline/eras.service";
 import { CreateTimelineEventDto } from "../../timeline/dto/create-timeline-event.dto";
 import { UpdateTimelineEventDto } from "../../timeline/dto/update-timeline-event.dto";
 import { CreateEraDto } from "../../timeline/dto/create-era.dto";
+import {
+  ProjectsService,
+  timelineDateGuide,
+} from "../../projects/projects.service";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import { auditContextFromMcp } from "../../audit/audit.types";
 import {
@@ -72,10 +77,16 @@ const eventFields = {
     .describe("Entities involved in the event"),
 };
 
+const TIMELINE_MODES = ["standard", "custom"] as const;
+
 export function registerTimelineTools(
   reg: ToolRegistrar,
   ctx: McpAuthContext,
-  deps: { timeline: TimelineService; eras: ErasService },
+  deps: {
+    timeline: TimelineService;
+    eras: ErasService;
+    projects: ProjectsService;
+  },
 ) {
   reg.tool(
     "get_timeline",
@@ -263,5 +274,74 @@ export function registerTimelineTools(
         { amount, unit },
         auditContextFromMcp(ctx),
       ),
+  );
+
+  reg.tool(
+    "update_timeline_config",
+    {
+      title: "Update timeline calendar",
+      description:
+        'Set the world\'s calendar. mode "standard" uses real-world dates, and start and end are the calendar years the timeline shows. mode "custom" uses a numeric scale of your own, start and end bound it, and labelPrefix and labelSuffix turn a number into a date label (prefix "Year " and suffix " AE" show 35000 as "Year 35000 AE"). Only the fields you pass change; null clears one. Changing the mode does not convert existing event dates. Returns the settings and the new dateGuide that get_project reports.',
+      access: "write",
+      idempotent: true,
+      input: z.object({
+        mode: z.enum(TIMELINE_MODES).optional(),
+        start: z
+          .number()
+          .nullable()
+          .optional()
+          .describe("Where the timeline begins; must be less than end"),
+        end: z
+          .number()
+          .nullable()
+          .optional()
+          .describe("Where the timeline ends, same scale as start"),
+        labelPrefix: z
+          .string()
+          .max(50)
+          .nullable()
+          .optional()
+          .describe('Text before the number in custom mode, e.g. "Year "'),
+        labelSuffix: z
+          .string()
+          .max(50)
+          .nullable()
+          .optional()
+          .describe('Text after the number in custom mode, e.g. " AE"'),
+      }),
+    },
+    async ({ mode, start, end, labelPrefix, labelSuffix }) => {
+      const current = await deps.projects.findBySlug(
+        ctx.projectSlug,
+        ctx.ownerId,
+      );
+      const nextStart = start === undefined ? current.timelineStart : start;
+      const nextEnd = end === undefined ? current.timelineEnd : end;
+      if (nextStart != null && nextEnd != null && nextStart >= nextEnd) {
+        throw new BadRequestException(
+          `The timeline start (${nextStart}) must be less than its end (${nextEnd}).`,
+        );
+      }
+      const saved = await deps.projects.saveTimelineConfig(
+        ctx.projectSlug,
+        ctx.ownerId,
+        {
+          timelineMode: mode,
+          timelineStart: start,
+          timelineEnd: end,
+          timelineLabelPrefix: labelPrefix,
+          timelineLabelSuffix: labelSuffix,
+        },
+        auditContextFromMcp(ctx),
+      );
+      return {
+        mode: saved.timelineMode,
+        start: saved.timelineStart,
+        end: saved.timelineEnd,
+        labelPrefix: saved.timelineLabelPrefix,
+        labelSuffix: saved.timelineLabelSuffix,
+        dateGuide: timelineDateGuide(saved),
+      };
+    },
   );
 }

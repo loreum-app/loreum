@@ -11,6 +11,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { CookieService } from "../auth/services/cookie.service";
 import { AppConfig } from "../config/app.config";
 import { corsOptionsDelegate } from "../common/cors";
+import { MCP_PATH, mcpJsonBody } from "../mcp/mcp-body-parser";
 import { PrismaExceptionFilter } from "../common/filters/prisma-exception.filter";
 import { assertTestDatabase } from "./db-guard";
 import { IMAGE_STORAGE, ImageStorage } from "../images/image-storage";
@@ -45,6 +46,8 @@ export async function createTestApp(options?: {
     exclude: [{ path: ".well-known/*path", method: RequestMethod.GET }],
   });
   app.use(cookieParser());
+  // MCP requests carry base64 images; see mcp-body-parser.ts.
+  app.use(MCP_PATH, mcpJsonBody());
   app.enableCors(corsOptionsDelegate(app.get(AppConfig)));
   app.useGlobalFilters(new PrismaExceptionFilter());
   app.useGlobalPipes(

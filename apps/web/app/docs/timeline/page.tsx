@@ -78,6 +78,10 @@ export default function TimelineDocsPage() {
             change it.
           </>,
           <>
+            <Code>update_timeline_config</Code> sets the calendar mode, the
+            start and end, and the label prefix and suffix.
+          </>,
+          <>
             <Code>get_project</Code> returns a date guide that tells the client
             which date fields to fill for this world&apos;s calendar.
           </>,
