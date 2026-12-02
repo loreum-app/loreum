@@ -2,19 +2,17 @@
 
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@loreum/ui/select";
+import { SuggestedValuePicker } from "@/components/fields/suggested-value-picker";
+import { optionLabel, type FieldOption } from "@/lib/entity-options";
 
 interface FieldConfig {
   key: string;
   label: string;
-  type: "text" | "select";
-  options?: { value: string; label: string }[];
+  /**
+   * Suggested values. The field still stores free text, so a field with
+   * suggestions also accepts a typed value; one without is a text input.
+   */
+  options?: FieldOption[];
   placeholder?: string;
 }
 
@@ -43,38 +41,19 @@ export function EntityFacts({
   onChange,
   extraRows = [],
 }: EntityFactsProps) {
-  const displayOf = (field: FieldConfig) => {
-    const raw = values[field.key] ?? "";
-    return field.type === "select" && field.options
-      ? (field.options.find((o) => o.value === raw)?.label ?? raw)
-      : raw;
-  };
+  const displayOf = (field: FieldConfig) =>
+    optionLabel(field.options ?? [], values[field.key]);
 
   const input = (field: FieldConfig) =>
-    field.type === "select" && field.options ? (
-      <Select
-        // The trigger shows an option's label only when it knows the options;
-        // otherwise it shows the stored value.
-        items={field.options}
+    field.options ? (
+      <SuggestedValuePicker
+        id={`entity-field-${field.key}`}
+        label={field.label}
+        options={field.options}
         value={values[field.key] ?? ""}
-        onValueChange={(v) => onChange?.(field.key, v ?? "")}
-      >
-        <SelectTrigger id={`entity-field-${field.key}`} className="w-full">
-          <SelectValue
-            placeholder={
-              field.placeholder ?? `Select ${field.label.toLowerCase()}`
-            }
-          />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={null}>None</SelectItem>
-          {field.options.map((opt) => (
-            <SelectItem key={opt.value} value={opt.value}>
-              {opt.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+        onValueChange={(v) => onChange?.(field.key, v)}
+        placeholder={field.placeholder}
+      />
     ) : (
       <Input
         id={`entity-field-${field.key}`}

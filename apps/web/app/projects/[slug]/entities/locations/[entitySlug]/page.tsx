@@ -80,19 +80,8 @@ interface EntityHub {
 }
 
 const LOCATION_FIELDS: FieldConfig[] = [
-  {
-    key: "region",
-    label: "Region",
-    type: "text",
-    placeholder: "e.g. Pacific Northwest",
-  },
-  {
-    key: "condition",
-    label: "Condition",
-    type: "select",
-    options: LOCATION_CONDITION_OPTIONS,
-    placeholder: "Select condition",
-  },
+  { key: "region", label: "Region", placeholder: "e.g. Pacific Northwest" },
+  { key: "condition", label: "Condition", options: LOCATION_CONDITION_OPTIONS },
 ];
 
 const TYPE_ROUTE: Record<string, string> = {

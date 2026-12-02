@@ -102,17 +102,10 @@ interface CharacterListItem {
 }
 
 const ORGANIZATION_FIELDS: FieldConfig[] = [
-  {
-    key: "status",
-    label: "Status",
-    type: "select",
-    options: ORGANIZATION_STATUS_OPTIONS,
-    placeholder: "Select status",
-  },
+  { key: "status", label: "Status", options: ORGANIZATION_STATUS_OPTIONS },
   {
     key: "territory",
     label: "Territory",
-    type: "text",
     placeholder: "Territory description",
   },
 ];

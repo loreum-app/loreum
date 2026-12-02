@@ -12,6 +12,8 @@ export interface ComboboxOption {
 }
 
 interface ComboboxProps {
+  /** The trigger's id, so a `<label htmlFor>` can name it. */
+  id?: string;
   options: ComboboxOption[];
   /** The selected option's value, or "" for no selection. */
   value: string;
@@ -30,6 +32,8 @@ interface ComboboxProps {
   onCreate?: (query: string) => void;
   /** Text of the create row, e.g. "New location". The search text is appended in quotes. */
   createLabel?: string;
+  /** Shows the create row only once something is typed in the search field. */
+  createNeedsQuery?: boolean;
   className?: string;
   disabled?: boolean;
 }
@@ -38,6 +42,7 @@ const rowClassName =
   "flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-hidden hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground";
 
 export function Combobox({
+  id,
   options,
   value,
   onValueChange,
@@ -47,6 +52,7 @@ export function Combobox({
   clearLabel = "Clear selection",
   onCreate,
   createLabel = "New",
+  createNeedsQuery = false,
   className,
   disabled,
 }: ComboboxProps) {
@@ -107,6 +113,7 @@ export function Combobox({
   return (
     <PopoverPrimitive.Root open={open} onOpenChange={handleOpenChange}>
       <PopoverPrimitive.Trigger
+        id={id}
         disabled={disabled}
         className={cn(
           "flex h-8 w-full items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent px-2.5 py-2 text-sm whitespace-nowrap transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30 dark:hover:bg-input/50",
@@ -191,7 +198,7 @@ export function Combobox({
                 </button>
               ))}
             </div>
-            {onCreate && (
+            {onCreate && (trimmedQuery || !createNeedsQuery) && (
               <div className="border-t p-1">
                 <button
                   type="button"

@@ -15,8 +15,8 @@ vi.mock("@/lib/api", async (importOriginal) => ({
 }));
 
 const LOCATION_FIELDS: FieldConfig[] = [
-  { key: "region", label: "Region", type: "text" },
-  { key: "climate", label: "Climate", type: "text" },
+  { key: "region", label: "Region" },
+  { key: "climate", label: "Climate" },
 ];
 
 async function editorFor(label: string) {

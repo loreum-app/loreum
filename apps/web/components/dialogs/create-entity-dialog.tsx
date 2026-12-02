@@ -36,6 +36,7 @@ import {
   SelectValue,
 } from "@loreum/ui/select";
 import { ChevronDown, ChevronUp } from "lucide-react";
+import { SuggestedValuePicker } from "@/components/fields/suggested-value-picker";
 import {
   CHARACTER_ROLE_OPTIONS,
   CHARACTER_SPECIES_OPTIONS,
@@ -343,44 +344,26 @@ export function CreateEntityDialog({
             {type === "CHARACTER" && (
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <Label>Status</Label>
-                  <Select
-                    items={CHARACTER_STATUS_OPTIONS}
+                  <Label htmlFor="new-entity-status">Status</Label>
+                  <SuggestedValuePicker
+                    id="new-entity-status"
+                    label="Status"
+                    options={CHARACTER_STATUS_OPTIONS}
                     value={charStatus}
-                    onValueChange={(v) => setCharStatus(v ?? "")}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Status" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={null}>None</SelectItem>
-                      {CHARACTER_STATUS_OPTIONS.map((o) => (
-                        <SelectItem key={o.value} value={o.value}>
-                          {o.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    onValueChange={setCharStatus}
+                    placeholder="Status"
+                  />
                 </div>
                 <div className="space-y-1">
-                  <Label>Species</Label>
-                  <Select
-                    items={CHARACTER_SPECIES_OPTIONS}
+                  <Label htmlFor="new-entity-species">Species</Label>
+                  <SuggestedValuePicker
+                    id="new-entity-species"
+                    label="Species"
+                    options={CHARACTER_SPECIES_OPTIONS}
                     value={charSpecies}
-                    onValueChange={(v) => setCharSpecies(v ?? "")}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Species" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={null}>None</SelectItem>
-                      {CHARACTER_SPECIES_OPTIONS.map((o) => (
-                        <SelectItem key={o.value} value={o.value}>
-                          {o.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    onValueChange={setCharSpecies}
+                    placeholder="Species"
+                  />
                 </div>
                 <div className="space-y-1">
                   <Label>Age</Label>
@@ -391,24 +374,15 @@ export function CreateEntityDialog({
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label>Role</Label>
-                  <Select
-                    items={CHARACTER_ROLE_OPTIONS}
+                  <Label htmlFor="new-entity-role">Role</Label>
+                  <SuggestedValuePicker
+                    id="new-entity-role"
+                    label="Role"
+                    options={CHARACTER_ROLE_OPTIONS}
                     value={charRole}
-                    onValueChange={(v) => setCharRole(v ?? "")}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Role" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={null}>None</SelectItem>
-                      {CHARACTER_ROLE_OPTIONS.map((o) => (
-                        <SelectItem key={o.value} value={o.value}>
-                          {o.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    onValueChange={setCharRole}
+                    placeholder="Role"
+                  />
                 </div>
               </div>
             )}
@@ -425,24 +399,15 @@ export function CreateEntityDialog({
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label>Condition</Label>
-                  <Select
-                    items={LOCATION_CONDITION_OPTIONS}
+                  <Label htmlFor="new-entity-condition">Condition</Label>
+                  <SuggestedValuePicker
+                    id="new-entity-condition"
+                    label="Condition"
+                    options={LOCATION_CONDITION_OPTIONS}
                     value={locCondition}
-                    onValueChange={(v) => setLocCondition(v ?? "")}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Condition" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={null}>None</SelectItem>
-                      {LOCATION_CONDITION_OPTIONS.map((o) => (
-                        <SelectItem key={o.value} value={o.value}>
-                          {o.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    onValueChange={setLocCondition}
+                    placeholder="Condition"
+                  />
                 </div>
               </div>
             )}
@@ -452,24 +417,15 @@ export function CreateEntityDialog({
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <Label>Status</Label>
-                    <Select
-                      items={ORGANIZATION_STATUS_OPTIONS}
+                    <Label htmlFor="new-entity-org-status">Status</Label>
+                    <SuggestedValuePicker
+                      id="new-entity-org-status"
+                      label="Status"
+                      options={ORGANIZATION_STATUS_OPTIONS}
                       value={orgStatus}
-                      onValueChange={(v) => setOrgStatus(v ?? "")}
-                    >
-                      <SelectTrigger>
-                        <SelectValue placeholder="Status" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value={null}>None</SelectItem>
-                        {ORGANIZATION_STATUS_OPTIONS.map((o) => (
-                          <SelectItem key={o.value} value={o.value}>
-                            {o.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                      onValueChange={setOrgStatus}
+                      placeholder="Status"
+                    />
                   </div>
                   <div className="space-y-1">
                     <Label>Territory</Label>

@@ -88,32 +88,14 @@ interface EntityHub {
 }
 
 const CHARACTER_FIELDS: FieldConfig[] = [
-  {
-    key: "status",
-    label: "Status",
-    type: "select",
-    options: CHARACTER_STATUS_OPTIONS,
-    placeholder: "Select status",
-  },
-  {
-    key: "species",
-    label: "Species",
-    type: "select",
-    options: CHARACTER_SPECIES_OPTIONS,
-    placeholder: "Select species",
-  },
-  {
-    key: "age",
-    label: "Age",
-    type: "text",
-    placeholder: "Age or age description",
-  },
+  { key: "status", label: "Status", options: CHARACTER_STATUS_OPTIONS },
+  { key: "species", label: "Species", options: CHARACTER_SPECIES_OPTIONS },
+  { key: "age", label: "Age", placeholder: "Age or age description" },
   {
     key: "role",
     label: "Narrative Role",
-    type: "select",
     options: CHARACTER_ROLE_OPTIONS,
-    placeholder: "Select role",
+    placeholder: "Choose or type a role",
   },
 ];
 
