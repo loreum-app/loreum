@@ -1,14 +1,28 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { api } from "@/lib/api";
-import { Button } from "@loreum/ui/button";
+import {
+  closestCenter,
+  DndContext,
+  pointerWithin,
+  type CollisionDetection,
+  type DragEndEvent,
+  type DragOverEvent,
+  type DragStartEvent,
+  type UniqueIdentifier,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import type { WorkStatus } from "@loreum/types";
+import { Button, buttonVariants } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
-import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { Label } from "@loreum/ui/label";
-import { Card, CardContent, CardHeader, CardTitle } from "@loreum/ui/card";
+import { DropdownMenuItem } from "@loreum/ui/dropdown-menu";
 import {
   Select,
   SelectContent,
@@ -16,44 +30,70 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@loreum/ui/select";
-import { Combobox } from "@loreum/ui/combobox";
-
 import {
-  Pencil,
-  Save,
-  X,
-  Trash2,
-  Plus,
-  ChevronDown,
+  BookOpen,
   ChevronRight,
+  FileText,
+  Globe,
+  Lock,
+  Pencil,
+  PenLine,
+  Plus,
+  Trash2,
 } from "lucide-react";
+import { api, ApiError } from "@/lib/api";
+import {
+  chapterOf,
+  formatWords,
+  moveBy,
+  moveItem,
+  moveScene,
+  outlineFrom,
+  sceneOrderRequest,
+  type Outline,
+} from "@/lib/storyboard";
+import { useOptimisticOrder } from "@/lib/use-optimistic-order";
+import { cn } from "@/lib/utils";
+import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
+import { HistorySection } from "@/components/history-section";
+import { LoadFailure } from "@/components/load-failure";
 import { InlineReferences } from "@/components/references/inline-references";
-
-interface SceneCharacter {
-  entityId: string;
-  role: string | null;
-  isPov: boolean;
-  entity: { id: string; name: string; slug: string };
-}
-
-interface Scene {
-  id: string;
-  title: string | null;
-  sequenceNumber: number;
-  description: string | null;
-  plotline: { id: string; name: string; slug: string } | null;
-  characters: SceneCharacter[];
-  location: { id: string; name: string; slug: string } | null;
-  timelineEvent: { id: string; name: string; date: string } | null;
-  styleNotes: string | null;
-}
+import { ReferenceTextarea } from "@/components/references/reference-textarea";
+import { EntityRecord } from "@/components/workspace/entity-record";
+import { SignalPanel } from "@/components/signal-panel";
+import { WorkspaceSection } from "@/components/workspace/section";
+import {
+  SectionEditButton,
+  SectionForm,
+  sectionDraftKey,
+  useSectionEdit,
+} from "@/components/workspace/section-edit";
+import { DraftStatusChip } from "@/components/storyboard/draft-status-chip";
+import { RecordHeader } from "@/components/storyboard/record-header";
+import { RecordTextSection } from "@/components/storyboard/record-text-section";
+import {
+  DragHandle,
+  reorderAnnouncements,
+  reorderInstructions,
+  RowMenu,
+  SortableRow,
+  useReorderSensors,
+} from "@/components/storyboard/sortable";
+import {
+  SceneForm,
+  sceneCreateBody,
+  sceneFormValues,
+  sceneUpdateBody,
+  useScenePickers,
+  type OutlineScene,
+  type SceneFormValues,
+} from "@/components/storyboard/scene-form";
 
 interface Chapter {
   id: string;
   title: string;
   sequenceNumber: number;
   notes: string | null;
-  _count: { scenes: number };
 }
 
 interface Work {
@@ -61,26 +101,14 @@ interface Work {
   title: string;
   slug: string;
   synopsis: string | null;
-  status: string;
+  status: WorkStatus;
   chronologicalOrder: number;
   releaseOrder: number;
+  publishManuscript: boolean;
   chapters: Chapter[];
 }
 
-interface EntityOption {
-  id: string;
-  name: string;
-  slug: string;
-  type: string;
-}
-
-interface PlotlineOption {
-  id: string;
-  name: string;
-  slug: string;
-}
-
-const STATUSES = [
+const STATUSES: { value: WorkStatus; label: string }[] = [
   { value: "concept", label: "Concept" },
   { value: "outlining", label: "Outlining" },
   { value: "drafting", label: "Drafting" },
@@ -88,1112 +116,1148 @@ const STATUSES = [
   { value: "complete", label: "Complete" },
 ];
 
+const statusLabel = (status: WorkStatus) =>
+  STATUSES.find((s) => s.value === status)?.label ?? status;
+
+// Chapters and scenes share one drag context; prefixes tell them apart.
+const chapterKey = (id: string) => `chapter:${id}`;
+const sceneKey = (id: string) => `scene:${id}`;
+const idOf = (key: UniqueIdentifier) => String(key).split(":")[1]!;
+const kindOf = (key: UniqueIdentifier) => String(key).split(":")[0];
+
+/**
+ * Chapters only collide with chapters. A scene collides with the scene under
+ * the pointer, else with the chapter under it (dropping into a collapsed or
+ * empty chapter); from the keyboard, with the nearest scene.
+ */
+const collisions: CollisionDetection = (args) => {
+  const only = (kind: string) =>
+    args.droppableContainers.filter((c) => kindOf(c.id) === kind);
+  if (kindOf(args.active.id) === "chapter") {
+    return closestCenter({ ...args, droppableContainers: only("chapter") });
+  }
+  if (!args.pointerCoordinates) {
+    return closestCenter({ ...args, droppableContainers: only("scene") });
+  }
+  const scenes = pointerWithin({ ...args, droppableContainers: only("scene") });
+  if (scenes.length) return scenes;
+  return pointerWithin({ ...args, droppableContainers: only("chapter") });
+};
+
+type PendingDelete =
+  | { kind: "chapter"; id: string; name: string; scenes: number }
+  | { kind: "scene"; id: string; name: string };
+
 export default function WorkDetailPage() {
   const params = useParams<{ slug: string; workSlug: string }>();
   const router = useRouter();
+  const base = `/projects/${params.slug}/storyboard`;
+
   const [work, setWork] = useState<Work | null>(null);
+  useBreadcrumbLabel(work?.title);
+  const [chapters, setChapters] = useState<Record<string, Chapter>>({});
+  const [scenes, setScenes] = useState<Record<string, OutlineScene>>({});
+  const outline = useOptimisticOrder<Outline>([]);
+  const replaceOutline = outline.replace;
   const [loading, setLoading] = useState(true);
-  const [editing, setEditing] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [notFound, setNotFound] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [historyKey, setHistoryKey] = useState(0);
 
-  const [editTitle, setEditTitle] = useState("");
-  const [editSynopsis, setEditSynopsis] = useState("");
-  const [editStatus, setEditStatus] = useState("concept");
+  const [publishing, setPublishing] = useState(false);
 
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [addingChapter, setAddingChapter] = useState(false);
   const [newChapterTitle, setNewChapterTitle] = useState("");
-
-  // Chapter editing
-  const [editingChapterId, setEditingChapterId] = useState<string | null>(null);
-  const [editChapterTitle, setEditChapterTitle] = useState("");
-  const [editChapterNotes, setEditChapterNotes] = useState("");
-
-  const [expandedChapters, setExpandedChapters] = useState<
-    Record<string, Scene[]>
-  >({});
-  const [loadingScenes, setLoadingScenes] = useState<Record<string, boolean>>(
-    {},
+  const [editingChapter, setEditingChapter] = useState<{
+    id: string;
+    title: string;
+    notes: string;
+  } | null>(null);
+  const [sceneDraft, setSceneDraft] = useState<{
+    /** Scene id when editing, chapter id when adding. */
+    target:
+      { kind: "edit"; sceneId: string } | { kind: "add"; chapterId: string };
+    values: SceneFormValues;
+  } | null>(null);
+  const [submittingScene, setSubmittingScene] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(
+    null,
   );
 
-  // Scene creation
-  const [addingSceneFor, setAddingSceneFor] = useState<string | null>(null);
-  const [newSceneTitle, setNewSceneTitle] = useState("");
-  const [newSceneDescription, setNewSceneDescription] = useState("");
-  const [newScenePlotlineSlug, setNewScenePlotlineSlug] = useState("");
-  const [newScenePovSlug, setNewScenePovSlug] = useState("");
-  const [newSceneLocationSlug, setNewSceneLocationSlug] = useState("");
-  const [newSceneStyleNotes, setNewSceneStyleNotes] = useState("");
-  const [newSceneTimelineEventId, setNewSceneTimelineEventId] = useState("");
-  const [newSceneCharacterSlugs, setNewSceneCharacterSlugs] = useState<
-    string[]
-  >([]);
+  // While dragging, the outline as previewed; null otherwise.
+  const [dragOutline, setDragOutline] = useState<Outline | null>(null);
+  const [dragStart, setDragStart] = useState<Outline | null>(null);
+  const sensors = useReorderSensors(
+    (active, target) => kindOf(active) === kindOf(target),
+  );
+  const { pickers, dialog: pickerDialog } = useScenePickers(params.slug);
 
-  // Scene editing
-  const [editingSceneId, setEditingSceneId] = useState<string | null>(null);
-  const [editSceneTitle, setEditSceneTitle] = useState("");
-  const [editSceneDescription, setEditSceneDescription] = useState("");
-  const [editScenePlotlineSlug, setEditScenePlotlineSlug] = useState("");
-  const [editScenePovSlug, setEditScenePovSlug] = useState("");
-  const [editSceneLocationSlug, setEditSceneLocationSlug] = useState("");
-  const [editSceneStyleNotes, setEditSceneStyleNotes] = useState("");
-  const [editSceneTimelineEventId, setEditSceneTimelineEventId] = useState("");
-  const [editSceneCharacterSlugs, setEditSceneCharacterSlugs] = useState<
-    string[]
-  >([]);
+  const fetchWork = useCallback(async () => {
+    const loaded = await api<Work>(`${base}/works/${params.workSlug}`);
+    const sceneList = await api<OutlineScene[]>(
+      `${base}/scenes?workId=${loaded.id}`,
+    );
+    return { loaded, sceneList };
+  }, [base, params.workSlug]);
 
-  // Reference data
-  const [entities, setEntities] = useState<EntityOption[]>([]);
-  const [plotlines, setPlotlines] = useState<PlotlineOption[]>([]);
-  const [timelineEvents, setTimelineEvents] = useState<
-    { id: string; name: string; date: string }[]
-  >([]);
+  const applyWork = useCallback(
+    ({ loaded, sceneList }: { loaded: Work; sceneList: OutlineScene[] }) => {
+      setWork(loaded);
+      setChapters(Object.fromEntries(loaded.chapters.map((c) => [c.id, c])));
+      setScenes(Object.fromEntries(sceneList.map((s) => [s.id, s])));
+      replaceOutline(outlineFrom(loaded.chapters, sceneList));
+      setLoadError(null);
+    },
+    [replaceOutline],
+  );
 
   useEffect(() => {
-    api<Work>(`/projects/${params.slug}/storyboard/works/${params.workSlug}`)
-      .then(setWork)
-      .catch(() => setWork(null))
-      .finally(() => setLoading(false));
+    let stale = false;
+    fetchWork()
+      .then((data) => !stale && applyWork(data))
+      .catch((err: unknown) => {
+        if (stale) return;
+        if (err instanceof ApiError && err.status === 404) setNotFound(true);
+        else
+          setLoadError(
+            err instanceof ApiError ? err.message : "Couldn't load this work",
+          );
+      })
+      .finally(() => !stale && setLoading(false));
+    return () => {
+      stale = true;
+    };
+  }, [fetchWork, applyWork, attempt]);
 
-    api<EntityOption[]>(`/projects/${params.slug}/entities`)
-      .then(setEntities)
-      .catch(() => {});
-    api<PlotlineOption[]>(`/projects/${params.slug}/storyboard/plotlines`)
-      .then(setPlotlines)
-      .catch(() => {});
-    api<{ id: string; name: string; date: string }[]>(
-      `/projects/${params.slug}/timeline`,
-    )
-      .then(setTimelineEvents)
-      .catch(() => {});
-  }, [params.slug, params.workSlug]);
+  const shown = dragOutline ?? outline.order;
+  const wordsIn = useCallback(
+    (sceneIds: string[]) =>
+      sceneIds.reduce((sum, id) => sum + (scenes[id]?.wordCount ?? 0), 0),
+    [scenes],
+  );
+  const totals = useMemo(() => {
+    const all = outline.order.flatMap((c) => c.sceneIds);
+    return {
+      words: wordsIn(all),
+      scenes: all.length,
+      final: all.filter((id) => scenes[id]?.draftStatus === "final").length,
+    };
+  }, [outline.order, scenes, wordsIn]);
 
-  const characters = entities.filter((e) => e.type === "CHARACTER");
-  const locations = entities.filter((e) => e.type === "LOCATION");
-
-  const startEditing = () => {
-    if (!work) return;
-    setEditTitle(work.title);
-    setEditSynopsis(work.synopsis ?? "");
-    setEditStatus(work.status);
-    setEditing(true);
-  };
-
-  const handleCancel = () => {
-    setEditing(false);
-    setError(null);
-  };
-
-  const handleSave = async () => {
-    if (!work) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const updated = await api<Work>(
-        `/projects/${params.slug}/storyboard/works/${work.slug}`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({
-            title: editTitle.trim(),
-            synopsis: editSynopsis.trim() || null,
-            status: editStatus,
-          }),
-        },
-      );
-      setWork(updated);
-      setEditing(false);
-      if (updated.slug !== params.workSlug) {
-        router.replace(
-          `/projects/${params.slug}/storyboard/works/${updated.slug}`,
-        );
-      }
-    } catch {
-      setError("Failed to save");
-    } finally {
-      setSaving(false);
+  const nameOf = (key: UniqueIdentifier) => {
+    const id = idOf(key);
+    if (kindOf(key) === "chapter") {
+      const index = outline.order.findIndex((c) => c.chapterId === id);
+      return `chapter ${index + 1}, ${chapters[id]?.title ?? ""}`;
     }
+    return `scene ${scenes[id]?.title ?? "Untitled scene"}`;
   };
 
-  const handleDelete = async () => {
-    if (!work || !confirm("Delete this work and all its chapters?")) return;
-    try {
-      await api(`/projects/${params.slug}/storyboard/works/${work.slug}`, {
-        method: "DELETE",
+  // ── Saving orders ──
+
+  const saveChapterOrder = (next: Outline) =>
+    outline.move(next, async () => {
+      await api(`${base}/works/${params.workSlug}/chapters/order`, {
+        method: "PUT",
+        body: JSON.stringify({ chapterIds: next.map((c) => c.chapterId) }),
       });
-      router.push(`/projects/${params.slug}/storyboard`);
-    } catch {
-      setError("Failed to delete");
+      setHistoryKey((k) => k + 1);
+    });
+
+  const saveSceneMove = (before: Outline, next: Outline, sceneId: string) => {
+    const request = sceneOrderRequest(before, next, sceneId);
+    if (!request) return;
+    void outline.move(next, async () => {
+      await api(`${base}/chapters/${request.chapterId}/scenes/order`, {
+        method: "PUT",
+        body: JSON.stringify({ sceneIds: request.sceneIds }),
+      });
+      setHistoryKey((k) => k + 1);
+    });
+  };
+
+  const moveChapterBy = (chapterId: string, offset: -1 | 1) => {
+    const ids = moveBy(
+      outline.order.map((c) => c.chapterId),
+      chapterId,
+      offset,
+    );
+    void saveChapterOrder(
+      ids.map((id) => outline.order.find((c) => c.chapterId === id)!),
+    );
+  };
+
+  const moveSceneBy = (sceneId: string, offset: -1 | 1) => {
+    const chapterId = chapterOf(outline.order, sceneId)!;
+    const ids = outline.order.find((c) => c.chapterId === chapterId)!.sceneIds;
+    const index = ids.indexOf(sceneId) + offset;
+    saveSceneMove(
+      outline.order,
+      moveScene(outline.order, sceneId, chapterId, index),
+      sceneId,
+    );
+  };
+
+  const moveSceneTo = (sceneId: string, chapterId: string) => {
+    const end = outline.order.find((c) => c.chapterId === chapterId)!.sceneIds
+      .length;
+    saveSceneMove(
+      outline.order,
+      moveScene(outline.order, sceneId, chapterId, end),
+      sceneId,
+    );
+  };
+
+  // ── Drag and drop ──
+
+  const handleDragStart = ({ active }: DragStartEvent) => {
+    setDragStart(outline.order);
+    if (kindOf(active.id) === "scene") setDragOutline(outline.order);
+  };
+
+  const handleDragOver = ({ active, over }: DragOverEvent) => {
+    if (!over || kindOf(active.id) !== "scene" || !dragOutline) return;
+    const sceneId = idOf(active.id);
+    const from = chapterOf(dragOutline, sceneId);
+    const to =
+      kindOf(over.id) === "chapter"
+        ? idOf(over.id)
+        : chapterOf(dragOutline, idOf(over.id));
+    if (!to || to === from) return;
+    // Entering another chapter: preview the scene there, at the hovered
+    // scene's place or at the end when over the chapter itself.
+    const target = dragOutline.find((c) => c.chapterId === to)!.sceneIds;
+    const index =
+      kindOf(over.id) === "scene"
+        ? target.indexOf(idOf(over.id))
+        : target.length;
+    setDragOutline(moveScene(dragOutline, sceneId, to, index));
+  };
+
+  const endDrag = () => {
+    setDragOutline(null);
+    setDragStart(null);
+  };
+
+  const handleDragEnd = ({ active, over }: DragEndEvent) => {
+    const before = dragStart ?? outline.order;
+    if (kindOf(active.id) === "chapter") {
+      endDrag();
+      if (!over || over.id === active.id) return;
+      const from = before.findIndex((c) => c.chapterId === idOf(active.id));
+      const to = before.findIndex((c) => c.chapterId === idOf(over.id));
+      if (from === -1 || to === -1) return;
+      void saveChapterOrder(moveItem(before, from, to));
+      return;
+    }
+    const preview = dragOutline ?? before;
+    endDrag();
+    if (!over) return;
+    const sceneId = idOf(active.id);
+    const chapterId = chapterOf(preview, sceneId)!;
+    let next = preview;
+    if (kindOf(over.id) === "scene" && over.id !== active.id) {
+      const ids = preview.find((c) => c.chapterId === chapterId)!.sceneIds;
+      const to = ids.indexOf(idOf(over.id));
+      if (to !== -1) next = moveScene(preview, sceneId, chapterId, to);
+    }
+    saveSceneMove(before, next, sceneId);
+  };
+
+  // ── Work ──
+
+  /**
+   * Saves one section's fields. Rejects on failure so the section shows the
+   * error and keeps its form open.
+   */
+  const patch = async (
+    body: Partial<Pick<Work, "title" | "synopsis" | "status">>,
+  ) => {
+    if (!work) return;
+    const updated = await api<Work>(`${base}/works/${work.slug}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+    setWork(updated);
+    if (updated.slug !== params.workSlug) {
+      router.replace(`${base}/works/${updated.slug}`);
     }
   };
+
+  const handleDeleteWork = async () => {
+    if (!work) return;
+    await api(`${base}/works/${work.slug}`, { method: "DELETE" });
+    router.push(`${base}/works`);
+  };
+
+  const togglePublish = async () => {
+    if (!work) return;
+    setPublishing(true);
+    setError(null);
+    try {
+      const updated = await api<Work>(`${base}/works/${work.slug}`, {
+        method: "PATCH",
+        body: JSON.stringify({ publishManuscript: !work.publishManuscript }),
+      });
+      setWork(updated);
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Couldn't change publishing",
+      );
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  // ── Chapters ──
 
   const handleAddChapter = async () => {
     if (!work || !newChapterTitle.trim()) return;
+    setError(null);
     try {
       const chapter = await api<Chapter>(
-        `/projects/${params.slug}/storyboard/works/${work.slug}/chapters`,
+        `${base}/works/${work.slug}/chapters`,
         {
           method: "POST",
           body: JSON.stringify({
             title: newChapterTitle.trim(),
-            sequenceNumber: (work.chapters?.length ?? 0) + 1,
+            sequenceNumber: outline.order.length + 1,
           }),
         },
       );
-      setWork((prev) =>
-        prev
-          ? {
-              ...prev,
-              chapters: [...(prev.chapters ?? []), chapter].sort(
-                (a, b) => a.sequenceNumber - b.sequenceNumber,
-              ),
-            }
-          : prev,
-      );
+      setChapters((prev) => ({ ...prev, [chapter.id]: chapter }));
+      outline.replace((current) => [
+        ...current,
+        { chapterId: chapter.id, sceneIds: [] },
+      ]);
       setNewChapterTitle("");
       setAddingChapter(false);
-    } catch {
-      setError("Failed to add chapter");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't add chapter");
     }
   };
 
-  const handleDeleteChapter = async (chapterId: string) => {
-    if (!confirm("Delete this chapter and all its scenes?")) return;
-    try {
-      await api(`/projects/${params.slug}/storyboard/chapters/${chapterId}`, {
-        method: "DELETE",
-      });
-      setWork((prev) =>
-        prev
-          ? {
-              ...prev,
-              chapters: prev.chapters.filter((c) => c.id !== chapterId),
-            }
-          : prev,
-      );
-      setExpandedChapters((prev) => {
-        const next = { ...prev };
-        delete next[chapterId];
-        return next;
-      });
-    } catch {
-      setError("Failed to delete chapter");
-    }
-  };
-
-  const startEditingChapter = (chapter: Chapter) => {
-    setEditingChapterId(chapter.id);
-    setEditChapterTitle(chapter.title);
-    setEditChapterNotes(chapter.notes ?? "");
-  };
-
-  const handleSaveChapter = async (chapterId: string) => {
+  const handleSaveChapter = async () => {
+    if (!editingChapter) return;
+    setError(null);
     try {
       const updated = await api<Chapter>(
-        `/projects/${params.slug}/storyboard/chapters/${chapterId}`,
+        `${base}/chapters/${editingChapter.id}`,
         {
           method: "PATCH",
           body: JSON.stringify({
-            title: editChapterTitle.trim(),
-            notes: editChapterNotes.trim() || null,
+            title: editingChapter.title.trim(),
+            notes: editingChapter.notes.trim() || null,
           }),
         },
       );
-      setWork((prev) =>
-        prev
-          ? {
-              ...prev,
-              chapters: prev.chapters.map((c) =>
-                c.id === chapterId ? updated : c,
-              ),
-            }
-          : prev,
-      );
-      setEditingChapterId(null);
-    } catch {
-      setError("Failed to save chapter");
+      setChapters((prev) => ({ ...prev, [updated.id]: updated }));
+      setEditingChapter(null);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't save chapter");
     }
   };
 
-  const startEditingScene = (scene: Scene) => {
-    setEditingSceneId(scene.id);
-    setEditSceneTitle(scene.title ?? "");
-    setEditSceneDescription(scene.description ?? "");
-    setEditScenePlotlineSlug(scene.plotline?.slug ?? "");
-    setEditScenePovSlug(
-      scene.characters?.find((c) => c.isPov)?.entity.slug ?? "",
-    );
-    setEditSceneLocationSlug(scene.location?.slug ?? "");
-    setEditSceneStyleNotes(scene.styleNotes ?? "");
-    setEditSceneTimelineEventId(scene.timelineEvent?.id ?? "");
-    setEditSceneCharacterSlugs(
-      scene.characters?.filter((c) => !c.isPov).map((c) => c.entity.slug) ?? [],
-    );
-  };
+  // ── Scenes ──
 
-  const handleSaveScene = async (chapterId: string, sceneId: string) => {
+  const handleSubmitScene = async () => {
+    if (!sceneDraft) return;
+    setSubmittingScene(true);
+    setError(null);
     try {
-      const updated = await api<Scene>(
-        `/projects/${params.slug}/storyboard/scenes/${sceneId}`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({
-            title: editSceneTitle.trim() || null,
-            description: editSceneDescription.trim() || null,
-            plotlineSlug: editScenePlotlineSlug || null,
-            povCharacterSlug: editScenePovSlug || null,
-            locationSlug: editSceneLocationSlug || null,
-            timelineEventId: editSceneTimelineEventId || null,
-            styleNotes: editSceneStyleNotes.trim() || null,
-            characterSlugs: editSceneCharacterSlugs,
-          }),
-        },
-      );
-      setExpandedChapters((prev) => ({
-        ...prev,
-        [chapterId]: (prev[chapterId] ?? []).map((s) =>
-          s.id === sceneId ? updated : s,
-        ),
-      }));
-      setEditingSceneId(null);
-    } catch {
-      setError("Failed to save scene");
-    }
-  };
-
-  const toggleChapter = async (chapterId: string) => {
-    if (expandedChapters[chapterId]) {
-      setExpandedChapters((prev) => {
-        const next = { ...prev };
-        delete next[chapterId];
-        return next;
-      });
-      return;
-    }
-    setLoadingScenes((prev) => ({ ...prev, [chapterId]: true }));
-    try {
-      const scenes = await api<Scene[]>(
-        `/projects/${params.slug}/storyboard/scenes?chapterId=${chapterId}`,
-      );
-      setExpandedChapters((prev) => ({ ...prev, [chapterId]: scenes }));
-    } catch {
-      setExpandedChapters((prev) => ({ ...prev, [chapterId]: [] }));
-    } finally {
-      setLoadingScenes((prev) => ({ ...prev, [chapterId]: false }));
-    }
-  };
-
-  const resetSceneForm = () => {
-    setAddingSceneFor(null);
-    setNewSceneTitle("");
-    setNewSceneDescription("");
-    setNewScenePlotlineSlug("");
-    setNewScenePovSlug("");
-    setNewSceneLocationSlug("");
-    setNewSceneStyleNotes("");
-    setNewSceneTimelineEventId("");
-    setNewSceneCharacterSlugs([]);
-  };
-
-  const handleAddScene = async (chapterId: string) => {
-    const scenes = expandedChapters[chapterId] ?? [];
-    try {
-      const scene = await api<Scene>(
-        `/projects/${params.slug}/storyboard/scenes`,
-        {
+      if (sceneDraft.target.kind === "edit") {
+        const updated = await api<OutlineScene>(
+          `${base}/scenes/${sceneDraft.target.sceneId}`,
+          {
+            method: "PATCH",
+            body: JSON.stringify(sceneUpdateBody(sceneDraft.values)),
+          },
+        );
+        setScenes((prev) => ({ ...prev, [updated.id]: updated }));
+      } else {
+        const { chapterId } = sceneDraft.target;
+        const count =
+          outline.order.find((c) => c.chapterId === chapterId)?.sceneIds
+            .length ?? 0;
+        const created = await api<{ id: string }>(`${base}/scenes`, {
           method: "POST",
           body: JSON.stringify({
             chapterId,
-            title: newSceneTitle.trim() || undefined,
-            description: newSceneDescription.trim() || undefined,
-            plotlineSlug: newScenePlotlineSlug || undefined,
-            povCharacterSlug: newScenePovSlug || undefined,
-            locationSlug: newSceneLocationSlug || undefined,
-            styleNotes: newSceneStyleNotes.trim() || undefined,
-            timelineEventId: newSceneTimelineEventId || undefined,
-            characterSlugs: newSceneCharacterSlugs.length
-              ? newSceneCharacterSlugs
-              : undefined,
-            sequenceNumber: scenes.length + 1,
+            sequenceNumber: count + 1,
+            ...sceneCreateBody(sceneDraft.values),
           }),
-        },
+        });
+        // The create response has no relations; read the scene back so the
+        // row shows its POV, location, and plotline names.
+        const full = await api<OutlineScene>(`${base}/scenes/${created.id}`);
+        setScenes((prev) => ({ ...prev, [full.id]: { ...full, chapterId } }));
+        outline.replace((current) =>
+          current.map((c) =>
+            c.chapterId === chapterId
+              ? { ...c, sceneIds: [...c.sceneIds, full.id] }
+              : c,
+          ),
+        );
+      }
+      setSceneDraft(null);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't save scene");
+    } finally {
+      setSubmittingScene(false);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!pendingDelete) return;
+    if (pendingDelete.kind === "chapter") {
+      await api(`${base}/chapters/${pendingDelete.id}`, { method: "DELETE" });
+      outline.replace((current) =>
+        current.filter((c) => c.chapterId !== pendingDelete.id),
       );
-      setExpandedChapters((prev) => ({
-        ...prev,
-        [chapterId]: [...(prev[chapterId] ?? []), scene],
-      }));
-      resetSceneForm();
-    } catch {
-      setError("Failed to add scene");
+    } else {
+      await api(`${base}/scenes/${pendingDelete.id}`, { method: "DELETE" });
+      outline.replace((current) =>
+        current.map((c) => ({
+          ...c,
+          sceneIds: c.sceneIds.filter((id) => id !== pendingDelete.id),
+        })),
+      );
     }
   };
 
-  const handleDeleteScene = async (chapterId: string, sceneId: string) => {
-    if (!confirm("Delete this scene?")) return;
-    try {
-      await api(`/projects/${params.slug}/storyboard/scenes/${sceneId}`, {
-        method: "DELETE",
-      });
-      setExpandedChapters((prev) => ({
-        ...prev,
-        [chapterId]: (prev[chapterId] ?? []).filter((s) => s.id !== sceneId),
-      }));
-    } catch {
-      setError("Failed to delete scene");
-    }
-  };
+  // ── Render ──
 
-  if (loading)
+  if (loading) {
     return (
       <div className="flex items-center justify-center py-24">
         <p className="text-muted-foreground">Loading...</p>
       </div>
     );
-  if (!work)
+  }
+  if (notFound) {
     return (
       <div className="flex items-center justify-center py-24">
         <p className="text-muted-foreground">Work not found</p>
       </div>
     );
+  }
+  if (loadError || !work) {
+    return (
+      <LoadFailure
+        message={loadError ?? "Couldn't load this work"}
+        onRetry={() => {
+          setLoading(true);
+          setAttempt((n) => n + 1);
+        }}
+      />
+    );
+  }
+
+  const sceneHref = (id: string) => `${base}/works/${work.slug}/scenes/${id}`;
+  const manuscriptHref = `${base}/works/${work.slug}/manuscript`;
+
+  const draftKey = (section: string) =>
+    sectionDraftKey(params.slug, work.id, section);
+
+  const header = (
+    <RecordHeader
+      eyebrow="Work"
+      title={work.title}
+      titleLabel="Title"
+      draftKey={draftKey("title")}
+      onSaveTitle={(title) => patch({ title })}
+      deleteTitle={`Delete ${work.title}?`}
+      deleteDescription="This removes the work with all its chapters, scenes, and manuscript text. You can restore it from the project history."
+      deleteLabel="Delete work"
+      onDelete={handleDeleteWork}
+      meta={`${statusLabel(work.status)} · ${formatWords(totals.words)}`}
+      error={error ?? outline.error}
+      actions={
+        <Link
+          href={manuscriptHref}
+          className={buttonVariants({ variant: "outline" })}
+        >
+          <BookOpen />
+          Read manuscript
+        </Link>
+      }
+    />
+  );
+
+  const chapterIds = shown.map((c) => chapterKey(c.chapterId));
 
   return (
-    <div className="mx-auto max-w-4xl px-4 py-8">
-      <div className="mb-8">
-        <div className="mb-4 flex items-center justify-between">
-          {editing ? (
-            <div className="flex-1 space-y-3">
-              <div className="space-y-1">
-                <Label>Title</Label>
-                <Input
-                  value={editTitle}
-                  onChange={(e) => setEditTitle(e.target.value)}
-                />
-              </div>
-              <div className="w-48 space-y-1">
-                <Label>Status</Label>
-                <Select
-                  value={editStatus}
-                  onValueChange={(v) => v && setEditStatus(v)}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {STATUSES.map((s) => (
-                      <SelectItem key={s.value} value={s.value}>
-                        {s.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-          ) : (
-            <div>
-              <h1>{work.title}</h1>
-              <p className="text-sm text-muted-foreground">
-                {STATUSES.find((s) => s.value === work.status)?.label ??
-                  work.status}
-              </p>
-            </div>
-          )}
-          <div className="ml-4 flex gap-2">
-            {editing ? (
-              <>
-                <Button size="sm" variant="ghost" onClick={handleCancel}>
-                  <X className="mr-1 h-4 w-4" /> Cancel
-                </Button>
-                <Button size="sm" onClick={handleSave} disabled={saving}>
-                  <Save className="mr-1 h-4 w-4" />{" "}
-                  {saving ? "Saving..." : "Save"}
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button size="sm" variant="outline" onClick={startEditing}>
-                  <Pencil className="mr-1 h-4 w-4" /> Edit
-                </Button>
-                <Button size="sm" variant="destructive" onClick={handleDelete}>
-                  <Trash2 className="mr-1 h-4 w-4" /> Delete
-                </Button>
-              </>
+    <EntityRecord
+      header={header}
+      rail={
+        <WorkDetailsPanel
+          work={work}
+          facts={[
+            ["Words", totals.words.toLocaleString("en-US")],
+            ["Chapters", outline.order.length],
+            ["Scenes", totals.scenes],
+            ["Final scenes", `${totals.final} of ${totals.scenes}`],
+            ["Release order", work.releaseOrder],
+            ["Chronological order", work.chronologicalOrder],
+          ]}
+          draftKey={draftKey("details")}
+          onSaveStatus={(status) => patch({ status })}
+          publishing={publishing}
+          onTogglePublish={togglePublish}
+        />
+      }
+    >
+      <RecordTextSection
+        projectSlug={params.slug}
+        title="Synopsis"
+        icon={FileText}
+        value={work.synopsis}
+        draftKey={draftKey("synopsis")}
+        onSave={(synopsis) => patch({ synopsis })}
+        rows={5}
+        placeholder="A summary of the work"
+      />
+
+      <WorkspaceSection
+        title="Chapters"
+        icon={BookOpen}
+        count={outline.order.length}
+        action={
+          <div className="flex items-center gap-2">
+            {outline.saving && (
+              <span className="eyebrow text-muted-foreground">
+                Saving order
+              </span>
+            )}
+            {!addingChapter && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setAddingChapter(true)}
+              >
+                <Plus />
+                Add chapter
+              </Button>
             )}
           </div>
-        </div>
-        {error && <p className="text-sm text-destructive">{error}</p>}
-      </div>
-
-      <div className="space-y-6">
-        {editing ? (
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Synopsis</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <ReferenceTextarea
-                projectSlug={params.slug}
-                value={editSynopsis}
-                onValueChange={(value) => setEditSynopsis(value)}
-                rows={4}
-                placeholder="A summary of the work..."
-              />
-            </CardContent>
-          </Card>
-        ) : (
-          work.synopsis && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">Synopsis</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-sm leading-relaxed">
-                  <InlineReferences
-                    projectSlug={params.slug}
-                    text={work.synopsis}
-                  />
-                </p>
-              </CardContent>
-            </Card>
-          )
+        }
+      >
+        {addingChapter && (
+          <form
+            className="mb-4 flex items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleAddChapter();
+            }}
+          >
+            <Input
+              aria-label="New chapter title"
+              value={newChapterTitle}
+              onChange={(e) => setNewChapterTitle(e.target.value)}
+              placeholder="Chapter title"
+              autoFocus
+            />
+            <Button type="submit" disabled={!newChapterTitle.trim()}>
+              Add
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setAddingChapter(false);
+                setNewChapterTitle("");
+              }}
+            >
+              Cancel
+            </Button>
+          </form>
         )}
 
-        <Card>
-          <CardHeader>
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-base">
-                Chapters ({work.chapters?.length ?? 0})
-              </CardTitle>
-              {!addingChapter && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setAddingChapter(true)}
-                >
-                  <Plus className="mr-1 h-4 w-4" /> Add chapter
-                </Button>
-              )}
-            </div>
-          </CardHeader>
-          <CardContent>
-            {addingChapter && (
-              <div className="mb-4 flex items-center gap-2">
-                <Input
-                  value={newChapterTitle}
-                  onChange={(e) => setNewChapterTitle(e.target.value)}
-                  placeholder="Chapter title"
-                  onKeyDown={(e) => e.key === "Enter" && handleAddChapter()}
-                />
-                <Button size="sm" onClick={handleAddChapter}>
-                  Add
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    setAddingChapter(false);
-                    setNewChapterTitle("");
-                  }}
-                >
-                  <X className="h-4 w-4" />
-                </Button>
-              </div>
-            )}
-
-            {(!work.chapters || work.chapters.length === 0) &&
-            !addingChapter ? (
-              <p className="text-sm text-muted-foreground">No chapters yet.</p>
-            ) : (
-              <div className="space-y-2">
-                {(work.chapters ?? []).map((chapter) => (
-                  <div key={chapter.id} className="rounded-lg border">
-                    {editingChapterId === chapter.id ? (
-                      <div
-                        className="space-y-2 p-3"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="space-y-1">
-                          <Label className="text-xs">Title</Label>
-                          <Input
-                            value={editChapterTitle}
-                            onChange={(e) =>
-                              setEditChapterTitle(e.target.value)
-                            }
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <Label className="text-xs">Notes</Label>
-                          <ReferenceTextarea
-                            projectSlug={params.slug}
-                            value={editChapterNotes}
-                            onValueChange={(value) =>
-                              setEditChapterNotes(value)
-                            }
-                            rows={2}
-                            placeholder="Chapter notes..."
-                          />
-                        </div>
-                        <div className="flex gap-2">
-                          <Button
-                            size="sm"
-                            onClick={() => handleSaveChapter(chapter.id)}
-                          >
-                            <Save className="mr-1 h-3 w-3" /> Save
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => setEditingChapterId(null)}
-                          >
-                            Cancel
-                          </Button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div
-                        className="flex cursor-pointer items-center gap-2 p-3 hover:bg-muted/50"
-                        onClick={() => toggleChapter(chapter.id)}
-                      >
-                        {expandedChapters[chapter.id] ? (
-                          <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                        ) : (
-                          <ChevronRight className="h-4 w-4 text-muted-foreground" />
-                        )}
-                        <span className="text-xs text-muted-foreground">
-                          {chapter.sequenceNumber}.
-                        </span>
-                        <span className="flex-1 text-sm">{chapter.title}</span>
-                        <span className="text-xs text-muted-foreground">
-                          {chapter._count?.scenes ?? 0} scenes
-                        </span>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            startEditingChapter(chapter);
-                          }}
-                        >
-                          <Pencil className="h-3 w-3" />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-6 w-6 p-0 text-muted-foreground hover:text-destructive"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDeleteChapter(chapter.id);
-                          }}
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </Button>
-                      </div>
-                    )}
-
-                    {expandedChapters[chapter.id] && (
-                      <div className="border-t px-3 py-3">
-                        {chapter.notes && (
-                          <p className="mb-2 text-xs text-muted-foreground">
-                            <span className="font-medium">Notes:</span>{" "}
-                            <InlineReferences
-                              projectSlug={params.slug}
-                              text={chapter.notes}
-                            />
-                          </p>
-                        )}
-
-                        {loadingScenes[chapter.id] ? (
-                          <p className="text-xs text-muted-foreground">
-                            Loading scenes...
-                          </p>
-                        ) : (
-                          <div className="space-y-1.5">
-                            {(expandedChapters[chapter.id] ?? []).map(
-                              (scene) =>
-                                editingSceneId === scene.id ? (
-                                  <div
-                                    key={scene.id}
-                                    className="space-y-2 rounded border border-dashed p-3 text-xs"
-                                  >
-                                    <div className="space-y-1">
-                                      <Label className="text-xs">Title</Label>
-                                      <Input
-                                        value={editSceneTitle}
-                                        onChange={(e) =>
-                                          setEditSceneTitle(e.target.value)
-                                        }
-                                        placeholder="Scene title"
-                                      />
-                                    </div>
-                                    <div className="space-y-1">
-                                      <Label className="text-xs">
-                                        Description
-                                      </Label>
-                                      <ReferenceTextarea
-                                        projectSlug={params.slug}
-                                        value={editSceneDescription}
-                                        onValueChange={(value) =>
-                                          setEditSceneDescription(value)
-                                        }
-                                        rows={2}
-                                        placeholder="What happens..."
-                                      />
-                                    </div>
-                                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                                      <div className="space-y-1">
-                                        <Label className="text-xs">
-                                          Plotline
-                                        </Label>
-                                        <Combobox
-                                          options={plotlines.map((p) => ({
-                                            value: p.slug,
-                                            label: p.name,
-                                          }))}
-                                          value={editScenePlotlineSlug}
-                                          onValueChange={
-                                            setEditScenePlotlineSlug
-                                          }
-                                          placeholder="None"
-                                          searchPlaceholder="Search plotlines..."
-                                        />
-                                      </div>
-                                      <div className="space-y-1">
-                                        <Label className="text-xs">
-                                          POV Character
-                                        </Label>
-                                        <Combobox
-                                          options={entities
-                                            .filter(
-                                              (e) => e.type === "CHARACTER",
-                                            )
-                                            .map((e) => ({
-                                              value: e.slug,
-                                              label: e.name,
-                                            }))}
-                                          value={editScenePovSlug}
-                                          onValueChange={setEditScenePovSlug}
-                                          placeholder="None"
-                                          searchPlaceholder="Search characters..."
-                                        />
-                                      </div>
-                                      <div className="space-y-1">
-                                        <Label className="text-xs">
-                                          Location
-                                        </Label>
-                                        <Combobox
-                                          options={entities
-                                            .filter(
-                                              (e) => e.type === "LOCATION",
-                                            )
-                                            .map((e) => ({
-                                              value: e.slug,
-                                              label: e.name,
-                                            }))}
-                                          value={editSceneLocationSlug}
-                                          onValueChange={
-                                            setEditSceneLocationSlug
-                                          }
-                                          placeholder="None"
-                                          searchPlaceholder="Search locations..."
-                                        />
-                                      </div>
-                                      <div className="space-y-1">
-                                        <Label className="text-xs">
-                                          Timeline Event
-                                        </Label>
-                                        <Combobox
-                                          options={timelineEvents.map((e) => ({
-                                            value: e.id,
-                                            label: e.name,
-                                            sublabel: e.date,
-                                          }))}
-                                          value={editSceneTimelineEventId}
-                                          onValueChange={
-                                            setEditSceneTimelineEventId
-                                          }
-                                          placeholder="None"
-                                          searchPlaceholder="Search events..."
-                                        />
-                                      </div>
-                                    </div>
-                                    <div className="space-y-1">
-                                      <Label className="text-xs">
-                                        Characters
-                                      </Label>
-                                      <div className="flex flex-wrap items-center gap-1">
-                                        {editSceneCharacterSlugs.map((slug) => {
-                                          const char = characters.find(
-                                            (c) => c.slug === slug,
-                                          );
-                                          return (
-                                            <span
-                                              key={slug}
-                                              className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs"
-                                            >
-                                              {char?.name ?? slug}
-                                              <button
-                                                type="button"
-                                                className="ml-0.5 text-muted-foreground hover:text-foreground"
-                                                onClick={() =>
-                                                  setEditSceneCharacterSlugs(
-                                                    (prev) =>
-                                                      prev.filter(
-                                                        (s) => s !== slug,
-                                                      ),
-                                                  )
-                                                }
-                                              >
-                                                ×
-                                              </button>
-                                            </span>
-                                          );
-                                        })}
-                                        <Combobox
-                                          options={characters
-                                            .filter(
-                                              (c) =>
-                                                c.slug !== editScenePovSlug &&
-                                                !editSceneCharacterSlugs.includes(
-                                                  c.slug,
-                                                ),
-                                            )
-                                            .map((c) => ({
-                                              value: c.slug,
-                                              label: c.name,
-                                            }))}
-                                          value=""
-                                          onValueChange={(slug) =>
-                                            slug &&
-                                            setEditSceneCharacterSlugs(
-                                              (prev) => [...prev, slug],
-                                            )
-                                          }
-                                          placeholder="Add character..."
-                                          searchPlaceholder="Search characters..."
-                                        />
-                                      </div>
-                                    </div>
-                                    <div className="space-y-1">
-                                      <Label className="text-xs">
-                                        Style Notes
-                                      </Label>
-                                      <ReferenceTextarea
-                                        projectSlug={params.slug}
-                                        value={editSceneStyleNotes}
-                                        onValueChange={(value) =>
-                                          setEditSceneStyleNotes(value)
-                                        }
-                                        rows={2}
-                                        placeholder="Scene-specific style guidance..."
-                                      />
-                                    </div>
-                                    <div className="flex gap-2">
-                                      <Button
-                                        size="sm"
-                                        onClick={() =>
-                                          handleSaveScene(chapter.id, scene.id)
-                                        }
-                                      >
-                                        <Save className="mr-1 h-3 w-3" /> Save
-                                      </Button>
-                                      <Button
-                                        size="sm"
-                                        variant="ghost"
-                                        onClick={() => setEditingSceneId(null)}
-                                      >
-                                        Cancel
-                                      </Button>
-                                    </div>
-                                  </div>
-                                ) : (
-                                  <div
-                                    key={scene.id}
-                                    className="flex items-start justify-between rounded bg-muted/50 p-2 text-xs"
-                                  >
-                                    <div className="space-y-0.5">
-                                      <p className="font-medium">
-                                        {scene.title ??
-                                          `Scene ${scene.sequenceNumber}`}
-                                      </p>
-                                      {scene.description && (
-                                        <p className="text-muted-foreground line-clamp-2">
-                                          <InlineReferences
-                                            projectSlug={params.slug}
-                                            text={scene.description}
-                                          />
-                                        </p>
-                                      )}
-                                      <div className="flex flex-wrap gap-2 text-muted-foreground">
-                                        {scene.plotline && (
-                                          <Link
-                                            href={`/projects/${params.slug}/storyboard/plotlines/${scene.plotline.slug}`}
-                                            className="hover:underline"
-                                            onClick={(e) => e.stopPropagation()}
-                                          >
-                                            {scene.plotline.name}
-                                          </Link>
-                                        )}
-                                        {scene.characters
-                                          ?.filter((c) => c.isPov)
-                                          .map((c) => (
-                                            <Link
-                                              key={c.entityId}
-                                              href={`/projects/${params.slug}/entities/characters/${c.entity.slug}`}
-                                              className="hover:underline"
-                                              onClick={(e) =>
-                                                e.stopPropagation()
-                                              }
-                                            >
-                                              POV: {c.entity.name}
-                                            </Link>
-                                          ))}
-                                        {scene.characters
-                                          ?.filter((c) => !c.isPov)
-                                          .map((c) => (
-                                            <Link
-                                              key={c.entityId}
-                                              href={`/projects/${params.slug}/entities/characters/${c.entity.slug}`}
-                                              className="hover:underline"
-                                              onClick={(e) =>
-                                                e.stopPropagation()
-                                              }
-                                            >
-                                              {c.entity.name}
-                                            </Link>
-                                          ))}
-                                        {scene.location && (
-                                          <Link
-                                            href={`/projects/${params.slug}/entities/locations/${scene.location.slug}`}
-                                            className="hover:underline"
-                                            onClick={(e) => e.stopPropagation()}
-                                          >
-                                            @ {scene.location.name}
-                                          </Link>
-                                        )}
-                                        {scene.timelineEvent && (
-                                          <span>
-                                            Event: {scene.timelineEvent.name}
-                                          </span>
-                                        )}
-                                      </div>
-                                    </div>
-                                    <div className="flex shrink-0 gap-1">
-                                      <Button
-                                        size="sm"
-                                        variant="ghost"
-                                        className="h-5 w-5 p-0 text-muted-foreground hover:text-foreground"
-                                        onClick={() => startEditingScene(scene)}
-                                      >
-                                        <Pencil className="h-3 w-3" />
-                                      </Button>
-                                      <Button
-                                        size="sm"
-                                        variant="ghost"
-                                        className="h-5 w-5 p-0 text-muted-foreground hover:text-destructive"
-                                        onClick={() =>
-                                          handleDeleteScene(
-                                            chapter.id,
-                                            scene.id,
-                                          )
-                                        }
-                                      >
-                                        <Trash2 className="h-3 w-3" />
-                                      </Button>
-                                    </div>
-                                  </div>
-                                ),
-                            )}
-
-                            {addingSceneFor === chapter.id ? (
-                              <div className="mt-2 space-y-3 rounded-md border border-dashed p-3">
-                                <div className="space-y-1">
-                                  <Label className="text-xs">Title</Label>
-                                  <Input
-                                    value={newSceneTitle}
-                                    onChange={(e) =>
-                                      setNewSceneTitle(e.target.value)
-                                    }
-                                    placeholder="Scene title (optional)"
-                                    autoFocus
-                                  />
-                                </div>
-                                <div className="space-y-1">
-                                  <Label className="text-xs">Description</Label>
-                                  <ReferenceTextarea
-                                    projectSlug={params.slug}
-                                    value={newSceneDescription}
-                                    onValueChange={(value) =>
-                                      setNewSceneDescription(value)
-                                    }
-                                    placeholder="What happens in this scene..."
-                                    rows={2}
-                                  />
-                                </div>
-                                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                                  <div className="space-y-1">
-                                    <Label className="text-xs">Plotline</Label>
-                                    <Combobox
-                                      options={plotlines.map((p) => ({
-                                        value: p.slug,
-                                        label: p.name,
-                                      }))}
-                                      value={newScenePlotlineSlug}
-                                      onValueChange={setNewScenePlotlineSlug}
-                                      placeholder="None"
-                                      searchPlaceholder="Search plotlines..."
-                                    />
-                                  </div>
-                                  <div className="space-y-1">
-                                    <Label className="text-xs">
-                                      POV Character
-                                    </Label>
-                                    <Combobox
-                                      options={characters.map((e) => ({
-                                        value: e.slug,
-                                        label: e.name,
-                                        sublabel: e.type,
-                                      }))}
-                                      value={newScenePovSlug}
-                                      onValueChange={setNewScenePovSlug}
-                                      placeholder="None"
-                                      searchPlaceholder="Search characters..."
-                                    />
-                                  </div>
-                                  <div className="space-y-1">
-                                    <Label className="text-xs">Location</Label>
-                                    <Combobox
-                                      options={locations.map((e) => ({
-                                        value: e.slug,
-                                        label: e.name,
-                                        sublabel: e.type,
-                                      }))}
-                                      value={newSceneLocationSlug}
-                                      onValueChange={setNewSceneLocationSlug}
-                                      placeholder="None"
-                                      searchPlaceholder="Search locations..."
-                                    />
-                                  </div>
-                                  <div className="space-y-1">
-                                    <Label className="text-xs">
-                                      Timeline Event
-                                    </Label>
-                                    <Combobox
-                                      options={timelineEvents.map((e) => ({
-                                        value: e.id,
-                                        label: e.name,
-                                        sublabel: e.date,
-                                      }))}
-                                      value={newSceneTimelineEventId}
-                                      onValueChange={setNewSceneTimelineEventId}
-                                      placeholder="None"
-                                      searchPlaceholder="Search events..."
-                                    />
-                                  </div>
-                                </div>
-                                <div className="space-y-1">
-                                  <Label className="text-xs">Characters</Label>
-                                  <div className="flex flex-wrap items-center gap-1">
-                                    {newSceneCharacterSlugs.map((slug) => {
-                                      const char = characters.find(
-                                        (c) => c.slug === slug,
-                                      );
-                                      return (
-                                        <span
-                                          key={slug}
-                                          className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs"
-                                        >
-                                          {char?.name ?? slug}
-                                          <button
-                                            type="button"
-                                            className="ml-0.5 text-muted-foreground hover:text-foreground"
-                                            onClick={() =>
-                                              setNewSceneCharacterSlugs(
-                                                (prev) =>
-                                                  prev.filter(
-                                                    (s) => s !== slug,
-                                                  ),
-                                              )
-                                            }
-                                          >
-                                            ×
-                                          </button>
-                                        </span>
-                                      );
-                                    })}
-                                    <Combobox
-                                      options={characters
-                                        .filter(
-                                          (c) =>
-                                            c.slug !== newScenePovSlug &&
-                                            !newSceneCharacterSlugs.includes(
-                                              c.slug,
-                                            ),
-                                        )
-                                        .map((c) => ({
-                                          value: c.slug,
-                                          label: c.name,
-                                        }))}
-                                      value=""
-                                      onValueChange={(slug) =>
-                                        slug &&
-                                        setNewSceneCharacterSlugs((prev) => [
-                                          ...prev,
-                                          slug,
-                                        ])
-                                      }
-                                      placeholder="Add character..."
-                                      searchPlaceholder="Search characters..."
-                                    />
-                                  </div>
-                                </div>
-                                <div className="space-y-1">
-                                  <Label className="text-xs">Style Notes</Label>
-                                  <ReferenceTextarea
-                                    projectSlug={params.slug}
-                                    value={newSceneStyleNotes}
-                                    onValueChange={(value) =>
-                                      setNewSceneStyleNotes(value)
-                                    }
-                                    placeholder="Scene-specific style guidance..."
-                                    rows={2}
-                                  />
-                                </div>
-                                <div className="flex gap-2">
-                                  <Button
-                                    size="sm"
-                                    onClick={() => handleAddScene(chapter.id)}
-                                  >
-                                    Add
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={resetSceneForm}
-                                  >
-                                    Cancel
-                                  </Button>
-                                </div>
+        {shown.length === 0 && !addingChapter ? (
+          <div className="rounded-xl border border-dashed py-12 text-center">
+            <p className="mb-1 font-medium">No chapters yet</p>
+            <p className="mb-5 text-sm text-muted-foreground">
+              Add a chapter, then add scenes to it and write them here.
+            </p>
+            <Button onClick={() => setAddingChapter(true)}>
+              <Plus />
+              Add chapter
+            </Button>
+          </div>
+        ) : (
+          <DndContext
+            sensors={sensors}
+            collisionDetection={collisions}
+            onDragStart={handleDragStart}
+            onDragOver={handleDragOver}
+            onDragEnd={handleDragEnd}
+            onDragCancel={endDrag}
+            accessibility={{
+              announcements: reorderAnnouncements(nameOf),
+              screenReaderInstructions: reorderInstructions,
+            }}
+          >
+            <SortableContext
+              items={chapterIds}
+              strategy={verticalListSortingStrategy}
+            >
+              <ol className="divide-y rounded-xl border" aria-label="Chapters">
+                {shown.map((entry, chapterIndex) => {
+                  const chapter = chapters[entry.chapterId];
+                  if (!chapter) return null;
+                  const open = !collapsed.has(chapter.id);
+                  const title = `Chapter ${chapterIndex + 1}: ${chapter.title}`;
+                  return (
+                    <SortableRow
+                      key={chapter.id}
+                      id={chapterKey(chapter.id)}
+                      className="first:rounded-t-xl last:rounded-b-xl"
+                    >
+                      {(handle) => (
+                        <div>
+                          {editingChapter?.id === chapter.id ? (
+                            <form
+                              className="space-y-3 p-4"
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                void handleSaveChapter();
+                              }}
+                            >
+                              <div className="space-y-1.5">
+                                <Label htmlFor="chapter-title">Title</Label>
+                                <Input
+                                  id="chapter-title"
+                                  value={editingChapter.title}
+                                  onChange={(e) =>
+                                    setEditingChapter({
+                                      ...editingChapter,
+                                      title: e.target.value,
+                                    })
+                                  }
+                                  autoFocus
+                                />
                               </div>
-                            ) : (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="h-6 text-xs text-muted-foreground"
-                                onClick={() => setAddingSceneFor(chapter.id)}
+                              <div className="space-y-1.5">
+                                <Label htmlFor="chapter-notes">Notes</Label>
+                                <ReferenceTextarea
+                                  id="chapter-notes"
+                                  projectSlug={params.slug}
+                                  value={editingChapter.notes}
+                                  onValueChange={(notes) =>
+                                    setEditingChapter({
+                                      ...editingChapter,
+                                      notes,
+                                    })
+                                  }
+                                  rows={2}
+                                  placeholder="Private notes for this chapter"
+                                />
+                              </div>
+                              <div className="flex gap-2">
+                                <Button
+                                  type="submit"
+                                  disabled={!editingChapter.title.trim()}
+                                >
+                                  Save
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  onClick={() => setEditingChapter(null)}
+                                >
+                                  Cancel
+                                </Button>
+                              </div>
+                            </form>
+                          ) : (
+                            <div className="flex items-center gap-2 px-2 py-2.5 sm:px-3">
+                              <DragHandle
+                                label={`Reorder ${title}`}
+                                handle={handle}
+                              />
+                              <button
+                                type="button"
+                                aria-expanded={open}
+                                aria-controls={`chapter-${chapter.id}-scenes`}
+                                onClick={() =>
+                                  setCollapsed((prev) => {
+                                    const next = new Set(prev);
+                                    if (next.has(chapter.id)) {
+                                      next.delete(chapter.id);
+                                    } else {
+                                      next.add(chapter.id);
+                                    }
+                                    return next;
+                                  })
+                                }
+                                className="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1 text-left"
                               >
-                                <Plus className="mr-1 h-3 w-3" /> Add scene
-                              </Button>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+                                <ChevronRight
+                                  aria-hidden
+                                  className={cn(
+                                    "size-4 shrink-0 text-muted-foreground transition-transform",
+                                    open && "rotate-90",
+                                  )}
+                                />
+                                <span className="font-mono text-xs text-muted-foreground">
+                                  {String(chapterIndex + 1).padStart(2, "0")}
+                                </span>
+                                <span className="truncate font-medium">
+                                  {chapter.title}
+                                </span>
+                              </button>
+                              <span className="hidden shrink-0 font-mono text-xs text-muted-foreground sm:inline">
+                                {entry.sceneIds.length}{" "}
+                                {entry.sceneIds.length === 1
+                                  ? "scene"
+                                  : "scenes"}{" "}
+                                · {formatWords(wordsIn(entry.sceneIds))}
+                              </span>
+                              <RowMenu
+                                label={`Actions for ${title}`}
+                                onMoveUp={
+                                  chapterIndex > 0
+                                    ? () => moveChapterBy(chapter.id, -1)
+                                    : undefined
+                                }
+                                onMoveDown={
+                                  chapterIndex < shown.length - 1
+                                    ? () => moveChapterBy(chapter.id, 1)
+                                    : undefined
+                                }
+                              >
+                                <DropdownMenuItem
+                                  render={
+                                    <Link
+                                      href={`${manuscriptHref}?chapter=${chapter.id}`}
+                                    />
+                                  }
+                                >
+                                  <BookOpen />
+                                  Read chapter
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  onClick={() =>
+                                    setEditingChapter({
+                                      id: chapter.id,
+                                      title: chapter.title,
+                                      notes: chapter.notes ?? "",
+                                    })
+                                  }
+                                >
+                                  <Pencil />
+                                  Edit chapter
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  variant="destructive"
+                                  onClick={() =>
+                                    setPendingDelete({
+                                      kind: "chapter",
+                                      id: chapter.id,
+                                      name: chapter.title,
+                                      scenes: entry.sceneIds.length,
+                                    })
+                                  }
+                                >
+                                  <Trash2 />
+                                  Delete chapter
+                                </DropdownMenuItem>
+                              </RowMenu>
+                            </div>
+                          )}
+
+                          {open && (
+                            <div
+                              id={`chapter-${chapter.id}-scenes`}
+                              className="pb-3 pl-4 pr-2 sm:pl-12 sm:pr-3"
+                            >
+                              {chapter.notes &&
+                                editingChapter?.id !== chapter.id && (
+                                  <p className="mb-2 text-sm text-muted-foreground">
+                                    <InlineReferences
+                                      projectSlug={params.slug}
+                                      text={chapter.notes}
+                                    />
+                                  </p>
+                                )}
+                              <SortableContext
+                                items={entry.sceneIds.map(sceneKey)}
+                                strategy={verticalListSortingStrategy}
+                              >
+                                <ol
+                                  className={cn(
+                                    "divide-y rounded-lg border",
+                                    entry.sceneIds.length === 0 && "hidden",
+                                  )}
+                                  aria-label={`Scenes in ${title}`}
+                                >
+                                  {entry.sceneIds.map((sceneId, sceneIndex) => {
+                                    const scene = scenes[sceneId];
+                                    if (!scene) return null;
+                                    const name =
+                                      scene.title ?? "Untitled scene";
+                                    if (
+                                      sceneDraft?.target.kind === "edit" &&
+                                      sceneDraft.target.sceneId === scene.id
+                                    ) {
+                                      return (
+                                        <li key={scene.id} className="p-4">
+                                          <SceneForm
+                                            projectSlug={params.slug}
+                                            idPrefix={`scene-${scene.id}`}
+                                            values={sceneDraft.values}
+                                            onChange={(values) =>
+                                              setSceneDraft({
+                                                ...sceneDraft,
+                                                values,
+                                              })
+                                            }
+                                            pickers={pickers}
+                                            onSubmit={handleSubmitScene}
+                                            onCancel={() => setSceneDraft(null)}
+                                            submitLabel="Save scene"
+                                            submitting={submittingScene}
+                                          />
+                                        </li>
+                                      );
+                                    }
+                                    return (
+                                      <SceneRow
+                                        key={scene.id}
+                                        scene={scene}
+                                        name={name}
+                                        position={sceneIndex + 1}
+                                        projectSlug={params.slug}
+                                        href={sceneHref(scene.id)}
+                                        onMoveUp={
+                                          sceneIndex > 0
+                                            ? () => moveSceneBy(scene.id, -1)
+                                            : undefined
+                                        }
+                                        onMoveDown={
+                                          sceneIndex < entry.sceneIds.length - 1
+                                            ? () => moveSceneBy(scene.id, 1)
+                                            : undefined
+                                        }
+                                        otherChapters={shown
+                                          .map((c, i) => ({
+                                            id: c.chapterId,
+                                            label: `Chapter ${i + 1}: ${chapters[c.chapterId]?.title ?? ""}`,
+                                          }))
+                                          .filter(
+                                            (c) => c.id !== entry.chapterId,
+                                          )}
+                                        onMoveTo={(target) =>
+                                          moveSceneTo(scene.id, target)
+                                        }
+                                        onEdit={() =>
+                                          setSceneDraft({
+                                            target: {
+                                              kind: "edit",
+                                              sceneId: scene.id,
+                                            },
+                                            values: sceneFormValues(scene),
+                                          })
+                                        }
+                                        onDelete={() =>
+                                          setPendingDelete({
+                                            kind: "scene",
+                                            id: scene.id,
+                                            name,
+                                          })
+                                        }
+                                      />
+                                    );
+                                  })}
+                                </ol>
+                              </SortableContext>
+
+                              {sceneDraft?.target.kind === "add" &&
+                              sceneDraft.target.chapterId === chapter.id ? (
+                                <div className="mt-3 rounded-lg border border-dashed p-4">
+                                  <SceneForm
+                                    projectSlug={params.slug}
+                                    idPrefix={`new-scene-${chapter.id}`}
+                                    values={sceneDraft.values}
+                                    onChange={(values) =>
+                                      setSceneDraft({ ...sceneDraft, values })
+                                    }
+                                    pickers={pickers}
+                                    onSubmit={handleSubmitScene}
+                                    onCancel={() => setSceneDraft(null)}
+                                    submitLabel="Add scene"
+                                    submitting={submittingScene}
+                                  />
+                                </div>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="mt-2 text-muted-foreground"
+                                  onClick={() =>
+                                    setSceneDraft({
+                                      target: {
+                                        kind: "add",
+                                        chapterId: chapter.id,
+                                      },
+                                      values: sceneFormValues(),
+                                    })
+                                  }
+                                >
+                                  <Plus />
+                                  Add scene
+                                </Button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </SortableRow>
+                  );
+                })}
+              </ol>
+            </SortableContext>
+          </DndContext>
+        )}
+      </WorkspaceSection>
+
+      <HistorySection
+        projectSlug={params.slug}
+        targetModel="WorkOutline"
+        targetId={work.id}
+        title="Order history"
+        reloadKey={historyKey}
+        onUndone={() =>
+          void fetchWork()
+            .then(applyWork)
+            .catch(() =>
+              setError("Undone. Reload the page to see the restored order."),
+            )
+        }
+      />
+
+      <ConfirmDeleteDialog
+        open={pendingDelete !== null}
+        onOpenChange={(open) => !open && setPendingDelete(null)}
+        title={`Delete ${pendingDelete?.name ?? ""}?`}
+        description={
+          pendingDelete?.kind === "chapter"
+            ? pendingDelete.scenes === 0
+              ? "This removes the empty chapter. You can restore it from the project history."
+              : `This removes the chapter and its ${pendingDelete.scenes === 1 ? "scene" : `${pendingDelete.scenes} scenes`}, including their manuscript text. You can restore it from the project history.`
+            : "This removes the scene and its manuscript text. You can restore it from the project history."
+        }
+        confirmLabel={
+          pendingDelete?.kind === "chapter" ? "Delete chapter" : "Delete scene"
+        }
+        onConfirm={confirmDelete}
+      />
+      {pickerDialog}
+    </EntityRecord>
+  );
+}
+
+/**
+ * The rail panel of a work: its status, edited as one section with its Edit
+ * button in the panel's header, then counts the outline determines, then the
+ * manuscript's publishing switch, which saves as soon as it is pressed.
+ */
+function WorkDetailsPanel({
+  work,
+  facts,
+  draftKey,
+  onSaveStatus,
+  publishing,
+  onTogglePublish,
+}: {
+  work: Work;
+  /** Read-only rows after the status, as label and value. */
+  facts: [string, React.ReactNode][];
+  /** From sectionDraftKey. */
+  draftKey: string;
+  onSaveStatus: (status: WorkStatus) => Promise<void>;
+  publishing: boolean;
+  onTogglePublish: () => void;
+}) {
+  const section = useSectionEdit<WorkStatus>({
+    draftKey,
+    initial: work.status,
+    onSave: onSaveStatus,
+  });
+  const factRow = (label: string, value: React.ReactNode) => (
+    <div
+      key={label}
+      className="flex items-baseline justify-between gap-4 px-4 py-2.5"
+    >
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="text-right font-medium">{value}</dd>
     </div>
+  );
+
+  return (
+    <SignalPanel
+      label="Details"
+      action={<SectionEditButton section={section} label="details" />}
+    >
+      {section.editing ? (
+        <SectionForm section={section} className="p-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="work-status">Status</Label>
+            <Select
+              value={section.values}
+              onValueChange={(v) => v && section.setValues(v as WorkStatus)}
+            >
+              <SelectTrigger id="work-status" className="w-full">
+                <SelectValue>{statusLabel(section.values)}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {STATUSES.map((s) => (
+                  <SelectItem key={s.value} value={s.value}>
+                    {s.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </SectionForm>
+      ) : (
+        <dl className="divide-y text-sm">
+          {factRow("Status", statusLabel(work.status))}
+          {facts.map(([label, value]) => factRow(label, value))}
+        </dl>
+      )}
+      <div className="space-y-3 border-t p-4">
+        <p className="flex items-center gap-2 text-sm font-medium">
+          {work.publishManuscript ? (
+            <Globe aria-hidden className="size-4 text-signal" />
+          ) : (
+            <Lock aria-hidden className="size-4 text-muted-foreground" />
+          )}
+          {work.publishManuscript
+            ? "Manuscript published"
+            : "Manuscript private"}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          {work.publishManuscript
+            ? "If this world is public, wiki readers can read the prose of every scene in this work."
+            : "The public wiki shows chapter and scene titles and descriptions, never the prose."}
+        </p>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onTogglePublish}
+          disabled={publishing}
+        >
+          {publishing
+            ? "Saving..."
+            : work.publishManuscript
+              ? "Make manuscript private"
+              : "Publish manuscript"}
+        </Button>
+      </div>
+    </SignalPanel>
+  );
+}
+
+function SceneRow({
+  scene,
+  name,
+  position,
+  projectSlug,
+  href,
+  onMoveUp,
+  onMoveDown,
+  otherChapters,
+  onMoveTo,
+  onEdit,
+  onDelete,
+}: {
+  scene: OutlineScene;
+  name: string;
+  position: number;
+  projectSlug: string;
+  href: string;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
+  otherChapters: { id: string; label: string }[];
+  onMoveTo: (chapterId: string) => void;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const pov = scene.characters.find((c) => c.isPov);
+  const others = scene.characters.filter((c) => !c.isPov);
+  const facts = [
+    pov && `POV ${pov.entity.name}`,
+    scene.location?.name,
+    scene.plotline?.name,
+    scene.timelineEvent?.name,
+    others.length > 0 && others.map((c) => c.entity.name).join(", "),
+  ].filter((fact): fact is string => Boolean(fact));
+
+  return (
+    <SortableRow id={sceneKey(scene.id)}>
+      {(handle) => (
+        <div className="flex items-start gap-2 px-2 py-2.5">
+          <DragHandle label={`Reorder scene ${name}`} handle={handle} />
+          <div className="min-w-0 flex-1 pt-0.5">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              <span className="font-mono text-xs text-muted-foreground">
+                {position}.
+              </span>
+              <Link href={href} className="font-medium hover:underline">
+                {name}
+              </Link>
+              <DraftStatusChip status={scene.draftStatus} />
+            </div>
+            {scene.description && (
+              <p className="mt-0.5 line-clamp-2 text-sm text-muted-foreground">
+                <InlineReferences
+                  projectSlug={projectSlug}
+                  text={scene.description}
+                />
+              </p>
+            )}
+            {facts.length > 0 && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {facts.join(" · ")}
+              </p>
+            )}
+          </div>
+          <span className="hidden shrink-0 pt-1 font-mono text-xs text-muted-foreground sm:inline">
+            {formatWords(scene.wordCount)}
+          </span>
+          <RowMenu
+            label={`Actions for scene ${name}`}
+            onMoveUp={onMoveUp}
+            onMoveDown={onMoveDown}
+          >
+            {otherChapters.map((chapter) => (
+              <DropdownMenuItem
+                key={chapter.id}
+                onClick={() => onMoveTo(chapter.id)}
+              >
+                <ChevronRight />
+                <span className="truncate">Move to {chapter.label}</span>
+              </DropdownMenuItem>
+            ))}
+            <DropdownMenuItem render={<Link href={href} />}>
+              <PenLine />
+              Write
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={onEdit}>
+              <Pencil />
+              Edit outline
+            </DropdownMenuItem>
+            <DropdownMenuItem variant="destructive" onClick={onDelete}>
+              <Trash2 />
+              Delete scene
+            </DropdownMenuItem>
+          </RowMenu>
+        </div>
+      )}
+    </SortableRow>
   );
 }

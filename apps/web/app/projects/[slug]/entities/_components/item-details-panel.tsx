@@ -1,0 +1,160 @@
+"use client";
+
+import type { FieldDefinition, ItemType } from "@loreum/types";
+import { Label } from "@loreum/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@loreum/ui/select";
+import { AddFieldButton } from "@/components/fields/add-field-button";
+import { FieldList } from "@/components/fields/field-list";
+import { SignalPanel } from "@/components/signal-panel";
+import {
+  SectionEditButton,
+  SectionForm,
+  useSectionEdit,
+} from "@/components/workspace/section-edit";
+import { changedFieldValues, type FieldValues } from "@/lib/field-values";
+
+/** Select needs a non-empty value, so "untyped" stands in for a null type. */
+const UNTYPED_VALUE = "__untyped__";
+
+type TypeOption = Pick<ItemType, "id" | "name" | "slug" | "fieldSchema">;
+
+interface DetailsValues {
+  itemTypeId: string;
+  fields: FieldValues;
+}
+
+/** The part of an item update this panel sends. */
+export interface ItemDetailsChange {
+  itemTypeId?: string | null;
+  fields?: FieldValues;
+}
+
+/**
+ * The rail panel of an item: its custom type and that type's fields, edited
+ * as one section because the type decides which fields there are. Moving an
+ * item to another type and filling in its fields is one save.
+ */
+export function ItemDetailsPanel({
+  projectSlug,
+  itemTypes,
+  itemType,
+  storedFields,
+  draftKey,
+  onSave,
+}: {
+  projectSlug: string;
+  itemTypes: TypeOption[];
+  /** The item's current type, or null when it has none. */
+  itemType: TypeOption | null;
+  storedFields: FieldValues;
+  /** From sectionDraftKey. */
+  draftKey: string;
+  /** Receives the type when it changed and only the changed field values. */
+  onSave: (change: ItemDetailsChange) => Promise<void>;
+}) {
+  const storedTypeId = itemType?.id ?? UNTYPED_VALUE;
+  const schemaOf = (typeId: string): FieldDefinition[] =>
+    typeId === UNTYPED_VALUE
+      ? []
+      : (itemTypes.find((t) => t.id === typeId)?.fieldSchema ??
+        (itemType?.id === typeId ? itemType.fieldSchema : []));
+
+  const section = useSectionEdit<DetailsValues>({
+    draftKey,
+    // The form starts from the stored values; inputs read legacy strings as
+    // their type, and only fields the user changes are sent.
+    initial: { itemTypeId: storedTypeId, fields: storedFields },
+    onSave: async (edited) => {
+      const change: ItemDetailsChange = {};
+      if (edited.itemTypeId !== storedTypeId) {
+        change.itemTypeId =
+          edited.itemTypeId === UNTYPED_VALUE ? null : edited.itemTypeId;
+      }
+      const fields = changedFieldValues(
+        schemaOf(edited.itemTypeId).map((f) => f.key),
+        storedFields,
+        edited.fields,
+      );
+      if (Object.keys(fields).length > 0) change.fields = fields;
+      if (Object.keys(change).length > 0) await onSave(change);
+    },
+  });
+
+  const editTypeId = section.values.itemTypeId;
+
+  return (
+    <SignalPanel
+      label="Details"
+      action={<SectionEditButton section={section} label="details" />}
+    >
+      {section.editing ? (
+        <SectionForm section={section} footerClassName="-mt-1 px-4 pb-4">
+          <div className="space-y-1 border-b p-4">
+            <Label htmlFor="item-type">Type</Label>
+            <Select
+              value={editTypeId}
+              onValueChange={(v) =>
+                v &&
+                section.setValues((current) => ({ ...current, itemTypeId: v }))
+              }
+            >
+              <SelectTrigger id="item-type" className="w-full">
+                <SelectValue>
+                  {editTypeId === UNTYPED_VALUE
+                    ? "No type"
+                    : (itemTypes.find((t) => t.id === editTypeId)?.name ??
+                      "No type")}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={UNTYPED_VALUE}>No type</SelectItem>
+                {itemTypes.map((t) => (
+                  <SelectItem key={t.id} value={t.id}>
+                    {t.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <FieldList
+            projectSlug={projectSlug}
+            schema={schemaOf(editTypeId)}
+            stored={storedFields}
+            editing
+            values={section.values.fields}
+            onValuesChange={(fields) =>
+              section.setValues((current) => ({ ...current, fields }))
+            }
+            idPrefix="item-field"
+          />
+        </SectionForm>
+      ) : (
+        <FieldList
+          projectSlug={projectSlug}
+          schema={itemType?.fieldSchema ?? []}
+          stored={storedFields}
+          editing={false}
+          values={storedFields}
+          onValuesChange={() => {}}
+          emptyText="No details yet."
+          idPrefix="item-field"
+        />
+      )}
+      {/* The editor saves the type to the shared custom types, which this
+          panel reads, so new fields show without a reload. */}
+      {!section.editing && itemType && (
+        <AddFieldButton
+          projectSlug={projectSlug}
+          target={{ kind: "customType", typeSlug: itemType.slug }}
+          entityTypeLabel={itemType.name}
+        />
+      )}
+    </SignalPanel>
+  );
+}

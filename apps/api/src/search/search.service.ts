@@ -1,8 +1,17 @@
-import { Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable } from "@nestjs/common";
+import type { EntityType, Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 
 export const SEARCH_KINDS = ["entity", "lore", "timeline", "scene"] as const;
 export type SearchKind = (typeof SEARCH_KINDS)[number];
+
+/** An item's custom type, as search results describe it. */
+export interface SearchItemType {
+  slug: string;
+  name: string;
+  icon: string | null;
+  color: string | null;
+}
 
 export interface SearchResult {
   kind: SearchKind;
@@ -12,12 +21,22 @@ export interface SearchResult {
   name: string;
   /** Sub-classification: entity type, lore category, event significance, work title. */
   detail?: string | null;
+  /** Entities only: the item's custom type, or null when it has none. */
+  itemType?: SearchItemType | null;
   excerpt: string | null;
 }
 
 export interface SearchOptions {
+  /** Text to find. An empty query lists records in order, so a picker can browse. */
   q: string;
   types?: readonly SearchKind[];
+  /** Only entities of this built-in type. Results of other kinds are unaffected. */
+  entityType?: EntityType;
+  /**
+   * Only items of the custom type with this slug, or "none" for items with no
+   * custom type. Implies entityType ITEM. Results of other kinds are unaffected.
+   */
+  itemType?: string;
   limit?: number;
 }
 
@@ -44,6 +63,30 @@ export function excerpt(
 }
 
 /**
+ * The entity conditions for the entityType and itemType options, or null when
+ * neither is set. Throws BadRequestException when they contradict each other.
+ */
+function entityFilterOf(opts: SearchOptions): Prisma.EntityWhereInput | null {
+  if (opts.itemType) {
+    if (opts.entityType && opts.entityType !== "ITEM") {
+      throw new BadRequestException(
+        "itemType only applies to items, so entityType must be ITEM or left out",
+      );
+    }
+    return {
+      type: "ITEM",
+      item: {
+        is:
+          opts.itemType === "none"
+            ? { itemTypeId: null }
+            : { itemType: { is: { slug: opts.itemType } } },
+      },
+    };
+  }
+  return opts.entityType ? { type: opts.entityType } : null;
+}
+
+/**
  * Cross-content search within one project. Uses case-insensitive substring
  * matching via Prisma; OpenSearch-backed full-text search can replace the
  * internals later without changing the result shape.
@@ -58,23 +101,31 @@ export class SearchService {
   ): Promise<{ results: SearchResult[]; total: number }> {
     const q = opts.q.trim();
     const limit = Math.min(Math.max(opts.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
-    if (!q) return { results: [], total: 0 };
 
     const wants = (k: SearchKind) =>
       !opts.types?.length || opts.types.includes(k);
+    const entityFilter = entityFilterOf(opts);
+    if (entityFilter && !wants("entity")) {
+      throw new BadRequestException(
+        "entityType and itemType filter entities, so types must include entity",
+      );
+    }
     const contains = { contains: q, mode: "insensitive" as const };
+    // Without a query every record matches, listed in each kind's own order.
+    const matching = <Where>(fields: Where[]) => (q ? { OR: fields } : {});
 
     const [entities, lore, events, scenes] = await Promise.all([
       wants("entity")
         ? this.prisma.entity.findMany({
             where: {
               projectId,
-              OR: [
+              ...entityFilter,
+              ...matching<Prisma.EntityWhereInput>([
                 { name: contains },
                 { summary: contains },
                 { description: contains },
                 { backstory: contains },
-              ],
+              ]),
             },
             select: {
               id: true,
@@ -84,6 +135,13 @@ export class SearchService {
               summary: true,
               description: true,
               backstory: true,
+              item: {
+                select: {
+                  itemType: {
+                    select: { slug: true, name: true, icon: true, color: true },
+                  },
+                },
+              },
             },
             orderBy: { name: "asc" },
             take: limit,
@@ -93,13 +151,16 @@ export class SearchService {
         ? this.prisma.loreArticle.findMany({
             where: {
               projectId,
-              OR: [{ title: contains }, { content: contains }],
+              ...matching<Prisma.LoreArticleWhereInput>([
+                { title: contains },
+                { content: contains },
+              ]),
             },
             select: {
               id: true,
               title: true,
               slug: true,
-              category: true,
+              category: { select: { name: true } },
               content: true,
             },
             orderBy: { title: "asc" },
@@ -110,7 +171,10 @@ export class SearchService {
         ? this.prisma.timelineEvent.findMany({
             where: {
               projectId,
-              OR: [{ name: contains }, { description: contains }],
+              ...matching<Prisma.TimelineEventWhereInput>([
+                { name: contains },
+                { description: contains },
+              ]),
             },
             select: {
               id: true,
@@ -127,11 +191,11 @@ export class SearchService {
         ? this.prisma.scene.findMany({
             where: {
               chapter: { work: { projectId } },
-              OR: [
+              ...matching<Prisma.SceneWhereInput>([
                 { title: contains },
                 { description: contains },
                 { content: contains },
-              ],
+              ]),
             },
             select: {
               id: true,
@@ -160,6 +224,7 @@ export class SearchService {
         slug: e.slug,
         name: e.name,
         detail: e.type,
+        itemType: e.item?.itemType ?? null,
         excerpt: excerpt(e.summary ?? e.description ?? e.backstory, q),
       })),
       ...lore.map((a) => ({
@@ -167,7 +232,7 @@ export class SearchService {
         id: a.id,
         slug: a.slug,
         name: a.title,
-        detail: a.category,
+        detail: a.category?.name ?? null,
         excerpt: excerpt(a.content, q),
       })),
       ...events.map((ev) => ({

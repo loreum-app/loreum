@@ -16,21 +16,16 @@ import { EntityFieldSchemasService } from "./entity-field-schemas.service";
 import { EntityType } from "../../generated/prisma/client";
 import { auditContextFromUser } from "../audit/audit.types";
 import { UpsertFieldSchemaDto } from "./field-schema";
-
-const CONFIGURABLE_TYPES = new Set<string>([
-  "CHARACTER",
-  "LOCATION",
-  "ORGANIZATION",
-]);
+import { parseBuiltInEntityType } from "../common/utils/built-in-entity-type";
 
 function validateEntityType(raw: string): EntityType {
-  const upper = raw.toUpperCase();
-  if (!CONFIGURABLE_TYPES.has(upper)) {
+  const entityType = parseBuiltInEntityType(raw);
+  if (!entityType) {
     throw new BadRequestException(
       `Entity type "${raw}" does not support custom field schemas. Use CHARACTER, LOCATION, or ORGANIZATION.`,
     );
   }
-  return upper as EntityType;
+  return entityType;
 }
 
 @ApiTags("Entity Field Schemas")

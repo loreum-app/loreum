@@ -14,6 +14,15 @@
   @apply mt-8 scroll-mt-28 text-lg tracking-[-0.02em] text-foreground;
 }
 
+/* A whole lore article: sections are h2 and subsections h3. */
+.wiki-article h2 {
+  @apply mt-10 scroll-mt-28 border-b pb-2 text-xl tracking-[-0.025em] text-foreground;
+}
+
+.wiki-article > :not(:is(h2, h3, h4), :is(h2, h3, h4) ~ *) {
+  @apply text-[1.0625rem];
+}
+
 .wiki-prose h4 {
   @apply mt-6 text-base text-foreground;
 }
@@ -61,4 +70,18 @@
 
 .wiki-prose hr {
   @apply my-8 border-border;
+}
+
+/* Inline images: ![caption](src). Built from spans because Markdown places
+   images inside paragraphs. */
+.wiki-prose .markdown-figure {
+  @apply my-6 block;
+}
+
+.wiki-prose .markdown-figure img {
+  @apply my-0 max-h-[32rem] max-w-full rounded-lg border;
+}
+
+.wiki-prose .markdown-figure-caption {
+  @apply mt-2 block text-sm text-muted-foreground;
 }

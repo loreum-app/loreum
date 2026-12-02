@@ -4,43 +4,11 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { api, ApiError } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@loreum/ui/card";
-import { History, Undo2 } from "lucide-react";
-import {
-  UndoPreviewDialog,
-  type LedgerEntry,
-} from "@/components/undo-preview-dialog";
-
-interface HistoryResponse {
-  entries: LedgerEntry[];
-  total: number;
-}
-
-const operationStyles: Record<string, string> = {
-  CREATE:
-    "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300",
-  UPDATE: "bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300",
-  DELETE: "bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300",
-  UNDO: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300",
-};
-
-function actorDisplay(entry: LedgerEntry): string {
-  if (entry.actorLabel) return entry.actorLabel;
-  if (entry.actorType === "user") return "You";
-  if (entry.actorType === "api_key") return "API key";
-  if (entry.actorType === "oauth_connection") return "MCP client";
-  return entry.actorType;
-}
-
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
+import { WorkspaceSection } from "@/components/workspace/section";
+import { History } from "lucide-react";
+import type { HistoryEntry, HistoryListResponse } from "@loreum/types";
+import { UndoPreviewDialog } from "@/components/undo-preview-dialog";
+import { HistoryEntryItem } from "@/components/history/history-entry";
 
 const PAGE_SIZE = 10;
 
@@ -52,6 +20,8 @@ interface HistorySectionProps {
   reloadKey?: number;
   /** Called after an undo succeeds, so the page can refetch the record. */
   onUndone?: () => void;
+  /** Section title; defaults to "Change history". */
+  title?: string;
 }
 
 export function HistorySection({
@@ -60,13 +30,14 @@ export function HistorySection({
   targetId,
   reloadKey = 0,
   onUndone,
+  title = "Change history",
 }: HistorySectionProps) {
-  const [data, setData] = useState<HistoryResponse | null>(null);
+  const [data, setData] = useState<HistoryListResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [undoing, setUndoing] = useState(false);
   const [undoError, setUndoError] = useState<string | null>(null);
-  const [previewEntry, setPreviewEntry] = useState<LedgerEntry | null>(null);
+  const [previewEntry, setPreviewEntry] = useState<HistoryEntry | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
@@ -78,7 +49,7 @@ export function HistorySection({
       offset: String(page * PAGE_SIZE),
     });
 
-    api<HistoryResponse>(`/projects/${projectSlug}/history?${qs}`)
+    api<HistoryListResponse>(`/projects/${projectSlug}/history?${qs}`)
       .then((res) => {
         if (stale) return;
         setData(res);
@@ -96,7 +67,7 @@ export function HistorySection({
     };
   }, [projectSlug, targetModel, targetId, page, refreshKey, reloadKey]);
 
-  const openPreview = (entry: LedgerEntry) => {
+  const openPreview = (entry: HistoryEntry) => {
     setUndoError(null);
     setPreviewEntry(entry);
   };
@@ -123,14 +94,8 @@ export function HistorySection({
 
   if (loadError && !data) {
     return (
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <History className="h-4 w-4" />
-            Change History
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="flex items-center justify-between gap-3 text-sm">
+      <WorkspaceSection title={title} icon={History}>
+        <div className="flex items-center justify-between gap-3 text-sm">
           <span className="text-destructive">{loadError}</span>
           <Button
             size="sm"
@@ -139,8 +104,8 @@ export function HistorySection({
           >
             Retry
           </Button>
-        </CardContent>
-      </Card>
+        </div>
+      </WorkspaceSection>
     );
   }
 
@@ -149,63 +114,29 @@ export function HistorySection({
   const totalPages = Math.ceil(data.total / PAGE_SIZE);
 
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <History className="h-4 w-4" />
-            Change History
-          </CardTitle>
-          <Link
-            href={`/projects/${projectSlug}/history?targetModel=${targetModel}`}
-            className="text-xs text-muted-foreground hover:underline"
-          >
-            View all
-          </Link>
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-2">
-        {data.entries.map((entry) => {
-          const isUndone = !!entry.undoneByEntryId;
-          const canUndo =
-            !isUndone && entry.operation !== "UNDO" && entry.reversible;
-
-          return (
-            <div
-              key={entry.id}
-              className={`flex items-center justify-between rounded-md border px-3 py-2 text-xs ${
-                isUndone ? "opacity-50" : ""
-              }`}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <span
-                  className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                    operationStyles[entry.operation] ?? ""
-                  }`}
-                >
-                  {entry.operation}
-                </span>
-                <span className="text-muted-foreground truncate">
-                  {formatDate(entry.createdAt)} &middot; {actorDisplay(entry)}
-                </span>
-                {isUndone && (
-                  <span className="text-muted-foreground">(undone)</span>
-                )}
-              </div>
-              {canUndo && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-6 px-2 text-xs"
-                  onClick={() => openPreview(entry)}
-                >
-                  <Undo2 className="mr-1 h-3 w-3" />
-                  Undo
-                </Button>
-              )}
-            </div>
-          );
-        })}
+    <WorkspaceSection
+      title={title}
+      icon={History}
+      count={data.total}
+      action={
+        <Link
+          href={`/projects/${projectSlug}/history?targetModel=${targetModel}`}
+          className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+        >
+          View all
+        </Link>
+      }
+    >
+      <div className="space-y-2">
+        {data.entries.map((entry) => (
+          <div key={entry.id} className="rounded-md border px-3 py-2">
+            <HistoryEntryItem
+              entry={entry}
+              showRecord={false}
+              onUndo={() => openPreview(entry)}
+            />
+          </div>
+        ))}
 
         {totalPages > 1 && (
           <div className="flex items-center justify-between pt-1">
@@ -237,7 +168,7 @@ export function HistorySection({
             </div>
           </div>
         )}
-      </CardContent>
+      </div>
 
       <UndoPreviewDialog
         entry={previewEntry}
@@ -247,6 +178,6 @@ export function HistorySection({
         confirming={undoing}
         error={undoError}
       />
-    </Card>
+    </WorkspaceSection>
   );
 }

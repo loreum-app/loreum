@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { wikiGet } from "@/lib/wiki-api";
 import {
   EntityRow,
+  builtInTypeColors,
   WikiPageHeader,
   WikiSection,
 } from "@/components/wiki/parts";
@@ -69,6 +70,7 @@ export default async function EntityListPage({ params, searchParams }: Props) {
   const raw = await searchParams;
   const { world, entities, type, itemType, label } = await load(slug, raw);
   if (!world || !entities) notFound();
+  const typeColors = builtInTypeColors(world.types);
 
   const sort = one(raw.sort) === "updated" ? "updated" : "name";
   const tagFilter = one(raw.tag);
@@ -190,7 +192,12 @@ export default async function EntityListPage({ params, searchParams }: Props) {
           >
             <ul className="divide-y">
               {members.map((entity) => (
-                <EntityRow key={entity.id} worldSlug={slug} entity={entity} />
+                <EntityRow
+                  key={entity.id}
+                  worldSlug={slug}
+                  entity={entity}
+                  typeColors={typeColors}
+                />
               ))}
             </ul>
           </WikiSection>

@@ -1,0 +1,46 @@
+import { imageSize } from "image-size";
+
+/** Largest accepted upload, in bytes. */
+export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+
+/** image-size's type names for the formats we accept, and their media types. */
+const ACCEPTED: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+};
+
+export const ACCEPTED_CONTENT_TYPES = Object.values(ACCEPTED);
+
+export interface DetectedImage {
+  contentType: string;
+  width: number;
+  height: number;
+}
+
+/**
+ * Identifies an image from its bytes. The client's declared content type is
+ * never trusted: a file is accepted only if its header parses as PNG, JPEG,
+ * WebP, or GIF with positive dimensions. Returns null for anything else,
+ * including SVG, which could carry script.
+ */
+export function detectImage(bytes: Uint8Array): DetectedImage | null {
+  let result: ReturnType<typeof imageSize>;
+  try {
+    result = imageSize(bytes);
+  } catch {
+    // image-size throws for unrecognised or truncated data.
+    return null;
+  }
+  const contentType = result.type ? ACCEPTED[result.type] : undefined;
+  if (!contentType || !(result.width > 0) || !(result.height > 0)) return null;
+
+  // EXIF orientations 5 to 8 rotate the picture a quarter turn when shown.
+  const rotated = result.orientation !== undefined && result.orientation >= 5;
+  return {
+    contentType,
+    width: rotated ? result.height : result.width,
+    height: rotated ? result.width : result.height,
+  };
+}

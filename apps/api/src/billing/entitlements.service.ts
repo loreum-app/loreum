@@ -1,5 +1,10 @@
-import { ForbiddenException, Injectable } from "@nestjs/common";
+import {
+  ForbiddenException,
+  Injectable,
+  PayloadTooLargeException,
+} from "@nestjs/common";
 import { Plan } from "../../generated/prisma/client";
+import type { Tx } from "../audit/record-snapshot";
 import { PrismaService } from "../prisma/prisma.service";
 import { AppConfig } from "../config/app.config";
 
@@ -8,8 +13,28 @@ export type Feature = "mcp" | "api_keys" | "public_wiki";
 export interface PlanLimits {
   /** null = unlimited */
   maxProjects: number | null;
-  maxLedgerEntries: number;
+  /** How long change history is kept and can be undone, in days. */
+  historyRetentionDays: number;
+  /**
+   * The newest entries a project always keeps, however old. A quiet project
+   * gains nothing from losing history, so the time window only trims beyond
+   * this floor.
+   */
+  minHistoryEntries: number;
+  /**
+   * Safety cap on history entries per project, which wins over the window
+   * and the floor. Entries hold full snapshots, so the cap bounds storage
+   * when a script or agent writes in bulk; it sits well above normal use.
+   */
+  maxHistoryEntries: number;
+  /** Uploaded image storage in bytes, per seat (only TEAM has more than one). */
+  maxImageStorageBytes: number;
+  /** Size of one purchasable storage add-on block; null where add-ons do not apply. */
+  addonBlockBytes: number | null;
 }
+
+const MB = 1024 ** 2;
+const GB = 1024 ** 3;
 
 /**
  * What each plan includes. Edit this table when pricing changes; nothing else
@@ -22,17 +47,60 @@ export const PLAN_FEATURES: Record<Plan, Record<Feature, boolean>> = {
 };
 
 export const PLAN_LIMITS: Record<Plan, PlanLimits> = {
-  FREE: { maxProjects: 1, maxLedgerEntries: 500 },
-  PRO: { maxProjects: null, maxLedgerEntries: 5_000 },
-  TEAM: { maxProjects: null, maxLedgerEntries: 50_000 },
+  FREE: {
+    maxProjects: 1,
+    historyRetentionDays: 7,
+    minHistoryEntries: 100,
+    maxHistoryEntries: 2_000,
+    maxImageStorageBytes: 250 * MB,
+    // Free accounts upgrade to Pro for more storage.
+    addonBlockBytes: null,
+  },
+  PRO: {
+    maxProjects: null,
+    historyRetentionDays: 30,
+    minHistoryEntries: 1_000,
+    maxHistoryEntries: 25_000,
+    maxImageStorageBytes: 10 * GB,
+    addonBlockBytes: 10 * GB,
+  },
+  TEAM: {
+    maxProjects: null,
+    historyRetentionDays: 60,
+    minHistoryEntries: 5_000,
+    maxHistoryEntries: 100_000,
+    maxImageStorageBytes: 25 * GB,
+    addonBlockBytes: 10 * GB,
+  },
 };
+
+/** How much image storage an account has, and what decided the limit. */
+export interface ImageStorageUsage {
+  usedBytes: number;
+  limitBytes: number;
+  /** "override": set by an admin; "plan": the plan, seats, and add-ons. */
+  source: "override" | "plan";
+}
+
+/**
+ * Bytes as a short size for messages, e.g. "20 KB", "250 MB", or "10.5 GB".
+ * Rounds up below a gigabyte, so a nearly full allowance never reads as
+ * having room. The web app's formatBytes (apps/web/lib/images.ts) matches.
+ */
+export function formatBytes(bytes: number): string {
+  if (bytes === 0) return "0 MB";
+  if (bytes >= GB) return `${Number((bytes / GB).toFixed(1))} GB`;
+  if (bytes >= MB) return `${Math.ceil(bytes / MB)} MB`;
+  return `${Math.ceil(bytes / 1024)} KB`;
+}
 
 /** The plan everyone is treated as while billing is disabled. */
 const UNGATED_PLAN: Plan = "TEAM";
 
 /**
  * Plan gating. Dormant unless BILLING_ENABLED=true: with billing off every
- * user is treated as being on the top plan so no feature or limit applies.
+ * user is treated as being on the top plan so no feature or limit applies,
+ * except image storage, which is always enforced (see imageStorageLimit).
  * There is no payment provider yet; the Subscription row is the source of
  * truth for a user's plan and is meant to be written by a future Stripe (or
  * other) webhook handler.
@@ -81,11 +149,123 @@ export class EntitlementsService {
     return PLAN_LIMITS[await this.getEffectivePlan(userId)];
   }
 
+  /**
+   * The account's image storage limit. Unlike other limits this one applies
+   * while billing is off: storage costs money whatever the plan, so with
+   * billing off every account gets the FREE allowance. An admin override
+   * replaces the plan's allowance on any plan. With billing on, TEAM storage
+   * is per seat, and add-on storage counts on paid plans only.
+   */
+  async imageStorageLimit(
+    userId: string,
+    db: Tx = this.prisma,
+  ): Promise<Pick<ImageStorageUsage, "limitBytes" | "source">> {
+    const user = await db.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: {
+        imageStorageOverrideBytes: true,
+        subscription: {
+          select: {
+            plan: true,
+            status: true,
+            seats: true,
+            addonStorageBytes: true,
+          },
+        },
+      },
+    });
+    if (user.imageStorageOverrideBytes !== null) {
+      return {
+        limitBytes: Number(user.imageStorageOverrideBytes),
+        source: "override",
+      };
+    }
+    const sub = user.subscription;
+    const active = this.enabled && sub !== null && sub.status !== "CANCELED";
+    const plan: Plan = active ? sub.plan : "FREE";
+    const seats = plan === "TEAM" ? Math.max(1, sub?.seats ?? 1) : 1;
+    const addons =
+      active && plan !== "FREE" ? Number(sub.addonStorageBytes) : 0;
+    return {
+      limitBytes: PLAN_LIMITS[plan].maxImageStorageBytes * seats + addons,
+      source: "plan",
+    };
+  }
+
+  /**
+   * Bytes of every image in projects the user owns plus the user's account
+   * images (such as avatars). Images waiting for the sweep count until they
+   * are deleted. Only the uploaded originals count: the resized variants
+   * the API generates (image_variants) are its own overhead, not the user's
+   * upload, so they are left out.
+   */
+  async imageStorageUsed(
+    userId: string,
+    db: Tx = this.prisma,
+  ): Promise<number> {
+    const [row] = await db.$queryRaw<{ used: bigint | null }[]>`
+      SELECT SUM(i."byteSize")::bigint AS "used"
+      FROM "images" i
+      LEFT JOIN "projects" p ON p."id" = i."projectId"
+      WHERE p."ownerId" = ${userId} OR i."accountOwnerId" = ${userId}
+    `;
+    return Number(row?.used ?? 0);
+  }
+
+  async imageStorage(userId: string): Promise<ImageStorageUsage> {
+    const [usedBytes, limit] = await Promise.all([
+      this.imageStorageUsed(userId),
+      this.imageStorageLimit(userId),
+    ]);
+    return { usedBytes, ...limit };
+  }
+
+  /**
+   * Refuses an upload that would take the owner past their image storage.
+   * Call inside the transaction that inserts the image row: it takes the
+   * owner's storage lock first, so concurrent uploads for one account are
+   * checked one after another and cannot overshoot together.
+   */
+  async reserveImageStorage(
+    tx: Tx,
+    ownerId: string,
+    bytes: number,
+  ): Promise<void> {
+    const key = `image-storage:${ownerId}`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+    const usedBytes = await this.imageStorageUsed(ownerId, tx);
+    const { limitBytes, source } = await this.imageStorageLimit(ownerId, tx);
+    if (usedBytes + bytes <= limitBytes) return;
+    throw new PayloadTooLargeException(
+      `Image storage is full: ${formatBytes(usedBytes)} of ${formatBytes(limitBytes)} used, and this image is ${formatBytes(bytes)}. ` +
+        (await this.moreStorageHint(ownerId, source)) +
+        " Images you remove keep counting while your history can restore them.",
+    );
+  }
+
+  private async moreStorageHint(
+    userId: string,
+    source: ImageStorageUsage["source"],
+  ): Promise<string> {
+    if (source === "override") {
+      return "Contact support to change your storage limit.";
+    }
+    if (!this.enabled) {
+      return "Plans with more storage are not available yet.";
+    }
+    const plan = await this.getSubscribedPlan(userId);
+    const block = PLAN_LIMITS[plan].addonBlockBytes;
+    return block === null
+      ? `Upgrade to Pro for ${formatBytes(PLAN_LIMITS.PRO.maxImageStorageBytes)} of storage.`
+      : `Add storage in ${formatBytes(block)} blocks.`;
+  }
+
   /** Summary for the account UI. */
   async summary(userId: string) {
-    const [plan, effective] = await Promise.all([
+    const [plan, effective, imageStorage] = await Promise.all([
       this.getSubscribedPlan(userId),
       this.getEffectivePlan(userId),
+      this.imageStorage(userId),
     ]);
     return {
       billingEnabled: this.enabled,
@@ -96,6 +276,8 @@ export class EntitlementsService {
       // What the subscribed plan will allow once billing is switched on, so
       // the UI can warn users while they are still ungated.
       planLimits: PLAN_LIMITS[plan],
+      // Enforced whether or not billing is on; see imageStorageLimit().
+      imageStorage,
     };
   }
 }

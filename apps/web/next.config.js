@@ -1,4 +1,11 @@
 /** @type {import('next').NextConfig} */
-const nextConfig = {};
+const nextConfig = {
+  // Uploaded images do not go through the Next image optimiser, so no remote
+  // pattern is configured: the API stores resized copies at upload and
+  // serves them at <API_URL>/images/<id>?w=<width> (see lib/images.ts), and
+  // browsers load them directly, which also sends the session cookie a
+  // private world's images need. next/image is used only for files under
+  // /public.
+};
 
 export default nextConfig;

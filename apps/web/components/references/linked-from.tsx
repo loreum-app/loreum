@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import type { Backlink, ReferenceTargetModel } from "@loreum/types";
-import { Card, CardContent, CardHeader, CardTitle } from "@loreum/ui/card";
+import { WorkspaceSection } from "@/components/workspace/section";
 import { Link2 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { appHrefForSource } from "@/lib/references";
@@ -19,6 +19,7 @@ const FIELD_LABEL: Record<string, string> = {
   thematicStatement: "Thematic statement",
   synopsis: "Synopsis",
   styleNotes: "Style notes",
+  infobox: "Infobox",
 };
 
 const MODEL_LABEL: Record<string, string> = {
@@ -73,50 +74,44 @@ export function LinkedFromSection({
   if (!error && (!backlinks || backlinks.length === 0)) return null;
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Link2 className="size-4" />
-          Linked from
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        {error ? (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        ) : (
-          <ul className="divide-y">
-            {backlinks!.map(({ source, mentions }) => (
-              <li
-                key={`${source.model}:${source.id}`}
-                className="py-3 first:pt-0 last:pb-0"
-              >
-                <div className="flex items-baseline justify-between gap-3">
-                  <Link
-                    href={appHrefForSource(projectSlug, source)}
-                    className="font-medium hover:underline"
-                  >
-                    {source.title}
-                  </Link>
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {MODEL_LABEL[source.model] ?? source.model}
-                    {source.parent ? ` in ${source.parent.title}` : ""}
+    <WorkspaceSection title="Linked from" icon={Link2}>
+      {error ? (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      ) : (
+        <ul className="divide-y">
+          {backlinks!.map(({ source, mentions }) => (
+            <li
+              key={`${source.model}:${source.id}`}
+              className="py-3 first:pt-0 last:pb-0"
+            >
+              <div className="flex items-baseline justify-between gap-3">
+                <Link
+                  href={appHrefForSource(projectSlug, source)}
+                  className="font-medium hover:underline"
+                >
+                  {source.title}
+                </Link>
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {MODEL_LABEL[source.model] ?? source.model}
+                  {source.parent ? ` in ${source.parent.title}` : ""}
+                </span>
+              </div>
+              {mentions.map((mention, i) => (
+                <p key={i} className="mt-1 text-sm text-muted-foreground">
+                  <span className="mr-1.5 text-xs font-medium text-foreground/70">
+                    {/* Infobox values are indexed as "infobox.<index>". */}
+                    {FIELD_LABEL[mention.field.split(".")[0]!] ?? mention.field}
+                    :
                   </span>
-                </div>
-                {mentions.map((mention, i) => (
-                  <p key={i} className="mt-1 text-sm text-muted-foreground">
-                    <span className="mr-1.5 text-xs font-medium text-foreground/70">
-                      {FIELD_LABEL[mention.field] ?? mention.field}:
-                    </span>
-                    {mention.snippet}
-                  </p>
-                ))}
-              </li>
-            ))}
-          </ul>
-        )}
-      </CardContent>
-    </Card>
+                  {mention.snippet}
+                </p>
+              ))}
+            </li>
+          ))}
+        </ul>
+      )}
+    </WorkspaceSection>
   );
 }

@@ -1,0 +1,121 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { render, screen } from "@testing-library/react";
+import type { ReferenceResolutions, ReferenceTarget } from "@loreum/types";
+import { API_URL } from "@/lib/api";
+import { RichText } from "./rich-text";
+import { SearchIndexProvider } from "./search-index";
+
+const target = (overrides: Partial<ReferenceTarget>): ReferenceTarget => ({
+  model: "Entity",
+  id: "e1",
+  name: "Han Solo",
+  slug: "han-solo",
+  kind: "CHARACTER",
+  itemTypeId: null,
+  itemTypeSlug: null,
+  itemTypeName: null,
+  summary: null,
+  imageUrl: null,
+  ...overrides,
+});
+
+/** Answers the public resolve call; the API is the boundary under test. */
+function mockResolve(resolutions: ReferenceResolutions) {
+  const fetchMock = vi.fn(async () => Response.json(resolutions));
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+async function renderRichText(text: string) {
+  const element = await RichText({ children: text, worldSlug: "star-wars" });
+  render(
+    <SearchIndexProvider worldSlug="star-wars">{element}</SearchIndexProvider>,
+  );
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("RichText", () => {
+  it("links a reference to the entity it names", async () => {
+    const fetchMock = mockResolve({
+      "Han Solo": { status: "resolved", target: target({}) },
+    });
+
+    await renderRichText("Captained by [[Han Solo]].");
+
+    expect(screen.getByRole("link", { name: "Han Solo" })).toHaveAttribute(
+      "href",
+      "/worlds/star-wars/entities/han-solo",
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API_URL}/worlds/star-wars/references/resolve?target=Han%20Solo`,
+      expect.anything(),
+    );
+  });
+
+  it("shows a reference's label and links lore articles to their page", async () => {
+    mockResolve({
+      "The Force": {
+        status: "resolved",
+        target: target({
+          model: "LoreArticle",
+          id: "l1",
+          name: "The Force",
+          slug: "the-force",
+          kind: "LORE",
+        }),
+      },
+    });
+
+    await renderRichText("Guided by [[The Force|the Force]].");
+
+    expect(screen.getByRole("link", { name: "the Force" })).toHaveAttribute(
+      "href",
+      "/worlds/star-wars/lore/the-force",
+    );
+  });
+
+  it("reads a reference that names nothing as its words, without a link", async () => {
+    mockResolve({ Nobody: { status: "unresolved" } });
+
+    await renderRichText("Met [[Nobody]] there.");
+
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.getByText("Nobody")).toHaveAttribute(
+      "title",
+      'Nothing in this world is named "Nobody" yet.',
+    );
+  });
+
+  it("skips the resolve call when the text has no references", async () => {
+    const fetchMock = mockResolve({});
+
+    await renderRichText("Plain text.");
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("loads the 1600-pixel copy of an uploaded image written as image:<id>", async () => {
+    mockResolve({});
+
+    await renderRichText("The coast.\n\n![The harbour](image:cm1abc)");
+
+    expect(screen.getByRole("img", { name: "The harbour" })).toHaveAttribute(
+      "src",
+      `${API_URL}/images/cm1abc?w=1600`,
+    );
+  });
+
+  it("keeps an external image URL as written", async () => {
+    mockResolve({});
+
+    await renderRichText("![Map](https://example.com/map.png)");
+
+    expect(screen.getByRole("img", { name: "Map" })).toHaveAttribute(
+      "src",
+      "https://example.com/map.png",
+    );
+  });
+});

@@ -2,12 +2,30 @@ import Link from "next/link";
 import type {
   EntityType,
   FieldDefinition,
+  WikiEntityArticle,
   WikiEntityListItem,
   WikiTag,
+  WikiTypeNav,
 } from "@loreum/types";
+import {
+  formatFieldValue,
+  isEmptyFieldValue,
+  orderFieldsBySection,
+  retiredFieldKeys,
+  statFraction,
+} from "@/lib/field-values";
+import { EntityLink } from "./entity-link";
 import { cn } from "@/lib/utils";
 import { SignalDot } from "@/components/signal-panel";
 import { EntityThumb } from "./entity-image";
+import {
+  CHARACTER_ROLE_OPTIONS,
+  CHARACTER_SPECIES_OPTIONS,
+  CHARACTER_STATUS_OPTIONS,
+  LOCATION_CONDITION_OPTIONS,
+  ORGANIZATION_STATUS_OPTIONS,
+  optionLabel,
+} from "@/lib/entity-options";
 
 export const TYPE_SINGULAR: Record<EntityType, string> = {
   CHARACTER: "Character",
@@ -117,24 +135,41 @@ export function TagList({ tags }: { tags: WikiTag[] }) {
 /** The two or three facts worth showing in a list row, by entity type. */
 export function entityFacts(entity: WikiEntityListItem): string[] {
   const facts = [
-    entity.character?.role,
-    entity.character?.species,
-    entity.character?.status,
+    optionLabel(CHARACTER_ROLE_OPTIONS, entity.character?.role),
+    optionLabel(CHARACTER_SPECIES_OPTIONS, entity.character?.species),
+    optionLabel(CHARACTER_STATUS_OPTIONS, entity.character?.status),
     entity.location?.region,
-    entity.location?.condition,
+    optionLabel(LOCATION_CONDITION_OPTIONS, entity.location?.condition),
     entity.organization?.territory,
-    entity.organization?.status,
+    optionLabel(ORGANIZATION_STATUS_OPTIONS, entity.organization?.status),
     entity.item?.itemType?.name,
   ];
   return facts.filter((fact): fact is string => Boolean(fact)).slice(0, 3);
 }
 
+/**
+ * The colors chosen for the built-in types, by entity type, from the world's
+ * type list. Custom types carry their own color on each item.
+ */
+export function builtInTypeColors(
+  types: WikiTypeNav[],
+): Partial<Record<EntityType, string | null>> {
+  return Object.fromEntries(
+    types
+      .filter((t) => t.type !== "ITEM" && t.itemTypeSlug === null)
+      .map((t) => [t.type, t.color]),
+  );
+}
+
 export function EntityRow({
   worldSlug,
   entity,
+  typeColors,
 }: {
   worldSlug: string;
   entity: WikiEntityListItem;
+  /** Built-in type colors, from builtInTypeColors. */
+  typeColors: Partial<Record<EntityType, string | null>>;
 }) {
   const facts = entityFacts(entity);
   return (
@@ -143,7 +178,12 @@ export function EntityRow({
         href={`/worlds/${worldSlug}/entities/${entity.slug}`}
         className="group flex items-center gap-4 py-3.5 transition-colors"
       >
-        <EntityThumb imageUrl={entity.imageUrl} type={entity.type} />
+        <EntityThumb
+          imageUrl={entity.imageUrl}
+          type={entity.type}
+          itemType={entity.item?.itemType}
+          builtInColor={typeColors[entity.type]}
+        />
         <div className="min-w-0 flex-1">
           <p className="truncate font-medium group-hover:underline group-hover:decoration-signal group-hover:underline-offset-4">
             {entity.name}
@@ -171,10 +211,36 @@ export function EntityRow({
   );
 }
 
-function formatValue(definition: FieldDefinition | undefined, value: unknown) {
-  if (value === null || value === undefined || value === "") return null;
-  if (Array.isArray(value)) return value.map(String).join(", ");
-  if (typeof value === "boolean") return value ? "Yes" : "No";
+/** Entity ids are cuids. */
+const ENTITY_ID = /^c[a-z0-9]{24}$/;
+
+/** One row of the infobox; rows that share a section are shown together. */
+export interface InfoboxRow {
+  label: string;
+  value: React.ReactNode;
+  section?: string;
+}
+
+function formatValue(
+  definition: FieldDefinition | undefined,
+  value: unknown,
+  fieldEntities: WikiEntityArticle["fieldEntities"],
+): React.ReactNode {
+  if (isEmptyFieldValue(value)) return null;
+  if (definition?.type === "entity_ref" && typeof value === "string") {
+    const entity = fieldEntities.find((e) => e.id === value);
+    // An id with no entity behind it points at a deleted entity and is
+    // hidden; any other text is a name typed before references were ids.
+    if (!entity) return ENTITY_ID.test(value) ? null : value;
+    return (
+      <EntityLink
+        slug={entity.slug}
+        className="underline decoration-signal/60 underline-offset-2"
+      >
+        {entity.name}
+      </EntityLink>
+    );
+  }
   if (definition?.type === "url" && typeof value === "string") {
     return (
       <a
@@ -187,30 +253,63 @@ function formatValue(definition: FieldDefinition | undefined, value: unknown) {
       </a>
     );
   }
-  if (typeof value === "object") return null;
-  return String(value);
+  if (typeof value === "object" && !Array.isArray(value)) return null;
+  const text = formatFieldValue(definition, value);
+  const fraction = definition ? statFraction(definition, value) : null;
+  if (fraction === null) return text;
+  return (
+    <>
+      {text}
+      <span
+        aria-hidden
+        className="mt-1 block h-1 w-full max-w-24 overflow-hidden rounded-full bg-muted"
+      >
+        <span
+          className="block h-full rounded-full bg-signal"
+          style={{ width: `${fraction * 100}%` }}
+        />
+      </span>
+    </>
+  );
 }
 
 /**
- * Custom field rows in schema order, then any stored values whose field has
- * since left the schema (still shown, under their key).
+ * Custom field rows in display order (unsectioned fields, then each section),
+ * then any stored values whose field has since left the schema, still shown
+ * under their key. Numbers carry their unit, entity references link to the
+ * entity.
  */
 export function customFieldRows(
   schema: FieldDefinition[],
   values: Record<string, unknown> | null | undefined,
-): { label: string; value: React.ReactNode }[] {
+  fieldEntities: WikiEntityArticle["fieldEntities"] = [],
+): InfoboxRow[] {
   if (!values) return [];
-  const rows: { label: string; value: React.ReactNode }[] = [];
-  const seen = new Set<string>();
-  for (const definition of schema) {
-    seen.add(definition.key);
-    const value = formatValue(definition, values[definition.key]);
-    if (value !== null) rows.push({ label: definition.label, value });
+  const rows: InfoboxRow[] = [];
+  for (const definition of orderFieldsBySection(schema)) {
+    const value = formatValue(
+      definition,
+      values[definition.key],
+      fieldEntities,
+    );
+    if (value === null) continue;
+    rows.push({
+      label: definition.label,
+      value,
+      ...(definition.section && { section: definition.section }),
+    });
   }
-  for (const [key, raw] of Object.entries(values)) {
-    if (seen.has(key)) continue;
-    const value = formatValue(undefined, raw);
-    if (value !== null) rows.push({ label: key, value });
+  // With sections in play, retired values get their own group, so they
+  // aren't read as part of the last section.
+  const retiredSection = schema.some((f) => f.section) ? "Other" : undefined;
+  for (const key of retiredFieldKeys(schema, values)) {
+    const value = formatValue(undefined, values[key], fieldEntities);
+    if (value === null) continue;
+    rows.push({
+      label: key,
+      value,
+      ...(retiredSection && { section: retiredSection }),
+    });
   }
   return rows;
 }

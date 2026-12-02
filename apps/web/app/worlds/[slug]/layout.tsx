@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import type { WikiOverview } from "@loreum/types";
 import { wikiGet } from "@/lib/wiki-api";
 import { WikiShell } from "@/components/wiki/wiki-shell";
+import { creatorPath } from "@/lib/profile";
 
 /**
  * No worlds are rendered at build time; each page is rendered on its first
@@ -22,12 +23,18 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 
   const description =
     world.description ?? `The ${world.name} wiki, built with Loreum.`;
+  const author = world.credit
+    ? world.credit.kind === "profile"
+      ? { name: world.credit.name, url: creatorPath(world.credit.handle) }
+      : { name: world.credit.name, url: world.credit.url ?? undefined }
+    : undefined;
   return {
     title: {
       template: `%s · ${world.name}`,
       default: `${world.name} wiki`,
     },
     description,
+    ...(author && { authors: [author] }),
     // Unlisted worlds are reachable by link but stay out of search engines.
     robots:
       world.visibility === "UNLISTED"
@@ -57,6 +64,7 @@ export default async function WorldLayout({
         slug: world.slug,
         types: world.types,
         counts: world.counts,
+        credit: world.credit,
       }}
     >
       {children}

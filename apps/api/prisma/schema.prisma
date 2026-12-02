@@ -27,6 +27,11 @@ model User {
   avatarUrl String?
   roles     Role[]  @default([USER])
 
+  /// Image storage allowance set by an admin (scripts/admin-storage.ts),
+  /// replacing the plan's for every plan and whether billing is on. Null
+  /// means the plan decides.
+  imageStorageOverrideBytes BigInt?
+
   lastActiveAt DateTime?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
@@ -37,7 +42,11 @@ model User {
   profile     UserProfile?
   preferences UserPreferences?
 
-  projects Project[]
+  projects      Project[]
+  /// Images this user uploaded, to a project or to the account.
+  images        Image[]   @relation("ImageUploader")
+  /// Images owned by the account itself rather than a project.
+  accountImages Image[]   @relation("AccountImages")
 
   // MCP / OAuth
   mcpConnections McpConnection[]
@@ -84,19 +93,43 @@ model Session {
   @@map("sessions")
 }
 
+/// How a public profile shows its avatar. IMAGE uses avatarImageId.
+enum ProfileAvatarStyle {
+  NONE
+  INITIALS
+  IMAGE
+}
+
+/// The one public identity an account controls. It is separate from the
+/// Google-sourced name, email, and picture on User, which are private account
+/// data and never served by public endpoints. Nothing here is public until
+/// `published` is true.
 model UserProfile {
   userId String @id
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  bio      String? @db.Text
-  location String?
-  website  String?
-  twitter  String?
-  isPublic Boolean @default(true)
+  /// Stored lowercase, so the unique index makes handles unique ignoring case.
+  handle        String?            @unique
+  displayName   String?
+  bio           String?            @db.Text
+  /// [{ label, url }], at most five, http(s) URLs only. Validated on write.
+  links         Json               @default("[]")
+  avatarStyle   ProfileAvatarStyle @default(NONE)
+  /// An account image of this user (images.accountOwnerId = userId). Set
+  /// only while avatarStyle is IMAGE; clearing it leaves the image to the
+  /// sweep.
+  avatarImageId String?
+  published     Boolean            @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  // Keyed on (image, owner) so the database itself refuses an avatar that is
+  // not one of this user's account images. NoAction, as for galleries: the
+  // sweep deletes an image only once nothing refers to it.
+  avatarImage Image? @relation("ProfileAvatar", fields: [avatarImageId, userId], references: [id, accountOwnerId], onDelete: NoAction)
+
+  @@index([avatarImageId])
   @@map("user_profiles")
 }
 
@@ -131,6 +164,15 @@ enum Visibility {
   UNLISTED
 }
 
+/// Who a public world credits. NONE keeps the world anonymous; PROFILE shows
+/// the owner's public profile while it is published; CUSTOM shows creditName
+/// (a pen name, studio, or group) with an optional creditUrl.
+enum WorldCreditKind {
+  NONE
+  PROFILE
+  CUSTOM
+}
+
 model Project {
   id                String             @id @default(cuid())
   contentReferences ContentReference[]
@@ -147,6 +189,11 @@ model Project {
   timelineLabelPrefix String?
   timelineLabelSuffix String?
 
+  creditKind WorldCreditKind @default(NONE)
+  /// Set only when creditKind is CUSTOM.
+  creditName String?
+  creditUrl  String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -158,9 +205,11 @@ model Project {
   relationships  Relationship[]
   timelineEvents TimelineEvent[]
   loreArticles   LoreArticle[]
+  loreCategories LoreCategory[]
   tags           Tag[]
   eras           Era[]
   maps           Map[]
+  images         Image[]
 
   // Storyboard
   plotlines Plotline[]
@@ -171,6 +220,9 @@ model Project {
 
   // Custom field schemas for built-in entity types
   entityFieldSchemas EntityFieldSchema[]
+
+  // Colors chosen for the built-in entity types
+  builtInTypeAppearances BuiltInTypeAppearance[]
 
   // MCP
   apiKeys        ApiKey[]
@@ -215,6 +267,7 @@ model Entity {
   timelineEventEntities TimelineEventEntity[]
   loreArticleEntities   LoreArticleEntity[]
   entityTags            EntityTag[]
+  gallery               EntityImage[]
 
   // Storyboard
   locationScenes     Scene[]           @relation("SceneLocation")
@@ -336,6 +389,26 @@ model EntityFieldSchema {
   @@map("entity_field_schemas")
 }
 
+// ── Built-in type appearance (color per built-in type) ──
+// How a project's CHARACTER, LOCATION, and ORGANIZATION icons look. Kept apart
+// from EntityFieldSchema, which holds only the custom field schema. ITEM is
+// excluded by a CHECK constraint in the migration; items take their custom
+// type's look. A missing row, or a null color, means the default look.
+
+model BuiltInTypeAppearance {
+  projectId  String
+  entityType EntityType
+  color      String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, entityType])
+  @@map("built_in_type_appearances")
+}
+
 // ── Relationships ──
 
 model Relationship {
@@ -433,13 +506,16 @@ model LoreArticle {
   title           String
   slug            String
   content         String             @db.Text
-  category        String?
+  categoryId      String?
   parentArticleId String?
+  /// Infobox facts shown beside the article: [{ "label": string, "value": string }].
+  infobox         Json?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   project       Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  category      LoreCategory?       @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   parentArticle LoreArticle?        @relation("LoreArticleHierarchy", fields: [parentArticleId], references: [id], onDelete: SetNull)
   childArticles LoreArticle[]       @relation("LoreArticleHierarchy")
   entities      LoreArticleEntity[]
@@ -449,8 +525,29 @@ model LoreArticle {
   searchVector Unsupported("tsvector")?
 
   @@unique([projectId, slug])
-  @@index([projectId, category])
+  @@index([categoryId])
+  @@index([parentArticleId])
   @@map("lore_articles")
+}
+
+/// A named, ordered shelf for lore articles. Every article is filed in at most
+/// one category, independently of its parent article, the same way Wikipedia
+/// categorises each article on its own.
+model LoreCategory {
+  id        String @id @default(cuid())
+  projectId String
+  name      String
+  sortOrder Int    @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project  Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  articles LoreArticle[]
+
+  @@unique([projectId, name])
+  @@index([projectId, sortOrder])
+  @@map("lore_categories")
 }
 
 model LoreArticleEntity {
@@ -501,6 +598,91 @@ model LoreArticleTag {
 
   @@id([loreArticleId, tagId])
   @@map("lore_article_tags")
+}
+
+// ── Images ──
+
+/// One uploaded image file. The bytes are stored in object storage (R2) under
+/// `storageKey`, which is never reused or overwritten, so a served image never
+/// changes and its ETag stays valid. Rows are created by upload and
+/// deleted only by the image sweep once nothing references them (see
+/// ImageSweepService).
+/// An uploaded image. It belongs either to a project (projectId) or to an
+/// account (accountOwnerId, for images such as a profile avatar that are not
+/// part of any world); exactly one is set, enforced by the CHECK constraint
+/// images_one_owner (created in SQL). Account images count toward their
+/// owner's storage like the images of the projects they own.
+model Image {
+  id             String   @id @default(cuid())
+  projectId      String?
+  accountOwnerId String?
+  storageKey     String   @unique
+  /// Detected from the file's bytes, never taken from the client.
+  contentType    String
+  byteSize       Int
+  width          Int
+  height         Int
+  uploadedById   String?
+  createdAt      DateTime @default(now())
+  /// When the resized variants were generated (see image-variants.ts); null
+  /// for an image uploaded before variants existed that the backfill has not
+  /// reached yet. Such an image is served at its original size.
+  variantsGeneratedAt DateTime?
+
+  project        Project?       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  accountOwner   User?          @relation("AccountImages", fields: [accountOwnerId], references: [id], onDelete: Cascade)
+  uploadedBy     User?          @relation("ImageUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  galleries      EntityImage[]
+  avatarProfiles UserProfile[]  @relation("ProfileAvatar")
+  variants       ImageVariant[]
+
+  @@unique([id, accountOwnerId])
+  @@index([projectId, createdAt])
+  @@index([accountOwnerId])
+  @@index([uploadedById])
+  @@map("images")
+}
+
+/// A smaller WebP copy of an image, generated from the original at upload
+/// (or by the variant backfill) and never changed afterwards. Its object key
+/// is the original's key with "@w<width>.webp" appended, so every object of
+/// an image shares one prefix. Variants do not count toward storage quotas.
+model ImageVariant {
+  imageId    String
+  /// Width in pixels; one of VARIANT_WIDTHS, always below the original's.
+  width      Int
+  storageKey String @unique
+  byteSize   Int
+
+  image Image @relation(fields: [imageId], references: [id], onDelete: Cascade)
+
+  @@id([imageId, width])
+  @@map("image_variants")
+}
+
+/// An image in an entity's gallery. Part of the entity's state: gallery
+/// changes are recorded as UPDATEs of the entity in the audit ledger. At most
+/// one row per entity has isProfile set, enforced by the partial unique index
+/// entity_images_one_profile_per_entity (created in SQL; Prisma cannot
+/// express partial indexes).
+model EntityImage {
+  entityId  String
+  imageId   String
+  label     String?
+  caption   String?  @db.Text
+  position  Int
+  isProfile Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  entity Entity @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  // NoAction: an image row is only deleted once no gallery uses it. Unlike
+  // Restrict it is checked at the end of the statement, so deleting a project
+  // (which cascades to both tables) is not refused.
+  image  Image  @relation(fields: [imageId], references: [id], onDelete: NoAction)
+
+  @@id([entityId, imageId])
+  @@index([imageId])
+  @@map("entity_images")
 }
 
 // ============================================================================
@@ -579,6 +761,9 @@ model Work {
   releaseOrder       Int
   synopsis           String?            @db.Text
   status             String             @default("concept")
+  /// Serves the scenes' manuscript text on the public wiki. Off by default:
+  /// prose stays private until the author publishes it.
+  publishManuscript  Boolean            @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -615,7 +800,11 @@ model Scene {
   title           String?
   sequenceNumber  Int
   description     String?            @db.Text
+  /// The scene's manuscript prose (Markdown with [[references]]).
   content         String?            @db.Text
+  /// countWords(content), written with every content change.
+  wordCount       Int                @default(0)
+  draftStatus     SceneDraftStatus   @default(outline)
   styleNotes      String?            @db.Text
   plotlineId      String?
   locationId      String?
@@ -633,6 +822,14 @@ model Scene {
 
   @@index([chapterId, sequenceNumber])
   @@map("scenes")
+}
+
+/// How far a scene's manuscript has come. Lowercase like Work.status.
+enum SceneDraftStatus {
+  outline
+  drafting
+  revising
+  final
 }
 
 model SceneCharacter {
@@ -911,6 +1108,11 @@ model Subscription {
   externalCustomerId     String?
   externalSubscriptionId String?
   currentPeriodEnd       DateTime?
+  /// Seats on the plan; storage on TEAM is per seat. 1 until collaboration exists.
+  seats                  Int                @default(1)
+  /// Extra image storage bought in add-on blocks (PLAN_LIMITS.addonBlockBytes).
+  /// Counts on paid plans only.
+  addonStorageBytes      BigInt             @default(0)
   createdAt              DateTime           @default(now())
   updatedAt              DateTime           @updatedAt
 

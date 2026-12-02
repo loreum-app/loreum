@@ -9,7 +9,12 @@ import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import { CreateProjectDto } from "./dto/create-project.dto";
 import { UpdateProjectDto } from "./dto/update-project.dto";
+import { UpdateWorldCreditDto } from "./dto/update-world-credit.dto";
 import { slugify } from "../common/utils/slug";
+import {
+  ImagesService,
+  lockProjectImageObjectKeys,
+} from "../images/images.service";
 
 /**
  * Tells API/MCP callers how to fill timeline date fields for this world. The
@@ -54,6 +59,7 @@ export class ProjectsService {
     private prisma: PrismaService,
     private entitlements: EntitlementsService,
     private auditLedger: AuditLedgerService,
+    private images: ImagesService,
   ) {}
 
   async create(userId: string, dto: CreateProjectDto, audit?: AuditContext) {
@@ -219,12 +225,21 @@ export class ProjectsService {
     });
   }
 
+  /**
+   * Deletes the project and every row it owns, then its uploaded image files
+   * and their resized variants. Project deletion is not recorded in the
+   * ledger and cannot be undone, so nothing can refer to those files
+   * afterwards.
+   */
   async delete(slug: string, userId: string) {
     const project = await this.findBySlug(slug, userId);
 
-    await this.prisma.project.delete({
-      where: { id: project.id },
+    const objectKeys = await this.prisma.$transaction(async (tx) => {
+      const keys = await lockProjectImageObjectKeys(tx, project.id);
+      await tx.project.delete({ where: { id: project.id } });
+      return keys;
     });
+    await this.images.deleteObjects(objectKeys);
   }
 
   async saveTimelineConfig(
@@ -277,6 +292,52 @@ export class ProjectsService {
       });
 
       return updated;
+    });
+  }
+
+  /**
+   * Sets the world's public credit. A custom name and URL are kept only for
+   * CUSTOM credits, so switching away clears them.
+   */
+  async saveCredit(
+    slug: string,
+    userId: string,
+    dto: UpdateWorldCreditDto,
+    audit?: AuditContext,
+  ) {
+    const project = await this.findBySlug(slug, userId);
+    const custom = dto.kind === "CUSTOM";
+
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const before = await ledger.capture(
+        project.id,
+        "Project",
+        project.id,
+        "update",
+      );
+      const updated = await tx.project.update({
+        where: { id: project.id },
+        data: {
+          creditKind: dto.kind,
+          creditName: custom ? dto.name : null,
+          creditUrl: custom ? (dto.url ?? null) : null,
+        },
+        select: { creditKind: true, creditName: true, creditUrl: true },
+      });
+
+      await ledger.record({
+        projectId: project.id,
+        operation: "UPDATE",
+        model: "Project",
+        targetId: project.id,
+        before,
+      });
+
+      return {
+        kind: updated.creditKind,
+        name: updated.creditName,
+        url: updated.creditUrl,
+      };
     });
   }
 

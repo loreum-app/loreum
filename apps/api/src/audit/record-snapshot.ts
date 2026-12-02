@@ -19,6 +19,7 @@ export type LedgerModel =
   | "Entity"
   | "Relationship"
   | "LoreArticle"
+  | "LoreCategory"
   | "TimelineEvent"
   | "Era"
   | "Plotline"
@@ -30,12 +31,35 @@ export type LedgerModel =
   | "Tag"
   | "StyleGuide"
   | "EntityFieldSchema"
-  | "Project";
+  | "BuiltInTypeAppearance"
+  | "Project"
+  | OutlineModel;
+
+/**
+ * The order of a parent's children, recorded as one ledger entry per reorder
+ * so one undo restores the whole previous order. Targeted at the parent:
+ * WorkOutline at a work (its chapter order and which chapter each scene is in,
+ * in what position), PlotlineOutline at a plotline (its plot point order),
+ * LoreCategoryOrder at a project (its lore category order).
+ * Snapshots hold only the ordering columns, so undoing a reorder never touches
+ * titles or prose edited since.
+ */
+export type OutlineModel =
+  "WorkOutline" | "PlotlineOutline" | "LoreCategoryOrder";
+
+export function isOutlineModel(model: string): model is OutlineModel {
+  return (
+    model === "WorkOutline" ||
+    model === "PlotlineOutline" ||
+    model === "LoreCategoryOrder"
+  );
+}
 
 export type Table =
   | "project"
   | "styleGuide"
   | "entityFieldSchema"
+  | "builtInTypeAppearance"
   | "tag"
   | "itemType"
   | "map"
@@ -45,11 +69,14 @@ export type Table =
   | "location"
   | "organization"
   | "item"
+  | "image"
+  | "entityImage"
   | "orgMember"
   | "relationship"
   | "entityTag"
   | "timelineEvent"
   | "timelineEventEntity"
+  | "loreCategory"
   | "loreArticle"
   | "loreArticleEntity"
   | "loreArticleTag"
@@ -82,6 +109,11 @@ export interface RecordSnapshot {
   pointers: PointerRestore[];
   /** Display names of records referenced by the rows, keyed by id. */
   labels: Record<string, string>;
+  /**
+   * Outline entries only: the order right after the change. An undo restores
+   * `rows` only while the stored order still matches this exactly.
+   */
+  expectedRows?: TableRows;
 }
 
 export interface RecordRef {
@@ -95,6 +127,7 @@ const INSERT_ORDER: Table[] = [
   "project",
   "styleGuide",
   "entityFieldSchema",
+  "builtInTypeAppearance",
   "tag",
   "itemType",
   "era",
@@ -106,8 +139,10 @@ const INSERT_ORDER: Table[] = [
   "orgMember",
   "relationship",
   "entityTag",
+  "entityImage",
   "timelineEvent",
   "timelineEventEntity",
+  "loreCategory",
   "loreArticle",
   "loreArticleEntity",
   "loreArticleTag",
@@ -124,6 +159,7 @@ const TABLE_KEY: Record<Table, string[]> = {
   project: ["id"],
   styleGuide: ["projectId"],
   entityFieldSchema: ["projectId", "entityType"],
+  builtInTypeAppearance: ["projectId", "entityType"],
   tag: ["id"],
   itemType: ["id"],
   map: ["id"],
@@ -133,11 +169,14 @@ const TABLE_KEY: Record<Table, string[]> = {
   location: ["entityId"],
   organization: ["entityId"],
   item: ["entityId"],
+  image: ["id"],
+  entityImage: ["entityId", "imageId"],
   orgMember: ["characterId", "organizationId"],
   relationship: ["id"],
   entityTag: ["entityId", "tagId"],
   timelineEvent: ["id"],
   timelineEventEntity: ["timelineEventId", "entityId"],
+  loreCategory: ["id"],
   loreArticle: ["id"],
   loreArticleEntity: ["loreArticleId", "entityId"],
   loreArticleTag: ["loreArticleId", "tagId"],
@@ -177,12 +216,22 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
     ["entityId", "entity", "id"],
     ["tagId", "tag", "id"],
   ],
+  // Image rows are not part of any record's snapshot; undo needs the file to
+  // still exist, which the image sweep guarantees while a ledger entry
+  // mentions it.
+  entityImage: [
+    ["entityId", "entity", "id"],
+    ["imageId", "image", "id"],
+  ],
   timelineEvent: [["eraId", "era", "id"]],
   timelineEventEntity: [
     ["timelineEventId", "timelineEvent", "id"],
     ["entityId", "entity", "id"],
   ],
-  loreArticle: [["parentArticleId", "loreArticle", "id"]],
+  loreArticle: [
+    ["parentArticleId", "loreArticle", "id"],
+    ["categoryId", "loreCategory", "id"],
+  ],
   loreArticleEntity: [
     ["loreArticleId", "loreArticle", "id"],
     ["entityId", "entity", "id"],
@@ -218,12 +267,14 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
 // Nullable Json columns must be written as DbNull, not null.
 const NULLABLE_JSON: Partial<Record<Table, string[]>> = {
   relationship: ["metadata"],
+  loreArticle: ["infobox"],
 };
 
 const NOUN: Record<Table, [string, string]> = {
   project: ["project", "projects"],
   styleGuide: ["style guide", "style guides"],
   entityFieldSchema: ["field schema", "field schemas"],
+  builtInTypeAppearance: ["entity type color", "entity type colors"],
   tag: ["tag", "tags"],
   itemType: ["entity type", "entity types"],
   map: ["map", "maps"],
@@ -233,11 +284,14 @@ const NOUN: Record<Table, [string, string]> = {
   location: ["location", "locations"],
   organization: ["organization", "organizations"],
   item: ["item", "items"],
+  image: ["uploaded image", "uploaded images"],
+  entityImage: ["gallery image", "gallery images"],
   orgMember: ["organization membership", "organization memberships"],
   relationship: ["relationship", "relationships"],
   entityTag: ["tag link", "tag links"],
   timelineEvent: ["timeline event", "timeline events"],
   timelineEventEntity: ["timeline event link", "timeline event links"],
+  loreCategory: ["lore category", "lore categories"],
   loreArticle: ["lore article", "lore articles"],
   loreArticleEntity: ["lore article link", "lore article links"],
   loreArticleTag: ["lore tag link", "lore tag links"],
@@ -254,6 +308,7 @@ const MAIN_TABLE: Record<LedgerModel, Table> = {
   Entity: "entity",
   Relationship: "relationship",
   LoreArticle: "loreArticle",
+  LoreCategory: "loreCategory",
   TimelineEvent: "timelineEvent",
   Era: "era",
   Plotline: "plotline",
@@ -265,7 +320,11 @@ const MAIN_TABLE: Record<LedgerModel, Table> = {
   Tag: "tag",
   StyleGuide: "styleGuide",
   EntityFieldSchema: "entityFieldSchema",
+  BuiltInTypeAppearance: "builtInTypeAppearance",
   Project: "project",
+  WorkOutline: "work",
+  PlotlineOutline: "plotline",
+  LoreCategoryOrder: "project",
 };
 
 /** Join rows a record owns: an UPDATE reversal replaces the whole set. */
@@ -277,6 +336,7 @@ function ownedSets(
     case "Entity":
       return {
         entityTag: { entityId: targetId },
+        entityImage: { entityId: targetId },
         orgMember: { organizationId: targetId },
       };
     case "LoreArticle":
@@ -406,6 +466,7 @@ async function captureOwnRows(
       const rows: TableRows = {
         entity: [entity],
         entityTag: await rowsWhere(tx, "entityTag", { entityId: id }),
+        entityImage: await rowsWhere(tx, "entityImage", { entityId: id }),
       };
       const extension = EXTENSION_TABLE[String(entity.type)];
       if (extension) {
@@ -429,6 +490,8 @@ async function captureOwnRows(
           loreArticleId: id,
         }),
       }));
+    case "LoreCategory":
+      return single("loreCategory", { id });
     case "TimelineEvent":
       return single("timelineEvent", { id }, async () => ({
         timelineEventEntity: await rowsWhere(tx, "timelineEventEntity", {
@@ -464,6 +527,11 @@ async function captureOwnRows(
         projectId: ref.projectId,
         entityType: id,
       });
+    case "BuiltInTypeAppearance":
+      return single("builtInTypeAppearance", {
+        projectId: ref.projectId,
+        entityType: id,
+      });
     case "Project": {
       const rows = await single("project", { id });
       // The graph layout is unlogged view state; restoring an old project row
@@ -471,7 +539,111 @@ async function captureOwnRows(
       if (rows) delete rows.project?.[0]?.graphLayout;
       return rows;
     }
+    case "WorkOutline":
+    case "PlotlineOutline":
+    case "LoreCategoryOrder":
+      return outlineRows(tx, ref);
   }
+}
+
+/**
+ * The ordering columns of a parent's children, in order. Null when the parent
+ * is gone.
+ */
+async function outlineRows(tx: Tx, ref: RecordRef): Promise<TableRows | null> {
+  if (ref.model === "LoreCategoryOrder") {
+    const project = await tx.project.findUnique({
+      where: { id: ref.targetId },
+      select: { id: true },
+    });
+    if (!project) return null;
+    const loreCategory = await tx.loreCategory.findMany({
+      where: { projectId: project.id },
+      select: { id: true, sortOrder: true },
+      orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
+    });
+    return { loreCategory };
+  }
+  if (ref.model === "WorkOutline") {
+    const work = await tx.work.findFirst({
+      where: { id: ref.targetId, projectId: ref.projectId },
+      select: { id: true },
+    });
+    if (!work) return null;
+    const chapter = await tx.chapter.findMany({
+      where: { workId: work.id },
+      select: { id: true, sequenceNumber: true },
+      orderBy: [{ sequenceNumber: "asc" }, { id: "asc" }],
+    });
+    const scene = await tx.scene.findMany({
+      where: { chapter: { workId: work.id } },
+      select: { id: true, chapterId: true, sequenceNumber: true },
+      orderBy: [{ chapterId: "asc" }, { sequenceNumber: "asc" }, { id: "asc" }],
+    });
+    return { chapter, scene };
+  }
+  const plotline = await tx.plotline.findFirst({
+    where: { id: ref.targetId, projectId: ref.projectId },
+    select: { id: true },
+  });
+  if (!plotline) return null;
+  const plotPoint = await tx.plotPoint.findMany({
+    where: { plotlineId: plotline.id },
+    select: { id: true, sequenceNumber: true },
+    orderBy: [{ sequenceNumber: "asc" }, { id: "asc" }],
+  });
+  return { plotPoint };
+}
+
+/** Names for an outline's view: the parent's and every child's. */
+async function outlineLabels(
+  tx: Tx,
+  ref: RecordRef,
+  rows: TableRows,
+): Promise<Record<string, string>> {
+  const labels: Record<string, string> = {};
+  const ids = (table: Table) => (rows[table] ?? []).map((r) => String(r.id));
+  if (ref.model === "LoreCategoryOrder") {
+    for (const c of await tx.loreCategory.findMany({
+      where: { id: { in: ids("loreCategory") } },
+      select: { id: true, name: true },
+    })) {
+      labels[c.id] = c.name;
+    }
+    return labels;
+  }
+  if (ref.model === "WorkOutline") {
+    const work = await tx.work.findUnique({
+      where: { id: ref.targetId },
+      select: { title: true },
+    });
+    if (work) labels[ref.targetId] = work.title;
+    for (const c of await tx.chapter.findMany({
+      where: { id: { in: ids("chapter") } },
+      select: { id: true, title: true },
+    })) {
+      labels[c.id] = c.title;
+    }
+    for (const sc of await tx.scene.findMany({
+      where: { id: { in: ids("scene") } },
+      select: { id: true, title: true },
+    })) {
+      labels[sc.id] = sc.title ?? "Untitled scene";
+    }
+    return labels;
+  }
+  const plotline = await tx.plotline.findUnique({
+    where: { id: ref.targetId },
+    select: { name: true },
+  });
+  if (plotline) labels[ref.targetId] = plotline.name;
+  for (const pp of await tx.plotPoint.findMany({
+    where: { id: { in: ids("plotPoint") } },
+    select: { id: true, title: true },
+  })) {
+    labels[pp.id] = pp.title;
+  }
+  return labels;
 }
 
 async function scenesCascade(tx: Tx, sceneIds: string[]): Promise<Dependents> {
@@ -538,6 +710,11 @@ async function captureDependents(
       return {
         cascade: {},
         pointers: await pointersTo(tx, "loreArticle", "parentArticleId", id),
+      };
+    case "LoreCategory":
+      return {
+        cascade: {},
+        pointers: await pointersTo(tx, "loreArticle", "categoryId", id),
       };
     case "TimelineEvent":
       return {
@@ -651,6 +828,7 @@ const NAME_SOURCE: Partial<Record<Table, [Table, string]>> = {
   era: ["era", "name"],
   timelineEvent: ["timelineEvent", "name"],
   loreArticle: ["loreArticle", "title"],
+  loreCategory: ["loreCategory", "name"],
   plotline: ["plotline", "name"],
   work: ["work", "title"],
   chapter: ["chapter", "title"],
@@ -707,6 +885,16 @@ export async function captureRecord(
 ): Promise<RecordSnapshot | null> {
   const rows = await captureOwnRows(tx, ref);
   if (!rows) return null;
+  if (isOutlineModel(ref.model)) {
+    return {
+      model: ref.model,
+      targetId: ref.targetId,
+      rows,
+      cascade: {},
+      pointers: [],
+      labels: await outlineLabels(tx, ref, rows),
+    };
+  }
   const captured: Captured = options.dependents
     ? { rows, ...(await captureDependents(tx, ref, rows)) }
     : { rows, cascade: {}, pointers: [] };
@@ -749,6 +937,8 @@ function setView(
     case "entityTag":
     case "loreArticleTag":
       return ["tags", labelOf(snapshot, row.tagId)];
+    case "entityImage":
+      return ["images", galleryEntryView(row)];
     case "orgMember":
       return ["members", withRole(labelOf(snapshot, row.characterId))];
     case "loreArticleEntity":
@@ -769,12 +959,26 @@ function setView(
 }
 
 /**
+ * One gallery entry for the history view, e.g. `2. Clone Wars (profile)`.
+ * The position leads so the sorted list keeps gallery order and a reorder
+ * shows as a change.
+ */
+function galleryEntryView(row: Row): string {
+  if (row.position === undefined) return "";
+  const name = row.label ? String(row.label) : "Untitled image";
+  const caption = row.caption ? `: ${String(row.caption)}` : "";
+  const profile = row.isProfile ? " (profile)" : "";
+  return `${Number(row.position) + 1}. ${name}${caption}${profile}`;
+}
+
+/**
  * A flat, human-readable view of a snapshot for the history UI: the record's
  * own fields, its extension fields, referenced records by name, and its owned
  * links as name lists.
  */
 export function viewOf(snapshot: RecordSnapshot | null): Row | null {
   if (!snapshot) return null;
+  if (isOutlineModel(snapshot.model)) return outlineView(snapshot);
   const view: Row = {};
   const sets = ownedSets(snapshot.model, snapshot.targetId);
   const lists = new Map<string, string[]>();
@@ -808,6 +1012,56 @@ export function viewOf(snapshot: RecordSnapshot | null): Row | null {
 
   for (const [key, values] of lists) view[key] = [...values].sort();
   return view;
+}
+
+function bySequence(a: Row, b: Row): number {
+  return (
+    Number(a.sequenceNumber) - Number(b.sequenceNumber) ||
+    String(a.id).localeCompare(String(b.id))
+  );
+}
+
+/**
+ * An outline as names in order, for the history UI: a work's chapters with
+ * their scenes in parentheses, or a plotline's plot points.
+ */
+function outlineView(snapshot: RecordSnapshot): Row {
+  const name = (id: unknown) => labelOf(snapshot, id);
+  if (snapshot.model === "LoreCategoryOrder") {
+    return {
+      name: "Lore category order",
+      categories: [...(snapshot.rows.loreCategory ?? [])]
+        .sort(
+          (a, b) =>
+            Number(a.sortOrder) - Number(b.sortOrder) ||
+            String(a.id).localeCompare(String(b.id)),
+        )
+        .map((c) => name(c.id)),
+    };
+  }
+  if (snapshot.model === "PlotlineOutline") {
+    return {
+      name: name(snapshot.targetId),
+      plotPoints: [...(snapshot.rows.plotPoint ?? [])]
+        .sort(bySequence)
+        .map((p) => name(p.id)),
+    };
+  }
+  const scenes = snapshot.rows.scene ?? [];
+  return {
+    title: name(snapshot.targetId),
+    chapters: [...(snapshot.rows.chapter ?? [])]
+      .sort(bySequence)
+      .map((chapter) => {
+        const inChapter = scenes
+          .filter((sc) => sc.chapterId === chapter.id)
+          .sort(bySequence)
+          .map((sc) => name(sc.id));
+        return inChapter.length
+          ? `${name(chapter.id)} (${inChapter.join(" / ")})`
+          : name(chapter.id);
+      }),
+  };
 }
 
 // ── Reversal ──────────────────────────────────────────────────────────────
@@ -949,10 +1203,29 @@ async function assertNoCycles(
 }
 
 /**
- * Entity names are unique per type (and per custom type for items), ignoring
- * case, so a list never shows two entries a person cannot tell apart.
+ * Entity names are unique per type (and per custom type for items), and lore
+ * category names per project, ignoring case, so a list never shows two
+ * entries a person cannot tell apart.
  */
 async function assertNamesAvailable(tx: Tx, toWrite: TableRows): Promise<void> {
+  const categories = toWrite.loreCategory ?? [];
+  const restoringCategoryIds = categories.map((c) => String(c.id));
+  for (const category of categories) {
+    const clash = await tx.loreCategory.findFirst({
+      where: {
+        projectId: String(category.projectId),
+        name: { equals: String(category.name).trim(), mode: "insensitive" },
+        id: { notIn: restoringCategoryIds },
+      },
+      select: { name: true },
+    });
+    if (clash) {
+      throw new ConflictException(
+        `This change can't be undone: another lore category is already called "${clash.name}". Rename it first.`,
+      );
+    }
+  }
+
   const entities = toWrite.entity ?? [];
   const restoringIds = entities.map((e) => String(e.id));
   for (const entity of entities) {
@@ -1105,6 +1378,59 @@ export async function restoreUpdated(
   }
 }
 
+/** Rows keyed by id, in a form that compares equal for the same content. */
+function canonicalRows(rows: TableRows): string {
+  return JSON.stringify(
+    Object.entries(rows)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([table, list]) => [
+        table,
+        [...(list ?? [])]
+          .map((r) =>
+            Object.fromEntries(
+              Object.entries(r).sort(([a], [b]) => a.localeCompare(b)),
+            ),
+          )
+          .sort((a, b) => String(a.id).localeCompare(String(b.id))),
+      ]),
+  );
+}
+
+const OUTLINE_CHANGED =
+  "This reorder can't be undone: the order changed after it (items were moved, added, or removed). Undo the later change first.";
+
+/**
+ * Reverses a reorder: writes the earlier positions back. Refused unless the
+ * current order is exactly the one the reorder produced, so an undo never
+ * scrambles changes made since. The caller holds the outline's lock, which
+ * every write of these ordering columns takes.
+ */
+export async function restoreOutline(
+  tx: Tx,
+  ref: RecordRef,
+  snapshot: RecordSnapshot,
+): Promise<void> {
+  const current = await outlineRows(tx, ref);
+  if (!current) {
+    throw new ConflictException(
+      `This change can't be undone: the ${NOUN[MAIN_TABLE[ref.model]][0]} no longer exists.`,
+    );
+  }
+  if (
+    !snapshot.expectedRows ||
+    canonicalRows(current) !== canonicalRows(snapshot.expectedRows)
+  ) {
+    throw new ConflictException(OUTLINE_CHANGED);
+  }
+  for (const [table, rows] of eachTable(snapshot.rows)) {
+    for (const row of rows) {
+      const { id, ...data } = row;
+      const updated = await db(tx, table).updateMany({ where: { id }, data });
+      if (updated.count !== 1) throw new ConflictException(OUTLINE_CHANGED);
+    }
+  }
+}
+
 /**
  * Reverses a CREATE by deleting the record. Refused while other records
  * depend on it, since the delete would silently take their rows with it.
@@ -1155,7 +1481,8 @@ export function compactForStorage(
   snapshot: RecordSnapshot,
   view: Row | null,
 ): StoredRestore {
-  if (!view) return snapshot;
+  // Outline rows are lists of ids and positions; the view holds only names.
+  if (!view || isOutlineModel(snapshot.model)) return snapshot;
   const sets = ownedSets(snapshot.model, snapshot.targetId);
   const rows: TableRows = {};
   const fromView: Partial<Record<Table, string[]>> = {};

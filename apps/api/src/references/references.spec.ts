@@ -173,6 +173,69 @@ describe("References in body text (integration)", () => {
     ).toEqual(["Ilsa Vane", "The Forge", "The Long Night"]);
   });
 
+  it("lists an article's infobox value as a backlink, on the public wiki too", async () => {
+    const saltmere = await entity("LOCATION", "Saltmere");
+    await call("post", "/lore", {
+      title: "The Ember Choir",
+      content: "A choir that sings at dusk.",
+      infobox: [
+        { label: "Founded", value: "Year 412" },
+        { label: "Seat", value: "The caldera above [[Saltmere]]" },
+      ],
+    }).expect(201);
+    await call("patch", "", { visibility: "PUBLIC" }).expect(200);
+
+    const expected = [
+      {
+        source: expect.objectContaining({
+          model: "LoreArticle",
+          title: "The Ember Choir",
+        }),
+        mentions: [
+          { field: "infobox.1", snippet: "The caldera above [[Saltmere]]" },
+        ],
+      },
+    ];
+    expect(await backlinks("Entity", saltmere.id)).toEqual(expected);
+    const publicRes = await request(app.getHttpServer())
+      .get(
+        `/v1/worlds/${projectSlug}/references/backlinks?targetModel=Entity&targetId=${saltmere.id}`,
+      )
+      .expect(200);
+    expect(publicRes.body).toEqual(expected);
+  });
+
+  it("rewrites a reference in an infobox value when its target is renamed, leaving other facts alone", async () => {
+    const saltmere = await entity("LOCATION", "Saltmere");
+    await call("post", "/lore", {
+      title: "The Ember Choir",
+      content: "They sing over [[Saltmere]].",
+      infobox: [
+        { label: "Founded", value: "Year 412" },
+        { label: "Seat", value: "Above [[Saltmere|the old port]]" },
+      ],
+    }).expect(201);
+
+    await call("patch", `/entities/${saltmere.slug}`, {
+      name: "Saltmere Deep",
+    }).expect(200);
+
+    const lore = await call("get", "/lore/the-ember-choir").expect(200);
+    expect({
+      content: lore.body.content,
+      infobox: lore.body.infobox,
+    }).toEqual({
+      content: "They sing over [[Saltmere Deep]].",
+      infobox: [
+        { label: "Founded", value: "Year 412" },
+        { label: "Seat", value: "Above [[Saltmere Deep|the old port]]" },
+      ],
+    });
+    expect(
+      (await backlinks("Entity", saltmere.id))[0]!.mentions.map((m) => m.field),
+    ).toEqual(["content", "infobox.1"]);
+  });
+
   it("leaves an ambiguous reference alone on rename but rewrites a prefixed one", async () => {
     const rook = await entity("CHARACTER", "Rook");
     await entity("LOCATION", "Rook");

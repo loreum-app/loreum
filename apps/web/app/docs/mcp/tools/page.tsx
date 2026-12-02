@@ -56,7 +56,7 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "get_entity",
         access: "read",
         summary:
-          "One entity in full, including secrets and notes, relationships in both directions, timeline events, linked lore, tags, and memberships.",
+          "One entity in full, including secrets and notes, relationships in both directions, timeline events, linked lore, tags, memberships, and its field values with units, sections, and linked entities.",
       },
       {
         name: "create_entity",
@@ -101,13 +101,14 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
       {
         name: "create_entity_type",
         access: "write",
-        summary: "Define a new custom type, such as weapons or artifacts.",
+        summary:
+          "Define a new custom type, such as weapons or starships, optionally with typed fields grouped into sections.",
       },
       {
         name: "update_entity_type",
         access: "write",
         summary:
-          "Rename a custom type or change its description, icon, or colour.",
+          "Rename a custom type or change its description, icon, colour, or fields.",
       },
       {
         name: "get_entity_type_deletion_impact",
@@ -203,24 +204,41 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "list_lore_articles",
         access: "read",
         summary:
-          "Article titles, slugs, and categories, filtered by category, title, or linked entity.",
+          "Article titles, slugs, categories, and parent articles, filtered by category, title, or linked entity.",
       },
       {
         name: "get_lore_article",
         access: "read",
         summary:
-          "One article's full Markdown with its linked entities and tags.",
+          "One article's full Markdown with its category, infobox, parent chain, sub-articles, linked entities, and tags.",
+      },
+      {
+        name: "list_lore_categories",
+        access: "read",
+        summary:
+          "The lore categories in index order, with how many articles each holds.",
       },
       {
         name: "create_lore_article",
         access: "write",
-        summary: "Write a new article and link the entities it discusses.",
+        summary:
+          "Write a new article, file it in a category or under a parent article, and link the entities it discusses. An unknown category name creates the category.",
       },
       {
         name: "update_lore_article",
         access: "write",
         summary:
-          "Change an article. Sending a body replaces the whole text, so clients read it first.",
+          "Change an article, including its category, parent, and infobox. Sending a body replaces the whole text, so clients read it first.",
+      },
+      {
+        name: "update_lore_category",
+        access: "write",
+        summary: "Rename a category. Its articles move with it.",
+      },
+      {
+        name: "reorder_lore_categories",
+        access: "write",
+        summary: "Set the order of categories in the lore index.",
       },
       {
         name: "delete_lore_article",
@@ -247,13 +265,20 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
       {
         name: "get_work",
         access: "read",
-        summary: "One work with its synopsis, status, and chapters.",
+        summary:
+          "One work with its synopsis, status, and chapters, with word counts per chapter and for the work.",
       },
       {
         name: "list_scenes",
         access: "read",
         summary:
-          "The scenes of a chapter with their prose, POV, characters, location, and plotline.",
+          "The scenes of a chapter with their outline, draft status, and word count. The prose is read with get_scene_manuscript.",
+      },
+      {
+        name: "get_scene_manuscript",
+        access: "read",
+        summary:
+          "One scene's prose, a page at a time, with the previous and next scene in the work.",
       },
       {
         name: "create_plotline",
@@ -291,7 +316,31 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "update_scene",
         access: "write",
         summary:
-          "Change a scene. Sending prose replaces the whole text, so clients read it first.",
+          "Change a scene's outline or draft status. Sending prose replaces the whole text, so clients read it first.",
+      },
+      {
+        name: "write_scene_manuscript",
+        access: "write",
+        summary:
+          "Replace a scene's prose or append to it. Each call is one undoable entry in the change history.",
+      },
+      {
+        name: "reorder_chapters",
+        access: "write",
+        summary:
+          "Put a work's chapters in a new order, as one undoable change.",
+      },
+      {
+        name: "reorder_scenes",
+        access: "write",
+        summary:
+          "Set a chapter's scene order, moving in scenes from other chapters of the same work.",
+      },
+      {
+        name: "reorder_plot_points",
+        access: "write",
+        summary:
+          "Put a plotline's plot points in a new order, as one undoable change.",
       },
     ],
   },

@@ -15,12 +15,64 @@ import {
 
 const ENTITY_TYPES = ["CHARACTER", "LOCATION", "ORGANIZATION", "ITEM"] as const;
 
+const FIELD_VALUE_RULES =
+  'Values must match the field type exactly: number fields take JSON numbers within the field min and max (the string "172" is rejected), boolean fields true/false, multi_select a list of its options, select one of its options, entity_ref the id of an entity in this world, others text. On update, only the keys you send change; send null for a key to remove it, including keys no longer in the schema.';
+
 const customFieldsSchema = z
   .record(z.string(), z.unknown())
   .optional()
   .describe(
-    'Values for project-defined custom fields, keyed by field key (get_entity_field_schema for keys and types). Values must match the field type exactly: number fields take JSON numbers (the string "172" is rejected), boolean fields true/false, multi_select a list of its options, select one of its options, others text. On update, only the keys you send change; send null for a key to remove it, including keys no longer in the schema.',
+    `Values for project-defined custom fields, keyed by field key (get_entity_field_schema for keys and types). ${FIELD_VALUE_RULES}`,
   );
+
+/** One field definition, shared by the built-in and custom type schema tools. */
+export const fieldDefinitionSchema = z.object({
+  key: z
+    .string()
+    .min(1)
+    .max(64)
+    .describe(
+      "Unique field identifier. New keys must be lowercase letters, digits and single underscores (e.g. shield_strength); keys already in the schema are kept as they are.",
+    ),
+  label: z.string().min(1).max(100).describe("Display label"),
+  type: z.enum(FIELD_TYPES).describe("Field type"),
+  options: z
+    .array(z.string().min(1))
+    .optional()
+    .describe(
+      "Options for select/multi_select fields (required for those types)",
+    ),
+  entityTypeId: z
+    .string()
+    .max(100)
+    .optional()
+    .describe(
+      'entity_ref only: which entities the web picker offers, "CHARACTER", "LOCATION", "ORGANIZATION", or a custom type id from get_entity_types. It keeps working when the type is renamed. Omit for any entity.',
+    ),
+  required: z.boolean().optional(),
+  description: z.string().max(500).optional(),
+  unit: z
+    .string()
+    .min(1)
+    .max(24)
+    .optional()
+    .describe('Number fields only: unit shown after the value, e.g. "MJ"'),
+  min: z.number().optional().describe("Number fields only: lowest value"),
+  max: z.number().optional().describe("Number fields only: highest value"),
+  step: z
+    .number()
+    .positive()
+    .optional()
+    .describe("Number fields only: input increment (not enforced)"),
+  section: z
+    .string()
+    .min(1)
+    .max(60)
+    .optional()
+    .describe(
+      'Section the field is grouped under, e.g. "Offense" or "Defense". Sections show in the order their first field appears.',
+    ),
+});
 
 const characterFields = z
   .object({
@@ -74,7 +126,9 @@ const itemFields = z
     fields: z
       .record(z.string(), z.unknown())
       .optional()
-      .describe("Values for the item type's field schema"),
+      .describe(
+        `Values for the item type's fieldSchema (get_entity_types), keyed by field key. ${FIELD_VALUE_RULES}`,
+      ),
   })
   .optional()
   .describe("Item-only fields (type ITEM)");
@@ -95,7 +149,13 @@ const contentFields = {
     .optional()
     .describe("Hidden truths; never shown on public wikis"),
   notes: z.string().optional().describe("Author notes"),
-  imageUrl: z.string().url().optional(),
+  imageUrl: z
+    .string()
+    .url()
+    .optional()
+    .describe(
+      "External image URL to show for the entity. Normally this is the URL of the profile image chosen in the entity's gallery; setting it directly makes no gallery image the profile image.",
+    ),
   tags: z
     .array(z.string().min(1).max(50))
     .max(50)
@@ -154,13 +214,14 @@ export function registerEntityTools(
     {
       title: "Get entity",
       description:
-        "Everything about one entity: all text fields (including secrets and notes), relationships in both directions, timeline events it appears in, linked lore articles, tags, and organization membership.",
+        "Everything about one entity: all text fields (including secrets and notes), relationships in both directions, timeline events it appears in, linked lore articles, tags, organization membership, and its image gallery (gallery: url, label, caption, and size per image in display order; imageUrl is the profile image's url; image URLs of private worlds need the owner's session or an API key to open). fieldValues lists its custom or item type field values in display order with label, section, unit, a readable display string, and the entity an entity_ref points at; retired: true marks a value whose field was removed from the schema.",
       access: "read",
       linkedFrom: "Entity",
       input: z.object({ entitySlug: slugArg("entity") }),
     },
     async ({ entitySlug }) => {
       const e = await entities.findBySlugWithHub(ctx.projectId, entitySlug);
+      const fieldValues = await entities.describeFieldValues(ctx.projectId, e);
       const {
         sourceRelationships,
         targetRelationships,
@@ -195,6 +256,7 @@ export function registerEntityTools(
           role: t.role,
         })),
         loreArticles: loreArticleEntities.map((l) => l.loreArticle),
+        fieldValues,
       };
     },
   );
@@ -297,7 +359,7 @@ export function registerEntityTools(
       {
         title: "Update entity field schema",
         description:
-          "Create or replace the custom field schema for a built-in entity type (CHARACTER, LOCATION, or ORGANIZATION). Each field definition has: key, label, type (text/textarea/number/boolean/select/multi_select/date/url/entity_ref), and optional options (for select/multi_select), required, description.",
+          "Create or replace the custom field schema for a built-in entity type (CHARACTER, LOCATION, or ORGANIZATION). Each field definition has: key, label, type (text/textarea/number/boolean/select/multi_select/date/url/entity_ref), and optional options (for select/multi_select), required, description, section, and for number fields unit, min, max, and step.",
         access: "write",
         idempotent: true,
         input: z.object({
@@ -305,27 +367,7 @@ export function registerEntityTools(
             .enum(CONFIGURABLE_ENTITY_TYPES)
             .describe("The built-in entity type"),
           fieldSchema: z
-            .array(
-              z.object({
-                key: z
-                  .string()
-                  .min(1)
-                  .max(64)
-                  .describe(
-                    "Unique field identifier. New keys must be lowercase letters, digits and single underscores (e.g. eye_color); keys already in the schema are kept as they are.",
-                  ),
-                label: z.string().min(1).describe("Display label"),
-                type: z.enum(FIELD_TYPES).describe("Field type"),
-                options: z
-                  .array(z.string())
-                  .optional()
-                  .describe(
-                    "Options for select/multi_select fields (required for those types)",
-                  ),
-                required: z.boolean().optional(),
-                description: z.string().optional(),
-              }),
-            )
+            .array(fieldDefinitionSchema)
             .describe("The complete field schema (replaces existing)"),
         }),
       },

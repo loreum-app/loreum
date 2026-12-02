@@ -10,25 +10,20 @@ import { Search, Globe, ArrowUpRight } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { SignalPanel } from "@/components/signal-panel";
 import { primaryCta } from "@/components/landing/cta-styles";
-
-interface PublicProject {
-  id: string;
-  name: string;
-  slug: string;
-  description: string | null;
-}
+import { WorldByline } from "@/components/world-byline";
+import type { PublicWorldListItem } from "@loreum/types";
 
 type LoadState =
   | { status: "loading" }
   | { status: "error" }
-  | { status: "ready"; worlds: PublicProject[] };
+  | { status: "ready"; worlds: PublicWorldListItem[] };
 
 export default function WorldsPage() {
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [search, setSearch] = useState("");
 
   useEffect(() => {
-    api<PublicProject[]>("/worlds")
+    api<PublicWorldListItem[]>("/worlds")
       .then((worlds) => setState({ status: "ready", worlds }))
       .catch(() => setState({ status: "error" }));
   }, []);
@@ -39,7 +34,8 @@ export default function WorldsPage() {
     ? worlds.filter(
         (w) =>
           w.name.toLowerCase().includes(query) ||
-          w.description?.toLowerCase().includes(query),
+          w.description?.toLowerCase().includes(query) ||
+          w.credit?.name.toLowerCase().includes(query),
       )
     : worlds;
 
@@ -132,27 +128,30 @@ export default function WorldsPage() {
             {filtered.map((world, tileIndex) => (
               <li
                 key={world.id}
-                className={cn("bg-card", tileClass(tileIndex, filtered.length))}
+                className={cn(
+                  "group relative flex flex-col bg-card p-6 transition-colors hover:bg-muted/50",
+                  tileClass(tileIndex, filtered.length),
+                )}
               >
-                <Link
-                  href={`/worlds/${world.slug}`}
-                  className="group flex h-full flex-col p-6 transition-colors hover:bg-muted/50"
-                >
-                  <span className="flex items-start justify-between gap-4">
-                    <span className="font-display text-lg font-semibold tracking-[-0.02em]">
-                      {world.name}
-                    </span>
-                    <ArrowUpRight
-                      aria-hidden
-                      className="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-signal"
-                    />
+                <span className="flex items-start justify-between gap-4">
+                  {/* The title link covers the whole tile; the byline sits above it so its own link stays clickable. */}
+                  <Link
+                    href={`/worlds/${world.slug}`}
+                    className="font-display text-lg font-semibold tracking-[-0.02em] after:absolute after:inset-0"
+                  >
+                    {world.name}
+                  </Link>
+                  <ArrowUpRight
+                    aria-hidden
+                    className="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-signal"
+                  />
+                </span>
+                {world.description && (
+                  <span className="mt-2 line-clamp-2 text-sm leading-relaxed text-muted-foreground">
+                    {world.description}
                   </span>
-                  {world.description && (
-                    <span className="mt-2 line-clamp-2 text-sm leading-relaxed text-muted-foreground">
-                      {world.description}
-                    </span>
-                  )}
-                </Link>
+                )}
+                <WorldByline credit={world.credit} className="mt-auto pt-4" />
               </li>
             ))}
           </ul>

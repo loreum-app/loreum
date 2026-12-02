@@ -12,38 +12,38 @@ Complete data model for the Loreum platform. Models are grouped into six domains
 
 Six model groups and their cross-group connections:
 
-| Group                | Models                                                                                                                                | Purpose                                        |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| **Auth & Users**     | User, Account, Session, UserProfile, UserPreferences, Subscription*, ApiKey*                                                          | Identity, authentication, billing              |
-| **World & Entities** | Project, Entity, Character, Location, Organization, OrgMember, Item, EntitySchema, Relationship, Tag, EntityTag                       | The core world objects and how they connect    |
+| Group                | Models                                                                                                                                            | Purpose                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| **Auth & Users**     | User, Account, Session, UserProfile, UserPreferences, Subscription*, ApiKey*                                                                      | Identity, authentication, billing                           |
+| **World & Entities** | Project, Entity, Character, Location, Organization, OrgMember, Item, EntitySchema, Relationship, Tag, EntityTag                                   | The core world objects and how they connect                 |
 | **Content**          | LoreArticle, LoreArticleEntity, LoreArticleTag, StyleGuide, TimelineEvent, TimelineEventEntity, Era, Timeline*, CalendarSystem*, Map, MediaFile\* | Wiki articles, style guide, temporal structure, maps, media |
-| **Storyboard**       | Plotline, PlotPoint, Work, Chapter, Scene, SceneEntity                                                                                | Narrative planning and story structure         |
-| **Collaboration**    | ProjectMember*, EntityVersion*, Comment*, PendingSuggestion*, ActivityEvent\*                                                         | Teams, history, review, audit                  |
-| **Platform**         | Notification                                                                                                                          | System events and alerts                       |
+| **Storyboard**       | Plotline, PlotPoint, Work, Chapter, Scene, SceneEntity                                                                                            | Narrative planning and story structure                      |
+| **Collaboration**    | ProjectMember*, EntityVersion*, Comment*, PendingSuggestion*, ActivityEvent\*                                                                     | Teams, history, review, audit                               |
+| **Platform**         | Notification                                                                                                                                      | System events and alerts                                    |
 
 _\* = Planned model (not yet in schema)_
 
 ### Cross-Group Foreign Keys
 
-| From            | To                           | Via                                                   |
-| --------------- | ---------------------------- | ----------------------------------------------------- |
-| Project         | User                         | `ownerId`                                             |
-| Entity          | Project                      | `projectId`                                           |
-| TimelineEvent   | Entity                       | `TimelineEventEntity` join                            |
-| LoreArticle     | Entity                       | `LoreArticleEntity` join                              |
+| From            | To                           | Via                                                |
+| --------------- | ---------------------------- | -------------------------------------------------- |
+| Project         | User                         | `ownerId`                                          |
+| Entity          | Project                      | `projectId`                                        |
+| TimelineEvent   | Entity                       | `TimelineEventEntity` join                         |
+| LoreArticle     | Entity                       | `LoreArticleEntity` join                           |
 | Scene           | Entity                       | `SceneEntity` join (includes `isPov` flag, `role`) |
-| PlotPoint       | Entity                       | `entityId`, `locationId`                              |
-| PlotPoint       | Scene                        | `sceneId`                                             |
-| PlotPoint       | TimelineEvent                | `timelineEventId`                                     |
-| Scene           | TimelineEvent                | `timelineEventId`                                     |
-| Scene           | Plotline                     | `plotlineId`                                          |
-| Location        | Map                          | `mapId`                                               |
-| StyleGuide      | Project                      | `projectId` (unique - one per project)                |
-| Tag             | Entity / LoreArticle         | `EntityTag`, `LoreArticleTag` joins                   |
-| ProjectMember\* | User + Project               | `userId`, `projectId`                                 |
-| EntityVersion\* | Entity + User                | `entityId`, `changedById`                             |
-| Comment\*       | Entity/LoreArticle + User    | polymorphic `targetId` + `authorId`                   |
-| MediaFile\*     | Project + Entity/LoreArticle | `projectId` + optional `entityId`                     |
+| PlotPoint       | Entity                       | `entityId`, `locationId`                           |
+| PlotPoint       | Scene                        | `sceneId`                                          |
+| PlotPoint       | TimelineEvent                | `timelineEventId`                                  |
+| Scene           | TimelineEvent                | `timelineEventId`                                  |
+| Scene           | Plotline                     | `plotlineId`                                       |
+| Location        | Map                          | `mapId`                                            |
+| StyleGuide      | Project                      | `projectId` (unique - one per project)             |
+| Tag             | Entity / LoreArticle         | `EntityTag`, `LoreArticleTag` joins                |
+| ProjectMember\* | User + Project               | `userId`, `projectId`                              |
+| EntityVersion\* | Entity + User                | `entityId`, `changedById`                          |
+| Comment\*       | Entity/LoreArticle + User    | polymorphic `targetId` + `authorId`                |
+| MediaFile\*     | Project + Entity/LoreArticle | `projectId` + optional `entityId`                  |
 
 <!-- EXCALIDRAW: ERD Overview diagram here -->
 
@@ -223,23 +223,23 @@ A worldbuilding project. The top-level container for all world data.
 
 Base model for all world objects. Uses single-table inheritance with a `type` discriminator and 1:1 extension tables for type-specific fields.
 
-| Field          | Type            | Notes                                           |
-| -------------- | --------------- | ----------------------------------------------- |
-| `id`           | String (cuid)   | PK                                              |
-| `projectId`    | String          | FK -> Project                                   |
-| `type`         | EntityType enum | `CHARACTER`, `LOCATION`, `ORGANIZATION`, `ITEM` |
-| `name`         | String          |                                                 |
-| `slug`         | String          | Unique within project                           |
-| `summary`      | String? (Text)  | Short description                               |
-| `description`  | String? (Text)  | Full description (will become rich text)        |
-| `backstory`    | String? (Text)  | History/origin                                  |
-| `secrets`      | String? (Text)  | Never shown in public wiki                      |
-| `notes`        | String? (Text)  | Author's private notes                          |
-| `imageUrl`     | String?         | Entity portrait/image                           |
+| Field          | Type            | Notes                                                                           |
+| -------------- | --------------- | ------------------------------------------------------------------------------- |
+| `id`           | String (cuid)   | PK                                                                              |
+| `projectId`    | String          | FK -> Project                                                                   |
+| `type`         | EntityType enum | `CHARACTER`, `LOCATION`, `ORGANIZATION`, `ITEM`                                 |
+| `name`         | String          |                                                                                 |
+| `slug`         | String          | Unique within project                                                           |
+| `summary`      | String? (Text)  | Short description                                                               |
+| `description`  | String? (Text)  | Full description (will become rich text)                                        |
+| `backstory`    | String? (Text)  | History/origin                                                                  |
+| `secrets`      | String? (Text)  | Never shown in public wiki                                                      |
+| `notes`        | String? (Text)  | Author's private notes                                                          |
+| `imageUrl`     | String?         | Shown image: the profile image's URL, or an external URL (see EntityImage)      |
 | `attributes`   | Json            | `{}` default. Custom attributes, validated against EntitySchema.attributeSchema |
-| `searchVector` | tsvector?       | Postgres full-text search                       |
-| `createdAt`    | DateTime        |                                                 |
-| `updatedAt`    | DateTime        |                                                 |
+| `searchVector` | tsvector?       | Postgres full-text search                                                       |
+| `createdAt`    | DateTime        |                                                                                 |
+| `updatedAt`    | DateTime        |                                                                                 |
 
 **Relations:** Character?, Location?, Organization?, Item?, sourceRelationships[], targetRelationships[], TimelineEventEntity[], LoreArticleEntity[], EntityTag[], SceneEntity[], PlotPoint[] (as entity), PlotPoint[] (as location)
 **Unique:** `[projectId, slug]`
@@ -253,13 +253,13 @@ Base model for all world objects. Uses single-table inheritance with a `type` di
 
 Extension fields for CHARACTER entities. 1:1 with Entity.
 
-| Field      | Type    | Notes                                                     |
-| ---------- | ------- | --------------------------------------------------------- |
-| `entityId` | String  | PK, FK -> Entity                                          |
-| `status`     | String? | alive, deceased, unknown, dormant, distributed            |
-| `species`    | String? | human, synth, ai, hybrid (or custom)                      |
-| `age`        | String? | String to support "~200 years", "ageless", etc.           |
-| `role`       | String? | protagonist, antagonist, deuteragonist, supporting, minor |
+| Field        | Type           | Notes                                                                                                         |
+| ------------ | -------------- | ------------------------------------------------------------------------------------------------------------- |
+| `entityId`   | String         | PK, FK -> Entity                                                                                              |
+| `status`     | String?        | alive, deceased, unknown, dormant, distributed                                                                |
+| `species`    | String?        | human, synth, ai, hybrid (or custom)                                                                          |
+| `age`        | String?        | String to support "~200 years", "ageless", etc.                                                               |
+| `role`       | String?        | protagonist, antagonist, deuteragonist, supporting, minor                                                     |
 | `voiceNotes` | String? (Text) | Speech patterns, verbal tics, vocabulary, dialect. Used by AI to write consistent dialogue for this character |
 
 **Relations:** OrgMember[]
@@ -326,18 +326,18 @@ Extension for ITEM entities. Links to an EntitySchema that defines its subtype (
 
 Defines the attribute schema, display icon, and color for an entity type within a project. For CHARACTER/LOCATION/ORGANIZATION, there's at most one row per project (optional - no row means no custom attributes). For ITEM, there can be many rows (one per subtype: Weapons, Vehicles, Spells, etc.).
 
-| Field             | Type            | Notes                                                 |
-| ----------------- | --------------- | ----------------------------------------------------- |
-| `id`              | String (cuid)   | PK                                                    |
-| `projectId`       | String          | FK -> Project                                         |
-| `entityType`      | EntityType enum | Which entity type this schema applies to              |
-| `name`            | String          | e.g. "Weapons", "Character Stats", "Location Details" |
-| `slug`            | String          |                                                       |
-| `icon`            | String?         | Emoji or icon identifier                              |
+| Field             | Type            | Notes                                                  |
+| ----------------- | --------------- | ------------------------------------------------------ |
+| `id`              | String (cuid)   | PK                                                     |
+| `projectId`       | String          | FK -> Project                                          |
+| `entityType`      | EntityType enum | Which entity type this schema applies to               |
+| `name`            | String          | e.g. "Weapons", "Character Stats", "Location Details"  |
+| `slug`            | String          |                                                        |
+| `icon`            | String?         | Emoji or icon identifier                               |
 | `color`           | String?         | Hex color for UI (enables custom colors for all types) |
-| `attributeSchema` | Json            | `[]` default. Array of `{key, label, type, options?}` |
-| `createdAt`       | DateTime        |                                                       |
-| `updatedAt`       | DateTime        |                                                       |
+| `attributeSchema` | Json            | `[]` default. Array of `{key, label, type, options?}`  |
+| `createdAt`       | DateTime        |                                                        |
+| `updatedAt`       | DateTime        |                                                        |
 
 **Unique:** `[projectId, slug]`
 **Relations:** Item[] (for ITEM type schemas)
@@ -467,23 +467,23 @@ Join table: LoreArticle <-> Tag (many-to-many).
 
 Project-level writing style guide. One per project. Defines the canonical voice, tone, POV conventions, and prose rules that the AI follows when generating content. Individual scenes can override specific aspects via `Scene.styleNotes`.
 
-| Field        | Type           | Notes                                                            |
-| ------------ | -------------- | ---------------------------------------------------------------- |
-| `id`         | String (cuid)  | PK                                                               |
-| `projectId`  | String         | FK -> Project, unique (one style guide per project)              |
-| `overview`   | String? (Text) | High-level style description                                     |
-| `voice`      | String? (Text) | Narrative voice (sparse, ornate, lyrical, clinical, etc.)        |
-| `tone`       | String? (Text) | Emotional register and mood                                      |
-| `pov`        | String? (Text) | POV conventions and rotation rules                               |
-| `tense`      | String? (Text) | Past/present tense conventions                                   |
-| `pacing`     | String? (Text) | Pacing guidelines                                                |
-| `dialogue`   | String? (Text) | Dialogue style conventions                                       |
-| `vocabulary` | String? (Text) | Word choice, dialect, register                                   |
-| `proseRules` | String? (Text) | Do's and don'ts                                                  |
-| `examples`   | String? (Text) | Example passages that capture the desired style                  |
-| `notes`      | String? (Text) | Anything that doesn't fit above                                  |
-| `createdAt`  | DateTime       |                                                                  |
-| `updatedAt`  | DateTime       |                                                                  |
+| Field        | Type           | Notes                                                     |
+| ------------ | -------------- | --------------------------------------------------------- |
+| `id`         | String (cuid)  | PK                                                        |
+| `projectId`  | String         | FK -> Project, unique (one style guide per project)       |
+| `overview`   | String? (Text) | High-level style description                              |
+| `voice`      | String? (Text) | Narrative voice (sparse, ornate, lyrical, clinical, etc.) |
+| `tone`       | String? (Text) | Emotional register and mood                               |
+| `pov`        | String? (Text) | POV conventions and rotation rules                        |
+| `tense`      | String? (Text) | Past/present tense conventions                            |
+| `pacing`     | String? (Text) | Pacing guidelines                                         |
+| `dialogue`   | String? (Text) | Dialogue style conventions                                |
+| `vocabulary` | String? (Text) | Word choice, dialect, register                            |
+| `proseRules` | String? (Text) | Do's and don'ts                                           |
+| `examples`   | String? (Text) | Example passages that capture the desired style           |
+| `notes`      | String? (Text) | Anything that doesn't fit above                           |
+| `createdAt`  | DateTime       |                                                           |
+| `updatedAt`  | DateTime       |                                                           |
 
 **Unique:** `projectId`
 
@@ -618,24 +618,45 @@ An uploaded map image with a coordinate grid. Locations can be pinned on it.
 
 ---
 
-### MediaFile - Planned
+### Image `images` - Built
 
-Uploaded files (images, PDFs, reference docs). Stored in Cloudflare R2.
+One uploaded image file. The bytes are stored in a private Cloudflare R2 bucket under `storageKey` and served only through the API (`GET /v1/images/:id`).
 
-| Field           | Type          | Notes                                           |
-| --------------- | ------------- | ----------------------------------------------- |
-| `id`            | String (cuid) | PK                                              |
-| `projectId`     | String        | FK -> Project                                   |
-| `entityId`      | String?       | FK -> Entity (optional, for entity galleries)   |
-| `loreArticleId` | String?       | FK -> LoreArticle (optional, for inline images) |
-| `filename`      | String        | Original filename                               |
-| `mimeType`      | String        |                                                 |
-| `sizeBytes`     | Int           |                                                 |
-| `storageKey`    | String        | R2 object key                                   |
-| `url`           | String        | Public or signed URL                            |
-| `createdAt`     | DateTime      |                                                 |
+| Field          | Type          | Notes                                                              |
+| -------------- | ------------- | ------------------------------------------------------------------ |
+| `id`           | String (cuid) | PK. Markdown refers to an image as `image:<id>`                    |
+| `projectId`    | String        | FK -> Project (cascade)                                            |
+| `storageKey`   | String        | Unique R2 object key, `<prefix>projects/<projectId>/images/<uuid>` |
+| `contentType`  | String        | Detected from the bytes: PNG, JPEG, WebP, or GIF                   |
+| `byteSize`     | Int           | At most 8 MB                                                       |
+| `width`        | Int           | Pixels, after EXIF rotation                                        |
+| `height`       | Int           | Pixels, after EXIF rotation                                        |
+| `uploadedById` | String?       | FK -> User (set null)                                              |
+| `createdAt`    | DateTime      |                                                                    |
 
-**Design rationale:** Generic file model rather than per-entity image columns. Supports galleries (multiple images per entity), inline article images, and future file attachments.
+**Indexes:** `[projectId, createdAt]`, `[uploadedById]`
+
+**Design rationale:** One row per file, independent of where it is used, so the same upload can appear in a gallery and in Markdown. A key is never reused or overwritten, so an image id always names the same bytes and its ETag stays valid. Rows are deleted only by the image sweep (`ImageSweepService`, daily at 03:30 UTC) once no gallery row, ledger entry, or text of the project mentions the id and the upload is more than a day old; the sweep then deletes the R2 object. Keeping files that ledger entries mention is what lets undo restore a removed gallery image or a deleted entity with its gallery. Deleting a project deletes its files.
+
+**Storage quota:** the bytes of an account's images (all projects it owns) are limited by plan; see "Image storage quota" in API_REFERENCE.md. `Subscription.seats` (default 1) and `Subscription.addonStorageBytes` feed the plan limit; `User.imageStorageOverrideBytes`, set by an admin script, replaces it.
+
+### EntityImage `entity_images` - Built
+
+An image in an entity's gallery. Part of the entity's state: gallery changes are recorded as UPDATE ledger entries of the entity, and undo restores the earlier gallery.
+
+| Field       | Type           | Notes                                                   |
+| ----------- | -------------- | ------------------------------------------------------- |
+| `entityId`  | String         | PK part, FK -> Entity (cascade)                         |
+| `imageId`   | String         | PK part, FK -> Image (no action: an image in use stays) |
+| `label`     | String?        | Tab label, e.g. "Clone Wars"                            |
+| `caption`   | String? (Text) |                                                         |
+| `position`  | Int            | Display order, 0 first                                  |
+| `isProfile` | Boolean        | The image lists, search, and avatars show               |
+| `createdAt` | DateTime       |                                                         |
+
+**Indexes:** `[imageId]`; partial unique `entity_images_one_profile_per_entity` on `[entityId] WHERE isProfile` (created in SQL), so an entity has at most one profile image.
+
+**Entity.imageUrl:** the stored column holds only an external URL set directly through the API or MCP. The image an entity shows is computed when a response is written, by one helper (`effectiveImageUrl` and `EntityImageUrls` in `apps/api/src/images/entity-image-urls.ts`) that every read path uses: entity lists and records, the public wiki, reference previews, and MCP. The profile image wins, and its URL is built from the current `PUBLIC_API_URL`; without one, the stored external URL is shown. Setting an external URL clears the profile flag, so the latest choice is what shows. Nothing URL-shaped about uploads is stored, and ledger snapshots hold image ids, so changing the API's public URL changes every returned URL without touching data.
 
 <!-- EXCALIDRAW: Content detail diagram here -->
 
@@ -731,19 +752,19 @@ A numbered section within a Work.
 
 A granular narrative moment within a chapter. The atomic unit of story.
 
-| Field             | Type           | Notes                                            |
-| ----------------- | -------------- | ------------------------------------------------ |
-| `id`              | String (cuid)  | PK                                               |
-| `chapterId`       | String         | FK -> Chapter                                    |
-| `title`           | String?        |                                                  |
-| `sequenceNumber`  | Int            | Order within chapter                             |
-| `description`     | String? (Text) | What happens                                     |
-| `content`         | String? (Text) | Actual prose (will become rich text)             |
+| Field             | Type           | Notes                                                                                                                      |
+| ----------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `id`              | String (cuid)  | PK                                                                                                                         |
+| `chapterId`       | String         | FK -> Chapter                                                                                                              |
+| `title`           | String?        |                                                                                                                            |
+| `sequenceNumber`  | Int            | Order within chapter                                                                                                       |
+| `description`     | String? (Text) | What happens                                                                                                               |
+| `content`         | String? (Text) | Actual prose (will become rich text)                                                                                       |
 | `styleNotes`      | String? (Text) | Scene-level style overrides (e.g. "dream sequence: present tense, fragmented"). Layered on top of the project's StyleGuide |
-| `plotlineId`      | String?        | FK -> Plotline (which arc this scene belongs to) |
-| `timelineEventId` | String?        | FK -> TimelineEvent (when it happens)            |
-| `createdAt`       | DateTime       |                                                  |
-| `updatedAt`       | DateTime       |                                                  |
+| `plotlineId`      | String?        | FK -> Plotline (which arc this scene belongs to)                                                                           |
+| `timelineEventId` | String?        | FK -> TimelineEvent (when it happens)                                                                                      |
+| `createdAt`       | DateTime       |                                                                                                                            |
+| `updatedAt`       | DateTime       |                                                                                                                            |
 
 **Indexes:** `[chapterId, sequenceNumber]`
 **Relations:** Chapter, Plotline?, TimelineEvent?, SceneEntity[], PlotPoint[]
@@ -756,8 +777,8 @@ A granular narrative moment within a chapter. The atomic unit of story.
 
 Join table: which entities appear in a scene, their role, and (for characters) whether they're the POV. A single table replaces the former `SceneCharacter` join and `Scene.locationId` FK - the frontend groups by `entity.type` for display.
 
-| Field      | Type    | Notes                                                             |
-| ---------- | ------- | ----------------------------------------------------------------- |
+| Field      | Type    | Notes                                                            |
+| ---------- | ------- | ---------------------------------------------------------------- |
 | `sceneId`  | String  | PK (composite), FK -> Scene                                      |
 | `entityId` | String  | PK (composite), FK -> Entity                                     |
 | `role`     | String? | e.g. "protagonist", "antagonist", "setting", "faction", "weapon" |

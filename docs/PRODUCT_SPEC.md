@@ -437,14 +437,14 @@ Real-time collaboration via Yjs (CRDT):
 
 ### 16. Change History & Revert
 
-| Feature                                                     | Status  | Tier |
-| ----------------------------------------------------------- | ------- | ---- |
-| Change log of every write (REST and MCP), with actor + time | Planned | Free |
-| Revert a single change                                      | Planned | Free |
-| Revert the world to a point in time, with preview           | Planned | Free |
-| History page (project sidebar)                              | Planned | Free |
-| History tab on entity, lore, and scene pages                | Planned | Free |
-| Retention: 30 days, never fewer than the newest 500 changes | Planned | Free |
+| Feature                                                                                                                          | Status  | Tier |
+| -------------------------------------------------------------------------------------------------------------------------------- | ------- | ---- |
+| Change log of every write (REST and MCP), with actor + time                                                                      | Planned | Free |
+| Revert a single change                                                                                                           | Planned | Free |
+| Revert the world to a point in time, with preview                                                                                | Planned | Free |
+| History page (project sidebar)                                                                                                   | Planned | Free |
+| History tab on entity, lore, and scene pages                                                                                     | Planned | Free |
+| Retention: Free 7 days, Pro 30, Team 60; always the newest 100 / 1,000 / 5,000 changes; cap 2,000 / 25,000 / 100,000 per project | Built   | Free |
 
 Replaces the MCP review queue, which staged AI writes for approval and has been dropped. Writes apply immediately, and every one is logged so it can be undone. Full design: [CHANGE_HISTORY.md](CHANGE_HISTORY.md).
 

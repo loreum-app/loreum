@@ -231,7 +231,7 @@ Create an entity.
 | `backstory`    | string   | no       | History/origin                                     |
 | `secrets`      | string   | no       | Never shown in public wiki                         |
 | `notes`        | string   | no       | Author's private notes                             |
-| `imageUrl`     | string   | no       | Entity image URL                                   |
+| `imageUrl`     | string   | no       | External image URL; replaces the profile image     |
 | `tags`         | string[] | no       | Tag names (created if they don't exist)            |
 | `character`    | object   | no       | `{ status?, species?, age?, role? }`               |
 | `location`     | object   | no       | `{ region?, condition?, mapId? }`                  |
@@ -263,6 +263,59 @@ Update an entity. Same body shape as create, all fields optional.
 
 ---
 
+### Images and galleries
+
+#### `POST /projects/:projectSlug/images` - Built
+
+Upload an image as multipart field `file`. PNG, JPEG, WebP, or GIF, at most 8 MB. The type is detected from the file's bytes; the declared content type is ignored.
+
+**Response:** 201, `{ id, url, width, height, contentType, byteSize }`. Markdown refers to the image as `![caption](image:<id>)`.
+
+**Errors:** 400 no file, 413 over 8 MB, 415 not an accepted image, 403 not the project's owner.
+
+#### Image storage quota
+
+Every image in a project counts against the storage of the project's owner, including images waiting for the sweep. An upload that would pass the limit is refused with 413 before anything is written to storage, and the message states the usage, the limit, and how to get more. The check, the storage write, and the row insert run in one transaction holding a per-account lock, so concurrent uploads cannot pass the limit together.
+
+| Plan | Storage        | Add-on blocks |
+| ---- | -------------- | ------------- |
+| Free | 250 MB         | Not available |
+| Pro  | 10 GB          | 10 GB each    |
+| Team | 25 GB per seat | 10 GB each    |
+
+The limits are `maxImageStorageBytes` and `addonBlockBytes` in `PLAN_LIMITS` (`apps/api/src/billing/entitlements.service.ts`). Add-on storage (`Subscription.addonStorageBytes`) counts on paid plans only. Unlike other limits, storage is enforced while `BILLING_ENABLED` is false: every account then gets the Free allowance. An admin override (`User.imageStorageOverrideBytes`) replaces the plan's allowance on any plan:
+
+```sh
+pnpm --filter api admin:storage <email> 5GB     # set
+pnpm --filter api admin:storage <email> clear   # back to the plan
+```
+
+`GET /billing/me` includes `imageStorage: { usedBytes, limitBytes, source }`, where `source` is `"plan"` or `"override"`.
+
+#### `GET /images/:imageId` - Built
+
+The image's bytes, streamed from private storage. Images of `PUBLIC` and `UNLISTED` projects need no auth and are served with `Cache-Control: public, max-age=300, must-revalidate`. Images of private projects need the owner's session or an API key of the project, and are served with `Cache-Control: private, max-age=300, must-revalidate`. Any refusal is a 404. The ETag is the image id, and `If-None-Match` is answered with 304 only after access is checked, so revalidating an image whose project has become private gets a 404.
+
+An image's bytes never change, but its project can go from public to private, so caches keep images for five minutes and then revalidate rather than keeping them as immutable. The cost is one small conditional request per image every five minutes; the limit is that a copy a browser or CDN already holds can be shown for up to five minutes after the project goes private. Responses carry `Cross-Origin-Resource-Policy: cross-origin` so the web app can display them.
+
+The API streams images rather than redirecting to presigned R2 URLs: that keeps the bucket and its address private, and presigned URLs expire while the public wiki caches rendered HTML.
+
+#### Entity gallery: `/projects/:projectSlug/entities/:slug/images` - Built
+
+Every route answers with the whole gallery in display order: `[{ imageId, url, label, caption, position, isProfile, width, height, contentType, byteSize }]`. Changes are recorded in the project history as updates of the entity and can be undone.
+
+| Route              | Body                                        | Effect                                                                                                                                   |
+| ------------------ | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /`            |                                             | List the gallery                                                                                                                         |
+| `POST /`           | `{ imageId, label?, caption?, isProfile? }` | Add an image uploaded to the same project at the end. It becomes the profile image when the entity has none, unless `isProfile` is false |
+| `PUT /order`       | `{ imageIds }`                              | Reorder; the list must name every image once                                                                                             |
+| `PATCH /:imageId`  | `{ label?, caption?, isProfile? }`          | Relabel, recaption, or set (`true`) or clear (`false`) the profile image                                                                 |
+| `DELETE /:imageId` |                                             | Remove from the gallery. If it was the profile image, the first remaining image becomes it. The file is kept for undo                    |
+
+`GET /projects/:projectSlug/entities/:slug` includes the same `gallery` array. The public wiki's entity article includes `gallery` with `imageId`, `url`, `label`, `caption`, `isProfile`, `width`, and `height`.
+
+---
+
 ### Entity Types (Custom Item Types)
 
 **Prefix:** `/projects/:projectSlug/entity-types`
@@ -271,28 +324,39 @@ Update an entity. Same body shape as create, all fields optional.
 
 Create a custom entity type (e.g. "Weapons", "Spells").
 
-| Field         | Type   | Required | Notes                         |
-| ------------- | ------ | -------- | ----------------------------- |
-| `name`        | string | yes      | 1-50 chars                    |
-| `icon`        | string | no       | Emoji or icon identifier      |
-| `color`       | string | no       | Hex color code                |
-| `fieldSchema` | array  | no       | Field definitions (see below) |
+| Field         | Type   | Required | Notes                                                                            |
+| ------------- | ------ | -------- | -------------------------------------------------------------------------------- |
+| `name`        | string | yes      | 1-50 chars                                                                       |
+| `icon`        | string | no       | Lucide icon name, e.g. `rocket`; names outside the web app's icon set show a box |
+| `color`       | string | no       | Hex color code                                                                   |
+| `fieldSchema` | array  | no       | Field definitions (see below)                                                    |
 
 **Field definition shape:**
 
 ```json
 {
-  "key": "strength",
-  "label": "Strength",
+  "key": "shield_strength",
+  "label": "Shields",
   "type": "number",
-  "options": [],
-  "entityTypeSlug": null,
   "required": false,
-  "description": "Physical power rating"
+  "description": "Deflector output",
+  "unit": "MJ",
+  "min": 0,
+  "max": 100,
+  "step": 5,
+  "section": "Defense"
 }
 ```
 
 Field types: `text`, `textarea`, `number`, `boolean`, `select`, `multi_select`, `date`, `url`, `entity_ref`
+
+- `options` is required for `select` and `multi_select`.
+- `unit`, `min`, `max`, and `step` apply to `number` fields only, and `min` may not exceed `max`. Values outside `min` and `max` are rejected; `step` is an input hint and values are not rounded to it.
+- `section` groups fields under a heading such as "Offense". Sections are shown in the order their first field appears, after fields without one.
+- `entityTypeId` (for `entity_ref`) narrows the web picker to a built-in type (`CHARACTER`, `LOCATION`, `ORGANIZATION`) or a custom type, by the type's id, so renaming the type keeps it. A new target must be a type in the project; a stored target whose type was deleted is kept, and the picker then offers any entity. The older `entityTypeSlug` (`characters`, `locations`, `organizations`, or a custom type slug) is still accepted and converted to `entityTypeId` on save; stored slugs were converted by migration `20261202000000_entity_ref_target_ids`.
+- New keys must be lowercase letters, digits, and single underscores. Keys already stored keep their spelling.
+
+Field values are stored as typed JSON keyed by field key: numbers as JSON numbers, booleans as `true`/`false`, `multi_select` as a list of options, `entity_ref` as the referenced entity's id, and the rest as strings. `item.fields` on `POST`/`PATCH /entities` is checked against the item's type: on update only the keys sent change, `null` removes a key, and values stored before typed storage (for example `"240"` in a number field) stay as they are until replaced.
 
 #### `GET /projects/:projectSlug/entity-types` - Built
 
@@ -790,7 +854,7 @@ Read (all credentials):
 | `get_project`        | —                                | Name, description, timeline settings, content counts                                                                  |
 | `search_project`     | `query`, `types?`, `limit?`      | Entities, lore, timeline events, scenes with excerpts                                                                 |
 | `list_entities`      | `type?`, `q?`                    | Entities with type fields and tags                                                                                    |
-| `get_entity`         | `entitySlug`                     | Entity hub: relationships, events, lore, tags, membership                                                             |
+| `get_entity`         | `entitySlug`                     | Entity hub: relationships, events, lore, tags, membership, field values with units and sections                       |
 | `get_entity_types`   | —                                | Custom item types and field schemas                                                                                   |
 | `list_tags`          | —                                | Tags                                                                                                                  |
 | `search`             | `query`                          | ChatGPT connector contract: `{ results: [{ id, title, url }] }` as structuredContent + text                           |
@@ -820,16 +884,20 @@ Requests are rate limited per credential (hash of the bearer token) rather than 
 
 ### Required Environment Variables
 
-| Variable               | Description                   |
-| ---------------------- | ----------------------------- |
-| `DATABASE_URL`         | PostgreSQL connection string  |
-| `JWT_SECRET`           | Secret key for JWT signing    |
-| `GOOGLE_CLIENT_ID`     | Google OAuth client ID        |
-| `GOOGLE_CLIENT_SECRET` | Google OAuth client secret    |
-| `GOOGLE_CALLBACK_URL`  | Google OAuth callback URL     |
-| `CORS_ORIGIN`          | Allowed origin for CORS       |
-| `API_PORT`             | API port (default: 3021)      |
-| `NODE_ENV`             | `production` or `development` |
+| Variable               | Description                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------------ |
+| `DATABASE_URL`         | PostgreSQL connection string                                                               |
+| `JWT_SECRET`           | Secret key for JWT signing                                                                 |
+| `GOOGLE_CLIENT_ID`     | Google OAuth client ID                                                                     |
+| `GOOGLE_CLIENT_SECRET` | Google OAuth client secret                                                                 |
+| `GOOGLE_CALLBACK_URL`  | Google OAuth callback URL                                                                  |
+| `CORS_ORIGIN`          | Allowed origin for CORS                                                                    |
+| `API_PORT`             | API port (default: 3021)                                                                   |
+| `NODE_ENV`             | `production` or `development`                                                              |
+| `R2_ENDPOINT`          | Cloudflare R2 S3 endpoint, `https://<account-id>.r2.cloudflarestorage.com`                 |
+| `R2_ACCESS_KEY_ID`     | R2 token access key (object read and write on the bucket)                                  |
+| `R2_SECRET_ACCESS_KEY` | R2 token secret                                                                            |
+| `R2_BUCKET`            | Private bucket for uploaded images. The API refuses to start without the four R2 variables |
 
 ### Optional Environment Variables
 
@@ -846,11 +914,7 @@ Requests are rate limited per credential (hash of the bearer token) rather than 
 | `OAUTH_REFRESH_TOKEN_TTL_SECONDS` | `7776000`                | MCP OAuth refresh token lifetime (90 days)                                                    |
 | `OAUTH_ALLOWED_REDIRECT_URIS`     | -                        | Extra redirect URIs accepted for any client (comma separated)                                 |
 | `BILLING_ENABLED`                 | `false`                  | Enforce plan features/limits. Off = every account has everything                              |
-| `R2_ACCOUNT_ID`                   | -                        | Cloudflare R2 account                                                                         |
-| `R2_ACCESS_KEY_ID`                | -                        | R2 access key                                                                                 |
-| `R2_SECRET_ACCESS_KEY`            | -                        | R2 secret key                                                                                 |
-| `R2_BUCKET_NAME`                  | -                        | R2 bucket name                                                                                |
-| `R2_PUBLIC_URL`                   | -                        | R2 public URL                                                                                 |
+| `R2_KEY_PREFIX`                   | (empty)                  | Folder for new image objects, e.g. `dev/` to keep development uploads apart                   |
 
 ---
 

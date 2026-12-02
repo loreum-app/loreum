@@ -12,9 +12,11 @@ import { SearchModule } from "./search/search.module";
 import { AppThrottlerGuard } from "./common/guards/app-throttler.guard";
 import { QueueModule } from "./queue/queue.module";
 import { ProjectsModule } from "./projects/projects.module";
+import { ProfilesModule } from "./profiles/profiles.module";
 import { EntityTypesModule } from "./entity-types/entity-types.module";
 import { EntitiesModule } from "./entities/entities.module";
 import { EntityFieldSchemasModule } from "./entity-field-schemas/entity-field-schemas.module";
+import { BuiltInTypesModule } from "./built-in-types/built-in-types.module";
 import { TagsModule } from "./tags/tags.module";
 import { RelationshipsModule } from "./relationships/relationships.module";
 import { TimelineModule } from "./timeline/timeline.module";
@@ -24,6 +26,7 @@ import { StyleGuideModule } from "./style-guide/style-guide.module";
 import { McpModule } from "./mcp/mcp.module";
 import { AuditModule } from "./audit/audit.module";
 import { ReferencesModule } from "./references/references.module";
+import { ImagesModule } from "./images/images.module";
 import { AppController } from "./app.controller";
 
 @Module({
@@ -51,14 +54,17 @@ import { AppController } from "./app.controller";
 
     // Domain modules
     ProjectsModule,
+    ProfilesModule,
     EntityTypesModule,
     EntitiesModule,
     EntityFieldSchemasModule,
+    BuiltInTypesModule,
     TagsModule,
     RelationshipsModule,
     TimelineModule,
     LoreModule,
     ReferencesModule,
+    ImagesModule,
     StoryboardModule,
     StyleGuideModule,
     SearchModule,

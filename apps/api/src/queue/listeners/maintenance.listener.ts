@@ -1,23 +1,37 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { InjectQueue } from '@nestjs/bullmq';
-import { Queue } from 'bullmq';
+import { Injectable, Logger, OnModuleInit } from "@nestjs/common";
+import { InjectQueue } from "@nestjs/bullmq";
+import { Queue } from "bullmq";
 
 @Injectable()
 export class MaintenanceListener implements OnModuleInit {
   private readonly logger = new Logger(MaintenanceListener.name);
 
-  constructor(
-    @InjectQueue('maintenance') private maintenanceQueue: Queue,
-  ) {}
+  constructor(@InjectQueue("maintenance") private maintenanceQueue: Queue) {}
 
   async onModuleInit() {
     // Register repeatable maintenance jobs on startup
     await this.maintenanceQueue.upsertJobScheduler(
-      'session-cleanup-scheduler',
+      "session-cleanup-scheduler",
       { every: 24 * 60 * 60 * 1000 }, // Every 24 hours
-      { name: 'session-cleanup', data: {} },
+      { name: "session-cleanup", data: {} },
+    );
+    // Deletes uploaded images nothing refers to any more (ImageSweepService).
+    // A daily cron time rather than an interval: an interval also runs once
+    // at every startup, and the sweep belongs in quiet hours.
+    await this.maintenanceQueue.upsertJobScheduler(
+      "image-sweep-scheduler",
+      { pattern: "30 3 * * *" }, // 03:30 UTC daily
+      { name: "image-sweep", data: {} },
     );
 
-    this.logger.log('Registered maintenance job schedulers');
+    // Trims change history past each plan's retention for projects that have
+    // not been written to (writes prune their own project as they go).
+    await this.maintenanceQueue.upsertJobScheduler(
+      "history-prune-scheduler",
+      { pattern: "0 3 * * *" }, // 03:00 UTC daily
+      { name: "history-prune", data: {} },
+    );
+
+    this.logger.log("Registered maintenance job schedulers");
   }
 }

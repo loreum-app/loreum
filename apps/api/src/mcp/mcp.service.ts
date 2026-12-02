@@ -14,9 +14,11 @@ import { ProjectsService } from "../projects/projects.service";
 import { EntitiesService } from "../entities/entities.service";
 import { EntityFieldSchemasService } from "../entity-field-schemas/entity-field-schemas.service";
 import { EntityTypesService } from "../entity-types/entity-types.service";
+import { BuiltInTypesService } from "../built-in-types/built-in-types.service";
 import { StoryboardService } from "../storyboard/storyboard.service";
 import { RelationshipsService } from "../relationships/relationships.service";
 import { LoreService } from "../lore/lore.service";
+import { LoreCategoriesService } from "../lore/lore-categories.service";
 import { TimelineService } from "../timeline/timeline.service";
 import { ErasService } from "../timeline/eras.service";
 import { TagsService } from "../tags/tags.service";
@@ -62,9 +64,11 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private entitiesService: EntitiesService,
     private entityFieldSchemasService: EntityFieldSchemasService,
     private entityTypesService: EntityTypesService,
+    private builtInTypesService: BuiltInTypesService,
     private storyboardService: StoryboardService,
     private relationshipsService: RelationshipsService,
     private loreService: LoreService,
+    private loreCategoriesService: LoreCategoriesService,
     private timelineService: TimelineService,
     private erasService: ErasService,
     private tagsService: TagsService,
@@ -137,6 +141,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       projects: this.projectsService,
       search: this.searchService,
       entityTypes: this.entityTypesService,
+      builtInTypes: this.builtInTypesService,
       tags: this.tagsService,
     });
     // ChatGPT's connector contract (`search` / `fetch`) sits right after the
@@ -152,6 +157,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     registerProjectWriteTools(reg, ctx, {
       projects: this.projectsService,
       entityTypes: this.entityTypesService,
+      builtInTypes: this.builtInTypesService,
     });
     registerStyleGuideTools(reg, ctx, this.styleGuideService);
     registerEntityTools(
@@ -161,7 +167,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       this.entityFieldSchemasService,
     );
     registerRelationshipTools(reg, ctx, this.relationshipsService);
-    registerLoreTools(reg, ctx, this.loreService);
+    registerLoreTools(reg, ctx, this.loreService, this.loreCategoriesService);
     registerTimelineTools(reg, ctx, {
       timeline: this.timelineService,
       eras: this.erasService,

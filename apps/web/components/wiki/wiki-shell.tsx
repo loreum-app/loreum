@@ -15,6 +15,7 @@ import {
 } from "@/components/page-sections";
 import { SearchIndexProvider } from "./search-index";
 import { SearchTrigger } from "./search-trigger";
+import { WorldByline } from "@/components/world-byline";
 
 // The dialog and the mobile menu sheet are only needed once opened, so their
 // code loads on first use instead of with every article.
@@ -41,7 +42,7 @@ function isTypingTarget(target: EventTarget | null) {
 
 export type WikiShellWorld = Pick<
   WikiOverview,
-  "name" | "slug" | "types" | "counts"
+  "name" | "slug" | "types" | "counts" | "credit"
 >;
 
 interface NavLink {
@@ -248,6 +249,7 @@ export function WikiShell({
             onOpenChange={setMenuOpen}
             title={world.name}
           >
+            <WorldByline credit={world.credit} className="mb-6 text-xs" />
             <Nav world={world} onNavigate={() => setMenuOpen(false)} />
           </WikiMenuSheet>
         )}
@@ -261,6 +263,7 @@ export function WikiShell({
               >
                 {world.name}
               </Link>
+              <WorldByline credit={world.credit} className="mt-1.5 text-xs" />
               <SearchTrigger onOpen={openSearch} className="mt-4" />
               <div className="mt-7">
                 <Nav world={world} />

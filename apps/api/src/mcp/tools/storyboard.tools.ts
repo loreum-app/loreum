@@ -10,6 +10,20 @@ import { UpdateSceneDto } from "../../storyboard/dto/update-scene.dto";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import { auditContextFromMcp } from "../../audit/audit.types";
 import { ToolRegistrar, idArg, slugArg } from "../tool-utils";
+import { SCENE_DRAFT_STATUSES } from "../../storyboard/dto/scene-draft-status";
+import { pageOfText } from "../../storyboard/manuscript-page";
+
+// One page of manuscript per call keeps responses well inside client limits;
+// a long scene is read in several calls using nextOffset.
+const MANUSCRIPT_PAGE_DEFAULT = 20_000;
+const MANUSCRIPT_PAGE_MAX = 50_000;
+const MANUSCRIPT_WRITE_MAX = 100_000;
+
+const draftStatusArg = z
+  .enum(SCENE_DRAFT_STATUSES)
+  .describe(
+    "How far the scene's prose has come: outline, drafting, revising, or final",
+  );
 
 const WORK_STATUS = [
   "concept",
@@ -56,7 +70,7 @@ export function registerStoryboardTools(
     {
       title: "Get work",
       description:
-        "One work (book, script, campaign) with synopsis, status, and ordered chapters. Use list_scenes with a chapter id to read the scenes.",
+        "One work (book, script, campaign) with synopsis, status, and ordered chapters, with word counts per chapter and for the whole work. Use list_scenes with a chapter id to read the scenes.",
       access: "read",
       input: z.object({ workSlug: slugArg("work") }),
     },
@@ -68,12 +82,65 @@ export function registerStoryboardTools(
     {
       title: "List scenes in a chapter",
       description:
-        "Ordered scenes of a chapter including their narrative content, POV/characters, location, and plotline. This is where the actual prose lives.",
+        "Ordered scenes of a chapter with their outline (description, POV/characters, location, plotline, timeline event), draft status, and word count. The prose itself is left out to keep this small; read it with get_scene_manuscript.",
       access: "read",
       input: z.object({ chapterId: idArg("chapter (from get_work)") }),
     },
     async ({ chapterId }) =>
       storyboard.findScenesByChapter(ctx.projectId, chapterId),
+  );
+
+  reg.tool(
+    "get_scene_manuscript",
+    {
+      title: "Read a scene's manuscript",
+      description:
+        "The prose of one scene (Markdown), a page at a time. A page ends at a paragraph or word break near maxCharacters; while the result has a nextOffset, call again with offset=nextOffset for the rest (the last page has none). Also returns the previous and next scene ids in the work's reading order, so a whole work can be read scene by scene.",
+      access: "read",
+      input: z.object({
+        sceneId: idArg("scene (from list_scenes)"),
+        offset: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe("Character offset to start from (default 0)"),
+        maxCharacters: z
+          .number()
+          .int()
+          .min(1000)
+          .max(MANUSCRIPT_PAGE_MAX)
+          .optional()
+          .describe(
+            `Page size in characters (default ${MANUSCRIPT_PAGE_DEFAULT})`,
+          ),
+      }),
+    },
+    async ({ sceneId, offset, maxCharacters }) => {
+      const scene = await storyboard.findSceneById(ctx.projectId, sceneId);
+      const page = pageOfText(
+        scene.content ?? "",
+        offset ?? 0,
+        maxCharacters ?? MANUSCRIPT_PAGE_DEFAULT,
+      );
+      return {
+        sceneId: scene.id,
+        title: scene.title,
+        chapter: { id: scene.chapter.id, title: scene.chapter.title },
+        work: {
+          slug: scene.chapter.work.slug,
+          title: scene.chapter.work.title,
+        },
+        draftStatus: scene.draftStatus,
+        wordCount: scene.wordCount,
+        totalCharacters: page.total,
+        offset: page.offset,
+        text: page.text,
+        nextOffset: page.nextOffset,
+        previousSceneId: scene.previousScene?.id ?? null,
+        nextSceneId: scene.nextScene?.id ?? null,
+      };
+    },
   );
 
   // ── Write ──
@@ -268,7 +335,14 @@ export function registerStoryboardTools(
           .string()
           .optional()
           .describe("Short summary of what happens"),
-        content: z.string().optional().describe("The scene's prose (markdown)"),
+        content: z
+          .string()
+          .max(MANUSCRIPT_WRITE_MAX)
+          .optional()
+          .describe(
+            "The scene's prose (Markdown). Add longer prose afterwards with write_scene_manuscript in append mode.",
+          ),
+        draftStatus: draftStatusArg.optional(),
         plotlineSlug: z.string().optional(),
         povCharacterSlug: z
           .string()
@@ -301,7 +375,7 @@ export function registerStoryboardTools(
     {
       title: "Update scene",
       description:
-        "Partially update a scene. Passing content replaces the whole prose, so read it first with list_scenes and send the complete new text. Pass null to unlink plotline/POV/location/event.",
+        "Partially update a scene's outline and draft status. Passing content replaces the whole prose; prefer write_scene_manuscript for prose. Pass null to unlink plotline/POV/location/event.",
       access: "write",
       references: "Scene",
       idempotent: true,
@@ -310,7 +384,8 @@ export function registerStoryboardTools(
         title: z.string().max(200).nullable().optional(),
         sequenceNumber: z.number().int().min(0).optional(),
         description: z.string().nullable().optional(),
-        content: z.string().nullable().optional(),
+        content: z.string().max(MANUSCRIPT_WRITE_MAX).nullable().optional(),
+        draftStatus: draftStatusArg.optional(),
         plotlineSlug: z.string().nullable().optional(),
         povCharacterSlug: z.string().nullable().optional(),
         locationSlug: z.string().nullable().optional(),
@@ -322,6 +397,97 @@ export function registerStoryboardTools(
         ctx.projectId,
         sceneId,
         dto as UpdateSceneDto,
+        auditContextFromMcp(ctx),
+      ),
+  );
+
+  reg.tool(
+    "write_scene_manuscript",
+    {
+      title: "Write a scene's manuscript",
+      description:
+        'Write the prose of one scene (Markdown). Mode "replace" swaps the whole text, so read it first with get_scene_manuscript; mode "append" adds paragraphs to the end, for drafting a long scene in several calls. Each call is one undoable entry in the project history. Returns the new word count, not the text.',
+      access: "write",
+      destructive: true,
+      references: "Scene",
+      input: z.object({
+        sceneId: idArg("scene"),
+        content: z.string().min(1).max(MANUSCRIPT_WRITE_MAX),
+        mode: z.enum(["replace", "append"]).default("replace"),
+        draftStatus: draftStatusArg.optional(),
+      }),
+    },
+    async ({ sceneId, content, mode, draftStatus }) =>
+      storyboard.writeManuscript(
+        ctx.projectId,
+        sceneId,
+        { content, mode, draftStatus },
+        auditContextFromMcp(ctx),
+      ),
+  );
+
+  reg.tool(
+    "reorder_chapters",
+    {
+      title: "Reorder chapters",
+      description:
+        "Put a work's chapters in a new order. Send every chapter id of the work (from get_work) in the order you want; the change is one undoable entry in the project history.",
+      access: "write",
+      idempotent: true,
+      input: z.object({
+        workSlug: slugArg("work"),
+        chapterIds: z.array(z.string()).min(1).max(5000),
+      }),
+    },
+    async ({ workSlug, chapterIds }) =>
+      storyboard.reorderChapters(
+        ctx.projectId,
+        workSlug,
+        chapterIds,
+        auditContextFromMcp(ctx),
+      ),
+  );
+
+  reg.tool(
+    "reorder_scenes",
+    {
+      title: "Reorder or move scenes",
+      description:
+        "Set the complete scene order of one chapter. Include every scene already in the chapter; including a scene id from another chapter of the same work moves that scene here. One undoable entry in the project history.",
+      access: "write",
+      idempotent: true,
+      input: z.object({
+        chapterId: idArg("chapter (from get_work)"),
+        sceneIds: z.array(z.string()).max(5000),
+      }),
+    },
+    async ({ chapterId, sceneIds }) =>
+      storyboard.reorderScenes(
+        ctx.projectId,
+        chapterId,
+        sceneIds,
+        auditContextFromMcp(ctx),
+      ),
+  );
+
+  reg.tool(
+    "reorder_plot_points",
+    {
+      title: "Reorder plot points",
+      description:
+        "Put a plotline's plot points in a new order. Send every plot point id of the plotline (from get_plotline) in the order you want; one undoable entry in the project history.",
+      access: "write",
+      idempotent: true,
+      input: z.object({
+        plotlineSlug: slugArg("plotline"),
+        plotPointIds: z.array(z.string()).min(1).max(5000),
+      }),
+    },
+    async ({ plotlineSlug, plotPointIds }) =>
+      storyboard.reorderPlotPoints(
+        ctx.projectId,
+        plotlineSlug,
+        plotPointIds,
         auditContextFromMcp(ctx),
       ),
   );

@@ -25,7 +25,7 @@ This work also covers two items previously planned for v0.5: **entity versioning
 - **Revert one event**, or **revert to a point in time**: undo every event after time T, newest first.
 - **Reverts are events too.** They are appended to the log and never remove entries, so a revert can itself be reverted.
 - **Point-in-time reverts show a preview** grouped by entity ("restores 3 deleted characters, undoes 41 edits, removes 12 created items") and need confirmation. Nothing is lost, since the revert can be undone, but a large revert is disruptive, so the preview comes first.
-- **Retention: keep an event if it is under 30 days old OR among the project's newest 500 events, whichever keeps more.** An idle world keeps its recent history however long it sits untouched.
+- **Retention: keep an event if it is inside the plan's time window OR among the project's newest N events, whichever keeps more, but never more than the plan's cap.** Free: 7 days, newest 100, cap 2,000. Pro: 30 days, newest 1,000, cap 25,000. Team: 60 days, newest 5,000, cap 100,000 (per project; `PLAN_LIMITS` in `apps/api/src/billing/entitlements.service.ts`). An idle world keeps its recent history however long it sits untouched; the cap bounds storage when a script or agent writes in bulk. Reads and undo apply the same rule, so an event past it is hidden and cannot be undone even before it is deleted.
 - **The UI shows how far back a revert can go**: "History available back to Aug 12, 3:04pm".
 
 ## Data model
@@ -134,7 +134,7 @@ T must be no earlier than the oldest retained event. The API rejects anything ea
 
 ## Retention
 
-A nightly repeatable job on the existing maintenance queue (`apps/api/src/queue`) deletes, per project, events that are both older than 30 days and outside the newest 500. Records go with their events by cascade. Both limits live in config so they can differ by plan later.
+Events past the retention rule are deleted after each write to the project, and a nightly job on the maintenance queue (`apps/api/src/queue`) prunes projects that have not been written to. Records go with their events by cascade.
 
 ## API and MCP
 
@@ -168,5 +168,5 @@ Free, taking over the review queue's place as the safety net for AI writes, whic
 - A point-in-time revert across creates, updates, and deletes reproduces the world as it was at T, checked by comparing the logged models against a snapshot taken at T.
 - Reverting a revert restores the post-change state.
 - A single-event revert skips a field edited later and reports it.
-- Retention keeps the newest 500 events in an idle project, and prunes events older than 30 days only once more than 500 exist.
+- Retention keeps the plan's newest N events in an idle project, prunes events outside the time window only beyond that floor, and never keeps more than the cap (`apps/api/src/audit/retention.spec.ts`).
 - A failure while logging rolls back the write.

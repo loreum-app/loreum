@@ -8,10 +8,12 @@ import type {
 import { wikiGet } from "@/lib/wiki-api";
 import {
   EntityRow,
+  builtInTypeColors,
   WikiPageHeader,
   WikiSection,
 } from "@/components/wiki/parts";
 import { headingId } from "@/components/wiki/rich-text";
+import { WorldByline } from "@/components/world-byline";
 
 const PREVIEW_ROWS = 6;
 
@@ -25,6 +27,7 @@ export default async function WorldOverviewPage({ params }: Params) {
     wikiGet<WikiLoreListItem[]>(`/worlds/${slug}/lore`),
   ]);
   if (!world || !entities || !lore) notFound();
+  const typeColors = builtInTypeColors(world.types);
 
   const base = `/worlds/${slug}`;
   const stats = [
@@ -69,6 +72,7 @@ export default async function WorldOverviewPage({ params }: Params) {
         title={world.name}
         lede={world.description}
       >
+        <WorldByline credit={world.credit} className="mt-5" />
         {stats.length > 0 && (
           <ul className="mt-8 grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-3 lg:grid-cols-4">
             {stats.map((stat) => (
@@ -114,7 +118,12 @@ export default async function WorldOverviewPage({ params }: Params) {
         >
           <ul className="divide-y">
             {group.members.slice(0, PREVIEW_ROWS).map((entity) => (
-              <EntityRow key={entity.id} worldSlug={slug} entity={entity} />
+              <EntityRow
+                key={entity.id}
+                worldSlug={slug}
+                entity={entity}
+                typeColors={typeColors}
+              />
             ))}
           </ul>
         </WikiSection>

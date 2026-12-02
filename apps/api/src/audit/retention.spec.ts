@@ -1,0 +1,183 @@
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import request from "supertest";
+import { INestApplication } from "@nestjs/common";
+import { TestingModule } from "@nestjs/testing";
+import { PrismaService } from "../prisma/prisma.service";
+import { AuditLedgerService } from "./audit-ledger.service";
+import {
+  createTestApp,
+  createAuthenticatedUser,
+  cleanDatabase,
+} from "../test/helpers";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Free plan: 7-day window, always keeps the newest 100, never more than 2,000.
+describe("Change history retention on the Free plan (integration)", () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let module: TestingModule;
+  let ledger: AuditLedgerService;
+  let authCookie: string;
+  let csrfToken: string;
+  let projectSlug: string;
+  let projectId: string;
+  let userId: string;
+
+  beforeAll(async () => {
+    ({ app, prisma, module } = await createTestApp());
+    ledger = module.get(AuditLedgerService);
+  });
+
+  afterAll(async () => {
+    delete process.env.BILLING_ENABLED;
+    await cleanDatabase(prisma);
+    await app.close();
+  });
+
+  beforeEach(async () => {
+    delete process.env.BILLING_ENABLED;
+    await cleanDatabase(prisma);
+    const auth = await createAuthenticatedUser(prisma, module);
+    authCookie = auth.cookie;
+    csrfToken = auth.csrfToken;
+    userId = auth.user.id;
+    const res = await request(app.getHttpServer())
+      .post("/v1/projects")
+      .set("Cookie", authCookie)
+      .set("x-csrf-token", csrfToken)
+      .send({ name: "Retention World" })
+      .expect(201);
+    projectSlug = res.body.slug;
+    projectId = res.body.id;
+    // Creating the project wrote history; start each case from none.
+    await prisma.ledgerEntry.deleteMany({ where: { projectId } });
+    // With billing on and no subscription, the owner is on Free.
+    process.env.BILLING_ENABLED = "true";
+  });
+
+  /** Inserts `count` entries, one second apart, the newest `ageDays` old. */
+  async function seed(count: number, ageDays: number, label: string) {
+    const newest = Date.now() - ageDays * DAY_MS;
+    await prisma.ledgerEntry.createMany({
+      data: Array.from({ length: count }, (_, i) => ({
+        projectId,
+        createdAt: new Date(newest - i * 1000),
+        operation: "UPDATE" as const,
+        targetModel: "Entity",
+        targetId: `${label}-${i}`,
+        actorType: "user",
+        actorId: userId,
+      })),
+    });
+  }
+
+  it("keeps all of a quiet project's history, however old", async () => {
+    await seed(50, 90, "old");
+
+    const { total } = await ledger.findByProject(projectId);
+    const pruned = await ledger.pruneForProject(projectId);
+
+    expect(total).toBe(50);
+    expect(pruned).toBe(0);
+    expect(await prisma.ledgerEntry.count({ where: { projectId } })).toBe(50);
+  });
+
+  it("trims entries outside the window down to the newest 100", async () => {
+    await seed(10, 0, "recent");
+    await seed(150, 30, "old");
+
+    const { entries, total } = await ledger.findByProject(projectId, {
+      limit: 200,
+    });
+    const pruned = await ledger.pruneForProject(projectId);
+
+    expect(total).toBe(100);
+    expect(entries.filter((e) => e.targetId.startsWith("recent"))).toHaveLength(
+      10,
+    );
+    // The newest 90 of the old entries are kept: old-0 through old-89.
+    const keptOld = entries
+      .filter((e) => e.targetId.startsWith("old"))
+      .map((e) => Number(e.targetId.split("-")[1]))
+      .sort((a, b) => a - b);
+    expect(keptOld).toEqual(Array.from({ length: 90 }, (_, i) => i));
+    expect(pruned).toBe(60);
+    expect(await prisma.ledgerEntry.count({ where: { projectId } })).toBe(100);
+  });
+
+  it("keeps everything inside the window when that is more than 100", async () => {
+    await seed(300, 1, "week");
+    await seed(40, 20, "old");
+
+    const { total } = await ledger.findByProject(projectId);
+
+    expect(total).toBe(300);
+    expect(await ledger.pruneForProject(projectId)).toBe(40);
+  });
+
+  it("caps history at 2,000 entries even inside the window", async () => {
+    await seed(2_050, 0, "bulk");
+
+    const { total } = await ledger.findByProject(projectId);
+    const pruned = await ledger.pruneForProject(projectId);
+
+    expect(total).toBe(2_000);
+    expect(pruned).toBe(50);
+  });
+
+  it("refuses to undo or show an entry the plan no longer keeps", async () => {
+    await seed(150, 30, "old");
+    const expired = await prisma.ledgerEntry.findFirstOrThrow({
+      where: { projectId, targetId: "old-149" },
+    });
+
+    await request(app.getHttpServer())
+      .get(`/v1/projects/${projectSlug}/history/${expired.id}`)
+      .set("Cookie", authCookie)
+      .set("x-csrf-token", csrfToken)
+      .expect(404);
+    await request(app.getHttpServer())
+      .post(`/v1/projects/${projectSlug}/history/${expired.id}/undo`)
+      .set("Cookie", authCookie)
+      .set("x-csrf-token", csrfToken)
+      .expect(404);
+  });
+
+  it("trims an idle project in the nightly run and leaves a quiet one alone", async () => {
+    await seed(150, 30, "old");
+    // Free allows one project through the API, so the second is made directly.
+    const { id: quietId } = await prisma.project.create({
+      data: { name: "Quiet World", slug: "quiet-world", ownerId: userId },
+    });
+    await prisma.ledgerEntry.createMany({
+      data: Array.from({ length: 20 }, (_, i) => ({
+        projectId: quietId,
+        createdAt: new Date(Date.now() - 200 * DAY_MS - i * 1000),
+        operation: "UPDATE" as const,
+        targetModel: "Entity",
+        targetId: `quiet-${i}`,
+        actorType: "user",
+        actorId: userId,
+      })),
+    });
+
+    const result = await ledger.pruneAllProjects();
+
+    expect(result).toEqual({ projects: 2, pruned: 50 });
+    expect(await prisma.ledgerEntry.count({ where: { projectId } })).toBe(100);
+    expect(
+      await prisma.ledgerEntry.count({ where: { projectId: quietId } }),
+    ).toBe(20);
+  });
+
+  it("applies no limit while billing is off", async () => {
+    delete process.env.BILLING_ENABLED;
+    await seed(150, 70, "old");
+
+    const { total } = await ledger.findByProject(projectId);
+
+    // Ungated accounts get Team: the newest 5,000 are always kept.
+    expect(total).toBe(150);
+  });
+});

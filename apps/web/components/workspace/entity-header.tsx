@@ -1,0 +1,144 @@
+"use client";
+
+import { useState } from "react";
+import { Trash2 } from "lucide-react";
+import { Button } from "@loreum/ui/button";
+import { Input } from "@loreum/ui/input";
+import { Label } from "@loreum/ui/label";
+import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
+import { SignalDot } from "@/components/signal-panel";
+import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
+import { RichTextField } from "./rich-text-field";
+import { SectionEditButton, SectionForm, useSectionEdit } from "./section-edit";
+
+export interface HeaderValues {
+  name: string;
+  summary: string;
+}
+
+/**
+ * Top of an entity record: type, name, summary, and tags. The name and
+ * summary are one section with its own Edit button; Delete asks for
+ * confirmation first.
+ */
+export function EntityHeader({
+  projectSlug,
+  kind,
+  name,
+  summary,
+  draftKey,
+  onSave,
+  onDelete,
+  tags,
+}: {
+  projectSlug: string;
+  kind: string;
+  name: string;
+  summary: string | null;
+  /** From sectionDraftKey. */
+  draftKey: string;
+  /** Receives the trimmed name and the summary, null when emptied. */
+  onSave: (values: { name: string; summary: string | null }) => Promise<void>;
+  /** Runs after the user confirms; reject to show the error in the dialog. */
+  onDelete: () => Promise<void>;
+  /** The tags section, shown under the summary. */
+  tags?: React.ReactNode;
+}) {
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const section = useSectionEdit<HeaderValues>({
+    draftKey,
+    initial: { name, summary: summary ?? "" },
+    validate: (values) => (values.name.trim() ? null : "Enter a name."),
+    onSave: (values) =>
+      onSave({
+        name: values.name.trim(),
+        summary: values.summary.trim() || null,
+      }),
+  });
+
+  return (
+    <header>
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <p className="eyebrow flex items-center gap-2.5 pt-1 text-muted-foreground">
+            <SignalDot />
+            {kind}
+          </p>
+          <Button
+            variant="ghost"
+            onClick={() => setConfirmingDelete(true)}
+            className="text-muted-foreground hover:text-destructive"
+          >
+            <Trash2 />
+            Delete
+          </Button>
+        </div>
+        <ConfirmDeleteDialog
+          open={confirmingDelete}
+          onOpenChange={setConfirmingDelete}
+          title={`Delete ${name}?`}
+          description={`This removes the ${kind.toLowerCase()} and its relationships from your world. You can restore it from the project history.`}
+          confirmLabel={`Delete ${kind.toLowerCase()}`}
+          onConfirm={onDelete}
+        />
+
+        {section.editing ? (
+          <SectionForm section={section} className="mt-3 max-w-[70ch]">
+            <div className="space-y-4">
+              <div className="space-y-1">
+                <Label htmlFor="record-name">Name</Label>
+                <Input
+                  id="record-name"
+                  value={section.values.name}
+                  onChange={(e) =>
+                    section.setValues((v) => ({ ...v, name: e.target.value }))
+                  }
+                  className="h-12 font-display text-2xl font-semibold tracking-[-0.03em]"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="record-summary">Summary</Label>
+                <RichTextField
+                  projectSlug={projectSlug}
+                  id="record-summary"
+                  label="Summary"
+                  value={section.values.summary}
+                  onChange={(summary) =>
+                    section.setValues((v) => ({ ...v, summary }))
+                  }
+                  rows={3}
+                  placeholder="A brief summary..."
+                />
+              </div>
+            </div>
+          </SectionForm>
+        ) : (
+          <>
+            <div className="mt-2 flex items-start justify-between gap-3">
+              <h1 className="min-w-0 text-[clamp(1.9rem,3.4vw,2.6rem)] leading-[1.08] tracking-[-0.035em] [overflow-wrap:anywhere]">
+                {name}
+              </h1>
+              <SectionEditButton
+                section={section}
+                label="name and summary"
+                className="mt-1 shrink-0"
+              />
+            </div>
+            {summary && (
+              <div className="mt-3 max-w-[70ch]">
+                <ProjectReferenceMarkdown
+                  projectSlug={projectSlug}
+                  className="text-lg leading-relaxed text-muted-foreground"
+                >
+                  {summary}
+                </ProjectReferenceMarkdown>
+              </div>
+            )}
+          </>
+        )}
+
+        {tags}
+      </div>
+    </header>
+  );
+}

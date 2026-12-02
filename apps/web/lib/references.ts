@@ -15,7 +15,7 @@ const ENTITY_ROUTE: Record<string, string> = {
 };
 
 /** The app route for an entity, by its type (custom-typed items use their type's slug). */
-function entityPath(
+export function entityPath(
   projectSlug: string,
   entityType: string | null,
   itemTypeSlug: string | null,
@@ -24,6 +24,14 @@ function entityPath(
   const segment =
     (entityType && ENTITY_ROUTE[entityType]) ?? itemTypeSlug ?? "items";
   return `/projects/${projectSlug}/entities/${segment}/${slug ?? ""}`;
+}
+
+/** The app page of an entity. */
+export function appHrefForEntity(
+  projectSlug: string,
+  entity: { type: string; slug: string; itemTypeSlug: string | null },
+): string {
+  return entityPath(projectSlug, entity.type, entity.itemTypeSlug, entity.slug);
 }
 
 /** Where a resolved reference links to inside the app. */

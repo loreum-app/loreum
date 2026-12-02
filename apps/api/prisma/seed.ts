@@ -1017,6 +1017,15 @@ async function main() {
   // LORE ARTICLES
   // ============================================================================
 
+  const loreCategory = (name: string, sortOrder: number) =>
+    prisma.loreCategory.upsert({
+      where: { projectId_name: { projectId: p, name } },
+      update: {},
+      create: { projectId: p, name, sortOrder },
+    });
+  const historyCategory = await loreCategory("History", 0);
+  const mysticismCategory = await loreCategory("Mysticism", 1);
+
   await prisma.loreArticle.upsert({
     where: { projectId_slug: { projectId: p, slug: "the-force" } },
     update: {},
@@ -1024,7 +1033,7 @@ async function main() {
       projectId: p,
       title: "The Force",
       slug: "the-force",
-      category: "mysticism",
+      categoryId: mysticismCategory.id,
       content: `# The Force
 
 An energy field created by all living things. It surrounds us, penetrates us, and binds the galaxy together.
@@ -1067,7 +1076,7 @@ The Sith embrace the dark side, using passion and anger as fuel. The Rule of Two
       projectId: p,
       title: "The Galactic Civil War",
       slug: "the-galactic-civil-war",
-      category: "history",
+      categoryId: historyCategory.id,
       content: `# The Galactic Civil War
 
 The conflict between the Rebel Alliance and the Galactic Empire — the backdrop of the original trilogy.

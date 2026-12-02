@@ -1,9 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import type { WikiSearchEntry } from "@loreum/types";
-import { cn } from "@/lib/utils";
+import {
+  PreviewCard,
+  PreviewCardContent,
+  PreviewCardTrigger,
+} from "@loreum/ui/preview-card";
 import { EntityThumb } from "./entity-image";
 import { useSearchIndex } from "./search-index";
 
@@ -17,11 +21,14 @@ const TYPE_LABEL = {
 } as const;
 
 const OPEN_DELAY_MS = 300;
+// Long enough to move the pointer from the link onto the card.
+const CLOSE_DELAY_MS = 200;
 
 /**
  * Link to another entity's article. With a mouse or keyboard focus, a short
  * pause shows a preview card (picture, type, summary) from the world's search
- * index; touch taps navigate straight away.
+ * index. The card stays open while the pointer is over it, so its text can be
+ * selected and its links followed; touch taps navigate straight away.
  */
 export function EntityLink({
   slug,
@@ -34,83 +41,61 @@ export function EntityLink({
 }) {
   const { worldSlug, load } = useSearchIndex();
   const [preview, setPreview] = useState<EntityEntry | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const href = `/worlds/${worldSlug}/entities/${slug}`;
 
-  const cancel = () => {
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = null;
+  const loadPreview = () => {
+    if (preview) return;
+    load()
+      .then((entries) => {
+        const match = entries.find(
+          (entry): entry is EntityEntry =>
+            entry.kind === "entity" && entry.slug === slug,
+        );
+        if (match) setPreview(match);
+      })
+      .catch(() => {
+        // A preview is a nicety; the link itself still works.
+      });
   };
-
-  const schedule = () => {
-    cancel();
-    timer.current = setTimeout(() => {
-      load()
-        .then((entries) => {
-          const match = entries.find(
-            (entry): entry is EntityEntry =>
-              entry.kind === "entity" && entry.slug === slug,
-          );
-          if (match) setPreview(match);
-        })
-        .catch(() => {
-          // A preview is a nicety; the link itself still works.
-        });
-    }, OPEN_DELAY_MS);
-  };
-
-  const close = () => {
-    cancel();
-    setPreview(null);
-  };
-
-  useEffect(() => cancel, []);
 
   return (
-    <span
-      className="relative inline-block"
-      onPointerLeave={close}
-      onBlur={close}
+    <PreviewCard
+      onOpenChange={(open) => {
+        if (open) loadPreview();
+      }}
     >
-      <Link
-        href={`/worlds/${worldSlug}/entities/${slug}`}
-        className={className}
-        onPointerEnter={(event) => {
-          if (event.pointerType === "mouse") schedule();
-        }}
-        onFocus={schedule}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") close();
-        }}
+      <PreviewCardTrigger
+        delay={OPEN_DELAY_MS}
+        closeDelay={CLOSE_DELAY_MS}
+        render={<Link href={href} className={className} />}
       >
         {children}
-      </Link>
+      </PreviewCardTrigger>
       {preview && (
-        <span
-          role="tooltip"
-          className={cn(
-            "absolute left-0 top-full z-40 mt-2 flex w-72 gap-3 rounded-xl border bg-popover p-3 text-left shadow-[0_18px_50px_-20px_color-mix(in_oklch,var(--signal)_40%,transparent)]",
-          )}
-        >
+        <PreviewCardContent className="flex gap-3 text-left shadow-[0_18px_50px_-20px_color-mix(in_oklch,var(--signal)_40%,transparent)]">
           <EntityThumb
             imageUrl={preview.imageUrl}
             type={preview.entityType}
             size="md"
           />
-          <span className="min-w-0">
-            <span className="block font-display text-sm font-semibold">
+          <div className="min-w-0 select-text">
+            <Link
+              href={href}
+              className="block font-display text-sm font-semibold underline-offset-2 hover:underline"
+            >
               {preview.title}
-            </span>
-            <span className="eyebrow mt-0.5 block text-muted-foreground">
+            </Link>
+            <p className="eyebrow mt-0.5 text-muted-foreground">
               {preview.label ?? TYPE_LABEL[preview.entityType]}
-            </span>
+            </p>
             {preview.summary && (
-              <span className="mt-1.5 line-clamp-3 block text-xs leading-relaxed text-muted-foreground">
+              <p className="mt-1.5 line-clamp-4 text-xs leading-relaxed text-muted-foreground">
                 {preview.summary}
-              </span>
+              </p>
             )}
-          </span>
-        </span>
+          </div>
+        </PreviewCardContent>
       )}
-    </span>
+    </PreviewCard>
   );
 }

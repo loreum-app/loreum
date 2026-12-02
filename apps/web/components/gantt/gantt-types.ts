@@ -17,6 +17,7 @@ export interface GanttEra {
   name: string;
   start: number;
   end: number;
+  /** Any CSS color; era colors are user data, usually hex. */
   color: string;
 }
 
@@ -48,9 +49,15 @@ export interface TimelineRange {
 
 export interface GridConfig {
   cellCount: number;
-  cellValue: number; // how much timeline value each cell represents
+  cellValue: number; // how much timeline value each cell represents (the average, when cells vary)
   rangeStart: number; // value at cell 0 left edge (includes padding)
   rangeEnd: number; // value at last cell right edge (includes padding)
+  /**
+   * Standard mode only: the value at each column boundary, cellCount + 1 of
+   * them. Calendar cells vary in length (months, leap years), so positions are
+   * read from here rather than from cellValue.
+   */
+  boundaries?: number[];
 }
 
 // ---- Zoom ----
@@ -79,10 +86,16 @@ export interface HeaderCell {
 
 export type DragMode = "move" | "resize-start" | "resize-end";
 
-// ---- Callbacks ----
+// ---- Drag shifts ----
 
-export interface GanttCallbacks {
-  onEventClick?: (eventId: string) => void;
-  onEventUpdated?: (eventId: string, patch: { start?: number; end?: number; name?: string }) => void;
-  onEraUpdated?: (eraId: string, delta: number) => void;
+/**
+ * How far a drag moves a bar or one of its edges, in the terms dates are
+ * moved by: whole calendar units in standard mode (so a date keeps its day of
+ * the month), plain values in custom mode.
+ */
+export interface ColumnShift {
+  amount: number;
+  unit: "year" | "month" | "day" | "value";
+  /** The same move in chart values, to show it before the server confirms. */
+  delta: number;
 }

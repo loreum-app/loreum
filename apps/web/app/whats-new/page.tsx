@@ -4,6 +4,25 @@ import { SignalDot } from "@/components/signal-panel";
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.3.0",
+    date: "December 2026",
+    title: "The redesign: images, manuscripts, and linked worlds",
+    highlights: [
+      "A redesigned site and workspace, in light and dark",
+      "Edit records one section at a time, with drafts that survive a reload",
+      "Image galleries on every entity, with a profile image you choose, a full-screen viewer with zoom, and images inside your text",
+      "A rich text editor with Wikipedia-style links: type [[ or press Ctrl+K to link any record",
+      'Links between records that follow renames, with "Linked from" on every entry',
+      "Write your manuscript scene by scene, with word counts, draft status, and a continuous read-through",
+      "Drag and drop chapters, scenes, and plot points",
+      "Create and edit eras on the timeline; eras stretch to fit their events",
+      "Lore as Wikipedia-style articles with categories, sub-articles, contents, and infoboxes",
+      "Typed fields for custom types, with units, ranges, and stat sections, and an icon picker",
+      "Public profiles and opt-in credits for public worlds",
+      "Change history says what each change did, undo restores what it removed, and history is kept by time",
+    ],
+  },
+  {
     version: "0.2.4",
     date: "November 2026",
     title: "Change history and style guide",

@@ -2,7 +2,20 @@
 
 import { useState } from "react";
 import { api, ApiError } from "@/lib/api";
-import type { Entity, CreateEntityRequest } from "@loreum/types";
+import type {
+  Entity,
+  CreateEntityRequest,
+  FieldDefinition,
+} from "@loreum/types";
+import { FieldInput } from "@/components/fields/field-input";
+import { useEntityOptions } from "@/components/fields/use-entity-options";
+import { useCustomTypes } from "@/lib/custom-types-context";
+import {
+  isEmptyFieldValue,
+  missingRequiredFields,
+  orderFieldsBySection,
+  type FieldValues,
+} from "@/lib/field-values";
 import { Button } from "@loreum/ui/button";
 import {
   Dialog,
@@ -23,6 +36,14 @@ import {
   SelectValue,
 } from "@loreum/ui/select";
 import { ChevronDown, ChevronUp } from "lucide-react";
+import { SuggestedValuePicker } from "@/components/fields/suggested-value-picker";
+import {
+  CHARACTER_ROLE_OPTIONS,
+  CHARACTER_SPECIES_OPTIONS,
+  CHARACTER_STATUS_OPTIONS,
+  LOCATION_CONDITION_OPTIONS,
+  ORGANIZATION_STATUS_OPTIONS,
+} from "@/lib/entity-options";
 
 type EntityType = "CHARACTER" | "LOCATION" | "ORGANIZATION" | "ITEM";
 
@@ -33,31 +54,6 @@ const ENTITY_TYPES: { value: EntityType; label: string }[] = [
   { value: "ITEM", label: "Item" },
 ];
 
-const STATUS_OPTIONS = [
-  "alive",
-  "deceased",
-  "unknown",
-  "dormant",
-  "distributed",
-];
-const SPECIES_OPTIONS = ["human", "synth", "ai", "hybrid"];
-const ROLE_OPTIONS = [
-  "protagonist",
-  "antagonist",
-  "deuteragonist",
-  "supporting",
-  "minor",
-];
-const CONDITION_OPTIONS = [
-  "ruins",
-  "partially_restored",
-  "functional",
-  "fortified",
-  "overgrown",
-  "contested",
-];
-const ORG_STATUS_OPTIONS = ["active", "dissolved", "underground", "emerging"];
-
 interface CreateEntityDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -65,8 +61,15 @@ interface CreateEntityDialogProps {
   defaultType?: EntityType;
   /** Custom item type the new entity belongs to, when created from its page. */
   itemTypeId?: string;
+  /**
+   * Starting name, e.g. text typed into a picker. Read on mount only, so give
+   * the dialog a new `key` when it changes.
+   */
+  initialName?: string;
   onCreated: (entity: Entity) => void;
 }
+
+const NO_FIELDS: FieldDefinition[] = [];
 
 export function CreateEntityDialog({
   open,
@@ -74,9 +77,10 @@ export function CreateEntityDialog({
   projectSlug,
   defaultType,
   itemTypeId,
+  initialName,
   onCreated,
 }: CreateEntityDialogProps) {
-  const [name, setName] = useState("");
+  const [name, setName] = useState(initialName ?? "");
   const [summary, setSummary] = useState("");
   const [type, setType] = useState<EntityType>(defaultType ?? "CHARACTER");
   const [submitting, setSubmitting] = useState(false);
@@ -85,6 +89,40 @@ export function CreateEntityDialog({
   const [description, setDescription] = useState("");
   const [secrets, setSecrets] = useState("");
   const [notes, setNotes] = useState("");
+
+  // Custom type fields, when creating an item of a type that has them;
+  // required ones are asked for up front.
+  const { types: customTypes } = useCustomTypes();
+  const customType = customTypes?.find((t) => t.id === itemTypeId);
+  const itemFieldSchema = customType?.fieldSchema ?? NO_FIELDS;
+  // "New starship" for a Starships type, matching its list page's button.
+  const noun =
+    type === "ITEM" && customType
+      ? customType.name.toLowerCase().replace(/s$/, "")
+      : defaultType
+        ? (ENTITY_TYPES.find(
+            (t) => t.value === defaultType,
+          )?.label?.toLowerCase() ?? "entity")
+        : "entity";
+  const typeFields =
+    type === "ITEM" && itemTypeId ? orderFieldsBySection(itemFieldSchema) : [];
+  const [itemValues, setItemValues] = useState<FieldValues>({});
+  const { entities: entityOptions } = useEntityOptions(
+    projectSlug,
+    open ? typeFields : NO_FIELDS,
+  );
+  const requiredFields = typeFields.filter((f) => f.required);
+  const optionalFields = typeFields.filter((f) => !f.required);
+  const fieldInput = (field: FieldDefinition) => (
+    <FieldInput
+      key={field.key}
+      field={field}
+      value={itemValues[field.key]}
+      entities={entityOptions}
+      idPrefix="ent-field"
+      onChange={(v) => setItemValues((prev) => ({ ...prev, [field.key]: v }))}
+    />
+  );
 
   // Character fields
   const [charStatus, setCharStatus] = useState("");
@@ -116,6 +154,7 @@ export function CreateEntityDialog({
     setDescription("");
     setSecrets("");
     setNotes("");
+    setItemValues({});
     setShowMore(false);
     setError(null);
   };
@@ -123,6 +162,11 @@ export function CreateEntityDialog({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
+    const missing = missingRequiredFields(typeFields, itemValues);
+    if (missing.length) {
+      setError(`Fill in ${missing.join(", ")} first.`);
+      return;
+    }
 
     setSubmitting(true);
     setError(null);
@@ -157,7 +201,13 @@ export function CreateEntityDialog({
     } else if (type === "ITEM" && itemTypeId) {
       // Without this the item is created with no custom type, and the type's
       // page — which lists by type — can never show it.
-      body.item = { itemTypeId };
+      const fields = Object.fromEntries(
+        Object.entries(itemValues).filter(([, v]) => !isEmptyFieldValue(v)),
+      );
+      body.item = {
+        itemTypeId,
+        ...(Object.keys(fields).length > 0 && { fields }),
+      };
     }
 
     try {
@@ -184,17 +234,10 @@ export function CreateEntityDialog({
         onOpenChange(v);
       }}
     >
-      <DialogContent>
+      <DialogContent className="max-h-[85vh] overflow-y-auto">
         <form onSubmit={handleSubmit}>
           <DialogHeader>
-            <DialogTitle>
-              New{" "}
-              {defaultType
-                ? (ENTITY_TYPES.find(
-                    (t) => t.value === defaultType,
-                  )?.label?.toLowerCase() ?? "entity")
-                : "entity"}
-            </DialogTitle>
+            <DialogTitle>New {noun}</DialogTitle>
             <DialogDescription>Add to your world</DialogDescription>
           </DialogHeader>
 
@@ -243,6 +286,8 @@ export function CreateEntityDialog({
               />
             </div>
 
+            {requiredFields.map(fieldInput)}
+
             <button
               type="button"
               className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
@@ -258,6 +303,7 @@ export function CreateEntityDialog({
 
             {showMore && (
               <div className="space-y-3">
+                {optionalFields.map(fieldInput)}
                 <div className="space-y-2">
                   <Label htmlFor="ent-desc">Description</Label>
                   <ReferenceTextarea
@@ -298,40 +344,26 @@ export function CreateEntityDialog({
             {type === "CHARACTER" && (
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <Label>Status</Label>
-                  <Select
+                  <Label htmlFor="new-entity-status">Status</Label>
+                  <SuggestedValuePicker
+                    id="new-entity-status"
+                    label="Status"
+                    options={CHARACTER_STATUS_OPTIONS}
                     value={charStatus}
-                    onValueChange={(v) => v && setCharStatus(v)}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Status" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {STATUS_OPTIONS.map((o) => (
-                        <SelectItem key={o} value={o}>
-                          {o}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    onValueChange={setCharStatus}
+                    placeholder="Status"
+                  />
                 </div>
                 <div className="space-y-1">
-                  <Label>Species</Label>
-                  <Select
+                  <Label htmlFor="new-entity-species">Species</Label>
+                  <SuggestedValuePicker
+                    id="new-entity-species"
+                    label="Species"
+                    options={CHARACTER_SPECIES_OPTIONS}
                     value={charSpecies}
-                    onValueChange={(v) => v && setCharSpecies(v)}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Species" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {SPECIES_OPTIONS.map((o) => (
-                        <SelectItem key={o} value={o}>
-                          {o}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    onValueChange={setCharSpecies}
+                    placeholder="Species"
+                  />
                 </div>
                 <div className="space-y-1">
                   <Label>Age</Label>
@@ -342,22 +374,15 @@ export function CreateEntityDialog({
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label>Role</Label>
-                  <Select
+                  <Label htmlFor="new-entity-role">Role</Label>
+                  <SuggestedValuePicker
+                    id="new-entity-role"
+                    label="Role"
+                    options={CHARACTER_ROLE_OPTIONS}
                     value={charRole}
-                    onValueChange={(v) => v && setCharRole(v)}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Role" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {ROLE_OPTIONS.map((o) => (
-                        <SelectItem key={o} value={o}>
-                          {o}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    onValueChange={setCharRole}
+                    placeholder="Role"
+                  />
                 </div>
               </div>
             )}
@@ -374,22 +399,15 @@ export function CreateEntityDialog({
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label>Condition</Label>
-                  <Select
+                  <Label htmlFor="new-entity-condition">Condition</Label>
+                  <SuggestedValuePicker
+                    id="new-entity-condition"
+                    label="Condition"
+                    options={LOCATION_CONDITION_OPTIONS}
                     value={locCondition}
-                    onValueChange={(v) => v && setLocCondition(v)}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Condition" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {CONDITION_OPTIONS.map((o) => (
-                        <SelectItem key={o} value={o}>
-                          {o.replace(/_/g, " ")}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    onValueChange={setLocCondition}
+                    placeholder="Condition"
+                  />
                 </div>
               </div>
             )}
@@ -399,22 +417,15 @@ export function CreateEntityDialog({
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <Label>Status</Label>
-                    <Select
+                    <Label htmlFor="new-entity-org-status">Status</Label>
+                    <SuggestedValuePicker
+                      id="new-entity-org-status"
+                      label="Status"
+                      options={ORGANIZATION_STATUS_OPTIONS}
                       value={orgStatus}
-                      onValueChange={(v) => v && setOrgStatus(v)}
-                    >
-                      <SelectTrigger>
-                        <SelectValue placeholder="Status" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {ORG_STATUS_OPTIONS.map((o) => (
-                          <SelectItem key={o} value={o}>
-                            {o}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                      onValueChange={setOrgStatus}
+                      placeholder="Status"
+                    />
                   </div>
                   <div className="space-y-1">
                     <Label>Territory</Label>

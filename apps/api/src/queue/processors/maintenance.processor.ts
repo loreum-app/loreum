@@ -2,12 +2,18 @@ import { Processor, WorkerHost } from "@nestjs/bullmq";
 import { Logger } from "@nestjs/common";
 import { Job } from "bullmq";
 import { PrismaService } from "../../prisma/prisma.service";
+import { ImageSweepService } from "../../images/image-sweep.service";
+import { AuditLedgerService } from "../../audit/audit-ledger.service";
 
 @Processor("maintenance")
 export class MaintenanceProcessor extends WorkerHost {
   private readonly logger = new Logger(MaintenanceProcessor.name);
 
-  constructor(private prisma: PrismaService) {
+  constructor(
+    private prisma: PrismaService,
+    private imageSweep: ImageSweepService,
+    private auditLedger: AuditLedgerService,
+  ) {
     super();
   }
 
@@ -19,6 +25,19 @@ export class MaintenanceProcessor extends WorkerHost {
         case "session-cleanup":
           await this.handleSessionCleanup();
           break;
+
+        case "image-sweep":
+          await this.imageSweep.sweep();
+          break;
+
+        case "history-prune": {
+          const { projects, pruned } =
+            await this.auditLedger.pruneAllProjects();
+          this.logger.log(
+            `Pruned ${pruned} history entries across ${projects} projects`,
+          );
+          break;
+        }
 
         default:
           this.logger.warn(`Unknown maintenance job: ${job.name}`);

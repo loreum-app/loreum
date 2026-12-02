@@ -1,0 +1,21 @@
+import { Readable } from "stream";
+import { ImageStorage } from "../images/image-storage";
+
+/** Image storage held in memory, standing in for R2 in integration tests. */
+export class InMemoryImageStorage implements ImageStorage {
+  readonly keyPrefix = "test/";
+  readonly objects = new Map<string, { body: Buffer; contentType: string }>();
+
+  async put(key: string, body: Buffer, contentType: string): Promise<void> {
+    this.objects.set(key, { body: Buffer.from(body), contentType });
+  }
+
+  async get(key: string): Promise<Readable | null> {
+    const object = this.objects.get(key);
+    return object ? Readable.from([object.body]) : null;
+  }
+
+  async delete(key: string): Promise<void> {
+    this.objects.delete(key);
+  }
+}

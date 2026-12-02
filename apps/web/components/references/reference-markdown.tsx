@@ -1,8 +1,11 @@
 import Link from "next/link";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, {
+  defaultUrlTransform,
+  type Components,
+  type UrlTransform,
+} from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
-  parseReferences,
   referenceKey,
   segments,
   splitTarget,
@@ -13,87 +16,20 @@ import type {
   ReferenceResolutions,
   ReferenceTarget,
 } from "@loreum/types";
+import { IMAGE_SOURCE_PREFIX, imageUrlFor } from "./image-source";
+import { REF_HREF, remarkReferences, tokenize } from "./reference-tokens";
+import {
+  remarkArticleHeadings,
+  type ArticleHeadingOptions,
+} from "@/lib/article-outline";
 import "../markdown.css";
 
 /*
- * Markdown with [[...]] references rendered as links. References are swapped
- * for private-use placeholder characters before markdown parses the text,
- * because markdown would otherwise turn an escaped "\[[" into a plain "[["
- * that then looked like a reference. A remark step turns placeholders back
- * into links. The parser skips code, so code never holds a placeholder.
+ * Markdown with [[...]] references rendered as links (see reference-tokens).
  *
  * Pure: no fetching. The app and the public wiki pass in resolutions and a
  * way to build hrefs, so this renders on the server and the client alike.
  */
-
-const OPEN = "";
-const CLOSE = "";
-const TOKEN = new RegExp(`${OPEN}(\\d+)${CLOSE}`, "g");
-const REF_HREF = "#loreum-ref-";
-
-interface MdNode {
-  type: string;
-  value?: string;
-  url?: string;
-  children?: MdNode[];
-}
-
-function tokenize(text: string): {
-  text: string;
-  refs: ParsedReference[];
-  raw: string[];
-} {
-  // Everything outside reference spans is passed through exactly as written:
-  // markdown renders "\[[" as "[[" outside code and keeps code literal, and
-  // the parser already ignores references inside code.
-  const refs = parseReferences(text);
-  const raw = refs.map((r) => text.slice(r.start, r.end));
-  let out = "";
-  let cursor = 0;
-  refs.forEach((ref, i) => {
-    out += text.slice(cursor, ref.start) + `${OPEN}${i}${CLOSE}`;
-    cursor = ref.end;
-  });
-  return { text: out + text.slice(cursor), refs, raw };
-}
-
-function remarkReferences(raw: string[]) {
-  const restore = (value: string) =>
-    value.replace(TOKEN, (_, i: string) => raw[Number(i)] ?? "");
-
-  const walk = (node: MdNode) => {
-    if (node.type === "inlineCode" || node.type === "code") {
-      if (node.value) node.value = restore(node.value);
-      return;
-    }
-    if (!node.children) return;
-    const next: MdNode[] = [];
-    for (const child of node.children) {
-      if (child.type !== "text" || !child.value?.includes(OPEN)) {
-        walk(child);
-        next.push(child);
-        continue;
-      }
-      let last = 0;
-      for (const match of child.value.matchAll(TOKEN)) {
-        const at = match.index ?? 0;
-        if (at > last)
-          next.push({ type: "text", value: child.value.slice(last, at) });
-        next.push({
-          type: "link",
-          url: `${REF_HREF}${match[1]}`,
-          children: [{ type: "text", value: raw[Number(match[1])] ?? "" }],
-        });
-        last = at + match[0].length;
-      }
-      if (last < child.value.length) {
-        next.push({ type: "text", value: child.value.slice(last) });
-      }
-    }
-    node.children = next;
-  };
-  return () => (tree: MdNode) => walk(tree);
-}
 
 /** The words a reference shows: its label, else the written name without a type prefix. */
 export function referenceText(
@@ -109,7 +45,11 @@ export function referenceText(
   return reference.target;
 }
 
-function brokenReason(target: string, resolution: ReferenceResolution): string {
+/** Why a reference does not link, for its tooltip. */
+export function brokenReason(
+  target: string,
+  resolution: ReferenceResolution,
+): string {
   if (resolution.status === "ambiguous") {
     const options = resolution.candidates
       .map((c) => `${c.name} (${(c.itemTypeName ?? c.kind).toLowerCase()})`)
@@ -124,22 +64,74 @@ export interface ReferenceMarkdownProps {
   /** Resolutions by written target. While undefined, references show as plain text. */
   resolutions?: ReferenceResolutions;
   hrefFor: (target: ReferenceTarget) => string;
+  /** The URL for an uploaded image, written as ![caption](image:<id>). */
+  resolveImageSrc?: (imageId: string) => string;
+  /**
+   * Renders the text as an article: headings get stable ids, levels are
+   * normalized to h2 to h4, and a leading heading repeating the title is
+   * dropped. extractArticleOutline gives the same headings for a contents list.
+   */
+  outline?: ArticleHeadingOptions;
+  /**
+   * Renders a short value inside a line of text, such as an infobox value:
+   * a span with inline formatting and references, no paragraphs or blocks.
+   */
+  inline?: boolean;
   className?: string;
 }
+
+/** What an inline value may contain; anything else keeps only its text. */
+const INLINE_ELEMENTS = ["p", "a", "strong", "em", "code", "del", "br"];
+
+// react-markdown drops URLs with unknown schemes; uploaded images use "image:".
+const urlTransform: UrlTransform = (url, key, node) =>
+  key === "src" && node.tagName === "img" && url.startsWith(IMAGE_SOURCE_PREFIX)
+    ? url
+    : defaultUrlTransform(url);
 
 export function ReferenceMarkdown({
   children,
   resolutions,
   hrefFor,
+  resolveImageSrc,
+  outline,
+  inline = false,
   className,
 }: ReferenceMarkdownProps) {
   const { text, refs, raw } = tokenize(children);
 
   const components: Components = {
-    a({ href, children: content, ...props }) {
+    img({ src, alt, title }) {
+      const url =
+        typeof src === "string" ? imageUrlFor(src, resolveImageSrc) : null;
+      const caption = alt?.trim() ?? "";
+      if (!url) {
+        return (
+          <span className="markdown-image-missing">
+            {caption || "Image not available"}
+          </span>
+        );
+      }
+      // Markdown puts images inside paragraphs, so the figure is built from
+      // spans. The caption shows the alt text, which screen readers already
+      // announce from the image.
+      return (
+        <span className="markdown-figure">
+          {/* eslint-disable-next-line @next/next/no-img-element -- images from any source, sized by CSS */}
+          <img src={url} alt={caption} title={title ?? undefined} />
+          {caption && (
+            <span className="markdown-figure-caption" aria-hidden="true">
+              {caption}
+            </span>
+          )}
+        </span>
+      );
+    },
+    // Only real attributes reach the DOM; react-markdown also passes `node`.
+    a({ href, title, children: content }) {
       if (!href?.startsWith(REF_HREF)) {
         return (
-          <a href={href} {...props}>
+          <a href={href} title={title}>
             {content}
           </a>
         );
@@ -169,11 +161,32 @@ export function ReferenceMarkdown({
     },
   };
 
+  if (inline) {
+    return (
+      <span className={className}>
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm, remarkReferences(raw)]}
+          components={{ ...components, p: ({ children: line }) => <>{line}</> }}
+          allowedElements={INLINE_ELEMENTS}
+          unwrapDisallowed
+          urlTransform={urlTransform}
+        >
+          {text}
+        </ReactMarkdown>
+      </span>
+    );
+  }
+
   return (
     <div className={`markdown-content ${className ?? ""}`}>
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkReferences(raw)]}
+        remarkPlugins={[
+          remarkGfm,
+          remarkReferences(raw),
+          ...(outline ? [remarkArticleHeadings(outline)] : []),
+        ]}
         components={components}
+        urlTransform={urlTransform}
       >
         {text}
       </ReactMarkdown>

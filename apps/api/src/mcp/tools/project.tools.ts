@@ -2,6 +2,13 @@ import { z } from "zod";
 import { ProjectsService } from "../../projects/projects.service";
 import { SEARCH_KINDS, SearchService } from "../../search/search.service";
 import { EntityTypesService } from "../../entity-types/entity-types.service";
+import { BuiltInTypesService } from "../../built-in-types/built-in-types.service";
+import { BUILT_IN_ENTITY_TYPES } from "../../common/utils/built-in-entity-type";
+import {
+  TYPE_COLOR_MESSAGE,
+  TYPE_COLOR_PATTERN,
+} from "../../common/validation/type-color";
+import { fieldDefinitionSchema } from "./entity.tools";
 import { TagsService } from "../../tags/tags.service";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import { auditContextFromMcp } from "../../audit/audit.types";
@@ -14,6 +21,7 @@ export function registerProjectTools(
     projects: ProjectsService;
     search: SearchService;
     entityTypes: EntityTypesService;
+    builtInTypes: BuiltInTypesService;
     tags: TagsService;
   },
 ) {
@@ -68,6 +76,18 @@ export function registerProjectTools(
   );
 
   reg.tool(
+    "get_built_in_types",
+    {
+      title: "List the built-in entity types",
+      description:
+        "The built-in CHARACTER, LOCATION, and ORGANIZATION types with the icon color chosen for each in this world. A type listed without a color has the default look.",
+      access: "read",
+      input: z.object({}),
+    },
+    async () => deps.builtInTypes.findAll(ctx.projectId),
+  );
+
+  reg.tool(
     "list_tags",
     {
       title: "List tags",
@@ -80,6 +100,26 @@ export function registerProjectTools(
   );
 }
 
+const iconArg = z
+  .string()
+  .max(64)
+  .optional()
+  .describe(
+    "Lucide icon name in kebab case, e.g. rocket, swords, shield, crown. Names outside the web app's icon set show a box.",
+  );
+
+const typeColorArg = z
+  .string()
+  .regex(TYPE_COLOR_PATTERN, TYPE_COLOR_MESSAGE)
+  .describe("Icon color as a hex color, e.g. #3b82f6");
+
+const typeFieldSchemaArg = z
+  .array(fieldDefinitionSchema)
+  .optional()
+  .describe(
+    "The type's fields, in display order. Replaces the whole schema when given.",
+  );
+
 /**
  * World-settings writes. Registered after the ChatGPT connector tools so that
  * `search`/`fetch` keep their place right behind the orientation tools.
@@ -87,14 +127,18 @@ export function registerProjectTools(
 export function registerProjectWriteTools(
   reg: ToolRegistrar,
   ctx: McpAuthContext,
-  deps: { projects: ProjectsService; entityTypes: EntityTypesService },
+  deps: {
+    projects: ProjectsService;
+    entityTypes: EntityTypesService;
+    builtInTypes: BuiltInTypesService;
+  },
 ) {
   reg.tool(
     "create_entity_type",
     {
       title: "Create a custom entity type",
       description:
-        "Define a new custom item type for this world (e.g. Weapons, Artifacts). Returns the type, whose id is used as item.itemTypeId when creating ITEM entities.",
+        "Define a new custom item type for this world (e.g. Weapons, Starships). Optionally give it typed fields, such as numbers with units and ranges grouped into sections for a game stat block. Returns the type, whose id is used as item.itemTypeId when creating ITEM entities.",
       access: "write",
       input: z.object({
         name: typeName(50).describe("Display name, e.g. Weapons"),
@@ -103,8 +147,9 @@ export function registerProjectWriteTools(
           .max(500)
           .optional()
           .describe("What this type covers, shown under its heading"),
-        icon: z.string().optional().describe("Lucide icon name, e.g. sword"),
-        color: z.string().optional().describe("Hex color, e.g. #3b82f6"),
+        icon: iconArg,
+        color: typeColorArg.optional(),
+        fieldSchema: typeFieldSchemaArg,
       }),
     },
     async (input) =>
@@ -116,7 +161,7 @@ export function registerProjectWriteTools(
     {
       title: "Update a custom entity type",
       description:
-        "Rename a custom entity type or change its description, icon, or color. Renaming changes the type's slug. Only the fields you pass are changed.",
+        "Rename a custom entity type or change its description, icon, color, or field schema. Renaming changes the type's slug. Only the fields you pass are changed; fieldSchema replaces the whole schema, and values of removed fields stay on entities until cleared.",
       access: "write",
       input: z.object({
         slug: z.string().describe("Current slug of the type to update"),
@@ -126,8 +171,9 @@ export function registerProjectWriteTools(
           .max(500)
           .optional()
           .describe("Pass an empty string to clear it"),
-        icon: z.string().optional(),
-        color: z.string().optional(),
+        icon: iconArg,
+        color: typeColorArg.optional(),
+        fieldSchema: typeFieldSchemaArg,
       }),
     },
     async ({ slug, ...dto }) =>
@@ -135,6 +181,30 @@ export function registerProjectWriteTools(
         ctx.projectId,
         slug,
         dto,
+        auditContextFromMcp(ctx),
+      ),
+  );
+
+  reg.tool(
+    "update_built_in_type_color",
+    {
+      title: "Set a built-in entity type's color",
+      description:
+        "Choose the icon color of the built-in CHARACTER, LOCATION, or ORGANIZATION type in this world, as custom types have. Pass null to restore the default look.",
+      access: "write",
+      idempotent: true,
+      input: z.object({
+        entityType: z
+          .enum(BUILT_IN_ENTITY_TYPES)
+          .describe("The built-in entity type"),
+        color: typeColorArg.nullable(),
+      }),
+    },
+    async ({ entityType, color }) =>
+      deps.builtInTypes.setColor(
+        ctx.projectId,
+        entityType,
+        color,
         auditContextFromMcp(ctx),
       ),
   );

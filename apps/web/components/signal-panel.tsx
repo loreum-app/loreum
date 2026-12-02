@@ -58,12 +58,15 @@ export function SignalFrame({
 export function SignalPanel({
   label,
   meta,
+  action,
   grid = false,
   children,
   className,
 }: {
   label: string;
   meta?: string;
+  /** A control at the end of the header bar, such as an Edit button. */
+  action?: React.ReactNode;
   /** Measurement grid behind the content; only for diagrams, never text. */
   grid?: boolean;
   children: React.ReactNode;
@@ -81,6 +84,7 @@ export function SignalPanel({
             {meta}
           </span>
         )}
+        {action && <div className="-my-1.5 -mr-2 shrink-0">{action}</div>}
       </div>
       <div
         className={cn(

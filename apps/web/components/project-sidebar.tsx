@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import { api, ApiError } from "@/lib/api";
+import { SignalDot } from "@/components/signal-panel";
 import {
   Sidebar,
   SidebarContent,
@@ -31,6 +32,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@loreum/ui/dropdown-menu";
+import { EntityTypeIcon } from "@/components/entity-type-icon";
+import { useCustomTypes } from "@/lib/custom-types-context";
+import { useBuiltInTypeColors } from "@/lib/built-in-type-colors-context";
+import type { BuiltInEntityType, ItemTypeWithCount } from "@loreum/types";
 import {
   EditEntityTypeDialog,
   type EditableEntityType,
@@ -39,7 +44,6 @@ import {
   Users,
   MapPin,
   Building2,
-  Box,
   Network,
   Clock,
   ScrollText,
@@ -55,7 +59,25 @@ import {
   PackageOpen,
   Pencil,
   Trash2,
+  type LucideIcon,
 } from "lucide-react";
+
+/** A built-in type's icon, in the color chosen for it like a custom type's. */
+function BuiltInTypeIcon({
+  icon: Icon,
+  color,
+}: {
+  icon: LucideIcon;
+  color: string | null;
+}) {
+  return (
+    <Icon
+      aria-hidden
+      className="h-4 w-4"
+      style={color ? { color } : undefined}
+    />
+  );
+}
 
 interface ProjectSidebarProps {
   projectSlug: string;
@@ -64,10 +86,30 @@ interface ProjectSidebarProps {
 
 type ItemType = EditableEntityType;
 
-const builtInTypes = [
-  { icon: Users, label: "Characters", href: "entities/characters" },
-  { icon: MapPin, label: "Locations", href: "entities/locations" },
-  { icon: Building2, label: "Organizations", href: "entities/organizations" },
+const builtInTypes: {
+  type: BuiltInEntityType;
+  icon: LucideIcon;
+  label: string;
+  href: string;
+}[] = [
+  {
+    type: "CHARACTER",
+    icon: Users,
+    label: "Characters",
+    href: "entities/characters",
+  },
+  {
+    type: "LOCATION",
+    icon: MapPin,
+    label: "Locations",
+    href: "entities/locations",
+  },
+  {
+    type: "ORGANIZATION",
+    icon: Building2,
+    label: "Organizations",
+    href: "entities/organizations",
+  },
 ];
 
 const otherNav = [
@@ -86,7 +128,9 @@ export function ProjectSidebar({
   const basePath = `/projects/${projectSlug}`;
   const { isMobile, setOpenMobile } = useSidebar();
 
-  const [itemTypes, setItemTypes] = useState<ItemType[]>([]);
+  const { types, upsert, remove } = useCustomTypes();
+  const { colors: builtInColors } = useBuiltInTypeColors();
+  const itemTypes = types ?? [];
   const [addingType, setAddingType] = useState(false);
   const [newTypeName, setNewTypeName] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -96,12 +140,6 @@ export function ProjectSidebar({
 
   const [untypedCount, setUntypedCount] = useState(0);
   const [addTypeError, setAddTypeError] = useState<string | null>(null);
-
-  useEffect(() => {
-    api<ItemType[]>(`/projects/${projectSlug}/entity-types`)
-      .then(setItemTypes)
-      .catch(() => {});
-  }, [projectSlug]);
 
   // Items with no custom type belong to no type's page, so the sidebar offers
   // a way in whenever any exist.
@@ -120,16 +158,14 @@ export function ProjectSidebar({
     setSubmitting(true);
     setAddTypeError(null);
     try {
-      const created = await api<ItemType>(
+      const created = await api<ItemTypeWithCount>(
         `/projects/${projectSlug}/entity-types`,
         {
           method: "POST",
           body: JSON.stringify({ name: newTypeName.trim() }),
         },
       );
-      setItemTypes((prev) =>
-        [...prev, created].sort((a, b) => a.name.localeCompare(b.name)),
-      );
+      upsert(created);
       setNewTypeName("");
       setAddingType(false);
     } catch (err) {
@@ -153,12 +189,11 @@ export function ProjectSidebar({
     setEditOpen(true);
   };
 
-  const handleTypeUpdated = (previousSlug: string, updated: ItemType) => {
-    setItemTypes((prev) =>
-      prev
-        .map((t) => (t.slug === previousSlug ? updated : t))
-        .sort((a, b) => a.name.localeCompare(b.name)),
-    );
+  const handleTypeUpdated = (
+    previousSlug: string,
+    updated: ItemTypeWithCount,
+  ) => {
+    upsert(updated, previousSlug);
     const oldPath = `${basePath}/entities/${previousSlug}`;
     if (updated.slug !== previousSlug && pathname.startsWith(oldPath)) {
       router.replace(
@@ -168,7 +203,7 @@ export function ProjectSidebar({
   };
 
   const handleTypeDeleted = (slug: string) => {
-    setItemTypes((prev) => prev.filter((t) => t.slug !== slug));
+    remove(slug);
     if (isActive(`entities/${slug}`)) router.replace(basePath);
   };
 
@@ -184,9 +219,15 @@ export function ProjectSidebar({
           <SidebarMenuItem>
             <SidebarMenuButton
               render={<Link href={basePath} onClick={handleNavClick} />}
-              className="font-semibold"
+              className="h-auto flex-col items-start gap-1 py-2"
             >
-              {projectName}
+              <span className="eyebrow flex items-center gap-2 text-muted-foreground">
+                <SignalDot />
+                World
+              </span>
+              <span className="w-full truncate font-display text-base font-semibold tracking-[-0.02em]">
+                {projectName}
+              </span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
@@ -196,12 +237,13 @@ export function ProjectSidebar({
         <SidebarGroup>
           <Collapsible defaultOpen className="group/entities">
             <SidebarGroupLabel
+              className="eyebrow"
               render={
                 <CollapsibleTrigger className="flex w-full items-center justify-between" />
               }
             >
               Entities
-              <ChevronRight className="h-3.5 w-3.5 transition-transform group-data-[state=open]/entities:rotate-90" />
+              <ChevronRight className="h-3.5 w-3.5 transition-transform duration-200 group-data-open/entities:rotate-90" />
             </SidebarGroupLabel>
             <CollapsibleContent>
               <SidebarMenu>
@@ -216,7 +258,10 @@ export function ProjectSidebar({
                         />
                       }
                     >
-                      <item.icon className="h-4 w-4" />
+                      <BuiltInTypeIcon
+                        icon={item.icon}
+                        color={builtInColors?.[item.type] ?? null}
+                      />
                       {item.label}
                     </SidebarMenuButton>
                   </SidebarMenuItem>
@@ -232,7 +277,7 @@ export function ProjectSidebar({
                         />
                       }
                     >
-                      <Box className="h-4 w-4" />
+                      <EntityTypeIcon icon={it.icon} color={it.color} />
                       {it.name}
                     </SidebarMenuButton>
                     <DropdownMenu>
@@ -349,7 +394,7 @@ export function ProjectSidebar({
 
         {/* Other nav */}
         <SidebarGroup>
-          <SidebarGroupLabel>World</SidebarGroupLabel>
+          <SidebarGroupLabel className="eyebrow">World</SidebarGroupLabel>
           <SidebarMenu>
             {otherNav.map((item) => {
               const fullPath = `${basePath}/${item.href}`;

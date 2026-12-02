@@ -1,5 +1,16 @@
-import { IsString, IsOptional, IsInt, IsArray } from "class-validator";
+import {
+  IsString,
+  IsOptional,
+  IsInt,
+  IsArray,
+  IsEnum,
+  Matches,
+} from "class-validator";
 import { ApiPropertyOptional } from "@nestjs/swagger";
+import {
+  SCENE_DRAFT_STATUSES,
+  type SceneDraftStatus,
+} from "./scene-draft-status";
 
 export class UpdateSceneDto {
   @ApiPropertyOptional()
@@ -17,10 +28,25 @@ export class UpdateSceneDto {
   @IsString()
   description?: string | null;
 
-  @ApiPropertyOptional({ description: "Narrative prose of the scene" })
+  @ApiPropertyOptional({
+    description: "The scene's manuscript prose (Markdown)",
+  })
   @IsOptional()
   @IsString()
   content?: string | null;
+
+  @ApiPropertyOptional({ enum: SCENE_DRAFT_STATUSES })
+  @IsOptional()
+  @IsEnum(SCENE_DRAFT_STATUSES)
+  draftStatus?: SceneDraftStatus;
+
+  @ApiPropertyOptional({
+    description:
+      "SHA-256 (hex) of the content this edit started from; the save is refused with 409 if the stored content changed since",
+  })
+  @IsOptional()
+  @Matches(/^[0-9a-f]{64}$/)
+  baseContentHash?: string;
 
   @ApiPropertyOptional()
   @IsOptional()

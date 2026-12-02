@@ -15,6 +15,7 @@ import type {
 } from "@loreum/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { PUBLIC_REFERENCE_WHERE } from "./public-fields";
+import { EntityImageUrls } from "../images/entity-image-urls";
 import {
   readSourceTexts,
   resolveTargets,
@@ -35,7 +36,10 @@ const MAX_RESOLVE = 200;
 
 @Injectable()
 export class ReferencesService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private imageUrls: EntityImageUrls,
+  ) {}
 
   /** What a list of written targets refers to in this project, right now. */
   async resolve(
@@ -48,8 +52,9 @@ export class ReferencesService {
         `Resolve at most ${MAX_RESOLVE} targets at a time.`,
       );
     }
-    return Object.fromEntries(
-      await resolveTargets(this.prisma, projectId, unique),
+    // Previews show each target's image, by the same rule as every read.
+    return this.imageUrls.resolve(
+      Object.fromEntries(await resolveTargets(this.prisma, projectId, unique)),
     );
   }
 
@@ -128,7 +133,7 @@ export class ReferencesService {
       });
       grouped.set(`${ref.sourceModel}:${ref.sourceId}`, entry);
     }
-    return [...grouped.values()];
+    return this.imageUrls.resolve([...grouped.values()]);
   }
 
   /**

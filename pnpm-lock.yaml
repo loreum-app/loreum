@@ -156,6 +156,9 @@ importers:
 
   apps/api:
     dependencies:
+      "@aws-sdk/client-s3":
+        specifier: ^3.1180.0
+        version: 3.1180.0
       "@loreum/references":
         specifier: workspace:*
         version: link:../../packages/references
@@ -228,6 +231,9 @@ importers:
       helmet:
         specifier: ^8.3.0
         version: 8.3.0
+      image-size:
+        specifier: ^2.2.0
+        version: 2.2.0
       ioredis:
         specifier: ^6.0.0
         version: 6.0.0
@@ -249,6 +255,9 @@ importers:
       rxjs:
         specifier: ^7.8.2
         version: 7.8.2
+      sharp:
+        specifier: 0.35.4
+        version: 0.35.4(@types/node@26.4.1)
       zod:
         specifier: ^4.5.4
         version: 4.5.4
@@ -313,6 +322,15 @@ importers:
       "@base-ui/react":
         specifier: ^1.8.0
         version: 1.8.0(@date-fns/tz@1.5.0)(@types/react@19.2.18)(date-fns@4.4.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+      "@dnd-kit/core":
+        specifier: ^6.3.1
+        version: 6.3.1(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+      "@dnd-kit/sortable":
+        specifier: ^10.0.0
+        version: 10.0.0(@dnd-kit/core@6.3.1(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)
+      "@dnd-kit/utilities":
+        specifier: ^3.2.2
+        version: 3.2.2(react@19.2.8)
       "@loreum/references":
         specifier: workspace:*
         version: link:../../packages/references
@@ -328,6 +346,30 @@ importers:
       "@tailwindcss/typography":
         specifier: ^0.5.20
         version: 0.5.20(tailwindcss@4.3.3)
+      "@tiptap/core":
+        specifier: 3.34.0
+        version: 3.34.0(@tiptap/pm@3.34.0)
+      "@tiptap/extension-code":
+        specifier: 3.34.0
+        version: 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))
+      "@tiptap/extension-table":
+        specifier: 3.34.0
+        version: 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)
+      "@tiptap/extensions":
+        specifier: 3.34.0
+        version: 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)
+      "@tiptap/pm":
+        specifier: 3.34.0
+        version: 3.34.0
+      "@tiptap/react":
+        specifier: 3.34.0
+        version: 3.34.0(@floating-ui/dom@1.8.0)(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)(@types/react-dom@19.2.7(@types/react@19.2.18))(@types/react@19.2.18)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+      "@tiptap/starter-kit":
+        specifier: 3.34.0
+        version: 3.34.0
+      "@tiptap/suggestion":
+        specifier: 3.34.0
+        version: 3.34.0(@floating-ui/dom@1.8.0)(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)
       "@xyflow/react":
         specifier: ^12.11.6
         version: 12.11.6(@types/react-dom@19.2.7(@types/react@19.2.18))(@types/react@19.2.18)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
@@ -340,6 +382,9 @@ importers:
       date-fns:
         specifier: ^4.4.0
         version: 4.4.0
+      diff:
+        specifier: ^8.0.4
+        version: 8.0.4
       lucide-react:
         specifier: ^1.41.0
         version: 1.41.0(react@19.2.8)
@@ -364,6 +409,12 @@ importers:
       remark-gfm:
         specifier: ^4.0.1
         version: 4.0.1
+      remark-parse:
+        specifier: ^11.0.0
+        version: 11.0.0
+      remark-stringify:
+        specifier: ^11.0.0
+        version: 11.0.0
       shadcn:
         specifier: ^4.21.0
         version: 4.21.0(typescript@6.0.3)
@@ -376,6 +427,9 @@ importers:
       tw-animate-css:
         specifier: ^1.4.0
         version: 1.4.0
+      unified:
+        specifier: ^11.0.5
+        version: 11.0.5
     devDependencies:
       "@loreum/eslint-config":
         specifier: workspace:*
@@ -389,6 +443,9 @@ importers:
       "@testing-library/react":
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.2.7(@types/react@19.2.18))(@types/react@19.2.18)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+      "@types/mdast":
+        specifier: ^4.0.4
+        version: 4.0.4
       "@types/node":
         specifier: ^26.4.1
         version: 26.4.1
@@ -594,6 +651,132 @@ packages:
         integrity: sha512-93Z1N+BQNXysodoicpOIyNh2drHfz/CTf9nnT0FEx72GJcIiwgydD7tGAr78j41LsYn3hlRn+LdGPuBLn1Bl8Q==,
       }
     engines: { node: ^22.13.0 || >=24.0.0 }
+
+  "@aws-sdk/checksums@3.1002.7":
+    resolution:
+      {
+        integrity: sha512-J2L1/AdkQOyAEt440r+U4vdh3UcyDk+ybwGd0hWLTNCbS+t2TykGcp3/tNK2H8zHjIzsrsF2B/5YiGCt5tl5yA==,
+      }
+    engines: { node: ">=20.0.0" }
+
+  "@aws-sdk/client-s3@3.1180.0":
+    resolution:
+      {
+        integrity: sha512-74/DcPCDr/NpGRJHWla93haIwZsj2GXuDAE/4gXyTON64vISsjFsGWJSGdVkE10njSqmcK+Oas83Kg+/PMQJhA==,
+      }
+    engines: { node: ">=20.0.0" }
+
+  "@aws-sdk/core@3.981.2":
+    resolution:
+      {
+        integrity: sha512-N3XKZdfa+Dcm7Kl8NJnaaHLx860Ts3QYHOraj/wuKOYHqqCApQBIKwzSxrpwZdwrqfbPt7BvJdYVhVMPpsRoGA==,
+      }
+    engines: { node: ">=20.0.0" }
+
+  "@aws-sdk/credential-provider-env@3.972.86":
+    resolution:
+      {
+        integrity: sha512-ZFIkIzLAiOLOakfrzUuOz938+AF+q4nc/MYINYwFlgBbl8CsI8ofJ8Ueh0/Pp7hXMJfpq10eJdnQ7aaE6kfikQ==,
+      }
+    engines: { node: ">=20.0.0" }
+
+  "@aws-sdk/credential-provider-http@3.972.88":
+    resolution:
+      {
+        integrity: sha512-92dpM3lwCyDjcDI3R+olUI2IG8R+qfUdnMQgxWZB4XM37P+N+oBaRd5xGc7uOH7FqMQY03XsrVKQeuWbPfIrKg==,
+      }
+    engines: { node: ">=20.0.0" }
+
+  "@aws-sdk/credential-provider-ini@3.973.32":
+    resolution:
+      {
+        integrity: sha512-MdIAf70d701Hj04Yo7AKqI1RfjTW5dFf+tEvUirYFMbs3NRHWiwqQj/C9wGFptZtmX+z/c57H3gQfzTt5Bsn8A==,
+      }
+    engines: { node: ">=20.0.0" }
+
+  "@aws-sdk/credential-provider-login@3.972.94":
+    resolution:
+      {
+        integrity: sha512-sSq1PxdXT1kqR11/dRvE5AC2dEWMbYJCXzRU03Ulu4stu6vv08zju8uUNhVdqiIX+OrMIcEHHT1maLrUZDBGDA==,
+      }
+    engines: { node: ">=20.0.0" }
+
+  "@aws-sdk/credential-provider-node@3.972.99":
+    resolution:
+      {
+        integrity: sha512-AgS2qV8P9XmT4M44LfGcFtKbbt/yLgBydETKxPvqN9y7gMnKYv8GY+QfH7JsNvu6eQgDl600uAjvzC6K7ilkJQ==,
+      }
+    engines: { node: ">=20.0.0" }
+
+  "@aws-sdk/credential-provider-process@3.972.86":
+    resolution:
+      {
+        integrity: sha512-9x/+gtSDNxMQrRXgwIdwdNCVGxzUZtTZArjEeLfsn9xDvyXdsgs4my1g7JN5wKxT61ZLx4bKPREaDXnO8j7gkg==,
+      }
+    engines: { node: ">=20.0.0" }
+
+  "@aws-sdk/credential-provider-sso@3.973.30":
+    resolution:
+      {
+        integrity: sha512-sMvwUIaKQEeprbMT5LXrI6nhM1IUEBDRpJAydEkAMrI7brrsRl7pxnOAJ6nweg/Hn5pJOVS7JgieJIv6CvJ7Sw==,
+      }
+    engines: { node: ">=20.0.0" }
+
+  "@aws-sdk/credential-provider-web-identity@3.972.92":
+    resolution:
+      {
+        integrity: sha512-AKaUwpy1wPN3B/byFWuvL6v+Qk8Gm840InZJw/bA1A+ciCL3zkzBUyEgxdeghJPEe79VKLs6BvbME74MQa3YKg==,
+      }
+    engines: { node: ">=20.0.0" }
+
+  "@aws-sdk/middleware-sdk-s3@3.972.92":
+    resolution:
+      {
+        integrity: sha512-HNN7mJUSPXxXpbyPwp3wx0dtIJSbUF3iHuoHVNHObMCN2/txIpg9JsJ/V2vroPGXSSqNImEaZkDfGJFqffSX6g==,
+      }
+    engines: { node: ">=20.0.0" }
+
+  "@aws-sdk/nested-clients@3.998.5":
+    resolution:
+      {
+        integrity: sha512-9w5mkwVLOuGqlJkPR1uhod6ZP+TOtaxrKtvK2pY9G/+FEx0e8wYRLIDeg30dYQjFDx27jHGSzEA+OaMqxeyTPg==,
+      }
+    engines: { node: ">=20.0.0" }
+
+  "@aws-sdk/signature-v4-multi-region@3.996.52":
+    resolution:
+      {
+        integrity: sha512-6W6SjGc8OXUhMzNxU1X922ghD+PP1XvzmCk5Scui0jaYsLezycMYR1RaLp5xTIOUrhTXyb4DnAbPr3fBgmdnzg==,
+      }
+    engines: { node: ">=20.0.0" }
+
+  "@aws-sdk/token-providers@3.1177.0":
+    resolution:
+      {
+        integrity: sha512-KFQ/2YqE7OIGNu05hys6y9ZUyoNxxLJVHM7NCvjfyjV0Mki0u0Euwjduj5M/HMurdbZJfBV0NjMNQQkGlJEQqg==,
+      }
+    engines: { node: ">=20.0.0" }
+
+  "@aws-sdk/types@3.975.1":
+    resolution:
+      {
+        integrity: sha512-7rGxUkCB2QPoQOeJmonmAICTN2zrH+fpmi1p4Iwu72lnxNaMhOgqcbpyddifnM1DBb19TWQ1u6z/XjkaFNEDWw==,
+      }
+    engines: { node: ">=20.0.0" }
+
+  "@aws-sdk/xml-builder@3.972.43":
+    resolution:
+      {
+        integrity: sha512-rG8QVx4DOrJWptsogu1Aq+CDsnPKaBrAlJpKLxrJrIDXAq1ElnW0yQjjBnlWSXll0cDakCG6UDvaqwz0A9d9Og==,
+      }
+    engines: { node: ">=20.0.0" }
+
+  "@aws/lambda-invoke-store@0.3.0":
+    resolution:
+      {
+        integrity: sha512-sl4Bm6yiMNYrZKkqqDFWN0UfnWhlS8ivKxrYl+6t0gCLrqr8y3B2IqZZbFRkfaVVp7C/baApyh71P+LeE1A2sQ==,
+      }
+    engines: { node: ">=18.0.0" }
 
   "@babel/code-frame@7.29.7":
     resolution:
@@ -946,6 +1129,40 @@ packages:
       {
         integrity: sha512-lwYN/vDPeNRULcepoE/LO2Pgx+7/RV+S9ARfbc9lr2DtGkOD7pAiruHvbR1RX3Qyf6ja47EWJDMsNK5vK08DJg==,
       }
+
+  "@dnd-kit/accessibility@3.1.1":
+    resolution:
+      {
+        integrity: sha512-2P+YgaXF+gRsIihwwY1gCsQSYnu9Zyj2py8kY5fFvUM1qm2WA2u639R6YNVfU4GWr+ZM5mqEsfHZZLoRONbemw==,
+      }
+    peerDependencies:
+      react: ">=16.8.0"
+
+  "@dnd-kit/core@6.3.1":
+    resolution:
+      {
+        integrity: sha512-xkGBRQQab4RLwgXxoqETICr6S5JlogafbhNsidmrkVv2YRs5MLwpjoF2qpiGjQt8S9AoxtIV603s0GIUpY5eYQ==,
+      }
+    peerDependencies:
+      react: ">=16.8.0"
+      react-dom: ">=16.8.0"
+
+  "@dnd-kit/sortable@10.0.0":
+    resolution:
+      {
+        integrity: sha512-+xqhmIIzvAYMGfBYYnbKuNicfSsk4RksY2XdmJhT+HAC01nix6fHCztU68jooFiMUB01Ky3F0FyOvhG/BZrWkg==,
+      }
+    peerDependencies:
+      "@dnd-kit/core": ^6.3.0
+      react: ">=16.8.0"
+
+  "@dnd-kit/utilities@3.2.2":
+    resolution:
+      {
+        integrity: sha512-+MKAJEOfaBe5SmV6t34p80MMKhjvUz0vRrvVJbPT0WElzaOJ/1xs+D+KDv+tD/NE5ujfrChEcshd4fLn0wpiqg==,
+      }
+    peerDependencies:
+      react: ">=16.8.0"
 
   "@dotenvx/dotenvx@1.75.1":
     resolution:
@@ -2718,6 +2935,48 @@ packages:
       }
     engines: { node: ">=18" }
 
+  "@smithy/core@3.41.1":
+    resolution:
+      {
+        integrity: sha512-24LyiHSY0R/MLcbTylurWXU6Uy4lzI6KJgsdzxkNnjT9/OLWc2zGPb/3k5AM1f0vcgCGrExanUG339t+TBiIrA==,
+      }
+    engines: { node: ">=18.0.0" }
+
+  "@smithy/credential-provider-imds@4.5.2":
+    resolution:
+      {
+        integrity: sha512-A9uSdn72ozbRUSit0eib0TW7nXuNPlaeM0zcGkJ+nE6tFcSDbnmtwoxbTCFBukVQcszDAyvsd7+rTduPTXpygg==,
+      }
+    engines: { node: ">=18.0.0" }
+
+  "@smithy/fetch-http-handler@5.8.1":
+    resolution:
+      {
+        integrity: sha512-h8BdMUrUBhMhMaeK7QqAdINRZezCGuYOCpcOZZ1ewxbHST9rdTd09xwNpvLTYfzDRehxQiReK4SKbdYZxBA+ew==,
+      }
+    engines: { node: ">=18.0.0" }
+
+  "@smithy/node-http-handler@4.14.2":
+    resolution:
+      {
+        integrity: sha512-i1uORV1v3qBqP43ayRKzIdm1q5x14tf8N4Dd06/QUX1Szm6VxHMrTsu20X5E63UFsaNZCRjI4SXG0jDmqYa+3w==,
+      }
+    engines: { node: ">=18.0.0" }
+
+  "@smithy/signature-v4@5.7.5":
+    resolution:
+      {
+        integrity: sha512-WPjdr5oWOk1LArpI4pavu+fSo+/evi0Re1olxGvqwuZopd4gYR1UGCi+Soyn/IjmafqbWs+ZC+3AKxJS3ZpwUg==,
+      }
+    engines: { node: ">=18.0.0" }
+
+  "@smithy/types@4.20.0":
+    resolution:
+      {
+        integrity: sha512-lCA6QG22dPk9ecHbv91jDQZsmtPUjdS1aE2Il6NNPqe7DrYc0dZQi6DhcESk2KYXH2sp5xbAcGdYMZDFnuzA2A==,
+      }
+    engines: { node: ">=18.0.0" }
+
   "@standard-schema/spec@1.1.0":
     resolution:
       {
@@ -3050,6 +3309,259 @@ packages:
         optional: true
       "@types/react-dom":
         optional: true
+
+  "@tiptap/core@3.34.0":
+    resolution:
+      {
+        integrity: sha512-PwpE5MAXt586AxIO5bW2RyJ3OUXdPfG5M1M5v/LIMCkDwIgRKegx8uERlABoI6575mWqaH/P6Xm+tequJ5UUnw==,
+      }
+    peerDependencies:
+      "@tiptap/pm": 3.34.0
+
+  "@tiptap/extension-blockquote@3.34.0":
+    resolution:
+      {
+        integrity: sha512-mnqvP3WpE0HBoHE9q/R9fi+M103w7Bhw5C9bnA4OqMJ9buOdoOJquzFtfT+7YVBIphgkjRWDao1dgUdoYJgWjQ==,
+      }
+    peerDependencies:
+      "@tiptap/core": 3.34.0
+      "@tiptap/pm": 3.34.0
+
+  "@tiptap/extension-bold@3.34.0":
+    resolution:
+      {
+        integrity: sha512-QvqHpxDe1vEnaOk88O28zsKD+jXTRWOYTBuoosLJzU+fNedC0z3uEXVqUUO4ljwJxj604mLuQBB4aVb+/7ObSg==,
+      }
+    peerDependencies:
+      "@tiptap/core": 3.34.0
+
+  "@tiptap/extension-bubble-menu@3.34.0":
+    resolution:
+      {
+        integrity: sha512-Q6+/RxlaYLsF+hm9MFY//wwVFA4Apfjn2EAnbjaBlaiIs1LtB/s5t5fSjRwCBzadTf9ysMvGh7parpN1hT0tug==,
+      }
+    peerDependencies:
+      "@tiptap/core": 3.34.0
+      "@tiptap/pm": 3.34.0
+
+  "@tiptap/extension-bullet-list@3.34.0":
+    resolution:
+      {
+        integrity: sha512-3xtzmtIMoqGa3fAcNmRiR1DHTBMiGr167mgt5ksK6a+m38tCl74W+kPf59HknGojbhI/pVM+Unf2htsOdijDNw==,
+      }
+    peerDependencies:
+      "@tiptap/extension-list": 3.34.0
+
+  "@tiptap/extension-code-block@3.34.0":
+    resolution:
+      {
+        integrity: sha512-PTwtNuuGtlqyDTGms8E3ou0918gbDmzdh68i2taIZ4cU5vPe0doaKbtcQ2emX8Te+IOnm80NdlNM1OxIry9mnA==,
+      }
+    peerDependencies:
+      "@tiptap/core": 3.34.0
+      "@tiptap/pm": 3.34.0
+
+  "@tiptap/extension-code@3.34.0":
+    resolution:
+      {
+        integrity: sha512-+97O+ao+wnKGMy13q7T+JUFDWsbPYvAzfPHMqo+vTMFGphiAVHnmXTQZ+4rx7V2KnWSYY1IvSpFVORb7n1sbWQ==,
+      }
+    peerDependencies:
+      "@tiptap/core": 3.34.0
+
+  "@tiptap/extension-document@3.34.0":
+    resolution:
+      {
+        integrity: sha512-Mvs7AUGJkUWI4HfsCNvWQF2f4YdVqR1UHKYnkFdxCifuGPwFBc8bT7rNMT6NBFjRZADbf4HrE/UIQqVQA5Gfyw==,
+      }
+    peerDependencies:
+      "@tiptap/core": 3.34.0
+
+  "@tiptap/extension-dropcursor@3.34.0":
+    resolution:
+      {
+        integrity: sha512-U7dpUo1pcxWbVi11iJqWqE29GMdQOewwbO7ChD3J0CWqJ3ZPWo0s777dLTQIGr3ImxpZo6lTrWyXqzkNf0rHfw==,
+      }
+    peerDependencies:
+      "@tiptap/extensions": 3.34.0
+
+  "@tiptap/extension-floating-menu@3.34.0":
+    resolution:
+      {
+        integrity: sha512-3D/cYVi4T5SzgMQR9A5cKSSDspVty92/o/+xnON5+buPSD/7+EVVa0XubCoRl/zNqo8jGapZX3JboslQO4Q7ng==,
+      }
+    peerDependencies:
+      "@floating-ui/dom": ^1.0.0
+      "@tiptap/core": 3.34.0
+      "@tiptap/pm": 3.34.0
+
+  "@tiptap/extension-gapcursor@3.34.0":
+    resolution:
+      {
+        integrity: sha512-qA+1MLOun+q2njlh5Wjw2N6Wyuxaw8bIgU31abwPxhNwg2XNlfBr27O3zKO5GGxDyyc2waEymhSLjat6f97hUA==,
+      }
+    peerDependencies:
+      "@tiptap/extensions": 3.34.0
+
+  "@tiptap/extension-hard-break@3.34.0":
+    resolution:
+      {
+        integrity: sha512-um2QJimgSKRpaUBVvAfRWItmcJEJPnv4bVz78FyOrpxvQuVSgV18giF7t9pLCMJPBJ/H+jTSPQ87t+A4Xn4whA==,
+      }
+    peerDependencies:
+      "@tiptap/core": 3.34.0
+
+  "@tiptap/extension-heading@3.34.0":
+    resolution:
+      {
+        integrity: sha512-bm43fyQThYPmpkxHYy8EaGhtRiAXUSfp4Sn0DI6Z/ClvLEKGngogl883wUcqwdWCeViJwz1rte7z3+AqAigrCg==,
+      }
+    peerDependencies:
+      "@tiptap/core": 3.34.0
+
+  "@tiptap/extension-horizontal-rule@3.34.0":
+    resolution:
+      {
+        integrity: sha512-gtKVypnxEccuoaQqZp7WFmjdlT/pNMGB+MxkTKPLi598Zw6xQaN+zJiqBaIVOmqIqu6l+jF0h1FaRyB69Tw8tA==,
+      }
+    peerDependencies:
+      "@tiptap/core": 3.34.0
+      "@tiptap/pm": 3.34.0
+
+  "@tiptap/extension-italic@3.34.0":
+    resolution:
+      {
+        integrity: sha512-X6jRBt0bCwx2TJpNuAxPyfPw3KFyfAKdeW51iwHd44NVmYa5kK7R/RC/l+SUKMhyW8NyNh4Ia9TqeZjhZcgx7Q==,
+      }
+    peerDependencies:
+      "@tiptap/core": 3.34.0
+
+  "@tiptap/extension-link@3.34.0":
+    resolution:
+      {
+        integrity: sha512-yd/pHa4T/J/3oY4BMB4qHJHkde1z5V6c/2fY7OsG86R8oMrCim3Vo19yCHc7xsZC8RwjgWoCth1lAIdwvHNnLQ==,
+      }
+    peerDependencies:
+      "@tiptap/core": 3.34.0
+      "@tiptap/pm": 3.34.0
+
+  "@tiptap/extension-list-item@3.34.0":
+    resolution:
+      {
+        integrity: sha512-NM0e2LjYoyaKMURMR8btBAbQ2KcUNxR2KiC7kTe+0b3GcGvaGArRUbZwgoWVmgHbi/QFSR63GxrU6WCiA+s8kg==,
+      }
+    peerDependencies:
+      "@tiptap/extension-list": 3.34.0
+
+  "@tiptap/extension-list-keymap@3.34.0":
+    resolution:
+      {
+        integrity: sha512-QG3gBIb9bbbfKNDw/ilJRl0urybJ1u+zzI5oTiDq4zVr86pROi7lPG0qj1bTW2uM3e519KLEYAJMhP6/m9SzkQ==,
+      }
+    peerDependencies:
+      "@tiptap/extension-list": 3.34.0
+
+  "@tiptap/extension-list@3.34.0":
+    resolution:
+      {
+        integrity: sha512-PqYWtHzDQJMaJO0NdG7v2ngprY1YUE8bBKaG1shLBJrPGoo+8XiKrXCGI+mYrh5R/HHR9hkbK8n636txVd8dZw==,
+      }
+    peerDependencies:
+      "@tiptap/core": 3.34.0
+      "@tiptap/pm": 3.34.0
+
+  "@tiptap/extension-ordered-list@3.34.0":
+    resolution:
+      {
+        integrity: sha512-wFTfwBDKPowFwOH3VIXr1Oq3HbAa81OxslC9PW3ckEfAn9ckYXN/BWqGch87JLBPvLkW6NFYOwPD0OmwtnUBVA==,
+      }
+    peerDependencies:
+      "@tiptap/extension-list": 3.34.0
+
+  "@tiptap/extension-paragraph@3.34.0":
+    resolution:
+      {
+        integrity: sha512-hGoyXNl1xz7k+h5wNcSRY+UGe2uQE+YLf9iGuFPmzv2ub9XqRmuVc7MiTK6t+tDWdmPag4rH2c8waJ9GgmvzUQ==,
+      }
+    peerDependencies:
+      "@tiptap/core": 3.34.0
+
+  "@tiptap/extension-strike@3.34.0":
+    resolution:
+      {
+        integrity: sha512-rwzbX83SceQvdx/IcPqU5oF+7a7zB2SJFLAEkLUaXZkycCX//PC0abpaFC3KtUJ4EOCsGNxUNhXoddasgQRSKw==,
+      }
+    peerDependencies:
+      "@tiptap/core": 3.34.0
+
+  "@tiptap/extension-table@3.34.0":
+    resolution:
+      {
+        integrity: sha512-pcBsmniI9Bk2lPgbPfi8YgA/K0PjxLbtAJho83Mu/KL3FIZBVP/POBETqXYTznTBCGuyaYZt/HGyIUWZTMOCEA==,
+      }
+    peerDependencies:
+      "@tiptap/core": 3.34.0
+      "@tiptap/pm": 3.34.0
+
+  "@tiptap/extension-text@3.34.0":
+    resolution:
+      {
+        integrity: sha512-90gNJ24bsTrJVxfnnbXXFhsmPGUsk9ZGjwbbJ4OvqIoYX4BjmwuPBHL4NePL7kKwPtTKhcIHsm3C3ofZlVH/rg==,
+      }
+    peerDependencies:
+      "@tiptap/core": 3.34.0
+
+  "@tiptap/extension-underline@3.34.0":
+    resolution:
+      {
+        integrity: sha512-4/Di2L96tCUo31SalwjeElOQC64bP2lIqXsruYNndo510fAkYEmzGHhfu4Eh0a4Z94lyA9BYI9zAgJS2yTdq8w==,
+      }
+    peerDependencies:
+      "@tiptap/core": 3.34.0
+
+  "@tiptap/extensions@3.34.0":
+    resolution:
+      {
+        integrity: sha512-VA5kMiyactt71jqyNrdVB8kyGeD35AvjhcL1bKf12+XTTXTtOJkhS2/IQhNYK4ooCW0bpmNiuBnrdFWaeXyUOg==,
+      }
+    peerDependencies:
+      "@tiptap/core": 3.34.0
+      "@tiptap/pm": 3.34.0
+
+  "@tiptap/pm@3.34.0":
+    resolution:
+      {
+        integrity: sha512-/r64RekPVaLw/YUjGes8tH5voz5PYWLW6gahMf+nDZKs6nK4RtoZ4O6YFI+nV8XD1hygseQZPeJkT5OOkI4AdA==,
+      }
+
+  "@tiptap/react@3.34.0":
+    resolution:
+      {
+        integrity: sha512-DDqcnPZ0pVeU9E3hvQcK4rA5AWRe7PHDeFAGL6lW/aniYkJ1W2kKimjny3Lz43TxplvbH67f03Wey5l0GrKk8A==,
+      }
+    peerDependencies:
+      "@tiptap/core": 3.34.0
+      "@tiptap/pm": 3.34.0
+      "@types/react": ^17.0.0 || ^18.0.0 || ^19.0.0
+      "@types/react-dom": ^17.0.0 || ^18.0.0 || ^19.0.0
+      react: ^17.0.0 || ^18.0.0 || ^19.0.0
+      react-dom: ^17.0.0 || ^18.0.0 || ^19.0.0
+
+  "@tiptap/starter-kit@3.34.0":
+    resolution:
+      {
+        integrity: sha512-SPlLjlGD8KpTBsUQJfNuRLprSCV8d69QACBloPZXCF0XGfpTmJWFzt1vGTfBzisRrI1iV/goXJJr8qw2SAIpiw==,
+      }
+
+  "@tiptap/suggestion@3.34.0":
+    resolution:
+      {
+        integrity: sha512-+gu9T9lc+6UeREkxIZan/HtMkmlT6LJmI7XqhaXl9nxCkVDy0KmaTs1Us03FafNbJ9yHLPq2ykth87CMWWsMcw==,
+      }
+    peerDependencies:
+      "@floating-ui/dom": ^1.0.0
+      "@tiptap/core": 3.34.0
+      "@tiptap/pm": 3.34.0
 
   "@tokenizer/inflate@0.4.1":
     resolution:
@@ -3462,6 +3974,12 @@ packages:
     resolution:
       {
         integrity: sha512-ko/gIFJRv177XgZsZcBwnqJN5x/Gien8qNOn0D5bQU/zAzVf9Zt3BlcUiLqhV9y4ARk0GbT3tnUiPNgnTXzc/Q==,
+      }
+
+  "@types/use-sync-external-store@0.0.6":
+    resolution:
+      {
+        integrity: sha512-zFDAD+tlpf2r4asuHEj0XH6pY6i0g5NeAHPn+15wk3BV6JA69eERFXC1gyGThDkVa1zCyKr5jox1+2LbV/AMLg==,
       }
 
   "@types/validate-npm-package-name@4.0.2":
@@ -3935,6 +4453,12 @@ packages:
         integrity: sha512-2cGmJupaNgg+QUwVLAucDuWuoMZ6EX9iHDRswZ5lsNYEmwPaRknMPCLZz07yTzVq/83p4o/wzbDZbBrTvGGTIw==,
       }
     engines: { node: ">=18" }
+
+  bowser@2.15.1:
+    resolution:
+      {
+        integrity: sha512-ma47ABeUiTsmG4McKDtGCgQSiTCatM97Mlbn13K42N1kPSFE14oN3WFMjtyL4KubhGvQTqYheKl4Qx2bJtMXLQ==,
+      }
 
   brace-expansion@5.0.9:
     resolution:
@@ -5170,6 +5694,13 @@ packages:
         integrity: sha512-f3qQ9oQy9j2AhBe/H9VC91wLmKBCCU/gDOnKNAYG5hswO7BLKj09Hc5HYNz9cGI++xlpDCIgDaitVs03ATR84Q==,
       }
 
+  fast-equals@5.4.6:
+    resolution:
+      {
+        integrity: sha512-Fct9BhHNYUb/EcfCK9v/+17thDSkIveUASWpUeACQ2mOiCDKrJfjMb2yQLHSYzobH++NWmt3ioJN8tfPvIxb3A==,
+      }
+    engines: { node: ">=6.0.0" }
+
   fast-glob@3.3.1:
     resolution:
       {
@@ -5639,6 +6170,14 @@ packages:
         integrity: sha512-YYNsSlXBjMk92SKnkwvB5LOVSa6OznlFUGcsvrFgNJbJCd0M1XKeFVRc8ZByeCqz32FivYNHJVooLmdqrmvp/Q==,
       }
     engines: { node: ">= 4" }
+
+  image-size@2.2.0:
+    resolution:
+      {
+        integrity: sha512-93QTtmEv0UD26RTJfmxQvWzhlauWO1TizNPjCumqzlACXYmI7TlwRWWT2+M4at7kZwnj+WkMOW9XKI76eX0dWw==,
+      }
+    engines: { node: ">=22" }
+    hasBin: true
 
   import-fresh@3.3.1:
     resolution:
@@ -6296,6 +6835,12 @@ packages:
     resolution:
       {
         integrity: sha512-7ylylesZQ/PV29jhEDl3Ufjo6ZX7gCqJr5F7PKrqc93v7fzSymt1BpwEU8nAUXs8qzzvqhbjhK5QZg6Mt/HkBg==,
+      }
+
+  linkifyjs@4.4.0:
+    resolution:
+      {
+        integrity: sha512-InTexvtbai+2c+dEVGcc6O6P2DMVIiwD9a/i4zFroazOIYLOS6FSVmAJ7kFeumnCMx6/gQqNAkbUvgMubV4+MA==,
       }
 
   lint-staged@17.4.1:
@@ -7111,6 +7656,12 @@ packages:
       }
     engines: { node: ">=20" }
 
+  orderedmap@2.1.1:
+    resolution:
+      {
+        integrity: sha512-TvAWxi0nDe1j/rtMcWcIj94+Ffe6n7zhow33h40SKxmsmozs6dz/e+EajymfoFcHd7sxNn8yHM8839uixMOV6g==,
+      }
+
   p-limit@2.3.0:
     resolution:
       {
@@ -7538,6 +8089,84 @@ packages:
         integrity: sha512-IAtzIB6sUiWaJYrX9smp3V46pBGbBeLFRGdh25kg1334VcBlD8HzhPeNIWQH9zhGmo2itIe25EHt9dQP7G5hmg==,
       }
 
+  prosemirror-changeset@2.4.6:
+    resolution:
+      {
+        integrity: sha512-P0cY3DSLm4M2boUOCmHDyaID5o6HgWmb21Bvs9p8lLqfJjKBBEHG5Ma5qW5SCmwOYamtWOLf2k+yvt6077zlTg==,
+      }
+
+  prosemirror-commands@1.7.2:
+    resolution:
+      {
+        integrity: sha512-q6Q6szxqdu9Xd6EcdKsqXghu5nQdZTpB4Q9yd04WRc7/jt763e/rT60Owh0L1GYY+T46o5rD+9lEN36dZS43tw==,
+      }
+
+  prosemirror-dropcursor@1.8.4:
+    resolution:
+      {
+        integrity: sha512-VmKxhcA6a+h5oPSYmfF1ZNeQqPbyYaIxqZsKqeYCyTlPtrjUgNaHL3P8vVaO19oqAV0zuaM/axkowZHrB1P3Tg==,
+      }
+
+  prosemirror-gapcursor@1.4.1:
+    resolution:
+      {
+        integrity: sha512-pMdYaEnjNMSwl11yjEGtgTmLkR08m/Vl+Jj443167p9eB3HVQKhYCc4gmHVDsLPODfZfjr/MmirsdyZziXbQKw==,
+      }
+
+  prosemirror-history@1.5.2:
+    resolution:
+      {
+        integrity: sha512-/VCI9OUPT69PzzoKmLJ6xLTkMCXmpt/M6/tOlctR5DjSAinniYgjkw6Ao/Obmq/f5mG5csTQi6a9AWhwFVLSNA==,
+      }
+
+  prosemirror-inputrules@1.7.0:
+    resolution:
+      {
+        integrity: sha512-8osbijqTD9BtFWbtWbrJ47zvwwiC4/+Y993VzCKRYjPw3jK+CixvRlFu7UgT6mExqPnu12WOh+IF9l6921vqhA==,
+      }
+
+  prosemirror-keymap@1.2.3:
+    resolution:
+      {
+        integrity: sha512-4HucRlpiLd1IPQQXNqeo81BGtkY8Ai5smHhKW9jjPKRc2wQIxksg7Hl1tTI2IfT2B/LgX6bfYvXxEpJl7aKYKw==,
+      }
+
+  prosemirror-model@1.25.13:
+    resolution:
+      {
+        integrity: sha512-MlDMWGjYXaYOeCiO17jcybntCOzPnN+97U0809ke2QsgPtxW3n5/sD6ZKyJONUgMw1iP93ohZTjeKjnRJ7L6kQ==,
+      }
+
+  prosemirror-schema-list@1.6.1:
+    resolution:
+      {
+        integrity: sha512-QiL/QjgCWr+3Mhukm48E5d3XCC8lVEIanixGkXbWKUyxCUGy4ntVffFapmMwQ4vxhZw+8i7117W2N6FSyqyWfA==,
+      }
+
+  prosemirror-state@1.4.4:
+    resolution:
+      {
+        integrity: sha512-6jiYHH2CIGbCfnxdHbXZ12gySFY/fz/ulZE333G6bPqIZ4F+TXo9ifiR86nAHpWnfoNjOb3o5ESi7J8Uz1jXHw==,
+      }
+
+  prosemirror-tables@1.8.5:
+    resolution:
+      {
+        integrity: sha512-V/0cDCsHKHe/tfWkeCmthNUcEp1IVO3p6vwN8XtwE9PZQLAZJigbw3QoraAdfJPir4NKJtNvOB8oYGKRl+t0Dw==,
+      }
+
+  prosemirror-transform@1.12.7:
+    resolution:
+      {
+        integrity: sha512-/e87cbxcM5WJOJrL1IrM9gJqO3EK8LdQoPvs+r4ss1lRO5t5QeqkU0SlmDvcitCSDUbm8s/MxbBB6ds4pY6Xlg==,
+      }
+
+  prosemirror-view@1.44.0:
+    resolution:
+      {
+        integrity: sha512-Ga7889C0DYI1AI0zzgXBNVElPRLh6B2+K87XLjza90Bm/02XyEGXUr0gnla+Oefv7krvo3VIUDwM+YHKU9xGxg==,
+      }
+
   proxy-addr@2.0.7:
     resolution:
       {
@@ -7773,6 +8402,12 @@ packages:
       }
     engines: { node: ^20.19.0 || >=22.12.0 }
     hasBin: true
+
+  rope-sequence@1.3.4:
+    resolution:
+      {
+        integrity: sha512-UT5EDe2cu2E/6O4igUr5PSFs23nvvukicWHx6GnOPlHAiiYbzNuCRQCuiUdHJQcqKalLKlrYJnjY0ySGsXNQXQ==,
+      }
 
   router@2.2.0:
     resolution:
@@ -8765,6 +9400,12 @@ packages:
       jsdom:
         optional: true
 
+  w3c-keyname@2.2.8:
+    resolution:
+      {
+        integrity: sha512-dpojBhNsCNN7T82Tm7k26A6G9ML3NkhDsnw9n/eoxSRlVBB4CEtIQ/KTCLI2Fwf3ataSXRhYFkQi3SlnFwPvPQ==,
+      }
+
   w3c-xmlserializer@5.0.0:
     resolution:
       {
@@ -9013,6 +9654,171 @@ snapshots:
       css-tree: 3.2.1
       is-potential-custom-element-name: 1.0.1
       lru-cache: 11.5.2
+
+  "@aws-sdk/checksums@3.1002.7":
+    dependencies:
+      "@aws-sdk/core": 3.981.2
+      "@aws-sdk/types": 3.975.1
+      "@smithy/core": 3.41.1
+      "@smithy/types": 4.20.0
+      tslib: 2.8.1
+
+  "@aws-sdk/client-s3@3.1180.0":
+    dependencies:
+      "@aws-sdk/checksums": 3.1002.7
+      "@aws-sdk/core": 3.981.2
+      "@aws-sdk/credential-provider-node": 3.972.99
+      "@aws-sdk/middleware-sdk-s3": 3.972.92
+      "@aws-sdk/signature-v4-multi-region": 3.996.52
+      "@aws-sdk/types": 3.975.1
+      "@smithy/core": 3.41.1
+      "@smithy/fetch-http-handler": 5.8.1
+      "@smithy/node-http-handler": 4.14.2
+      "@smithy/types": 4.20.0
+      tslib: 2.8.1
+
+  "@aws-sdk/core@3.981.2":
+    dependencies:
+      "@aws-sdk/types": 3.975.1
+      "@aws-sdk/xml-builder": 3.972.43
+      "@aws/lambda-invoke-store": 0.3.0
+      "@smithy/core": 3.41.1
+      "@smithy/signature-v4": 5.7.5
+      "@smithy/types": 4.20.0
+      bowser: 2.15.1
+      tslib: 2.8.1
+
+  "@aws-sdk/credential-provider-env@3.972.86":
+    dependencies:
+      "@aws-sdk/core": 3.981.2
+      "@aws-sdk/types": 3.975.1
+      "@smithy/core": 3.41.1
+      "@smithy/types": 4.20.0
+      tslib: 2.8.1
+
+  "@aws-sdk/credential-provider-http@3.972.88":
+    dependencies:
+      "@aws-sdk/core": 3.981.2
+      "@aws-sdk/types": 3.975.1
+      "@smithy/core": 3.41.1
+      "@smithy/fetch-http-handler": 5.8.1
+      "@smithy/node-http-handler": 4.14.2
+      "@smithy/types": 4.20.0
+      tslib: 2.8.1
+
+  "@aws-sdk/credential-provider-ini@3.973.32":
+    dependencies:
+      "@aws-sdk/core": 3.981.2
+      "@aws-sdk/credential-provider-env": 3.972.86
+      "@aws-sdk/credential-provider-http": 3.972.88
+      "@aws-sdk/credential-provider-login": 3.972.94
+      "@aws-sdk/credential-provider-process": 3.972.86
+      "@aws-sdk/credential-provider-sso": 3.973.30
+      "@aws-sdk/credential-provider-web-identity": 3.972.92
+      "@aws-sdk/nested-clients": 3.998.5
+      "@aws-sdk/types": 3.975.1
+      "@smithy/core": 3.41.1
+      "@smithy/credential-provider-imds": 4.5.2
+      "@smithy/types": 4.20.0
+      tslib: 2.8.1
+
+  "@aws-sdk/credential-provider-login@3.972.94":
+    dependencies:
+      "@aws-sdk/core": 3.981.2
+      "@aws-sdk/nested-clients": 3.998.5
+      "@aws-sdk/types": 3.975.1
+      "@smithy/core": 3.41.1
+      "@smithy/types": 4.20.0
+      tslib: 2.8.1
+
+  "@aws-sdk/credential-provider-node@3.972.99":
+    dependencies:
+      "@aws-sdk/credential-provider-env": 3.972.86
+      "@aws-sdk/credential-provider-http": 3.972.88
+      "@aws-sdk/credential-provider-ini": 3.973.32
+      "@aws-sdk/credential-provider-process": 3.972.86
+      "@aws-sdk/credential-provider-sso": 3.973.30
+      "@aws-sdk/credential-provider-web-identity": 3.972.92
+      "@aws-sdk/types": 3.975.1
+      "@smithy/core": 3.41.1
+      "@smithy/credential-provider-imds": 4.5.2
+      "@smithy/types": 4.20.0
+      tslib: 2.8.1
+
+  "@aws-sdk/credential-provider-process@3.972.86":
+    dependencies:
+      "@aws-sdk/core": 3.981.2
+      "@aws-sdk/types": 3.975.1
+      "@smithy/core": 3.41.1
+      "@smithy/types": 4.20.0
+      tslib: 2.8.1
+
+  "@aws-sdk/credential-provider-sso@3.973.30":
+    dependencies:
+      "@aws-sdk/core": 3.981.2
+      "@aws-sdk/nested-clients": 3.998.5
+      "@aws-sdk/token-providers": 3.1177.0
+      "@aws-sdk/types": 3.975.1
+      "@smithy/core": 3.41.1
+      "@smithy/types": 4.20.0
+      tslib: 2.8.1
+
+  "@aws-sdk/credential-provider-web-identity@3.972.92":
+    dependencies:
+      "@aws-sdk/core": 3.981.2
+      "@aws-sdk/nested-clients": 3.998.5
+      "@aws-sdk/types": 3.975.1
+      "@smithy/core": 3.41.1
+      "@smithy/types": 4.20.0
+      tslib: 2.8.1
+
+  "@aws-sdk/middleware-sdk-s3@3.972.92":
+    dependencies:
+      "@aws-sdk/core": 3.981.2
+      "@aws-sdk/signature-v4-multi-region": 3.996.52
+      "@aws-sdk/types": 3.975.1
+      "@smithy/core": 3.41.1
+      "@smithy/types": 4.20.0
+      tslib: 2.8.1
+
+  "@aws-sdk/nested-clients@3.998.5":
+    dependencies:
+      "@aws-sdk/core": 3.981.2
+      "@aws-sdk/signature-v4-multi-region": 3.996.52
+      "@aws-sdk/types": 3.975.1
+      "@smithy/core": 3.41.1
+      "@smithy/fetch-http-handler": 5.8.1
+      "@smithy/node-http-handler": 4.14.2
+      "@smithy/types": 4.20.0
+      tslib: 2.8.1
+
+  "@aws-sdk/signature-v4-multi-region@3.996.52":
+    dependencies:
+      "@aws-sdk/types": 3.975.1
+      "@smithy/signature-v4": 5.7.5
+      "@smithy/types": 4.20.0
+      tslib: 2.8.1
+
+  "@aws-sdk/token-providers@3.1177.0":
+    dependencies:
+      "@aws-sdk/core": 3.981.2
+      "@aws-sdk/nested-clients": 3.998.5
+      "@aws-sdk/types": 3.975.1
+      "@smithy/core": 3.41.1
+      "@smithy/types": 4.20.0
+      tslib: 2.8.1
+
+  "@aws-sdk/types@3.975.1":
+    dependencies:
+      "@smithy/types": 4.20.0
+      tslib: 2.8.1
+
+  "@aws-sdk/xml-builder@3.972.43":
+    dependencies:
+      "@smithy/types": 4.20.0
+      tslib: 2.8.1
+
+  "@aws/lambda-invoke-store@0.3.0": {}
 
   "@babel/code-frame@7.29.7":
     dependencies:
@@ -9276,6 +10082,31 @@ snapshots:
 
   "@date-fns/tz@1.5.0": {}
 
+  "@dnd-kit/accessibility@3.1.1(react@19.2.8)":
+    dependencies:
+      react: 19.2.8
+      tslib: 2.8.1
+
+  "@dnd-kit/core@6.3.1(react-dom@19.2.8(react@19.2.8))(react@19.2.8)":
+    dependencies:
+      "@dnd-kit/accessibility": 3.1.1(react@19.2.8)
+      "@dnd-kit/utilities": 3.2.2(react@19.2.8)
+      react: 19.2.8
+      react-dom: 19.2.8(react@19.2.8)
+      tslib: 2.8.1
+
+  "@dnd-kit/sortable@10.0.0(@dnd-kit/core@6.3.1(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)":
+    dependencies:
+      "@dnd-kit/core": 6.3.1(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+      "@dnd-kit/utilities": 3.2.2(react@19.2.8)
+      react: 19.2.8
+      tslib: 2.8.1
+
+  "@dnd-kit/utilities@3.2.2(react@19.2.8)":
+    dependencies:
+      react: 19.2.8
+      tslib: 2.8.1
+
   "@dotenvx/dotenvx@1.75.1":
     dependencies:
       "@dotenvx/primitives": 0.8.0
@@ -9474,8 +10305,7 @@ snapshots:
 
   "@humanwhocodes/retry@0.4.3": {}
 
-  "@img/colour@1.1.0":
-    optional: true
+  "@img/colour@1.1.0": {}
 
   "@img/sharp-darwin-arm64@0.35.4":
     optionalDependencies:
@@ -10245,6 +11075,39 @@ snapshots:
 
   "@sindresorhus/merge-streams@4.0.0": {}
 
+  "@smithy/core@3.41.1":
+    dependencies:
+      "@smithy/types": 4.20.0
+      tslib: 2.8.1
+
+  "@smithy/credential-provider-imds@4.5.2":
+    dependencies:
+      "@smithy/core": 3.41.1
+      "@smithy/types": 4.20.0
+      tslib: 2.8.1
+
+  "@smithy/fetch-http-handler@5.8.1":
+    dependencies:
+      "@smithy/core": 3.41.1
+      "@smithy/types": 4.20.0
+      tslib: 2.8.1
+
+  "@smithy/node-http-handler@4.14.2":
+    dependencies:
+      "@smithy/core": 3.41.1
+      "@smithy/types": 4.20.0
+      tslib: 2.8.1
+
+  "@smithy/signature-v4@5.7.5":
+    dependencies:
+      "@smithy/core": 3.41.1
+      "@smithy/types": 4.20.0
+      tslib: 2.8.1
+
+  "@smithy/types@4.20.0":
+    dependencies:
+      tslib: 2.8.1
+
   "@standard-schema/spec@1.1.0": {}
 
   "@swc/core-darwin-arm64@1.16.2":
@@ -10418,6 +11281,190 @@ snapshots:
     optionalDependencies:
       "@types/react": 19.2.18
       "@types/react-dom": 19.2.7(@types/react@19.2.18)
+
+  "@tiptap/core@3.34.0(@tiptap/pm@3.34.0)":
+    dependencies:
+      "@tiptap/pm": 3.34.0
+
+  "@tiptap/extension-blockquote@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)":
+    dependencies:
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+      "@tiptap/pm": 3.34.0
+
+  "@tiptap/extension-bold@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))":
+    dependencies:
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+
+  "@tiptap/extension-bubble-menu@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)":
+    dependencies:
+      "@floating-ui/dom": 1.8.0
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+      "@tiptap/pm": 3.34.0
+    optional: true
+
+  "@tiptap/extension-bullet-list@3.34.0(@tiptap/extension-list@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0))":
+    dependencies:
+      "@tiptap/extension-list": 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)
+
+  "@tiptap/extension-code-block@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)":
+    dependencies:
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+      "@tiptap/pm": 3.34.0
+
+  "@tiptap/extension-code@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))":
+    dependencies:
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+
+  "@tiptap/extension-document@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))":
+    dependencies:
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+
+  "@tiptap/extension-dropcursor@3.34.0(@tiptap/extensions@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0))":
+    dependencies:
+      "@tiptap/extensions": 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)
+
+  "@tiptap/extension-floating-menu@3.34.0(@floating-ui/dom@1.8.0)(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)":
+    dependencies:
+      "@floating-ui/dom": 1.8.0
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+      "@tiptap/pm": 3.34.0
+    optional: true
+
+  "@tiptap/extension-gapcursor@3.34.0(@tiptap/extensions@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0))":
+    dependencies:
+      "@tiptap/extensions": 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)
+
+  "@tiptap/extension-hard-break@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))":
+    dependencies:
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+
+  "@tiptap/extension-heading@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))":
+    dependencies:
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+
+  "@tiptap/extension-horizontal-rule@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)":
+    dependencies:
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+      "@tiptap/pm": 3.34.0
+
+  "@tiptap/extension-italic@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))":
+    dependencies:
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+
+  "@tiptap/extension-link@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)":
+    dependencies:
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+      "@tiptap/pm": 3.34.0
+      linkifyjs: 4.4.0
+
+  "@tiptap/extension-list-item@3.34.0(@tiptap/extension-list@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0))":
+    dependencies:
+      "@tiptap/extension-list": 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)
+
+  "@tiptap/extension-list-keymap@3.34.0(@tiptap/extension-list@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0))":
+    dependencies:
+      "@tiptap/extension-list": 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)
+
+  "@tiptap/extension-list@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)":
+    dependencies:
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+      "@tiptap/pm": 3.34.0
+
+  "@tiptap/extension-ordered-list@3.34.0(@tiptap/extension-list@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0))":
+    dependencies:
+      "@tiptap/extension-list": 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)
+
+  "@tiptap/extension-paragraph@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))":
+    dependencies:
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+
+  "@tiptap/extension-strike@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))":
+    dependencies:
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+
+  "@tiptap/extension-table@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)":
+    dependencies:
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+      "@tiptap/pm": 3.34.0
+
+  "@tiptap/extension-text@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))":
+    dependencies:
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+
+  "@tiptap/extension-underline@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))":
+    dependencies:
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+
+  "@tiptap/extensions@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)":
+    dependencies:
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+      "@tiptap/pm": 3.34.0
+
+  "@tiptap/pm@3.34.0":
+    dependencies:
+      prosemirror-changeset: 2.4.6
+      prosemirror-commands: 1.7.2
+      prosemirror-dropcursor: 1.8.4
+      prosemirror-gapcursor: 1.4.1
+      prosemirror-history: 1.5.2
+      prosemirror-inputrules: 1.7.0
+      prosemirror-keymap: 1.2.3
+      prosemirror-model: 1.25.13
+      prosemirror-schema-list: 1.6.1
+      prosemirror-state: 1.4.4
+      prosemirror-tables: 1.8.5
+      prosemirror-transform: 1.12.7
+      prosemirror-view: 1.44.0
+
+  "@tiptap/react@3.34.0(@floating-ui/dom@1.8.0)(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)(@types/react-dom@19.2.7(@types/react@19.2.18))(@types/react@19.2.18)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)":
+    dependencies:
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+      "@tiptap/pm": 3.34.0
+      "@types/react": 19.2.18
+      "@types/react-dom": 19.2.7(@types/react@19.2.18)
+      "@types/use-sync-external-store": 0.0.6
+      fast-equals: 5.4.6
+      react: 19.2.8
+      react-dom: 19.2.8(react@19.2.8)
+      use-sync-external-store: 1.6.0(react@19.2.8)
+    optionalDependencies:
+      "@tiptap/extension-bubble-menu": 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)
+      "@tiptap/extension-floating-menu": 3.34.0(@floating-ui/dom@1.8.0)(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)
+    transitivePeerDependencies:
+      - "@floating-ui/dom"
+
+  "@tiptap/starter-kit@3.34.0":
+    dependencies:
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+      "@tiptap/extension-blockquote": 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)
+      "@tiptap/extension-bold": 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))
+      "@tiptap/extension-bullet-list": 3.34.0(@tiptap/extension-list@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0))
+      "@tiptap/extension-code": 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))
+      "@tiptap/extension-code-block": 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)
+      "@tiptap/extension-document": 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))
+      "@tiptap/extension-dropcursor": 3.34.0(@tiptap/extensions@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0))
+      "@tiptap/extension-gapcursor": 3.34.0(@tiptap/extensions@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0))
+      "@tiptap/extension-hard-break": 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))
+      "@tiptap/extension-heading": 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))
+      "@tiptap/extension-horizontal-rule": 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)
+      "@tiptap/extension-italic": 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))
+      "@tiptap/extension-link": 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)
+      "@tiptap/extension-list": 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)
+      "@tiptap/extension-list-item": 3.34.0(@tiptap/extension-list@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0))
+      "@tiptap/extension-list-keymap": 3.34.0(@tiptap/extension-list@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0))
+      "@tiptap/extension-ordered-list": 3.34.0(@tiptap/extension-list@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0))
+      "@tiptap/extension-paragraph": 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))
+      "@tiptap/extension-strike": 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))
+      "@tiptap/extension-text": 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))
+      "@tiptap/extension-underline": 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))
+      "@tiptap/extensions": 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)
+      "@tiptap/pm": 3.34.0
+
+  "@tiptap/suggestion@3.34.0(@floating-ui/dom@1.8.0)(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)":
+    dependencies:
+      "@floating-ui/dom": 1.8.0
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+      "@tiptap/pm": 3.34.0
 
   "@tokenizer/inflate@0.4.1":
     dependencies:
@@ -10653,6 +11700,8 @@ snapshots:
   "@types/unist@2.0.11": {}
 
   "@types/unist@3.0.3": {}
+
+  "@types/use-sync-external-store@0.0.6": {}
 
   "@types/validate-npm-package-name@4.0.2": {}
 
@@ -10989,6 +12038,8 @@ snapshots:
       type-is: 2.1.0
     transitivePeerDependencies:
       - supports-color
+
+  bowser@2.15.1: {}
 
   brace-expansion@5.0.9:
     dependencies:
@@ -11694,6 +12745,8 @@ snapshots:
 
   fast-deep-equal@3.1.3: {}
 
+  fast-equals@5.4.6: {}
+
   fast-glob@3.3.1:
     dependencies:
       "@nodelib/fs.stat": 2.0.5
@@ -11971,6 +13024,8 @@ snapshots:
   ignore@5.3.2: {}
 
   ignore@7.0.8: {}
+
+  image-size@2.2.0: {}
 
   import-fresh@3.3.1:
     dependencies:
@@ -12277,6 +13332,8 @@ snapshots:
       lightningcss-win32-x64-msvc: 1.33.0
 
   lines-and-columns@1.2.4: {}
+
+  linkifyjs@4.4.0: {}
 
   lint-staged@17.4.1:
     dependencies:
@@ -12934,6 +13991,8 @@ snapshots:
       stdin-discarder: 0.3.2
       string-width: 8.2.2
 
+  orderedmap@2.1.1: {}
+
   p-limit@2.3.0:
     dependencies:
       p-try: 2.2.0
@@ -13165,6 +14224,80 @@ snapshots:
 
   property-information@7.2.0: {}
 
+  prosemirror-changeset@2.4.6:
+    dependencies:
+      prosemirror-transform: 1.12.7
+
+  prosemirror-commands@1.7.2:
+    dependencies:
+      prosemirror-model: 1.25.13
+      prosemirror-state: 1.4.4
+      prosemirror-transform: 1.12.7
+
+  prosemirror-dropcursor@1.8.4:
+    dependencies:
+      prosemirror-state: 1.4.4
+      prosemirror-transform: 1.12.7
+      prosemirror-view: 1.44.0
+
+  prosemirror-gapcursor@1.4.1:
+    dependencies:
+      prosemirror-keymap: 1.2.3
+      prosemirror-model: 1.25.13
+      prosemirror-state: 1.4.4
+      prosemirror-view: 1.44.0
+
+  prosemirror-history@1.5.2:
+    dependencies:
+      prosemirror-state: 1.4.4
+      prosemirror-transform: 1.12.7
+      prosemirror-view: 1.44.0
+      rope-sequence: 1.3.4
+
+  prosemirror-inputrules@1.7.0:
+    dependencies:
+      prosemirror-state: 1.4.4
+      prosemirror-transform: 1.12.7
+
+  prosemirror-keymap@1.2.3:
+    dependencies:
+      prosemirror-state: 1.4.4
+      w3c-keyname: 2.2.8
+
+  prosemirror-model@1.25.13:
+    dependencies:
+      orderedmap: 2.1.1
+
+  prosemirror-schema-list@1.6.1:
+    dependencies:
+      prosemirror-model: 1.25.13
+      prosemirror-state: 1.4.4
+      prosemirror-transform: 1.12.7
+
+  prosemirror-state@1.4.4:
+    dependencies:
+      prosemirror-model: 1.25.13
+      prosemirror-transform: 1.12.7
+      prosemirror-view: 1.44.0
+
+  prosemirror-tables@1.8.5:
+    dependencies:
+      prosemirror-keymap: 1.2.3
+      prosemirror-model: 1.25.13
+      prosemirror-state: 1.4.4
+      prosemirror-transform: 1.12.7
+      prosemirror-view: 1.44.0
+
+  prosemirror-transform@1.12.7:
+    dependencies:
+      prosemirror-model: 1.25.13
+
+  prosemirror-view@1.44.0:
+    dependencies:
+      prosemirror-model: 1.25.13
+      prosemirror-state: 1.4.4
+      prosemirror-transform: 1.12.7
+
   proxy-addr@2.0.7:
     dependencies:
       forwarded: 0.2.0
@@ -13335,6 +14468,8 @@ snapshots:
       "@rolldown/binding-win32-arm64-msvc": 1.2.7
       "@rolldown/binding-win32-x64-msvc": 1.2.7
 
+  rope-sequence@1.3.4: {}
+
   router@2.2.0:
     dependencies:
       debug: 4.4.3
@@ -13475,7 +14610,6 @@ snapshots:
       "@img/sharp-win32-ia32": 0.35.4
       "@img/sharp-win32-x64": 0.35.4
       "@types/node": 26.4.1
-    optional: true
 
   shebang-command@2.0.0:
     dependencies:
@@ -13931,6 +15065,8 @@ snapshots:
       jsdom: 30.0.1(@noble/hashes@1.8.0)
     transitivePeerDependencies:
       - msw
+
+  w3c-keyname@2.2.8: {}
 
   w3c-xmlserializer@5.0.0:
     dependencies:

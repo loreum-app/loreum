@@ -1,29 +1,32 @@
 "use client";
 
+import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
+import type { FieldValues } from "@/lib/field-values";
 import {
-  EntityTags,
+  FactsPanel,
   RelationshipsSection,
   TimelineSection,
   LoreSection,
   RichTextSection,
   mergeRelationships,
 } from "../../_components/entity-sections";
-import {
-  CustomFieldsSection,
-  changedCustomFields,
-  type CustomFieldValues,
-} from "../../_components/custom-fields-section";
+import { CustomFieldsSection } from "../../_components/custom-fields-section";
 import { HistorySection } from "@/components/history-section";
 import { LinkedFromSection } from "@/components/references/linked-from";
 import { LoadFailure } from "@/components/load-failure";
-import { DetailPageHeader } from "@/components/detail-page-header";
-import {
-  EntityFieldsCard,
-  type FieldConfig,
-} from "@/components/entity-fields-card";
+import { EntityHeader } from "@/components/workspace/entity-header";
+import { EntityRecord } from "@/components/workspace/entity-record";
+import { GallerySection } from "@/components/workspace/gallery-section";
+import { TagsSection } from "@/components/workspace/tags-section";
+import { sectionDraftKey } from "@/components/workspace/section-edit";
+import type { GalleryImage } from "@loreum/types";
+import { MapPin } from "lucide-react";
+import { useBuiltInTypeColor } from "@/lib/built-in-type-colors-context";
+import type { FieldConfig } from "@/components/entity-facts";
+import { LOCATION_CONDITION_OPTIONS } from "@/lib/entity-options";
 
 interface EntityHub {
   id: string;
@@ -36,6 +39,7 @@ interface EntityHub {
   secrets: string | null;
   notes: string | null;
   imageUrl: string | null;
+  gallery: GalleryImage[];
   location: {
     region: string | null;
     condition: string | null;
@@ -75,32 +79,9 @@ interface EntityHub {
   entityTags: { tag: { id: string; name: string; color: string | null } }[];
 }
 
-const CONDITION_OPTIONS = [
-  "ruins",
-  "partially_restored",
-  "functional",
-  "fortified",
-  "overgrown",
-  "contested",
-];
 const LOCATION_FIELDS: FieldConfig[] = [
-  {
-    key: "region",
-    label: "Region",
-    type: "text",
-    placeholder: "e.g. Pacific Northwest",
-  },
-  {
-    key: "condition",
-    label: "Condition",
-    type: "select",
-    capitalize: true,
-    options: CONDITION_OPTIONS.map((o) => ({
-      value: o,
-      label: o.replace(/_/g, " "),
-    })),
-    placeholder: "Select condition",
-  },
+  { key: "region", label: "Region", placeholder: "e.g. Pacific Northwest" },
+  { key: "condition", label: "Condition", options: LOCATION_CONDITION_OPTIONS },
 ];
 
 const TYPE_ROUTE: Record<string, string> = {
@@ -112,8 +93,10 @@ const TYPE_ROUTE: Record<string, string> = {
 
 export default function LocationDetailPage() {
   const params = useParams<{ slug: string; entitySlug: string }>();
+  const iconColor = useBuiltInTypeColor("LOCATION");
   const router = useRouter();
   const [entity, setEntity] = useState<EntityHub | null>(null);
+  useBreadcrumbLabel(entity?.name);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
@@ -121,22 +104,6 @@ export default function LocationDetailPage() {
   const [historyKey, setHistoryKey] = useState(0);
   // Bumped to refetch after a relationship is edited or deleted.
   const [reloadKey, setReloadKey] = useState(0);
-  const [editing, setEditing] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const [editName, setEditName] = useState("");
-  const [editSummary, setEditSummary] = useState("");
-  const [editDescription, setEditDescription] = useState("");
-  const [editBackstory, setEditBackstory] = useState("");
-  const [editSecrets, setEditSecrets] = useState("");
-  const [editNotes, setEditNotes] = useState("");
-  const [editRegion, setEditRegion] = useState("");
-  const [editCondition, setEditCondition] = useState("");
-  const [editCustomFields, setEditCustomFields] = useState<CustomFieldValues>(
-    {},
-  );
-  const [customFieldKeys, setCustomFieldKeys] = useState<string[]>([]);
 
   useEffect(() => {
     api<EntityHub>(`/projects/${params.slug}/entities/${params.entitySlug}`)
@@ -163,73 +130,34 @@ export default function LocationDetailPage() {
       .finally(() => setLoading(false));
   }, [params.slug, params.entitySlug, router, reloadKey]);
 
-  const startEditing = () => {
+  /**
+   * Saves one section's fields. Rejects on failure so the section shows the
+   * error and keeps its form open.
+   */
+  const patch = async (body: Record<string, unknown>) => {
     if (!entity) return;
-    setEditName(entity.name);
-    setEditSummary(entity.summary ?? "");
-    setEditDescription(entity.description ?? "");
-    setEditBackstory(entity.backstory ?? "");
-    setEditSecrets(entity.secrets ?? "");
-    setEditNotes(entity.notes ?? "");
-    setEditRegion(entity.location?.region ?? "");
-    setEditCondition(entity.location?.condition ?? "");
-    setEditCustomFields(entity.location?.customFields ?? {});
-    setEditing(true);
-  };
-
-  const handleSave = async () => {
-    if (!entity) return;
-    setSaving(true);
-    setError(null);
-    const customFields = changedCustomFields(
-      customFieldKeys,
-      entity.location?.customFields ?? {},
-      editCustomFields,
+    const updated = await api<EntityHub>(
+      `/projects/${params.slug}/entities/${entity.slug}`,
+      { method: "PATCH", body: JSON.stringify(body) },
     );
-    try {
-      const updated = await api<EntityHub>(
-        `/projects/${params.slug}/entities/${entity.slug}`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({
-            name: editName.trim(),
-            summary: editSummary.trim() || null,
-            description: editDescription.trim() || null,
-            backstory: editBackstory.trim() || null,
-            secrets: editSecrets.trim() || null,
-            notes: editNotes.trim() || null,
-            location: {
-              region: editRegion.trim() || null,
-              condition: editCondition || null,
-              ...(Object.keys(customFields).length > 0 && { customFields }),
-            },
-          }),
-        },
+    setEntity(updated);
+    setHistoryKey((k) => k + 1);
+    if (updated.slug !== params.entitySlug) {
+      router.replace(
+        `/projects/${params.slug}/entities/locations/${updated.slug}`,
       );
-      setEntity(updated);
-      setEditing(false);
-      setHistoryKey((k) => k + 1);
-      if (updated.slug !== params.entitySlug)
-        router.replace(
-          `/projects/${params.slug}/entities/locations/${updated.slug}`,
-        );
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to save");
-    } finally {
-      setSaving(false);
     }
   };
+  const saveLocation = (fields: Record<string, unknown>) =>
+    patch({ location: fields });
 
   const handleDelete = async () => {
-    if (!entity || !confirm("Delete this location?")) return;
-    try {
-      await api(`/projects/${params.slug}/entities/${entity.slug}`, {
-        method: "DELETE",
-      });
-      router.push(`/projects/${params.slug}/entities/locations`);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to delete");
-    }
+    if (!entity) return;
+    // Errors propagate to the confirmation dialog, which shows them.
+    await api(`/projects/${params.slug}/entities/${entity.slug}`, {
+      method: "DELETE",
+    });
+    router.push(`/projects/${params.slug}/entities/locations`);
   };
 
   if (loading)
@@ -260,132 +188,128 @@ export default function LocationDetailPage() {
     entity.targetRelationships,
   );
 
+  const draftKey = (section: string) =>
+    sectionDraftKey(params.slug, entity.id, section);
+
   return (
-    <div className="mx-auto max-w-4xl px-4 py-8">
-      <DetailPageHeader
-        name={entity.name}
-        editName={editName}
-        onEditNameChange={setEditName}
-        editing={editing}
-        saving={saving}
-        onEdit={startEditing}
-        onSave={handleSave}
-        onCancel={() => {
-          setEditing(false);
-          setError(null);
-        }}
-        onDelete={handleDelete}
-        error={error}
-      >
-        <EntityTags tags={entity.entityTags} />
-      </DetailPageHeader>
-
-      <div className="space-y-6">
-        <RichTextSection
-          title="Summary"
-          value={entity.summary}
-          editing={editing}
-          editValue={editSummary}
-          onEditChange={setEditSummary}
-          rows={3}
-          placeholder="A brief summary..."
-          isSummary
-        />
-
-        <EntityFieldsCard
-          title="Location Details"
-          fields={LOCATION_FIELDS}
-          values={
-            editing
-              ? { region: editRegion, condition: editCondition }
-              : {
-                  region: entity.location?.region,
-                  condition: entity.location?.condition,
-                }
-          }
-          editing={editing}
-          onChange={(key, value) => {
-            if (key === "region") setEditRegion(value);
-            if (key === "condition") setEditCondition(value);
+    <EntityRecord
+      gallery={
+        <GallerySection
+          projectSlug={params.slug}
+          entitySlug={entity.slug}
+          entityName={entity.name}
+          icon={MapPin}
+          iconColor={iconColor}
+          gallery={entity.gallery}
+          onChange={(gallery) => {
+            setEntity((current) => current && { ...current, gallery });
+            setHistoryKey((k) => k + 1);
           }}
         />
-
-        <CustomFieldsSection
+      }
+      header={
+        <EntityHeader
           projectSlug={params.slug}
-          entityType="LOCATION"
-          customFields={entity.location?.customFields ?? {}}
-          editing={editing}
-          editCustomFields={editCustomFields}
-          onEditCustomFieldsChange={setEditCustomFields}
-          onSchemaKeysChange={setCustomFieldKeys}
+          kind="Location"
+          name={entity.name}
+          summary={entity.summary}
+          draftKey={draftKey("header")}
+          onSave={patch}
+          onDelete={handleDelete}
+          tags={
+            <TagsSection
+              projectSlug={params.slug}
+              tags={entity.entityTags.map((t) => t.tag)}
+              draftKey={draftKey("tags")}
+              onSave={(tags) => patch({ tags })}
+              className="mt-3"
+            />
+          }
         />
+      }
+      rail={
+        <FactsPanel
+          label="Survey"
+          fields={LOCATION_FIELDS}
+          values={{
+            region: entity.location?.region,
+            condition: entity.location?.condition,
+          }}
+          draftKey={draftKey("facts")}
+          onSave={saveLocation}
+        >
+          <CustomFieldsSection
+            projectSlug={params.slug}
+            entityType="LOCATION"
+            entityTypeLabel="Locations"
+            customFields={entity.location?.customFields ?? {}}
+            draftKey={draftKey("custom-fields")}
+            onSave={(customFields: FieldValues) =>
+              saveLocation({ customFields })
+            }
+          />
+        </FactsPanel>
+      }
+    >
+      <RichTextSection
+        title="Description"
+        value={entity.description}
+        draftKey={draftKey("description")}
+        onSave={(description) => patch({ description })}
+        placeholder="Detailed description..."
+      />
+      <RichTextSection
+        title="Backstory"
+        value={entity.backstory}
+        draftKey={draftKey("backstory")}
+        onSave={(backstory) => patch({ backstory })}
+        placeholder="Location history..."
+      />
+      <RelationshipsSection
+        relationships={allRelationships}
+        projectSlug={params.slug}
+        onChanged={() => setReloadKey((k) => k + 1)}
+      />
+      <TimelineSection
+        events={entity.timelineEventEntities}
+        projectSlug={params.slug}
+      />
+      <LoreSection
+        articles={entity.loreArticleEntities}
+        projectSlug={params.slug}
+      />
+      <RichTextSection
+        title="Secrets"
+        value={entity.secrets}
+        draftKey={draftKey("secrets")}
+        onSave={(secrets) => patch({ secrets })}
+        rows={4}
+        placeholder="Hidden information..."
+        privateNote="Private. Never shown on the public wiki."
+      />
+      <RichTextSection
+        title="Notes"
+        value={entity.notes}
+        draftKey={draftKey("notes")}
+        onSave={(notes) => patch({ notes })}
+        rows={4}
+        placeholder="Personal notes..."
+      />
 
-        <RichTextSection
-          title="Description"
-          value={entity.description}
-          editing={editing}
-          editValue={editDescription}
-          onEditChange={setEditDescription}
-          placeholder="Detailed description..."
-        />
-        <RichTextSection
-          title="Backstory"
-          value={entity.backstory}
-          editing={editing}
-          editValue={editBackstory}
-          onEditChange={setEditBackstory}
-          placeholder="Location history..."
-        />
-        <RelationshipsSection
-          relationships={allRelationships}
-          projectSlug={params.slug}
-          onChanged={() => setReloadKey((k) => k + 1)}
-        />
-        <TimelineSection
-          events={entity.timelineEventEntities}
-          projectSlug={params.slug}
-        />
-        <LoreSection
-          articles={entity.loreArticleEntities}
-          projectSlug={params.slug}
-        />
-        <RichTextSection
-          title="Secrets"
-          value={entity.secrets}
-          editing={editing}
-          editValue={editSecrets}
-          onEditChange={setEditSecrets}
-          rows={4}
-          placeholder="Hidden information..."
-        />
-        <RichTextSection
-          title="Notes"
-          value={entity.notes}
-          editing={editing}
-          editValue={editNotes}
-          onEditChange={setEditNotes}
-          rows={4}
-          placeholder="Personal notes..."
-        />
+      <LinkedFromSection
+        projectSlug={params.slug}
+        targetModel="Entity"
+        targetId={entity.id}
+        reloadKey={historyKey}
+      />
 
-        <LinkedFromSection
-          projectSlug={params.slug}
-
-          targetModel="Entity"
-
-          targetId={entity.id}
-
-          reloadKey={historyKey}
-        />
-
-        <HistorySection
-          projectSlug={params.slug}
-          targetModel="Entity"
-          targetId={entity.id}
-          reloadKey={historyKey}
-          onUndone={() => setReloadKey((k) => k + 1)}
-        />
-      </div>
-    </div>
+      <HistorySection
+        projectSlug={params.slug}
+        targetModel="Entity"
+        targetId={entity.id}
+        reloadKey={historyKey}
+        onUndone={() => setReloadKey((k) => k + 1)}
+      />
+    </EntityRecord>
   );
 }

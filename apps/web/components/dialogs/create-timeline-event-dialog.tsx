@@ -22,23 +22,23 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@loreum/ui/select";
-import type { TimelineEvent } from "@loreum/types";
+import type { Era, TimelineEvent } from "@loreum/types";
+import { SIGNIFICANCE_LABELS } from "@/components/gantt/gantt-utils";
+import { ApiError } from "@/lib/api";
+import {
+  formatEraRange,
+  formatIsoDate,
+  isoDateToPickerValue,
+  type TimelineConfig,
+} from "@/lib/timeline-dates";
 
-interface Era {
-  id: string;
-  name: string;
-  slug: string;
-  color: string | null;
-  startDate: number;
-  endDate: number;
-}
-
-interface TimelineConfig {
-  timelineMode: string;
-  timelineStart: number | null;
-  timelineEnd: number | null;
-  timelineLabelPrefix: string | null;
-  timelineLabelSuffix: string | null;
+/** Starting values for a new event, e.g. from a click on the gantt chart. */
+export interface NewEventDefaults {
+  /** An ISO date in standard mode; a display label in custom mode. */
+  date: string;
+  /** Custom mode only. */
+  dateValue?: number;
+  eraSlug?: string;
 }
 
 interface CreateTimelineEventDialogProps {
@@ -46,6 +46,13 @@ interface CreateTimelineEventDialogProps {
   onOpenChange: (open: boolean) => void;
   projectSlug: string;
   onCreated: (event: TimelineEvent) => void;
+  /**
+   * Starting date and era, e.g. from a click on the gantt chart. Read on
+   * mount only, so give the dialog a new `key` when they change.
+   */
+  defaults?: NewEventDefaults;
+  /** Starting name, e.g. text typed into a picker. Read on mount only. */
+  initialName?: string;
 }
 
 export function CreateTimelineEventDialog({
@@ -53,15 +60,19 @@ export function CreateTimelineEventDialog({
   onOpenChange,
   projectSlug,
   onCreated,
+  defaults,
+  initialName,
 }: CreateTimelineEventDialogProps) {
-  const [name, setName] = useState("");
-  const [date, setDate] = useState("");
+  const [name, setName] = useState(initialName ?? "");
+  const [date, setDate] = useState(defaults?.date ?? "");
   const [endDate, setEndDate] = useState("");
-  const [dateValue, setDateValue] = useState("");
+  const [dateValue, setDateValue] = useState(
+    defaults?.dateValue !== undefined ? String(defaults.dateValue) : "",
+  );
   const [endDateValue, setEndDateValue] = useState("");
   const [description, setDescription] = useState("");
   const [significance, setSignificance] = useState("moderate");
-  const [eraSlug, setEraSlug] = useState("");
+  const [eraSlug, setEraSlug] = useState(defaults?.eraSlug ?? "");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -163,8 +174,12 @@ export function CreateTimelineEventDialog({
       setSignificance("moderate");
       setEraSlug("");
       onCreated(event);
-    } catch {
-      setError("Failed to create event");
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? `Couldn't create the event: ${err.message}`
+          : "Couldn't create the event. Check your connection and try again.",
+      );
     } finally {
       setSubmitting(false);
     }
@@ -177,7 +192,7 @@ export function CreateTimelineEventDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className="sm:max-w-lg">
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>New timeline event</DialogTitle>
@@ -198,53 +213,37 @@ export function CreateTimelineEventDialog({
               />
             </div>
 
-            <div className="flex gap-4">
+            <div className="grid gap-4 sm:grid-cols-2">
               {isStandard ? (
                 <>
-                  <div className="flex-1 space-y-2">
+                  <div className="min-w-0 space-y-2">
                     <Label>Start date</Label>
                     <DatePicker
-                      value={date ? new Date(date) : undefined}
+                      value={isoDateToPickerValue(date)}
                       onChange={(d) =>
-                        setDate(d ? d.toISOString().slice(0, 10) : "")
+                        setDate(d ? formatIsoDate(d.getTime()) : "")
                       }
                       className="w-full"
-                      minYear={
-                        config?.timelineStart != null
-                          ? config.timelineStart
-                          : undefined
-                      }
-                      maxYear={
-                        config?.timelineEnd != null
-                          ? config.timelineEnd
-                          : undefined
-                      }
+                      minYear={config?.timelineStart ?? undefined}
+                      maxYear={config?.timelineEnd ?? undefined}
                     />
                   </div>
-                  <div className="flex-1 space-y-2">
+                  <div className="min-w-0 space-y-2">
                     <Label>
                       End date{" "}
-                      <span className="text-muted-foreground font-normal">
+                      <span className="font-normal text-muted-foreground">
                         (optional)
                       </span>
                     </Label>
                     <DatePicker
-                      value={endDate ? new Date(endDate) : undefined}
+                      value={isoDateToPickerValue(endDate)}
                       onChange={(d) =>
-                        setEndDate(d ? d.toISOString().slice(0, 10) : "")
+                        setEndDate(d ? formatIsoDate(d.getTime()) : "")
                       }
                       className="w-full"
                       placeholder="Single point"
-                      minYear={
-                        config?.timelineStart != null
-                          ? config.timelineStart
-                          : undefined
-                      }
-                      maxYear={
-                        config?.timelineEnd != null
-                          ? config.timelineEnd
-                          : undefined
-                      }
+                      minYear={config?.timelineStart ?? undefined}
+                      maxYear={config?.timelineEnd ?? undefined}
                     />
                   </div>
                 </>
@@ -252,7 +251,7 @@ export function CreateTimelineEventDialog({
                 <>
                   {hasCustomRange && (
                     <>
-                      <div className="w-28 space-y-2">
+                      <div className="min-w-0 space-y-2">
                         <Label htmlFor="te-datevalue">Start value</Label>
                         <Input
                           id="te-datevalue"
@@ -264,19 +263,24 @@ export function CreateTimelineEventDialog({
                           placeholder={`${config!.timelineStart}`}
                         />
                       </div>
-                      <div className="w-28 space-y-2">
-                        <Label htmlFor="te-enddatevalue">End value</Label>
+                      <div className="min-w-0 space-y-2">
+                        <Label htmlFor="te-enddatevalue">
+                          End value{" "}
+                          <span className="font-normal text-muted-foreground">
+                            (optional)
+                          </span>
+                        </Label>
                         <Input
                           id="te-enddatevalue"
                           type="number"
                           value={endDateValue}
                           onChange={(e) => setEndDateValue(e.target.value)}
-                          placeholder="Optional"
+                          placeholder="Single point"
                         />
                       </div>
                     </>
                   )}
-                  <div className="flex-1 space-y-2">
+                  <div className="min-w-0 space-y-2">
                     <Label htmlFor="te-date">Date label</Label>
                     <Input
                       id="te-date"
@@ -291,13 +295,14 @@ export function CreateTimelineEventDialog({
                   </div>
                 </>
               )}
-              <div className="space-y-2">
+              <div className="min-w-0 space-y-2">
                 <Label>Significance</Label>
                 <Select
+                  items={SIGNIFICANCE_LABELS}
                   value={significance}
                   onValueChange={(v) => v && setSignificance(v)}
                 >
-                  <SelectTrigger className="w-32">
+                  <SelectTrigger className="w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -308,36 +313,53 @@ export function CreateTimelineEventDialog({
                   </SelectContent>
                 </Select>
               </div>
-            </div>
 
-            {eras.length > 0 && (
-              <div className="space-y-2">
-                <Label>Era</Label>
-                <Select
-                  value={eraSlug}
-                  onValueChange={(v) => setEraSlug(v ?? "")}
+              {eras.length > 0 && (
+                // Pairs with Significance in standard mode; custom mode has an
+                // odd number of fields before it, so it takes a full row.
+                <div
+                  className={
+                    isStandard
+                      ? "min-w-0 space-y-2"
+                      : "min-w-0 space-y-2 sm:col-span-2"
+                  }
                 >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select era (optional)" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {eras.map((era) => (
-                      <SelectItem key={era.slug} value={era.slug}>
-                        <div className="flex items-center gap-2">
-                          {era.color && (
-                            <div
-                              className="h-2 w-2 rounded-full"
-                              style={{ backgroundColor: era.color }}
-                            />
-                          )}
-                          {era.name} ({era.startDate}–{era.endDate})
-                        </div>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
+                  <Label>Era</Label>
+                  <Select
+                    items={Object.fromEntries(
+                      eras.map((era) => [era.slug, era.name]),
+                    )}
+                    value={eraSlug}
+                    onValueChange={(v) => setEraSlug(v ?? "")}
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue placeholder="Select era (optional)" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={null}>None</SelectItem>
+                      {eras.map((era) => (
+                        <SelectItem key={era.slug} value={era.slug}>
+                          <div className="flex items-center gap-2">
+                            {era.color && (
+                              <div
+                                className="h-2 w-2 rounded-full"
+                                style={{ backgroundColor: era.color }}
+                              />
+                            )}
+                            {era.name}
+                            {config && (
+                              <span className="text-muted-foreground">
+                                {formatEraRange(era, config)}
+                              </span>
+                            )}
+                          </div>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+            </div>
 
             <div className="space-y-2">
               <Label htmlFor="te-desc">Description</Label>

@@ -5,9 +5,17 @@ import Link from "next/link";
 import { api } from "@/lib/api";
 import type { Relationship as FullRelationship } from "@loreum/types";
 import { EditRelationshipDialog } from "@/components/edit-relationship-dialog";
-import { Card, CardContent, CardHeader, CardTitle } from "@loreum/ui/card";
+import { WorkspaceSection } from "@/components/workspace/section";
 import { useParams } from "next/navigation";
-import { ReferenceTextarea } from "@/components/references/reference-textarea";
+import { RichTextField } from "@/components/workspace/rich-text-field";
+import {
+  EditableSection,
+  SectionEditButton,
+  SectionForm,
+  useSectionEdit,
+} from "@/components/workspace/section-edit";
+import { SignalPanel } from "@/components/signal-panel";
+import { EntityFacts, type FieldConfig } from "@/components/entity-facts";
 import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
 import {
   ArrowRight,
@@ -59,10 +67,6 @@ interface LoreArticleLink {
   };
 }
 
-interface TagLink {
-  tag: { id: string; name: string; color: string | null };
-}
-
 // ── Helper to merge source/target relationships ──
 
 export function mergeRelationships(
@@ -99,30 +103,6 @@ export function mergeRelationships(
       otherEntity: r.sourceEntity,
     }));
   return [...sourceRels, ...targetRels];
-}
-
-// ── Tags ──
-
-export function EntityTags({ tags }: { tags: TagLink[] }) {
-  if (!tags.length) return null;
-  return (
-    <div className="mt-3 flex flex-wrap gap-1.5">
-      {tags.map((et) => (
-        <span
-          key={et.tag.id}
-          className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs"
-        >
-          {et.tag.color && (
-            <div
-              className="h-2 w-2 rounded-full"
-              style={{ backgroundColor: et.tag.color }}
-            />
-          )}
-          {et.tag.name}
-        </span>
-      ))}
-    </div>
-  );
 }
 
 // ── Relationships ──
@@ -194,52 +174,48 @@ function RelationshipList({
 }) {
   if (!relationships.length) return null;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Network className="h-4 w-4" />
-          Relationships ({relationships.length})
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className="space-y-2">
-          {relationships.map((rel) => (
-            <div key={rel.id} className="rounded-md border p-3 text-sm">
-              {/*
-               * Two separate targets: the name goes to the other entity, the
-               * label opens this relationship. They used to share one link, so
-               * clicking the label navigated away instead of editing.
-               */}
-              <div className="flex items-center gap-2">
-                <Link
-                  href={`/projects/${projectSlug}/${TYPE_ROUTE[rel.otherEntity.type] ?? "entities"}/${rel.otherEntity.slug}`}
-                  className="font-medium hover:underline"
-                >
-                  {rel.otherEntity.name}
-                </Link>
-                {rel.bidirectional ? (
-                  <ArrowLeftRight className="h-3 w-3 shrink-0 text-muted-foreground" />
-                ) : (
-                  <ArrowRight className="h-3 w-3 shrink-0 text-muted-foreground" />
-                )}
-                <button
-                  type="button"
-                  onClick={() => onEdit(rel)}
-                  className="text-muted-foreground hover:text-foreground hover:underline"
-                >
-                  {rel.label}
-                </button>
-              </div>
-              {rel.description && (
-                <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-                  {rel.description}
-                </p>
+    <WorkspaceSection
+      title="Relationships"
+      icon={Network}
+      count={relationships.length}
+    >
+      <ul className="divide-y rounded-xl border">
+        {relationships.map((rel) => (
+          <li key={rel.id} className="px-4 py-3 text-sm">
+            {/*
+             * Two separate targets: the name goes to the other entity, the
+             * label opens this relationship. They used to share one link, so
+             * clicking the label navigated away instead of editing.
+             */}
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href={`/projects/${projectSlug}/${TYPE_ROUTE[rel.otherEntity.type] ?? "entities"}/${rel.otherEntity.slug}`}
+                className="font-medium underline decoration-border underline-offset-4 hover:decoration-signal"
+              >
+                {rel.otherEntity.name}
+              </Link>
+              {rel.bidirectional ? (
+                <ArrowLeftRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+              ) : (
+                <ArrowRight className="h-3 w-3 shrink-0 text-muted-foreground" />
               )}
+              <button
+                type="button"
+                onClick={() => onEdit(rel)}
+                className="rounded-md px-1.5 py-0.5 font-mono text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                {rel.label}
+              </button>
             </div>
-          ))}
-        </div>
-      </CardContent>
-    </Card>
+            {rel.description && (
+              <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                {rel.description}
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
+    </WorkspaceSection>
   );
 }
 
@@ -254,30 +230,23 @@ export function TimelineSection({
 }) {
   if (!events.length) return null;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Clock className="h-4 w-4" />
-          Timeline ({events.length})
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className="space-y-2">
-          {events.map((link) => (
+    <WorkspaceSection title="Timeline" icon={Clock} count={events.length}>
+      <ul className="divide-y rounded-xl border">
+        {events.map((link) => (
+          <li key={link.timelineEvent.id}>
             <Link
-              key={link.timelineEvent.id}
               href={`/projects/${projectSlug}/timeline`}
-              className="flex items-center justify-between rounded-md p-2 text-sm hover:bg-muted"
+              className="flex items-center justify-between gap-4 px-4 py-3 text-sm transition-colors hover:bg-muted/50"
             >
               <span className="font-medium">{link.timelineEvent.name}</span>
-              <span className="text-xs text-muted-foreground">
+              <span className="shrink-0 font-mono text-xs text-muted-foreground">
                 {link.timelineEvent.date}
               </span>
             </Link>
-          ))}
-        </div>
-      </CardContent>
-    </Card>
+          </li>
+        ))}
+      </ul>
+    </WorkspaceSection>
   );
 }
 
@@ -292,109 +261,159 @@ export function LoreSection({
 }) {
   if (!articles.length) return null;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <ScrollText className="h-4 w-4" />
-          Lore ({articles.length})
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className="space-y-2">
-          {articles.map((link) => (
+    <WorkspaceSection title="Lore" icon={ScrollText} count={articles.length}>
+      <ul className="divide-y rounded-xl border">
+        {articles.map((link) => (
+          <li key={link.loreArticle.id}>
             <Link
-              key={link.loreArticle.id}
               href={`/projects/${projectSlug}/lore/${link.loreArticle.slug}`}
-              className="flex items-center justify-between rounded-md p-2 text-sm hover:bg-muted"
+              className="flex items-center justify-between gap-4 px-4 py-3 text-sm transition-colors hover:bg-muted/50"
             >
               <span className="font-medium">{link.loreArticle.title}</span>
               {link.loreArticle.category && (
-                <span className="text-xs text-muted-foreground">
+                <span className="shrink-0 text-xs text-muted-foreground">
                   {link.loreArticle.category}
                 </span>
               )}
             </Link>
-          ))}
-        </div>
-      </CardContent>
-    </Card>
+          </li>
+        ))}
+      </ul>
+    </WorkspaceSection>
   );
 }
 
-// ── Rich text section (summary, description, backstory, secrets, notes) ──
+// ── Rich text section (description, backstory, secrets, notes, ...) ──
 
+/**
+ * One long-text field of a record as its own section, edited and saved on
+ * its own. Saves an emptied field as null.
+ */
 export function RichTextSection({
   title,
   value,
-  editing,
-  editValue,
-  onEditChange,
+  draftKey,
+  onSave,
   rows = 6,
   placeholder,
-  isSummary,
+  privateNote,
 }: {
   title: string;
   value: string | null;
-  editing: boolean;
-  editValue: string;
-  onEditChange: (v: string) => void;
+  /** From sectionDraftKey. */
+  draftKey: string;
+  onSave: (value: string | null) => Promise<void>;
   rows?: number;
   placeholder?: string;
-  isSummary?: boolean;
+  /** Marks content the public wiki never shows. */
+  privateNote?: string;
 }) {
   const { slug } = useParams<{ slug: string }>();
-
-  if (editing) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">{title}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <ReferenceTextarea
-            projectSlug={slug}
-            aria-label={title}
-            value={editValue}
-            onValueChange={onEditChange}
-            rows={rows}
-            placeholder={placeholder}
-          />
-          <p className="mt-1.5 text-xs text-muted-foreground">
-            Type [[ to link to a character, place, or anything else in this
-            world.
-          </p>
-        </CardContent>
-      </Card>
-    );
-  }
-
-  if (!value) return null;
-
-  if (isSummary) {
-    return (
-      <Card>
-        <CardContent>
-          <ProjectReferenceMarkdown
-            projectSlug={slug}
-            className="text-muted-foreground"
-          >
-            {value}
-          </ProjectReferenceMarkdown>
-        </CardContent>
-      </Card>
-    );
-  }
+  const section = useSectionEdit({
+    draftKey,
+    initial: value ?? "",
+    onSave: (edited) => onSave(edited.trim() || null),
+  });
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">{title}</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <ProjectReferenceMarkdown projectSlug={slug}>
+    <EditableSection
+      section={section}
+      title={title}
+      privateNote={privateNote}
+      form={
+        <RichTextField
+          projectSlug={slug}
+          label={title}
+          value={section.values}
+          onChange={section.setValues}
+          rows={rows}
+          placeholder={placeholder}
+        />
+      }
+    >
+      {value ? (
+        <ProjectReferenceMarkdown projectSlug={slug} className="max-w-[72ch]">
           {value}
         </ProjectReferenceMarkdown>
-      </CardContent>
-    </Card>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          No {title.toLowerCase()} yet.
+        </p>
+      )}
+    </EditableSection>
+  );
+}
+
+// ── Facts panel ──
+
+/**
+ * The rail panel of a record's built-in fields, with its Edit button in the
+ * panel's header. Saves every field of the panel, emptied ones as null.
+ * `children` (the custom fields) follow the facts inside the same panel.
+ */
+export function FactsPanel({
+  label,
+  fields,
+  values,
+  draftKey,
+  onSave,
+  extraRows,
+  children,
+}: {
+  /** Mono label on the panel, e.g. "Dossier". */
+  label: string;
+  fields: FieldConfig[];
+  /** Stored values keyed by field key. */
+  values: Record<string, string | null | undefined>;
+  /** From sectionDraftKey. */
+  draftKey: string;
+  onSave: (values: Record<string, string | null>) => Promise<void>;
+  extraRows?: React.ComponentProps<typeof EntityFacts>["extraRows"];
+  children?: React.ReactNode;
+}) {
+  const section = useSectionEdit<Record<string, string>>({
+    draftKey,
+    initial: Object.fromEntries(
+      fields.map((field) => [field.key, values[field.key] ?? ""]),
+    ),
+    onSave: (edited) =>
+      onSave(
+        Object.fromEntries(
+          fields.map((field) => [
+            field.key,
+            (edited[field.key] ?? "").trim() || null,
+          ]),
+        ),
+      ),
+  });
+
+  return (
+    <SignalPanel
+      label={label}
+      action={
+        <SectionEditButton section={section} label={label.toLowerCase()} />
+      }
+    >
+      {section.editing ? (
+        <SectionForm section={section} footerClassName="-mt-1 px-4 pb-4">
+          <EntityFacts
+            fields={fields}
+            values={section.values}
+            editing
+            onChange={(key, value) =>
+              section.setValues((current) => ({ ...current, [key]: value }))
+            }
+          />
+        </SectionForm>
+      ) : (
+        <EntityFacts
+          fields={fields}
+          values={values}
+          editing={false}
+          extraRows={extraRows}
+        />
+      )}
+      {children}
+    </SignalPanel>
   );
 }

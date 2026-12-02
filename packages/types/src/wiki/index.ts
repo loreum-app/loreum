@@ -1,9 +1,11 @@
 import type { EntityType, FieldDefinition } from "../entity-types";
+import type { GalleryImage } from "../images";
+import type { WorldCredit } from "../profiles";
 
 /*
  * Response shapes of the public wiki API (GET /worlds/:slug/...). Dates are
  * ISO strings on the wire. These are allow-listed read models: they never
- * carry secrets, voice notes, scene prose, style notes, or owner data.
+ * carry secrets, voice notes, scene prose, style notes, or owner account data.
  */
 
 export type WikiVisibility = "PUBLIC" | "UNLISTED";
@@ -17,6 +19,11 @@ export interface WikiEntityRef {
   imageUrl: string | null;
 }
 
+export type WikiGalleryImage = Pick<
+  GalleryImage,
+  "imageId" | "url" | "label" | "caption" | "isProfile" | "width" | "height"
+>;
+
 export interface WikiTag {
   id: string;
   name: string;
@@ -28,6 +35,7 @@ export interface WikiTypeNav {
   label: string;
   /** Custom item type slug, "none" for untyped items, null for built-in types. */
   itemTypeSlug: string | null;
+  /** The icon color chosen for the type; null for the default look. */
   color: string | null;
   count: number;
 }
@@ -39,6 +47,7 @@ export interface WikiOverview {
   description: string | null;
   visibility: WikiVisibility;
   updatedAt: string;
+  credit: WorldCredit;
   types: WikiTypeNav[];
   counts: {
     lore: number;
@@ -60,7 +69,12 @@ export interface WikiEntityListItem extends WikiEntityRef {
   location: { region: string | null; condition: string | null } | null;
   organization: { status: string | null; territory: string | null } | null;
   item: {
-    itemType: { name: string; slug: string; color: string | null } | null;
+    itemType: {
+      name: string;
+      slug: string;
+      icon: string | null;
+      color: string | null;
+    } | null;
   } | null;
   entityTags: { tag: WikiTag }[];
 }
@@ -85,6 +99,10 @@ export interface WikiEntityArticle extends Omit<
   notes: string | null;
   createdAt: string;
   fieldSchema: FieldDefinition[];
+  /** The entities that entity_ref field values point at, by id. */
+  fieldEntities: { id: string; name: string; slug: string; type: EntityType }[];
+  /** The entity's images in display order; `imageUrl` is the profile image's url. */
+  gallery: WikiGalleryImage[];
   character: {
     status: string | null;
     species: string | null;
@@ -115,6 +133,7 @@ export interface WikiEntityArticle extends Omit<
     itemType: {
       name: string;
       slug: string;
+      icon: string | null;
       color: string | null;
       fieldSchema: FieldDefinition[];
     } | null;
@@ -168,14 +187,22 @@ export interface WikiEntityArticle extends Omit<
   }[];
 }
 
+export interface WikiLoreCategory {
+  id: string;
+  name: string;
+  sortOrder: number;
+}
+
 export interface WikiLoreListItem {
   id: string;
   title: string;
   slug: string;
   category: string | null;
+  categoryId: string | null;
   excerpt: string | null;
   createdAt: string;
   updatedAt: string;
+  parentArticleId: string | null;
   parentArticle: { title: string; slug: string } | null;
   loreArticleTags: { tag: WikiTag }[];
   _count: { entities: number };
@@ -187,9 +214,12 @@ export interface WikiLoreArticle {
   slug: string;
   category: string | null;
   content: string;
+  infobox: { label: string; value: string }[];
   createdAt: string;
   updatedAt: string;
   parentArticle: { title: string; slug: string } | null;
+  /** Parent chain from the top-level article down to the direct parent. */
+  ancestors: { title: string; slug: string }[];
   childArticles: { title: string; slug: string; category: string | null }[];
   loreArticleTags: { tag: WikiTag }[];
   entities: { entity: WikiEntityRef }[];
@@ -297,7 +327,10 @@ export interface WikiPlotlineArticle {
   }[];
 }
 
-/** A work with chapters and scenes. Scene prose, style notes, and chapter notes are never included. */
+/**
+ * A work with chapters and scenes. Style notes and chapter notes are never
+ * included; scene prose and word counts only when publishManuscript is true.
+ */
 export interface WikiWorkArticle {
   id: string;
   title: string;
@@ -306,6 +339,7 @@ export interface WikiWorkArticle {
   status: string;
   chronologicalOrder: number;
   releaseOrder: number;
+  publishManuscript: boolean;
   chapters: {
     id: string;
     title: string;
@@ -323,6 +357,9 @@ export interface WikiWorkArticle {
       location: WikiEntityRef | null;
       timelineEvent: WikiEventRef | null;
       plotline: { name: string; slug: string } | null;
+      /** Present only when the work publishes its manuscript. */
+      content?: string | null;
+      wordCount?: number;
     }[];
   }[];
 }

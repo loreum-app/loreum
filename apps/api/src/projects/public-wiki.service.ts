@@ -1,13 +1,24 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
 import type { EntityType } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { ancestorsOf } from "../lore/lore.service";
+import { infoboxOf } from "../lore/infobox";
 import { ProjectsService } from "./projects.service";
+import {
+  readFieldSchema,
+  referencedEntityIds,
+} from "../entity-field-schemas/field-schema";
+import { EntityImageUrls } from "../images/entity-image-urls";
+import { galleryInclude } from "../images/gallery-view";
+import { worldCredit, worldCreditSelect } from "../profiles/profile-rules";
 
 /*
  * Read models for the public wiki. Everything here is readable by anyone with
  * the world's URL, so every select is an explicit allow-list: entity
- * `secrets`, character `voiceNotes`, scene prose and style notes, chapter
- * notes, and project settings never leave this file.
+ * `secrets`, character `voiceNotes`, scene style notes, chapter notes, and
+ * project settings never leave this file. Scene prose leaves it only for a
+ * work whose author turned on `publishManuscript`. The owner appears only as
+ * the world's resolved credit, built from their public profile.
  */
 
 const BUILT_IN_TYPES: { type: EntityType; label: string }[] = [
@@ -33,7 +44,9 @@ const entityListSelect = {
   organization: { select: { status: true, territory: true } },
   item: {
     select: {
-      itemType: { select: { name: true, slug: true, color: true } },
+      itemType: {
+        select: { name: true, slug: true, icon: true, color: true },
+      },
     },
   },
   entityTags: {
@@ -60,6 +73,16 @@ const entityArticleSelect = {
   backstory: true,
   notes: true,
   createdAt: true,
+  gallery: {
+    orderBy: galleryInclude.orderBy,
+    select: {
+      imageId: true,
+      label: true,
+      caption: true,
+      isProfile: true,
+      image: { select: { width: true, height: true } },
+    },
+  },
   character: {
     select: {
       status: true,
@@ -98,7 +121,13 @@ const entityArticleSelect = {
     select: {
       fields: true,
       itemType: {
-        select: { name: true, slug: true, color: true, fieldSchema: true },
+        select: {
+          name: true,
+          slug: true,
+          icon: true,
+          color: true,
+          fieldSchema: true,
+        },
       },
     },
   },
@@ -137,7 +166,12 @@ const entityArticleSelect = {
   loreArticleEntities: {
     select: {
       loreArticle: {
-        select: { id: true, title: true, slug: true, category: true },
+        select: {
+          id: true,
+          title: true,
+          slug: true,
+          category: { select: { name: true } },
+        },
       },
     },
   },
@@ -197,6 +231,7 @@ export class PublicWikiService {
   constructor(
     private prisma: PrismaService,
     private projects: ProjectsService,
+    private imageUrls: EntityImageUrls,
   ) {}
 
   /** World identity plus everything the wiki's navigation needs. */
@@ -204,11 +239,26 @@ export class PublicWikiService {
     const project = await this.projects.findPublicBySlug(slug);
     const projectId = project.id;
 
-    const [byType, itemTypes, untypedItems, counts] = await Promise.all([
+    const [
+      creditSource,
+      byType,
+      builtInLooks,
+      itemTypes,
+      untypedItems,
+      counts,
+    ] = await Promise.all([
+      this.prisma.project.findUniqueOrThrow({
+        where: { id: projectId },
+        select: worldCreditSelect,
+      }),
       this.prisma.entity.groupBy({
         by: ["type"],
         where: { projectId },
         _count: { _all: true },
+      }),
+      this.prisma.builtInTypeAppearance.findMany({
+        where: { projectId },
+        select: { entityType: true, color: true },
       }),
       this.prisma.itemType.findMany({
         where: { projectId },
@@ -241,7 +291,8 @@ export class PublicWikiService {
         type,
         label,
         itemTypeSlug: null as string | null,
-        color: null as string | null,
+        color:
+          builtInLooks.find((look) => look.entityType === type)?.color ?? null,
         count: countFor(type),
       })),
       ...itemTypes.map((itemType) => ({
@@ -272,6 +323,7 @@ export class PublicWikiService {
       description: project.description,
       visibility: project.visibility,
       updatedAt: project.updatedAt,
+      credit: worldCredit(creditSource, (id) => this.imageUrls.urlFor(id)),
       types,
       counts: { lore, events, eras, relationships, plotlines, works },
     };
@@ -279,7 +331,7 @@ export class PublicWikiService {
 
   async listEntities(slug: string, filter: EntityListFilter) {
     const project = await this.projects.findPublicBySlug(slug);
-    return this.prisma.entity.findMany({
+    const entities = await this.prisma.entity.findMany({
       where: {
         projectId: project.id,
         ...(filter.type ? { type: filter.type as EntityType } : {}),
@@ -292,6 +344,7 @@ export class PublicWikiService {
       orderBy: { name: "asc" },
       select: entityListSelect,
     });
+    return this.imageUrls.resolve(entities);
   }
 
   async entityArticle(slug: string, entitySlug: string) {
@@ -317,8 +370,41 @@ export class PublicWikiService {
             select: { fieldSchema: true },
           });
 
-    return {
-      ...entity,
+    const fieldSchema = readFieldSchema(
+      entity.type === "ITEM"
+        ? entity.item?.itemType?.fieldSchema
+        : builtInSchema?.fieldSchema,
+    );
+    const fieldValues = jsonObject(
+      entity.character?.customFields ??
+        entity.location?.customFields ??
+        entity.organization?.customFields ??
+        entity.item?.fields,
+    );
+    // entity_ref values are stored as ids; the infobox links them by name.
+    const refIds = referencedEntityIds(fieldSchema, fieldValues);
+    const fieldEntities = refIds.length
+      ? await this.prisma.entity.findMany({
+          where: { projectId: project.id, id: { in: refIds } },
+          select: { id: true, name: true, slug: true, type: true },
+        })
+      : [];
+
+    const { gallery, ...rest } = entity;
+    return this.imageUrls.resolve({
+      ...rest,
+      gallery: gallery.map(({ image, ...entry }) => ({
+        ...entry,
+        url: this.imageUrls.urlFor(entry.imageId),
+        width: image.width,
+        height: image.height,
+      })),
+      loreArticleEntities: entity.loreArticleEntities.map((link) => ({
+        loreArticle: {
+          ...link.loreArticle,
+          category: link.loreArticle.category?.name ?? null,
+        },
+      })),
       character: entity.character && {
         ...entity.character,
         customFields: jsonObject(entity.character.customFields),
@@ -335,11 +421,9 @@ export class PublicWikiService {
         ...entity.item,
         fields: jsonObject(entity.item.fields),
       },
-      fieldSchema:
-        entity.type === "ITEM"
-          ? (entity.item?.itemType?.fieldSchema ?? [])
-          : (builtInSchema?.fieldSchema ?? []),
-    };
+      fieldSchema,
+      fieldEntities,
+    });
   }
 
   async listLore(slug: string) {
@@ -351,10 +435,12 @@ export class PublicWikiService {
         id: true,
         title: true,
         slug: true,
-        category: true,
+        categoryId: true,
+        category: { select: { name: true } },
         content: true,
         createdAt: true,
         updatedAt: true,
+        parentArticleId: true,
         parentArticle: { select: { title: true, slug: true } },
         loreArticleTags: {
           select: { tag: { select: { id: true, name: true, color: true } } },
@@ -362,10 +448,21 @@ export class PublicWikiService {
         _count: { select: { entities: true } },
       },
     });
-    return articles.map(({ content, ...article }) => ({
+    return articles.map(({ content, category, ...article }) => ({
       ...article,
+      category: category?.name ?? null,
       excerpt: excerpt(content),
     }));
+  }
+
+  /** The categories that order a public world's lore index. */
+  async listLoreCategories(slug: string) {
+    const project = await this.projects.findPublicBySlug(slug);
+    return this.prisma.loreCategory.findMany({
+      where: { projectId: project.id },
+      orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+      select: { id: true, name: true, sortOrder: true },
+    });
   }
 
   async loreArticle(slug: string, loreSlug: string) {
@@ -376,14 +473,20 @@ export class PublicWikiService {
         id: true,
         title: true,
         slug: true,
-        category: true,
+        category: { select: { name: true } },
         content: true,
+        infobox: true,
         createdAt: true,
         updatedAt: true,
+        parentArticleId: true,
         parentArticle: { select: { title: true, slug: true } },
         childArticles: {
           orderBy: { title: "asc" },
-          select: { title: true, slug: true, category: true },
+          select: {
+            title: true,
+            slug: true,
+            category: { select: { name: true } },
+          },
         },
         loreArticleTags: {
           select: { tag: { select: { id: true, name: true, color: true } } },
@@ -392,7 +495,19 @@ export class PublicWikiService {
       },
     });
     if (!article) throw new NotFoundException("Lore article not found");
-    return article;
+    const { parentArticleId, category, infobox, childArticles, ...rest } =
+      article;
+    const ancestors = await ancestorsOf(this.prisma, parentArticleId);
+    return this.imageUrls.resolve({
+      ...rest,
+      category: category?.name ?? null,
+      infobox: infoboxOf(infobox),
+      ancestors: ancestors.map(({ title, slug }) => ({ title, slug })),
+      childArticles: childArticles.map((child) => ({
+        ...child,
+        category: child.category?.name ?? null,
+      })),
+    });
   }
 
   async storyboard(slug: string) {
@@ -455,7 +570,7 @@ export class PublicWikiService {
         },
       }),
     ]);
-    return { plotlines, works };
+    return this.imageUrls.resolve({ plotlines, works });
   }
 
   async plotlineArticle(slug: string, plotlineSlug: string) {
@@ -490,10 +605,14 @@ export class PublicWikiService {
       },
     });
     if (!plotline) throw new NotFoundException("Plotline not found");
-    return plotline;
+    return this.imageUrls.resolve(plotline);
   }
 
-  /** A work with its chapters and scenes. Scene prose, scene style notes, and chapter notes are never selected. */
+  /**
+   * A work with its chapters and scenes. Scene style notes and chapter notes
+   * are never selected; scene prose and word counts only when the work
+   * publishes its manuscript.
+   */
   async workArticle(slug: string, workSlug: string) {
     const project = await this.projects.findPublicBySlug(slug);
     const work = await this.prisma.work.findFirst({
@@ -506,6 +625,7 @@ export class PublicWikiService {
         status: true,
         chronologicalOrder: true,
         releaseOrder: true,
+        publishManuscript: true,
         chapters: {
           orderBy: { sequenceNumber: "asc" },
           select: {
@@ -536,7 +656,27 @@ export class PublicWikiService {
       },
     });
     if (!work) throw new NotFoundException("Work not found");
-    return work;
+    if (!work.publishManuscript) return this.imageUrls.resolve(work);
+
+    const prose = new Map(
+      (
+        await this.prisma.scene.findMany({
+          where: { chapter: { workId: work.id } },
+          select: { id: true, content: true, wordCount: true },
+        })
+      ).map((scene) => [scene.id, scene]),
+    );
+    return this.imageUrls.resolve({
+      ...work,
+      chapters: work.chapters.map((chapter) => ({
+        ...chapter,
+        scenes: chapter.scenes.map((scene) => ({
+          ...scene,
+          content: prose.get(scene.id)?.content ?? null,
+          wordCount: prose.get(scene.id)?.wordCount ?? 0,
+        })),
+      })),
+    });
   }
 
   /**
@@ -563,7 +703,7 @@ export class PublicWikiService {
             id: true,
             title: true,
             slug: true,
-            category: true,
+            category: { select: { name: true } },
             content: true,
           },
         }),
@@ -604,7 +744,7 @@ export class PublicWikiService {
         }),
       ]);
 
-    return [
+    return this.imageUrls.resolve([
       ...entities.map((entity) => ({
         kind: "entity" as const,
         id: entity.id,
@@ -620,7 +760,7 @@ export class PublicWikiService {
         id: article.id,
         slug: article.slug,
         title: article.title,
-        label: article.category,
+        label: article.category?.name ?? null,
         summary: excerpt(article.content, 160),
       })),
       ...events.map((event) => ({
@@ -652,6 +792,6 @@ export class PublicWikiService {
         label: `${scene.chapter.work.title}, chapter ${scene.chapter.sequenceNumber}`,
         summary: excerpt(scene.description, 160),
       })),
-    ];
+    ]);
   }
 }

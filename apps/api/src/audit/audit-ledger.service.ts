@@ -9,6 +9,15 @@ import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { AuditContext } from "./audit.types";
+import type { FieldDefinition } from "@loreum/types";
+import { readFieldSchema } from "../entity-field-schemas/field-schema";
+import {
+  DescribableEntry,
+  DescribeContext,
+  describeEntry,
+  EntryDescription,
+  entityRefValues,
+} from "./describe-entry";
 import { referenceKey } from "@loreum/references";
 import {
   isPrefixSafeTypeName,
@@ -34,12 +43,14 @@ import {
   compactForStorage,
   deleteCreated,
   expandStored,
+  isOutlineModel,
   isReversible,
   LedgerModel,
   lockRecord,
   lockRenames,
   RecordSnapshot,
   restoreDeleted,
+  restoreOutline,
   restoreUpdated,
   StoredRestore,
   Table,
@@ -63,6 +74,12 @@ export interface LedgerRecordInput {
    * rewrites it caused. The group's first entry carries its own id here.
    */
   operationId?: string;
+  /**
+   * Starts a group with this entry, for an action that changes several
+   * records (moving an era moves its events). Pass the id `record` returns
+   * as `operationId` on the other entries; undoing this entry undoes them all.
+   */
+  opensOperation?: boolean;
 }
 
 /**
@@ -93,7 +110,12 @@ export interface LedgerWriter {
       newName?: string;
     },
   ): Promise<RecordSnapshot | null>;
-  record(input: LedgerRecordInput): Promise<void>;
+  /**
+   * Appends the entry. Resolves to the id of the group the entry belongs to
+   * (its own id when it opens one or is a rename), or undefined when it
+   * belongs to none or nothing was recorded.
+   */
+  record(input: LedgerRecordInput): Promise<string | undefined>;
 }
 
 interface FindOptions {
@@ -194,7 +216,7 @@ export class AuditLedgerService {
           if (audit) {
             const id = await this.appendEntry(tx, input, audit);
             touchedProjects.add(input.projectId);
-            if (rename && !operationId) {
+            if ((rename || input.opensOperation) && !operationId) {
               operationId = id;
               await tx.ledgerEntry.update({
                 where: { id },
@@ -213,6 +235,7 @@ export class AuditLedgerService {
           if (rename) {
             await this.rewriteReferences(tx, ledger, rename, operationId);
           }
+          return operationId;
         },
       };
       return work(tx, ledger);
@@ -257,7 +280,7 @@ export class AuditLedgerService {
         targetId: input.targetId,
         beforeData: json(beforeView),
         afterData: json(viewOf(after)),
-        restoreData: restoreDataFor(input.operation, before, beforeView),
+        restoreData: restoreDataFor(input.operation, before, beforeView, after),
         reversible,
         actorType: actor.type,
         actorId: actor.id,
@@ -268,8 +291,60 @@ export class AuditLedgerService {
     return created.id;
   }
 
+  /**
+   * Which of a project's entries its plan keeps: the newest
+   * `min(max, max(floor, entries inside the time window))`. That is always a
+   * run of the newest entries, so it is expressed as "at or after the oldest
+   * kept entry" in (createdAt, id) order, the order history is listed in.
+   * Entries outside it are hidden and cannot be undone even before the prune
+   * that deletes them has run, so the rule is exact. Returns null when every
+   * entry is kept.
+   */
+  private async retainedFilter(
+    projectId: string,
+  ): Promise<Prisma.LedgerEntryWhereInput | null> {
+    const project = await this.prisma.project.findUnique({
+      where: { id: projectId },
+      select: { ownerId: true },
+    });
+    if (!project) throw new NotFoundException("Project not found");
+    const { historyRetentionDays, minHistoryEntries, maxHistoryEntries } =
+      await this.entitlements.limits(project.ownerId);
+
+    const windowStart = new Date(Date.now() - historyRetentionDays * DAY_MS);
+    const inWindow = await this.prisma.ledgerEntry.count({
+      where: { projectId, createdAt: { gte: windowStart } },
+    });
+    const keep = Math.min(
+      maxHistoryEntries,
+      Math.max(minHistoryEntries, inWindow),
+    );
+    const oldestKept = await this.prisma.ledgerEntry.findFirst({
+      where: { projectId },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      skip: keep - 1,
+      select: { createdAt: true, id: true },
+    });
+    if (!oldestKept) return null;
+    const anyOlder = await this.prisma.ledgerEntry.findFirst({
+      where: { projectId, ...olderThan(oldestKept) },
+      select: { id: true },
+    });
+    if (!anyOlder) return null;
+    return {
+      OR: [
+        { createdAt: { gt: oldestKept.createdAt } },
+        { createdAt: oldestKept.createdAt, id: { gte: oldestKept.id } },
+      ],
+    };
+  }
+
   async findByProject(projectId: string, options?: FindOptions) {
-    const where: Prisma.LedgerEntryWhereInput = { projectId };
+    const retained = await this.retainedFilter(projectId);
+    const where: Prisma.LedgerEntryWhereInput = {
+      projectId,
+      ...(retained && { AND: [retained] }),
+    };
     if (options?.targetModel) where.targetModel = options.targetModel;
     if (options?.targetId) where.targetId = options.targetId;
 
@@ -284,16 +359,61 @@ export class AuditLedgerService {
       this.prisma.ledgerEntry.count({ where }),
     ]);
 
-    return { entries, total };
+    return { entries: await this.describe(projectId, entries), total };
   }
 
   async findById(projectId: string, id: string) {
+    const retained = await this.retainedFilter(projectId);
     const entry = await this.prisma.ledgerEntry.findFirst({
-      where: { id, projectId },
+      where: { id, projectId, ...(retained && { AND: [retained] }) },
       omit: { restoreData: true },
     });
     if (!entry) throw new NotFoundException("Ledger entry not found");
-    return entry;
+    const [described] = await this.describe(projectId, [entry]);
+    return described!;
+  }
+
+  /** Adds each entry's record, summary, and field changes (see describeEntry). */
+  private async describe<T extends DescribableEntry>(
+    projectId: string,
+    entries: T[],
+  ): Promise<Array<T & EntryDescription>> {
+    if (entries.length === 0) return [];
+    const [builtIn, itemTypes] = await Promise.all([
+      this.prisma.entityFieldSchema.findMany({
+        where: { projectId },
+        select: { entityType: true, fieldSchema: true },
+      }),
+      this.prisma.itemType.findMany({
+        where: { projectId },
+        select: { id: true, fieldSchema: true },
+      }),
+    ]);
+    const fieldSchemas = new Map<string, FieldDefinition[]>([
+      ...builtIn.map(
+        (s) => [s.entityType, readFieldSchema(s.fieldSchema)] as const,
+      ),
+      ...itemTypes.map((t) => [t.id, readFieldSchema(t.fieldSchema)] as const),
+    ]);
+
+    const referenced = new Set<string>();
+    for (const entry of entries) {
+      for (const id of entityRefValues(entry, fieldSchemas)) referenced.add(id);
+    }
+    const entities = referenced.size
+      ? await this.prisma.entity.findMany({
+          where: { projectId, id: { in: [...referenced] } },
+          select: { id: true, name: true },
+        })
+      : [];
+    const context: DescribeContext = {
+      fieldSchemas,
+      entityNames: new Map(entities.map((e) => [e.id, e.name])),
+    };
+    return entries.map((entry) => ({
+      ...entry,
+      ...describeEntry(entry, context),
+    }));
   }
 
   /**
@@ -304,9 +424,14 @@ export class AuditLedgerService {
    * reference rewrites); every part is checked before anything changes.
    */
   async undo(projectId: string, entryId: string, actor: AuditContext) {
+    const retained = await this.retainedFilter(projectId);
     return this.transact(actor, async (tx) => {
       const found = await tx.ledgerEntry.findFirst({
-        where: { id: entryId, projectId },
+        where: {
+          id: entryId,
+          projectId,
+          ...(retained && { AND: [retained] }),
+        },
         select: { targetModel: true, targetId: true, operationId: true },
       });
       if (!found) throw new NotFoundException("Ledger entry not found");
@@ -314,9 +439,22 @@ export class AuditLedgerService {
       // so it queues behind other renames the same way.
       if (found.operationId === entryId) await lockRenames(tx, projectId);
 
-      // Waits for any write or undo in flight on this record, so the checks
-      // below see its committed result.
-      await lockRecord(tx, refOf(projectId, found));
+      // Waits for any write or undo in flight on the records this undo
+      // changes, so the checks below see their committed results. An
+      // operation's entries were all written in one transaction and never
+      // change, so they can be read before locking; locking them all up
+      // front, in the order writes use, keeps the undo from deadlocking
+      // with a write that holds one of them.
+      const members =
+        found.operationId === entryId
+          ? await tx.ledgerEntry.findMany({
+              where: { projectId, operationId: entryId, id: { not: entryId } },
+              select: { targetModel: true, targetId: true },
+            })
+          : [];
+      for (const ref of [found, ...members].sort(compareLockOrder)) {
+        await lockRecord(tx, refOf(projectId, ref));
+      }
       const entry = await tx.ledgerEntry.findFirstOrThrow({
         where: { id: entryId, projectId },
       });
@@ -335,9 +473,6 @@ export class AuditLedgerService {
               orderBy: { targetId: "asc" },
             })
           : [];
-      for (const member of group) {
-        await lockRecord(tx, refOf(projectId, member));
-      }
 
       await assertNoLaterChange(tx, entry, entry.operationId, null);
       for (const member of group) {
@@ -409,36 +544,70 @@ export class AuditLedgerService {
   }
 
   /**
-   * Keeps the newest entries up to the plan's cap. A single statement keyed on
-   * the cap (not on a count taken earlier) is safe to run concurrently: a
-   * second run finds nothing past the cap to delete.
+   * Prunes every project that has history. Writes already prune their own
+   * project; this catches projects nobody has written to, whose entries age
+   * out of the window without a write to trigger it. One project at a time,
+   * so a failure in one is logged and the rest still run.
    */
-  private async pruneForProject(projectId: string) {
-    const project = await this.prisma.project.findUnique({
-      where: { id: projectId },
-      select: { ownerId: true },
+  async pruneAllProjects(): Promise<{ projects: number; pruned: number }> {
+    const projects = await this.prisma.ledgerEntry.findMany({
+      distinct: ["projectId"],
+      select: { projectId: true },
     });
-    if (!project) return;
+    let pruned = 0;
+    for (const { projectId } of projects) {
+      try {
+        pruned += await this.pruneForProject(projectId);
+      } catch (err) {
+        this.logger.warn(
+          `Ledger prune failed for project ${projectId}: ${(err as Error).message}`,
+        );
+      }
+    }
+    return { projects: projects.length, pruned };
+  }
 
-    const { maxLedgerEntries } = await this.entitlements.limits(
-      project.ownerId,
-    );
-
-    const pruned = await this.prisma.$executeRaw`
-      DELETE FROM "ledger_entries"
-      WHERE "id" IN (
-        SELECT "id" FROM "ledger_entries"
-        WHERE "projectId" = ${projectId}
-        ORDER BY "createdAt" DESC, "id" DESC
-        OFFSET ${maxLedgerEntries}
-      )
-    `;
+  /**
+   * Deletes the entries the plan no longer keeps (see retainedFilter). Keyed
+   * on the oldest kept entry, so concurrent runs are safe: entries written
+   * meanwhile are newer and kept, and a second run finds nothing to delete.
+   * Reads already hide these entries, so how promptly this runs affects
+   * storage, not what users see.
+   */
+  async pruneForProject(projectId: string) {
+    let retained: Prisma.LedgerEntryWhereInput | null;
+    try {
+      retained = await this.retainedFilter(projectId);
+    } catch (err) {
+      if (err instanceof NotFoundException) return 0;
+      throw err;
+    }
+    if (!retained) return 0;
+    const { count: pruned } = await this.prisma.ledgerEntry.deleteMany({
+      where: { projectId, NOT: retained },
+    });
     if (pruned > 0) {
       this.logger.log(
         `Pruned ${pruned} ledger entries for project ${projectId}`,
       );
     }
+    return pruned;
   }
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Entries strictly before `entry` in (createdAt, id) order. */
+function olderThan(entry: {
+  createdAt: Date;
+  id: string;
+}): Prisma.LedgerEntryWhereInput {
+  return {
+    OR: [
+      { createdAt: { lt: entry.createdAt } },
+      { createdAt: entry.createdAt, id: { lt: entry.id } },
+    ],
+  };
 }
 
 /**
@@ -450,8 +619,16 @@ function restoreDataFor(
   operation: LedgerChange,
   before: RecordSnapshot | null,
   beforeView: Record<string, unknown> | null,
+  after: RecordSnapshot | null,
 ): Prisma.InputJsonValue | typeof Prisma.DbNull {
   if (operation === "CREATE" || !before) return Prisma.DbNull;
+  if (isOutlineModel(before.model)) {
+    // An outline undo checks the order is still the one this change made.
+    return {
+      ...before,
+      expectedRows: after?.rows ?? {},
+    } as unknown as Prisma.InputJsonValue;
+  }
   return compactForStorage(
     before,
     beforeView,
@@ -501,6 +678,25 @@ function refOf(
     model: entry.targetModel as LedgerModel,
     targetId: entry.targetId,
   };
+}
+
+/**
+ * The order a transaction locks several records in: an era's events before
+ * the era, then by id. Every write that locks an era and its events (event
+ * edits that grow an era, era moves and deletes) takes them in this order,
+ * so two such transactions never wait on each other in a cycle.
+ */
+const LOCK_RANK: Partial<Record<string, number>> = { Era: 1 };
+
+export function compareLockOrder(
+  a: { targetModel: string; targetId: string },
+  b: { targetModel: string; targetId: string },
+): number {
+  return (
+    (LOCK_RANK[a.targetModel] ?? 0) - (LOCK_RANK[b.targetModel] ?? 0) ||
+    a.targetModel.localeCompare(b.targetModel) ||
+    (a.targetId < b.targetId ? -1 : a.targetId > b.targetId ? 1 : 0)
+  );
 }
 
 function assertUndoable(entry: EntryRow): void {
@@ -599,13 +795,20 @@ async function reverseEntry(tx: Tx, entry: EntryRow, actor: AuditContext) {
       await deleteCreated(tx, current);
       break;
     case "UPDATE":
-      await restoreUpdated(tx, restore!);
+      if (isOutlineModel(entry.targetModel)) {
+        await restoreOutline(tx, ref, restore!);
+      } else {
+        await restoreUpdated(tx, restore!);
+      }
       break;
     case "DELETE":
       await restoreDeleted(tx, restore!);
       break;
   }
-  if (restore) await reindexRestored(tx, entry.projectId, restore);
+  // An outline restore moves records without changing their text.
+  if (restore && !isOutlineModel(entry.targetModel)) {
+    await reindexRestored(tx, entry.projectId, restore);
+  }
 
   return tx.ledgerEntry.update({
     where: { id: undoEntry.id },

@@ -132,12 +132,15 @@ describe("Public wiki (integration)", () => {
       },
     });
 
+    const history = await prisma.loreCategory.create({
+      data: { projectId: p, name: "History", sortOrder: 0 },
+    });
     const lore = await prisma.loreArticle.create({
       data: {
         projectId: p,
         title: "The Flood of Glass",
         slug: "the-flood-of-glass",
-        category: "History",
+        categoryId: history.id,
         content: "## The rising\n\nThe western sea rose and **did not fall**.",
       },
     });
@@ -224,6 +227,7 @@ describe("Public wiki (integration)", () => {
         "/worlds/ashen-reach/entities/ilsa-vane",
         "/worlds/ashen-reach/lore",
         "/worlds/ashen-reach/lore/the-flood-of-glass",
+        "/worlds/ashen-reach/lore-categories",
         "/worlds/ashen-reach/timeline",
         "/worlds/ashen-reach/relationships",
         "/worlds/ashen-reach/storyboard",
@@ -247,6 +251,7 @@ describe("Public wiki (integration)", () => {
           "/worlds/ashen-reach/entities/cartographers-guild",
           "/worlds/ashen-reach/lore",
           "/worlds/ashen-reach/lore/the-flood-of-glass",
+          "/worlds/ashen-reach/lore-categories",
           "/worlds/ashen-reach/timeline",
           "/worlds/ashen-reach/relationships",
           "/worlds/ashen-reach/storyboard",
@@ -436,6 +441,51 @@ describe("Public wiki (integration)", () => {
       expect(res.body.chapters[0].scenes[0]).not.toHaveProperty("styleNotes");
     });
 
+    it("keeps manuscript prose private by default, even when the world is public", async () => {
+      await seedWorld("PUBLIC");
+      const res = await get(
+        "/worlds/ashen-reach/works/the-cartographers-daughter",
+      ).expect(200);
+      expect(res.body.publishManuscript).toBe(false);
+      expect(JSON.stringify(res.body)).not.toContain(
+        "Private manuscript prose",
+      );
+      expect(res.body.chapters[0].scenes[0]).not.toHaveProperty("wordCount");
+    });
+
+    it("serves the prose and word count of a work that publishes its manuscript, still without style notes", async () => {
+      await seedWorld("PUBLIC");
+      await prisma.work.update({
+        where: {
+          projectId_slug: {
+            projectId: (
+              await prisma.project.findFirstOrThrow({
+                where: { slug: "ashen-reach" },
+              })
+            ).id,
+            slug: "the-cartographers-daughter",
+          },
+        },
+        data: { publishManuscript: true },
+      });
+      await prisma.scene.updateMany({
+        where: { title: "A price in salt" },
+        data: { wordCount: 3 },
+      });
+
+      const res = await get(
+        "/worlds/ashen-reach/works/the-cartographers-daughter",
+      ).expect(200);
+      expect(res.body.publishManuscript).toBe(true);
+      expect(res.body.chapters[0].scenes[0]).toMatchObject({
+        title: "A price in salt",
+        content: "Private manuscript prose",
+        wordCount: 3,
+      });
+      expect(res.body.chapters[0].scenes[0]).not.toHaveProperty("styleNotes");
+      expect(res.body.chapters[0]).not.toHaveProperty("notes");
+    });
+
     it("returns 404 for a work the world doesn't have", async () => {
       await seedWorld("PUBLIC");
       await get("/worlds/ashen-reach/works/no-such-book").expect(404);
@@ -620,9 +670,16 @@ describe("Public wiki (integration)", () => {
             `${r.label}:${r.targetEntity.slug}`,
         ),
       ).toEqual(["member of:cartographers-guild"]);
-      expect(res.body.loreArticleEntities[0].loreArticle.slug).toBe(
-        "the-flood-of-glass",
-      );
+      expect(res.body.loreArticleEntities).toEqual([
+        {
+          loreArticle: {
+            id: expect.any(String),
+            title: "The Flood of Glass",
+            slug: "the-flood-of-glass",
+            category: "History",
+          },
+        },
+      ]);
       expect(res.body.timelineEventEntities[0].timelineEvent.name).toBe(
         "Ilsa charts the coast",
       );
@@ -654,9 +711,141 @@ describe("Public wiki (integration)", () => {
       ).toEqual(["the-unmapped-sea:The sealed atlas"]);
     });
 
+    it("names the entities that entity reference fields point at, and nothing else", async () => {
+      await seedWorld("PUBLIC");
+      const ilsa = await prisma.entity.findFirstOrThrow({
+        where: { slug: "ilsa-vane" },
+      });
+      const lantern = await prisma.entity.findFirstOrThrow({
+        where: { slug: "the-lantern" },
+        include: { item: true },
+      });
+      await prisma.itemType.update({
+        where: { id: lantern.item!.itemTypeId! },
+        data: {
+          fieldSchema: [
+            { key: "captain", label: "Captain", type: "entity_ref" },
+            { key: "berth", label: "Berth", type: "text" },
+          ],
+        },
+      });
+      await prisma.item.update({
+        where: { entityId: lantern.id },
+        data: { fields: { captain: ilsa.id, berth: "Saltmere" } },
+      });
+
+      const res = await get("/worlds/ashen-reach/entities/the-lantern").expect(
+        200,
+      );
+
+      expect(res.body.fieldEntities).toEqual([
+        {
+          id: ilsa.id,
+          name: "Ilsa Vane",
+          slug: "ilsa-vane",
+          type: "CHARACTER",
+        },
+      ]);
+    });
+
     it("returns 404 for an entity that doesn't exist", async () => {
       await seedWorld("PUBLIC");
       await get("/worlds/ashen-reach/entities/nobody").expect(404);
+    });
+  });
+
+  describe("lore", () => {
+    async function seedLoreTree() {
+      const project = await seedWorld("PUBLIC");
+      const flood = await prisma.loreArticle.findFirstOrThrow({
+        where: { projectId: project.id, slug: "the-flood-of-glass" },
+      });
+      const religion = await prisma.loreCategory.create({
+        data: { projectId: project.id, name: "Religion", sortOrder: 1 },
+      });
+      await prisma.loreCategory.update({
+        where: { projectId_name: { projectId: project.id, name: "History" } },
+        data: { sortOrder: 2 },
+      });
+      const aftermath = await prisma.loreArticle.create({
+        data: {
+          projectId: project.id,
+          title: "The Aftermath",
+          slug: "the-aftermath",
+          content: "Salt in every well.",
+          parentArticleId: flood.id,
+          categoryId: religion.id,
+          infobox: [{ label: "Duration", value: "Forty years" }],
+        },
+      });
+      await prisma.loreArticle.create({
+        data: {
+          projectId: project.id,
+          title: "Salt Prayers",
+          slug: "salt-prayers",
+          content: "Said at low tide.",
+          parentArticleId: aftermath.id,
+        },
+      });
+    }
+
+    it("lists categories in their set order", async () => {
+      await seedLoreTree();
+
+      const res = await get("/worlds/ashen-reach/lore-categories").expect(200);
+
+      expect(res.body).toEqual([
+        { id: expect.any(String), name: "Religion", sortOrder: 1 },
+        { id: expect.any(String), name: "History", sortOrder: 2 },
+      ]);
+    });
+
+    it("lists articles with their category and parent for the index tree", async () => {
+      await seedLoreTree();
+
+      const res = await get("/worlds/ashen-reach/lore").expect(200);
+
+      expect(
+        res.body.map(
+          (a: {
+            slug: string;
+            category: string | null;
+            parentArticle: { slug: string } | null;
+          }) => [a.slug, a.category, a.parentArticle?.slug ?? null],
+        ),
+      ).toEqual([
+        ["salt-prayers", null, "the-aftermath"],
+        ["the-aftermath", "Religion", "the-flood-of-glass"],
+        ["the-flood-of-glass", "History", null],
+      ]);
+    });
+
+    it("returns an article with its breadcrumb chain, infobox, and sub-articles", async () => {
+      await seedLoreTree();
+
+      const res = await get("/worlds/ashen-reach/lore/salt-prayers").expect(
+        200,
+      );
+      expect(res.body.ancestors).toEqual([
+        { title: "The Flood of Glass", slug: "the-flood-of-glass" },
+        { title: "The Aftermath", slug: "the-aftermath" },
+      ]);
+      expect(res.body.infobox).toEqual([]);
+
+      const parent = await get("/worlds/ashen-reach/lore/the-aftermath").expect(
+        200,
+      );
+      expect({
+        category: parent.body.category,
+        infobox: parent.body.infobox,
+        childArticles: parent.body.childArticles,
+      }).toEqual({
+        category: "Religion",
+        infobox: [{ label: "Duration", value: "Forty years" }],
+        childArticles: [
+          { title: "Salt Prayers", slug: "salt-prayers", category: null },
+        ],
+      });
     });
   });
 });

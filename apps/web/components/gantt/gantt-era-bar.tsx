@@ -2,55 +2,61 @@
 
 import { useRef, useState } from "react";
 import type { GanttEra, GridConfig } from "./gantt-types";
-import { valueToCol, colToValue, ERA_ROW_HEIGHT } from "./gantt-utils";
+import { valueToCol, ERA_ROW_HEIGHT } from "./gantt-utils";
 
 interface GanttEraBarProps {
   era: GanttEra;
   grid: GridConfig;
   gridTemplate: string;
-  snapEnabled: boolean;
-  onEraDragEnd: (eraId: string, delta: number) => void;
+  /** A click without a drag. */
+  onSelect: (eraId: string) => void;
+  /** The era was dragged by `deltaCols` columns from `startCol`. */
+  onDragEnd: (eraId: string, startCol: number, deltaCols: number) => void;
 }
+
+/** Pixels moved before a press counts as a drag rather than a click. */
+const DRAG_THRESHOLD = 3;
 
 export function GanttEraBar({
   era,
   grid,
   gridTemplate,
-  snapEnabled,
-  onEraDragEnd,
+  onSelect,
+  onDragEnd,
 }: GanttEraBarProps) {
   const startCol = valueToCol(era.start, grid);
   const endCol = Math.max(startCol + 1, valueToCol(era.end, grid));
 
-  const dragRef = useRef<{
-    startX: number;
-    origStartCol: number;
-    cellWidth: number;
-  } | null>(null);
+  const dragRef = useRef<{ startX: number; cellWidth: number } | null>(null);
   const [deltaCols, setDeltaCols] = useState(0);
 
-  const displayStartCol = Math.max(1, startCol + deltaCols);
-  const displayEndCol = Math.max(displayStartCol + 1, endCol + deltaCols);
+  // Keep the whole bar on the grid while it is dragged.
+  const clampedDelta = Math.max(
+    1 - startCol,
+    Math.min(deltaCols, grid.cellCount + 1 - endCol),
+  );
+  const displayStartCol = startCol + clampedDelta;
+  const displayEndCol = endCol + clampedDelta;
 
-  console.log(`TODO: enable snap toggle ${snapEnabled}`);
-
-  const handlePointerDown = (e: React.PointerEvent) => {
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
 
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const cellWidth = rect.width / (endCol - startCol);
-
+    const rect = e.currentTarget.getBoundingClientRect();
     dragRef.current = {
       startX: e.clientX,
-      origStartCol: startCol,
-      cellWidth: Math.max(cellWidth, 1),
+      cellWidth: Math.max(rect.width / (endCol - startCol), 1),
     };
+
+    const deltaColsAt = (clientX: number) =>
+      Math.round(
+        (clientX - dragRef.current!.startX) / dragRef.current!.cellWidth,
+      );
 
     const handlePointerMove = (ev: PointerEvent) => {
       if (!dragRef.current) return;
-      const deltaX = ev.clientX - dragRef.current.startX;
-      setDeltaCols(Math.round(deltaX / dragRef.current.cellWidth));
+      setDeltaCols(deltaColsAt(ev.clientX));
     };
 
     const handlePointerUp = (ev: PointerEvent) => {
@@ -58,20 +64,20 @@ export function GanttEraBar({
       document.removeEventListener("pointerup", handlePointerUp);
       document.body.style.cursor = "";
       document.body.style.userSelect = "";
-
-      if (!dragRef.current) return;
-
-      const deltaX = ev.clientX - dragRef.current.startX;
-      const finalDeltaCols = Math.round(deltaX / dragRef.current.cellWidth);
-      setDeltaCols(0);
+      const current = dragRef.current;
+      if (!current) return;
+      const finalDelta = Math.max(
+        1 - startCol,
+        Math.min(deltaColsAt(ev.clientX), grid.cellCount + 1 - endCol),
+      );
       dragRef.current = null;
+      setDeltaCols(0);
 
-      if (Math.abs(deltaX) < 3) return;
-
-      const valueDelta =
-        colToValue(startCol + finalDeltaCols, grid) -
-        colToValue(startCol, grid);
-      onEraDragEnd(era.id, valueDelta);
+      if (Math.abs(ev.clientX - current.startX) < DRAG_THRESHOLD) {
+        onSelect(era.id);
+        return;
+      }
+      if (finalDelta !== 0) onDragEnd(era.id, startCol, finalDelta);
     };
 
     document.body.style.cursor = "grabbing";
@@ -84,19 +90,31 @@ export function GanttEraBar({
     <div
       className="grid"
       style={{ gridTemplateColumns: gridTemplate, height: ERA_ROW_HEIGHT }}
+      data-era-id={era.id}
     >
       <div
-        className="flex items-center rounded px-2 text-[11px] font-bold truncate select-none my-0.5"
+        role="button"
+        tabIndex={0}
+        aria-label={`Era ${era.name}`}
+        title="Drag to move this era and its events. Click to edit."
+        className={`eyebrow my-1 flex min-w-0 items-center rounded-md border-l-[3px] px-2 text-foreground select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+          deltaCols !== 0 ? "cursor-grabbing" : "cursor-grab"
+        }`}
         style={{
           gridColumn: `${displayStartCol} / ${displayEndCol}`,
-          backgroundColor: era.color + "30",
-          borderLeft: `3px solid ${era.color}`,
-          color: era.color,
-          cursor: deltaCols !== 0 ? "grabbing" : "grab",
+          backgroundColor: `color-mix(in oklch, ${era.color} 14%, var(--card))`,
+          borderLeftColor: era.color,
         }}
+        data-gantt-item
         onPointerDown={handlePointerDown}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onSelect(era.id);
+          }
+        }}
       >
-        <span className="truncate pointer-events-none">{era.name}</span>
+        <span className="pointer-events-none truncate">{era.name}</span>
       </div>
     </div>
   );

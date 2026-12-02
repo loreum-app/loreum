@@ -7,14 +7,16 @@ import type { SourceModel } from "./reference-index";
  * records of a type with no listed fields (chapters, scenes) never appear as
  * public sources at all. Entity secrets, character voice notes, scene prose
  * and style notes, and chapter notes are deliberately absent; scene
- * descriptions are public because work pages show them.
+ * descriptions are public because work pages show them. A work can publish
+ * its manuscript on its wiki page, but references in that prose stay out of
+ * public backlinks: publishing is per work, and this list is per field.
  *
  * This is the single allow-list; the public wiki service should read it too
  * so the two can't drift apart.
  */
 export const PUBLIC_REFERENCE_FIELDS = {
   Entity: ["summary", "description", "backstory", "notes"],
-  LoreArticle: ["content"],
+  LoreArticle: ["content", "infobox"],
   TimelineEvent: ["description"],
   Plotline: ["description", "thematicStatement"],
   PlotPoint: ["description"],
@@ -23,11 +25,22 @@ export const PUBLIC_REFERENCE_FIELDS = {
   Scene: ["description"],
 } as const satisfies Record<SourceModel, readonly string[]>;
 
+/**
+ * A list-valued field stores each entry as its own reference field,
+ * "<field>.<index>" (an article's infobox values are "infobox.0", ...).
+ * Privacy is decided by the field the entry belongs to.
+ */
+export function baseReferenceField(field: string): string {
+  return field.split(".")[0]!;
+}
+
 export function isPublicReferenceField(
   model: SourceModel,
   field: string,
 ): boolean {
-  return (PUBLIC_REFERENCE_FIELDS[model] as readonly string[]).includes(field);
+  return (PUBLIC_REFERENCE_FIELDS[model] as readonly string[]).includes(
+    baseReferenceField(field),
+  );
 }
 
 /** Restricts a content_references query to fields the public wiki serves. */
@@ -36,6 +49,9 @@ export const PUBLIC_REFERENCE_WHERE: Prisma.ContentReferenceWhereInput = {
     .filter(([, fields]) => fields.length > 0)
     .map(([sourceModel, fields]) => ({
       sourceModel,
-      field: { in: [...fields] },
+      OR: [
+        { field: { in: [...fields] } },
+        ...fields.map((field) => ({ field: { startsWith: `${field}.` } })),
+      ],
     })),
 };

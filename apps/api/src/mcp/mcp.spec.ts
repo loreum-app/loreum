@@ -16,6 +16,7 @@ const WRITE_TOOLS = [
   "create_entity_type",
   "update_entity_type",
   "delete_entity_type",
+  "update_built_in_type_color",
   "update_project",
   "create_entity",
   "update_entity",
@@ -26,10 +27,13 @@ const WRITE_TOOLS = [
   "create_lore_article",
   "update_lore_article",
   "delete_lore_article",
+  "update_lore_category",
+  "reorder_lore_categories",
   "create_timeline_event",
   "update_timeline_event",
   "delete_timeline_event",
   "create_era",
+  "shift_era",
   "create_plotline",
   "create_plot_point",
   "update_plot_point",
@@ -37,12 +41,17 @@ const WRITE_TOOLS = [
   "create_chapter",
   "create_scene",
   "update_scene",
+  "write_scene_manuscript",
+  "reorder_chapters",
+  "reorder_scenes",
+  "reorder_plot_points",
 ];
 
 const READ_TOOLS = [
   "get_project",
   "search_project",
   "get_entity_types",
+  "get_built_in_types",
   "get_entity_type_deletion_impact",
   "list_tags",
   "list_entities",
@@ -50,6 +59,7 @@ const READ_TOOLS = [
   "list_relationships",
   "list_lore_articles",
   "get_lore_article",
+  "list_lore_categories",
   "get_timeline",
   "get_timeline_event",
   "list_eras",
@@ -57,6 +67,7 @@ const READ_TOOLS = [
   "get_plotline",
   "get_work",
   "list_scenes",
+  "get_scene_manuscript",
 ];
 
 describe("MCP endpoint (integration)", () => {
@@ -273,6 +284,35 @@ describe("MCP endpoint (integration)", () => {
       expect(deleted.ok, deleted.text).toBe(true);
     });
 
+    it("sets and clears a built-in type's color, refusing a color that is not hex", async () => {
+      const set = await rw.call("update_built_in_type_color", {
+        entityType: "LOCATION",
+        color: "#22c55e",
+      });
+      expect(set.ok, set.text).toBe(true);
+
+      const refused = await rw.call("update_built_in_type_color", {
+        entityType: "LOCATION",
+        color: "green",
+      });
+      expect(refused.ok).toBe(false);
+
+      const listed = await rw.call("get_built_in_types", {});
+      expect(listed.ok, listed.text).toBe(true);
+      expect(listed.data).toEqual([
+        { entityType: "CHARACTER" },
+        { entityType: "LOCATION", color: "#22c55e" },
+        { entityType: "ORGANIZATION" },
+      ]);
+
+      const cleared = await rw.call("update_built_in_type_color", {
+        entityType: "LOCATION",
+        color: null,
+      });
+      expect(cleared.ok, cleared.text).toBe(true);
+      expect(cleared.data).toEqual({ entityType: "LOCATION" });
+    });
+
     it("refuses to delete a type holding entities unless told what to do with them", async () => {
       const type = await rw.call<{ id: string }>("create_entity_type", {
         name: "Relics",
@@ -305,6 +345,99 @@ describe("MCP endpoint (integration)", () => {
 
       const gone = await rw.call("get_entity", { entitySlug: "palantir" });
       expect(gone.ok).toBe(false);
+    });
+
+    it("defines a stat block on a type and reads an item's values back with units and sections", async () => {
+      const type = await rw.call<{ id: string }>("create_entity_type", {
+        name: "Starships",
+        icon: "rocket",
+        fieldSchema: [
+          {
+            key: "ammo",
+            label: "Ammo",
+            type: "number",
+            unit: "rounds",
+            min: 0,
+            max: 500,
+            section: "Offense",
+          },
+          { key: "cloaked", label: "Cloak", type: "boolean" },
+          { key: "home_port", label: "Home port", type: "entity_ref" },
+        ],
+      });
+      expect(type.ok, type.text).toBe(true);
+      // A location, so the round trip test's character list stays as it is.
+      const port = await rw.call<{ id: string }>("create_entity", {
+        type: "LOCATION",
+        name: "Saltmere",
+      });
+      const ship = await rw.call<{ slug: string }>("create_entity", {
+        type: "ITEM",
+        name: "Tern",
+        item: {
+          itemTypeId: type.data.id,
+          fields: { ammo: 240, cloaked: true, home_port: port.data.id },
+        },
+      });
+      expect(ship.ok, ship.text).toBe(true);
+
+      const read = await ro.call<{ fieldValues: unknown[] }>("get_entity", {
+        entitySlug: "tern",
+      });
+
+      expect(read.ok, read.text).toBe(true);
+      expect(read.data.fieldValues).toEqual([
+        {
+          key: "cloaked",
+          label: "Cloak",
+          type: "boolean",
+          value: true,
+          display: "Yes",
+        },
+        {
+          key: "home_port",
+          label: "Home port",
+          type: "entity_ref",
+          value: port.data.id,
+          display: "Saltmere",
+          entity: {
+            id: port.data.id,
+            name: "Saltmere",
+            slug: "saltmere",
+            type: "LOCATION",
+          },
+        },
+        {
+          key: "ammo",
+          label: "Ammo",
+          type: "number",
+          value: 240,
+          display: "240 rounds",
+          section: "Offense",
+          unit: "rounds",
+          min: 0,
+          max: 500,
+        },
+      ]);
+    });
+
+    it("refuses an item value outside a number field's range", async () => {
+      const type = await rw.call<{ id: string }>("create_entity_type", {
+        name: "Starships",
+        fieldSchema: [
+          { key: "ammo", label: "Ammo", type: "number", min: 0, max: 500 },
+        ],
+      });
+      const ship = await rw.call<{ error: string }>("create_entity", {
+        type: "ITEM",
+        name: "Tern",
+        item: { itemTypeId: type.data.id, fields: { ammo: -1 } },
+      });
+
+      expect(ship.ok).toBe(false);
+      expect(ship.data.error).toBe(
+        "Invalid custom fields: Ammo (ammo) must be at least 0, got -1.",
+      );
     });
 
     it("hides entity type write tools from a read-only credential", async () => {
@@ -483,6 +616,100 @@ describe("MCP endpoint (integration)", () => {
       expect(list.data).toHaveLength(1);
     });
 
+    it("organizes lore with categories, sub-articles, and an infobox", async () => {
+      const parent = await rw.call<{ slug: string; category: string }>(
+        "create_lore_article",
+        {
+          title: "Orders of Wizards",
+          content: "Lead.\n\n## The Istari\n\nFive were sent.",
+          category: "Peoples",
+        },
+      );
+      expect(parent.ok, parent.text).toBe(true);
+      expect(parent.data.category).toBe("Peoples");
+
+      const child = await rw.call<{
+        slug: string;
+        category: string;
+        infobox: { label: string; value: string }[];
+        parentArticle: { slug: string };
+      }>("create_lore_article", {
+        title: "The Blue Wizards",
+        content: "They went east.",
+        category: "peoples",
+        parentArticleSlug: parent.data.slug,
+        infobox: [{ label: "Number", value: "Two" }],
+      });
+      expect(child.ok, child.text).toBe(true);
+      expect({
+        category: child.data.category,
+        parent: child.data.parentArticle.slug,
+        infobox: child.data.infobox,
+      }).toEqual({
+        category: "Peoples",
+        parent: parent.data.slug,
+        infobox: [{ label: "Number", value: "Two" }],
+      });
+
+      const fetched = await ro.call<{
+        ancestors: { slug: string }[];
+      }>("get_lore_article", { articleSlug: child.data.slug });
+      expect(fetched.data.ancestors.map((a) => a.slug)).toEqual([
+        parent.data.slug,
+      ]);
+
+      const renamed = await rw.call<{ name: string }>("update_lore_category", {
+        category: "PEOPLES",
+        name: "Peoples and orders",
+      });
+      expect(renamed.ok, renamed.text).toBe(true);
+      expect(renamed.data.name).toBe("Peoples and orders");
+
+      await rw.call("create_lore_article", {
+        title: "The Long Count",
+        content: "Years are counted from the founding.",
+        category: "Calendars",
+      });
+      const reordered = await rw.call<{ name: string }[]>(
+        "reorder_lore_categories",
+        { categories: ["Calendars", "history", "Peoples and orders"] },
+      );
+      expect(reordered.ok, reordered.text).toBe(true);
+
+      const listed = await ro.call<
+        { name: string; sortOrder: number; articleCount: number }[]
+      >("list_lore_categories", {});
+      expect(
+        listed.data.map(({ name, sortOrder, articleCount }) => ({
+          name,
+          sortOrder,
+          articleCount,
+        })),
+      ).toEqual([
+        { name: "Calendars", sortOrder: 0, articleCount: 1 },
+        { name: "history", sortOrder: 1, articleCount: 1 },
+        { name: "Peoples and orders", sortOrder: 2, articleCount: 2 },
+      ]);
+
+      const uncategorized = await rw.call<{ category?: string }>(
+        "update_lore_article",
+        { articleSlug: child.data.slug, category: null },
+      );
+      expect(uncategorized.ok, uncategorized.text).toBe(true);
+      expect(uncategorized.data.category).toBeUndefined();
+    });
+
+    it("reports an unknown category by name when renaming", async () => {
+      const res = await rw.call("update_lore_category", {
+        category: "Nonexistent",
+        name: "Anything",
+      });
+      expect(res.ok).toBe(false);
+      expect((JSON.parse(res.text) as { error: string }).error).toMatch(
+        /^No lore category is called "Nonexistent"\. Existing categories: /,
+      );
+    });
+
     it("builds a timeline with eras", async () => {
       const era = await rw.call<{ slug: string }>("create_era", {
         name: "Third Age",
@@ -560,20 +787,41 @@ describe("MCP endpoint (integration)", () => {
 
       const scenes = await ro.call<
         {
-          content: string;
+          wordCount: number;
+          draftStatus: string;
           characters: { entity: { slug: string } }[];
           location: { slug: string };
         }[]
       >("list_scenes", { chapterId: chapter.data.id });
-      expect(scenes.data[0]?.content).toContain("Bilbo Baggins");
+      expect(scenes.data[0]).not.toHaveProperty("content");
+      expect(scenes.data[0]?.wordCount).toBe(8);
+      expect(scenes.data[0]?.draftStatus).toBe("outline");
       expect(scenes.data[0]?.characters[0]?.entity.slug).toBe("frodo");
       expect(scenes.data[0]?.location.slug).toBe("the-shire");
 
-      const edited = await rw.call<{ content: string }>("update_scene", {
+      const prose = await ro.call<{ text: string; nextOffset: number | null }>(
+        "get_scene_manuscript",
+        { sceneId: scene.data.id },
+      );
+      expect(prose.data.text).toBe(
+        "When Mr. Bilbo Baggins of Bag End announced...",
+      );
+      expect(prose.data).not.toHaveProperty("nextOffset");
+
+      const edited = await rw.call<{
+        content: string;
+        wordCount: number;
+        draftStatus: string;
+      }>("update_scene", {
         sceneId: scene.data.id,
         content: "Revised opening.",
+        draftStatus: "drafting",
       });
-      expect(edited.data.content).toBe("Revised opening.");
+      expect(edited.data).toMatchObject({
+        content: "Revised opening.",
+        wordCount: 2,
+        draftStatus: "drafting",
+      });
 
       const plotline = await rw.call<{ slug: string }>("create_plotline", {
         name: "The Ring",
@@ -657,11 +905,191 @@ describe("MCP endpoint (integration)", () => {
       const gone = await ro.call("get_entity", { entitySlug: "the-shire" });
       expect(gone.ok).toBe(false);
     });
+
+    it("drafts a long scene in appended parts and reads it back a page at a time", async () => {
+      const work = await rw.call<{ slug: string }>("create_work", {
+        title: "The Long Draft",
+      });
+      const chapter = await rw.call<{ id: string }>("create_chapter", {
+        workSlug: work.data.slug,
+        title: "Opening",
+      });
+      const scene = await rw.call<{ id: string }>("create_scene", {
+        chapterId: chapter.data.id,
+        title: "Arrival",
+      });
+
+      // Each part is 600 five-letter words plus spaces: 3,600 characters.
+      const part = (word: string) => Array(600).fill(word).join(" ");
+      const first = await rw.call<{ wordCount: number }>(
+        "write_scene_manuscript",
+        { sceneId: scene.data.id, content: part("alpha") },
+      );
+      expect(first.ok, first.text).toBe(true);
+      expect(first.data.wordCount).toBe(600);
+      const second = await rw.call<{
+        id: string;
+        wordCount: number;
+        draftStatus: string;
+      }>("write_scene_manuscript", {
+        sceneId: scene.data.id,
+        content: part("omega"),
+        mode: "append",
+        draftStatus: "drafting",
+      });
+      expect(second.data).toMatchObject({
+        id: scene.data.id,
+        wordCount: 1200,
+        draftStatus: "drafting",
+      });
+      expect(second.data).not.toHaveProperty("content");
+
+      const whole = `${part("alpha")}\n\n${part("omega")}`;
+      const pages: string[] = [];
+      let offset: number | null = 0;
+      while (offset !== null) {
+        const page: {
+          ok: boolean;
+          text: string;
+          data: {
+            text: string;
+            nextOffset: number | null;
+            totalCharacters: number;
+          };
+        } = await ro.call("get_scene_manuscript", {
+          sceneId: scene.data.id,
+          offset,
+          maxCharacters: 2000,
+        });
+        expect(page.ok, page.text).toBe(true);
+        expect(page.data.totalCharacters).toBe(whole.length);
+        expect(page.data.text.length).toBeLessThanOrEqual(2000);
+        // Pages break between words, never inside one.
+        expect(page.data.text).toMatch(/^(alpha|omega|\n)/);
+        pages.push(page.data.text);
+        offset = page.data.nextOffset ?? null;
+      }
+      expect(pages.length).toBeGreaterThan(3);
+      expect(pages.join("")).toBe(whole);
+    });
+
+    it("reorders chapters and moves scenes through MCP", async () => {
+      const work = await rw.call<{ slug: string }>("create_work", {
+        title: "Order Book",
+      });
+      const one = await rw.call<{ id: string }>("create_chapter", {
+        workSlug: work.data.slug,
+        title: "One",
+      });
+      const two = await rw.call<{ id: string }>("create_chapter", {
+        workSlug: work.data.slug,
+        title: "Two",
+      });
+      const a = await rw.call<{ id: string }>("create_scene", {
+        chapterId: one.data.id,
+        title: "A",
+      });
+      const b = await rw.call<{ id: string }>("create_scene", {
+        chapterId: two.data.id,
+        title: "B",
+      });
+
+      const reordered = await rw.call<{ chapters: { title: string }[] }>(
+        "reorder_chapters",
+        { workSlug: work.data.slug, chapterIds: [two.data.id, one.data.id] },
+      );
+      expect(reordered.ok, reordered.text).toBe(true);
+      expect(reordered.data.chapters.map((c) => c.title)).toEqual([
+        "Two",
+        "One",
+      ]);
+
+      const moved = await rw.call<{ title: string }[]>("reorder_scenes", {
+        chapterId: two.data.id,
+        sceneIds: [a.data.id, b.data.id],
+      });
+      expect(moved.ok, moved.text).toBe(true);
+      expect(moved.data.map((s) => s.title)).toEqual(["A", "B"]);
+
+      const stale = await rw.call<{ error: string }>("reorder_scenes", {
+        chapterId: two.data.id,
+        sceneIds: [b.data.id],
+      });
+      expect(stale.ok).toBe(false);
+    });
   });
 
   // ---------------------------------------------------------------------------
   // REST behaviour of API keys is unchanged
   // ---------------------------------------------------------------------------
+
+  describe("era tools", () => {
+    it("moves an era and its events in one change that a single undo reverts", async () => {
+      const project = await module
+        .get(ProjectsService)
+        .create(userId, { name: "Era Move World" });
+      const key = (
+        await module.get(ApiKeysService).create(project.id, userId, {
+          name: "eras",
+          permissions: "READ_WRITE",
+        })
+      ).key;
+      const client = new TestMcpClient(app, `/v1/mcp/${project.slug}`, key);
+
+      const era = await client.call<{ id: string; slug: string }>(
+        "create_era",
+        { name: "Reconstruction", startDate: 2040, endDate: 2045 },
+      );
+      const event = await client.call<{ id: string }>("create_timeline_event", {
+        name: "Founding",
+        date: "2041-03-31",
+        eraSlug: era.data.slug,
+      });
+
+      const moved = await client.call<{
+        era: { startDate: number; endDate: number };
+        events: { id: string; date: string }[];
+      }>("shift_era", { eraSlug: era.data.slug, amount: 2, unit: "year" });
+      expect(moved.ok, moved.text).toBe(true);
+      expect(moved.data.era).toMatchObject({ startDate: 2042, endDate: 2047 });
+      expect(moved.data.events).toEqual([
+        expect.objectContaining({ id: event.data.id, date: "2043-03-31" }),
+      ]);
+
+      const entries = await prisma.ledgerEntry.findMany({
+        where: {
+          projectId: project.id,
+          targetId: { in: [era.data.id, event.data.id] },
+          operation: "UPDATE",
+        },
+        select: { id: true, targetModel: true, operationId: true },
+      });
+      const eraEntry = entries.find((e) => e.targetModel === "Era")!;
+      expect(entries.map((e) => e.operationId)).toEqual([
+        eraEntry.id,
+        eraEntry.id,
+      ]);
+    });
+
+    it("refuses to move a standard-calendar era by a plain value", async () => {
+      const era = await rw.call<{ slug: string }>("create_era", {
+        name: "Long Peace",
+        startDate: 2100,
+        endDate: 2150,
+      });
+      // The read-write key's world uses the standard calendar, so "value"
+      // is the wrong unit for it.
+      const res = await rw.call<{ error: string }>("shift_era", {
+        eraSlug: era.data.slug,
+        amount: 5,
+        unit: "value",
+      });
+      expect(res.ok).toBe(false);
+      expect(res.data.error).toBe(
+        'This world uses the standard calendar, so eras move by "year", "month", or "day".',
+      );
+    });
+  });
 
   describe("REST API keys", () => {
     it("scopes REST access to the key's project", async () => {

@@ -1,7 +1,9 @@
-import Image from "next/image";
+import { createElement } from "react";
 import { Box, Building2, MapPin, Users, type LucideIcon } from "lucide-react";
 import type { EntityType } from "@loreum/types";
+import { responsiveImage } from "@/lib/images";
 import { cn } from "@/lib/utils";
+import { EntityTypeIcon } from "@/components/entity-type-icon";
 
 export const ENTITY_TYPE_ICONS: Record<EntityType, LucideIcon> = {
   CHARACTER: Users,
@@ -10,6 +12,43 @@ export const ENTITY_TYPE_ICONS: Record<EntityType, LucideIcon> = {
   ITEM: Box,
 };
 
+/** The parts of a custom type that change how its items' icons look. */
+export interface CustomTypeLook {
+  icon: string | null;
+  color: string | null;
+}
+
+/**
+ * The built-in type's icon in its chosen color, or for a typed item its
+ * custom type's icon.
+ */
+function TypeIcon({
+  type,
+  itemType,
+  builtInColor,
+  className,
+}: {
+  type: EntityType;
+  itemType?: CustomTypeLook | null;
+  builtInColor?: string | null;
+  className: string;
+}) {
+  if (type === "ITEM" && itemType) {
+    return (
+      <EntityTypeIcon
+        icon={itemType.icon}
+        color={itemType.color}
+        className={className}
+      />
+    );
+  }
+  return createElement(ENTITY_TYPE_ICONS[type], {
+    "aria-hidden": true,
+    className,
+    style: builtInColor ? { color: builtInColor } : undefined,
+  });
+}
+
 const SIZES = {
   xs: { box: "size-7 rounded-md", icon: "size-3.5", px: 28 },
   sm: { box: "size-10 rounded-lg", icon: "size-4", px: 40 },
@@ -17,24 +56,29 @@ const SIZES = {
 } as const;
 
 /**
- * An entity's picture in a fixed-size slot, so nothing shifts when it loads.
- * Without an image the slot shows the entity type's icon. Images are not
- * optimised by Next yet because `imageUrl` can point at any host; once
- * uploads go through R2 its host joins `images.remotePatterns`.
+ * An entity's picture (its profile image) in a fixed-size slot, so nothing
+ * shifts when it loads. Without an image the slot shows the entity type's
+ * icon. Uploaded images load the API's 160-pixel copy; an external URL set
+ * directly is shown as is.
  */
 export function EntityThumb({
   imageUrl,
   type,
+  itemType,
+  builtInColor,
   size = "sm",
   className,
 }: {
   imageUrl: string | null;
   type: EntityType;
+  /** An item's custom type, whose icon and color replace the item icon. */
+  itemType?: CustomTypeLook | null;
+  /** The color chosen for a built-in type (CHARACTER, LOCATION, ORGANIZATION). */
+  builtInColor?: string | null;
   size?: keyof typeof SIZES;
   className?: string;
 }) {
   const { box, icon, px } = SIZES[size];
-  const Icon = ENTITY_TYPE_ICONS[type];
   return (
     <span
       className={cn(
@@ -44,49 +88,54 @@ export function EntityThumb({
       )}
     >
       {imageUrl ? (
-        <Image
-          src={imageUrl}
+        // eslint-disable-next-line @next/next/no-img-element -- the API serves stored sizes; see responsiveImage
+        <img
+          {...responsiveImage(imageUrl, 160, `${px}px`)}
           alt=""
           width={px}
           height={px}
-          unoptimized
+          loading="lazy"
+          decoding="async"
           className="size-full object-cover"
         />
       ) : (
-        <Icon aria-hidden className={icon} />
+        <TypeIcon
+          type={type}
+          itemType={itemType}
+          builtInColor={builtInColor}
+          className={icon}
+        />
       )}
     </span>
   );
 }
 
-/** The large picture slot at the top of an infobox. */
+/** How wide the infobox picture is drawn, for choosing an image size. */
+export const INFOBOX_IMAGE_SIZES =
+  "(min-width: 1280px) 18rem, (min-width: 768px) 16rem, 100vw";
+
+/**
+ * The large picture slot at the top of an infobox, for one image. Renders
+ * nothing without an image, as on Wikipedia: the infobox then opens with the
+ * entry's name and type.
+ */
 export function EntityPortrait({
   imageUrl,
-  type,
   name,
 }: {
   imageUrl: string | null;
-  type: EntityType;
   name: string;
 }) {
-  const Icon = ENTITY_TYPE_ICONS[type];
+  if (!imageUrl) return null;
   return (
-    <div className="relative aspect-[4/5] w-full overflow-hidden border-b bg-muted">
-      {imageUrl ? (
-        <Image
-          src={imageUrl}
-          alt={name}
-          fill
-          unoptimized
-          sizes="(min-width: 1280px) 18rem, (min-width: 768px) 16rem, 100vw"
-          className="object-cover"
-        />
-      ) : (
-        <div className="flex size-full flex-col items-center justify-center gap-3 text-muted-foreground">
-          <Icon aria-hidden className="size-10 opacity-60" />
-          <span className="eyebrow">No image yet</span>
-        </div>
-      )}
+    <div className="relative aspect-3/4 w-full overflow-hidden border-b bg-muted">
+      {/* eslint-disable-next-line @next/next/no-img-element -- the API serves stored sizes; see responsiveImage */}
+      <img
+        {...responsiveImage(imageUrl, 640, INFOBOX_IMAGE_SIZES)}
+        alt={name}
+        decoding="async"
+        className="absolute inset-0 size-full object-cover"
+      />
     </div>
   );
 }

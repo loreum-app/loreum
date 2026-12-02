@@ -5,8 +5,11 @@ import { tileClass, tileGridClass } from "@/lib/tile-grid";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { Box, Building2, MapPin, Users, type LucideIcon } from "lucide-react";
-import type { ItemTypeWithCount, ProjectSummaryResponse } from "@loreum/types";
+import { Building2, MapPin, Users, type LucideIcon } from "lucide-react";
+import { entityTypeIcon } from "@/lib/entity-type-icons";
+import type { ProjectSummaryResponse } from "@loreum/types";
+import { useCustomTypes } from "@/lib/custom-types-context";
+import { useBuiltInTypeColors } from "@/lib/built-in-type-colors-context";
 import { api, ApiError } from "@/lib/api";
 import { SignalDot } from "@/components/signal-panel";
 
@@ -27,19 +30,23 @@ interface TypeTile {
 export default function EntitiesOverviewPage() {
   const params = useParams<{ slug: string }>();
   const [summary, setSummary] = useState<ProjectSummaryResponse | null>(null);
-  const [customTypes, setCustomTypes] = useState<ItemTypeWithCount[]>([]);
+  const { types, reload: reloadTypes } = useCustomTypes();
+  const customTypes = types ?? [];
+  const { colors: builtInColors } = useBuiltInTypeColors();
   const [error, setError] = useState<string | null>(null);
+
+  // Entity counts change with every write elsewhere, so the shared type list
+  // is refreshed for its counts whenever this page opens.
+  useEffect(() => {
+    reloadTypes();
+  }, [reloadTypes]);
 
   useEffect(() => {
     let stale = false;
-    Promise.all([
-      api<ProjectSummaryResponse>(`/projects/${params.slug}/summary`),
-      api<ItemTypeWithCount[]>(`/projects/${params.slug}/entity-types`),
-    ])
-      .then(([projectSummary, types]) => {
+    api<ProjectSummaryResponse>(`/projects/${params.slug}/summary`)
+      .then((projectSummary) => {
         if (stale) return;
         setSummary(projectSummary);
-        setCustomTypes(types);
       })
       .catch((err: unknown) => {
         if (stale) return;
@@ -62,6 +69,7 @@ export default function EntitiesOverviewPage() {
       description: "People, creatures, and minds",
       count: counts.CHARACTER ?? 0,
       Icon: Users,
+      color: builtInColors?.CHARACTER,
     },
     {
       href: `${base}/locations`,
@@ -69,6 +77,7 @@ export default function EntitiesOverviewPage() {
       description: "Places, regions, and landmarks",
       count: counts.LOCATION ?? 0,
       Icon: MapPin,
+      color: builtInColors?.LOCATION,
     },
     {
       href: `${base}/organizations`,
@@ -76,13 +85,14 @@ export default function EntitiesOverviewPage() {
       description: "Factions, orders, and institutions",
       count: counts.ORGANIZATION ?? 0,
       Icon: Building2,
+      color: builtInColors?.ORGANIZATION,
     },
     ...customTypes.map((type) => ({
       href: `${base}/${type.slug}`,
       name: type.name,
       description: type.description,
       count: type._count.items,
-      Icon: Box,
+      Icon: entityTypeIcon(type.icon),
       color: type.color,
     })),
   ];
