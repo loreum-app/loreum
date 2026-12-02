@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useRouteParams } from "@/lib/use-route-params";
 import { api, ApiError } from "@/lib/api";
 import type { Era, TimelineEvent } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
@@ -36,7 +36,7 @@ interface TimelineData {
 type View = "gantt" | "list";
 
 export default function TimelinePage() {
-  const params = useParams<{ slug: string }>();
+  const params = useRouteParams<{ slug: string }>();
   const [data, setData] = useState<TimelineData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);

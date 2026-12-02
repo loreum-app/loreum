@@ -7,10 +7,12 @@ export const API_ORIGIN = API_URL.replace(/\/v1\/?$/, "");
 /**
  * Per-project Streamable HTTP MCP endpoint. This is the URL users paste into
  * claude.ai, Claude Code, Cursor, etc. It doubles as the OAuth resource
- * identifier, so tokens for one world never work against another.
+ * identifier, so tokens for one world never work against another. The slug is
+ * percent-encoded, as the API writes the URL, so a slug in another script
+ * ("фортуна") gives the same address the API names in its OAuth metadata.
  */
 export function mcpUrlForProject(projectSlug: string): string {
-  return `${API_URL}/mcp/${projectSlug}`;
+  return `${API_URL}/mcp/${encodeURIComponent(projectSlug)}`;
 }
 
 function getCsrfToken(): string | undefined {

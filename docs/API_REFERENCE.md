@@ -17,6 +17,24 @@ Complete reference for the Loreum REST API and MCP tools, plus the planned real-
 | Rate Limiting | 10 req/sec, 50 req/10s, 200 req/min (global)                                        |
 | Docs (local)  | `http://localhost:3021/docs` (Swagger, dev only)                                    |
 
+### Slugs
+
+Worlds, entities, entity types, lore articles, eras, plotlines, works, and maps get a slug from their name or title when they are created or renamed. A slug keeps the letters and digits of every script, lowercased where the script has case, and joins words with hyphens:
+
+| Name            | Slug            |
+| --------------- | --------------- |
+| `Padmé Amidala` | `padme-amidala` |
+| `Фортуна`       | `фортуна`       |
+| `일련번호`      | `일련번호`      |
+| `استاد جونز`    | `استاد-جونز`    |
+| `Light/Dark`    | `light-dark`    |
+| `Padmé's Naboo` | `padmes-naboo`  |
+| `🐉`            | `untitled`      |
+
+Accented Latin letters lose their accent; ß, æ, œ, ø, đ, ð, ł, þ, and ı are spelled out. Apostrophes are removed, and other punctuation (including every kind of dash), symbols, and emoji separate words. A name with no letters or digits gets `untitled`. When the slug is taken, the API adds `-1`, `-2`, and so on. World slugs are unique across the site; other slugs are unique within their world.
+
+Send a slug percent-encoded in a URL path, as HTTP clients do with non-ASCII characters: `GET /v1/projects/%D1%84%D0%BE%D1%80%D1%82%D1%83%D0%BD%D0%B0`. The API decodes it before looking it up, and a project's MCP URL (`/v1/mcp/<slug>`) and OAuth resource URL use the encoded form.
+
 ---
 
 ## Authentication

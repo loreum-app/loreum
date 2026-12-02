@@ -8,7 +8,7 @@ import {
   useMemo,
   useState,
 } from "react";
-import { usePathname } from "next/navigation";
+import { useDecodedPathname } from "@/lib/use-route-params";
 
 type Labels = Record<string, string>;
 
@@ -52,7 +52,7 @@ export function useBreadcrumbLabels(): Labels {
 
 /** Shows `label` for the current page's breadcrumb segment while mounted. */
 export function useBreadcrumbLabel(label: string | undefined) {
-  const href = usePathname();
+  const href = useDecodedPathname();
   const setLabel = useContext(BreadcrumbLabelsContext)?.setLabel;
   useEffect(() => {
     if (!setLabel || !label) return;

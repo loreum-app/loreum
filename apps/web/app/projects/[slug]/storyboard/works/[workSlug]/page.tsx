@@ -2,7 +2,8 @@
 
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
+import { useRouteParams } from "@/lib/use-route-params";
 import Link from "next/link";
 import {
   closestCenter,
@@ -149,7 +150,7 @@ type PendingDelete =
   | { kind: "scene"; id: string; name: string };
 
 export default function WorkDetailPage() {
-  const params = useParams<{ slug: string; workSlug: string }>();
+  const params = useRouteParams<{ slug: string; workSlug: string }>();
   const router = useRouter();
   const base = `/projects/${params.slug}/storyboard`;
 

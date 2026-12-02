@@ -5,6 +5,9 @@
 - Gallery images can be repositioned. In gallery edit mode, Reposition lets you drag the picture to choose which part stays in view: a tall image moves up and down, a wide one left and right. A square preview shows how list and search avatars crop it, and you can drag it there too. The workspace gallery, wiki infoboxes, thumbnails, and avatars all use the saved position, and history records each change, which undo reverses.
 - API: gallery entries have a `crop` (`{ x, y }`, CSS object-position percentages from 0 to 100, 50 centered), which `PATCH .../entities/:slug/images/:imageId` accepts. Entity responses, reference targets, and wiki search entries have an `imageCrop` next to `imageUrl`, null when the entity shows no gallery image.
 - The gallery's Done button is shown beneath its controls, where other sections show Cancel and Save, so it stays in view while you edit a tall image.
+- Addresses keep the script of a name. A world, entity, lore article, era, plotline, work, or entity type named in Cyrillic, Greek, Arabic, Hebrew, Devanagari, Thai, Chinese, Japanese, or Korean gets a slug in that script ("Фортуна" becomes `фортуна`), where it used to get an empty slug or "-1" and an address that did not open. Accented Latin letters keep their base letter ("Padmé Amidala" becomes `padme-amidala`), dashes of every kind, slashes, and other punctuation separate words ("Light/Dark" becomes `light-dark`), and a name with no letters or digits gets `untitled`.
+- The app and the public wiki open pages at addresses with non-Latin slugs: custom type pages, breadcrumbs, and highlighted navigation now match the record. MCP URLs and OAuth resource URLs for such a world use the percent-encoded slug, and the OAuth server accepts either form.
+- Operators can run `pnpm --filter api db:backfill-slugs` to list records with broken slugs and `--apply` to fix them (see docs/DEPLOYMENT.md).
 
 ## [0.3.0] - 2026-12-01
 

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
+import { useDecodedPathname } from "@/lib/use-route-params";
 import Link from "next/link";
 import { api, ApiError } from "@/lib/api";
 import { SignalDot } from "@/components/signal-panel";
@@ -123,7 +124,7 @@ export function ProjectSidebar({
   projectSlug,
   projectName,
 }: ProjectSidebarProps) {
-  const pathname = usePathname();
+  const pathname = useDecodedPathname();
   const router = useRouter();
   const basePath = `/projects/${projectSlug}`;
   const { isMobile, setOpenMobile } = useSidebar();

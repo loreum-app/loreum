@@ -13,6 +13,7 @@ import {
   markdownPlainText,
   referenceWords,
 } from "@/lib/article-outline";
+import { decodeRouteParams } from "@/lib/route-params";
 
 /**
  * No worlds are rendered at build time; each page is rendered on its first
@@ -33,7 +34,7 @@ async function load(slug: string, loreSlug: string) {
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { slug, loreSlug } = await params;
+  const { slug, loreSlug } = decodeRouteParams(await params);
   const [world, article] = await load(slug, loreSlug);
   if (!world || !article) return {};
   const { lead } = extractArticleOutline(article.content, {
@@ -54,7 +55,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function LoreArticlePage({ params }: Props) {
-  const { slug, loreSlug } = await params;
+  const { slug, loreSlug } = decodeRouteParams(await params);
   const [world, article] = await load(slug, loreSlug);
   if (!world || !article) notFound();
 

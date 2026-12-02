@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useParams } from "next/navigation";
+import { useRouteParams } from "@/lib/use-route-params";
 import { Milestone, Plus } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 import { CreatePlotlineDialog } from "@/components/dialogs/create-plotline-dialog";
@@ -14,7 +14,7 @@ import {
 } from "@/components/storyboard/rows";
 
 export default function PlotlinesPage() {
-  const params = useParams<{ slug: string }>();
+  const params = useRouteParams<{ slug: string }>();
   const lists = useStoryboardLists(params.slug);
   const [dialogOpen, setDialogOpen] = useState(false);
 

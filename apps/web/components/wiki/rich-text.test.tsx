@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import type { ReferenceResolutions, ReferenceTarget } from "@loreum/types";
 import { API_URL } from "@/lib/api";
-import { RichText } from "./rich-text";
+import { headingId, RichText } from "./rich-text";
 import { SearchIndexProvider } from "./search-index";
 
 const target = (overrides: Partial<ReferenceTarget>): ReferenceTarget => ({
@@ -118,5 +118,12 @@ describe("RichText", () => {
       "src",
       "https://example.com/map.png",
     );
+  });
+});
+
+describe("headingId", () => {
+  it("keeps the base letter of accented letters, so a heading's anchor matches its words", () => {
+    expect(headingId("Padmé's Naboo")).toBe("padmes-naboo");
+    expect(headingId("Ahch-Tö", "category")).toBe("category-ahch-to");
   });
 });

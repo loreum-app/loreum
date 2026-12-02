@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useRouteParams } from "@/lib/use-route-params";
 import { BookOpen, Milestone, Plus } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 import { formatWords } from "@/lib/storyboard";
@@ -19,7 +19,7 @@ import {
 } from "@/components/storyboard/rows";
 
 export default function StoryboardPage() {
-  const params = useParams<{ slug: string }>();
+  const params = useRouteParams<{ slug: string }>();
   const lists = useStoryboardLists(params.slug);
   const [plotlineDialogOpen, setPlotlineDialogOpen] = useState(false);
   const [workDialogOpen, setWorkDialogOpen] = useState(false);

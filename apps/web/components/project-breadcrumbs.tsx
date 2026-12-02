@@ -1,6 +1,6 @@
 "use client";
 
-import { usePathname } from "next/navigation";
+import { useDecodedPathname } from "@/lib/use-route-params";
 import Link from "next/link";
 import {
   Breadcrumb,
@@ -44,7 +44,7 @@ export function ProjectBreadcrumbs({
   projectName,
   projectSlug,
 }: ProjectBreadcrumbsProps) {
-  const pathname = usePathname();
+  const pathname = useDecodedPathname();
   const labels = useBreadcrumbLabels();
   const { types } = useCustomTypes();
   const basePath = `/projects/${projectSlug}`;

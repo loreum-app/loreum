@@ -14,13 +14,14 @@ import {
 } from "@/components/wiki/parts";
 import { headingId } from "@/components/wiki/rich-text";
 import { WorldByline } from "@/components/world-byline";
+import { decodeRouteParams } from "@/lib/route-params";
 
 const PREVIEW_ROWS = 6;
 
 type Params = { params: Promise<{ slug: string }> };
 
 export default async function WorldOverviewPage({ params }: Params) {
-  const { slug } = await params;
+  const { slug } = decodeRouteParams(await params);
   const [world, entities, lore] = await Promise.all([
     wikiGet<WikiOverview>(`/worlds/${slug}`),
     wikiGet<WikiEntityListItem[]>(`/worlds/${slug}/entities`),

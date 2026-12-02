@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
+import { useRouteParams } from "@/lib/use-route-params";
 import { api, ApiError } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
 import { CreateEntityDialog } from "@/components/dialogs/create-entity-dialog";
@@ -58,7 +59,7 @@ const UNTYPED_TYPE: ItemType = {
 };
 
 export default function CustomTypePage() {
-  const params = useParams<{ slug: string; typeSlug: string }>();
+  const params = useRouteParams<{ slug: string; typeSlug: string }>();
   const router = useRouter();
   const untyped = params.typeSlug === UNTYPED_SLUG;
   const { types, error: typesError, reload: reloadTypes } = useCustomTypes();

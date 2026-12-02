@@ -1,13 +1,13 @@
 "use client";
 
-import { useParams } from "next/navigation";
+import { useRouteParams } from "@/lib/use-route-params";
 import { ProjectDetailsPanel } from "@/components/project-details-panel";
 import { WorldCreditPanel } from "@/components/world-credit-panel";
 import { ConnectAiPanel } from "@/components/connect-ai-panel";
 import { ApiKeysPanel } from "@/components/api-keys-panel";
 
 export default function SettingsPage() {
-  const params = useParams<{ slug: string }>();
+  const params = useRouteParams<{ slug: string }>();
 
   return (
     <div className="p-4 md:p-6">

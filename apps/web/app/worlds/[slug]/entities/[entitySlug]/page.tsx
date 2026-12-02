@@ -35,6 +35,7 @@ import {
   ORGANIZATION_STATUS_OPTIONS,
   optionLabel,
 } from "@/lib/entity-options";
+import { decodeRouteParams } from "@/lib/route-params";
 
 /**
  * No worlds are rendered at build time; each page is rendered on its first
@@ -55,7 +56,7 @@ async function load(slug: string, entitySlug: string) {
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { slug, entitySlug } = await params;
+  const { slug, entitySlug } = decodeRouteParams(await params);
   const [world, entity] = await load(slug, entitySlug);
   if (!world || !entity) return {};
   const description =
@@ -112,7 +113,7 @@ function RefRow({
 }
 
 export default async function EntityArticlePage({ params }: Props) {
-  const { slug, entitySlug } = await params;
+  const { slug, entitySlug } = decodeRouteParams(await params);
   const [world, entity] = await load(slug, entitySlug);
   if (!world || !entity) notFound();
 
