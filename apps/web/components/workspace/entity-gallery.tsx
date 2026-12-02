@@ -53,7 +53,8 @@ function message(err: unknown, fallback: string) {
  * the user can upload (button, drag and drop, or paste), label and caption,
  * reorder (by dragging a thumbnail or with the move buttons), remove, and
  * choose the profile image that lists and avatars show. Each change is
- * saved right away as its own history entry, separate from the page's Save.
+ * saved right away as its own history entry; a label or caption is saved
+ * when its field loses focus.
  */
 export function EntityGallery({
   projectSlug,
