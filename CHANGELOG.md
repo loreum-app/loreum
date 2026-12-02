@@ -5,6 +5,9 @@
 - Gallery images can be repositioned. In gallery edit mode, Reposition lets you drag the picture to choose which part stays in view: a tall image moves up and down, a wide one left and right. A square preview shows how list and search avatars crop it, and you can drag it there too. The workspace gallery, wiki infoboxes, thumbnails, and avatars all use the saved position, and history records each change, which undo reverses.
 - API: gallery entries have a `crop` (`{ x, y }`, CSS object-position percentages from 0 to 100, 50 centered), which `PATCH .../entities/:slug/images/:imageId` accepts. Entity responses, reference targets, and wiki search entries have an `imageCrop` next to `imageUrl`, null when the entity shows no gallery image.
 - The gallery's Done button is shown beneath its controls, where other sections show Cancel and Save, so it stays in view while you edit a tall image.
+- The worlds directory can be sorted by recently updated, most active this week, newest, most records, or name, and shows 24 worlds at a time with a Load more button. Search and sort are saved in the page URL. Each card shows its record count and when it last changed, and descriptions are shown as plain text without Markdown symbols.
+- Tile grids no longer stretch their last tile across a row. The empty slots at the end of the row show as blank tiles in the card colour, so every tile is the same size.
+- API: `GET /worlds` returns a page, `{ worlds, nextOffset }`, where it returned an array, and accepts `sort`, `limit`, and `offset`. Each world has `recordCount` and `updatedAt`, and search also matches credited names.
 
 ## [0.3.0] - 2026-12-01
 

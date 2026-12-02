@@ -1,4 +1,5 @@
-import { tileClass, tileGridClass } from "@/lib/tile-grid";
+import { tileGridClass } from "@/lib/tile-grid";
+import { TileGridFillers } from "@/components/tile-grid-fillers";
 import Image from "next/image";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
@@ -383,13 +384,7 @@ export default function Home() {
             )}
           >
             {audiences.map((audience, i) => (
-              <li
-                key={audience.title}
-                className={cn(
-                  "bg-card p-6 sm:p-7",
-                  tileClass(i, audiences.length),
-                )}
-              >
+              <li key={audience.title} className="bg-card p-6 sm:p-7">
                 <span className="eyebrow text-muted-foreground">
                   {String(i + 1).padStart(2, "0")}
                 </span>
@@ -401,6 +396,7 @@ export default function Home() {
                 </p>
               </li>
             ))}
+            <TileGridFillers count={audiences.length} />
           </ul>
         </div>
       </section>

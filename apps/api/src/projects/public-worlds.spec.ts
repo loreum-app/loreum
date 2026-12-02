@@ -9,10 +9,62 @@ import {
   cleanDatabase,
 } from "../test/helpers";
 
-describe("Public worlds listing (integration)", () => {
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+describe("Public worlds directory (integration)", () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let module: TestingModule;
+  let auth: Awaited<ReturnType<typeof createAuthenticatedUser>>;
+
+  const server = () => app.getHttpServer();
+
+  async function createWorld(
+    name: string,
+    visibility: "PUBLIC" | "UNLISTED" | "PRIVATE" = "PUBLIC",
+    description = `${name} lore`,
+  ): Promise<string> {
+    const res = await request(server())
+      .post("/v1/projects")
+      .set("Cookie", auth.cookie)
+      .set("x-csrf-token", auth.csrfToken)
+      .send({ name, visibility, description })
+      .expect(201);
+    return res.body.slug as string;
+  }
+
+  async function addCharacter(worldSlug: string, name: string) {
+    await request(server())
+      .post(`/v1/projects/${worldSlug}/entities`)
+      .set("Cookie", auth.cookie)
+      .set("x-csrf-token", auth.csrfToken)
+      .send({ type: "CHARACTER", name })
+      .expect(201);
+  }
+
+  /** Replaces every world's history with `changes` entries per world slug. */
+  async function setHistory(changes: Record<string, Date[]>) {
+    await prisma.ledgerEntry.deleteMany({});
+    for (const [slug, times] of Object.entries(changes)) {
+      const project = await prisma.project.findUniqueOrThrow({
+        where: { slug },
+      });
+      await prisma.ledgerEntry.createMany({
+        data: times.map((createdAt, n) => ({
+          projectId: project.id,
+          createdAt,
+          operation: "UPDATE" as const,
+          targetModel: "Entity",
+          targetId: `entity-${n}`,
+          actorType: "user",
+          actorId: auth.user.id,
+        })),
+      });
+    }
+  }
+
+  const slugsOf = (body: { worlds: { slug: string }[] }) =>
+    body.worlds.map((world) => world.slug);
 
   beforeAll(async () => {
     ({ app, prisma, module } = await createTestApp());
@@ -25,44 +77,175 @@ describe("Public worlds listing (integration)", () => {
 
   beforeEach(async () => {
     await cleanDatabase(prisma);
-    const auth = await createAuthenticatedUser(prisma, module);
-    for (const [name, visibility] of [
-      ["Open Realm", "PUBLIC"],
-      ["Hidden Realm", "UNLISTED"],
-      ["Secret Realm", "PRIVATE"],
-    ] as const) {
-      await request(app.getHttpServer())
-        .post("/v1/projects")
-        .set("Cookie", auth.cookie)
-        .set("x-csrf-token", auth.csrfToken)
-        .send({ name, visibility, description: `${name} lore` })
-        .expect(201);
-    }
+    auth = await createAuthenticatedUser(prisma, module);
   });
 
   it("lists only public worlds; unlisted and private worlds stay out of the directory", async () => {
-    const res = await request(app.getHttpServer())
-      .get("/v1/worlds")
-      .expect(200);
+    await createWorld("Open Realm");
+    await createWorld("Hidden Realm", "UNLISTED");
+    await createWorld("Secret Realm", "PRIVATE");
 
-    expect(res.body).toEqual([
-      {
-        id: expect.any(String),
-        name: "Open Realm",
-        slug: "open-realm",
-        description: "Open Realm lore",
-        credit: null,
-      },
-    ]);
+    const res = await request(server()).get("/v1/worlds").expect(200);
+
+    expect(res.body).toEqual({
+      worlds: [
+        {
+          id: expect.any(String),
+          name: "Open Realm",
+          slug: "open-realm",
+          description: "Open Realm lore",
+          credit: null,
+          recordCount: 0,
+          updatedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+        },
+      ],
+      nextOffset: null,
+    });
   });
 
   it("keeps unlisted worlds out of directory search results", async () => {
-    const res = await request(app.getHttpServer())
-      .get("/v1/worlds?q=realm")
+    await createWorld("Open Realm");
+    await createWorld("Hidden Realm", "UNLISTED");
+
+    const res = await request(server()).get("/v1/worlds?q=realm").expect(200);
+
+    expect(slugsOf(res.body)).toEqual(["open-realm"]);
+  });
+
+  it("searches descriptions and custom credit names, and takes wildcards literally", async () => {
+    const credited = await createWorld(
+      "Ashen Reach",
+      "PUBLIC",
+      "Volcanic isles",
+    );
+    await createWorld("Bright Harbor", "PUBLIC", "A port at 100% tide");
+    await request(server())
+      .put(`/v1/projects/${credited}/credit`)
+      .set("Cookie", auth.cookie)
+      .set("x-csrf-token", auth.csrfToken)
+      .send({ kind: "CUSTOM", name: "The Ember Guild" })
       .expect(200);
 
-    expect(res.body.map((w: { slug: string }) => w.slug)).toEqual([
-      "open-realm",
+    const byDescription = await request(server())
+      .get("/v1/worlds?q=volcanic")
+      .expect(200);
+    const byCredit = await request(server())
+      .get("/v1/worlds?q=ember guild")
+      .expect(200);
+    const byPercent = await request(server())
+      .get(`/v1/worlds?q=${encodeURIComponent("0%")}`)
+      .expect(200);
+    const byUnderscore = await request(server())
+      .get("/v1/worlds?q=_")
+      .expect(200);
+
+    expect(slugsOf(byDescription.body)).toEqual(["ashen-reach"]);
+    expect(slugsOf(byCredit.body)).toEqual(["ashen-reach"]);
+    expect(slugsOf(byPercent.body)).toEqual(["bright-harbor"]);
+    expect(slugsOf(byUnderscore.body)).toEqual([]);
+  });
+
+  it("lists the most recently changed world first, counting changes to its records", async () => {
+    const first = await createWorld("First World");
+    await createWorld("Second World");
+    await createWorld("Third World");
+    await addCharacter(first, "Ada");
+
+    const res = await request(server()).get("/v1/worlds").expect(200);
+
+    expect(slugsOf(res.body)).toEqual([
+      "first-world",
+      "third-world",
+      "second-world",
     ]);
+  });
+
+  it("ranks the most active worlds by changes in the last 7 days only", async () => {
+    await createWorld("Busy Long Ago");
+    await createWorld("Steady");
+    await createWorld("Quiet");
+    const now = Date.now();
+    await setHistory({
+      "busy-long-ago": Array.from(
+        { length: 5 },
+        (_, n) => new Date(now - 8 * DAY_MS - n * 1000),
+      ),
+      steady: [
+        new Date(now - 6 * DAY_MS),
+        new Date(now - 5 * DAY_MS),
+        new Date(now - 4 * DAY_MS),
+      ],
+      quiet: [new Date(now - 1 * DAY_MS)],
+    });
+
+    const res = await request(server())
+      .get("/v1/worlds?sort=active")
+      .expect(200);
+
+    expect(slugsOf(res.body)).toEqual(["steady", "quiet", "busy-long-ago"]);
+  });
+
+  it("sorts by records, newest, and name", async () => {
+    const small = await createWorld("beta Small");
+    const large = await createWorld("Alpha Large");
+    await createWorld("Gamma Empty");
+    await addCharacter(large, "Ada");
+    await addCharacter(large, "Bram");
+    await addCharacter(small, "Cyd");
+
+    const records = await request(server())
+      .get("/v1/worlds?sort=records")
+      .expect(200);
+    const newest = await request(server())
+      .get("/v1/worlds?sort=newest")
+      .expect(200);
+    const name = await request(server())
+      .get("/v1/worlds?sort=name")
+      .expect(200);
+
+    expect(
+      records.body.worlds.map((w: { slug: string; recordCount: number }) => [
+        w.slug,
+        w.recordCount,
+      ]),
+    ).toEqual([
+      ["alpha-large", 2],
+      ["beta-small", 1],
+      ["gamma-empty", 0],
+    ]);
+    expect(slugsOf(newest.body)).toEqual([
+      "gamma-empty",
+      "alpha-large",
+      "beta-small",
+    ]);
+    expect(slugsOf(name.body)).toEqual([
+      "alpha-large",
+      "beta-small",
+      "gamma-empty",
+    ]);
+  });
+
+  it("serves the directory a page at a time", async () => {
+    for (const name of ["Anvil", "Brook", "Cairn"]) await createWorld(name);
+
+    const first = await request(server())
+      .get("/v1/worlds?sort=name&limit=2")
+      .expect(200);
+    const second = await request(server())
+      .get(`/v1/worlds?sort=name&limit=2&offset=${first.body.nextOffset}`)
+      .expect(200);
+
+    expect(slugsOf(first.body)).toEqual(["anvil", "brook"]);
+    expect(first.body.nextOffset).toBe(2);
+    expect(slugsOf(second.body)).toEqual(["cairn"]);
+    expect(second.body.nextOffset).toBeNull();
+  });
+
+  it.each([
+    ["an unknown sort", "sort=popular"],
+    ["a page size above 60", "limit=61"],
+    ["a negative offset", "offset=-1"],
+  ])("refuses %s", async (_case, params) => {
+    await request(server()).get(`/v1/worlds?${params}`).expect(400);
   });
 });

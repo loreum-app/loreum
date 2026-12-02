@@ -1,7 +1,8 @@
 "use client";
 
 import { cn } from "@/lib/utils";
-import { tileClass, tileGridClass } from "@/lib/tile-grid";
+import { tileGridClass } from "@/lib/tile-grid";
+import { TileGridFillers } from "@/components/tile-grid-fillers";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
@@ -121,41 +122,37 @@ export default function EntitiesOverviewPage() {
             tileGridClass(tiles.length),
           )}
         >
-          {tiles.map(
-            ({ href, name, description, count, Icon, color }, tileIndex) => (
-              <li
-                key={href}
-                className={cn("bg-card", tileClass(tileIndex, tiles.length))}
+          {tiles.map(({ href, name, description, count, Icon, color }) => (
+            <li key={href} className="bg-card">
+              <Link
+                href={href}
+                className="group flex h-full flex-col gap-6 p-6 transition-colors hover:bg-muted/50"
               >
-                <Link
-                  href={href}
-                  className="group flex h-full flex-col gap-6 p-6 transition-colors hover:bg-muted/50"
-                >
-                  <div className="flex items-start justify-between">
-                    <span
-                      className="flex size-10 items-center justify-center rounded-lg border bg-background text-muted-foreground transition-[color,box-shadow] group-hover:text-foreground group-hover:shadow-[0_0_18px_-6px_var(--signal)]"
-                      style={color ? { color } : undefined}
-                    >
-                      <Icon className="size-4" />
-                    </span>
-                    <span className="font-display text-3xl font-semibold tracking-[-0.04em] tabular-nums">
-                      {count}
-                    </span>
-                  </div>
-                  <div>
-                    <p className="font-display text-lg font-semibold tracking-[-0.02em]">
-                      {name}
+                <div className="flex items-start justify-between">
+                  <span
+                    className="flex size-10 items-center justify-center rounded-lg border bg-background text-muted-foreground transition-[color,box-shadow] group-hover:text-foreground group-hover:shadow-[0_0_18px_-6px_var(--signal)]"
+                    style={color ? { color } : undefined}
+                  >
+                    <Icon className="size-4" />
+                  </span>
+                  <span className="font-display text-3xl font-semibold tracking-[-0.04em] tabular-nums">
+                    {count}
+                  </span>
+                </div>
+                <div>
+                  <p className="font-display text-lg font-semibold tracking-[-0.02em]">
+                    {name}
+                  </p>
+                  {description && (
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      {description}
                     </p>
-                    {description && (
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        {description}
-                      </p>
-                    )}
-                  </div>
-                </Link>
-              </li>
-            ),
-          )}
+                  )}
+                </div>
+              </Link>
+            </li>
+          ))}
+          <TileGridFillers count={tiles.length} />
         </ul>
       )}
     </div>

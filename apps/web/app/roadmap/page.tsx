@@ -1,4 +1,5 @@
-import { tileClass, tileGridClass } from "@/lib/tile-grid";
+import { tileGridClass } from "@/lib/tile-grid";
+import { TileGridFillers } from "@/components/tile-grid-fillers";
 import { Check, Circle, Clock } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/page-header";
@@ -429,11 +430,10 @@ export default function RoadmapPage() {
                   tileGridClass(phase.items.length, 2),
                 )}
               >
-                {phase.items.map((item, tileIndex) => (
+                {phase.items.map((item) => (
                   <li
                     key={item.title}
                     className={cn(
-                      tileClass(tileIndex, phase.items.length, 2),
                       "flex gap-3 bg-card p-5",
                       item.status === "planned" && "bg-card/70",
                     )}
@@ -452,6 +452,15 @@ export default function RoadmapPage() {
                     </div>
                   </li>
                 ))}
+                <TileGridFillers
+                  count={phase.items.length}
+                  maxColumns={2}
+                  className={
+                    phase.items.at(-1)?.status === "planned"
+                      ? "bg-card/70"
+                      : undefined
+                  }
+                />
               </ul>
             </section>
           );
