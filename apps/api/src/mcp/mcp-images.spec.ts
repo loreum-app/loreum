@@ -47,6 +47,7 @@ describe("MCP image and gallery tools (integration)", () => {
   let session: { cookie: string; csrfToken: string };
   let rw: TestMcpClient;
   let ro: TestMcpClient;
+  let readWriteKey: string;
 
   beforeAll(async () => {
     const created = await createTestApp();
@@ -74,7 +75,8 @@ describe("MCP image and gallery tools (integration)", () => {
       name: "ro",
       permissions: "READ_ONLY",
     });
-    rw = new TestMcpClient(app, `/v1/mcp/${projectSlug}`, readWrite.key);
+    readWriteKey = readWrite.key;
+    rw = new TestMcpClient(app, `/v1/mcp/${projectSlug}`, readWriteKey);
     ro = new TestMcpClient(app, `/v1/mcp/${projectSlug}`, readOnly.key);
   });
 
@@ -602,6 +604,78 @@ describe("MCP image and gallery tools (integration)", () => {
         error:
           "Send every image in the gallery exactly once, in the new order.",
       });
+    });
+  });
+
+  describe("request size", () => {
+    /** A tools/call request of about 1 MB, sent with the given bearer token. */
+    function postMegabyte(token: string | null) {
+      const body = JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "upload_image",
+          arguments: { data: "A".repeat(1024 * 1024) },
+        },
+      });
+      const req = request(app.getHttpServer())
+        .post(`/v1/mcp/${projectSlug}`)
+        .set("Accept", "application/json, text/event-stream")
+        .set("Content-Type", "application/json");
+      return (token ? req.set("Authorization", `Bearer ${token}`) : req).send(
+        body,
+      );
+    }
+
+    // 413 rather than 401 shows the body was refused by the 100 kB limit
+    // before the guard ran: under the 12 MB limit the body would have been
+    // read in full and the guard would have answered 401.
+    it("refuses a 1 MB body without a credential under the 100 kB limit", async () => {
+      const res = await postMegabyte(null);
+
+      expect(res.status).toBe(413);
+    });
+
+    it("refuses a 1 MB body with an unknown key under the 100 kB limit", async () => {
+      const res = await postMegabyte("lrm_not_a_real_key");
+
+      expect(res.status).toBe(413);
+    });
+
+    it("refuses a 1 MB body with a key for another world under the 100 kB limit", async () => {
+      const res = await request(app.getHttpServer())
+        .post("/v1/mcp/another-world")
+        .set("Accept", "application/json, text/event-stream")
+        .set("Content-Type", "application/json")
+        .set("Authorization", `Bearer ${readWriteKey}`)
+        .send(JSON.stringify({ padding: "A".repeat(1024 * 1024) }));
+
+      expect(res.status).toBe(413);
+    });
+
+    it("still answers a small request without a credential with 401", async () => {
+      const anon = new TestMcpClient(app, `/v1/mcp/${projectSlug}`, null);
+
+      const { status } = await anon.rpc("tools/list");
+
+      expect(status).toBe(401);
+    });
+
+    it("parses a 1 MB body with a valid key, reaching the tool", async () => {
+      const res = await postMegabyte(readWriteKey);
+
+      expect(res.status).toBe(200);
+      expect(res.text).toContain("Upload a PNG, JPEG, WebP, or GIF image.");
+    });
+
+    it("checks a valid key once per request, not again in the guard", async () => {
+      const validate = vi.spyOn(module.get(ApiKeysService), "validate");
+
+      const res = await rw.call("get_project");
+
+      expect(res.ok, res.text).toBe(true);
+      expect(validate).toHaveBeenCalledTimes(1);
     });
   });
 

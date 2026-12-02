@@ -22,7 +22,7 @@ import {
 } from "../images/remote-image";
 import { McpController } from "./mcp.controller";
 import { McpService } from "./mcp.service";
-import { McpAuthGuard } from "./mcp-auth.guard";
+import { McpAuthGuard, McpCredentials } from "./mcp-auth.guard";
 import { McpAccessLogMiddleware } from "./mcp-access-log.middleware";
 
 @Module({
@@ -48,6 +48,7 @@ import { McpAccessLogMiddleware } from "./mcp-access-log.middleware";
   providers: [
     McpService,
     McpAuthGuard,
+    McpCredentials,
     RemoteImageFetcher,
     { provide: REMOTE_IMAGE_TRANSPORT, useClass: NodeRemoteImageTransport },
   ],
