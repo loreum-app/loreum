@@ -6,6 +6,7 @@
 - API: gallery entries have a `crop` (`{ x, y }`, CSS object-position percentages from 0 to 100, 50 centered), which `PATCH .../entities/:slug/images/:imageId` accepts. Entity responses, reference targets, and wiki search entries have an `imageCrop` next to `imageUrl`, null when the entity shows no gallery image.
 - The gallery's Done button is shown beneath its controls, where other sections show Cancel and Save, so it stays in view while you edit a tall image.
 - MCP: AI clients can upload images, manage entity galleries, and set the timeline calendar. `upload_image` stores an image sent as base64 or fetched from a public https URL; the API refuses URLs that lead to private or local network addresses, checks every redirect, and stops past 8 MB. `add_gallery_image`, `update_gallery_image`, `reorder_gallery`, and `remove_gallery_image` change a gallery the way the web app does, with history and undo. `update_timeline_config` sets the calendar mode, start and end, and the label prefix and suffix. MCP requests with a valid credential can now be up to 12 MB so that a base64 image of up to 8 MB fits; requests without one keep the 100 kB limit.
+- After you create an API key, the panel that shows it has an "I've copied the key" button that closes it. Copy buttons on code blocks sit beside the block, so a long command scrolled sideways no longer shows through the button.
 
 ## [0.3.0] - 2026-12-01
 
