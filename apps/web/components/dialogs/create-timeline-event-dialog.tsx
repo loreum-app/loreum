@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { useDialogCloseGuard } from "@/lib/unsaved-changes";
 import { Button } from "@loreum/ui/button";
 import {
   Dialog,
@@ -77,6 +78,33 @@ export function CreateTimelineEventDialog({
     }
   }, [open, projectSlug]);
 
+  const reset = () => {
+    setName(initialName ?? "");
+    setDate("");
+    setEndDate("");
+    setDateValue("");
+    setEndDateValue("");
+    setDescription("");
+    setSignificance("moderate");
+    setEraSlug("");
+    setError(null);
+  };
+  const dirty =
+    name !== (initialName ?? "") ||
+    date !== "" ||
+    endDate !== "" ||
+    dateValue !== "" ||
+    endDateValue !== "" ||
+    description !== "" ||
+    significance !== "moderate" ||
+    eraSlug !== "";
+  const guardedOpenChange = useDialogCloseGuard(
+    open,
+    dirty,
+    onOpenChange,
+    reset,
+  );
+
   // Auto-fill date label from dateValue + config
   const formatDateLabel = (val: string) => {
     const value = parseFloat(val);
@@ -148,14 +176,7 @@ export function CreateTimelineEventDialog({
           }),
         },
       );
-      setName("");
-      setDate("");
-      setEndDate("");
-      setDateValue("");
-      setEndDateValue("");
-      setDescription("");
-      setSignificance("moderate");
-      setEraSlug("");
+      reset();
       onCreated(event);
     } catch (err) {
       setError(
@@ -174,7 +195,7 @@ export function CreateTimelineEventDialog({
     isCustom && config?.timelineStart != null && config?.timelineEnd != null;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={guardedOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <form onSubmit={handleSubmit}>
           <DialogHeader>

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import { useDialogCloseGuard } from "@/lib/unsaved-changes";
 import type { LoreArticle } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import {
@@ -45,6 +46,21 @@ export function CreateLoreArticleDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const reset = () => {
+    setTitle("");
+    setContent("");
+    setCategory(defaultCategory ?? "");
+    setError(null);
+  };
+  const dirty =
+    title !== "" || content !== "" || category !== (defaultCategory ?? "");
+  const guardedOpenChange = useDialogCloseGuard(
+    open,
+    dirty,
+    onOpenChange,
+    reset,
+  );
+
   // Each opening starts from the caller's default category.
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
@@ -72,9 +88,7 @@ export function CreateLoreArticleDialog({
           parentArticleSlug: parentArticle?.slug,
         }),
       });
-      setTitle("");
-      setContent("");
-      setCategory("");
+      reset();
       onCreated(article);
     } catch (err) {
       setError(
@@ -86,7 +100,7 @@ export function CreateLoreArticleDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={guardedOpenChange}>
       <DialogContent>
         <form onSubmit={handleSubmit}>
           <DialogHeader>

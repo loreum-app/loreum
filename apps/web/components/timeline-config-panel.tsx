@@ -2,6 +2,14 @@
 
 import { useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import {
+  clearDraft,
+  draftKey,
+  restoreDraft,
+  useRestoredDraft,
+  useStoredDraft,
+} from "@/lib/drafts";
+import { RestoredDraftNote } from "@/components/restored-draft-note";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
@@ -51,6 +59,8 @@ function configRequest(fields: ConfigFields) {
 }
 
 interface TimelineConfigPanelProps {
+  /** Keys the draft of unsaved settings, which a rename does not change. */
+  projectId: string;
   projectSlug: string;
   config: TimelineConfig;
   onSaved: (config: TimelineConfig) => void;
@@ -58,6 +68,7 @@ interface TimelineConfigPanelProps {
 
 /** The calendar a project's timeline uses, shown as a summary line that expands into a form. */
 export function TimelineConfigPanel({
+  projectId,
   projectSlug,
   config,
   onSaved,
@@ -66,11 +77,21 @@ export function TimelineConfigPanel({
     timelineMode(config) === "standard" ||
     (config.timelineStart != null && config.timelineEnd != null);
 
-  const [expanded, setExpanded] = useState(!isConfigured);
+  // Unsaved settings are kept as a draft, which reopens the form.
+  const storageKey = draftKey(projectId, "timeline-config");
+  const [restored] = useState(() => {
+    const draft = restoreDraft(storageKey, fieldsFrom(config));
+    return draft && (draft.mode === "standard" || draft.mode === "custom")
+      ? draft
+      : undefined;
+  });
+  const [expanded, setExpanded] = useState(
+    restored !== undefined || !isConfigured,
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [fields, setFields] = useState(() => fieldsFrom(config));
+  const [fields, setFields] = useState(() => restored ?? fieldsFrom(config));
   const {
     mode,
     start,
@@ -88,9 +109,15 @@ export function TimelineConfigPanel({
     JSON.stringify(configRequest(fieldsFrom(config)));
   /** Puts the fields back to the saved settings. */
   const reset = () => {
+    clearDraft(storageKey);
     setFields(fieldsFrom(config));
     setError(null);
   };
+  useStoredDraft(storageKey, fields, expanded && dirty);
+  const [showRestored] = useRestoredDraft(
+    expanded && dirty,
+    restored !== undefined,
+  );
   useUnsavedChangesGuard(expanded && dirty, reset);
 
   const draftLabels = {
@@ -111,6 +138,7 @@ export function TimelineConfigPanel({
           body: JSON.stringify(configRequest(fields)),
         },
       );
+      clearDraft(storageKey);
       onSaved(saved);
       setExpanded(false);
     } catch (err) {
@@ -295,6 +323,7 @@ export function TimelineConfigPanel({
         </>
       )}
 
+      {showRestored && <RestoredDraftNote />}
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {error}

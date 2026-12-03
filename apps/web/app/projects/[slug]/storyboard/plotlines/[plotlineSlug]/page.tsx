@@ -4,6 +4,7 @@ import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
+import { useProject } from "@/lib/project-context";
 import Link from "next/link";
 import { closestCenter, DndContext, type DragEndEvent } from "@dnd-kit/core";
 import {
@@ -32,6 +33,14 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import {
+  clearDraft,
+  draftKey,
+  restoreDraftOf,
+  useRestoredDraft,
+  useStoredDraft,
+} from "@/lib/drafts";
+import { RestoredDraftNote } from "@/components/restored-draft-note";
 import { moveBy, moveItem } from "@/lib/storyboard";
 import { useOptimisticOrder } from "@/lib/use-optimistic-order";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
@@ -143,8 +152,33 @@ function pointValues(point: PlotPoint): PointFormValues {
   };
 }
 
+interface PointForm {
+  /** The plot point being edited, or null for a new one. */
+  id: string | null;
+  values: PointFormValues;
+}
+
+/** The storage key of the plotline's open plot point form. */
+const pointFormKey = (plotlineId: string) =>
+  draftKey(plotlineId, "plot-point-form");
+
+/**
+ * The plot point form kept from an earlier visit, for reopening it when the
+ * plotline loads; null when there is none or its plot point is gone.
+ */
+function restorePointForm(plotline: Plotline): PointForm | null {
+  return (
+    restoreDraftOf<PointForm>(pointFormKey(plotline.id), (draft) => {
+      if (draft.id === null) return { id: null, values: emptyPoint };
+      const point = plotline.plotPoints.find((p) => p.id === draft.id);
+      return point && { id: point.id, values: pointValues(point) };
+    }) ?? null
+  );
+}
+
 export default function PlotlineDetailPage() {
   const params = useRouteParams<{ slug: string; plotlineSlug: string }>();
+  const { project } = useProject();
   const router = useRouter();
   const base = `/projects/${params.slug}/storyboard`;
 
@@ -160,10 +194,7 @@ export default function PlotlineDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [historyKey, setHistoryKey] = useState(0);
 
-  const [pointDraft, setPointDraft] = useState<{
-    id: string | null;
-    values: PointFormValues;
-  } | null>(null);
+  const [pointDraft, setPointDraft] = useState<PointForm | null>(null);
   const [submittingPoint, setSubmittingPoint] = useState(false);
   // The open plot point form asks before its edits are lost: leaving the
   // page, or opening another plot point in its place.
@@ -172,9 +203,18 @@ export default function PlotlineDetailPage() {
   const pointDirty =
     pointDraft !== null &&
     JSON.stringify(pointDraft.values) !== JSON.stringify(pointBaseline);
-  const leavePoint = useUnsavedChangesGuard(pointDirty, () =>
-    setPointDraft(null),
+  // The open form's unsaved values are kept as a draft, so they outlive a
+  // reload and the navigation that follows renaming the plotline.
+  useStoredDraft(
+    plotline ? pointFormKey(plotline.id) : null,
+    pointDraft,
+    pointDirty,
   );
+  const [pointRestored, markPointRestored] = useRestoredDraft(pointDirty);
+  const leavePoint = useUnsavedChangesGuard(pointDirty, () => {
+    if (plotline) clearDraft(pointFormKey(plotline.id));
+    setPointDraft(null);
+  });
   const [pendingDelete, setPendingDelete] = useState<PlotPoint | null>(null);
 
   const [entities, setEntities] = useState<EntityOption[]>([]);
@@ -199,7 +239,13 @@ export default function PlotlineDetailPage() {
   useEffect(() => {
     let stale = false;
     fetchPlotline()
-      .then((loaded) => !stale && applyPlotline(loaded))
+      .then((loaded) => {
+        if (stale) return;
+        applyPlotline(loaded);
+        const restored = restorePointForm(loaded);
+        if (restored) markPointRestored();
+        setPointDraft(restored);
+      })
       .catch((err: unknown) => {
         if (stale) return;
         if (err instanceof ApiError && err.status === 404) setNotFound(true);
@@ -214,7 +260,7 @@ export default function PlotlineDetailPage() {
     return () => {
       stale = true;
     };
-  }, [fetchPlotline, applyPlotline, attempt]);
+  }, [fetchPlotline, applyPlotline, attempt, markPointRestored]);
 
   // Picker options; a list that fails to load leaves its picker empty.
   useEffect(() => {
@@ -378,31 +424,34 @@ export default function PlotlineDetailPage() {
 
   const pointForm = (idPrefix: string) =>
     pointDraft && (
-      <PlotPointForm
-        idPrefix={idPrefix}
-        projectSlug={params.slug}
-        values={pointDraft.values}
-        onChange={(values) => setPointDraft({ ...pointDraft, values })}
-        entities={entities}
-        timelineEvents={timelineEvents}
-        createEntity={createEntity}
-        createTimelineEvent={createTimelineEvent}
-        onSubmit={handleSubmitPoint}
-        onCancel={() => setPointDraft(null)}
-        submitLabel={pointDraft.id ? "Save plot point" : "Add plot point"}
-        submitting={submittingPoint}
-      />
+      <>
+        {pointRestored && <RestoredDraftNote className="mb-3" />}
+        <PlotPointForm
+          idPrefix={idPrefix}
+          projectSlug={params.slug}
+          values={pointDraft.values}
+          onChange={(values) => setPointDraft({ ...pointDraft, values })}
+          entities={entities}
+          timelineEvents={timelineEvents}
+          createEntity={createEntity}
+          createTimelineEvent={createTimelineEvent}
+          onSubmit={handleSubmitPoint}
+          onCancel={() => setPointDraft(null)}
+          submitLabel={pointDraft.id ? "Save plot point" : "Add plot point"}
+          submitting={submittingPoint}
+        />
+      </>
     );
 
-  const draftKey = (section: string) =>
-    sectionDraftKey(params.slug, plotline.id, section);
+  const sectionKey = (section: string) =>
+    sectionDraftKey(project.id, plotline.id, section);
 
   const header = (
     <RecordHeader
       eyebrow="Plotline"
       title={plotline.name}
       titleLabel="Name"
-      draftKey={draftKey("name")}
+      draftKey={sectionKey("name")}
       onSaveTitle={(name) => patch({ name })}
       deleteTitle={`Delete ${plotline.name}?`}
       deleteDescription="This removes the plotline and its plot points. Scenes stay, unlinked from it. You can restore it from the project history."
@@ -468,7 +517,7 @@ export default function PlotlineDetailPage() {
         title="Description"
         icon={FileText}
         value={plotline.description}
-        draftKey={draftKey("description")}
+        draftKey={sectionKey("description")}
         onSave={(description) => patch({ description })}
         rows={4}
         placeholder="What is this plotline about?"
@@ -479,7 +528,7 @@ export default function PlotlineDetailPage() {
         title="Thematic statement"
         icon={Quote}
         value={plotline.thematicStatement}
-        draftKey={draftKey("thematic-statement")}
+        draftKey={sectionKey("thematic-statement")}
         onSave={(thematicStatement) => patch({ thematicStatement })}
         rows={3}
         placeholder="The central theme or message"

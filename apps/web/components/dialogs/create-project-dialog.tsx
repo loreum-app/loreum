@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import { useDialogCloseGuard } from "@/lib/unsaved-changes";
 import type { Project } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import {
@@ -38,6 +39,20 @@ export function CreateProjectDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const reset = () => {
+    setName("");
+    setDescription("");
+    setVisibility("PRIVATE");
+    setError(null);
+  };
+  const dirty = name !== "" || description !== "" || visibility !== "PRIVATE";
+  const guardedOpenChange = useDialogCloseGuard(
+    open,
+    dirty,
+    onOpenChange,
+    reset,
+  );
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
@@ -54,9 +69,7 @@ export function CreateProjectDialog({
           visibility,
         }),
       });
-      setName("");
-      setDescription("");
-      setVisibility("PRIVATE");
+      reset();
       onCreated(project);
     } catch (err) {
       setError(
@@ -68,7 +81,7 @@ export function CreateProjectDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={guardedOpenChange}>
       <DialogContent>
         <form onSubmit={handleSubmit}>
           <DialogHeader>

@@ -1,14 +1,24 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render as renderInDocument,
+  screen,
+  within,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Editor } from "@tiptap/core";
+import type { Project } from "@loreum/types";
 import { api } from "@/lib/api";
+import { ProjectProvider } from "@/lib/project-context";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import WorkDetailPage from "./page";
 
 const router = { replace: vi.fn(), push: vi.fn() };
+/** The page's address; renaming the work moves to a new one. */
+const route = { slug: "reach", workSlug: "the-drowned-bell" };
 
 vi.mock("next/navigation", () => ({
-  useParams: () => ({ slug: "reach", workSlug: "the-drowned-bell" }),
+  useParams: () => route,
   useRouter: () => router,
   usePathname: () => "/projects/reach/storyboard/works/the-drowned-bell",
 }));
@@ -19,6 +29,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
 }));
 
 const WORK_URL = "/projects/reach/storyboard/works/the-drowned-bell";
+const RENAMED_URL = "/projects/reach/storyboard/works/the-sunken-bell";
 
 const work = {
   id: "work-1",
@@ -34,6 +45,31 @@ const work = {
   ],
 };
 
+const project: Project = {
+  id: "project-1",
+  name: "Reach",
+  slug: "reach",
+  description: null,
+  visibility: "PRIVATE",
+  ownerId: "user-1",
+  creditKind: "NONE",
+  creditName: null,
+  creditUrl: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+};
+
+/** Renders inside the project layout, which provides the project. */
+function render(ui: React.ReactElement) {
+  return renderInDocument(ui, {
+    wrapper: ({ children }) => (
+      <ProjectProvider value={{ project, setProject: () => {} }}>
+        {children}
+      </ProjectProvider>
+    ),
+  });
+}
+
 /** The API as the page sees it; a PATCH answers with the merged record. */
 function serve(url: string, init?: RequestInit): Promise<unknown> {
   if (init?.method === "PATCH") {
@@ -45,6 +81,13 @@ function serve(url: string, init?: RequestInit): Promise<unknown> {
     return Promise.resolve({ ...work, ...body, slug });
   }
   if (url === WORK_URL) return Promise.resolve(work);
+  if (url === RENAMED_URL) {
+    return Promise.resolve({
+      ...work,
+      title: "The Sunken Bell",
+      slug: "the-sunken-bell",
+    });
+  }
   if (url.includes("/history?")) {
     return Promise.resolve({ entries: [], total: 0 });
   }
@@ -75,6 +118,7 @@ async function renderPage() {
 
 beforeEach(() => {
   window.localStorage.clear();
+  route.workSlug = "the-drowned-bell";
   router.replace.mockReset();
   router.push.mockReset();
   vi.mocked(api).mockReset();
@@ -242,5 +286,98 @@ describe("chapter form", () => {
     expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue(
       "High Tide",
     );
+  });
+
+  /** The page, and the app's dialog, as the address shows them. */
+  async function renderAt(title: string) {
+    const view = render(
+      <>
+        <WorkDetailPage />
+        <UnsavedChangesDialog />
+      </>,
+    );
+    await screen.findByRole("heading", { level: 1, name: title });
+    return view;
+  }
+
+  it("keeps an unsaved chapter edit through renaming the work, and reopens it at the new address", async () => {
+    const first = await renderAt("The Drowned Bell");
+    await editChapter("Chapter 1: Low Water");
+    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
+      target: { value: "Slack Water" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit title" }));
+    const workTitle = screen.getByDisplayValue("The Drowned Bell");
+    fireEvent.change(workTitle, { target: { value: "The Sunken Bell" } });
+    await act(async () => {
+      fireEvent.keyDown(workTitle, { key: "s", ctrlKey: true });
+    });
+    expect(router.replace.mock.calls).toEqual([[RENAMED_URL]]);
+
+    // The new address mounts a new page.
+    first.unmount();
+    route.workSlug = "the-sunken-bell";
+    await renderAt("The Sunken Bell");
+
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue(
+      "Slack Water",
+    );
+    expect(
+      screen.getByText("Restored unsaved changes from your last visit."),
+    ).toBeInTheDocument();
+  });
+
+  it("reopens an unsaved new scene after a reload", async () => {
+    const first = await renderAt("The Drowned Bell");
+    // The first chapter's button.
+    fireEvent.click(screen.getAllByRole("button", { name: "Add scene" })[0]!);
+    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
+      target: { value: "The bell under the bay" },
+    });
+
+    first.unmount();
+    await renderAt("The Drowned Bell");
+
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue(
+      "The bell under the bay",
+    );
+    expect(
+      screen.getByText("Restored unsaved changes from your last visit."),
+    ).toBeInTheDocument();
+  });
+
+  it("forgets the chapter edit once it is saved", async () => {
+    const first = await renderAt("The Drowned Bell");
+    await editChapter("Chapter 1: Low Water");
+    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
+      target: { value: "Slack Water" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+
+    first.unmount();
+    await renderAt("The Drowned Bell");
+
+    expect(
+      screen.queryByRole("textbox", { name: "Title" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("forgets the chapter edit when it is cancelled", async () => {
+    const first = await renderAt("The Drowned Bell");
+    await editChapter("Chapter 1: Low Water");
+    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
+      target: { value: "Slack Water" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    first.unmount();
+    await renderAt("The Drowned Bell");
+
+    expect(
+      screen.queryByRole("textbox", { name: "Title" }),
+    ).not.toBeInTheDocument();
   });
 });

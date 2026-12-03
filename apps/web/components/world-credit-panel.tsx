@@ -19,6 +19,14 @@ import {
   SelectValue,
 } from "@loreum/ui/select";
 import { api, ApiError } from "@/lib/api";
+import {
+  clearDraft,
+  draftKey,
+  restoreDraft,
+  useRestoredDraft,
+  useStoredDraft,
+} from "@/lib/drafts";
+import { RestoredDraftNote } from "@/components/restored-draft-note";
 import { useProject } from "@/lib/project-context";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { CREDIT_LABELS, profileCreditPreview } from "@/lib/profile";
@@ -29,9 +37,21 @@ const CREDIT_KINDS = Object.keys(CREDIT_LABELS) as WorldCreditKind[];
 /** Who the world's public pages credit. Saved separately from the details form. */
 export function WorldCreditPanel() {
   const { project, setProject } = useProject();
-  const [kind, setKind] = useState<WorldCreditKind>(project.creditKind);
-  const [name, setName] = useState(project.creditName ?? "");
-  const [url, setUrl] = useState(project.creditUrl ?? "");
+  // Unsaved fields are kept as a draft, so they outlive a reload and the
+  // navigation that follows renaming the project.
+  const storageKey = draftKey(project.id, "world-credit");
+  const [restored] = useState(() =>
+    restoreDraft(storageKey, {
+      kind: project.creditKind,
+      name: project.creditName ?? "",
+      url: project.creditUrl ?? "",
+    }),
+  );
+  const [kind, setKind] = useState<WorldCreditKind>(
+    CREDIT_KINDS.find((k) => k === restored?.kind) ?? project.creditKind,
+  );
+  const [name, setName] = useState(restored?.name ?? project.creditName ?? "");
+  const [url, setUrl] = useState(restored?.url ?? project.creditUrl ?? "");
   const [profile, setProfile] = useState<MyProfile | null>(null);
   const [profileError, setProfileError] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -53,7 +73,10 @@ export function WorldCreditPanel() {
     request.kind !== project.creditKind ||
     request.name !== project.creditName ||
     request.url !== project.creditUrl;
+  useStoredDraft(storageKey, { kind, name, url }, dirty);
+  const [showRestored] = useRestoredDraft(dirty, restored !== undefined);
   useUnsavedChangesGuard(dirty, () => {
+    clearDraft(storageKey);
     setKind(project.creditKind);
     setName(project.creditName ?? "");
     setUrl(project.creditUrl ?? "");
@@ -79,6 +102,7 @@ export function WorldCreditPanel() {
         `/projects/${project.slug}/credit`,
         { method: "PUT", body: JSON.stringify(request) },
       );
+      clearDraft(storageKey);
       setProject({
         ...project,
         creditKind: credit.kind,
@@ -190,6 +214,7 @@ export function WorldCreditPanel() {
           </div>
         )}
 
+        {showRestored && <RestoredDraftNote />}
         {error && <p className="text-sm text-destructive">{error}</p>}
         <div className="flex items-center gap-3">
           <Button

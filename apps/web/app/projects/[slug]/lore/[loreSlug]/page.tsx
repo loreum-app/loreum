@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
+import { useProject } from "@/lib/project-context";
 import type { LoreArticle, LoreCategory } from "@loreum/types";
 import { Layers, Plus } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
@@ -43,6 +44,7 @@ const editedFormat = new Intl.DateTimeFormat(undefined, {
 
 export default function LoreArticlePage() {
   const params = useRouteParams<{ slug: string; loreSlug: string }>();
+  const { project } = useProject();
   const router = useRouter();
   const base = `/projects/${params.slug}`;
 
@@ -189,7 +191,7 @@ export default function LoreArticlePage() {
     link.entity ? [link.entity] : [],
   );
   const draftKey = (section: string) =>
-    sectionDraftKey(params.slug, article.id, section);
+    sectionDraftKey(project.id, article.id, section);
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">

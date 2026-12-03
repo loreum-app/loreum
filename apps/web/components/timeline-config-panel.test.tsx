@@ -31,6 +31,7 @@ function renderPanel(config: TimelineConfig = STANDARD) {
   render(
     <>
       <TimelineConfigPanel
+        projectId="project-1"
         projectSlug="reach"
         config={config}
         onSaved={onSaved}
@@ -48,6 +49,7 @@ function earliestYear() {
 
 beforeEach(() => {
   vi.mocked(api).mockReset();
+  window.localStorage.clear();
 });
 
 describe("TimelineConfigPanel", () => {
@@ -91,5 +93,90 @@ describe("TimelineConfigPanel", () => {
 
     expect(onSaved.mock.calls).toEqual([[saved]]);
     expect(unload()).toBe(false);
+  });
+
+  it("reopens with its unsaved settings after a reload", () => {
+    const { unmount } = render(
+      <TimelineConfigPanel
+        projectId="project-1"
+        projectSlug="reach"
+        config={STANDARD}
+        onSaved={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.change(earliestYear(), { target: { value: "1990" } });
+    unmount();
+
+    render(
+      <TimelineConfigPanel
+        projectId="project-1"
+        projectSlug="reach"
+        config={STANDARD}
+        onSaved={vi.fn()}
+      />,
+    );
+
+    expect(earliestYear()).toHaveValue(1990);
+    expect(
+      screen.getByText("Restored unsaved changes from your last visit."),
+    ).toBeInTheDocument();
+  });
+
+  it("drops the restored note once the settings are changed back to the saved ones", () => {
+    const { unmount } = render(
+      <TimelineConfigPanel
+        projectId="project-1"
+        projectSlug="reach"
+        config={STANDARD}
+        onSaved={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.change(earliestYear(), { target: { value: "1990" } });
+    unmount();
+    render(
+      <TimelineConfigPanel
+        projectId="project-1"
+        projectSlug="reach"
+        config={STANDARD}
+        onSaved={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(earliestYear(), { target: { value: "2040" } });
+    fireEvent.change(earliestYear(), { target: { value: "1995" } });
+
+    expect(earliestYear()).toHaveValue(1995);
+    expect(
+      screen.queryByText("Restored unsaved changes from your last visit."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("opens with the saved settings after Cancel and a reload", () => {
+    const { unmount } = render(
+      <TimelineConfigPanel
+        projectId="project-1"
+        projectSlug="reach"
+        config={STANDARD}
+        onSaved={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.change(earliestYear(), { target: { value: "1990" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    unmount();
+
+    render(
+      <TimelineConfigPanel
+        projectId="project-1"
+        projectSlug="reach"
+        config={STANDARD}
+        onSaved={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+
+    expect(earliestYear()).toHaveValue(2040);
   });
 });

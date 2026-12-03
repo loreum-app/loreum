@@ -26,6 +26,13 @@ import {
 import { Textarea } from "@loreum/ui/textarea";
 import { ImageUp, Plus, X } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import {
+  clearDraft,
+  draftKey,
+  restoreDraft,
+  useRestoredDraft,
+  useStoredDraft,
+} from "@/lib/drafts";
 import { ACCEPTED_IMAGE_TYPES, uploadAccountImage } from "@/lib/images";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import {
@@ -35,6 +42,7 @@ import {
   profileCreditPreview,
   readableProfileError,
 } from "@/lib/profile";
+import { RestoredDraftNote } from "@/components/restored-draft-note";
 import { SignalPanel } from "@/components/signal-panel";
 import { ProfileAvatar, WorldByline } from "@/components/world-byline";
 
@@ -91,13 +99,23 @@ const rowClass = "space-y-2 px-6 py-4";
  * Editing it never touches the Google name, email, or picture.
  */
 export function PublicProfilePanel({
+  userId,
   profile: saved,
   onSaved,
 }: {
+  /** The signed-in user, whose unsaved profile edits are kept as a draft. */
+  userId: string;
   profile: MyProfile;
   onSaved: (profile: MyProfile) => void;
 }) {
-  const [draft, setDraft] = useState<Draft>(() => toDraft(saved));
+  const storageKey = draftKey(userId, "public-profile");
+  const [restored] = useState(() => {
+    const draft = restoreDraft(storageKey, toDraft(saved));
+    return draft && AVATAR_OPTIONS.some((o) => o.value === draft.avatarStyle)
+      ? draft
+      : undefined;
+  });
+  const [draft, setDraft] = useState<Draft>(() => restored ?? toDraft(saved));
   const [saving, setSaving] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -141,7 +159,12 @@ export function PublicProfilePanel({
   const request = toRequest(draft);
   const dirty =
     JSON.stringify(request) !== JSON.stringify(toRequest(toDraft(saved)));
-  useUnsavedChangesGuard(dirty, () => setDraft(toDraft(saved)));
+  useStoredDraft(storageKey, draft, dirty);
+  const [showRestored] = useRestoredDraft(dirty, restored !== undefined);
+  useUnsavedChangesGuard(dirty, () => {
+    clearDraft(storageKey);
+    setDraft(toDraft(saved));
+  });
   const preview = profileCreditPreview({
     ...request,
     avatarImageUrl: draft.avatarImageUrl,
@@ -157,6 +180,7 @@ export function PublicProfilePanel({
         method: "PUT",
         body: JSON.stringify(request),
       });
+      clearDraft(storageKey);
       setDraft(toDraft(profile));
       setJustSaved(true);
       onSaved(profile);
@@ -405,6 +429,7 @@ export function PublicProfilePanel({
               View profile
             </Link>
           )}
+          {showRestored && <RestoredDraftNote className="w-full" />}
           {error && (
             <p role="alert" className="w-full text-sm text-destructive">
               {error}

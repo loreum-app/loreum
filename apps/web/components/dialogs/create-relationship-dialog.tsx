@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { useDialogCloseGuard } from "@/lib/unsaved-changes";
 import { entityTypeLabel } from "@/lib/entity-label";
 import type { Relationship } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
@@ -68,6 +69,25 @@ export function CreateRelationshipDialog({
     }
   }, [open, projectSlug, initialSourceSlug, initialTargetSlug]);
 
+  const reset = () => {
+    setSourceSlug("");
+    setTargetSlug("");
+    setLabel("");
+    setDescription("");
+    setError(null);
+  };
+  const dirty =
+    sourceSlug !== (initialSourceSlug ?? "") ||
+    targetSlug !== (initialTargetSlug ?? "") ||
+    label !== "" ||
+    description !== "";
+  const guardedOpenChange = useDialogCloseGuard(
+    open,
+    dirty,
+    onOpenChange,
+    reset,
+  );
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sourceSlug || !targetSlug || !label.trim()) return;
@@ -88,10 +108,7 @@ export function CreateRelationshipDialog({
           }),
         },
       );
-      setSourceSlug("");
-      setTargetSlug("");
-      setLabel("");
-      setDescription("");
+      reset();
       onCreated(rel);
     } catch {
       setError("Failed to create relationship");
@@ -101,7 +118,7 @@ export function CreateRelationshipDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={guardedOpenChange}>
       <DialogContent>
         <form onSubmit={handleSubmit}>
           <DialogHeader>

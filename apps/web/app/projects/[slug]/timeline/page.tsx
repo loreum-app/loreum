@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouteParams } from "@/lib/use-route-params";
+import { useProject } from "@/lib/project-context";
 import { api, ApiError } from "@/lib/api";
 import type { Era, TimelineEvent } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
@@ -38,6 +39,7 @@ type View = "gantt" | "list";
 
 export default function TimelinePage() {
   const params = useRouteParams<{ slug: string }>();
+  const { project } = useProject();
   const [data, setData] = useState<TimelineData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -229,6 +231,7 @@ export default function TimelinePage() {
           <>
             <TimelineConfigPanel
               key={JSON.stringify(config)}
+              projectId={project.id}
               projectSlug={params.slug}
               config={config}
               onSaved={(saved) =>
@@ -240,6 +243,7 @@ export default function TimelinePage() {
               events={events}
               eras={eras}
               config={config}
+              projectId={project.id}
               projectSlug={params.slug}
               onEraOpen={openEra}
               onSaved={handleEventSaved}
@@ -317,6 +321,7 @@ function EditableTimelineChart({
   events,
   eras,
   config,
+  projectId,
   projectSlug,
   onEraOpen,
   onSaved,
@@ -330,6 +335,7 @@ function EditableTimelineChart({
   events: TimelineEvent[];
   eras: Era[];
   config: TimelineConfig;
+  projectId: string;
   projectSlug: string;
   onEraOpen: (era: Era) => void;
   onSaved: (event: TimelineEvent) => void;
@@ -342,6 +348,7 @@ function EditableTimelineChart({
   onReload: () => void;
 }) {
   const editing = useTimelineEditor({
+    projectId,
     projectSlug,
     calendar: chartCalendar(config),
     events,

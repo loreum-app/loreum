@@ -4,7 +4,8 @@ import { ApiError } from "@/lib/api";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import { EditableSection, useSectionEdit } from "./section-edit";
 
-const DRAFT_KEY = "reach/entity-1/region";
+// Section drafts are keyed by the project's id, the record's id, and the section.
+const DRAFT_KEY = "project-1/entity-1/region";
 const STORED_DRAFT_KEY = `loreum:section-draft:${DRAFT_KEY}`;
 
 /** A section with one text input, as a record page would build it. */
@@ -297,6 +298,65 @@ describe("drafts", () => {
     });
 
     expect(window.localStorage.getItem(STORED_DRAFT_KEY)).toBeNull();
+  });
+
+  it("reopens with a draft that 0.5.0 stored under the project's slug, and moves it to the id-based key", () => {
+    const slugKeyed = "loreum:section-draft:reach/entity-1/region";
+    const draft = JSON.stringify({
+      values: "Saltmere Coast",
+      at: "2026-12-03T00:00:00.000Z",
+    });
+    window.localStorage.setItem(slugKeyed, draft);
+
+    render(<RegionSection stored="The Reach" onSave={saved()} />);
+
+    expect(screen.getByRole("textbox", { name: "Region" })).toHaveValue(
+      "Saltmere Coast",
+    );
+    expect(
+      screen.getByText("Restored unsaved changes from your last visit."),
+    ).toBeInTheDocument();
+    expect(window.localStorage.getItem(slugKeyed)).toBeNull();
+    expect(
+      JSON.parse(window.localStorage.getItem(STORED_DRAFT_KEY) ?? "null"),
+    ).toMatchObject({ values: "Saltmere Coast" });
+  });
+
+  it("leaves a slug-keyed draft of another record or section where it is", () => {
+    const otherRecord = "loreum:section-draft:reach/entity-2/region";
+    const otherSection = "loreum:section-draft:reach/entity-1/climate";
+    const draft = JSON.stringify({
+      values: "Saltmere Coast",
+      at: "2026-12-03",
+    });
+    window.localStorage.setItem(otherRecord, draft);
+    window.localStorage.setItem(otherSection, draft);
+
+    render(<RegionSection stored="The Reach" onSave={saved()} />);
+
+    expect(
+      screen.queryByRole("textbox", { name: "Region" }),
+    ).not.toBeInTheDocument();
+    expect(window.localStorage.getItem(otherRecord)).toBe(draft);
+    expect(window.localStorage.getItem(otherSection)).toBe(draft);
+  });
+
+  it("keeps its own id-keyed draft over a slug-keyed one", () => {
+    const slugKeyed = "loreum:section-draft:reach/entity-1/region";
+    window.localStorage.setItem(
+      slugKeyed,
+      JSON.stringify({ values: "Old Coast", at: "2026-12-01" }),
+    );
+    window.localStorage.setItem(
+      STORED_DRAFT_KEY,
+      JSON.stringify({ values: "Saltmere Coast", at: "2026-12-03" }),
+    );
+
+    render(<RegionSection stored="The Reach" onSave={saved()} />);
+
+    expect(screen.getByRole("textbox", { name: "Region" })).toHaveValue(
+      "Saltmere Coast",
+    );
   });
 
   it("drops a draft whose shape no longer fits the form", () => {

@@ -2,6 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import {
+  clearDraft,
+  draftKey,
+  restoreDraft,
+  useRestoredDraft,
+  useStoredDraft,
+} from "@/lib/drafts";
+import { RestoredDraftNote } from "@/components/restored-draft-note";
 import { useProject } from "@/lib/project-context";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { Button } from "@loreum/ui/button";
@@ -98,6 +106,10 @@ export default function StyleGuidePage() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dirty = JSON.stringify(guide) !== JSON.stringify(original);
+  const [showRestored, markRestored] = useRestoredDraft(dirty);
+  // Unsaved fields are kept as a draft, restored when the guide loads.
+  const storageKey = draftKey(project.id, "style-guide");
 
   useEffect(() => {
     let stale = false;
@@ -105,7 +117,9 @@ export default function StyleGuidePage() {
       .then((data) => {
         if (stale) return;
         const normalized = normalize(data);
-        setGuide(normalized);
+        const restored = restoreDraft(storageKey, normalized);
+        if (restored) markRestored();
+        setGuide(restored ?? normalized);
         setOriginal(normalized);
       })
       .catch(() => {
@@ -117,7 +131,7 @@ export default function StyleGuidePage() {
     return () => {
       stale = true;
     };
-  }, [project.slug]);
+  }, [project.slug, storageKey, markRestored]);
 
   const normalize = (g: StyleGuide): StyleGuide => ({
     pov: g.pov ?? "",
@@ -131,8 +145,11 @@ export default function StyleGuidePage() {
     customRules: g.customRules ?? "",
   });
 
-  const dirty = JSON.stringify(guide) !== JSON.stringify(original);
-  useUnsavedChangesGuard(dirty, () => setGuide(original));
+  useStoredDraft(storageKey, guide, dirty);
+  useUnsavedChangesGuard(dirty, () => {
+    clearDraft(storageKey);
+    setGuide(original);
+  });
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -156,6 +173,7 @@ export default function StyleGuidePage() {
         { method: "PUT", body: JSON.stringify(body) },
       );
       const normalized = normalize(updated);
+      clearDraft(storageKey);
       setGuide(normalized);
       setOriginal(normalized);
       setSaved(true);
@@ -255,6 +273,7 @@ export default function StyleGuidePage() {
           </div>
         ))}
 
+        {showRestored && <RestoredDraftNote />}
         {error && <p className="text-sm text-destructive">{error}</p>}
 
         <div className="flex items-center gap-3">

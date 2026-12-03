@@ -28,8 +28,9 @@ import {
  *   would get a wrong one: the saved editor's guard is still registered until
  *   React re-renders.
  * - Closing an editor, or replacing what it shows, asks through the function
- *   useUnsavedChangesGuard returns. A dialog whose form is a child component
- *   uses useDialogUnsavedChanges.
+ *   useUnsavedChangesGuard returns. A dialog that holds its form's state
+ *   uses useDialogCloseGuard; one whose form is a child component uses
+ *   useDialogUnsavedChanges.
  */
 
 /** Editors with unsaved changes, each with what discarding its changes does. */
@@ -285,6 +286,28 @@ export function useUnsavedChangesGuard(
 }
 
 /**
+ * For a dialog that holds its form's state. Returns the Dialog's
+ * onOpenChange: while the dialog is open and `dirty`, Escape, the close
+ * button, or a click outside asks before closing, and on Discard runs
+ * `onDiscard` and closes. Leaving the page with the dialog open and dirty
+ * asks too, and Discard runs `onDiscard`. Submitting and the form's own
+ * Cancel call the caller's onOpenChange directly, so they close without
+ * asking.
+ */
+export function useDialogCloseGuard(
+  open: boolean,
+  dirty: boolean,
+  onOpenChange: (open: boolean) => void,
+  onDiscard?: () => void,
+): (open: boolean) => void {
+  const leave = useUnsavedChangesGuard(open && dirty, onDiscard);
+  return (next) => {
+    if (next) onOpenChange(true);
+    else leave(() => onOpenChange(false));
+  };
+}
+
+/**
  * For a dialog whose form is a child component, mounted only while the dialog
  * is open. The form reports whether it has unsaved changes with
  * `onDirtyChange` (and false when it unmounts); the returned `onOpenChange`
@@ -300,12 +323,8 @@ export function useDialogUnsavedChanges(
   onOpenChange: (open: boolean) => void;
 } {
   const [dirty, setDirty] = useState(false);
-  const leave = useUnsavedChangesGuard(open && dirty);
   return {
     onDirtyChange: setDirty,
-    onOpenChange: (next) => {
-      if (next) onOpenChange(true);
-      else leave(() => onOpenChange(false));
-    },
+    onOpenChange: useDialogCloseGuard(open, dirty, onOpenChange),
   };
 }

@@ -1,14 +1,24 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render as renderInDocument,
+  screen,
+  within,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Editor } from "@tiptap/core";
+import type { Project } from "@loreum/types";
 import { api } from "@/lib/api";
+import { ProjectProvider } from "@/lib/project-context";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import PlotlineDetailPage from "./page";
 
 const router = { replace: vi.fn(), push: vi.fn() };
+/** The page's address; renaming the plotline moves to a new one. */
+const route = { slug: "reach", plotlineSlug: "the-tide-debt" };
 
 vi.mock("next/navigation", () => ({
-  useParams: () => ({ slug: "reach", plotlineSlug: "the-tide-debt" }),
+  useParams: () => route,
   useRouter: () => router,
   usePathname: () => "/projects/reach/storyboard/plotlines/the-tide-debt",
 }));
@@ -19,6 +29,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
 }));
 
 const PLOTLINE_URL = "/projects/reach/storyboard/plotlines/the-tide-debt";
+const RENAMED_URL = "/projects/reach/storyboard/plotlines/the-salt-debt";
 
 const plotline = {
   id: "plotline-1",
@@ -31,6 +42,31 @@ const plotline = {
   childPlotlines: [],
   plotPoints: [],
 };
+
+const project: Project = {
+  id: "project-1",
+  name: "Reach",
+  slug: "reach",
+  description: null,
+  visibility: "PRIVATE",
+  ownerId: "user-1",
+  creditKind: "NONE",
+  creditName: null,
+  creditUrl: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+};
+
+/** Renders inside the project layout, which provides the project. */
+function render(ui: React.ReactElement) {
+  return renderInDocument(ui, {
+    wrapper: ({ children }) => (
+      <ProjectProvider value={{ project, setProject: () => {} }}>
+        {children}
+      </ProjectProvider>
+    ),
+  });
+}
 
 /** The API as the page sees it; a PATCH answers with the merged record. */
 function serve(url: string, init?: RequestInit): Promise<unknown> {
@@ -75,6 +111,7 @@ async function renderPage() {
 
 beforeEach(() => {
   window.localStorage.clear();
+  route.plotlineSlug = "the-tide-debt";
   router.replace.mockReset();
   router.push.mockReset();
   vi.mocked(api).mockReset();
@@ -173,10 +210,18 @@ describe("plot point form", () => {
         point("point-2", "Mara pays"),
       ],
     };
-    vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) =>
-      url === PLOTLINE_URL && !init?.method
-        ? Promise.resolve(withPoints)
-        : serve(url, init)) as typeof api);
+    vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) => {
+      if (init?.method) return serve(url, init);
+      if (url === PLOTLINE_URL) return Promise.resolve(withPoints);
+      if (url === RENAMED_URL) {
+        return Promise.resolve({
+          ...withPoints,
+          name: "The Salt Debt",
+          slug: "the-salt-debt",
+        });
+      }
+      return serve(url, init);
+    }) as typeof api);
   });
 
   async function editPoint(title: string) {
@@ -222,5 +267,42 @@ describe("plot point form", () => {
     expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue(
       "Mara pays",
     );
+  });
+
+  it("keeps an unsaved plot point edit through renaming the plotline, and reopens it at the new address", async () => {
+    const first = render(
+      <>
+        <PlotlineDetailPage />
+        <UnsavedChangesDialog />
+      </>,
+    );
+    await screen.findByRole("heading", { level: 1, name: "The Tide Debt" });
+    await editPoint("The debt is called");
+    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
+      target: { value: "The debt comes due" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit name" }));
+    const name = screen.getByDisplayValue("The Tide Debt");
+    fireEvent.change(name, { target: { value: "The Salt Debt" } });
+    await act(async () => {
+      fireEvent.keyDown(name, { key: "s", ctrlKey: true });
+    });
+    expect(router.replace.mock.calls).toEqual([
+      ["/projects/reach/storyboard/plotlines/the-salt-debt"],
+    ]);
+
+    // The new address mounts a new page.
+    first.unmount();
+    route.plotlineSlug = "the-salt-debt";
+    render(<PlotlineDetailPage />);
+    await screen.findByRole("heading", { level: 1, name: "The Salt Debt" });
+
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue(
+      "The debt comes due",
+    );
+    expect(
+      screen.getByText("Restored unsaved changes from your last visit."),
+    ).toBeInTheDocument();
   });
 });

@@ -4,6 +4,7 @@ import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
+import { useProject } from "@/lib/project-context";
 import { api, ApiError } from "@/lib/api";
 import {
   RelationshipsSection,
@@ -99,6 +100,7 @@ export default function ItemDetailPage() {
     typeSlug: string;
     entitySlug: string;
   }>();
+  const { project } = useProject();
   const router = useRouter();
   const [entity, setEntity] = useState<EntityHub | null>(null);
   useBreadcrumbLabel(entity?.name);
@@ -205,7 +207,7 @@ export default function ItemDetailPage() {
   const typeName = itemType?.name ?? "Item";
 
   const draftKey = (section: string) =>
-    sectionDraftKey(params.slug, entity.id, section);
+    sectionDraftKey(project.id, entity.id, section);
 
   return (
     <EntityRecord
