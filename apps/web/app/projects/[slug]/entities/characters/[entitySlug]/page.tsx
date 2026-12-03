@@ -24,8 +24,13 @@ import { EntityRecord } from "@/components/workspace/entity-record";
 import { GallerySection } from "@/components/workspace/gallery-section";
 import { TagsSection } from "@/components/workspace/tags-section";
 import { NamesSection } from "@/components/workspace/names-section";
+import { StatusSection } from "@/components/workspace/status-section";
 import { sectionDraftKey } from "@/components/workspace/section-edit";
-import type { EntityName, GalleryImage } from "@loreum/types";
+import type {
+  EntityName,
+  EntityStatusChange,
+  GalleryImage,
+} from "@loreum/types";
 import { Users } from "lucide-react";
 import { useBuiltInTypeColor } from "@/lib/built-in-type-colors-context";
 import type { FieldConfig } from "@/components/entity-facts";
@@ -33,6 +38,7 @@ import {
   CHARACTER_ROLE_OPTIONS,
   CHARACTER_SPECIES_OPTIONS,
   CHARACTER_STATUS_OPTIONS,
+  optionLabel,
 } from "@/lib/entity-options";
 
 interface EntityHub {
@@ -48,6 +54,7 @@ interface EntityHub {
   imageUrl: string | null;
   gallery: GalleryImage[];
   names: EntityName[];
+  statuses: EntityStatusChange[];
   character: {
     status: string | null;
     species: string | null;
@@ -92,7 +99,6 @@ interface EntityHub {
 }
 
 const CHARACTER_FIELDS: FieldConfig[] = [
-  { key: "status", label: "Status", options: CHARACTER_STATUS_OPTIONS },
   { key: "species", label: "Species", options: CHARACTER_SPECIES_OPTIONS },
   { key: "age", label: "Age", placeholder: "Age or age description" },
   {
@@ -257,29 +263,40 @@ export default function CharacterDetailPage() {
         />
       }
       rail={
-        <FactsPanel
-          label="Dossier"
-          fields={CHARACTER_FIELDS}
-          values={{
-            status: entity.character?.status,
-            species: entity.character?.species,
-            age: entity.character?.age,
-            role: entity.character?.role,
-          }}
-          draftKey={draftKey("facts")}
-          onSave={saveCharacter}
-        >
-          <CustomFieldsSection
+        <>
+          <StatusSection
             projectSlug={params.slug}
-            entityType="CHARACTER"
-            entityTypeLabel="Characters"
-            customFields={entity.character?.customFields ?? {}}
-            draftKey={draftKey("custom-fields")}
-            onSave={(customFields: FieldValues) =>
-              saveCharacter({ customFields })
-            }
+            statuses={entity.statuses}
+            oldStatus={optionLabel(
+              CHARACTER_STATUS_OPTIONS,
+              entity.character?.status,
+            )}
+            draftKey={draftKey("statuses")}
+            onSave={(statuses) => patch({ statuses })}
           />
-        </FactsPanel>
+          <FactsPanel
+            label="Dossier"
+            fields={CHARACTER_FIELDS}
+            values={{
+              species: entity.character?.species,
+              age: entity.character?.age,
+              role: entity.character?.role,
+            }}
+            draftKey={draftKey("facts")}
+            onSave={saveCharacter}
+          >
+            <CustomFieldsSection
+              projectSlug={params.slug}
+              entityType="CHARACTER"
+              entityTypeLabel="Characters"
+              customFields={entity.character?.customFields ?? {}}
+              draftKey={draftKey("custom-fields")}
+              onSave={(customFields: FieldValues) =>
+                saveCharacter({ customFields })
+              }
+            />
+          </FactsPanel>
+        </>
       }
     >
       <RichTextSection

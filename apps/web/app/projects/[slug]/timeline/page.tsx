@@ -15,6 +15,7 @@ import {
   type TimelineChartHandle,
 } from "@/components/timeline-chart/timeline-chart";
 import { useTimelineEditor } from "@/components/timeline-chart/use-timeline-editor";
+import { StatusChangeList } from "@/components/timeline-chart/status-changes";
 import { TimelineConfigPanel } from "@/components/timeline-config-panel";
 import { LoadFailure } from "@/components/load-failure";
 import { ListHeader } from "@/components/workspace/entity-list";
@@ -582,6 +583,10 @@ function EventRows({
                 ))}
               </div>
             )}
+            <StatusChangeList
+              changes={event.statusChanges}
+              className="pointer-events-none relative mt-1.5 text-xs"
+            />
           </div>
         </li>
       ))}

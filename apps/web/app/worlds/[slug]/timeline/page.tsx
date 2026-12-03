@@ -160,6 +160,22 @@ export default async function TimelinePage({ params }: Props) {
                         ))}
                       </p>
                     )}
+                    {event.statusChanges.length > 0 && (
+                      <ul className="mt-2 space-y-0.5 text-sm">
+                        {event.statusChanges.map((change) => (
+                          <li key={change.id}>
+                            <EntityLink
+                              slug={change.entity.slug}
+                              className="underline decoration-signal/60 underline-offset-[3px]"
+                            >
+                              {change.entity.name}
+                            </EntityLink>
+                            <span className="text-muted-foreground">: </span>
+                            {change.status}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </li>
                 );
               })}

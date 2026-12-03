@@ -10,7 +10,6 @@ import type {
   TimelineEvent,
 } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
-import { Combobox } from "@loreum/ui/combobox";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import {
@@ -28,6 +27,7 @@ import {
   type TimelineMode,
 } from "@/lib/timeline-dates";
 import { cn } from "@/lib/utils";
+import { EventPicker } from "./event-picker";
 import { SectionEditButton, SectionForm, useSectionEdit } from "./section-edit";
 
 /** One end of a period as the form holds it. */
@@ -444,19 +444,12 @@ function BoundField({
           </SelectContent>
         </Select>
         {bound.kind === "event" && (
-          <Combobox
+          <EventPicker
             id={`${id}-event`}
             className="min-w-0 flex-1"
-            options={events.map((e) => ({
-              value: e.id,
-              label: e.name,
-              sublabel: e.date,
-            }))}
+            events={events}
             value={bound.eventId}
             onValueChange={(eventId) => onChange({ kind: "event", eventId })}
-            placeholder="Choose an event"
-            searchPlaceholder="Search events..."
-            emptyMessage="No events found."
           />
         )}
         {bound.kind === "date" &&

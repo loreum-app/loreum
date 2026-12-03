@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Statuses
+
+- Records have statuses that change at timeline events, shown on the wiki and the timeline in place of the old single status.
+
 ## [0.5.2] - 2026-12-03
 
 Lists show a record's other names, and a renamed record's old address still opens it.

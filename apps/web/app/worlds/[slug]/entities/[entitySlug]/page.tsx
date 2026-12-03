@@ -17,6 +17,7 @@ import {
 import { EntityLink } from "@/components/wiki/entity-link";
 import { EntityThumb } from "@/components/wiki/entity-image";
 import { InfoboxGallery } from "@/components/wiki/infobox-gallery";
+import { StatusHistory } from "@/components/wiki/status-history";
 import { RichText } from "@/components/wiki/rich-text";
 import { sizedImageUrl } from "@/lib/images";
 import {
@@ -30,9 +31,7 @@ import {
 import {
   CHARACTER_ROLE_OPTIONS,
   CHARACTER_SPECIES_OPTIONS,
-  CHARACTER_STATUS_OPTIONS,
   LOCATION_CONDITION_OPTIONS,
-  ORGANIZATION_STATUS_OPTIONS,
   optionLabel,
 } from "@/lib/entity-options";
 import { decodeRouteParams } from "@/lib/route-params";
@@ -150,11 +149,12 @@ export default async function EntityArticlePage({ params }: Props) {
     optionLabel(CHARACTER_SPECIES_OPTIONS, entity.character?.species),
   );
   push("Age", entity.character?.age);
-  push(
-    "Status",
-    optionLabel(CHARACTER_STATUS_OPTIONS, entity.character?.status) ??
-      optionLabel(ORGANIZATION_STATUS_OPTIONS, entity.organization?.status),
-  );
+  if (entity.statuses.length > 0) {
+    builtIn.push({
+      label: "Status",
+      value: <StatusHistory worldSlug={slug} statuses={entity.statuses} />,
+    });
+  }
   push("Region", entity.location?.region);
   push(
     "Condition",

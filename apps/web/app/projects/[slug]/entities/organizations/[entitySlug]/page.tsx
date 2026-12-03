@@ -28,15 +28,20 @@ import { EntityRecord } from "@/components/workspace/entity-record";
 import { GallerySection } from "@/components/workspace/gallery-section";
 import { TagsSection } from "@/components/workspace/tags-section";
 import { NamesSection } from "@/components/workspace/names-section";
+import { StatusSection } from "@/components/workspace/status-section";
 import { sectionDraftKey } from "@/components/workspace/section-edit";
-import type { EntityName, GalleryImage } from "@loreum/types";
+import type {
+  EntityName,
+  EntityStatusChange,
+  GalleryImage,
+} from "@loreum/types";
 import { WorkspaceSection } from "@/components/workspace/section";
 import type { FieldConfig } from "@/components/entity-facts";
 import { Combobox } from "@loreum/ui/combobox";
 import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 import { Building2, Users, X, Plus } from "lucide-react";
 import { useBuiltInTypeColor } from "@/lib/built-in-type-colors-context";
-import { ORGANIZATION_STATUS_OPTIONS } from "@/lib/entity-options";
+import { ORGANIZATION_STATUS_OPTIONS, optionLabel } from "@/lib/entity-options";
 
 interface OrgMember {
   character: { entity: { id: string; name: string; slug: string } };
@@ -56,6 +61,7 @@ interface EntityHub {
   imageUrl: string | null;
   gallery: GalleryImage[];
   names: EntityName[];
+  statuses: EntityStatusChange[];
   organization: {
     ideology: string | null;
     territory: string | null;
@@ -106,7 +112,6 @@ interface CharacterListItem {
 }
 
 const ORGANIZATION_FIELDS: FieldConfig[] = [
-  { key: "status", label: "Status", options: ORGANIZATION_STATUS_OPTIONS },
   {
     key: "territory",
     label: "Territory",
@@ -346,28 +351,39 @@ export default function OrganizationDetailPage() {
         />
       }
       rail={
-        <FactsPanel
-          label="Charter"
-          fields={ORGANIZATION_FIELDS}
-          values={{
-            status: entity.organization?.status,
-            territory: entity.organization?.territory,
-          }}
-          draftKey={draftKey("facts")}
-          onSave={saveOrganization}
-          extraRows={parentRows}
-        >
-          <CustomFieldsSection
+        <>
+          <StatusSection
             projectSlug={params.slug}
-            entityType="ORGANIZATION"
-            entityTypeLabel="Organizations"
-            customFields={entity.organization?.customFields ?? {}}
-            draftKey={draftKey("custom-fields")}
-            onSave={(customFields: FieldValues) =>
-              saveOrganization({ customFields })
-            }
+            statuses={entity.statuses}
+            oldStatus={optionLabel(
+              ORGANIZATION_STATUS_OPTIONS,
+              entity.organization?.status,
+            )}
+            draftKey={draftKey("statuses")}
+            onSave={(statuses) => patch({ statuses })}
           />
-        </FactsPanel>
+          <FactsPanel
+            label="Charter"
+            fields={ORGANIZATION_FIELDS}
+            values={{
+              territory: entity.organization?.territory,
+            }}
+            draftKey={draftKey("facts")}
+            onSave={saveOrganization}
+            extraRows={parentRows}
+          >
+            <CustomFieldsSection
+              projectSlug={params.slug}
+              entityType="ORGANIZATION"
+              entityTypeLabel="Organizations"
+              customFields={entity.organization?.customFields ?? {}}
+              draftKey={draftKey("custom-fields")}
+              onSave={(customFields: FieldValues) =>
+                saveOrganization({ customFields })
+              }
+            />
+          </FactsPanel>
+        </>
       }
     >
       <RichTextSection

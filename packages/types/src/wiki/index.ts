@@ -78,12 +78,11 @@ export interface WikiOverview {
 export interface WikiEntityListItem extends WikiEntityRef {
   updatedAt: string;
   character: {
-    status: string | null;
     species: string | null;
     role: string | null;
   } | null;
   location: { region: string | null; condition: string | null } | null;
-  organization: { status: string | null; territory: string | null } | null;
+  organization: { territory: string | null } | null;
   item: {
     itemType: {
       name: string;
@@ -108,6 +107,12 @@ export interface WikiSceneRef {
   };
 }
 
+/** A public status change; secret changes are never served. */
+export type WikiEntityStatusChange = Omit<
+  import("../entities").EntityStatusChange,
+  "secret"
+>;
+
 /** A public other name; secret names are never served. */
 export type WikiEntityName = Omit<import("../entities").EntityName, "secret">;
 
@@ -117,6 +122,8 @@ export interface WikiEntityArticle extends Omit<
 > {
   /** Other names in the author's order, without secret ones. */
   names: WikiEntityName[];
+  /** Status changes in timeline order, without secret ones. */
+  statuses: WikiEntityStatusChange[];
   description: string | null;
   backstory: string | null;
   notes: string | null;
@@ -127,7 +134,6 @@ export interface WikiEntityArticle extends Omit<
   /** The entity's images in display order; `imageUrl` is the profile image's url. */
   gallery: WikiGalleryImage[];
   character: {
-    status: string | null;
     species: string | null;
     age: string | null;
     role: string | null;
@@ -145,7 +151,6 @@ export interface WikiEntityArticle extends Omit<
   organization: {
     ideology: string | null;
     territory: string | null;
-    status: string | null;
     customFields: Record<string, unknown>;
     parentOrg: { entity: WikiEntityRef } | null;
     childOrgs: { entity: WikiEntityRef }[];
@@ -266,6 +271,15 @@ export interface WikiTimelineEvent {
    * event's date, or null when the main name applies.
    */
   entities: { entity: WikiEntityRef & { displayName: string | null } }[];
+  /** Public status changes that take effect at this event. */
+  statusChanges: WikiEventStatusChange[];
+}
+
+/** A status an entity takes on at an event, as event listings show it. */
+export interface WikiEventStatusChange {
+  id: string;
+  status: string;
+  entity: Pick<WikiEntityRef, "id" | "name" | "slug" | "type">;
 }
 
 export interface WikiEra {

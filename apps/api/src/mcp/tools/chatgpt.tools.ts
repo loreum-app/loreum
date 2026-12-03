@@ -139,6 +139,15 @@ export function registerChatGptTools(
               .map((n) => `- ${n.name}${n.secret ? " (secret)" : ""}`)
               .join("\n"),
           ) +
+          section(
+            "Status changes",
+            e.statuses
+              .map(
+                (c) =>
+                  `- ${c.status} at ${c.eventName ?? "a deleted event"}${c.eventDate ? ` (${c.eventDate})` : ""}${c.secret ? " (secret)" : ""}`,
+              )
+              .join("\n"),
+          ) +
           section("Summary", e.summary) +
           section("Description", e.description) +
           section("Backstory", e.backstory) +
