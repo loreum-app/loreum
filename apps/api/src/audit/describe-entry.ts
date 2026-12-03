@@ -178,6 +178,7 @@ const hidden: FieldSpec = { type: "hidden" };
 const FIELDS: Record<string, Record<string, FieldSpec>> = {
   Entity: {
     name: short("Name"),
+    names: list("Other names", "other name", "other names"),
     itemType: ref("Type", "entity type"),
     summary: long("Summary"),
     status: short("Status", (view) =>

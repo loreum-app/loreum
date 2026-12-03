@@ -35,6 +35,13 @@ import {
   assertMapInProject,
   assertOrganizationInProject,
 } from "../common/utils/project-refs";
+import {
+  assertMainNameNotAnOtherName,
+  entityNamesInclude,
+  NameRowData,
+  prepareNames,
+  withNameViews,
+} from "./entity-names";
 
 const listInclude = {
   character: true,
@@ -42,6 +49,7 @@ const listInclude = {
   organization: true,
   item: { include: { itemType: true } },
   entityTags: { include: { tag: true } },
+  names: entityNamesInclude,
 } as const;
 
 const hubInclude = {
@@ -103,6 +111,7 @@ const hubInclude = {
     },
   },
   gallery: galleryInclude,
+  names: entityNamesInclude,
 } as const;
 
 type HubRow = Prisma.EntityGetPayload<{ include: typeof hubInclude }>;
@@ -110,7 +119,7 @@ type HubRow = Prisma.EntityGetPayload<{ include: typeof hubInclude }>;
 /** Lore links carry the category name, as they did before categories were records. */
 function toHub(entity: HubRow) {
   return {
-    ...entity,
+    ...withNameViews(entity),
     loreArticleEntities: entity.loreArticleEntities.map((link) => ({
       ...link,
       loreArticle: {
@@ -284,6 +293,9 @@ export class EntitiesService {
         dto.name,
         dto.item?.itemTypeId ?? null,
       );
+      const names = dto.names
+        ? await prepareNames(tx, projectId, dto.name, dto.names)
+        : [];
       const slug = await generateUniqueSlug(tx, "entity", dto.name, projectId);
 
       const entity = await tx.entity.create({
@@ -368,6 +380,7 @@ export class EntitiesService {
           skipDuplicates: true,
         });
       }
+      await this.writeNames(tx, entity.id, names);
 
       await ledger.record({
         projectId,
@@ -377,13 +390,25 @@ export class EntitiesService {
       });
 
       return this.imageUrls.resolve(
-        await tx.entity.findUniqueOrThrow({
-          where: { id: entity.id },
-          include: listInclude,
-        }),
+        withNameViews(
+          await tx.entity.findUniqueOrThrow({
+            where: { id: entity.id },
+            include: listInclude,
+          }),
+        ),
         tx,
       );
     });
+  }
+
+  /** Replaces an entity's other names with these rows, in order. */
+  private async writeNames(db: Tx, entityId: string, names: NameRowData[]) {
+    await db.entityName.deleteMany({ where: { entityId } });
+    if (names.length) {
+      await db.entityName.createMany({
+        data: names.map((name) => ({ entityId, ...name })),
+      });
+    }
   }
 
   /** Resolve tag names to ids, creating tags that do not exist yet. */
@@ -433,17 +458,19 @@ export class EntitiesService {
       where.item = { is: { itemType: { is: { slug: filters.itemType } } } };
     }
 
+    // Any of the entity's names matches, secret ones included: this list is
+    // for the world's owner and their AI.
     if (filters?.q) {
-      where.name = { contains: filters.q, mode: "insensitive" };
+      const contains = { contains: filters.q, mode: "insensitive" as const };
+      where.OR = [{ name: contains }, { names: { some: { name: contains } } }];
     }
 
-    return this.imageUrls.resolve(
-      await this.prisma.entity.findMany({
-        where,
-        orderBy: { name: "asc" },
-        include: listInclude,
-      }),
-    );
+    const rows = await this.prisma.entity.findMany({
+      where,
+      orderBy: { name: "asc" },
+      include: listInclude,
+    });
+    return this.imageUrls.resolve(rows.map(withNameViews));
   }
 
   async findBySlug(projectId: string, slug: string, db: Tx = this.prisma) {
@@ -589,6 +616,15 @@ export class EntitiesService {
         );
       }
 
+      const mainName = dto.name ?? entity.name;
+      const names =
+        dto.names !== undefined
+          ? await prepareNames(tx, projectId, mainName, dto.names)
+          : undefined;
+      if (dto.name !== undefined && names === undefined) {
+        assertMainNameNotAnOtherName(dto.name, entity.names);
+      }
+
       if (dto.name !== undefined) {
         data.name = dto.name;
         data.slug = await generateUniqueSlug(
@@ -601,6 +637,7 @@ export class EntitiesService {
       }
 
       await tx.entity.update({ where: { id: entity.id }, data });
+      if (names !== undefined) await this.writeNames(tx, entity.id, names);
 
       if (dto.tags !== undefined) {
         const tagIds = await this.resolveTagNames(tx, projectId, dto.tags);

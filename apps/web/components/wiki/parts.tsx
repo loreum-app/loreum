@@ -38,11 +38,14 @@ export const TYPE_SINGULAR: Record<EntityType, string> = {
 export function WikiPageHeader({
   trail,
   title,
+  subtitle,
   lede,
   children,
 }: {
   trail: { label: string; href?: string }[];
   title: React.ReactNode;
+  /** A line directly under the title, such as an entity's other names. */
+  subtitle?: React.ReactNode;
   lede?: React.ReactNode;
   children?: React.ReactNode;
 }) {
@@ -71,6 +74,7 @@ export function WikiPageHeader({
       <h1 className="mt-4 text-[clamp(2rem,4vw,3rem)] leading-[1.05] tracking-[-0.04em]">
         {title}
       </h1>
+      {subtitle}
       {lede && (
         <p className="mt-4 max-w-3xl text-lg leading-relaxed text-muted-foreground">
           {lede}

@@ -468,7 +468,17 @@ function EventRows({
                     key={link.entity.id}
                     className="rounded-md bg-muted px-1.5 py-0.5 text-xs"
                   >
-                    {link.entity.name}
+                    {link.entity.displayName ? (
+                      <>
+                        {link.entity.displayName}
+                        <span className="text-muted-foreground">
+                          {" "}
+                          ({link.entity.name})
+                        </span>
+                      </>
+                    ) : (
+                      link.entity.name
+                    )}
                   </span>
                 ))}
                 {event.timelineEventTags?.map((link) => (

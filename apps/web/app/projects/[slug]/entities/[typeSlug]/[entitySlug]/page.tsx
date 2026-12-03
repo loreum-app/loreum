@@ -24,9 +24,10 @@ import { useCustomTypes } from "@/lib/custom-types-context";
 import { fieldValuesOf } from "@/lib/field-values";
 import { GallerySection } from "@/components/workspace/gallery-section";
 import { TagsSection } from "@/components/workspace/tags-section";
+import { NamesSection } from "@/components/workspace/names-section";
 import { sectionDraftKey } from "@/components/workspace/section-edit";
 import { ItemDetailsPanel } from "../../_components/item-details-panel";
-import type { GalleryImage } from "@loreum/types";
+import type { EntityName, GalleryImage } from "@loreum/types";
 
 const UNTYPED_TYPE_SLUG = "items";
 
@@ -47,6 +48,7 @@ interface EntityHub {
   notes: string | null;
   imageUrl: string | null;
   gallery: GalleryImage[];
+  names: EntityName[];
   item: {
     itemTypeId: string | null;
     fields: Record<string, unknown>;
@@ -230,6 +232,14 @@ export default function ItemDetailPage() {
           draftKey={draftKey("header")}
           onSave={patch}
           onDelete={handleDelete}
+          names={
+            <NamesSection
+              projectSlug={params.slug}
+              names={entity.names}
+              draftKey={draftKey("names")}
+              onSave={(names) => patch({ names })}
+            />
+          }
           tags={
             <TagsSection
               projectSlug={params.slug}

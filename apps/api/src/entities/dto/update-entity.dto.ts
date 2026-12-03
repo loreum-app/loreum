@@ -1,4 +1,5 @@
 import {
+  ArrayMaxSize,
   IsString,
   IsOptional,
   IsArray,
@@ -9,6 +10,8 @@ import {
   MaxLength,
 } from "class-validator";
 import { Type } from "class-transformer";
+import { EntityNameDto } from "./entity-name.dto";
+import { MAX_ENTITY_NAMES } from "../entity-names";
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import type { UpdateEntityRequest } from "@loreum/types";
 
@@ -88,6 +91,17 @@ export class UpdateEntityDto implements UpdateEntityRequest {
   @IsArray()
   @IsString({ each: true })
   tags?: string[];
+
+  @ApiPropertyOptional({
+    type: [EntityNameDto],
+    description: "Replaces the other names, in this order; [] removes them all",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_ENTITY_NAMES)
+  @ValidateNested({ each: true })
+  @Type(() => EntityNameDto)
+  names?: EntityNameDto[];
 
   @ApiPropertyOptional()
   @IsOptional()

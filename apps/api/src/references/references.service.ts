@@ -17,6 +17,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { PUBLIC_REFERENCE_WHERE } from "./public-fields";
 import { EntityImageUrls } from "../images/entity-image-urls";
 import {
+  NameVisibility,
   readSourceTexts,
   resolveTargets,
   Resolution,
@@ -41,10 +42,15 @@ export class ReferencesService {
     private imageUrls: EntityImageUrls,
   ) {}
 
-  /** What a list of written targets refers to in this project, right now. */
+  /**
+   * What a list of written targets refers to in this project, right now.
+   * Public callers pass includeSecretNames false, so a secret other name
+   * resolves to nothing for them.
+   */
   async resolve(
     projectId: string,
     targets: string[],
+    visibility: NameVisibility,
   ): Promise<Record<string, Resolution>> {
     const unique = [...new Set(targets.map((t) => t.trim()).filter(Boolean))];
     if (unique.length > MAX_RESOLVE) {
@@ -54,13 +60,16 @@ export class ReferencesService {
     }
     // Previews show each target's image, by the same rule as every read.
     return this.imageUrls.resolve(
-      Object.fromEntries(await resolveTargets(this.prisma, projectId, unique)),
+      Object.fromEntries(
+        await resolveTargets(this.prisma, projectId, unique, visibility),
+      ),
     );
   }
 
   /**
-   * Records whose text links to the target, grouped by record, with a snippet
-   * per mention. Public callers never see references written in secrets.
+   * Records whose text links to the target by any of its names, grouped by
+   * record, with a snippet per mention. Public callers never see references
+   * written in secrets, or references through a secret other name.
    */
   async backlinks(
     projectId: string,
@@ -68,12 +77,18 @@ export class ReferencesService {
     targetId: string,
     { includePrivate }: { includePrivate: boolean },
   ): Promise<Backlink[]> {
-    const name = await this.targetName(projectId, targetModel, targetId);
-    const key = referenceKey(name);
+    const visibility = { includeSecretNames: includePrivate };
+    const names = await this.targetNames(
+      projectId,
+      targetModel,
+      targetId,
+      visibility,
+    );
+    const keys = [...new Set(names.map(referenceKey))];
     const refs = await this.prisma.contentReference.findMany({
       where: {
         projectId,
-        OR: [{ targetKey: key }, { nameKey: key }],
+        OR: [{ targetKey: { in: keys } }, { nameKey: { in: keys } }],
         ...(includePrivate ? {} : { AND: [PUBLIC_REFERENCE_WHERE] }),
       },
       orderBy: [{ sourceId: "asc" }, { field: "asc" }, { position: "asc" }],
@@ -84,6 +99,7 @@ export class ReferencesService {
       this.prisma,
       projectId,
       refs.map((r) => r.target),
+      visibility,
     );
     const pointing = refs.filter((r) => {
       const res = resolved.get(r.target);
@@ -108,6 +124,7 @@ export class ReferencesService {
       this.prisma,
       projectId,
       refs.map((r) => r.target),
+      { includeSecretNames: true },
     );
     const broken = refs.filter(
       (r) => resolved.get(r.target)?.status !== "resolved",
@@ -164,6 +181,7 @@ export class ReferencesService {
       this.prisma,
       projectId,
       refs.map((r) => r.target),
+      { includeSecretNames: true },
     );
     const report = {
       resolved: [] as {
@@ -205,27 +223,38 @@ export class ReferencesService {
     return report;
   }
 
-  private async targetName(
+  /** The names a target can be referenced by: its own, and an entity's other names. */
+  private async targetNames(
     projectId: string,
     model: TargetModel,
     id: string,
-  ): Promise<string> {
+    { includeSecretNames }: NameVisibility,
+  ): Promise<string[]> {
+    if (model === "Entity") {
+      const entity = await this.prisma.entity.findFirst({
+        where: { id, projectId },
+        select: {
+          name: true,
+          names: {
+            where: includeSecretNames ? {} : { secret: false },
+            select: { name: true },
+          },
+        },
+      });
+      if (!entity) throw new NotFoundException("Target not found");
+      return [entity.name, ...entity.names.map((n) => n.name)];
+    }
     const row =
-      model === "Entity"
-        ? await this.prisma.entity.findFirst({
+      model === "LoreArticle"
+        ? await this.prisma.loreArticle
+            .findFirst({ where: { id, projectId }, select: { title: true } })
+            .then((r) => r && { name: r.title })
+        : await this.prisma.timelineEvent.findFirst({
             where: { id, projectId },
             select: { name: true },
-          })
-        : model === "LoreArticle"
-          ? await this.prisma.loreArticle
-              .findFirst({ where: { id, projectId }, select: { title: true } })
-              .then((r) => r && { name: r.title })
-          : await this.prisma.timelineEvent.findFirst({
-              where: { id, projectId },
-              select: { name: true },
-            });
+          });
     if (!row) throw new NotFoundException("Target not found");
-    return row.name;
+    return [row.name];
   }
 
   private async groupWithSnippets(

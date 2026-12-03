@@ -268,6 +268,8 @@ model Entity {
   loreArticleEntities   LoreArticleEntity[]
   entityTags            EntityTag[]
   gallery               EntityImage[]
+  /// Other names, in the order the author lists them (see EntityName).
+  names                 EntityName[]
 
   // Storyboard
   locationScenes     Scene[]           @relation("SceneLocation")
@@ -280,6 +282,42 @@ model Entity {
   @@unique([projectId, slug])
   @@index([projectId, type])
   @@map("entities")
+}
+
+/// Another name an entity is known by, such as an alias, title, or former
+/// name. References and search find the entity by any of its names; secret
+/// names never appear on the public wiki.
+///
+/// A name may hold for a period. Each end is either a timeline event (startEventId,
+/// endEventId) or a date in the event format of the world's calendar: an ISO
+/// date in `date` for standard calendars, a number in `dateValue` (with a label
+/// in `date`) for custom ones. A null end leaves the period open on that side,
+/// and a name with neither end is not tied to a period. When an end names an
+/// event, its date columns are ignored: deleting the event copies the event's
+/// date into them, so the period keeps its place, and undoing the delete links
+/// the event again.
+model EntityName {
+  id             String  @id @default(cuid())
+  entityId       String
+  name           String
+  /// 0-based order among the entity's other names.
+  position       Int
+  secret         Boolean @default(false)
+  startEventId   String?
+  startDate      String?
+  startDateValue Float?
+  endEventId     String?
+  endDate        String?
+  endDateValue   Float?
+
+  entity     Entity         @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  startEvent TimelineEvent? @relation("EntityNameStart", fields: [startEventId], references: [id], onDelete: SetNull)
+  endEvent   TimelineEvent? @relation("EntityNameEnd", fields: [endEventId], references: [id], onDelete: SetNull)
+
+  @@unique([entityId, position])
+  @@index([startEventId])
+  @@index([endEventId])
+  @@map("entity_names")
 }
 
 // ── Extension tables ──
@@ -479,6 +517,10 @@ model TimelineEvent {
   entities   TimelineEventEntity[]
   scenes     Scene[]
   plotPoints PlotPoint[]
+
+  // Entity names whose period starts or ends at this event
+  nameStarts EntityName[] @relation("EntityNameStart")
+  nameEnds   EntityName[] @relation("EntityNameEnd")
 
   @@index([projectId, sortOrder])
   @@index([projectId, dateValue])

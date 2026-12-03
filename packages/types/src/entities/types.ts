@@ -28,6 +28,32 @@ export interface Item {
   fields: Record<string, unknown>;
 }
 
+/**
+ * One end of the period an other name holds for: a timeline event, or a date
+ * in the world's calendar format (an ISO date in `date` for the standard
+ * calendar; a number in `dateValue`, labelled by `date`, for a custom one).
+ */
+export interface EntityNameBound {
+  /** Set when the end is a timeline event; the date fields are then null. */
+  eventId: string | null;
+  eventName: string | null;
+  /** The event's date (its end date for the end of a period), for display. */
+  eventDate: string | null;
+  date: string | null;
+  dateValue: number | null;
+}
+
+/** Another name an entity is known by, in the author's order. */
+export interface EntityName {
+  id: string;
+  name: string;
+  /** Secret names are never shown or matched on the public wiki. */
+  secret: boolean;
+  /** Null when the period is open at the start, or the name has no period. */
+  start: EntityNameBound | null;
+  end: EntityNameBound | null;
+}
+
 export interface Entity {
   id: string;
   projectId: string;
@@ -53,6 +79,8 @@ export interface Entity {
   location?: Location | null;
   organization?: Organization | null;
   item?: Item | null;
+  /** Other names in the author's order. */
+  names?: EntityName[];
 }
 
 export interface EntityHub extends Entity {

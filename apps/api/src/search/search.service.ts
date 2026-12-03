@@ -23,6 +23,11 @@ export interface SearchResult {
   detail?: string | null;
   /** Entities only: the item's custom type, or null when it has none. */
   itemType?: SearchItemType | null;
+  /**
+   * Entities only: the other name the query matched, when it did not match
+   * the main name.
+   */
+  matchedName?: string;
   excerpt: string | null;
 }
 
@@ -122,6 +127,7 @@ export class SearchService {
               ...entityFilter,
               ...matching<Prisma.EntityWhereInput>([
                 { name: contains },
+                { names: { some: { name: contains } } },
                 { summary: contains },
                 { description: contains },
                 { backstory: contains },
@@ -135,6 +141,7 @@ export class SearchService {
               summary: true,
               description: true,
               backstory: true,
+              names: { orderBy: { position: "asc" }, select: { name: true } },
               item: {
                 select: {
                   itemType: {
@@ -217,16 +224,24 @@ export class SearchService {
         : [],
     ]);
 
+    const lower = q.toLowerCase();
     const results: SearchResult[] = [
-      ...entities.map((e) => ({
-        kind: "entity" as const,
-        id: e.id,
-        slug: e.slug,
-        name: e.name,
-        detail: e.type,
-        itemType: e.item?.itemType ?? null,
-        excerpt: excerpt(e.summary ?? e.description ?? e.backstory, q),
-      })),
+      ...entities.map((e) => {
+        const matchedName =
+          q && !e.name.toLowerCase().includes(lower)
+            ? e.names.find((n) => n.name.toLowerCase().includes(lower))?.name
+            : undefined;
+        return {
+          kind: "entity" as const,
+          id: e.id,
+          slug: e.slug,
+          name: e.name,
+          detail: e.type,
+          itemType: e.item?.itemType ?? null,
+          ...(matchedName !== undefined && { matchedName }),
+          excerpt: excerpt(e.summary ?? e.description ?? e.backstory, q),
+        };
+      }),
       ...lore.map((a) => ({
         kind: "lore" as const,
         id: a.id,
@@ -251,13 +266,11 @@ export class SearchService {
       })),
     ];
 
-    // Name/title hits first, then everything else, stable within groups.
-    const lower = q.toLowerCase();
-    results.sort((a, b) => {
-      const an = a.name.toLowerCase().includes(lower) ? 0 : 1;
-      const bn = b.name.toLowerCase().includes(lower) ? 0 : 1;
-      return an - bn;
-    });
+    // Name/title hits first, other names included, then everything else,
+    // stable within groups.
+    const nameHit = (r: SearchResult) =>
+      r.name.toLowerCase().includes(lower) || r.matchedName !== undefined;
+    results.sort((a, b) => (nameHit(a) ? 0 : 1) - (nameHit(b) ? 0 : 1));
 
     return { results: results.slice(0, limit), total: results.length };
   }

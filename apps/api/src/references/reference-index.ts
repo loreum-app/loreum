@@ -363,11 +363,36 @@ export function referenceKeySql(column: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`normalize(lower(regexp_replace(btrim(${column}, E' \\t\\n\\r\\f\\x0B'), E'[ \\t\\n\\r\\f\\x0B]+', ' ', 'g')), NFC)`;
 }
 
-/** Every target in the project whose name has one of the given keys. */
+/** Who is resolving: the world's owner sees secret names, the public does not. */
+export interface NameVisibility {
+  includeSecretNames: boolean;
+}
+
+interface EntityTargetRow {
+  id: string;
+  name: string;
+  slug: string;
+  type: string;
+  summary: string | null;
+  imageUrl: string | null;
+  itemTypeId: string | null;
+  itemTypeSlug: string | null;
+  itemTypeName: string | null;
+  /** The name that matched: the main name, or one of the entity's other names. */
+  matchedName: string;
+}
+
+/**
+ * Every target in the project with a name that has one of the given keys.
+ * Entities match by their main name or any of their other names (only
+ * non-secret ones unless includeSecretNames), listed once per key however
+ * many of their names match it.
+ */
 export async function targetsByKeys(
   db: Db,
   projectId: string,
   keys: string[],
+  { includeSecretNames }: NameVisibility,
 ): Promise<Map<string, TargetInfo[]>> {
   const byKey = new Map<string, TargetInfo[]>();
   if (!keys.length) return byKey;
@@ -375,26 +400,24 @@ export async function targetsByKeys(
   const norm = referenceKeySql;
 
   const [entities, lore, events] = await Promise.all([
-    db.$queryRaw<
-      {
-        id: string;
-        name: string;
-        slug: string;
-        type: string;
-        summary: string | null;
-        imageUrl: string | null;
-        itemTypeId: string | null;
-        itemTypeSlug: string | null;
-        itemTypeName: string | null;
-      }[]
-    >`
+    db.$queryRaw<EntityTargetRow[]>`
       SELECT e."id", e."name", e."slug", e."type"::text AS "type", e."summary", e."imageUrl",
-             i."itemTypeId", t."slug" AS "itemTypeSlug", t."name" AS "itemTypeName"
+             i."itemTypeId", t."slug" AS "itemTypeSlug", t."name" AS "itemTypeName",
+             m."name" AS "matchedName"
       FROM "entities" e
+      JOIN (
+        SELECT "id" AS "entityId", "name" FROM "entities"
+        WHERE "projectId" = ${projectId}
+        UNION ALL
+        SELECT n."entityId", n."name" FROM "entity_names" n
+        JOIN "entities" o ON o."id" = n."entityId"
+        WHERE o."projectId" = ${projectId}
+          ${includeSecretNames ? Prisma.empty : Prisma.sql`AND NOT n."secret"`}
+      ) m ON m."entityId" = e."id"
       LEFT JOIN "items" i ON i."entityId" = e."id"
       LEFT JOIN "item_types" t ON t."id" = i."itemTypeId"
       WHERE e."projectId" = ${projectId}
-        AND ${norm(Prisma.sql`e."name"`)} = ANY(${unique})
+        AND ${norm(Prisma.sql`m."name"`)} = ANY(${unique})
     `,
     db.$queryRaw<{ id: string; title: string; slug: string }[]>`
       SELECT "id", "title", "slug" FROM "lore_articles"
@@ -408,15 +431,16 @@ export async function targetsByKeys(
     `,
   ]);
 
-  const add = (info: TargetInfo) => {
-    const key = referenceKey(info.name);
+  const add = (matchedName: string, info: TargetInfo) => {
+    const key = referenceKey(matchedName);
     if (!unique.includes(key)) return;
     const list = byKey.get(key) ?? [];
+    if (list.some((t) => t.model === info.model && t.id === info.id)) return;
     list.push(info);
     byKey.set(key, list);
   };
   for (const e of entities) {
-    add({
+    add(e.matchedName, {
       model: "Entity",
       id: e.id,
       name: e.name,
@@ -433,7 +457,7 @@ export async function targetsByKeys(
     });
   }
   for (const a of lore) {
-    add({
+    add(a.title, {
       model: "LoreArticle",
       id: a.id,
       name: a.title,
@@ -448,7 +472,7 @@ export async function targetsByKeys(
     });
   }
   for (const ev of events) {
-    add({
+    add(ev.name, {
       model: "TimelineEvent",
       id: ev.id,
       name: ev.name,
@@ -465,11 +489,15 @@ export async function targetsByKeys(
   return byKey;
 }
 
-/** Resolves written targets against the project as it is now. */
+/**
+ * Resolves written targets against the project as it is now. A target that
+ * names more than one record, by main name or other name, is ambiguous.
+ */
 export async function resolveTargets(
   db: Db,
   projectId: string,
   targets: string[],
+  visibility: NameVisibility,
 ): Promise<Map<string, Resolution>> {
   const prefixes = await loadPrefixes(db, projectId);
   const readings = new Map(targets.map((t) => [t, interpret(t, prefixes)]));
@@ -477,6 +505,7 @@ export async function resolveTargets(
     db,
     projectId,
     [...readings.values()].map((r) => r.key),
+    visibility,
   );
 
   const out = new Map<string, Resolution>();

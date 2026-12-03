@@ -22,8 +22,9 @@ import { EntityHeader } from "@/components/workspace/entity-header";
 import { EntityRecord } from "@/components/workspace/entity-record";
 import { GallerySection } from "@/components/workspace/gallery-section";
 import { TagsSection } from "@/components/workspace/tags-section";
+import { NamesSection } from "@/components/workspace/names-section";
 import { sectionDraftKey } from "@/components/workspace/section-edit";
-import type { GalleryImage } from "@loreum/types";
+import type { EntityName, GalleryImage } from "@loreum/types";
 import { MapPin } from "lucide-react";
 import { useBuiltInTypeColor } from "@/lib/built-in-type-colors-context";
 import type { FieldConfig } from "@/components/entity-facts";
@@ -41,6 +42,7 @@ interface EntityHub {
   notes: string | null;
   imageUrl: string | null;
   gallery: GalleryImage[];
+  names: EntityName[];
   location: {
     region: string | null;
     condition: string | null;
@@ -217,6 +219,14 @@ export default function LocationDetailPage() {
           draftKey={draftKey("header")}
           onSave={patch}
           onDelete={handleDelete}
+          names={
+            <NamesSection
+              projectSlug={params.slug}
+              names={entity.names}
+              draftKey={draftKey("names")}
+              onSave={(names) => patch({ names })}
+            />
+          }
           tags={
             <TagsSection
               projectSlug={params.slug}
