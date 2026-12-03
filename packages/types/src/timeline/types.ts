@@ -23,6 +23,11 @@ export interface TimelineEvent {
     "id" | "name" | "slug" | "color" | "startDate" | "endDate"
   > | null;
   entities: TimelineEventEntityLink[];
+  /**
+   * Status changes that take effect at this event, by entity name. The
+   * entity need not be linked to the event.
+   */
+  statusChanges?: TimelineEventStatusChange[];
   tags?: import("../tags").Tag[];
   timelineEventTags?: { tag: import("../tags").Tag }[];
 }
@@ -58,4 +63,12 @@ export interface TimelineEventEntityLink {
      */
     displayName?: string | null;
   };
+}
+
+/** A status an entity takes on at an event. */
+export interface TimelineEventStatusChange {
+  id: string;
+  status: string;
+  secret: boolean;
+  entity: { id: string; name: string; slug: string; type: EntityType };
 }

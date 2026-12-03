@@ -179,6 +179,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
   Entity: {
     name: short("Name"),
     names: list("Other names", "other name", "other names"),
+    statuses: list("Status changes", "status change", "status changes"),
     itemType: ref("Type", "entity type"),
     summary: long("Summary"),
     status: short("Status", (view) =>

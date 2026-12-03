@@ -6,6 +6,11 @@ import { CreateEntityDto } from "../../entities/dto/create-entity.dto";
 import { UpdateEntityDto } from "../../entities/dto/update-entity.dto";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import { MAX_ENTITY_NAMES, MAX_NAME_LENGTH } from "../../entities/entity-names";
+import {
+  DEFAULT_STATUS_LABELS,
+  MAX_ENTITY_STATUSES,
+  MAX_STATUS_LENGTH,
+} from "../../entities/entity-statuses";
 import { auditContextFromMcp } from "../../audit/audit.types";
 import {
   ToolRegistrar,
@@ -77,7 +82,12 @@ export const fieldDefinitionSchema = z.object({
 
 const characterFields = z
   .object({
-    status: z.string().optional().describe("e.g. alive, deceased, unknown"),
+    status: z
+      .string()
+      .optional()
+      .describe(
+        "Deprecated: use statuses, which tie each status to a timeline event. Still stored, but not shown on the public wiki.",
+      ),
     species: z.string().optional(),
     age: z.string().optional(),
     role: z
@@ -108,7 +118,9 @@ const organizationFields = z
     status: z
       .string()
       .optional()
-      .describe("e.g. active, dissolved, underground, emerging"),
+      .describe(
+        "Deprecated: use statuses, which tie each status to a timeline event. Still stored, but not shown on the public wiki.",
+      ),
     parentOrgId: z
       .string()
       .optional()
@@ -181,6 +193,40 @@ const namesField = z
     "Other names the entity is known by (aliases, titles, former names), in order. [[...]] references, search, and list_entities q find the entity by any of them. A name with a start or end holds for that period: timeline events report it as the entity's displayName when it applies at the event's date (the first applicable name in this order wins). Each name must differ from the main name and from the others, ignoring case; two entities may share a name, which makes [[that name]] ambiguous. On update this replaces the whole list; send [] to remove all, and send the current list back with your change to keep the rest.",
   );
 
+const statusesField = z
+  .array(
+    z.object({
+      status: z
+        .string()
+        .min(1)
+        .max(MAX_STATUS_LENGTH)
+        .describe(
+          `The status label, any text, e.g. ${DEFAULT_STATUS_LABELS.join(", ")}. A label that matches one the world already uses, ignoring case and spacing, is stored with the world's spelling.`,
+        ),
+      eventId: z
+        .string()
+        .optional()
+        .describe(
+          "The timeline event where the status takes effect (get_timeline). Required, except to keep a change whose event was deleted: send that change's id instead.",
+        ),
+      secret: z
+        .boolean()
+        .optional()
+        .describe("Secret status changes are never shown on the public wiki"),
+      id: z
+        .string()
+        .optional()
+        .describe(
+          "An existing change's id from get_entity statuses; needed only to keep a change with needsEvent: true",
+        ),
+    }),
+  )
+  .max(MAX_ENTITY_STATUSES)
+  .optional()
+  .describe(
+    "Status changes over the timeline, e.g. Alive at a birth event and Deceased at a death event. Each status takes effect at its event and holds until the entity's next change; changes are ordered by their event's date, so moving an event moves its change, and changes at the same event keep the order sent. Every change needs an event; there are no free dates. Replaces the deprecated character and organization status field. On update this replaces the whole list; send [] to remove all, and send the current list back with your change to keep the rest.",
+  );
+
 const contentFields = {
   summary: z
     .string()
@@ -210,6 +256,7 @@ const contentFields = {
     .optional()
     .describe("Tag names; created if missing"),
   names: namesField,
+  statuses: statusesField,
   character: characterFields,
   location: locationFields,
   organization: organizationFields,
@@ -241,7 +288,7 @@ export function registerEntityTools(
     {
       title: "List entities",
       description:
-        "List characters, locations, organizations, and items in the world with their summaries, type-specific fields, and other names. Filter by type or a name fragment. For full detail on one entity use get_entity.",
+        "List characters, locations, organizations, and items in the world with their summaries, type-specific fields, other names, and status changes. Filter by type or a name fragment. For full detail on one entity use get_entity.",
       access: "read",
       input: z.object({
         type: z.enum(ENTITY_TYPES).optional().describe("Only this entity type"),
@@ -265,7 +312,7 @@ export function registerEntityTools(
     {
       title: "Get entity",
       description:
-        "Everything about one entity: all text fields (including secrets and notes), other names (names: name, secret, and the start and end of the period each holds for, as an event or a date), relationships in both directions, timeline events it appears in, linked lore articles, tags, organization membership, and its image gallery (gallery: imageId, url, label, caption, position, isProfile, crop, and size per image in display order, for the gallery tools; imageUrl is the profile image's url; image URLs of private worlds need the owner's session or an API key to open). fieldValues lists its custom or item type field values in display order with label, section, unit, a readable display string, and the entity an entity_ref points at; retired: true marks a value whose field was removed from the schema.",
+        "Everything about one entity: all text fields (including secrets and notes), other names (names: name, secret, and the start and end of the period each holds for, as an event or a date), status changes in timeline order (statuses: id, status, secret, eventId, eventName, eventDate, and needsEvent, which is true when the change's event was deleted and eventDate is the date it kept), relationships in both directions, timeline events it appears in, linked lore articles, tags, organization membership, and its image gallery (gallery: imageId, url, label, caption, position, isProfile, crop, and size per image in display order, for the gallery tools; imageUrl is the profile image's url; image URLs of private worlds need the owner's session or an API key to open). fieldValues lists its custom or item type field values in display order with label, section, unit, a readable display string, and the entity an entity_ref points at; retired: true marks a value whose field was removed from the schema.",
       access: "read",
       linkedFrom: "Entity",
       input: z.object({ entitySlug: slugArg("entity") }),

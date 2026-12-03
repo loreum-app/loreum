@@ -1,6 +1,7 @@
 import type { EntityType } from "../entity-types";
 
 export interface CharacterFields {
+  /** @deprecated Use the entity's `statuses`, which tie each status to an event. */
   status?: string;
   species?: string;
   age?: string;
@@ -19,6 +20,7 @@ export interface LocationFields {
 export interface OrganizationFields {
   ideology?: string;
   territory?: string;
+  /** @deprecated Use the entity's `statuses`, which tie each status to an event. */
   status?: string;
   parentOrgId?: string;
   customFields?: Record<string, unknown>;
@@ -55,6 +57,23 @@ export interface EntityNameInput {
   end?: EntityNameBoundInput | null;
 }
 
+/**
+ * One status change: a label and the timeline event where it takes effect.
+ * Changes at the same event keep the order they are sent in.
+ */
+export interface EntityStatusInput {
+  status: string;
+  /**
+   * The event where the status takes effect. Required, except for a change
+   * whose event was deleted: send its `id` without an event to keep it, with
+   * its kept date, until it gets a new event.
+   */
+  eventId?: string | null;
+  secret?: boolean;
+  /** An existing change's id; needed only to keep a change without an event. */
+  id?: string;
+}
+
 export interface CreateEntityRequest {
   type: EntityType;
   name: string;
@@ -67,6 +86,8 @@ export interface CreateEntityRequest {
   tags?: string[];
   /** Other names in order. */
   names?: EntityNameInput[];
+  /** Status changes; each needs an eventId. */
+  statuses?: EntityStatusInput[];
   character?: CharacterFields;
   location?: LocationFields;
   organization?: OrganizationFields;
@@ -84,6 +105,8 @@ export interface UpdateEntityRequest {
   tags?: string[];
   /** Replaces the other names, in this order; [] removes them all. */
   names?: EntityNameInput[];
+  /** Replaces the status changes; [] removes them all. */
+  statuses?: EntityStatusInput[];
   character?: CharacterFields;
   location?: LocationFields;
   organization?: OrganizationFields;

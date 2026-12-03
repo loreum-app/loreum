@@ -54,6 +54,28 @@ export interface EntityName {
   end: EntityNameBound | null;
 }
 
+/**
+ * A status an entity takes on at a timeline event. It holds until the
+ * entity's next status change.
+ */
+export interface EntityStatusChange {
+  id: string;
+  /** Author-defined label, such as "Deceased". */
+  status: string;
+  /** Secret changes are never shown on the public wiki. */
+  secret: boolean;
+  /** The event where the status takes effect; null after that event was deleted. */
+  eventId: string | null;
+  eventName: string | null;
+  /**
+   * The event's start date as the world writes dates. After the event was
+   * deleted, the date it had, kept until the change gets a new event.
+   */
+  eventDate: string | null;
+  /** True when the change's event was deleted and it needs a new one. */
+  needsEvent: boolean;
+}
+
 export interface Entity {
   id: string;
   projectId: string;
@@ -81,6 +103,12 @@ export interface Entity {
   item?: Item | null;
   /** Other names in the author's order. */
   names?: EntityName[];
+  /**
+   * Status changes in timeline order: by their event's start date, then in
+   * the order they were sent. Changes that need a new event and have no
+   * date come last.
+   */
+  statuses?: EntityStatusChange[];
 }
 
 export interface EntityHub extends Entity {

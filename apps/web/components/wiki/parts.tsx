@@ -21,9 +21,7 @@ import { EntityThumb } from "./entity-image";
 import {
   CHARACTER_ROLE_OPTIONS,
   CHARACTER_SPECIES_OPTIONS,
-  CHARACTER_STATUS_OPTIONS,
   LOCATION_CONDITION_OPTIONS,
-  ORGANIZATION_STATUS_OPTIONS,
   optionLabel,
 } from "@/lib/entity-options";
 
@@ -141,11 +139,9 @@ export function entityFacts(entity: WikiEntityListItem): string[] {
   const facts = [
     optionLabel(CHARACTER_ROLE_OPTIONS, entity.character?.role),
     optionLabel(CHARACTER_SPECIES_OPTIONS, entity.character?.species),
-    optionLabel(CHARACTER_STATUS_OPTIONS, entity.character?.status),
     entity.location?.region,
     optionLabel(LOCATION_CONDITION_OPTIONS, entity.location?.condition),
     entity.organization?.territory,
-    optionLabel(ORGANIZATION_STATUS_OPTIONS, entity.organization?.status),
     entity.item?.itemType?.name,
   ];
   return facts.filter((fact): fact is string => Boolean(fact)).slice(0, 3);

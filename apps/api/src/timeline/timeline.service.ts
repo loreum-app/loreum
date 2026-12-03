@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   AuditLedgerService,
@@ -53,7 +54,16 @@ export const timelineEventInclude = {
       endDate: true,
     },
   },
-};
+  statusChanges: {
+    orderBy: [{ entity: { name: "asc" } }, { position: "asc" }],
+    select: {
+      id: true,
+      status: true,
+      secret: true,
+      entity: { select: { id: true, name: true, slug: true, type: true } },
+    },
+  },
+} satisfies Prisma.TimelineEventInclude;
 
 /**
  * A custom-calendar value as stored: clients compute moved values with
@@ -322,6 +332,13 @@ export class TimelineService {
           endDate: event.endDate ?? event.date,
           endDateValue: event.endDateValue ?? event.dateValue,
         },
+      });
+
+      // Status changes at this event keep its start date in the same way and
+      // are marked as needing a new event until they get one.
+      await tx.entityStatus.updateMany({
+        where: { eventId: event.id },
+        data: { date: event.date, dateValue: event.dateValue },
       });
 
       await tx.timelineEvent.delete({ where: { id: event.id } });

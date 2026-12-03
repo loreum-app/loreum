@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Trash2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Lock, Trash2, X } from "lucide-react";
 import type { Era, Significance, TimelineEvent } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
@@ -193,6 +193,33 @@ function EntityChips({ event }: { event: TimelineEvent }) {
   );
 }
 
+/**
+ * The statuses entities take on at this event, such as "Anakin Skywalker:
+ * Deceased". Secret ones are marked; the public wiki never shows them.
+ */
+function StatusChanges({ event }: { event: TimelineEvent }) {
+  const changes = event.statusChanges ?? [];
+  if (changes.length === 0) return null;
+  return (
+    <div>
+      <p className="eyebrow mb-1.5 text-muted-foreground">Status changes</p>
+      <ul className="space-y-1 text-sm">
+        {changes.map((change) => (
+          <li key={change.id}>
+            {change.entity.name}: {change.status}
+            {change.secret && (
+              <span className="ml-1.5 inline-flex items-center gap-1 rounded-full border px-1.5 py-px align-[0.1em] text-[0.7rem] text-muted-foreground">
+                <Lock aria-hidden className="size-2.5" />
+                Secret
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** The event as text, with any actions (Edit, Delete) beside its name. */
 function EventDetails({
   event,
@@ -250,6 +277,7 @@ function EventDetails({
           </p>
         )}
         <EntityChips event={event} />
+        <StatusChanges event={event} />
       </div>
     </>
   );

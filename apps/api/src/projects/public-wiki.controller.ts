@@ -106,6 +106,17 @@ export class PublicWikiController {
           select: { id: true, name: true, slug: true, color: true },
         },
         entities: { select: { entity: { select: entityRef } } },
+        statusChanges: {
+          where: { secret: false },
+          orderBy: [{ entity: { name: "asc" } }, { position: "asc" }],
+          select: {
+            id: true,
+            status: true,
+            entity: {
+              select: { id: true, name: true, slug: true, type: true },
+            },
+          },
+        },
       },
     });
     // Secret names are left out, so one never becomes a display name here.

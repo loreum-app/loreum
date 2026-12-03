@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Records have statuses that change at timeline events, shown on the wiki and the timeline in place of the old single status.
+
 ## [0.5.1] - 2026-12-03
 
 New-item dialogs ask before discarding typed text, and unsaved edits in more forms survive a reload or a rename.

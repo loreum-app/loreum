@@ -1,0 +1,185 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import type { EntityStatusChange, TimelineEvent } from "@loreum/types";
+import { StatusSection } from "./status-section";
+
+function event(id: string, name: string, date: string): TimelineEvent {
+  return {
+    id,
+    projectId: "galaxy",
+    name,
+    description: null,
+    date,
+    sortOrder: 0,
+    periodStart: null,
+    periodEnd: null,
+    significance: "major",
+    createdAt: "2026-12-03T00:00:00.000Z",
+    entities: [],
+  };
+}
+
+const EVENTS = [
+  event("birth", "Birth of Anakin", "41 BBY"),
+  event("endor", "Battle of Endor", "4 ABY"),
+];
+
+const alive: EntityStatusChange = {
+  id: "s1",
+  status: "Alive",
+  secret: false,
+  eventId: "birth",
+  eventName: "Birth of Anakin",
+  eventDate: "41 BBY",
+  needsEvent: false,
+};
+
+const orphaned: EntityStatusChange = {
+  id: "s2",
+  status: "Deceased",
+  secret: true,
+  eventId: null,
+  eventName: null,
+  eventDate: "4 ABY",
+  needsEvent: true,
+};
+
+beforeEach(() => {
+  // The editor loads the timeline's events and the label suggestions.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) =>
+      Response.json(
+        url.endsWith("/status-labels") ? ["Alive", "Deceased"] : EVENTS,
+      ),
+    ),
+  );
+  window.localStorage.clear();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+function renderSection(
+  props: Partial<React.ComponentProps<typeof StatusSection>> = {},
+) {
+  const onSave = vi.fn(async () => {});
+  render(
+    <StatusSection
+      projectSlug="galaxy"
+      statuses={[alive, orphaned]}
+      draftKey="galaxy/anakin/statuses"
+      onSave={onSave}
+      {...props}
+    />,
+  );
+  return { onSave };
+}
+
+/** Opens a picker and chooses an option once it has loaded. */
+async function choose(trigger: HTMLElement, option: RegExp) {
+  fireEvent.click(trigger);
+  fireEvent.click(
+    await within(screen.getByRole("dialog")).findByRole("button", {
+      name: option,
+    }),
+  );
+}
+
+describe("StatusSection", () => {
+  it("lists each status with its event and date, and flags one whose event was deleted", () => {
+    renderSection();
+
+    expect(
+      screen.getAllByRole("listitem").map((item) => item.textContent),
+    ).toEqual([
+      "AliveBirth of Anakin 41 BBY",
+      "DeceasedSecret4 ABY. Its event was deleted; choose a new one.",
+    ]);
+  });
+
+  it("saves a new status at the event chosen in the event picker", async () => {
+    const { onSave } = renderSection({ statuses: [alive] });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit status changes" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add status" }));
+    const rows = screen.getAllByRole("listitem");
+    const added = within(rows[1]!);
+    await choose(added.getByRole("button", { name: "Status" }), /^Deceased$/);
+    await choose(
+      added.getByRole("button", { name: "Takes effect at" }),
+      /Battle of Endor/,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith([
+        { status: "Alive", secret: false, eventId: "birth" },
+        { status: "Deceased", secret: false, eventId: "endor" },
+      ]),
+    );
+  });
+
+  it("keeps a status whose event was deleted by sending its id", async () => {
+    const { onSave } = renderSection();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit status changes" }),
+    );
+    fireEvent.click(document.getElementById("status-s1-secret")!);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith([
+        { status: "Alive", secret: true, eventId: "birth" },
+        { status: "Deceased", secret: true, id: "s2" },
+      ]),
+    );
+  });
+
+  it("asks for an event before saving a status without one", async () => {
+    const { onSave } = renderSection({ statuses: [] });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit status changes" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add status" }));
+    await choose(screen.getByRole("button", { name: "Status" }), /^Alive$/);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Choose the event where each status takes effect.",
+    );
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("offers to connect the old status to an event, opening a new row with its label", () => {
+    renderSection({ statuses: [], oldStatus: "Deceased" });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Connect to an event" }),
+    );
+
+    expect(screen.getByRole("button", { name: "Status" })).toHaveTextContent(
+      "Deceased",
+    );
+    expect(
+      screen.getByRole("button", { name: "Takes effect at" }),
+    ).toHaveTextContent("Choose an event");
+  });
+
+  it("shows no old status prompt once a status with the same label exists", () => {
+    renderSection({ statuses: [alive], oldStatus: "alive" });
+
+    expect(screen.queryByText(/Old status/)).toBeNull();
+  });
+});

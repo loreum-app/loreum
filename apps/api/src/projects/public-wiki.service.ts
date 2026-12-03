@@ -15,12 +15,18 @@ import {
   publicEntityNamesInclude,
   publicEntityNameView,
 } from "../entities/entity-names";
+import {
+  loadStatusCalendar,
+  publicEntityStatusesInclude,
+  publicStatusChangeViews,
+} from "../entities/entity-statuses";
 import { calendarLabels, timelineMode } from "../timeline/era-calendar";
 
 /*
  * Read models for the public wiki. Everything here is readable by anyone with
  * the world's URL, so every select is an explicit allow-list: entity
- * `secrets`, secret other names, character `voiceNotes`, scene style notes,
+ * `secrets`, secret other names, secret status changes, the deprecated
+ * `status` fields, character `voiceNotes`, scene style notes,
  * chapter notes, and project settings never leave this file. Scene prose leaves it only for a
  * work whose author turned on `publishManuscript`. The owner appears only as
  * the world's resolved credit, built from their public profile.
@@ -44,9 +50,9 @@ const entityRef = {
 const entityListSelect = {
   ...entityRef,
   updatedAt: true,
-  character: { select: { status: true, species: true, role: true } },
+  character: { select: { species: true, role: true } },
   location: { select: { region: true, condition: true } },
-  organization: { select: { status: true, territory: true } },
+  organization: { select: { territory: true } },
   item: {
     select: {
       itemType: {
@@ -75,6 +81,7 @@ const sceneRef = {
 const entityArticleSelect = {
   ...entityListSelect,
   names: publicEntityNamesInclude,
+  statuses: publicEntityStatusesInclude,
   description: true,
   backstory: true,
   notes: true,
@@ -93,7 +100,6 @@ const entityArticleSelect = {
   },
   character: {
     select: {
-      status: true,
       species: true,
       age: true,
       role: true,
@@ -113,7 +119,6 @@ const entityArticleSelect = {
     select: {
       ideology: true,
       territory: true,
-      status: true,
       customFields: true,
       parentOrg: { select: { entity: { select: entityRef } } },
       childOrgs: { select: { entity: { select: entityRef } } },
@@ -404,10 +409,12 @@ export class PublicWikiService {
         })
       : [];
 
-    const { gallery, names, ...rest } = entity;
+    const { gallery, names, statuses, ...rest } = entity;
+    const calendar = await loadStatusCalendar(this.prisma, project.id);
     return this.imageUrls.resolve({
       ...rest,
       names: names.map(publicEntityNameView),
+      statuses: publicStatusChangeViews(statuses, calendar),
       gallery: gallery.map(({ image, cropX, cropY, ...entry }) => ({
         ...entry,
         crop: cropOf({ cropX, cropY }),

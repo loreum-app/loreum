@@ -12,11 +12,20 @@ import {
 import { Type } from "class-transformer";
 import { EntityNameDto } from "./entity-name.dto";
 import { MAX_ENTITY_NAMES } from "../entity-names";
+import { EntityStatusDto } from "./entity-status.dto";
+import { MAX_ENTITY_STATUSES } from "../entity-statuses";
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import type { UpdateEntityRequest } from "@loreum/types";
 
 class CharacterFieldsDto {
-  @IsOptional() @IsString() status?: string;
+  /** Deprecated: use the entity's `statuses`. Still accepted. */
+  @ApiPropertyOptional({
+    deprecated: true,
+    description: "Deprecated: use the entity's statuses",
+  })
+  @IsOptional()
+  @IsString()
+  status?: string;
   @IsOptional() @IsString() species?: string;
   @IsOptional() @IsString() age?: string;
   @IsOptional() @IsString() role?: string;
@@ -34,7 +43,14 @@ class LocationFieldsDto {
 class OrganizationFieldsDto {
   @IsOptional() @IsString() ideology?: string;
   @IsOptional() @IsString() territory?: string;
-  @IsOptional() @IsString() status?: string;
+  /** Deprecated: use the entity's `statuses`. Still accepted. */
+  @ApiPropertyOptional({
+    deprecated: true,
+    description: "Deprecated: use the entity's statuses",
+  })
+  @IsOptional()
+  @IsString()
+  status?: string;
   @IsOptional() @IsString() parentOrgId?: string;
   @IsOptional() @IsObject() customFields?: Record<string, unknown>;
 }
@@ -102,6 +118,17 @@ export class UpdateEntityDto implements UpdateEntityRequest {
   @ValidateNested({ each: true })
   @Type(() => EntityNameDto)
   names?: EntityNameDto[];
+
+  @ApiPropertyOptional({
+    type: [EntityStatusDto],
+    description: "Replaces the status changes; [] removes them all",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_ENTITY_STATUSES)
+  @ValidateNested({ each: true })
+  @Type(() => EntityStatusDto)
+  statuses?: EntityStatusDto[];
 
   @ApiPropertyOptional()
   @IsOptional()

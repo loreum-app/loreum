@@ -24,8 +24,13 @@ import { EntityRecord } from "@/components/workspace/entity-record";
 import { GallerySection } from "@/components/workspace/gallery-section";
 import { TagsSection } from "@/components/workspace/tags-section";
 import { NamesSection } from "@/components/workspace/names-section";
+import { StatusSection } from "@/components/workspace/status-section";
 import { sectionDraftKey } from "@/components/workspace/section-edit";
-import type { EntityName, GalleryImage } from "@loreum/types";
+import type {
+  EntityName,
+  EntityStatusChange,
+  GalleryImage,
+} from "@loreum/types";
 import { MapPin } from "lucide-react";
 import { useBuiltInTypeColor } from "@/lib/built-in-type-colors-context";
 import type { FieldConfig } from "@/components/entity-facts";
@@ -44,6 +49,7 @@ interface EntityHub {
   imageUrl: string | null;
   gallery: GalleryImage[];
   names: EntityName[];
+  statuses: EntityStatusChange[];
   location: {
     region: string | null;
     condition: string | null;
@@ -241,27 +247,35 @@ export default function LocationDetailPage() {
         />
       }
       rail={
-        <FactsPanel
-          label="Survey"
-          fields={LOCATION_FIELDS}
-          values={{
-            region: entity.location?.region,
-            condition: entity.location?.condition,
-          }}
-          draftKey={draftKey("facts")}
-          onSave={saveLocation}
-        >
-          <CustomFieldsSection
+        <>
+          <StatusSection
             projectSlug={params.slug}
-            entityType="LOCATION"
-            entityTypeLabel="Locations"
-            customFields={entity.location?.customFields ?? {}}
-            draftKey={draftKey("custom-fields")}
-            onSave={(customFields: FieldValues) =>
-              saveLocation({ customFields })
-            }
+            statuses={entity.statuses}
+            draftKey={draftKey("statuses")}
+            onSave={(statuses) => patch({ statuses })}
           />
-        </FactsPanel>
+          <FactsPanel
+            label="Survey"
+            fields={LOCATION_FIELDS}
+            values={{
+              region: entity.location?.region,
+              condition: entity.location?.condition,
+            }}
+            draftKey={draftKey("facts")}
+            onSave={saveLocation}
+          >
+            <CustomFieldsSection
+              projectSlug={params.slug}
+              entityType="LOCATION"
+              entityTypeLabel="Locations"
+              customFields={entity.location?.customFields ?? {}}
+              draftKey={draftKey("custom-fields")}
+              onSave={(customFields: FieldValues) =>
+                saveLocation({ customFields })
+              }
+            />
+          </FactsPanel>
+        </>
       }
     >
       <RichTextSection

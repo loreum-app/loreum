@@ -42,6 +42,14 @@ import {
   prepareNames,
   withNameViews,
 } from "./entity-names";
+import {
+  entityStatusesInclude,
+  loadStatusCalendar,
+  prepareStatuses,
+  StatusCalendar,
+  withStatusViews,
+  writeStatuses,
+} from "./entity-statuses";
 
 const listInclude = {
   character: true,
@@ -50,6 +58,7 @@ const listInclude = {
   item: { include: { itemType: true } },
   entityTags: { include: { tag: true } },
   names: entityNamesInclude,
+  statuses: entityStatusesInclude,
 } as const;
 
 const hubInclude = {
@@ -112,14 +121,18 @@ const hubInclude = {
   },
   gallery: galleryInclude,
   names: entityNamesInclude,
+  statuses: entityStatusesInclude,
 } as const;
 
 type HubRow = Prisma.EntityGetPayload<{ include: typeof hubInclude }>;
 
-/** Lore links carry the category name, as they did before categories were records. */
-function toHub(entity: HubRow) {
+/**
+ * An entity as the record page reads it. Lore links carry the category name,
+ * as they did before categories were records.
+ */
+function toHub(entity: HubRow, calendar: StatusCalendar) {
   return {
-    ...withNameViews(entity),
+    ...withStatusViews(withNameViews(entity), calendar),
     loreArticleEntities: entity.loreArticleEntities.map((link) => ({
       ...link,
       loreArticle: {
@@ -296,6 +309,9 @@ export class EntitiesService {
       const names = dto.names
         ? await prepareNames(tx, projectId, dto.name, dto.names)
         : [];
+      const statuses = dto.statuses
+        ? await prepareStatuses(tx, projectId, null, dto.statuses)
+        : [];
       const slug = await generateUniqueSlug(tx, "entity", dto.name, projectId);
 
       const entity = await tx.entity.create({
@@ -381,6 +397,7 @@ export class EntitiesService {
         });
       }
       await this.writeNames(tx, entity.id, names);
+      await writeStatuses(tx, entity.id, statuses);
 
       await ledger.record({
         projectId,
@@ -390,11 +407,14 @@ export class EntitiesService {
       });
 
       return this.imageUrls.resolve(
-        withNameViews(
-          await tx.entity.findUniqueOrThrow({
-            where: { id: entity.id },
-            include: listInclude,
-          }),
+        withStatusViews(
+          withNameViews(
+            await tx.entity.findUniqueOrThrow({
+              where: { id: entity.id },
+              include: listInclude,
+            }),
+          ),
+          await loadStatusCalendar(tx, projectId),
         ),
         tx,
       );
@@ -465,12 +485,17 @@ export class EntitiesService {
       where.OR = [{ name: contains }, { names: { some: { name: contains } } }];
     }
 
-    const rows = await this.prisma.entity.findMany({
-      where,
-      orderBy: { name: "asc" },
-      include: listInclude,
-    });
-    return this.imageUrls.resolve(rows.map(withNameViews));
+    const [rows, calendar] = await Promise.all([
+      this.prisma.entity.findMany({
+        where,
+        orderBy: { name: "asc" },
+        include: listInclude,
+      }),
+      loadStatusCalendar(this.prisma, projectId),
+    ]);
+    return this.imageUrls.resolve(
+      rows.map((row) => withStatusViews(withNameViews(row), calendar)),
+    );
   }
 
   async findBySlug(projectId: string, slug: string, db: Tx = this.prisma) {
@@ -496,7 +521,9 @@ export class EntitiesService {
       throw new NotFoundException("Entity not found");
     }
 
-    return this.withGalleryView(toHub(entity));
+    return this.withGalleryView(
+      toHub(entity, await loadStatusCalendar(this.prisma, projectId)),
+    );
   }
 
   /**
@@ -624,6 +651,10 @@ export class EntitiesService {
       if (dto.name !== undefined && names === undefined) {
         assertMainNameNotAnOtherName(dto.name, entity.names);
       }
+      const statuses =
+        dto.statuses !== undefined
+          ? await prepareStatuses(tx, projectId, entity.id, dto.statuses)
+          : undefined;
 
       if (dto.name !== undefined) {
         data.name = dto.name;
@@ -638,6 +669,9 @@ export class EntitiesService {
 
       await tx.entity.update({ where: { id: entity.id }, data });
       if (names !== undefined) await this.writeNames(tx, entity.id, names);
+      if (statuses !== undefined) {
+        await writeStatuses(tx, entity.id, statuses);
+      }
 
       if (dto.tags !== undefined) {
         const tagIds = await this.resolveTagNames(tx, projectId, dto.tags);
@@ -733,6 +767,7 @@ export class EntitiesService {
             where: { id: entity.id },
             include: hubInclude,
           }),
+          await loadStatusCalendar(tx, projectId),
         ),
       );
     });
@@ -840,6 +875,7 @@ export class EntitiesService {
             where: { id: org.id },
             include: hubInclude,
           }),
+          await loadStatusCalendar(tx, projectId),
         ),
       );
     });
@@ -897,6 +933,7 @@ export class EntitiesService {
             where: { id: org.id },
             include: hubInclude,
           }),
+          await loadStatusCalendar(tx, projectId),
         ),
       );
     });

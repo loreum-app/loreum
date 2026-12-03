@@ -242,22 +242,23 @@ In a custom calendar, a value is labeled `prefix + value + suffix`, with whole v
 
 Create an entity.
 
-| Field          | Type     | Required | Notes                                                 |
-| -------------- | -------- | -------- | ----------------------------------------------------- |
-| `type`         | enum     | yes      | `CHARACTER`, `LOCATION`, `ORGANIZATION`, `ITEM`       |
-| `name`         | string   | yes      | 1-100 chars. Slug auto-generated                      |
-| `summary`      | string   | no       | Short description                                     |
-| `description`  | string   | no       | Full description                                      |
-| `backstory`    | string   | no       | History/origin                                        |
-| `secrets`      | string   | no       | Never shown in public wiki                            |
-| `notes`        | string   | no       | Author's private notes                                |
-| `imageUrl`     | string   | no       | External image URL; replaces the profile image        |
-| `tags`         | string[] | no       | Tag names (created if they don't exist)               |
-| `names`        | object[] | no       | Other names in order; see [Other names](#other-names) |
-| `character`    | object   | no       | `{ status?, species?, age?, role? }`                  |
-| `location`     | object   | no       | `{ region?, condition?, mapId? }`                     |
-| `organization` | object   | no       | `{ ideology?, territory?, status?, parentOrgId? }`    |
-| `item`         | object   | no       | `{ itemTypeId?, fields? }`                            |
+| Field          | Type     | Required | Notes                                                            |
+| -------------- | -------- | -------- | ---------------------------------------------------------------- |
+| `type`         | enum     | yes      | `CHARACTER`, `LOCATION`, `ORGANIZATION`, `ITEM`                  |
+| `name`         | string   | yes      | 1-100 chars. Slug auto-generated                                 |
+| `summary`      | string   | no       | Short description                                                |
+| `description`  | string   | no       | Full description                                                 |
+| `backstory`    | string   | no       | History/origin                                                   |
+| `secrets`      | string   | no       | Never shown in public wiki                                       |
+| `notes`        | string   | no       | Author's private notes                                           |
+| `imageUrl`     | string   | no       | External image URL; replaces the profile image                   |
+| `tags`         | string[] | no       | Tag names (created if they don't exist)                          |
+| `names`        | object[] | no       | Other names in order; see [Other names](#other-names)            |
+| `statuses`     | object[] | no       | Status changes; see [Status changes](#status-changes)            |
+| `character`    | object   | no       | `{ status?, species?, age?, role? }`; `status` is deprecated     |
+| `location`     | object   | no       | `{ region?, condition?, mapId? }`                                |
+| `organization` | object   | no       | `{ ideology?, territory?, status?, parentOrgId? }`; `status` too |
+| `item`         | object   | no       | `{ itemTypeId?, fields? }`                                       |
 
 **Response:** 201, entity object.
 
@@ -272,11 +273,11 @@ List entities with optional filters.
 
 #### `GET /projects/:projectSlug/entities/:slug` - Built
 
-Get entity with all connected data: relationships, timeline events, lore articles, scene appearances, and `names`.
+Get entity with all connected data: relationships, timeline events, lore articles, scene appearances, `names`, and `statuses`.
 
 #### `PATCH /projects/:projectSlug/entities/:slug` - Built
 
-Update an entity. Same body shape as create, all fields optional. `names` replaces the whole list in the order sent; `[]` removes every other name, and leaving it out keeps them.
+Update an entity. Same body shape as create, all fields optional. `names` and `statuses` each replace their whole list; `[]` removes every entry, and leaving the field out keeps them.
 
 #### Other names
 
@@ -318,6 +319,38 @@ Other names count everywhere a name is looked up: `q` on the entity list, `GET /
 Secret names (`secret: true`) work the same way for the owner, their API keys, and MCP. The public wiki never serves them: they are left out of entity articles, the search index, reference resolution and backlinks, and timeline display names.
 
 When an event that bounds a period is deleted, the period keeps the event's date as a date end. Undoing the delete links the event again. Changes to other names are recorded in the entity's history and undo with it.
+
+#### Status changes
+
+An entity of any type has a list of status changes. Each status takes effect at a timeline event and holds until the entity's next change. Entity responses include `statuses`, ordered by their event's start date in the world's calendar, with changes at the same date in the order they were sent:
+
+```json
+{
+  "id": "cm...",
+  "status": "Deceased",
+  "secret": false,
+  "eventId": "cm...",
+  "eventName": "Battle of Endor",
+  "eventDate": "4 ABY",
+  "needsEvent": false
+}
+```
+
+`eventDate` is the event's start date as the world writes dates: an ISO date in a standard-calendar world, or a label made from the value and the world's current prefix and suffix in a custom-calendar world. Moving an event moves its status changes with it.
+
+Requests send `{ status, eventId, secret? }` per change, at most 100. Rules, each rejected with 400 and a message naming the status:
+
+- A status is 1 to 60 characters after trimming, with repeated spaces collapsed. It is free text. A status that matches one the world already uses, or one of the defaults (Alive, Deceased, Missing, Imprisoned, Founded, and Dissolved), ignoring case and repeated spaces, is stored with that spelling.
+- `eventId` is an event of the same world with a date on its timeline. There are no free dates.
+- One entity can't take the same status twice at the same event.
+
+When an event with status changes is deleted, each change keeps the event's date as `eventDate`, gets `eventId: null`, `eventName: null`, and `needsEvent: true`, and stays in place. To keep such a change in an update, send it as `{ id, status, secret? }` without `eventId`; to fix it, send it with a new `eventId`. Undoing the delete links the event again. Changes to the status list are recorded in the entity's history and undo with it.
+
+Secret changes (`secret: true`) are returned to the owner, their API keys, and MCP. The public wiki never serves them.
+
+`GET /projects/:projectSlug/status-labels` returns the labels to suggest: the world's own labels alphabetically, then the defaults it hasn't used.
+
+The `status` field of `character` and `organization` is deprecated. It is still stored, returned, and accepted here and over MCP, so existing callers keep working, but the public wiki no longer shows it and the web app no longer writes it. It will be removed in a later release; send `statuses` instead.
 
 #### `DELETE /projects/:projectSlug/entities/:slug` - Built
 
@@ -533,7 +566,9 @@ Create a timeline event.
 | `entity`       | string | Filter by entity slug        |
 | `significance` | string | Filter by significance level |
 
-Each linked entity in a timeline event response (list, single event, create, update, and an era shift's `events`) has `entity.displayName`: the entity's other name whose period contains the event's start, or null when the main name applies. Ends are inclusive. When several periods contain the date, the first name in the entity's order wins. Names without a period never become a display name, and an event without a position on the timeline (a standard-calendar date that is not ISO, or a custom-calendar event without `dateValue`) gets null.
+Timeline event responses (list, single event, create, update, and an era shift's `events`) include `statusChanges`: the status changes that take effect at the event, as `{ id, status, secret, entity: { id, name, slug, type } }`, ordered by entity name. The entity need not be linked to the event.
+
+Each linked entity in a timeline event response has `entity.displayName`: the entity's other name whose period contains the event's start, or null when the main name applies. Ends are inclusive. When several periods contain the date, the first name in the entity's order wins. Names without a period never become a display name, and an event without a position on the timeline (a standard-calendar date that is not ISO, or a custom-calendar event without `dateValue`) gets null.
 
 #### `GET /projects/:projectSlug/timeline/:id` - Built
 
@@ -803,7 +838,7 @@ Same fields, all optional. Nullable fields accept `null` to clear.
 
 **Prefix:** `/worlds`
 
-No authentication required. Only returns data from projects with `PUBLIC` or `UNLISTED` visibility. The `secrets` field and secret other names are never exposed.
+No authentication required. Only returns data from projects with `PUBLIC` or `UNLISTED` visibility. The `secrets` field, secret other names, secret status changes, and the deprecated `status` field are never exposed.
 
 #### `GET /worlds` - Built
 
@@ -828,13 +863,13 @@ List public entities. Optional `?type=` filter.
 
 #### `GET /worlds/:slug/entities/:entitySlug` - Built
 
-Get a public entity with relationships, timeline events, lore articles, and `names`: its non-secret other names in order, in the shape above without `secret`.
+Get a public entity with relationships, timeline events, lore articles, `names` (its non-secret other names in order), and `statuses` (its non-secret status changes in timeline order). Both use the shapes above without `secret`.
 
 #### `GET /worlds/:slug/relationships` - Built
 
 #### `GET /worlds/:slug/timeline` - Built
 
-Timeline events with era and entity info. Each entity has `displayName`, worked out as in the workspace from non-secret names only.
+Timeline events with era and entity info. Each entity has `displayName`, worked out as in the workspace from non-secret names only. `statusChanges` lists the non-secret status changes at each event, without `secret`.
 
 #### `GET /worlds/:slug/search-index` - Built
 
@@ -949,8 +984,8 @@ Read (all credentials):
 | -------------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `get_project`        | —                                | Name, description, timeline settings, content counts                                                                  |
 | `search_project`     | `query`, `types?`, `limit?`      | Entities, lore, timeline events, scenes with excerpts                                                                 |
-| `list_entities`      | `type?`, `q?`                    | Entities with type fields, tags, and other names; `q` matches any name                                                |
-| `get_entity`         | `entitySlug`                     | Entity hub: other names, relationships, events, lore, tags, membership, field values with units and sections, gallery |
+| `list_entities`      | `type?`, `q?`                    | Entities with type fields, tags, other names, and status changes; `q` matches any name                                |
+| `get_entity`         | `entitySlug`                     | Entity hub: other names, status changes, relationships, events, lore, tags, membership, field values, gallery         |
 | `get_entity_types`   | —                                | Custom item types and field schemas                                                                                   |
 | `list_tags`          | —                                | Tags                                                                                                                  |
 | `search`             | `query`                          | ChatGPT connector contract: `{ results: [{ id, title, url }] }` as structuredContent + text                           |
@@ -958,15 +993,15 @@ Read (all credentials):
 | `list_relationships` | `entitySlug?`                    | Graph edges                                                                                                           |
 | `list_lore_articles` | `q?`, `category?`, `entitySlug?` | Article summaries                                                                                                     |
 | `get_lore_article`   | `articleSlug`                    | Full article                                                                                                          |
-| `get_timeline`       | `entitySlug?`, `significance?`   | Events in order; each entity has `displayName` when an other name applies                                             |
-| `get_timeline_event` | `eventId`                        | One event, with `displayName` per entity                                                                              |
+| `get_timeline`       | `entitySlug?`, `significance?`   | Events in order with `statusChanges`; each entity has `displayName` when an other name applies                        |
+| `get_timeline_event` | `eventId`                        | One event, with `statusChanges` and `displayName` per entity                                                          |
 | `list_eras`          | —                                | Eras                                                                                                                  |
 | `get_storyboard`     | —                                | Plotlines + works with chapters                                                                                       |
 | `get_plotline`       | `plotlineSlug`                   | Plotline with plot points                                                                                             |
 | `get_work`           | `workSlug`                       | Work with chapters                                                                                                    |
 | `list_scenes`        | `chapterId`                      | Scenes with prose, POV, location, plotline                                                                            |
 
-Write (`READ_WRITE` only): `create_entity`, `update_entity`, `delete_entity`, `create_relationship`, `update_relationship`, `delete_relationship`, `create_lore_article`, `update_lore_article`, `delete_lore_article`, `create_timeline_event`, `update_timeline_event`, `delete_timeline_event`, `create_era`, `shift_era`, `update_timeline_config`, `upload_image`, `add_gallery_image`, `update_gallery_image`, `reorder_gallery`, `remove_gallery_image`, `create_plotline`, `create_plot_point`, `update_plot_point`, `create_work`, `create_chapter`, `create_scene`, `update_scene`. Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; `create_entity` and `update_entity` accept `names` with the [other names](#other-names) rules, and `update_entity` replaces the list; scenes accept `content` prose). Delete tools and `remove_gallery_image` are annotated destructive.
+Write (`READ_WRITE` only): `create_entity`, `update_entity`, `delete_entity`, `create_relationship`, `update_relationship`, `delete_relationship`, `create_lore_article`, `update_lore_article`, `delete_lore_article`, `create_timeline_event`, `update_timeline_event`, `delete_timeline_event`, `create_era`, `shift_era`, `update_timeline_config`, `upload_image`, `add_gallery_image`, `update_gallery_image`, `reorder_gallery`, `remove_gallery_image`, `create_plotline`, `create_plot_point`, `update_plot_point`, `create_work`, `create_chapter`, `create_scene`, `update_scene`. Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; `create_entity` and `update_entity` accept `names` with the [other names](#other-names) rules and `statuses` with the [status changes](#status-changes) rules, and `update_entity` replaces each list; the `status` field of `character` and `organization` is deprecated; scenes accept `content` prose). Delete tools and `remove_gallery_image` are annotated destructive.
 
 Images and the calendar:
 

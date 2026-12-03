@@ -77,6 +77,7 @@ export type Table =
   | "timelineEvent"
   | "timelineEventEntity"
   | "entityName"
+  | "entityStatus"
   | "loreCategory"
   | "loreArticle"
   | "loreArticleEntity"
@@ -144,6 +145,7 @@ const INSERT_ORDER: Table[] = [
   "timelineEvent",
   "timelineEventEntity",
   "entityName",
+  "entityStatus",
   "loreCategory",
   "loreArticle",
   "loreArticleEntity",
@@ -179,6 +181,7 @@ const TABLE_KEY: Record<Table, string[]> = {
   timelineEvent: ["id"],
   timelineEventEntity: ["timelineEventId", "entityId"],
   entityName: ["id"],
+  entityStatus: ["id"],
   loreCategory: ["id"],
   loreArticle: ["id"],
   loreArticleEntity: ["loreArticleId", "entityId"],
@@ -235,6 +238,10 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
     ["entityId", "entity", "id"],
     ["startEventId", "timelineEvent", "id"],
     ["endEventId", "timelineEvent", "id"],
+  ],
+  entityStatus: [
+    ["entityId", "entity", "id"],
+    ["eventId", "timelineEvent", "id"],
   ],
   loreArticle: [
     ["parentArticleId", "loreArticle", "id"],
@@ -300,6 +307,7 @@ const NOUN: Record<Table, [string, string]> = {
   timelineEvent: ["timeline event", "timeline events"],
   timelineEventEntity: ["timeline event link", "timeline event links"],
   entityName: ["other name", "other names"],
+  entityStatus: ["status change", "status changes"],
   loreCategory: ["lore category", "lore categories"],
   loreArticle: ["lore article", "lore articles"],
   loreArticleEntity: ["lore article link", "lore article links"],
@@ -347,6 +355,7 @@ function ownedSets(
         entityTag: { entityId: targetId },
         entityImage: { entityId: targetId },
         entityName: { entityId: targetId },
+        entityStatus: { entityId: targetId },
         orgMember: { organizationId: targetId },
       };
     case "LoreArticle":
@@ -478,6 +487,7 @@ async function captureOwnRows(
         entityTag: await rowsWhere(tx, "entityTag", { entityId: id }),
         entityImage: await rowsWhere(tx, "entityImage", { entityId: id }),
         entityName: await rowsWhere(tx, "entityName", { entityId: id }),
+        entityStatus: await rowsWhere(tx, "entityStatus", { entityId: id }),
       };
       const extension = EXTENSION_TABLE[String(entity.type)];
       if (extension) {
@@ -735,6 +745,7 @@ async function captureDependents(
           ...(await pointersTo(tx, "plotPoint", "timelineEventId", id)),
           ...(await pointersTo(tx, "entityName", "startEventId", id)),
           ...(await pointersTo(tx, "entityName", "endEventId", id)),
+          ...(await pointersTo(tx, "entityStatus", "eventId", id)),
         ],
       };
     case "Era":
@@ -954,6 +965,8 @@ function setView(
       return ["images", galleryEntryView(row)];
     case "entityName":
       return ["names", nameEntryView(snapshot, row)];
+    case "entityStatus":
+      return ["statuses", statusEntryView(snapshot, row)];
     case "orgMember":
       return ["members", withRole(labelOf(snapshot, row.characterId))];
     case "loreArticleEntity":
@@ -1021,6 +1034,21 @@ function nameEntryView(snapshot: RecordSnapshot, row: Row): string {
   const notes = [row.secret ? "secret" : null, period].filter(Boolean);
   const suffix = notes.length ? ` (${notes.join(", ")})` : "";
   return `${Number(row.position) + 1}. ${String(row.name)}${suffix}`;
+}
+
+/**
+ * One status change for the history view, e.g. `Deceased at Battle of Endor
+ * (secret)`. A change whose event was deleted shows the date it kept.
+ */
+function statusEntryView(snapshot: RecordSnapshot, row: Row): string {
+  const at =
+    row.eventId != null
+      ? labelOf(snapshot, row.eventId)
+      : row.date != null
+        ? `${String(row.date)}, needs an event`
+        : "no event";
+  const secret = row.secret ? " (secret)" : "";
+  return `${String(row.status)} at ${at}${secret}`;
 }
 
 /**
