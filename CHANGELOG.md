@@ -2,9 +2,17 @@
 
 ## Unreleased
 
+## [0.6.0] - 2026-12-03
+
+Records have statuses that change at timeline events, shown on the wiki and the timeline.
+
 ### Statuses
 
 - Records have statuses that change at timeline events, shown on the wiki and the timeline in place of the old single status.
+
+### MCP
+
+- AI clients can read and set a record's status changes.
 
 ## [0.5.2] - 2026-12-03
 
