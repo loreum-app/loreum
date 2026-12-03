@@ -97,6 +97,31 @@ plain `CREATE INDEX`, which blocks writes to `ledger_entries` while it builds.
 At current table sizes that takes moments; on a much larger ledger, apply it in
 a quiet window or create the index `CONCURRENTLY` by hand first.
 
+### Upgrade notes by release
+
+`prisma migrate deploy` applies every migration listed here. The other steps
+are manual.
+
+- **0.4.0:** Migrations `20261206000000_gallery_image_crop` and
+  `20261207000000_timeline_before_zero_labels` are additive. Run
+  `pnpm --filter api db:backfill-slugs` to list records whose slug the old
+  rules left empty, then run it with `--apply` to fix them. Authenticated MCP
+  requests can be up to 12 MB so that base64 image uploads fit, so a reverse
+  proxy in front of `/v1/mcp` must allow request bodies of that size.
+- **0.3.0:** The API refuses to start without `R2_ENDPOINT`,
+  `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET` (see
+  `apps/api/.env.example`), and it needs sharp (see below). After migrating,
+  run `db:backfill-references`, `db:backfill-word-counts`, and
+  `images:backfill-variants`. Migration `20261202000000_entity_ref_target_ids`
+  converts stored entity reference targets from type slugs to type ids.
+- **0.2.4:** Migrations `20261127120000_audit_ledger` and
+  `20261127182429_add_style_guide_and_voice_notes` are additive. Rebuild the
+  API, or run `pnpm --filter api db:generate`, and restart it after migrating.
+- **0.2.2:** Migration `20260916120000_item_type_description` is additive.
+- **0.2.0:** Migration `20260905120000_mcp_oauth_connections`. Set
+  `PUBLIC_API_URL`, `WEB_URL`, and `BILLING_ENABLED`; the `OAUTH_*` variables
+  in `apps/api/.env.example` are optional.
+
 ### Image resizing (sharp)
 
 The API resizes uploaded images with [sharp](https://sharp.pixelplumbing.com/),
@@ -107,6 +132,39 @@ or inside the Linux image; a `node_modules` copied from another operating
 system makes the API fail at startup because sharp cannot load. No build
 tools are needed, and sharp has no install script to allow in
 `pnpm-workspace.yaml`.
+
+## Releasing
+
+Every production deploy is a release. Changelog entries are one short line
+each, saying what changed and not how; operator steps go under "Upgrade notes
+by release" above. GitHub release notes are the version's CHANGELOG section,
+unchanged.
+
+1. On a `release/vX.Y.Z` branch, rename `## Unreleased` in `CHANGELOG.md` to
+   `## [X.Y.Z] - YYYY-MM-DD` with today's date, add a one-sentence summary
+   beneath it, and add an empty `## Unreleased` above it. Bump `version` in
+   `apps/api/package.json` and `apps/web/package.json`: a minor bump when the
+   release has features, a patch bump when it has only fixes.
+2. Open the release PR, wait for CI, and squash-merge it.
+3. Deploy the merge commit.
+4. Tag it, push the tag, and publish the release:
+
+```sh
+git fetch origin
+git tag -a vX.Y.Z origin/main -m "vX.Y.Z"
+git push origin vX.Y.Z
+
+# The CHANGELOG section for X.Y.Z, without its heading
+awk -v v='X.Y.Z' 'index($0, "## [" v "]") == 1 {f=1; next} f && /^## / {exit} f' CHANGELOG.md \
+  | sed -e '/./,$!d' > release-notes.md
+
+gh release create vX.Y.Z --verify-tag --latest \
+  --title "vX.Y.Z — Short summary" --notes-file release-notes.md
+```
+
+To correct an existing release after editing its CHANGELOG section, extract
+the section the same way and run
+`gh release edit vX.Y.Z --notes-file release-notes.md`.
 
 ## CI/CD
 
