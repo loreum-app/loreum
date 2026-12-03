@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TimelineEvent } from "@loreum/types";
 import {
   compareEventsChronologically,
+  customDateLabel,
   eraYearToValue,
   formatEraRange,
   formatIsoDate,
@@ -15,6 +16,8 @@ const standard: TimelineConfig = {
   timelineEnd: null,
   timelineLabelPrefix: null,
   timelineLabelSuffix: null,
+  timelineBeforeZeroPrefix: null,
+  timelineBeforeZeroSuffix: null,
 };
 
 const custom: TimelineConfig = {
@@ -23,6 +26,8 @@ const custom: TimelineConfig = {
   timelineEnd: 1200,
   timelineLabelPrefix: "Year ",
   timelineLabelSuffix: " AR",
+  timelineBeforeZeroPrefix: null,
+  timelineBeforeZeroSuffix: null,
 };
 
 function event(id: string, fields: Partial<TimelineEvent> = {}): TimelineEvent {
@@ -119,5 +124,34 @@ describe("formatEraRange", () => {
     expect(formatEraRange({ startDate: 420, endDate: 610 }, custom)).toBe(
       "Year 420 AR to Year 610 AR",
     );
+  });
+});
+
+describe("customDateLabel", () => {
+  const starWars = {
+    timelineLabelPrefix: null,
+    timelineLabelSuffix: " ABY",
+    timelineBeforeZeroPrefix: null,
+    timelineBeforeZeroSuffix: " BBY",
+  };
+
+  it("keeps the minus sign and the regular labels when no before-zero labels are set", () => {
+    expect([-19, 0, 402].map((v) => customDateLabel(v, custom))).toEqual([
+      "Year -19 AR",
+      "Year 0 AR",
+      "Year 402 AR",
+    ]);
+  });
+
+  it("writes values below zero by their absolute value with the before-zero labels", () => {
+    expect(
+      [-19, -0.5, -0.04, 0, 4].map((v) => customDateLabel(v, starWars)),
+    ).toEqual(["19 BBY", "0.5 BBY", "0 ABY", "0 ABY", "4 ABY"]);
+  });
+
+  it("writes a fractional value to one decimal place", () => {
+    expect(
+      [402.5, 402.25, 402.04].map((v) => customDateLabel(v, custom)),
+    ).toEqual(["Year 402.5 AR", "Year 402.3 AR", "Year 402 AR"]);
   });
 });

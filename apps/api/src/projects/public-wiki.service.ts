@@ -11,6 +11,7 @@ import {
 import { EntityImageUrls } from "../images/entity-image-urls";
 import { cropOf, galleryInclude } from "../images/gallery-view";
 import { worldCredit, worldCreditSelect } from "../profiles/profile-rules";
+import { calendarLabels, timelineMode } from "../timeline/era-calendar";
 
 /*
  * Read models for the public wiki. Everything here is readable by anyone with
@@ -328,6 +329,12 @@ export class PublicWikiService {
       credit: worldCredit(creditSource, (id) => this.imageUrls.urlFor(id)),
       types,
       counts: { lore, events, eras, relationships, plotlines, works },
+      // The wiki labels custom-calendar dates from their values, so they
+      // follow the calendar's current labels.
+      calendar: {
+        mode: timelineMode(project.timelineMode),
+        ...calendarLabels(project),
+      },
     };
   }
 

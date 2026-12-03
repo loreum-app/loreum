@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  customDateLabel,
   EventDates,
   eraYearToMs,
   expandEraToContain,
@@ -179,5 +180,40 @@ describe("expandEraToContain", () => {
         "custom",
       ),
     ).toBeNull();
+  });
+});
+
+describe("customDateLabel", () => {
+  const labels = {
+    prefix: "Year ",
+    suffix: " AR",
+    beforeZeroPrefix: null,
+    beforeZeroSuffix: null,
+  };
+
+  it("keeps the minus sign and the regular labels when no before-zero labels are set", () => {
+    expect([-19, 0, 4].map((v) => customDateLabel(v, labels))).toEqual([
+      "Year -19 AR",
+      "Year 0 AR",
+      "Year 4 AR",
+    ]);
+  });
+
+  it("writes values below zero by their absolute value with the before-zero labels", () => {
+    const starWars = {
+      prefix: null,
+      suffix: " ABY",
+      beforeZeroPrefix: null,
+      beforeZeroSuffix: " BBY",
+    };
+    expect(
+      [-19, -0.5, -0.04, 0, 4].map((v) => customDateLabel(v, starWars)),
+    ).toEqual(["19 BBY", "0.5 BBY", "0 ABY", "0 ABY", "4 ABY"]);
+  });
+
+  it("writes a fractional value to one decimal place", () => {
+    expect(
+      [402.5, 402.25, 402.04].map((v) => customDateLabel(v, labels)),
+    ).toEqual(["Year 402.5 AR", "Year 402.3 AR", "Year 402 AR"]);
   });
 });

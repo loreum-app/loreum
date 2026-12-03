@@ -222,13 +222,15 @@ Update graph layout positions.
 
 Get timeline configuration for a project.
 
-**Response:** `{ timelineMode, timelineStart, timelineEnd, timelineLabelPrefix, timelineLabelSuffix }`
+**Response:** `{ timelineMode, timelineStart, timelineEnd, timelineLabelPrefix, timelineLabelSuffix, timelineBeforeZeroPrefix, timelineBeforeZeroSuffix }`
 
 #### `PUT /projects/:slug/timeline-config` - Built
 
 Save timeline configuration.
 
-**Body:** `{ timelineMode?, timelineStart?, timelineEnd?, timelineLabelPrefix?, timelineLabelSuffix? }`
+**Body:** `{ timelineMode?, timelineStart?, timelineEnd?, timelineLabelPrefix?, timelineLabelSuffix?, timelineBeforeZeroPrefix?, timelineBeforeZeroSuffix? }`
+
+In a custom calendar, a value is labeled `prefix + value + suffix`, with whole values as they are and others to one decimal place. When `timelineBeforeZeroPrefix` or `timelineBeforeZeroSuffix` is set, a value below zero is labeled by its absolute value with those instead: with the suffix `" ABY"` and the before-zero suffix `" BBY"`, -19 is `19 BBY` and 4 is `4 ABY`. While both are null, -19 is `-19 ABY`. The API writes these labels when it moves an era's events.
 
 ---
 
@@ -460,6 +462,8 @@ Create a relationship between two entities.
 ### Timeline Events
 
 **Prefix:** `/projects/:projectSlug/timeline`
+
+Create, update, and delete responses carry a `Loreum-History-Entry` header with the id of the history entry the change recorded. `POST /projects/:slug/history/:id/undo` with that id reverts the change, including any growth of the event's era that the change caused. The header is exposed to the web app's origin through CORS.
 
 #### `POST /projects/:projectSlug/timeline` - Built
 
@@ -896,14 +900,14 @@ Write (`READ_WRITE` only): `create_entity`, `update_entity`, `delete_entity`, `c
 
 Images and the calendar:
 
-| Tool                     | Input                                                                              | Returns                                                                           |
-| ------------------------ | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `upload_image`           | `url` or `data` (base64 or a base64 data URL)                                      | `{ id, url, width, height, contentType, byteSize }`, as `POST .../images` returns |
-| `add_gallery_image`      | `entitySlug`, `imageId`, `label?`, `caption?`, `isProfile?`, `crop?`               | The whole gallery, as the REST gallery routes return it                           |
-| `update_gallery_image`   | `entitySlug`, `imageId`, `label?`, `caption?`, `isProfile?`, `crop?`               | The whole gallery                                                                 |
-| `reorder_gallery`        | `entitySlug`, `imageIds` (every image once, in the new order)                      | The whole gallery                                                                 |
-| `remove_gallery_image`   | `entitySlug`, `imageId`                                                            | The whole gallery                                                                 |
-| `update_timeline_config` | `mode?` (`standard` or `custom`), `start?`, `end?`, `labelPrefix?`, `labelSuffix?` | The calendar settings and the `dateGuide` that `get_project` reports              |
+| Tool                     | Input                                                                                                                        | Returns                                                                           |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `upload_image`           | `url` or `data` (base64 or a base64 data URL)                                                                                | `{ id, url, width, height, contentType, byteSize }`, as `POST .../images` returns |
+| `add_gallery_image`      | `entitySlug`, `imageId`, `label?`, `caption?`, `isProfile?`, `crop?`                                                         | The whole gallery, as the REST gallery routes return it                           |
+| `update_gallery_image`   | `entitySlug`, `imageId`, `label?`, `caption?`, `isProfile?`, `crop?`                                                         | The whole gallery                                                                 |
+| `reorder_gallery`        | `entitySlug`, `imageIds` (every image once, in the new order)                                                                | The whole gallery                                                                 |
+| `remove_gallery_image`   | `entitySlug`, `imageId`                                                                                                      | The whole gallery                                                                 |
+| `update_timeline_config` | `mode?` (`standard` or `custom`), `start?`, `end?`, `labelPrefix?`, `labelSuffix?`, `beforeZeroPrefix?`, `beforeZeroSuffix?` | The calendar settings and the `dateGuide` that `get_project` reports              |
 
 `upload_image` stores images exactly as `POST /projects/:projectSlug/images` does: the type is detected from the bytes, the 8 MB and storage limits apply, and the resized copies are made. For a `url`, the API fetches only https URLs, resolves the host and refuses it unless every address is public (no private, loopback, link-local, unique-local, CGNAT, multicast, or unspecified IPv4 or IPv6 addresses, including IPv4-mapped IPv6), and connects to the address it checked so a changed DNS answer cannot send the request elsewhere. It follows at most 3 redirects and checks each one the same way, stops reading past 8 MB, and gives up after 15 seconds. The gallery tools call the same service as the REST gallery routes, so their changes are recorded in history and can be undone. `update_timeline_config` changes only the fields passed, `null` clears a field, and `start` must be less than `end`. `get_entity` includes the entity's `gallery` in the REST shape.
 

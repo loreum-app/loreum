@@ -493,6 +493,26 @@ describe("Public wiki (integration)", () => {
   });
 
   describe("GET /worlds/:slug", () => {
+    it("reports the world's calendar so the wiki can label dates before zero", async () => {
+      const project = await seedWorld("PUBLIC");
+      await prisma.project.update({
+        where: { id: project.id },
+        data: {
+          timelineMode: "custom",
+          timelineLabelSuffix: " ABY",
+          timelineBeforeZeroSuffix: " BBY",
+        },
+      });
+      const res = await get("/worlds/ashen-reach").expect(200);
+      expect(res.body.calendar).toEqual({
+        mode: "custom",
+        prefix: null,
+        suffix: " ABY",
+        beforeZeroPrefix: null,
+        beforeZeroSuffix: " BBY",
+      });
+    });
+
     it("lists entity types with counts, including custom and untyped items", async () => {
       await seedWorld("UNLISTED");
       const res = await get("/worlds/ashen-reach").expect(200);

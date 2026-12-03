@@ -53,6 +53,14 @@ export const timelineEventInclude = {
   },
 };
 
+/**
+ * The history entry a write recorded for the event. Undoing it reverts the
+ * write and any era growth the write caused. Null without an audit context.
+ */
+function historyEntryId(ledger: LedgerWriter, eventId: string): string | null {
+  return ledger.entryIdFor("TimelineEvent", eventId) ?? null;
+}
+
 @Injectable()
 export class TimelineService {
   constructor(
@@ -104,7 +112,12 @@ export class TimelineService {
         era,
       });
 
-      return eraExpanded ? this.findById(projectId, created.id, tx) : created;
+      return {
+        event: eraExpanded
+          ? await this.findById(projectId, created.id, tx)
+          : created,
+        historyEntryId: historyEntryId(ledger, created.id),
+      };
     });
   }
 
@@ -231,12 +244,21 @@ export class TimelineService {
         era,
       });
 
-      return eraExpanded ? this.findById(projectId, updated.id, tx) : updated;
+      return {
+        event: eraExpanded
+          ? await this.findById(projectId, updated.id, tx)
+          : updated,
+        historyEntryId: historyEntryId(ledger, updated.id),
+      };
     });
   }
 
-  async delete(projectId: string, id: string, audit?: AuditContext) {
-    await this.auditLedger.transact(audit, async (tx, ledger) => {
+  async delete(
+    projectId: string,
+    id: string,
+    audit?: AuditContext,
+  ): Promise<{ historyEntryId: string | null }> {
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
       const event = await this.findById(projectId, id, tx);
       const before = await ledger.capture(
         projectId,
@@ -254,6 +276,7 @@ export class TimelineService {
         targetId: event.id,
         before,
       });
+      return { historyEntryId: historyEntryId(ledger, event.id) };
     });
   }
 

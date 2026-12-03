@@ -22,6 +22,12 @@ export interface TimelineConfig {
   timelineEnd: number | null;
   timelineLabelPrefix: string | null;
   timelineLabelSuffix: string | null;
+  /**
+   * Custom calendars only. When either is set, values below zero are written
+   * by their absolute value with these labels ("19 BBY" for -19).
+   */
+  timelineBeforeZeroPrefix: string | null;
+  timelineBeforeZeroSuffix: string | null;
 }
 
 export function timelineMode(config: TimelineConfig): TimelineMode {
@@ -112,12 +118,45 @@ export function eraYearToValue(year: number): number {
   return start + (year - whole) * (next - start);
 }
 
-/** The display label for a custom-calendar value, e.g. "Year 402 AR". */
+export type CalendarLabelConfig = Pick<
+  TimelineConfig,
+  | "timelineLabelPrefix"
+  | "timelineLabelSuffix"
+  | "timelineBeforeZeroPrefix"
+  | "timelineBeforeZeroSuffix"
+>;
+
+/**
+ * A custom-calendar number as text: whole numbers as they are, others to at
+ * most one decimal place, without a trailing zero.
+ */
+function formatCustomNumber(value: number): string {
+  const tenths = Math.round(value * 10) / 10;
+  // Avoids "-0" for values that round to zero from below.
+  return String(tenths === 0 ? 0 : tenths);
+}
+
+/**
+ * The display label for a custom-calendar value, e.g. "Year 402 AR". When a
+ * before-zero label is set, a value below zero is written by its absolute
+ * value with those labels instead, e.g. "19 BBY" for -19. The API writes the
+ * same labels (era-calendar.ts).
+ */
 export function customDateLabel(
   value: number,
-  config: Pick<TimelineConfig, "timelineLabelPrefix" | "timelineLabelSuffix">,
+  config: CalendarLabelConfig,
 ): string {
-  return `${config.timelineLabelPrefix ?? ""}${Math.round(value)}${
+  const text = formatCustomNumber(value);
+  const beforeZero =
+    text.startsWith("-") &&
+    (config.timelineBeforeZeroPrefix != null ||
+      config.timelineBeforeZeroSuffix != null);
+  if (beforeZero) {
+    return `${config.timelineBeforeZeroPrefix ?? ""}${text.slice(1)}${
+      config.timelineBeforeZeroSuffix ?? ""
+    }`;
+  }
+  return `${config.timelineLabelPrefix ?? ""}${text}${
     config.timelineLabelSuffix ?? ""
   }`;
 }
