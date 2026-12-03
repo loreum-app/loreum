@@ -8,6 +8,7 @@
 - The worlds directory can be sorted by recently updated, most active this week, newest, most records, or name, and shows 24 worlds at a time with a Load more button. Search and sort are saved in the page URL. Each card shows its record count and when it last changed, and descriptions are shown as plain text without Markdown symbols.
 - Tile grids no longer stretch their last tile across a row. The empty slots at the end of the row show as blank tiles in the card colour, so every tile is the same size.
 - API: `GET /worlds` returns a page, `{ worlds, nextOffset }`, where it returned an array, and accepts `sort`, `limit`, and `offset`. Each world has `recordCount` and `updatedAt`, and search also matches credited names.
+- After you create an API key, the panel that shows it has an "I've copied the key" button that closes it. Copy buttons on code blocks sit beside the block, so a long command scrolled sideways no longer shows through the button.
 
 ## [0.3.0] - 2026-12-01
 

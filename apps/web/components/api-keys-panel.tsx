@@ -131,6 +131,11 @@ export function ApiKeysPanel({ projectSlug }: ApiKeysPanelProps) {
               .
             </p>
           </div>
+          <div className="flex justify-end border-t border-amber-500/20 pt-4">
+            <Button onClick={() => setRevealedKey(null)}>
+              I&apos;ve copied the key
+            </Button>
+          </div>
         </div>
       )}
 
