@@ -137,6 +137,11 @@ interface FindOptions {
 const TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 30_000 };
 // A batch runs up to 100 writes in one transaction.
 const BATCH_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 120_000 };
+// No transaction that writes ledger entries runs longer than this.
+const LONGEST_TRANSACTION_MS = Math.max(
+  TRANSACTION_OPTIONS.timeout,
+  BATCH_TRANSACTION_OPTIONS.timeout,
+);
 
 /** The operation a batch records into; its id is set by the first entry. */
 interface BatchOperation {
@@ -359,9 +364,15 @@ export class AuditLedgerService {
 
   /**
    * Which of a project's entries its plan keeps: the newest
-   * `min(max, max(floor, entries inside the time window))`. That is always a
-   * run of the newest entries, so it is expressed as "at or after the oldest
-   * kept entry" in (createdAt, id) order, the order history is listed in.
+   * `min(max, max(floor, entries inside the time window))`, as "at or after
+   * the oldest kept entry" in (createdAt, sequence) order. An operation's
+   * entries (a batch, a rename and its rewrites, an era move) are written in
+   * one transaction, so its first entry, which opens it, comes first in that
+   * order. When the cutoff falls inside an operation, its first entry is cut
+   * and the whole operation goes with it: an operation is as old as the change
+   * that started it, it is never undone in part, and the plan's cap is never
+   * exceeded. The project then keeps fewer than the newest N entries by the
+   * operation's remaining entries.
    * Entries outside it are hidden and cannot be undone even before the prune
    * that deletes them has run, so the rule is exact. Returns null when every
    * entry is kept.
@@ -387,9 +398,9 @@ export class AuditLedgerService {
     );
     const oldestKept = await this.prisma.ledgerEntry.findFirst({
       where: { projectId },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
       skip: keep - 1,
-      select: { createdAt: true, id: true },
+      select: { createdAt: true, sequence: true },
     });
     if (!oldestKept) return null;
     const anyOlder = await this.prisma.ledgerEntry.findFirst({
@@ -397,10 +408,45 @@ export class AuditLedgerService {
       select: { id: true },
     });
     if (!anyOlder) return null;
-    return {
+    const newest: Prisma.LedgerEntryWhereInput = {
       OR: [
         { createdAt: { gt: oldestKept.createdAt } },
-        { createdAt: oldestKept.createdAt, id: { gte: oldestKept.id } },
+        {
+          createdAt: oldestKept.createdAt,
+          sequence: { gte: oldestKept.sequence },
+        },
+      ],
+    };
+
+    // Operations the cutoff splits. Their kept entries were written in the
+    // same transaction as their cut first entry, so within the longest a
+    // transaction can run of the cutoff.
+    const nearCutoff = await this.prisma.ledgerEntry.findMany({
+      where: {
+        projectId,
+        AND: [newest],
+        operationId: { not: null },
+        createdAt: {
+          lte: new Date(
+            oldestKept.createdAt.getTime() + LONGEST_TRANSACTION_MS,
+          ),
+        },
+      },
+      distinct: ["operationId"],
+      select: { operationId: true },
+    });
+    const operationIds = nearCutoff.map((e) => e.operationId!);
+    const keptOpeners = await this.prisma.ledgerEntry.findMany({
+      where: { projectId, id: { in: operationIds }, AND: [newest] },
+      select: { id: true },
+    });
+    const kept = new Set(keptOpeners.map((e) => e.id));
+    const split = operationIds.filter((id) => !kept.has(id));
+    if (!split.length) return newest;
+    return {
+      AND: [
+        newest,
+        { OR: [{ operationId: null }, { operationId: { notIn: split } }] },
       ],
     };
   }
@@ -418,7 +464,7 @@ export class AuditLedgerService {
       this.prisma.ledgerEntry.findMany({
         where,
         omit: { restoreData: true },
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
         take: options?.limit ?? 50,
         skip: options?.offset ?? 0,
       }),
@@ -676,15 +722,15 @@ export class AuditLedgerService {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Entries strictly before `entry` in (createdAt, id) order. */
+/** Entries strictly before `entry` in (createdAt, sequence) order. */
 function olderThan(entry: {
   createdAt: Date;
-  id: string;
+  sequence: bigint;
 }): Prisma.LedgerEntryWhereInput {
   return {
     OR: [
       { createdAt: { lt: entry.createdAt } },
-      { createdAt: entry.createdAt, id: { lt: entry.id } },
+      { createdAt: entry.createdAt, sequence: { lt: entry.sequence } },
     ],
   };
 }
