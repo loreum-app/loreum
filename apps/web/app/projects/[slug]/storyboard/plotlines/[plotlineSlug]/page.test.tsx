@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Editor } from "@tiptap/core";
 import { api } from "@/lib/api";
+import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import PlotlineDetailPage from "./page";
 
 const router = { replace: vi.fn(), push: vi.fn() };
@@ -148,5 +149,78 @@ describe("plotline page", () => {
 
     expect(patches()).toEqual([[PLOTLINE_URL, { thematicStatement: null }]]);
     expect(screen.getByText("No thematic statement yet.")).toBeInTheDocument();
+  });
+});
+
+describe("plot point form", () => {
+  const point = (id: string, title: string) => ({
+    id,
+    sequenceNumber: 1,
+    title,
+    description: null,
+    label: null,
+    scene: null,
+    timelineEvent: null,
+    entities: [],
+    location: null,
+  });
+
+  beforeEach(() => {
+    const withPoints = {
+      ...plotline,
+      plotPoints: [
+        point("point-1", "The debt is called"),
+        point("point-2", "Mara pays"),
+      ],
+    };
+    vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) =>
+      url === PLOTLINE_URL && !init?.method
+        ? Promise.resolve(withPoints)
+        : serve(url, init)) as typeof api);
+  });
+
+  async function editPoint(title: string) {
+    fireEvent.click(
+      screen.getByRole("button", { name: `Actions for plot point ${title}` }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Edit plot point" }),
+    );
+  }
+
+  async function answer(choice: "Stay" | "Discard") {
+    const dialog = await screen.findByRole("dialog", {
+      name: "Discard changes?",
+    });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: choice }));
+    });
+  }
+
+  it("asks before opening another plot point over unsaved edits", async () => {
+    render(
+      <>
+        <PlotlineDetailPage />
+        <UnsavedChangesDialog />
+      </>,
+    );
+    await screen.findByRole("heading", { level: 1, name: "The Tide Debt" });
+
+    await editPoint("The debt is called");
+    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
+      target: { value: "The debt comes due" },
+    });
+
+    await editPoint("Mara pays");
+    await answer("Stay");
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue(
+      "The debt comes due",
+    );
+
+    await editPoint("Mara pays");
+    await answer("Discard");
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue(
+      "Mara pays",
+    );
   });
 });

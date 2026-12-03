@@ -54,6 +54,7 @@ import {
   type Outline,
 } from "@/lib/storyboard";
 import { useOptimisticOrder } from "@/lib/use-optimistic-order";
+import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { cn } from "@/lib/utils";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { HistorySection } from "@/components/history-section";
@@ -184,6 +185,32 @@ export default function WorkDetailPage() {
     values: SceneFormValues;
   } | null>(null);
   const [submittingScene, setSubmittingScene] = useState(false);
+
+  // Each open form asks before its edits are lost: leaving the page, or
+  // opening another chapter or scene in its place.
+  useUnsavedChangesGuard(addingChapter && newChapterTitle.trim() !== "", () => {
+    setAddingChapter(false);
+    setNewChapterTitle("");
+  });
+  const editedChapter = editingChapter
+    ? chapters[editingChapter.id]
+    : undefined;
+  const leaveChapter = useUnsavedChangesGuard(
+    editingChapter !== null &&
+      (editingChapter.title !== editedChapter?.title ||
+        editingChapter.notes !== (editedChapter?.notes ?? "")),
+    () => setEditingChapter(null),
+  );
+  const editedScene =
+    sceneDraft?.target.kind === "edit"
+      ? scenes[sceneDraft.target.sceneId]
+      : undefined;
+  const leaveScene = useUnsavedChangesGuard(
+    sceneDraft !== null &&
+      JSON.stringify(sceneDraft.values) !==
+        JSON.stringify(sceneFormValues(editedScene)),
+    () => setSceneDraft(null),
+  );
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(
     null,
   );
@@ -842,11 +869,13 @@ export default function WorkDetailPage() {
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
                                   onClick={() =>
-                                    setEditingChapter({
-                                      id: chapter.id,
-                                      title: chapter.title,
-                                      notes: chapter.notes ?? "",
-                                    })
+                                    leaveChapter(() =>
+                                      setEditingChapter({
+                                        id: chapter.id,
+                                        title: chapter.title,
+                                        notes: chapter.notes ?? "",
+                                      }),
+                                    )
                                   }
                                 >
                                   <Pencil />
@@ -955,13 +984,15 @@ export default function WorkDetailPage() {
                                           moveSceneTo(scene.id, target)
                                         }
                                         onEdit={() =>
-                                          setSceneDraft({
-                                            target: {
-                                              kind: "edit",
-                                              sceneId: scene.id,
-                                            },
-                                            values: sceneFormValues(scene),
-                                          })
+                                          leaveScene(() =>
+                                            setSceneDraft({
+                                              target: {
+                                                kind: "edit",
+                                                sceneId: scene.id,
+                                              },
+                                              values: sceneFormValues(scene),
+                                            }),
+                                          )
                                         }
                                         onDelete={() =>
                                           setPendingDelete({
@@ -999,13 +1030,15 @@ export default function WorkDetailPage() {
                                   variant="ghost"
                                   className="mt-2 text-muted-foreground"
                                   onClick={() =>
-                                    setSceneDraft({
-                                      target: {
-                                        kind: "add",
-                                        chapterId: chapter.id,
-                                      },
-                                      values: sceneFormValues(),
-                                    })
+                                    leaveScene(() =>
+                                      setSceneDraft({
+                                        target: {
+                                          kind: "add",
+                                          chapterId: chapter.id,
+                                        },
+                                        values: sceneFormValues(),
+                                      }),
+                                    )
                                   }
                                 >
                                   <Plus />

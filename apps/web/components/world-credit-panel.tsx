@@ -20,6 +20,7 @@ import {
 } from "@loreum/ui/select";
 import { api, ApiError } from "@/lib/api";
 import { useProject } from "@/lib/project-context";
+import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { CREDIT_LABELS, profileCreditPreview } from "@/lib/profile";
 import { WorldByline } from "@/components/world-byline";
 
@@ -52,6 +53,11 @@ export function WorldCreditPanel() {
     request.kind !== project.creditKind ||
     request.name !== project.creditName ||
     request.url !== project.creditUrl;
+  useUnsavedChangesGuard(dirty, () => {
+    setKind(project.creditKind);
+    setName(project.creditName ?? "");
+    setUrl(project.creditUrl ?? "");
+  });
 
   const preview: WorldCredit =
     kind === "PROFILE"

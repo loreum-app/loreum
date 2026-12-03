@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 /*
  * Asks before unsaved edits are lost. Editors call useUnsavedChangesGuard
@@ -16,8 +22,14 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
  *   and history moves by a popstate listener in the capture phase, before
  *   the router's. A history move has already happened when popstate fires,
  *   so the guard moves back to the page and moves on again after Discard.
- * - Navigation started in code with router.push is not caught; editors that
- *   navigate themselves ask with confirmDiscard first.
+ * - Navigation started in code (router.push and router.replace) cannot be
+ *   caught, so code that navigates on the user's behalf goes through
+ *   confirmNavigation. A navigation right after a save needs no question, and
+ *   would get a wrong one: the saved editor's guard is still registered until
+ *   React re-renders.
+ * - Closing an editor, or replacing what it shows, asks through the function
+ *   useUnsavedChangesGuard returns. A dialog whose form is a child component
+ *   uses useDialogUnsavedChanges.
  */
 
 /** Editors with unsaved changes, each with what discarding its changes does. */
@@ -97,6 +109,24 @@ export function useDiscardQuestion(): {
 /** Runs every editor's discard, before a navigation the user allowed. */
 function discardAll() {
   for (const discard of [...guards.values()]) discard();
+}
+
+/**
+ * For navigation started in code, such as router.push from a button or after
+ * creating a record: runs `navigate` at once when nothing is unsaved.
+ * Otherwise it asks, and on Discard runs every editor's discard and then
+ * `navigate`; on Stay nothing happens.
+ */
+export function confirmNavigation(navigate: () => void): void {
+  if (guards.size === 0) {
+    navigate();
+    return;
+  }
+  void confirmDiscard().then((discard) => {
+    if (!discard) return;
+    discardAll();
+    navigate();
+  });
 }
 
 // ── Listeners ──
@@ -216,24 +246,66 @@ if (typeof window !== "undefined") {
  * Asks before leaving the page while `dirty` is true. `onDiscard` runs when
  * the user chooses Discard in the app's dialog, just before the page changes;
  * use it to clear anything kept for later, such as a stored draft.
+ *
+ * Returns `leave`, for closing the editor or replacing what it shows: it runs
+ * its callback at once while `dirty` is false, and otherwise asks first and,
+ * on Discard, runs `onDiscard` and then the callback.
  */
 export function useUnsavedChangesGuard(
   dirty: boolean,
   onDiscard?: () => void,
-): void {
-  const latestDiscard = useRef(onDiscard);
+): (proceed: () => void) => void {
+  const latest = useRef({ dirty, onDiscard });
   useEffect(() => {
-    latestDiscard.current = onDiscard;
+    latest.current = { dirty, onDiscard };
   });
 
   useEffect(() => {
     if (!dirty) return;
     const token = Symbol("unsaved changes");
     if (guards.size === 0) startListening();
-    guards.set(token, () => latestDiscard.current?.());
+    guards.set(token, () => latest.current.onDiscard?.());
     return () => {
       guards.delete(token);
       if (guards.size === 0) stopListening();
     };
   }, [dirty]);
+
+  return useCallback((proceed: () => void) => {
+    if (!latest.current.dirty) {
+      proceed();
+      return;
+    }
+    void confirmDiscard().then((discard) => {
+      if (!discard) return;
+      latest.current.onDiscard?.();
+      proceed();
+    });
+  }, []);
+}
+
+/**
+ * For a dialog whose form is a child component, mounted only while the dialog
+ * is open. The form reports whether it has unsaved changes with
+ * `onDirtyChange` (and false when it unmounts); the returned `onOpenChange`
+ * goes to the Dialog, and asks before Escape, the close button, or a click
+ * outside closes it while there are changes. The form's own Cancel and its
+ * close after saving call the caller's onOpenChange directly.
+ */
+export function useDialogUnsavedChanges(
+  open: boolean,
+  onOpenChange: (open: boolean) => void,
+): {
+  onDirtyChange: (dirty: boolean) => void;
+  onOpenChange: (open: boolean) => void;
+} {
+  const [dirty, setDirty] = useState(false);
+  const leave = useUnsavedChangesGuard(open && dirty);
+  return {
+    onDirtyChange: setDirty,
+    onOpenChange: (next) => {
+      if (next) onOpenChange(true);
+      else leave(() => onOpenChange(false));
+    },
+  };
 }

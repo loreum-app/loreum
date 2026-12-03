@@ -16,7 +16,7 @@ import {
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { EraFormFields, eraRequest, useEraForm } from "@/components/era-form";
 import type { TimelineConfig } from "@/lib/timeline-dates";
-import { confirmDiscard, useUnsavedChangesGuard } from "@/lib/unsaved-changes";
+import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 
 /**
  * Edits or deletes an era. The form reads the era on mount, so give the sheet
@@ -43,19 +43,12 @@ export function EditEraSheet({
   // The values as last saved, for the unsaved-changes check.
   const [stored, setStored] = useState(form.values);
   const dirty = JSON.stringify(form.values) !== JSON.stringify(stored);
-  useUnsavedChangesGuard(open && dirty, () => form.set(stored));
+  const leave = useUnsavedChangesGuard(open && dirty, () => form.set(stored));
 
   /** Closes the sheet, asking first when the form has unsaved changes. */
   const handleOpenChange = (next: boolean) => {
-    if (next || !dirty) {
-      onOpenChange(next);
-      return;
-    }
-    void confirmDiscard().then((discard) => {
-      if (!discard) return;
-      form.set(stored);
-      onOpenChange(false);
-    });
+    if (next) onOpenChange(true);
+    else leave(() => onOpenChange(false));
   };
   const [saving, setSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);

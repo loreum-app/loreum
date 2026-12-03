@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { confirmDiscard, useUnsavedChangesGuard } from "@/lib/unsaved-changes";
+import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { api, ApiError } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
@@ -119,21 +119,14 @@ export function EditTimelineEventSheet({
     if (event) resetFields(storedFields(event));
   }, [event]);
 
-  useUnsavedChangesGuard(open && dirty, () => {
+  const leave = useUnsavedChangesGuard(open && dirty, () => {
     if (stored) resetFields(stored);
   });
 
   /** Closes the sheet, asking first when the form has unsaved changes. */
   const handleOpenChange = (next: boolean) => {
-    if (next || !dirty) {
-      onOpenChange(next);
-      return;
-    }
-    void confirmDiscard().then((discard) => {
-      if (!discard || !stored) return;
-      resetFields(stored);
-      onOpenChange(false);
-    });
+    if (next) onOpenChange(true);
+    else leave(() => onOpenChange(false));
   };
 
   useEffect(() => {

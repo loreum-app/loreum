@@ -34,6 +34,7 @@ import {
 import { api, ApiError } from "@/lib/api";
 import { moveBy, moveItem } from "@/lib/storyboard";
 import { useOptimisticOrder } from "@/lib/use-optimistic-order";
+import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { HistorySection } from "@/components/history-section";
@@ -164,6 +165,16 @@ export default function PlotlineDetailPage() {
     values: PointFormValues;
   } | null>(null);
   const [submittingPoint, setSubmittingPoint] = useState(false);
+  // The open plot point form asks before its edits are lost: leaving the
+  // page, or opening another plot point in its place.
+  const editedPoint = pointDraft?.id ? points[pointDraft.id] : undefined;
+  const pointBaseline = editedPoint ? pointValues(editedPoint) : emptyPoint;
+  const pointDirty =
+    pointDraft !== null &&
+    JSON.stringify(pointDraft.values) !== JSON.stringify(pointBaseline);
+  const leavePoint = useUnsavedChangesGuard(pointDirty, () =>
+    setPointDraft(null),
+  );
   const [pendingDelete, setPendingDelete] = useState<PlotPoint | null>(null);
 
   const [entities, setEntities] = useState<EntityOption[]>([]);
@@ -596,10 +607,12 @@ export default function PlotlineDetailPage() {
                           >
                             <DropdownMenuItem
                               onClick={() =>
-                                setPointDraft({
-                                  id: point.id,
-                                  values: pointValues(point),
-                                })
+                                leavePoint(() =>
+                                  setPointDraft({
+                                    id: point.id,
+                                    values: pointValues(point),
+                                  }),
+                                )
                               }
                             >
                               <Pencil />

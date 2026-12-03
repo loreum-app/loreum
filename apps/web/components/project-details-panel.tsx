@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { useProject } from "@/lib/project-context";
+import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import type { Project, ProjectVisibility } from "@loreum/types";
 import {
   VISIBILITY_OPTIONS,
@@ -45,6 +46,11 @@ export function ProjectDetailsPanel() {
     name.trim() !== project.name ||
     description.trim() !== (project.description ?? "") ||
     visibility !== project.visibility;
+  useUnsavedChangesGuard(dirty, () => {
+    setName(project.name);
+    setDescription(project.description ?? "");
+    setVisibility(project.visibility);
+  });
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();

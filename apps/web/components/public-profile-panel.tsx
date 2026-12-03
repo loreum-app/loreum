@@ -27,6 +27,7 @@ import { Textarea } from "@loreum/ui/textarea";
 import { ImageUp, Plus, X } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { ACCEPTED_IMAGE_TYPES, uploadAccountImage } from "@/lib/images";
+import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import {
   creatorPath,
   initialsFor,
@@ -140,6 +141,7 @@ export function PublicProfilePanel({
   const request = toRequest(draft);
   const dirty =
     JSON.stringify(request) !== JSON.stringify(toRequest(toDraft(saved)));
+  useUnsavedChangesGuard(dirty, () => setDraft(toDraft(saved)));
   const preview = profileCreditPreview({
     ...request,
     avatarImageUrl: draft.avatarImageUrl,

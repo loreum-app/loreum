@@ -1,7 +1,11 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
-import { confirmDiscard, useUnsavedChangesGuard } from "./unsaved-changes";
+import {
+  confirmDiscard,
+  confirmNavigation,
+  useUnsavedChangesGuard,
+} from "./unsaved-changes";
 
 // A plain anchor, the element next/link renders: Link needs a mounted app
 // router. The rule against plain page links checks only literal hrefs.
@@ -175,5 +179,130 @@ describe("confirmDiscard", () => {
     await expect(confirmDiscard()).rejects.toThrow(
       "UnsavedChangesDialog must be mounted",
     );
+  });
+});
+
+/** An editor whose Close button closes it through the guard's `leave`. */
+function ClosableEditor({
+  name,
+  dirty,
+  log,
+}: {
+  name: string;
+  dirty: boolean;
+  log: string[];
+}) {
+  const leave = useUnsavedChangesGuard(dirty, () =>
+    log.push(`discard ${name}`),
+  );
+  return (
+    <button
+      type="button"
+      onClick={() => leave(() => log.push(`close ${name}`))}
+    >
+      Close {name}
+    </button>
+  );
+}
+
+describe("closing an editor through the guard", () => {
+  it("closes at once when the editor has nothing unsaved", () => {
+    const log: string[] = [];
+    render(
+      <>
+        <ClosableEditor name="era" dirty={false} log={log} />
+        <UnsavedChangesDialog />
+      </>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Close era" }));
+
+    expect(log).toEqual(["close era"]);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("keeps the editor open and its changes when the user chooses Stay", async () => {
+    const log: string[] = [];
+    render(
+      <>
+        <ClosableEditor name="era" dirty log={log} />
+        <UnsavedChangesDialog />
+      </>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Close era" }));
+    await answer("Stay");
+
+    expect(log).toEqual([]);
+  });
+
+  it("discards the changes and then closes when the user chooses Discard", async () => {
+    const log: string[] = [];
+    render(
+      <>
+        <ClosableEditor name="era" dirty log={log} />
+        <UnsavedChangesDialog />
+      </>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Close era" }));
+    await answer("Discard");
+
+    expect(log).toEqual(["discard era", "close era"]);
+  });
+
+  it("does not ask about another editor's changes", () => {
+    const log: string[] = [];
+    render(
+      <>
+        <ClosableEditor name="era" dirty={false} log={log} />
+        <ClosableEditor name="event" dirty log={log} />
+        <UnsavedChangesDialog />
+      </>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Close era" }));
+
+    expect(log).toEqual(["close era"]);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("confirmNavigation", () => {
+  it("navigates at once when nothing is unsaved", () => {
+    renderPage(false);
+    const navigate = vi.fn();
+
+    confirmNavigation(navigate);
+
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("stays on the page with the changes when the user chooses Stay", async () => {
+    const { onDiscard } = renderPage(true);
+    const navigate = vi.fn();
+
+    act(() => confirmNavigation(navigate));
+    await answer("Stay");
+
+    expect(navigate).not.toHaveBeenCalled();
+    expect(onDiscard).not.toHaveBeenCalled();
+  });
+
+  it("discards every editor's changes before navigating when the user chooses Discard", async () => {
+    const log: string[] = [];
+    render(
+      <>
+        <ClosableEditor name="era" dirty log={log} />
+        <ClosableEditor name="event" dirty log={log} />
+        <UnsavedChangesDialog />
+      </>,
+    );
+
+    act(() => confirmNavigation(() => log.push("navigate")));
+    await answer("Discard");
+
+    expect(log).toEqual(["discard era", "discard event", "navigate"]);
   });
 });
