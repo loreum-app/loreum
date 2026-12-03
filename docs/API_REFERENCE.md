@@ -329,7 +329,7 @@ Renaming an entity can change its slug. Reads by slug accept these addresses, an
 2. A slug an entity had before a rename. Each old slug leads to the entity that gave it up most recently. History starts with release 0.5.2; renames before it left no record.
 3. The slug form of an other name, when exactly one entity in the world has an other name with that slug form. A shared other name matches nothing.
 
-Otherwise the read returns 404. Deleting an entity removes its old slugs. `GET /projects/:projectSlug/entities/:slug`, `GET /worlds/:slug/entities/:entitySlug`, and MCP `get_entity` use these rules, and their responses carry the current `slug`; the web app redirects to it. Writes (`PATCH`, `DELETE`, members, gallery) take the current slug only.
+Otherwise the read returns 404. Deleting an entity removes its old slugs, and undoing the delete puts back those that no other entity has taken since. `GET /projects/:projectSlug/entities/:slug`, `GET /worlds/:slug/entities/:entitySlug`, and MCP `get_entity` use these rules, and their responses carry the current `slug`; the web app redirects to it. Writes (`PATCH`, `DELETE`, members, gallery) take the current slug only.
 
 The public wiki leaves secret names out of step 3 and does not follow an old slug that is the slug form of one of the entity's secret names.
 

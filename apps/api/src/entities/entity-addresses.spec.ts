@@ -87,6 +87,27 @@ describe("Entity addresses (integration)", () => {
     return res.body as Found;
   }
 
+  /** Undoes the entity's latest change still undoable, or its creation. */
+  async function undoLatest(entityId: string, operation?: "CREATE") {
+    const history = await call(
+      "get",
+      `/history?targetModel=Entity&targetId=${entityId}`,
+    ).expect(200);
+    const entries = history.body.entries as {
+      id: string;
+      operation: string;
+      undoneByEntryId: string | null;
+    }[];
+    const entry = entries.find(
+      (e) =>
+        e.operation !== "UNDO" &&
+        !e.undoneByEntryId &&
+        (!operation || e.operation === operation),
+    );
+    if (!entry) throw new Error("No change to undo");
+    await call("post", `/history/${entry.id}/undo`).expect(200);
+  }
+
   function found(body: Found): Found {
     return { id: body.id, name: body.name, slug: body.slug };
   }
@@ -212,6 +233,69 @@ describe("Entity addresses (integration)", () => {
 
       await call("get", "/entities/darth-vader").expect(404);
       expect(await prisma.entityFormerSlug.count()).toBe(0);
+    });
+
+    it("brings back a deleted entity's old slugs when the delete is undone", async () => {
+      const vader = await createCharacter("Darth Vader");
+      await rename("darth-vader", "Lord Vader");
+      await rename("lord-vader", "Anakin Skywalker");
+      await call("delete", "/entities/anakin-skywalker").expect(204);
+      await undoLatest(vader.id);
+
+      const first = await call("get", "/entities/darth-vader").expect(200);
+      const second = await call("get", "/entities/lord-vader").expect(200);
+
+      const expected = {
+        id: vader.id,
+        name: "Anakin Skywalker",
+        slug: "anakin-skywalker",
+      };
+      expect(found(first.body)).toEqual(expected);
+      expect(found(second.body)).toEqual(expected);
+    });
+
+    it("restores a deleted entity without the old slugs other entities took meanwhile", async () => {
+      const vader = await createCharacter("Darth Vader");
+      await rename("darth-vader", "Lord Vader");
+      await rename("lord-vader", "Anakin Skywalker");
+      await call("delete", "/entities/anakin-skywalker").expect(204);
+      // One old slug becomes another entity's slug, the other its old slug.
+      const maul = await createCharacter("Lord Vader");
+      await rename("lord-vader", "Darth Maul");
+      const newcomer = await createCharacter("Darth Vader");
+      await undoLatest(vader.id);
+
+      const byOld = await call("get", "/entities/lord-vader").expect(200);
+      const byCurrent = await call("get", "/entities/darth-vader").expect(200);
+      const restored = await call("get", "/entities/anakin-skywalker").expect(
+        200,
+      );
+
+      expect(found(byOld.body)).toEqual({
+        id: maul.id,
+        name: "Darth Maul",
+        slug: "darth-maul",
+      });
+      expect(found(byCurrent.body)).toEqual({
+        id: newcomer.id,
+        name: "Darth Vader",
+        slug: "darth-vader",
+      });
+      expect(found(restored.body)).toEqual({
+        id: vader.id,
+        name: "Anakin Skywalker",
+        slug: "anakin-skywalker",
+      });
+    });
+
+    it("still undoes the creation of an entity that has old slugs", async () => {
+      const vader = await createCharacter("Darth Vader");
+      await rename("darth-vader", "Anakin Skywalker");
+      await undoLatest(vader.id);
+      await undoLatest(vader.id, "CREATE");
+
+      await call("get", "/entities/darth-vader").expect(404);
+      await call("get", "/entities/anakin-skywalker").expect(404);
     });
   });
 
