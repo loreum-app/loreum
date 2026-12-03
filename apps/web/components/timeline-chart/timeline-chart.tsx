@@ -11,7 +11,9 @@ import {
 } from "react";
 import {
   ChevronDown,
+  Maximize,
   Maximize2,
+  Minimize,
   Minus,
   Plus,
   Redo2,
@@ -63,9 +65,11 @@ import {
   samePlacement,
   type DragHandle,
 } from "@/lib/timeline-chart/drag";
+import { escapeAction, type EscapeAction } from "@/lib/timeline-chart/escape";
 import { useMediaQuery, useTextWidth } from "./browser-hooks";
 import { ChartEventItem } from "./chart-event";
 import { EventCard } from "./event-card";
+import { useFullWindow } from "./full-window";
 import { OverviewStrip } from "./overview-strip";
 import type { TimelineEditing } from "./use-timeline-editor";
 
@@ -158,6 +162,7 @@ export function TimelineChart({
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const wide = useMediaQuery("(min-width: 768px)");
 
+  const rootRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -170,6 +175,7 @@ export function TimelineChart({
   const [matchIndex, setMatchIndex] = useState(-1);
   const [drag, setDrag] = useState<DragPreview | null>(null);
   const [panning, setPanning] = useState(false);
+  const [fullWindow, setFullWindow] = useState(false);
   const gesture = useRef<Gesture | null>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const animation = useRef<number | null>(null);
@@ -728,18 +734,37 @@ export function TimelineChart({
         animateTo(fitAll);
         break;
       case "Escape":
-        if (drag) {
-          gesture.current = null;
-          setDrag(null);
-        } else {
-          setSelectedId(null);
-        }
+        if (!event.defaultPrevented && !runEscape()) return;
         break;
       default:
         return;
     }
     event.preventDefault();
   };
+
+  /** Undoes the innermost of a drag, the open card, and full window. */
+  const runEscape = (): EscapeAction | null => {
+    const action = escapeAction({
+      dragging: !!drag,
+      cardOpen: !!selected,
+      fullWindow,
+    });
+    if (action === "cancel-drag") {
+      gesture.current = null;
+      setDrag(null);
+    } else if (action === "close-card") {
+      setSelectedId(null);
+    } else if (action === "exit-full-window") {
+      setFullWindow(false);
+    }
+    return action;
+  };
+
+  // The chart's own key handler covers Escape while the chart has focus;
+  // this covers the toolbar, the card, and focus left on the page.
+  useFullWindow(rootRef, fullWindow, (event) => {
+    if (runEscape()) event.preventDefault();
+  });
 
   // ---- Rendering --------------------------------------------------------
 
@@ -788,7 +813,17 @@ export function TimelineChart({
   const dragged = drag ? shownById.get(drag.eventId) : undefined;
 
   return (
-    <div className="flex h-[min(78dvh,860px)] min-h-[480px] flex-col overflow-hidden rounded-xl border bg-background">
+    <div
+      ref={rootRef}
+      data-slot="timeline-chart"
+      data-full-window={fullWindow || undefined}
+      className={cn(
+        "flex flex-col overflow-hidden bg-background",
+        fullWindow
+          ? "fixed inset-0 z-50 h-dvh"
+          : "h-[min(78dvh,860px)] min-h-[480px] rounded-xl border",
+      )}
+    >
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-3 py-2.5 sm:px-4">
         <div className="relative min-w-0 flex-1 basis-40 sm:max-w-64">
@@ -890,30 +925,51 @@ export function TimelineChart({
             {allCollapsed ? "Expand all" : "Collapse all"}
           </Button>
         </div>
-        {editing && (
-          <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex items-center gap-1">
+          {editing && fullWindow && (
             <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label="Undo"
-              title="Undo (Ctrl+Z)"
-              disabled={!editing.canUndo}
-              onClick={editing.undo}
+              size="sm"
+              title="Add an event in the middle of the view"
+              onClick={addEventInView}
             >
-              <Undo2 />
+              <Plus />
+              New event
             </Button>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label="Redo"
-              title="Redo (Ctrl+Shift+Z)"
-              disabled={!editing.canRedo}
-              onClick={editing.redo}
-            >
-              <Redo2 />
-            </Button>
-          </div>
-        )}
+          )}
+          {editing && (
+            <>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Undo"
+                title="Undo (Ctrl+Z)"
+                disabled={!editing.canUndo}
+                onClick={editing.undo}
+              >
+                <Undo2 />
+              </Button>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Redo"
+                title="Redo (Ctrl+Shift+Z)"
+                disabled={!editing.canRedo}
+                onClick={editing.redo}
+              >
+                <Redo2 />
+              </Button>
+            </>
+          )}
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={fullWindow ? "Exit full window" : "Full window"}
+            title={fullWindow ? "Exit full window (Esc)" : "Full window"}
+            onClick={() => setFullWindow((on) => !on)}
+          >
+            {fullWindow ? <Minimize /> : <Maximize />}
+          </Button>
+        </div>
       </div>
 
       {/* Overview */}

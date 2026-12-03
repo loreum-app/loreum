@@ -41,7 +41,7 @@ export default function TimelinePage() {
   const [data, setData] = useState<TimelineData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [view, setView] = useState<View>("list");
+  const [view, setView] = useState<View>("gantt");
   const chartRef = useRef<TimelineChartHandle>(null);
 
   const [eventDialogOpen, setEventDialogOpen] = useState(false);
@@ -352,8 +352,8 @@ function ViewToggle({
   onChange: (view: View) => void;
 }) {
   const options: { value: View; label: string; icon: typeof List }[] = [
-    { value: "list", label: "List", icon: List },
     { value: "gantt", label: "Gantt", icon: BarChart3 },
+    { value: "list", label: "List", icon: List },
   ];
   return (
     <div
