@@ -26,22 +26,42 @@ export function mcpContextFromAuthInfo(
   return (ctx as McpAuthContext | undefined) ?? null;
 }
 
+/** The outcome of checking an MCP request's credential. */
+export type McpAuthentication =
+  | { ok: true; token: string; ctx: McpAuthContext }
+  | {
+      ok: false;
+      error: "invalid_request" | "invalid_token";
+      description: string;
+    };
+
 /**
- * Authenticates MCP requests with either a project API key (`lrm_…`) or an
- * OAuth access token (`lrma_…`) and pins the request to exactly one project.
+ * A check already made for this request, by the MCP body parser, which runs
+ * before the guard. A symbol key, so nothing a client sends can set it.
+ */
+const CHECKED = Symbol("mcpAuthentication");
+
+type CheckedRequest = Request & {
+  [CHECKED]?: {
+    authorization: string | undefined;
+    slug: string | undefined;
+    result: McpAuthentication;
+  };
+};
+
+/**
+ * Decides whether a bearer credential may use the MCP endpoint: a project API
+ * key (`lrm_…`) or an OAuth access token (`lrma_…`), pinned to exactly one
+ * project.
  *
  * Audience binding (RFC 8707): on the per-project route `/v1/mcp/:projectSlug`
  * the credential's project must be the one in the URL, and an OAuth token's
  * recorded `resource` must equal that URL. A token minted for world A is
  * therefore useless against world B even though both live on this server.
- *
- * Every rejection is a 401 with `WWW-Authenticate: Bearer resource_metadata=…`
- * so OAuth-capable clients (claude.ai, Claude Code, Cursor…) can discover the
- * authorization server and start the flow on their own.
  */
 @Injectable()
-export class McpAuthGuard implements CanActivate {
-  private readonly logger = new Logger(McpAuthGuard.name);
+export class McpCredentials {
+  private readonly logger = new Logger(McpCredentials.name);
 
   constructor(
     private config: AppConfig,
@@ -49,14 +69,40 @@ export class McpAuthGuard implements CanActivate {
     private connections: ConnectionsService,
   ) {}
 
-  async canActivate(context: ExecutionContext): Promise<boolean> {
-    const req = context.switchToHttp().getRequest<McpRequest>();
-    const res = context.switchToHttp().getResponse<Response>();
-    const slug = (req.params as Record<string, string | undefined>).projectSlug;
+  /**
+   * Checks the request's credential for the project slug in its URL (none on
+   * the legacy route). The result is kept on the request, so a later check
+   * of the same request with the same header and slug reuses it.
+   */
+  async check(
+    req: Request,
+    slug: string | undefined,
+  ): Promise<McpAuthentication> {
+    const checked = (req as CheckedRequest)[CHECKED];
+    const authorization = req.headers.authorization;
+    if (
+      checked &&
+      checked.authorization === authorization &&
+      checked.slug === slug
+    ) {
+      return checked.result;
+    }
+    const result = await this.authenticate(authorization, slug);
+    (req as CheckedRequest)[CHECKED] = { authorization, slug, result };
+    return result;
+  }
 
-    const token = extractBearerToken(req.headers.authorization);
+  private async authenticate(
+    authorization: string | undefined,
+    slug: string | undefined,
+  ): Promise<McpAuthentication> {
+    const token = extractBearerToken(authorization);
     if (!token) {
-      return this.deny(res, slug, "invalid_request", "Missing bearer token");
+      return {
+        ok: false,
+        error: "invalid_request",
+        description: "Missing bearer token",
+      };
     }
 
     const ctx = isApiKey(token)
@@ -64,12 +110,11 @@ export class McpAuthGuard implements CanActivate {
       : await this.connections.resolveAccessToken(token);
 
     if (!ctx) {
-      return this.deny(
-        res,
-        slug,
-        "invalid_token",
-        "Invalid, expired, or revoked credential",
-      );
+      return {
+        ok: false,
+        error: "invalid_token",
+        description: "Invalid, expired, or revoked credential",
+      };
     }
 
     if (slug) {
@@ -81,32 +126,22 @@ export class McpAuthGuard implements CanActivate {
         this.logger.warn(
           `Audience mismatch: ${ctx.kind} ${ctx.credentialId} (project ${ctx.projectSlug}) presented to /v1/mcp/${slug}`,
         );
-        return this.deny(
-          res,
-          slug,
-          "invalid_token",
-          "Credential is not valid for this project",
-        );
+        return {
+          ok: false,
+          error: "invalid_token",
+          description: "Credential is not valid for this project",
+        };
       }
     } else if (ctx.kind === "oauth") {
       // OAuth tokens are audience-bound; the legacy project-less URL has none.
-      return this.deny(
-        res,
-        undefined,
-        "invalid_token",
-        `OAuth tokens must be used with the project URL: ${this.config.mcp.resourceUrl(ctx.projectSlug)}`,
-      );
+      return {
+        ok: false,
+        error: "invalid_token",
+        description: `OAuth tokens must be used with the project URL: ${this.config.mcp.resourceUrl(ctx.projectSlug)}`,
+      };
     }
 
-    req.auth = {
-      token,
-      clientId: ctx.clientId,
-      scopes: ctx.scopes,
-      expiresAt: ctx.expiresAt,
-      resource: ctx.resource ? new URL(ctx.resource) : undefined,
-      extra: { [MCP_AUTH_EXTRA_KEY]: ctx },
-    };
-    return true;
+    return { ok: true, token, ctx };
   }
 
   private async resolveApiKey(token: string): Promise<McpAuthContext | null> {
@@ -128,6 +163,46 @@ export class McpAuthGuard implements CanActivate {
     } catch {
       return null;
     }
+  }
+}
+
+/**
+ * Authenticates MCP requests through McpCredentials and hands the resolved
+ * context to the MCP handler.
+ *
+ * Every rejection is a 401 with `WWW-Authenticate: Bearer resource_metadata=…`
+ * so OAuth-capable clients (claude.ai, Claude Code, Cursor…) can discover the
+ * authorization server and start the flow on their own.
+ */
+@Injectable()
+export class McpAuthGuard implements CanActivate {
+  private readonly logger = new Logger(McpAuthGuard.name);
+
+  constructor(
+    private config: AppConfig,
+    private credentials: McpCredentials,
+  ) {}
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const req = context.switchToHttp().getRequest<McpRequest>();
+    const res = context.switchToHttp().getResponse<Response>();
+    const slug = (req.params as Record<string, string | undefined>).projectSlug;
+
+    const result = await this.credentials.check(req, slug);
+    if (!result.ok) {
+      return this.deny(res, slug, result.error, result.description);
+    }
+
+    const { token, ctx } = result;
+    req.auth = {
+      token,
+      clientId: ctx.clientId,
+      scopes: ctx.scopes,
+      expiresAt: ctx.expiresAt,
+      resource: ctx.resource ? new URL(ctx.resource) : undefined,
+      extra: { [MCP_AUTH_EXTRA_KEY]: ctx },
+    };
+    return true;
   }
 
   private deny(

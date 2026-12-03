@@ -117,7 +117,8 @@ export default function WorldsDocsPage() {
         The MCP tools <Code>create_entity</Code>, <Code>update_entity</Code>,{" "}
         <Code>create_entity_type</Code>, and{" "}
         <Code>update_entity_field_schema</Code> do the same work from Claude,
-        Cursor, or any other MCP client. See the{" "}
+        Cursor, or any other MCP client. <Code>upload_image</Code> and the
+        gallery tools add images to an entity and arrange them. See the{" "}
         <DocLink href="/docs/mcp/tools">tool reference</DocLink>.
       </P>
     </>
