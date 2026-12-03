@@ -445,7 +445,12 @@ export function TimelineChart({
       {
         name: source.name,
         description: source.description,
-        entityNames: source.entities.map((link) => link.entity.name),
+        // The name an entity goes by at this event is searchable too.
+        entityNames: source.entities.flatMap(({ entity }) =>
+          entity.displayName
+            ? [entity.name, entity.displayName]
+            : [entity.name],
+        ),
       },
       query,
     ),

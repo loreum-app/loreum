@@ -93,7 +93,7 @@ export function registerTimelineTools(
     {
       title: "Get timeline",
       description:
-        "All timeline events in chronological order with their dates, significance, era, and involved entities. Filter to one entity's events or by significance.",
+        "All timeline events in chronological order with their dates, significance, era, and involved entities. An entity's displayName is the other name that applies at the event's date (see update_entity names), when it is not the main name. Filter to one entity's events or by significance.",
       access: "read",
       input: z.object({
         entitySlug: slugArg("entity")
@@ -116,7 +116,7 @@ export function registerTimelineTools(
     {
       title: "Get timeline event",
       description:
-        "One timeline event in full, including description and involved entities.",
+        "One timeline event in full, including description and involved entities, each with the displayName that applies at the event's date when it is not the main name.",
       access: "read",
       linkedFrom: "TimelineEvent",
       input: z.object({ eventId: idArg("timeline event") }),

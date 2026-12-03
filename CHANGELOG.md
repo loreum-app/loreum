@@ -5,6 +5,7 @@
 - You can drag an era on the timeline to move it and its events together.
 - The label that shows dates while you drag on the timeline stays on screen.
 - The timeline opens in Gantt view, and the chart has a full window mode.
+- Characters and other records can have other names, shown on the wiki and used by search, links, and the timeline. Secret names stay off the wiki.
 
 ## [0.4.0] - 2026-12-03
 

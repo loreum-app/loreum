@@ -5,6 +5,7 @@ import { FIELD_TYPES } from "../../entity-field-schemas/field-schema";
 import { CreateEntityDto } from "../../entities/dto/create-entity.dto";
 import { UpdateEntityDto } from "../../entities/dto/update-entity.dto";
 import { McpAuthContext } from "../../oauth/oauth.types";
+import { MAX_ENTITY_NAMES, MAX_NAME_LENGTH } from "../../entities/entity-names";
 import { auditContextFromMcp } from "../../audit/audit.types";
 import {
   ToolRegistrar,
@@ -133,6 +134,53 @@ const itemFields = z
   .optional()
   .describe("Item-only fields (type ITEM)");
 
+const nameBound = (side: "start" | "end") =>
+  z
+    .object({
+      eventId: z
+        .string()
+        .optional()
+        .describe(
+          `A timeline event id (get_timeline); the period ${side === "start" ? "starts where the event starts" : "ends where the event ends"}`,
+        ),
+      date: z
+        .string()
+        .max(100)
+        .optional()
+        .describe(
+          "ISO YYYY-MM-DD in standard-calendar worlds; an optional label in custom-calendar worlds (see get_project → timeline.dateGuide)",
+        ),
+      dateValue: z
+        .number()
+        .optional()
+        .describe(
+          "Numeric position; custom-calendar worlds only, required there",
+        ),
+    })
+    .nullable()
+    .optional()
+    .describe(
+      `${side === "start" ? "Start" : "End"} of the period the name holds for: an eventId or a date, not both. Omit or null for a period open at the ${side}.`,
+    );
+
+const namesField = z
+  .array(
+    z.object({
+      name: referenceSafeName("name", MAX_NAME_LENGTH),
+      secret: z
+        .boolean()
+        .optional()
+        .describe("Secret names are never shown or matched on the public wiki"),
+      start: nameBound("start"),
+      end: nameBound("end"),
+    }),
+  )
+  .max(MAX_ENTITY_NAMES)
+  .optional()
+  .describe(
+    "Other names the entity is known by (aliases, titles, former names), in order. [[...]] references, search, and list_entities q find the entity by any of them. A name with a start or end holds for that period: timeline events report it as the entity's displayName when it applies at the event's date (the first applicable name in this order wins). Each name must differ from the main name and from the others, ignoring case; two entities may share a name, which makes [[that name]] ambiguous. On update this replaces the whole list; send [] to remove all, and send the current list back with your change to keep the rest.",
+  );
+
 const contentFields = {
   summary: z
     .string()
@@ -161,6 +209,7 @@ const contentFields = {
     .max(50)
     .optional()
     .describe("Tag names; created if missing"),
+  names: namesField,
   character: characterFields,
   location: locationFields,
   organization: organizationFields,
@@ -192,7 +241,7 @@ export function registerEntityTools(
     {
       title: "List entities",
       description:
-        "List characters, locations, organizations, and items in the world with their summaries and type-specific fields. Filter by type or a name fragment. For full detail on one entity use get_entity.",
+        "List characters, locations, organizations, and items in the world with their summaries, type-specific fields, and other names. Filter by type or a name fragment. For full detail on one entity use get_entity.",
       access: "read",
       input: z.object({
         type: z.enum(ENTITY_TYPES).optional().describe("Only this entity type"),
@@ -200,7 +249,9 @@ export function registerEntityTools(
           .string()
           .max(200)
           .optional()
-          .describe("Name contains this text (case-insensitive)"),
+          .describe(
+            "The main name or one of the other names contains this text (case-insensitive)",
+          ),
       }),
     },
     async ({ type, q }) => {
@@ -214,7 +265,7 @@ export function registerEntityTools(
     {
       title: "Get entity",
       description:
-        "Everything about one entity: all text fields (including secrets and notes), relationships in both directions, timeline events it appears in, linked lore articles, tags, organization membership, and its image gallery (gallery: imageId, url, label, caption, position, isProfile, crop, and size per image in display order, for the gallery tools; imageUrl is the profile image's url; image URLs of private worlds need the owner's session or an API key to open). fieldValues lists its custom or item type field values in display order with label, section, unit, a readable display string, and the entity an entity_ref points at; retired: true marks a value whose field was removed from the schema.",
+        "Everything about one entity: all text fields (including secrets and notes), other names (names: name, secret, and the start and end of the period each holds for, as an event or a date), relationships in both directions, timeline events it appears in, linked lore articles, tags, organization membership, and its image gallery (gallery: imageId, url, label, caption, position, isProfile, crop, and size per image in display order, for the gallery tools; imageUrl is the profile image's url; image URLs of private worlds need the owner's session or an API key to open). fieldValues lists its custom or item type field values in display order with label, section, unit, a readable display string, and the entity an entity_ref points at; retired: true marks a value whose field was removed from the schema.",
       access: "read",
       linkedFrom: "Entity",
       input: z.object({ entitySlug: slugArg("entity") }),

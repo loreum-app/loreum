@@ -155,7 +155,7 @@ export default async function TimelinePage({ params }: Props) {
                             slug={entity.slug}
                             className="underline decoration-signal/60 underline-offset-[3px]"
                           >
-                            {entity.name}
+                            {entity.displayName ?? entity.name}
                           </EntityLink>
                         ))}
                       </p>

@@ -16,6 +16,7 @@ import { UpdateEraDto } from "./dto/update-era.dto";
 import { ShiftEraDto } from "./dto/shift-era.dto";
 import { generateUniqueSlug } from "../common/utils/slug";
 import { timelineEventInclude } from "./timeline.service";
+import { withDisplayNames } from "../entities/entity-names";
 import {
   calendarLabels,
   EraShiftUnit,
@@ -270,11 +271,16 @@ export class ErasService {
 
       return {
         era: moved,
-        events: await tx.timelineEvent.findMany({
-          where: { eraId: era.id },
-          orderBy: { sortOrder: "asc" },
-          include: timelineEventInclude,
-        }),
+        events: await withDisplayNames(
+          tx,
+          projectId,
+          await tx.timelineEvent.findMany({
+            where: { eraId: era.id },
+            orderBy: { sortOrder: "asc" },
+            include: timelineEventInclude,
+          }),
+          { includeSecret: true },
+        ),
         historyEntryId: ledger.entryIdFor("Era", era.id) ?? null,
       };
     });

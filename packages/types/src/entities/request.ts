@@ -35,6 +35,26 @@ export interface ItemFieldsUpdate {
   fields?: Record<string, unknown>;
 }
 
+/**
+ * One end of an other name's period: a timeline event id, or a date in the
+ * world's calendar format. Send one or the other.
+ */
+export interface EntityNameBoundInput {
+  eventId?: string | null;
+  /** ISO date (YYYY-MM-DD) for the standard calendar; a label for a custom one. */
+  date?: string | null;
+  /** The position on a custom calendar; required there. */
+  dateValue?: number | null;
+}
+
+export interface EntityNameInput {
+  name: string;
+  secret?: boolean;
+  /** Omit or null for a period open at the start. */
+  start?: EntityNameBoundInput | null;
+  end?: EntityNameBoundInput | null;
+}
+
 export interface CreateEntityRequest {
   type: EntityType;
   name: string;
@@ -45,6 +65,8 @@ export interface CreateEntityRequest {
   notes?: string;
   imageUrl?: string;
   tags?: string[];
+  /** Other names in order. */
+  names?: EntityNameInput[];
   character?: CharacterFields;
   location?: LocationFields;
   organization?: OrganizationFields;
@@ -60,6 +82,8 @@ export interface UpdateEntityRequest {
   notes?: string;
   imageUrl?: string;
   tags?: string[];
+  /** Replaces the other names, in this order; [] removes them all. */
+  names?: EntityNameInput[];
   character?: CharacterFields;
   location?: LocationFields;
   organization?: OrganizationFields;

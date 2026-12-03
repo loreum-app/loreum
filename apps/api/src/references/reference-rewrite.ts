@@ -144,10 +144,13 @@ export async function planRenameRewrites(
       plan(ref, `${rename.to}:${name}`);
     }
   } else {
-    const targets = await targetsByKeys(db, rename.projectId, [
-      referenceKey(rename.to),
-      oldKey,
-    ]);
+    // Secret names count: the rewrite keeps the owner's references right.
+    const targets = await targetsByKeys(
+      db,
+      rename.projectId,
+      [referenceKey(rename.to), oldKey],
+      { includeSecretNames: true },
+    );
     const renamed = (targets.get(referenceKey(rename.to)) ?? []).find(
       (t) => t.id === rename.targetId,
     );

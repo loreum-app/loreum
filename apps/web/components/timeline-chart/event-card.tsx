@@ -213,7 +213,14 @@ function EntityChips({ event }: { event: TimelineEvent }) {
             key={entity.id}
             className="rounded-full bg-muted px-2.5 py-0.5 text-xs"
           >
-            {entity.name}
+            {entity.displayName ? (
+              <>
+                {entity.displayName}
+                <span className="text-muted-foreground"> ({entity.name})</span>
+              </>
+            ) : (
+              entity.name
+            )}
           </span>
         ))}
       </div>

@@ -242,21 +242,22 @@ In a custom calendar, a value is labeled `prefix + value + suffix`, with whole v
 
 Create an entity.
 
-| Field          | Type     | Required | Notes                                              |
-| -------------- | -------- | -------- | -------------------------------------------------- |
-| `type`         | enum     | yes      | `CHARACTER`, `LOCATION`, `ORGANIZATION`, `ITEM`    |
-| `name`         | string   | yes      | 1-100 chars. Slug auto-generated                   |
-| `summary`      | string   | no       | Short description                                  |
-| `description`  | string   | no       | Full description                                   |
-| `backstory`    | string   | no       | History/origin                                     |
-| `secrets`      | string   | no       | Never shown in public wiki                         |
-| `notes`        | string   | no       | Author's private notes                             |
-| `imageUrl`     | string   | no       | External image URL; replaces the profile image     |
-| `tags`         | string[] | no       | Tag names (created if they don't exist)            |
-| `character`    | object   | no       | `{ status?, species?, age?, role? }`               |
-| `location`     | object   | no       | `{ region?, condition?, mapId? }`                  |
-| `organization` | object   | no       | `{ ideology?, territory?, status?, parentOrgId? }` |
-| `item`         | object   | no       | `{ itemTypeId?, fields? }`                         |
+| Field          | Type     | Required | Notes                                                 |
+| -------------- | -------- | -------- | ----------------------------------------------------- |
+| `type`         | enum     | yes      | `CHARACTER`, `LOCATION`, `ORGANIZATION`, `ITEM`       |
+| `name`         | string   | yes      | 1-100 chars. Slug auto-generated                      |
+| `summary`      | string   | no       | Short description                                     |
+| `description`  | string   | no       | Full description                                      |
+| `backstory`    | string   | no       | History/origin                                        |
+| `secrets`      | string   | no       | Never shown in public wiki                            |
+| `notes`        | string   | no       | Author's private notes                                |
+| `imageUrl`     | string   | no       | External image URL; replaces the profile image        |
+| `tags`         | string[] | no       | Tag names (created if they don't exist)               |
+| `names`        | object[] | no       | Other names in order; see [Other names](#other-names) |
+| `character`    | object   | no       | `{ status?, species?, age?, role? }`                  |
+| `location`     | object   | no       | `{ region?, condition?, mapId? }`                     |
+| `organization` | object   | no       | `{ ideology?, territory?, status?, parentOrgId? }`    |
+| `item`         | object   | no       | `{ itemTypeId?, fields? }`                            |
 
 **Response:** 201, entity object.
 
@@ -264,18 +265,59 @@ Create an entity.
 
 List entities with optional filters.
 
-| Query Param | Type   | Notes                 |
-| ----------- | ------ | --------------------- |
-| `type`      | string | Filter by entity type |
-| `q`         | string | Search query          |
+| Query Param | Type   | Notes                                                                          |
+| ----------- | ------ | ------------------------------------------------------------------------------ |
+| `type`      | string | Filter by entity type                                                          |
+| `q`         | string | Case-insensitive text in the main name or any other name, secret ones included |
 
 #### `GET /projects/:projectSlug/entities/:slug` - Built
 
-Get entity with all connected data: relationships, timeline events, lore articles, scene appearances.
+Get entity with all connected data: relationships, timeline events, lore articles, scene appearances, and `names`.
 
 #### `PATCH /projects/:projectSlug/entities/:slug` - Built
 
-Update an entity. Same body shape as create, all fields optional.
+Update an entity. Same body shape as create, all fields optional. `names` replaces the whole list in the order sent; `[]` removes every other name, and leaving it out keeps them.
+
+#### Other names
+
+An entity keeps its main `name` and has an ordered list of other names: aliases, titles, or former names. Entity responses include `names`:
+
+```json
+{
+  "id": "cm...",
+  "name": "Darth Vader",
+  "secret": false,
+  "start": {
+    "eventId": "cm...",
+    "eventName": "Fall of the Jedi",
+    "eventDate": "0019-05-01",
+    "date": null,
+    "dateValue": null
+  },
+  "end": {
+    "eventId": null,
+    "eventName": null,
+    "eventDate": null,
+    "date": "0023-12-31",
+    "dateValue": null
+  }
+}
+```
+
+Requests send `{ name, secret?, start?, end? }` per name, at most 50. Each end is `{ eventId }` or a date in the world's calendar: `{ date: "YYYY-MM-DD" }` in a standard-calendar world, or `{ dateValue }` (with an optional `date` label; the API writes one from the label prefix and suffix otherwise) in a custom-calendar world. `null` or a missing end leaves the period open on that side, and a name with neither end has no period. An event end uses the event's start for `start` and its end for `end`; `eventDate` is the date shown for it.
+
+Rules, each rejected with 400 and a message naming the name:
+
+- A name is 1 to 100 characters after trimming, with no `[[`, `]]`, `|`, or line break.
+- Within one entity, names differ from each other and from the main name, ignoring case and repeated spaces. Renaming the main name to one of its other names is refused unless the same request sends `names` without it.
+- A period's end is an event of the same world or a date that fits the world's calendar, not both, and a period can't end before it starts.
+- Names may repeat across entities, including another entity's main name.
+
+Other names count everywhere a name is looked up: `q` on the entity list, `GET /projects/:slug/search` (an entity result has `matchedName` when the query matched an other name and not the main name), and `[[...]]` references. `[[Darth Vader]]` resolves to the entity that has Darth Vader as a name. A name that two records share, as a main name or an other name, resolves as `ambiguous` with both candidates; a type prefix or a unique name settles it. Changing or removing an other name does not rewrite references that use it; they show up as unresolved.
+
+Secret names (`secret: true`) work the same way for the owner, their API keys, and MCP. The public wiki never serves them: they are left out of entity articles, the search index, reference resolution and backlinks, and timeline display names.
+
+When an event that bounds a period is deleted, the period keeps the event's date as a date end. Undoing the delete links the event again. Changes to other names are recorded in the entity's history and undo with it.
 
 #### `DELETE /projects/:projectSlug/entities/:slug` - Built
 
@@ -490,6 +532,8 @@ Create a timeline event.
 | -------------- | ------ | ---------------------------- |
 | `entity`       | string | Filter by entity slug        |
 | `significance` | string | Filter by significance level |
+
+Each linked entity in a timeline event response (list, single event, create, update, and an era shift's `events`) has `entity.displayName`: the entity's other name whose period contains the event's start, or null when the main name applies. Ends are inclusive. When several periods contain the date, the first name in the entity's order wins. Names without a period never become a display name, and an event without a position on the timeline (a standard-calendar date that is not ISO, or a custom-calendar event without `dateValue`) gets null.
 
 #### `GET /projects/:projectSlug/timeline/:id` - Built
 
@@ -759,7 +803,7 @@ Same fields, all optional. Nullable fields accept `null` to clear.
 
 **Prefix:** `/worlds`
 
-No authentication required. Only returns data from projects with `PUBLIC` or `UNLISTED` visibility. The `secrets` field is never exposed.
+No authentication required. Only returns data from projects with `PUBLIC` or `UNLISTED` visibility. The `secrets` field and secret other names are never exposed.
 
 #### `GET /worlds` - Built
 
@@ -784,13 +828,17 @@ List public entities. Optional `?type=` filter.
 
 #### `GET /worlds/:slug/entities/:entitySlug` - Built
 
-Get a public entity with relationships, timeline events, lore articles.
+Get a public entity with relationships, timeline events, lore articles, and `names`: its non-secret other names in order, in the shape above without `secret`.
 
 #### `GET /worlds/:slug/relationships` - Built
 
 #### `GET /worlds/:slug/timeline` - Built
 
-Timeline events with era and entity info.
+Timeline events with era and entity info. Each entity has `displayName`, worked out as in the workspace from non-secret names only.
+
+#### `GET /worlds/:slug/search-index` - Built
+
+Everything a reader can open, for in-browser search. Entity entries carry `otherNames`, their non-secret other names in order.
 
 #### `GET /worlds/:slug/eras` - Built
 
@@ -901,8 +949,8 @@ Read (all credentials):
 | -------------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `get_project`        | —                                | Name, description, timeline settings, content counts                                                                  |
 | `search_project`     | `query`, `types?`, `limit?`      | Entities, lore, timeline events, scenes with excerpts                                                                 |
-| `list_entities`      | `type?`, `q?`                    | Entities with type fields and tags                                                                                    |
-| `get_entity`         | `entitySlug`                     | Entity hub: relationships, events, lore, tags, membership, field values with units and sections, gallery              |
+| `list_entities`      | `type?`, `q?`                    | Entities with type fields, tags, and other names; `q` matches any name                                                |
+| `get_entity`         | `entitySlug`                     | Entity hub: other names, relationships, events, lore, tags, membership, field values with units and sections, gallery |
 | `get_entity_types`   | —                                | Custom item types and field schemas                                                                                   |
 | `list_tags`          | —                                | Tags                                                                                                                  |
 | `search`             | `query`                          | ChatGPT connector contract: `{ results: [{ id, title, url }] }` as structuredContent + text                           |
@@ -910,15 +958,15 @@ Read (all credentials):
 | `list_relationships` | `entitySlug?`                    | Graph edges                                                                                                           |
 | `list_lore_articles` | `q?`, `category?`, `entitySlug?` | Article summaries                                                                                                     |
 | `get_lore_article`   | `articleSlug`                    | Full article                                                                                                          |
-| `get_timeline`       | `entitySlug?`, `significance?`   | Events in order                                                                                                       |
-| `get_timeline_event` | `eventId`                        | One event                                                                                                             |
+| `get_timeline`       | `entitySlug?`, `significance?`   | Events in order; each entity has `displayName` when an other name applies                                             |
+| `get_timeline_event` | `eventId`                        | One event, with `displayName` per entity                                                                              |
 | `list_eras`          | —                                | Eras                                                                                                                  |
 | `get_storyboard`     | —                                | Plotlines + works with chapters                                                                                       |
 | `get_plotline`       | `plotlineSlug`                   | Plotline with plot points                                                                                             |
 | `get_work`           | `workSlug`                       | Work with chapters                                                                                                    |
 | `list_scenes`        | `chapterId`                      | Scenes with prose, POV, location, plotline                                                                            |
 
-Write (`READ_WRITE` only): `create_entity`, `update_entity`, `delete_entity`, `create_relationship`, `update_relationship`, `delete_relationship`, `create_lore_article`, `update_lore_article`, `delete_lore_article`, `create_timeline_event`, `update_timeline_event`, `delete_timeline_event`, `create_era`, `shift_era`, `update_timeline_config`, `upload_image`, `add_gallery_image`, `update_gallery_image`, `reorder_gallery`, `remove_gallery_image`, `create_plotline`, `create_plot_point`, `update_plot_point`, `create_work`, `create_chapter`, `create_scene`, `update_scene`. Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; scenes accept `content` prose). Delete tools and `remove_gallery_image` are annotated destructive.
+Write (`READ_WRITE` only): `create_entity`, `update_entity`, `delete_entity`, `create_relationship`, `update_relationship`, `delete_relationship`, `create_lore_article`, `update_lore_article`, `delete_lore_article`, `create_timeline_event`, `update_timeline_event`, `delete_timeline_event`, `create_era`, `shift_era`, `update_timeline_config`, `upload_image`, `add_gallery_image`, `update_gallery_image`, `reorder_gallery`, `remove_gallery_image`, `create_plotline`, `create_plot_point`, `update_plot_point`, `create_work`, `create_chapter`, `create_scene`, `update_scene`. Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; `create_entity` and `update_entity` accept `names` with the [other names](#other-names) rules, and `update_entity` replaces the list; scenes accept `content` prose). Delete tools and `remove_gallery_image` are annotated destructive.
 
 Images and the calendar:
 

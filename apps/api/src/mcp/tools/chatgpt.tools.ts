@@ -133,6 +133,12 @@ export function registerChatGptTools(
         ].join("\n");
         const text =
           `# ${e.name}\n\nType: ${e.type}` +
+          section(
+            "Other names",
+            e.names
+              .map((n) => `- ${n.name}${n.secret ? " (secret)" : ""}`)
+              .join("\n"),
+          ) +
           section("Summary", e.summary) +
           section("Description", e.description) +
           section("Backstory", e.backstory) +
@@ -188,7 +194,13 @@ export function registerChatGptTools(
           section("Description", ev.description) +
           section(
             "Involved",
-            ev.entities.map((x) => `- ${x.entity.name}`).join("\n"),
+            ev.entities
+              .map((x) =>
+                x.entity.displayName
+                  ? `- ${x.entity.displayName} (${x.entity.name})`
+                  : `- ${x.entity.name}`,
+              )
+              .join("\n"),
           );
         return structuredResult({
           id,

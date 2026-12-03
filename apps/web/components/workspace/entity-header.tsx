@@ -17,7 +17,7 @@ export interface HeaderValues {
 }
 
 /**
- * Top of an entity record: type, name, summary, and tags. The name and
+ * Top of an entity record: type, name, other names, summary, and tags. The name and
  * summary are one section with its own Edit button; Delete asks for
  * confirmation first.
  */
@@ -29,6 +29,7 @@ export function EntityHeader({
   draftKey,
   onSave,
   onDelete,
+  names,
   tags,
 }: {
   projectSlug: string;
@@ -41,6 +42,8 @@ export function EntityHeader({
   onSave: (values: { name: string; summary: string | null }) => Promise<void>;
   /** Runs after the user confirms; reject to show the error in the dialog. */
   onDelete: () => Promise<void>;
+  /** The other names section, shown under the name. */
+  names?: React.ReactNode;
   /** The tags section, shown under the summary. */
   tags?: React.ReactNode;
 }) {
@@ -113,28 +116,29 @@ export function EntityHeader({
             </div>
           </SectionForm>
         ) : (
-          <>
-            <div className="mt-2 flex items-start justify-between gap-3">
-              <h1 className="min-w-0 text-[clamp(1.9rem,3.4vw,2.6rem)] leading-[1.08] tracking-[-0.035em] [overflow-wrap:anywhere]">
-                {name}
-              </h1>
-              <SectionEditButton
-                section={section}
-                label="name and summary"
-                className="mt-1 shrink-0"
-              />
-            </div>
-            {summary && (
-              <div className="mt-3 max-w-[70ch]">
-                <ProjectReferenceMarkdown
-                  projectSlug={projectSlug}
-                  className="text-lg leading-relaxed text-muted-foreground"
-                >
-                  {summary}
-                </ProjectReferenceMarkdown>
-              </div>
-            )}
-          </>
+          <div className="mt-2 flex items-start justify-between gap-3">
+            <h1 className="min-w-0 text-[clamp(1.9rem,3.4vw,2.6rem)] leading-[1.08] tracking-[-0.035em] [overflow-wrap:anywhere]">
+              {name}
+            </h1>
+            <SectionEditButton
+              section={section}
+              label="name and summary"
+              className="mt-1 shrink-0"
+            />
+          </div>
+        )}
+
+        {names && <div className="mt-2">{names}</div>}
+
+        {!section.editing && summary && (
+          <div className="mt-3 max-w-[70ch]">
+            <ProjectReferenceMarkdown
+              projectSlug={projectSlug}
+              className="text-lg leading-relaxed text-muted-foreground"
+            >
+              {summary}
+            </ProjectReferenceMarkdown>
+          </div>
         )}
 
         {tags}

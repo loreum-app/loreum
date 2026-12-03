@@ -586,6 +586,7 @@ describe("Public wiki (integration)", () => {
         title: "Ilsa Vane",
         entityType: "CHARACTER",
         label: null,
+        otherNames: [],
         summary: "A cartographer.",
         imageUrl: null,
         imageCrop: null,

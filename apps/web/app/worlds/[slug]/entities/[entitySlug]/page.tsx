@@ -36,6 +36,7 @@ import {
   optionLabel,
 } from "@/lib/entity-options";
 import { decodeRouteParams } from "@/lib/route-params";
+import { namePeriod } from "@/lib/entity-names";
 
 /**
  * No worlds are rendered at build time; each page is rendered on its first
@@ -236,6 +237,30 @@ export default async function EntityArticlePage({ params }: Props) {
             { label: entity.name },
           ]}
           title={entity.name}
+          subtitle={
+            entity.names.length > 0 && (
+              <p className="mt-2 text-base leading-relaxed">
+                <span className="text-muted-foreground">Also known as </span>
+                {entity.names.map((name, index) => {
+                  const period = namePeriod(name);
+                  return (
+                    <span key={name.id}>
+                      <span className="font-medium">{name.name}</span>
+                      {period && (
+                        <span className="text-muted-foreground">
+                          {" "}
+                          ({period})
+                        </span>
+                      )}
+                      {index < entity.names.length - 1 && (
+                        <span className="text-muted-foreground">, </span>
+                      )}
+                    </span>
+                  );
+                })}
+              </p>
+            )
+          }
           lede={entity.summary}
         >
           <p className="eyebrow mt-4 text-muted-foreground">
