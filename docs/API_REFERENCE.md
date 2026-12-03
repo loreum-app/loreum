@@ -750,7 +750,16 @@ No authentication required. Only returns data from projects with `PUBLIC` or `UN
 
 #### `GET /worlds` - Built
 
-List public worlds. Optional `?q=` search query.
+List public worlds a page at a time. Unlisted and private worlds are never listed.
+
+| Query    | Default   | Meaning                                                                                                                                                |
+| -------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `q`      | none      | Case-insensitive text found in the name, description, or credited name.                                                                                |
+| `sort`   | `updated` | `updated` (latest change first), `active` (most changes in the last 7 days), `newest` (latest created), `records` (most entities), or `name` (A to Z). |
+| `limit`  | 24        | Worlds per page, 1 to 60.                                                                                                                              |
+| `offset` | 0         | Worlds to skip; pass the previous page's `nextOffset`.                                                                                                 |
+
+Response: `{ worlds, nextOffset }`. Each world has `id`, `name`, `slug`, `description`, `credit`, `recordCount` (entities), and `updatedAt` (ISO time of its latest history entry, or of its own settings if later). `nextOffset` is null on the last page. The `active` window is 7 days because the Free plan keeps 7 days of history.
 
 #### `GET /worlds/:slug` - Built
 

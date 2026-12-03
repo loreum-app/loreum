@@ -1,5 +1,6 @@
 import { cn } from "@/lib/utils";
-import { tileClass, tileGridClass } from "@/lib/tile-grid";
+import { tileGridClass } from "@/lib/tile-grid";
+import { TileGridFillers } from "@/components/tile-grid-fillers";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -103,14 +104,8 @@ export default async function FeaturePage({
             tileGridClass(feature.capabilities.length),
           )}
         >
-          {feature.capabilities.map((capability, tileIndex) => (
-            <li
-              key={capability.title}
-              className={cn(
-                "bg-card p-6",
-                tileClass(tileIndex, feature.capabilities.length),
-              )}
-            >
+          {feature.capabilities.map((capability) => (
+            <li key={capability.title} className="bg-card p-6">
               <span
                 aria-hidden
                 className="block size-1.5 rounded-[1px] bg-signal"
@@ -123,6 +118,7 @@ export default async function FeaturePage({
               </p>
             </li>
           ))}
+          <TileGridFillers count={feature.capabilities.length} />
         </ul>
       </section>
 
@@ -151,11 +147,8 @@ export default async function FeaturePage({
               tileGridClass(related.length),
             )}
           >
-            {related.map((item, tileIndex) => (
-              <li
-                key={item.slug}
-                className={cn("bg-card", tileClass(tileIndex, related.length))}
-              >
+            {related.map((item) => (
+              <li key={item.slug} className="bg-card">
                 <Link
                   href={`/features/${item.slug}`}
                   className="flex h-full flex-col gap-3 p-5 transition-colors hover:bg-muted/50"
@@ -168,6 +161,7 @@ export default async function FeaturePage({
                 </Link>
               </li>
             ))}
+            <TileGridFillers count={related.length} />
           </ul>
         </div>
       </section>

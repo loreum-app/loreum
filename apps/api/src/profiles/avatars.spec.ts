@@ -346,15 +346,25 @@ describe("Profile avatars (integration)", () => {
         avatar,
         worlds: [{ name: "Ashen Reach", slug, description: null }],
       });
-      expect(worlds.body).toEqual([
-        {
-          id: expect.any(String),
-          name: "Ashen Reach",
-          slug,
-          description: null,
-          credit: { kind: "profile", handle: "ada", name: "Ada Quill", avatar },
-        },
-      ]);
+      expect(worlds.body).toEqual({
+        worlds: [
+          {
+            id: expect.any(String),
+            name: "Ashen Reach",
+            slug,
+            description: null,
+            credit: {
+              kind: "profile",
+              handle: "ada",
+              name: "Ada Quill",
+              avatar,
+            },
+            recordCount: 0,
+            updatedAt: expect.any(String),
+          },
+        ],
+        nextOffset: null,
+      });
       expect(wiki.body.credit).toEqual({
         kind: "profile",
         handle: "ada",
