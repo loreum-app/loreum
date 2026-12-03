@@ -58,19 +58,20 @@ export function registerChatGptTools(
 ) {
   const isPublic = ctx.projectVisibility !== "PRIVATE";
   const base = deps.webUrl.replace(/\/+$/, "");
+  // Citation URLs are percent-encoded, since slugs can be in any script.
+  const worldPath = `${isPublic ? "worlds" : "projects"}/${encodeURIComponent(ctx.projectSlug)}`;
   const urls = {
     entity: (slug: string, type: string, itemTypeSlug?: string | null) =>
       isPublic
-        ? `${base}/worlds/${ctx.projectSlug}/entities/${slug}`
-        : `${base}/projects/${ctx.projectSlug}/entities/${TYPE_SLUGS[type] ?? itemTypeSlug ?? "items"}/${slug}`,
+        ? `${base}/${worldPath}/entities/${encodeURIComponent(slug)}`
+        : `${base}/${worldPath}/entities/${encodeURIComponent(TYPE_SLUGS[type] ?? itemTypeSlug ?? "items")}/${encodeURIComponent(slug)}`,
     lore: (slug: string) =>
-      `${base}/${isPublic ? "worlds" : "projects"}/${ctx.projectSlug}/lore/${slug}`,
-    timeline: () =>
-      `${base}/${isPublic ? "worlds" : "projects"}/${ctx.projectSlug}/timeline`,
+      `${base}/${worldPath}/lore/${encodeURIComponent(slug)}`,
+    timeline: () => `${base}/${worldPath}/timeline`,
     scene: (workSlug?: string) =>
       isPublic || !workSlug
-        ? `${base}/${isPublic ? "worlds" : "projects"}/${ctx.projectSlug}/storyboard`
-        : `${base}/projects/${ctx.projectSlug}/storyboard/works/${workSlug}`,
+        ? `${base}/${worldPath}/storyboard`
+        : `${base}/${worldPath}/storyboard/works/${encodeURIComponent(workSlug)}`,
   };
 
   const toHit = (r: SearchResult) => ({

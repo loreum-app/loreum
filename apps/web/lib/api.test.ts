@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api } from "./api";
+import { API_URL, ApiError, api, mcpUrlForProject } from "./api";
 
 function mockFetch(status: number, body: string, contentType = "text/plain") {
   return vi.fn(
@@ -88,5 +88,17 @@ describe("api", () => {
     vi.stubGlobal("fetch", mockFetch(500, ""));
 
     await expect(api("/projects")).rejects.toThrow("API error 500");
+  });
+});
+
+describe("mcpUrlForProject", () => {
+  it("percent-encodes a slug written in another script", () => {
+    expect(mcpUrlForProject("фортуна")).toBe(
+      `${API_URL}/mcp/%D1%84%D0%BE%D1%80%D1%82%D1%83%D0%BD%D0%B0`,
+    );
+  });
+
+  it("leaves an ASCII slug as it is", () => {
+    expect(mcpUrlForProject("star-wars")).toBe(`${API_URL}/mcp/star-wars`);
   });
 });

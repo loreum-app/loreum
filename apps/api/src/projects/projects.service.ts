@@ -10,7 +10,7 @@ import { AuditContext } from "../audit/audit.types";
 import { CreateProjectDto } from "./dto/create-project.dto";
 import { UpdateProjectDto } from "./dto/update-project.dto";
 import { UpdateWorldCreditDto } from "./dto/update-world-credit.dto";
-import { slugify } from "../common/utils/slug";
+import { generateUniqueProjectSlug } from "../common/utils/slug";
 import {
   ImagesService,
   lockProjectImageObjectKeys,
@@ -75,7 +75,7 @@ export class ProjectsService {
       }
     }
 
-    const slug = await this.generateUniqueSlug(dto.name);
+    const slug = await generateUniqueProjectSlug(this.prisma, dto.name);
 
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const created = await tx.project.create({
@@ -198,7 +198,11 @@ export class ProjectsService {
 
     if (dto.name !== undefined) {
       data.name = dto.name;
-      data.slug = await this.generateUniqueSlug(dto.name, project.id);
+      data.slug = await generateUniqueProjectSlug(
+        this.prisma,
+        dto.name,
+        project.id,
+      );
     }
 
     return this.auditLedger.transact(audit, async (tx, ledger) => {
@@ -245,12 +249,13 @@ export class ProjectsService {
   async saveTimelineConfig(
     slug: string,
     userId: string,
+    /** Omitted fields keep their value; null clears one. */
     config: {
       timelineMode?: string;
-      timelineStart?: number;
-      timelineEnd?: number;
-      timelineLabelPrefix?: string;
-      timelineLabelSuffix?: string;
+      timelineStart?: number | null;
+      timelineEnd?: number | null;
+      timelineLabelPrefix?: string | null;
+      timelineLabelSuffix?: string | null;
     },
     audit?: AuditContext,
   ) {
@@ -358,26 +363,6 @@ export class ProjectsService {
   private assertOwner(ownerId: string, userId: string) {
     if (ownerId !== userId) {
       throw new ForbiddenException("You do not own this project");
-    }
-  }
-
-  private async generateUniqueSlug(
-    name: string,
-    excludeId?: string,
-  ): Promise<string> {
-    const base = slugify(name);
-    let slug = base;
-    let counter = 0;
-
-    while (true) {
-      const existing = await this.prisma.project.findUnique({
-        where: { slug },
-        select: { id: true },
-      });
-
-      if (!existing || existing.id === excludeId) return slug;
-      counter++;
-      slug = `${base}-${counter}`;
     }
   }
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useParams } from "next/navigation";
+import { useRouteParams } from "@/lib/use-route-params";
 import { BookOpen, Plus } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 import { CreateWorkDialog } from "@/components/dialogs/create-work-dialog";
@@ -14,7 +14,7 @@ import {
 } from "@/components/storyboard/rows";
 
 export default function WorksPage() {
-  const params = useParams<{ slug: string }>();
+  const params = useRouteParams<{ slug: string }>();
   const lists = useStoryboardLists(params.slug);
   const [dialogOpen, setDialogOpen] = useState(false);
 

@@ -17,6 +17,24 @@ Complete reference for the Loreum REST API and MCP tools, plus the planned real-
 | Rate Limiting | 10 req/sec, 50 req/10s, 200 req/min (global)                                        |
 | Docs (local)  | `http://localhost:3021/docs` (Swagger, dev only)                                    |
 
+### Slugs
+
+Worlds, entities, entity types, lore articles, eras, plotlines, works, and maps get a slug from their name or title when they are created or renamed. A slug keeps the letters and digits of every script, lowercased where the script has case, and joins words with hyphens:
+
+| Name            | Slug            |
+| --------------- | --------------- |
+| `Padmé Amidala` | `padme-amidala` |
+| `Фортуна`       | `фортуна`       |
+| `일련번호`      | `일련번호`      |
+| `استاد جونز`    | `استاد-جونز`    |
+| `Light/Dark`    | `light-dark`    |
+| `Padmé's Naboo` | `padmes-naboo`  |
+| `🐉`            | `untitled`      |
+
+Accented Latin letters lose their accent; ß, æ, œ, ø, đ, ð, ł, þ, and ı are spelled out. Apostrophes are removed, and other punctuation (including every kind of dash), symbols, and emoji separate words. A name with no letters or digits gets `untitled`. When the slug is taken, the API adds `-1`, `-2`, and so on. World slugs are unique across the site; other slugs are unique within their world.
+
+Send a slug percent-encoded in a URL path, as HTTP clients do with non-ASCII characters: `GET /v1/projects/%D1%84%D0%BE%D1%80%D1%82%D1%83%D0%BD%D0%B0`. The API decodes it before looking it up, and a project's MCP URL (`/v1/mcp/<slug>`) and OAuth resource URL use the encoded form.
+
 ---
 
 ## Authentication
@@ -867,7 +885,7 @@ Read (all credentials):
 | `get_project`        | —                                | Name, description, timeline settings, content counts                                                                  |
 | `search_project`     | `query`, `types?`, `limit?`      | Entities, lore, timeline events, scenes with excerpts                                                                 |
 | `list_entities`      | `type?`, `q?`                    | Entities with type fields and tags                                                                                    |
-| `get_entity`         | `entitySlug`                     | Entity hub: relationships, events, lore, tags, membership, field values with units and sections                       |
+| `get_entity`         | `entitySlug`                     | Entity hub: relationships, events, lore, tags, membership, field values with units and sections, gallery              |
 | `get_entity_types`   | —                                | Custom item types and field schemas                                                                                   |
 | `list_tags`          | —                                | Tags                                                                                                                  |
 | `search`             | `query`                          | ChatGPT connector contract: `{ results: [{ id, title, url }] }` as structuredContent + text                           |
@@ -883,7 +901,20 @@ Read (all credentials):
 | `get_work`           | `workSlug`                       | Work with chapters                                                                                                    |
 | `list_scenes`        | `chapterId`                      | Scenes with prose, POV, location, plotline                                                                            |
 
-Write (`READ_WRITE` only): `create_entity`, `update_entity`, `delete_entity`, `create_relationship`, `update_relationship`, `delete_relationship`, `create_lore_article`, `update_lore_article`, `delete_lore_article`, `create_timeline_event`, `update_timeline_event`, `delete_timeline_event`, `create_era`, `create_plotline`, `create_plot_point`, `update_plot_point`, `create_work`, `create_chapter`, `create_scene`, `update_scene`. Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; scenes accept `content` prose). Delete tools are annotated destructive.
+Write (`READ_WRITE` only): `create_entity`, `update_entity`, `delete_entity`, `create_relationship`, `update_relationship`, `delete_relationship`, `create_lore_article`, `update_lore_article`, `delete_lore_article`, `create_timeline_event`, `update_timeline_event`, `delete_timeline_event`, `create_era`, `update_timeline_config`, `upload_image`, `add_gallery_image`, `update_gallery_image`, `reorder_gallery`, `remove_gallery_image`, `create_plotline`, `create_plot_point`, `update_plot_point`, `create_work`, `create_chapter`, `create_scene`, `update_scene`. Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; scenes accept `content` prose). Delete tools and `remove_gallery_image` are annotated destructive.
+
+Images and the calendar:
+
+| Tool                     | Input                                                                              | Returns                                                                           |
+| ------------------------ | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `upload_image`           | `url` or `data` (base64 or a base64 data URL)                                      | `{ id, url, width, height, contentType, byteSize }`, as `POST .../images` returns |
+| `add_gallery_image`      | `entitySlug`, `imageId`, `label?`, `caption?`, `isProfile?`, `crop?`               | The whole gallery, as the REST gallery routes return it                           |
+| `update_gallery_image`   | `entitySlug`, `imageId`, `label?`, `caption?`, `isProfile?`, `crop?`               | The whole gallery                                                                 |
+| `reorder_gallery`        | `entitySlug`, `imageIds` (every image once, in the new order)                      | The whole gallery                                                                 |
+| `remove_gallery_image`   | `entitySlug`, `imageId`                                                            | The whole gallery                                                                 |
+| `update_timeline_config` | `mode?` (`standard` or `custom`), `start?`, `end?`, `labelPrefix?`, `labelSuffix?` | The calendar settings and the `dateGuide` that `get_project` reports              |
+
+`upload_image` stores images exactly as `POST /projects/:projectSlug/images` does: the type is detected from the bytes, the 8 MB and storage limits apply, and the resized copies are made. For a `url`, the API fetches only https URLs, resolves the host and refuses it unless every address is public (no private, loopback, link-local, unique-local, CGNAT, multicast, or unspecified IPv4 or IPv6 addresses, including IPv4-mapped IPv6), and connects to the address it checked so a changed DNS answer cannot send the request elsewhere. It follows at most 3 redirects and checks each one the same way, stops reading past 8 MB, and gives up after 15 seconds. The gallery tools call the same service as the REST gallery routes, so their changes are recorded in history and can be undone. `update_timeline_config` changes only the fields passed, `null` clears a field, and `start` must be less than `end`. `get_entity` includes the entity's `gallery` in the REST shape.
 
 Resource: `loreum://project/overview` (same payload as `get_project`).
 

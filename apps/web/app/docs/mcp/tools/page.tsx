@@ -56,7 +56,7 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "get_entity",
         access: "read",
         summary:
-          "One entity in full, including secrets and notes, relationships in both directions, timeline events, linked lore, tags, memberships, and its field values with units, sections, and linked entities.",
+          "One entity in full, including secrets and notes, relationships in both directions, timeline events, linked lore, tags, memberships, its field values with units, sections, and linked entities, and its gallery with each image's id, label, caption, profile flag, and crop.",
       },
       {
         name: "create_entity",
@@ -86,6 +86,41 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         access: "write",
         summary:
           "Create or replace the custom fields for characters, locations, or organizations.",
+      },
+    ],
+  },
+  {
+    id: "images",
+    title: "Images and galleries",
+    tools: [
+      {
+        name: "upload_image",
+        access: "write",
+        summary:
+          "Store a PNG, JPEG, WebP, or GIF image of up to 8 MB, sent as base64 or fetched from a public https URL, and return its id. Loreum refuses URLs that lead to private or local network addresses.",
+      },
+      {
+        name: "add_gallery_image",
+        access: "write",
+        summary:
+          "Add an uploaded image to an entity's gallery with an optional label, caption, profile flag, and crop.",
+      },
+      {
+        name: "update_gallery_image",
+        access: "write",
+        summary:
+          "Change a gallery image's label, caption, or crop, or make it the profile image.",
+      },
+      {
+        name: "reorder_gallery",
+        access: "write",
+        summary: "Put an entity's gallery in a new order.",
+      },
+      {
+        name: "remove_gallery_image",
+        access: "write",
+        summary:
+          "Take an image out of a gallery. The first remaining image becomes the profile image if needed. Marked destructive.",
       },
     ],
   },
@@ -193,6 +228,12 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "create_era",
         access: "write",
         summary: "Add a named period.",
+      },
+      {
+        name: "update_timeline_config",
+        access: "write",
+        summary:
+          "Set the calendar: standard or custom mode, the start and end, and the label prefix and suffix of custom dates.",
       },
     ],
   },

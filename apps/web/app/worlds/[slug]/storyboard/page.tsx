@@ -12,6 +12,7 @@ import {
 } from "@/lib/wiki-api";
 import { EntityLink } from "@/components/wiki/entity-link";
 import { WikiPageHeader, WikiSection } from "@/components/wiki/parts";
+import { decodeRouteParams } from "@/lib/route-params";
 
 type Props = { params: Promise<{ slug: string }> };
 
@@ -24,7 +25,7 @@ const STATUS: Record<string, string> = {
 };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { slug } = await params;
+  const { slug } = decodeRouteParams(await params);
   const world = await wikiGet<WikiOverview>(`/worlds/${slug}`);
   if (!world) return {};
   return {
@@ -36,7 +37,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 const linkClass = "underline decoration-signal/60 underline-offset-[3px]";
 
 export default async function StoryboardPage({ params }: Props) {
-  const { slug } = await params;
+  const { slug } = decodeRouteParams(await params);
   const [world, storyboard] = await Promise.all([
     wikiGet<WikiOverview>(`/worlds/${slug}`),
     wikiGet<WikiStoryboard>(`/worlds/${slug}/storyboard`),

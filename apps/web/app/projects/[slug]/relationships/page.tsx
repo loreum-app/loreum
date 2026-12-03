@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useRouteParams } from "@/lib/use-route-params";
 import { api } from "@/lib/api";
 import type { Relationship } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 
 export default function RelationshipsPage() {
-  const params = useParams<{ slug: string }>();
+  const params = useRouteParams<{ slug: string }>();
   const [relationships, setRelationships] = useState<Relationship[]>([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);

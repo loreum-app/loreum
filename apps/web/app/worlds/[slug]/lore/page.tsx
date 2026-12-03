@@ -10,11 +10,12 @@ import { wikiGet } from "@/lib/wiki-api";
 import { buildLoreTree, type LoreTreeNode } from "@/lib/lore-tree";
 import { WikiPageHeader, WikiSection } from "@/components/wiki/parts";
 import { loreCategoryAnchor } from "@/components/wiki/lore";
+import { decodeRouteParams } from "@/lib/route-params";
 
 type Props = { params: Promise<{ slug: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { slug } = await params;
+  const { slug } = decodeRouteParams(await params);
   const world = await wikiGet<WikiOverview>(`/worlds/${slug}`);
   if (!world) return {};
   return {
@@ -33,7 +34,7 @@ function flatten(nodes: Node[], depth = 0): { node: Node; depth: number }[] {
 }
 
 export default async function LoreListPage({ params }: Props) {
-  const { slug } = await params;
+  const { slug } = decodeRouteParams(await params);
   const [world, articles, categories] = await Promise.all([
     wikiGet<WikiOverview>(`/worlds/${slug}`),
     wikiGet<WikiLoreListItem[]>(`/worlds/${slug}/lore`),

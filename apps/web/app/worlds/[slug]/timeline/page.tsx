@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { wikiGet } from "@/lib/wiki-api";
 import { EntityLink } from "@/components/wiki/entity-link";
 import { WikiPageHeader, WikiSection } from "@/components/wiki/parts";
+import { decodeRouteParams } from "@/lib/route-params";
 
 type Props = { params: Promise<{ slug: string }> };
 
@@ -16,7 +17,7 @@ const SIGNIFICANCE: Record<string, string> = {
 };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { slug } = await params;
+  const { slug } = decodeRouteParams(await params);
   const world = await wikiGet<WikiOverview>(`/worlds/${slug}`);
   if (!world) return {};
   return {
@@ -26,7 +27,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function TimelinePage({ params }: Props) {
-  const { slug } = await params;
+  const { slug } = decodeRouteParams(await params);
   const [world, events, eras] = await Promise.all([
     wikiGet<WikiOverview>(`/worlds/${slug}`),
     wikiGet<WikiTimelineEvent[]>(`/worlds/${slug}/timeline`),

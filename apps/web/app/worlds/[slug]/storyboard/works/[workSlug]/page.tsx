@@ -7,6 +7,7 @@ import { EntityLink } from "@/components/wiki/entity-link";
 import { EntityThumb } from "@/components/wiki/entity-image";
 import { WikiPageHeader, WikiSection } from "@/components/wiki/parts";
 import { RichText } from "@/components/wiki/rich-text";
+import { decodeRouteParams } from "@/lib/route-params";
 
 /** Rendered on first visit and then served from cache (see WIKI_REVALIDATE_SECONDS). */
 export function generateStaticParams() {
@@ -31,7 +32,7 @@ async function load(slug: string, workSlug: string) {
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { slug, workSlug } = await params;
+  const { slug, workSlug } = decodeRouteParams(await params);
   const [world, work] = await load(slug, workSlug);
   if (!world || !work) return {};
   const description = work.synopsis ?? `${work.title}, set in ${world.name}.`;
@@ -50,7 +51,7 @@ const linkClass =
   "underline decoration-signal/60 decoration-[1.5px] underline-offset-[3px] hover:decoration-signal";
 
 export default async function WorkPage({ params }: Props) {
-  const { slug, workSlug } = await params;
+  const { slug, workSlug } = decodeRouteParams(await params);
   const [world, work] = await load(slug, workSlug);
   if (!world || !work) notFound();
 

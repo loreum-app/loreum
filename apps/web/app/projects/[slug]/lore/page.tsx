@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useParams } from "next/navigation";
+import { useRouteParams } from "@/lib/use-route-params";
 import type {
   LoreArticle,
   LoreArticleSummary,
@@ -39,7 +39,7 @@ type CategoryDialog =
   { mode: "create" } | { mode: "rename"; category: LoreCategory };
 
 export default function LorePage() {
-  const params = useParams<{ slug: string }>();
+  const params = useRouteParams<{ slug: string }>();
   const base = `/projects/${params.slug}`;
   const [articles, setArticles] = useState<LoreArticleSummary[]>([]);
   const [categories, setCategories] = useState<LoreCategory[]>([]);

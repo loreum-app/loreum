@@ -1,14 +1,8 @@
 "use client";
 
-import { usePathname } from "next/navigation";
+import { useDecodedPathname } from "@/lib/use-route-params";
 import Link from "next/link";
-import {
-  BookOpen,
-  Network,
-  Clock,
-  ScrollText,
-  Map,
-} from "lucide-react";
+import { BookOpen, Network, Clock, ScrollText, Map } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface BottomNavProps {
@@ -24,7 +18,7 @@ const navItems = [
 ];
 
 export function BottomNav({ projectSlug }: BottomNavProps) {
-  const pathname = usePathname();
+  const pathname = useDecodedPathname();
   const basePath = `/projects/${projectSlug}`;
 
   return (
@@ -32,8 +26,7 @@ export function BottomNav({ projectSlug }: BottomNavProps) {
       <div className="flex h-14 items-center justify-around">
         {navItems.map((item) => {
           const href = `${basePath}/${item.href}`;
-          const isActive =
-            pathname === href || pathname.startsWith(`${href}/`);
+          const isActive = pathname === href || pathname.startsWith(`${href}/`);
 
           return (
             <Link
@@ -43,7 +36,7 @@ export function BottomNav({ projectSlug }: BottomNavProps) {
                 "flex flex-col items-center gap-0.5 px-3 py-1.5 text-xs transition-colors",
                 isActive
                   ? "text-foreground"
-                  : "text-muted-foreground hover:text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
               )}
             >
               <item.icon className="h-5 w-5" />

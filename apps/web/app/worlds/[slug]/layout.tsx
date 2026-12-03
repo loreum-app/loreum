@@ -4,6 +4,7 @@ import type { WikiOverview } from "@loreum/types";
 import { wikiGet } from "@/lib/wiki-api";
 import { WikiShell } from "@/components/wiki/wiki-shell";
 import { creatorPath } from "@/lib/profile";
+import { decodeRouteParams } from "@/lib/route-params";
 
 /**
  * No worlds are rendered at build time; each page is rendered on its first
@@ -17,7 +18,7 @@ export function generateStaticParams() {
 type Params = { params: Promise<{ slug: string }> };
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
-  const { slug } = await params;
+  const { slug } = decodeRouteParams(await params);
   const world = await wikiGet<WikiOverview>(`/worlds/${slug}`);
   if (!world) return { title: "World not found", robots: { index: false } };
 
@@ -53,7 +54,7 @@ export default async function WorldLayout({
   children,
   params,
 }: Params & { children: React.ReactNode }) {
-  const { slug } = await params;
+  const { slug } = decodeRouteParams(await params);
   const world = await wikiGet<WikiOverview>(`/worlds/${slug}`);
   if (!world) notFound();
 

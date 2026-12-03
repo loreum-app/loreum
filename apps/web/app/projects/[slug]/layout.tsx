@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
+import { useRouteParams } from "@/lib/use-route-params";
 import { useAuth } from "@/lib/auth-context";
 import { api } from "@/lib/api";
 import type { Project } from "@loreum/types";
@@ -27,7 +28,7 @@ export default function ProjectLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const params = useParams<{ slug: string }>();
+  const params = useRouteParams<{ slug: string }>();
   const router = useRouter();
   const { user, loading: authLoading } = useAuth();
   const [project, setProject] = useState<Project | null>(null);

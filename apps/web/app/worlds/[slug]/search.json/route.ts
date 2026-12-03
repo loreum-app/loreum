@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { WikiSearchEntry } from "@loreum/types";
 import { WIKI_REVALIDATE_SECONDS, wikiGet } from "@/lib/wiki-api";
+import { decodeRouteParams } from "@/lib/route-params";
 
 /**
  * Same-origin, cacheable copy of the world's search index. The browser loads
@@ -11,7 +12,7 @@ export async function GET(
   _request: Request,
   { params }: { params: Promise<{ slug: string }> },
 ) {
-  const { slug } = await params;
+  const { slug } = decodeRouteParams(await params);
   const index = await wikiGet<WikiSearchEntry[]>(
     `/worlds/${slug}/search-index`,
   );

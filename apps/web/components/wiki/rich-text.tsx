@@ -27,6 +27,7 @@ import {
   tokenize,
 } from "@/components/references/reference-tokens";
 import {
+  headingSlug,
   remarkArticleHeadings,
   type ArticleHeadingOptions,
 } from "@/lib/article-outline";
@@ -35,11 +36,7 @@ import "./wiki-prose.css";
 
 /** URL-safe id for a heading, stable across renders. */
 export function headingId(text: string, prefix?: string) {
-  const base = text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s-]/g, "")
-    .trim()
-    .replace(/\s+/g, "-");
+  const base = headingSlug(text);
   return prefix ? `${prefix}-${base}` : base;
 }
 

@@ -6,6 +6,7 @@ import { plotlinePath, scenePath, wikiGet, worldPath } from "@/lib/wiki-api";
 import { EntityLink } from "@/components/wiki/entity-link";
 import { EntityThumb } from "@/components/wiki/entity-image";
 import { WikiPageHeader, WikiSection } from "@/components/wiki/parts";
+import { decodeRouteParams } from "@/lib/route-params";
 
 /** Rendered on first visit and then served from cache (see WIKI_REVALIDATE_SECONDS). */
 export function generateStaticParams() {
@@ -22,7 +23,7 @@ async function load(slug: string, plotlineSlug: string) {
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { slug, plotlineSlug } = await params;
+  const { slug, plotlineSlug } = decodeRouteParams(await params);
   const [world, plotline] = await load(slug, plotlineSlug);
   if (!world || !plotline) return {};
   const description =
@@ -42,7 +43,7 @@ const linkClass =
   "underline decoration-signal/60 decoration-[1.5px] underline-offset-[3px] hover:decoration-signal";
 
 export default async function PlotlinePage({ params }: Props) {
-  const { slug, plotlineSlug } = await params;
+  const { slug, plotlineSlug } = decodeRouteParams(await params);
   const [world, plotline] = await load(slug, plotlineSlug);
   if (!world || !plotline) notFound();
 

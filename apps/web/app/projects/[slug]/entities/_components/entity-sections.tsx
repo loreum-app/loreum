@@ -6,7 +6,7 @@ import { api } from "@/lib/api";
 import type { Relationship as FullRelationship } from "@loreum/types";
 import { EditRelationshipDialog } from "@/components/edit-relationship-dialog";
 import { WorkspaceSection } from "@/components/workspace/section";
-import { useParams } from "next/navigation";
+import { useRouteParams } from "@/lib/use-route-params";
 import { RichTextField } from "@/components/workspace/rich-text-field";
 import {
   EditableSection,
@@ -308,7 +308,7 @@ export function RichTextSection({
   /** Marks content the public wiki never shows. */
   privateNote?: string;
 }) {
-  const { slug } = useParams<{ slug: string }>();
+  const { slug } = useRouteParams<{ slug: string }>();
   const section = useSectionEdit({
     draftKey,
     initial: value ?? "",

@@ -3,7 +3,8 @@
 import { Suspense, useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import { useDecodedPathname } from "@/lib/use-route-params";
 import { Menu, Search } from "lucide-react";
 import type { WikiOverview } from "@loreum/types";
 import { cn } from "@/lib/utils";
@@ -107,7 +108,7 @@ function WikiNav({
   onNavigate?: () => void;
   query: URLSearchParams | null;
 }) {
-  const pathname = usePathname();
+  const pathname = useDecodedPathname();
 
   const isActive = (link: NavLink) => {
     const path = link.href.split("?")[0];

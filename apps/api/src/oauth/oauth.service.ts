@@ -22,6 +22,7 @@ import {
   permissionForScopes,
   scopesForPermission,
 } from "./oauth.types";
+import { SLUG_PATTERN } from "../common/utils/slug";
 
 export interface ValidatedAuthorizeRequest {
   client: OAuthClient;
@@ -119,7 +120,7 @@ export class OAuthService {
       if (!slug) {
         throw fail(
           "invalid_target",
-          `resource must be a project MCP URL like ${this.config.mcp.resourceUrl("<project>")}`,
+          `resource must be a project MCP URL like ${this.config.mcp.resourceUrlTemplate}`,
         );
       }
       resource = this.config.mcp.resourceUrl(slug);
@@ -149,8 +150,24 @@ export class OAuthService {
     const prefix = `${this.config.publicUrl}/v1/mcp/`;
     const normalized = `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
     if (!normalized.startsWith(prefix)) return null;
-    const slug = normalized.slice(prefix.length);
-    return /^[\w-]+$/.test(slug) ? slug : null;
+    // URL keeps the path percent-encoded; slugs are stored decoded.
+    let slug: string;
+    try {
+      slug = decodeURIComponent(normalized.slice(prefix.length));
+    } catch {
+      return null;
+    }
+    return SLUG_PATTERN.test(slug) ? slug : null;
+  }
+
+  /**
+   * The stored form of a resource URL, so a client that writes a slug's
+   * non-ASCII characters unencoded, or adds a trailing slash, still names the
+   * same resource. A URL that names no project is returned as given.
+   */
+  private canonicalResource(resource: string): string {
+    const slug = this.projectSlugFromResource(resource);
+    return slug ? this.config.mcp.resourceUrl(slug) : resource;
   }
 
   /** Where the authorization endpoint sends the browser: the web consent page. */
@@ -346,7 +363,10 @@ export class OAuthService {
         "code_verifier does not match code_challenge",
       );
     }
-    if (params.resource !== undefined && params.resource !== record.resource) {
+    if (
+      params.resource !== undefined &&
+      this.canonicalResource(params.resource) !== record.resource
+    ) {
       throw new OAuthError(
         "invalid_target",
         "resource does not match the authorization request",
@@ -421,7 +441,10 @@ export class OAuthService {
     if (token.expiresAt < new Date()) {
       throw new OAuthError("invalid_grant", "Refresh token has expired");
     }
-    if (params.resource !== undefined && params.resource !== conn.resource) {
+    if (
+      params.resource !== undefined &&
+      this.canonicalResource(params.resource) !== conn.resource
+    ) {
       throw new OAuthError(
         "invalid_target",
         "resource does not match this connection",

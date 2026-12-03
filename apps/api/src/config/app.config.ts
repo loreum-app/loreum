@@ -77,11 +77,18 @@ export class AppConfig {
     return {
       /** OAuth issuer identifier (RFC 8414). */
       issuer: base,
-      /** Canonical per-project MCP resource URL (RFC 8707 audience). */
-      resourceUrl: (projectSlug: string) => `${base}/v1/mcp/${projectSlug}`,
+      /**
+       * Canonical per-project MCP resource URL (RFC 8707 audience). The slug
+       * is percent-encoded, which is how clients write a URL whose path has
+       * non-ASCII characters, so string comparisons of the URL match.
+       */
+      resourceUrl: (projectSlug: string) =>
+        `${base}/v1/mcp/${encodeURIComponent(projectSlug)}`,
+      /** The resource URL with a placeholder, for messages. */
+      resourceUrlTemplate: `${base}/v1/mcp/<project-slug>`,
       /** RFC 9728 protected resource metadata URL for a project. */
       resourceMetadataUrl: (projectSlug: string) =>
-        `${base}/.well-known/oauth-protected-resource/v1/mcp/${projectSlug}`,
+        `${base}/.well-known/oauth-protected-resource/v1/mcp/${encodeURIComponent(projectSlug)}`,
       /** Legacy project-less endpoint (API keys only). */
       legacyEndpoint: `${base}/v1/mcp`,
       docsUrl: `${this.webUrl}/docs/mcp`,

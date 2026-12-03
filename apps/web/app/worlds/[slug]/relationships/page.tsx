@@ -7,11 +7,12 @@ import { EntityLink } from "@/components/wiki/entity-link";
 import { EntityThumb } from "@/components/wiki/entity-image";
 import { WikiPageHeader, WikiSection } from "@/components/wiki/parts";
 import { headingId } from "@/components/wiki/rich-text";
+import { decodeRouteParams } from "@/lib/route-params";
 
 type Props = { params: Promise<{ slug: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { slug } = await params;
+  const { slug } = decodeRouteParams(await params);
   const world = await wikiGet<WikiOverview>(`/worlds/${slug}`);
   if (!world) return {};
   return {
@@ -21,7 +22,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function RelationshipsPage({ params }: Props) {
-  const { slug } = await params;
+  const { slug } = decodeRouteParams(await params);
   const [world, relationships] = await Promise.all([
     wikiGet<WikiOverview>(`/worlds/${slug}`),
     wikiGet<WikiRelationship[]>(`/worlds/${slug}/relationships`),

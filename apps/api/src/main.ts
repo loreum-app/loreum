@@ -7,6 +7,8 @@ import { AppModule } from "./app.module";
 import { AppConfig } from "./config/app.config";
 import { PrismaExceptionFilter } from "./common/filters/prisma-exception.filter";
 import { corsOptionsDelegate } from "./common/cors";
+import { MCP_PATH, mcpJsonBody } from "./mcp/mcp-body-parser";
+import { McpCredentials } from "./mcp/mcp-auth.guard";
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -20,6 +22,8 @@ async function bootstrap() {
 
   // Cookie parser
   app.use(cookieParser());
+  // Authenticated MCP requests can carry base64 images; see mcp-body-parser.ts.
+  app.use(MCP_PATH, mcpJsonBody(app.get(McpCredentials)));
 
   // Security headers
   app.use(
@@ -107,7 +111,7 @@ async function bootstrap() {
 
   await app.listen(config.api.port);
   console.log(`Loreum API running on http://localhost:${config.api.port}`);
-  console.log(`MCP endpoint: ${config.mcp.resourceUrl("<project-slug>")}`);
+  console.log(`MCP endpoint: ${config.mcp.resourceUrlTemplate}`);
   console.log(`OAuth issuer: ${config.mcp.issuer}`);
   if (config.enableSwagger) {
     console.log(`Swagger docs: http://localhost:${config.api.port}/docs`);

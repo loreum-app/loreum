@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useRouteParams } from "@/lib/use-route-params";
 import type { LucideIcon } from "lucide-react";
 import { Plus } from "lucide-react";
 import type { BuiltInEntityType, Entity } from "@loreum/types";
@@ -45,7 +45,7 @@ export function BuiltInEntityList({
   /** Short facts shown as chips on each row, e.g. role and species. */
   facts: (entity: Entity) => (string | null | undefined)[];
 }) {
-  const params = useParams<{ slug: string }>();
+  const params = useRouteParams<{ slug: string }>();
   const [entities, setEntities] = useState<Entity[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);

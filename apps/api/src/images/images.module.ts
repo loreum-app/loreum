@@ -11,6 +11,6 @@ import { ImagesController } from "./images.controller";
   imports: [ImageStorageModule, ProjectsModule],
   controllers: [ImagesController, GalleryController],
   providers: [GalleryService, ImageSweepService, ImageReadGuard],
-  exports: [ImageSweepService],
+  exports: [ImageSweepService, GalleryService],
 })
 export class ImagesModule {}
