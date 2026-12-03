@@ -173,6 +173,7 @@ function guardHistoryMove(event: PopStateEvent) {
     allowed = false;
     return;
   }
+  if (guards.size === 0) return;
   event.stopImmediatePropagation();
   // How far the user moved. Without the Navigation API the move is taken to
   // be one step back, which is what the back button does.
@@ -195,13 +196,20 @@ function startListening() {
   allowed = false;
   window.addEventListener("beforeunload", warnBeforeUnload);
   document.addEventListener("click", guardLinkClick, true);
-  window.addEventListener("popstate", guardHistoryMove, true);
 }
 
 function stopListening() {
   window.removeEventListener("beforeunload", warnBeforeUnload);
   document.removeEventListener("click", guardLinkClick, true);
-  window.removeEventListener("popstate", guardHistoryMove, true);
+}
+
+// The history listener is added when this module loads, before the router
+// adds its own. Listeners on window run in the order they were added, and the
+// router renders the next page synchronously inside its popstate listener,
+// which would unmount the editors, and with them a listener added later,
+// before it ran.
+if (typeof window !== "undefined") {
+  window.addEventListener("popstate", guardHistoryMove, true);
 }
 
 /**
