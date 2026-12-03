@@ -194,7 +194,7 @@ export function registerImageTools(
     {
       title: "Remove image from gallery",
       description:
-        "Take an image out of an entity's gallery. When it was the profile image, the first remaining image becomes the profile image. The owner can undo this from the world's history in the web app; otherwise the image file is deleted once nothing uses it. Confirm with the user before calling." +
+        "Take an image out of an entity's gallery. When it was the profile image, the first remaining image becomes the profile image. The removal is recorded in the world's history, and undo_change puts the image back in its place; the image file is deleted only once nothing, including that history entry, refers to it. Confirm with the user before removing." +
         GALLERY_RESULT,
       access: "write",
       destructive: true,

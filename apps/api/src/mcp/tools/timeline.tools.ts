@@ -5,6 +5,7 @@ import { ErasService } from "../../timeline/eras.service";
 import { CreateTimelineEventDto } from "../../timeline/dto/create-timeline-event.dto";
 import { UpdateTimelineEventDto } from "../../timeline/dto/update-timeline-event.dto";
 import { CreateEraDto } from "../../timeline/dto/create-era.dto";
+import { UpdateEraDto } from "../../timeline/dto/update-era.dto";
 import {
   ProjectsService,
   timelineDateGuide,
@@ -197,7 +198,7 @@ export function registerTimelineTools(
     {
       title: "Delete timeline event",
       description:
-        "Permanently delete a timeline event. Scenes and plot points linked to it are kept but unlinked.",
+        "Delete a timeline event. Scenes and plot points linked to it are kept but unlinked from it, and an entity's other name whose period starts or ends at it becomes open at that end. The delete is recorded in the world's history, and undo_change restores the event with its links. Confirm with the user before deleting.",
       access: "write",
       destructive: true,
       idempotent: true,
@@ -244,6 +245,61 @@ export function registerTimelineTools(
         input as CreateEraDto,
         auditContextFromMcp(ctx),
       ),
+  );
+
+  reg.tool(
+    "update_era",
+    {
+      title: "Update era",
+      description: `Partially update an era. Only the fields you pass change; renaming changes the era's slug (the response has the current one). An era can't end before it starts. Changing startDate or endDate does not move the era's events; use shift_era to move an era together with its events. ${DATE_GUIDE_HINT}`,
+      access: "write",
+      idempotent: true,
+      input: z.object({
+        eraSlug: slugArg("era"),
+        name: z.string().min(1).max(100).optional(),
+        description: z.string().optional(),
+        color: z
+          .string()
+          .max(20)
+          .optional()
+          .describe("Hex color for the timeline, e.g. #7c3aed"),
+        startDate: z
+          .number()
+          .optional()
+          .describe(
+            "Where the era begins: a calendar year in standard-calendar worlds, a numeric position in custom-calendar worlds",
+          ),
+        endDate: z
+          .number()
+          .optional()
+          .describe("Where the era ends, same scale as startDate"),
+        sortOrder: z.number().int().optional(),
+      }),
+    },
+    async ({ eraSlug, ...updates }) =>
+      deps.eras.update(
+        ctx.projectId,
+        eraSlug,
+        updates as UpdateEraDto,
+        auditContextFromMcp(ctx),
+      ),
+  );
+
+  reg.tool(
+    "delete_era",
+    {
+      title: "Delete era",
+      description:
+        "Delete an era. Its events are kept with their dates and no longer belong to any era. The delete is recorded in the world's history, and undo_change restores the era and puts its events back in it. Confirm with the user before deleting.",
+      access: "write",
+      destructive: true,
+      idempotent: true,
+      input: z.object({ eraSlug: slugArg("era") }),
+    },
+    async ({ eraSlug }) => {
+      await deps.eras.delete(ctx.projectId, eraSlug, auditContextFromMcp(ctx));
+      return textResult(`Deleted era "${eraSlug}".`);
+    },
   );
 
   reg.tool(

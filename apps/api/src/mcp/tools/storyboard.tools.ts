@@ -1,15 +1,18 @@
 import { z } from "zod";
 import { StoryboardService } from "../../storyboard/storyboard.service";
 import { CreatePlotlineDto } from "../../storyboard/dto/create-plotline.dto";
+import { UpdatePlotlineDto } from "../../storyboard/dto/update-plotline.dto";
 import { CreatePlotPointDto } from "../../storyboard/dto/create-plot-point.dto";
 import { UpdatePlotPointDto } from "../../storyboard/dto/update-plot-point.dto";
 import { CreateWorkDto } from "../../storyboard/dto/create-work.dto";
+import { UpdateWorkDto } from "../../storyboard/dto/update-work.dto";
 import { CreateChapterDto } from "../../storyboard/dto/create-chapter.dto";
+import { UpdateChapterDto } from "../../storyboard/dto/update-chapter.dto";
 import { CreateSceneDto } from "../../storyboard/dto/create-scene.dto";
 import { UpdateSceneDto } from "../../storyboard/dto/update-scene.dto";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import { auditContextFromMcp } from "../../audit/audit.types";
-import { ToolRegistrar, idArg, slugArg } from "../tool-utils";
+import { ToolRegistrar, idArg, slugArg, textResult } from "../tool-utils";
 import { SCENE_DRAFT_STATUSES } from "../../storyboard/dto/scene-draft-status";
 import { pageOfText } from "../../storyboard/manuscript-page";
 
@@ -172,6 +175,55 @@ export function registerStoryboardTools(
   );
 
   reg.tool(
+    "update_plotline",
+    {
+      title: "Update plotline",
+      description:
+        "Partially update a plotline's name, description, or thematic statement. Only the fields you pass change; renaming changes the plotline's slug (the response has the current one).",
+      access: "write",
+      references: "Plotline",
+      idempotent: true,
+      input: z.object({
+        plotlineSlug: slugArg("plotline"),
+        name: z.string().min(1).max(100).optional(),
+        description: z.string().optional(),
+        thematicStatement: z
+          .string()
+          .optional()
+          .describe("What the arc is really about"),
+      }),
+    },
+    async ({ plotlineSlug, ...dto }) =>
+      storyboard.updatePlotline(
+        ctx.projectId,
+        plotlineSlug,
+        dto as UpdatePlotlineDto,
+        auditContextFromMcp(ctx),
+      ),
+  );
+
+  reg.tool(
+    "delete_plotline",
+    {
+      title: "Delete plotline",
+      description:
+        "Delete a plotline together with all of its plot points. Its subplots are kept and become top-level plotlines, and scenes assigned to it are kept but no longer belong to a plotline. The delete is recorded in the world's history, and undo_change restores the plotline, its plot points, and those links. Confirm with the user before deleting.",
+      access: "write",
+      destructive: true,
+      idempotent: true,
+      input: z.object({ plotlineSlug: slugArg("plotline") }),
+    },
+    async ({ plotlineSlug }) => {
+      await storyboard.deletePlotline(
+        ctx.projectId,
+        plotlineSlug,
+        auditContextFromMcp(ctx),
+      );
+      return textResult(`Deleted plotline "${plotlineSlug}".`);
+    },
+  );
+
+  reg.tool(
     "create_plot_point",
     {
       title: "Create plot point",
@@ -248,6 +300,27 @@ export function registerStoryboardTools(
   );
 
   reg.tool(
+    "delete_plot_point",
+    {
+      title: "Delete plot point",
+      description:
+        "Delete one plot point from its plotline. The scene, timeline event, and entities it linked to are kept, and the other plot points keep their sequence numbers. The delete is recorded in the world's history, and undo_change restores the plot point with its links. Confirm with the user before deleting.",
+      access: "write",
+      destructive: true,
+      idempotent: true,
+      input: z.object({ plotPointId: idArg("plot point (from get_plotline)") }),
+    },
+    async ({ plotPointId }) => {
+      await storyboard.deletePlotPoint(
+        ctx.projectId,
+        plotPointId,
+        auditContextFromMcp(ctx),
+      );
+      return textResult(`Deleted plot point ${plotPointId}.`);
+    },
+  );
+
+  reg.tool(
     "create_work",
     {
       title: "Create work",
@@ -289,6 +362,56 @@ export function registerStoryboardTools(
   );
 
   reg.tool(
+    "update_work",
+    {
+      title: "Update work",
+      description:
+        "Partially update a work's title, synopsis, status, or manuscript publishing. Only the fields you pass change; renaming changes the work's slug (the response has the current one). publishManuscript true shows the prose of the work's scenes on the world's public wiki, so confirm with the user before turning it on.",
+      access: "write",
+      references: "Work",
+      idempotent: true,
+      input: z.object({
+        workSlug: slugArg("work"),
+        title: z.string().min(1).max(200).optional(),
+        synopsis: z.string().optional(),
+        status: z.enum(WORK_STATUS).optional(),
+        publishManuscript: z
+          .boolean()
+          .optional()
+          .describe("Show the scenes' manuscript text on the public wiki"),
+      }),
+    },
+    async ({ workSlug, ...dto }) =>
+      storyboard.updateWork(
+        ctx.projectId,
+        workSlug,
+        dto as UpdateWorkDto,
+        auditContextFromMcp(ctx),
+      ),
+  );
+
+  reg.tool(
+    "delete_work",
+    {
+      title: "Delete work",
+      description:
+        "Delete a work together with all of its chapters and scenes, including the scenes' manuscript text. Plot points linked to those scenes are kept but unlinked from them. The delete is recorded in the world's history, and undo_change restores the work, its chapters and scenes, and those links. Confirm with the user before deleting.",
+      access: "write",
+      destructive: true,
+      idempotent: true,
+      input: z.object({ workSlug: slugArg("work") }),
+    },
+    async ({ workSlug }) => {
+      await storyboard.deleteWork(
+        ctx.projectId,
+        workSlug,
+        auditContextFromMcp(ctx),
+      );
+      return textResult(`Deleted work "${workSlug}".`);
+    },
+  );
+
+  reg.tool(
     "create_chapter",
     {
       title: "Create chapter",
@@ -316,6 +439,52 @@ export function registerStoryboardTools(
         } as CreateChapterDto,
         auditContextFromMcp(ctx),
       );
+    },
+  );
+
+  reg.tool(
+    "update_chapter",
+    {
+      title: "Update chapter",
+      description:
+        "Partially update a chapter's title, notes, or sequenceNumber. sequenceNumber changes only this chapter's position number; the other chapters keep theirs, so use reorder_chapters to put a whole work in a new order. Pass null for notes to clear them.",
+      access: "write",
+      references: "Chapter",
+      idempotent: true,
+      input: z.object({
+        chapterId: idArg("chapter (from get_work)"),
+        title: z.string().min(1).max(200).optional(),
+        sequenceNumber: z.number().int().min(0).optional(),
+        notes: z.string().nullable().optional(),
+      }),
+    },
+    async ({ chapterId, ...dto }) =>
+      storyboard.updateChapter(
+        ctx.projectId,
+        chapterId,
+        dto as UpdateChapterDto,
+        auditContextFromMcp(ctx),
+      ),
+  );
+
+  reg.tool(
+    "delete_chapter",
+    {
+      title: "Delete chapter",
+      description:
+        "Delete a chapter together with all of its scenes, including their manuscript text. Plot points linked to those scenes are kept but unlinked from them, and the other chapters keep their sequence numbers. The delete is recorded in the world's history, and undo_change restores the chapter, its scenes, and those links. Confirm with the user before deleting.",
+      access: "write",
+      destructive: true,
+      idempotent: true,
+      input: z.object({ chapterId: idArg("chapter (from get_work)") }),
+    },
+    async ({ chapterId }) => {
+      await storyboard.deleteChapter(
+        ctx.projectId,
+        chapterId,
+        auditContextFromMcp(ctx),
+      );
+      return textResult(`Deleted chapter ${chapterId}.`);
     },
   );
 
@@ -399,6 +568,27 @@ export function registerStoryboardTools(
         dto as UpdateSceneDto,
         auditContextFromMcp(ctx),
       ),
+  );
+
+  reg.tool(
+    "delete_scene",
+    {
+      title: "Delete scene",
+      description:
+        "Delete a scene, including its manuscript text. Plot points linked to it are kept but unlinked from it, and the other scenes keep their sequence numbers. The delete is recorded in the world's history, and undo_change restores the scene with its text and links. Confirm with the user before deleting.",
+      access: "write",
+      destructive: true,
+      idempotent: true,
+      input: z.object({ sceneId: idArg("scene (from list_scenes)") }),
+    },
+    async ({ sceneId }) => {
+      await storyboard.deleteScene(
+        ctx.projectId,
+        sceneId,
+        auditContextFromMcp(ctx),
+      );
+      return textResult(`Deleted scene ${sceneId}.`);
+    },
   );
 
   reg.tool(

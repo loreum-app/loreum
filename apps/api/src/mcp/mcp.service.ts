@@ -165,6 +165,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       projects: this.projectsService,
       entityTypes: this.entityTypesService,
       builtInTypes: this.builtInTypesService,
+      tags: this.tagsService,
     });
     registerStyleGuideTools(reg, ctx, this.styleGuideService);
     registerEntityTools(

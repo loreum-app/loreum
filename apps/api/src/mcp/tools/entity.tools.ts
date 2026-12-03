@@ -224,6 +224,29 @@ function shapeEntity<T extends { entityTags?: { tag: { name: string } }[] }>(
   return { ...rest, tags: entityTags?.map((t) => t.tag.name) ?? [] };
 }
 
+/** An organization and its members by name, for the membership tools. */
+function shapeMembers(org: {
+  slug: string;
+  name: string;
+  organization: {
+    members: {
+      role: string | null;
+      character: { entity: { slug: string; name: string } };
+    }[];
+  } | null;
+}) {
+  return {
+    organization: { slug: org.slug, name: org.name },
+    members: (org.organization?.members ?? [])
+      .map((m) => ({
+        slug: m.character.entity.slug,
+        name: m.character.entity.name,
+        role: m.role,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
 const CONFIGURABLE_ENTITY_TYPES = [
   "CHARACTER",
   "LOCATION",
@@ -368,7 +391,7 @@ export function registerEntityTools(
     {
       title: "Delete entity",
       description:
-        "Permanently delete an entity and its relationships, tag links, and timeline/lore links. Irreversible; confirm with the user before calling.",
+        "Delete an entity together with its relationships, tag links, gallery, other names, organization memberships, and its links to timeline events, lore articles, plot points, and scenes (including point-of-view appearances). Scenes and plot points set at it as their location are kept but unlinked, and the child organizations of a deleted organization become top-level. The delete is recorded in the world's history, and undo_change restores the entity with all of those links. Confirm with the user before deleting.",
       access: "write",
       destructive: true,
       idempotent: true,
@@ -382,6 +405,60 @@ export function registerEntityTools(
       );
       return textResult(`Deleted entity "${entitySlug}".`);
     },
+  );
+
+  reg.tool(
+    "add_org_member",
+    {
+      title: "Add organization member",
+      description:
+        "Make a character a member of an organization, optionally with a role. Both are addressed by entity slug (list_entities with type ORGANIZATION or CHARACTER). Returns the organization's members.",
+      access: "write",
+      input: z.object({
+        organizationSlug: slugArg("organization"),
+        characterSlug: slugArg("character"),
+        role: z
+          .string()
+          .max(200)
+          .optional()
+          .describe("Role within the organization, e.g. founder, spy"),
+      }),
+    },
+    async ({ organizationSlug, characterSlug, role }) =>
+      shapeMembers(
+        await entities.addOrgMember(
+          ctx.projectId,
+          organizationSlug,
+          characterSlug,
+          role,
+          auditContextFromMcp(ctx),
+        ),
+      ),
+  );
+
+  reg.tool(
+    "remove_org_member",
+    {
+      title: "Remove organization member",
+      description:
+        "Take a character out of an organization. Both entities are kept. The change is recorded in the world's history, and undo_change restores the membership with its role. Confirm with the user before removing. Returns the organization's remaining members.",
+      access: "write",
+      destructive: true,
+      idempotent: true,
+      input: z.object({
+        organizationSlug: slugArg("organization"),
+        characterSlug: slugArg("character"),
+      }),
+    },
+    async ({ organizationSlug, characterSlug }) =>
+      shapeMembers(
+        await entities.removeOrgMember(
+          ctx.projectId,
+          organizationSlug,
+          characterSlug,
+          auditContextFromMcp(ctx),
+        ),
+      ),
   );
 
   // ── Entity field schema tools ──

@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
@@ -15,6 +19,7 @@ export class TagsService {
 
   async create(projectId: string, dto: CreateTagDto, audit?: AuditContext) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
+      await this.assertNameFree(tx, projectId, dto.name);
       const tag = await tx.tag.create({
         data: { projectId, name: dto.name, color: dto.color },
       });
@@ -56,6 +61,9 @@ export class TagsService {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const tag = await this.findByName(projectId, name, tx);
       const before = await ledger.capture(projectId, "Tag", tag.id, "update");
+      if (dto.name !== undefined && dto.name !== tag.name) {
+        await this.assertNameFree(tx, projectId, dto.name);
+      }
 
       const data: Record<string, unknown> = {};
       if (dto.name !== undefined) data.name = dto.name;
@@ -72,6 +80,21 @@ export class TagsService {
       });
       return updated;
     });
+  }
+
+  /**
+   * Checked before writing so a taken name is a clear conflict, and so a
+   * caller's surrounding transaction is not aborted by a unique violation.
+   * A concurrent create can still win the race; the unique index stops it.
+   */
+  private async assertNameFree(db: Tx, projectId: string, name: string) {
+    const clash = await db.tag.findUnique({
+      where: { projectId_name: { projectId, name } },
+      select: { id: true },
+    });
+    if (clash) {
+      throw new ConflictException(`A tag called "${name}" already exists.`);
+    }
   }
 
   async delete(projectId: string, name: string, audit?: AuditContext) {
