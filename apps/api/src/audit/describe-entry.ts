@@ -331,6 +331,8 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     timelineEnd: short("Timeline end"),
     timelineLabelPrefix: short("Date prefix"),
     timelineLabelSuffix: short("Date suffix"),
+    timelineBeforeZeroPrefix: short("Date prefix before zero"),
+    timelineBeforeZeroSuffix: short("Date suffix before zero"),
     creditKind: short("Credit", CREDIT_KIND),
     creditName: short("Credit name"),
     creditUrl: short("Credit link"),

@@ -188,6 +188,10 @@ model Project {
   timelineEnd         Float?
   timelineLabelPrefix String?
   timelineLabelSuffix String?
+  /// Custom calendars only. When either is set, values below zero are shown
+  /// by their absolute value with these instead, e.g. "19 BBY" for -19.
+  timelineBeforeZeroPrefix String?
+  timelineBeforeZeroSuffix String?
 
   creditKind WorldCreditKind @default(NONE)
   /// Set only when creditKind is CUSTOM.

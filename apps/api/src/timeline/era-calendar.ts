@@ -216,7 +216,7 @@ export function shiftEventDates(
   event: EventDates,
   amount: number,
   unit: EraShiftUnit,
-  labels: { prefix: string | null; suffix: string | null },
+  labels: CalendarLabels,
 ): EventDates | null {
   if (unit === "value") {
     if (event.dateValue === null) return null;
@@ -224,11 +224,11 @@ export function shiftEventDates(
     const endDateValue =
       event.endDateValue === null ? null : event.endDateValue + amount;
     return {
-      date: customDateLabel(dateValue, labels.prefix, labels.suffix),
+      date: customDateLabel(dateValue, labels),
       dateValue,
       endDate:
         event.endDate !== null && endDateValue !== null
-          ? customDateLabel(endDateValue, labels.prefix, labels.suffix)
+          ? customDateLabel(endDateValue, labels)
           : event.endDate,
       endDateValue,
     };
@@ -245,11 +245,49 @@ export function shiftEventDates(
   };
 }
 
-/** The display label for a custom-calendar value, e.g. "Year 402 AR". */
-export function customDateLabel(
-  value: number,
-  prefix: string | null,
-  suffix: string | null,
-): string {
-  return `${prefix ?? ""}${Math.round(value)}${suffix ?? ""}`;
+/** The labels a custom calendar puts around its numbers. */
+export interface CalendarLabels {
+  prefix: string | null;
+  suffix: string | null;
+  /**
+   * Used for values below zero when either is set; such a value is then
+   * written as its absolute value ("19 BBY" for -19). When both are null,
+   * negative values keep the minus sign and the regular labels.
+   */
+  beforeZeroPrefix: string | null;
+  beforeZeroSuffix: string | null;
+}
+
+/**
+ * The display label for a custom-calendar value, e.g. "Year 402 AR" or
+ * "19 BBY". Whole numbers are written as they are, others to at most one
+ * decimal place (the gantt chart moves events in tenths when asked). The web
+ * app writes the same labels (lib/timeline-dates.ts).
+ */
+export function customDateLabel(value: number, labels: CalendarLabels): string {
+  const tenths = Math.round(value * 10) / 10;
+  // Avoids "-0" for values that round to zero from below.
+  const text = String(tenths === 0 ? 0 : tenths);
+  const beforeZero =
+    tenths < 0 &&
+    (labels.beforeZeroPrefix !== null || labels.beforeZeroSuffix !== null);
+  if (beforeZero) {
+    return `${labels.beforeZeroPrefix ?? ""}${text.slice(1)}${labels.beforeZeroSuffix ?? ""}`;
+  }
+  return `${labels.prefix ?? ""}${text}${labels.suffix ?? ""}`;
+}
+
+/** A project's calendar labels, from its stored columns. */
+export function calendarLabels(project: {
+  timelineLabelPrefix: string | null;
+  timelineLabelSuffix: string | null;
+  timelineBeforeZeroPrefix: string | null;
+  timelineBeforeZeroSuffix: string | null;
+}): CalendarLabels {
+  return {
+    prefix: project.timelineLabelPrefix,
+    suffix: project.timelineLabelSuffix,
+    beforeZeroPrefix: project.timelineBeforeZeroPrefix,
+    beforeZeroSuffix: project.timelineBeforeZeroSuffix,
+  };
 }

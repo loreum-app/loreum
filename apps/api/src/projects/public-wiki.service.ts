@@ -15,6 +15,7 @@ import {
   publicEntityNamesInclude,
   publicEntityNameView,
 } from "../entities/entity-names";
+import { calendarLabels, timelineMode } from "../timeline/era-calendar";
 
 /*
  * Read models for the public wiki. Everything here is readable by anyone with
@@ -333,6 +334,12 @@ export class PublicWikiService {
       credit: worldCredit(creditSource, (id) => this.imageUrls.urlFor(id)),
       types,
       counts: { lore, events, eras, relationships, plotlines, works },
+      // The wiki labels custom-calendar dates from their values, so they
+      // follow the calendar's current labels.
+      calendar: {
+        mode: timelineMode(project.timelineMode),
+        ...calendarLabels(project),
+      },
     };
   }
 

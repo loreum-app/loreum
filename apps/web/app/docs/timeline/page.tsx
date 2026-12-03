@@ -38,9 +38,16 @@ export default function TimelineDocsPage() {
         ]}
       />
       <P>
-        On the chart you can drag an event to move it and drag its edges to
-        resize it. Events also appear on the pages of the entities linked to
-        them.
+        On the chart you can double-click an era&apos;s section, or choose{" "}
+        <Ui>New event</Ui>, to add an event, then name it in the card that
+        opens. Drag an event to move it, and drag the ends of a span to change
+        its start and end. A selected point has a handle you can drag right to
+        make it a span. Moves snap to whole years, or to finer steps while you
+        hold <Ui>Alt</Ui>. The card edits the name, era, significance, dates,
+        and description, and saves as you type. <Ui>Ctrl</Ui> + <Ui>Z</Ui>{" "}
+        undoes moves, edits, and deletes, and <Ui>Ctrl</Ui> + <Ui>Shift</Ui> +{" "}
+        <Ui>Z</Ui> redoes them. Events also appear on the pages of the entities
+        linked to them.
       </P>
 
       <H2 id="eras">Eras</H2>
@@ -61,7 +68,10 @@ export default function TimelineDocsPage() {
       <P>
         A numbered scale for worlds that don&apos;t count years the way ours
         does. Set a start value, an end value, and an optional label prefix and
-        suffix, so year 1182 can read as <Ui>Year 1182 AR</Ui>.
+        suffix, so year 1182 can read as <Ui>Year 1182 AR</Ui>. To count earlier
+        years down from zero, set a prefix or suffix before zero: with the
+        suffix <Ui>ABY</Ui> and the suffix before zero <Ui>BBY</Ui>, -19 reads
+        as <Ui>19 BBY</Ui> and 4 as <Ui>4 ABY</Ui>.
       </P>
 
       <H2 id="ai">From an AI client</H2>
@@ -79,7 +89,7 @@ export default function TimelineDocsPage() {
           </>,
           <>
             <Code>update_timeline_config</Code> sets the calendar mode, the
-            start and end, and the label prefix and suffix.
+            start and end, and the label prefixes and suffixes.
           </>,
           <>
             <Code>get_project</Code> returns a date guide that tells the client

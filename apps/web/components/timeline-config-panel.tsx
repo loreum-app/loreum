@@ -41,6 +41,18 @@ export function TimelineConfigPanel({
   );
   const [prefix, setPrefix] = useState(config.timelineLabelPrefix ?? "");
   const [suffix, setSuffix] = useState(config.timelineLabelSuffix ?? "");
+  const [beforeZeroPrefix, setBeforeZeroPrefix] = useState(
+    config.timelineBeforeZeroPrefix ?? "",
+  );
+  const [beforeZeroSuffix, setBeforeZeroSuffix] = useState(
+    config.timelineBeforeZeroSuffix ?? "",
+  );
+  const draftLabels = {
+    timelineLabelPrefix: prefix || null,
+    timelineLabelSuffix: suffix || null,
+    timelineBeforeZeroPrefix: beforeZeroPrefix || null,
+    timelineBeforeZeroSuffix: beforeZeroSuffix || null,
+  };
 
   const handleSave = async () => {
     setSaving(true);
@@ -56,6 +68,10 @@ export function TimelineConfigPanel({
             timelineEnd: end ? parseFloat(end) : null,
             timelineLabelPrefix: mode === "custom" ? prefix || null : null,
             timelineLabelSuffix: mode === "custom" ? suffix || null : null,
+            timelineBeforeZeroPrefix:
+              mode === "custom" ? beforeZeroPrefix || null : null,
+            timelineBeforeZeroSuffix:
+              mode === "custom" ? beforeZeroSuffix || null : null,
           }),
         },
       );
@@ -204,12 +220,40 @@ export function TimelineConfigPanel({
                 className="h-8 w-24 text-sm"
               />
             </div>
+            <div className="space-y-1">
+              <Label htmlFor="tl-before-prefix" className="text-xs">
+                Prefix before zero
+              </Label>
+              <Input
+                id="tl-before-prefix"
+                value={beforeZeroPrefix}
+                onChange={(e) => setBeforeZeroPrefix(e.target.value)}
+                className="h-8 w-24 text-sm"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="tl-before-suffix" className="text-xs">
+                Suffix before zero
+              </Label>
+              <Input
+                id="tl-before-suffix"
+                value={beforeZeroSuffix}
+                onChange={(e) => setBeforeZeroSuffix(e.target.value)}
+                placeholder=" BCE"
+                className="h-8 w-24 text-sm"
+              />
+            </div>
           </div>
           <p className="text-xs text-muted-foreground">
             Define a numeric range for your world&apos;s timeline. Events use
-            values within this range.
-            {(prefix || suffix) && start
-              ? ` Dates display as "${prefix}${start}${suffix}".`
+            values within this range. Set a prefix or suffix before zero to
+            count earlier years down from zero, such as 19 BBY before 4 ABY.
+            {start && !Number.isNaN(parseFloat(start))
+              ? ` Dates display as "${customDateLabel(parseFloat(start), draftLabels)}"${
+                  end && !Number.isNaN(parseFloat(end))
+                    ? ` to "${customDateLabel(parseFloat(end), draftLabels)}"`
+                    : ""
+                }.`
               : ""}
           </p>
         </>

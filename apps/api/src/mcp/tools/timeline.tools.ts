@@ -154,16 +154,15 @@ export function registerTimelineTools(
       const existing = await deps.timeline.findAllByProject(ctx.projectId);
       const sortOrder =
         input.sortOrder ?? (existing.at(-1)?.sortOrder ?? 0) + 1;
-      return shapeEvent(
-        await deps.timeline.create(
-          ctx.projectId,
-          {
-            ...input,
-            sortOrder,
-          } as CreateTimelineEventDto,
-          auditContextFromMcp(ctx),
-        ),
+      const { event } = await deps.timeline.create(
+        ctx.projectId,
+        {
+          ...input,
+          sortOrder,
+        } as CreateTimelineEventDto,
+        auditContextFromMcp(ctx),
       );
+      return shapeEvent(event);
     },
   );
 
@@ -182,15 +181,15 @@ export function registerTimelineTools(
         ...eventFields,
       }),
     },
-    async ({ eventId, ...updates }) =>
-      shapeEvent(
-        await deps.timeline.update(
-          ctx.projectId,
-          eventId,
-          updates as UpdateTimelineEventDto,
-          auditContextFromMcp(ctx),
-        ),
-      ),
+    async ({ eventId, ...updates }) => {
+      const { event } = await deps.timeline.update(
+        ctx.projectId,
+        eventId,
+        updates as UpdateTimelineEventDto,
+        auditContextFromMcp(ctx),
+      );
+      return shapeEvent(event);
+    },
   );
 
   reg.tool(
@@ -281,7 +280,7 @@ export function registerTimelineTools(
     {
       title: "Update timeline calendar",
       description:
-        'Set the world\'s calendar. mode "standard" uses real-world dates, and start and end are the calendar years the timeline shows. mode "custom" uses a numeric scale of your own, start and end bound it, and labelPrefix and labelSuffix turn a number into a date label (prefix "Year " and suffix " AE" show 35000 as "Year 35000 AE"). Only the fields you pass change; null clears one. Changing the mode does not convert existing event dates. Returns the settings and the new dateGuide that get_project reports.',
+        'Set the world\'s calendar. mode "standard" uses real-world dates, and start and end are the calendar years the timeline shows. mode "custom" uses a numeric scale of your own, start and end bound it, and labelPrefix and labelSuffix turn a number into a date label (prefix "Year " and suffix " AE" show 35000 as "Year 35000 AE"). Set beforeZeroPrefix or beforeZeroSuffix to label values below zero by their absolute value instead (suffix " ABY" with beforeZeroSuffix " BBY" shows -19 as "19 BBY" and 4 as "4 ABY"); while both are null, -19 shows as "-19 ABY". Only the fields you pass change; null clears one. Changing the mode does not convert existing event dates. Returns the settings and the new dateGuide that get_project reports.',
       access: "write",
       idempotent: true,
       input: z.object({
@@ -308,9 +307,29 @@ export function registerTimelineTools(
           .nullable()
           .optional()
           .describe('Text after the number in custom mode, e.g. " AE"'),
+        beforeZeroPrefix: z
+          .string()
+          .max(50)
+          .nullable()
+          .optional()
+          .describe("Text before the number for values below zero"),
+        beforeZeroSuffix: z
+          .string()
+          .max(50)
+          .nullable()
+          .optional()
+          .describe('Text after the number for values below zero, e.g. " BBY"'),
       }),
     },
-    async ({ mode, start, end, labelPrefix, labelSuffix }) => {
+    async ({
+      mode,
+      start,
+      end,
+      labelPrefix,
+      labelSuffix,
+      beforeZeroPrefix,
+      beforeZeroSuffix,
+    }) => {
       const current = await deps.projects.findBySlug(
         ctx.projectSlug,
         ctx.ownerId,
@@ -331,6 +350,8 @@ export function registerTimelineTools(
           timelineEnd: end,
           timelineLabelPrefix: labelPrefix,
           timelineLabelSuffix: labelSuffix,
+          timelineBeforeZeroPrefix: beforeZeroPrefix,
+          timelineBeforeZeroSuffix: beforeZeroSuffix,
         },
         auditContextFromMcp(ctx),
       );
@@ -340,6 +361,8 @@ export function registerTimelineTools(
         end: saved.timelineEnd,
         labelPrefix: saved.timelineLabelPrefix,
         labelSuffix: saved.timelineLabelSuffix,
+        beforeZeroPrefix: saved.timelineBeforeZeroPrefix,
+        beforeZeroSuffix: saved.timelineBeforeZeroSuffix,
         dateGuide: timelineDateGuide(saved),
       };
     },

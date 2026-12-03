@@ -44,6 +44,8 @@ beforeEach(() => {
               timelineEnd: null,
               timelineLabelPrefix: null,
               timelineLabelSuffix: null,
+              timelineBeforeZeroPrefix: null,
+              timelineBeforeZeroSuffix: null,
             }
           : [],
       ),

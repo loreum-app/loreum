@@ -14,7 +14,9 @@ import {
   referenceSafeNameMessage,
 } from "../references/name-rules";
 import {
+  calendarLabels,
   customDateLabel,
+  type CalendarLabels,
   eventExtent,
   msToEraYear,
   parseIsoDate,
@@ -328,9 +330,12 @@ export async function prepareNames(
       timelineMode: true,
       timelineLabelPrefix: true,
       timelineLabelSuffix: true,
+      timelineBeforeZeroPrefix: true,
+      timelineBeforeZeroSuffix: true,
     },
   });
   const mode = timelineMode(project.timelineMode);
+  const labels = calendarLabels(project);
 
   const eventIds = [
     ...new Set(
@@ -372,7 +377,7 @@ export async function prepareNames(
     const check = (
       bound: EntityNameBoundInput | null | undefined,
       side: Side,
-    ) => checkBound(bound, side, name, mode, project, eventsById);
+    ) => checkBound(bound, side, name, mode, labels, eventsById);
     const start = check(input.start, "start");
     const end = check(input.end, "end");
     if (start && end && end.position < start.position) {
@@ -397,10 +402,7 @@ function checkBound(
   side: Side,
   name: string,
   mode: TimelineMode,
-  labels: {
-    timelineLabelPrefix: string | null;
-    timelineLabelSuffix: string | null;
-  },
+  labels: CalendarLabels,
   eventsById: Map<string, BoundEvent>,
 ): CheckedBound | null {
   if (!bound) return null;
@@ -439,13 +441,7 @@ function checkBound(
     }
     return {
       eventId: null,
-      date:
-        date ??
-        customDateLabel(
-          dateValue,
-          labels.timelineLabelPrefix,
-          labels.timelineLabelSuffix,
-        ),
+      date: date ?? customDateLabel(dateValue, labels),
       dateValue,
       position: dateValue,
     };

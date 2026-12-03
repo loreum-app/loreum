@@ -35,6 +35,29 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(path: string, options?: RequestInit): Promise<T> {
+  const res = await request(path, options);
+  if (res.status === 204) return undefined as T;
+  return res.json() as Promise<T>;
+}
+
+/**
+ * Like `api`, and also returns the history entry the write recorded, from the
+ * Loreum-History-Entry header, so the change can be undone with
+ * POST /projects/:slug/history/:id/undo. Null when the API names none.
+ */
+export async function apiWithHistoryEntry<T>(
+  path: string,
+  options?: RequestInit,
+): Promise<{ data: T; historyEntryId: string | null }> {
+  const res = await request(path, options);
+  const historyEntryId = res.headers.get("Loreum-History-Entry");
+  const data =
+    res.status === 204 ? (undefined as T) : ((await res.json()) as T);
+  return { data, historyEntryId };
+}
+
+/** Sends a request with the session's CSRF token; throws ApiError unless it succeeds. */
+async function request(path: string, options?: RequestInit): Promise<Response> {
   const csrfToken = getCsrfToken();
   // A FormData body needs the browser's multipart Content-Type, which carries
   // the boundary, so none is set for it.
@@ -68,8 +91,5 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
     }
     throw new ApiError(res.status, body, message);
   }
-
-  if (res.status === 204) return undefined as T;
-
-  return res.json() as Promise<T>;
+  return res;
 }

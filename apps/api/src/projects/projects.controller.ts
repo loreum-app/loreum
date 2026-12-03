@@ -100,6 +100,8 @@ export class ProjectsController {
       timelineEnd: project.timelineEnd,
       timelineLabelPrefix: project.timelineLabelPrefix,
       timelineLabelSuffix: project.timelineLabelSuffix,
+      timelineBeforeZeroPrefix: project.timelineBeforeZeroPrefix,
+      timelineBeforeZeroSuffix: project.timelineBeforeZeroSuffix,
     };
   }
 
@@ -115,6 +117,8 @@ export class ProjectsController {
       timelineEnd?: number;
       timelineLabelPrefix?: string;
       timelineLabelSuffix?: string;
+      timelineBeforeZeroPrefix?: string;
+      timelineBeforeZeroSuffix?: string;
     },
   ) {
     return this.projectsService.saveTimelineConfig(

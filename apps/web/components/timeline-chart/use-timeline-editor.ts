@@ -1,0 +1,354 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Era, Significance, TimelineEvent } from "@loreum/types";
+import { api, apiWithHistoryEntry, ApiError } from "@/lib/api";
+import {
+  EMPTY_STACKS,
+  dropLatestDone,
+  dropLatestUndone,
+  markRedone,
+  markUndone,
+  recordChange,
+  type ChartChange,
+  type UndoStacks,
+} from "@/lib/timeline-chart/undo";
+import {
+  placementPatch,
+  type ChartCalendar,
+  type EventDatesPatch,
+  type Placement,
+} from "@/lib/timeline-chart/calendar";
+
+/** A change to an event as the API takes it. An empty `eraSlug` clears the era. */
+export type EventUpdate = Partial<
+  EventDatesPatch & {
+    name: string;
+    description: string | null;
+    significance: Significance;
+    eraSlug: string;
+  }
+>;
+
+/** A message shown over the chart, with an optional action ("Undo"). */
+export interface ChartNotice {
+  id: number;
+  message: string;
+  tone: "info" | "error";
+  action?: { label: string; run: () => void };
+}
+
+/** What the chart needs to edit a world's timeline. */
+export interface TimelineEditing {
+  /** Creates a point or span, saves it, and resolves to the saved event. */
+  create: (
+    placement: Placement,
+    eraId: string | null,
+  ) => Promise<TimelineEvent | null>;
+  /** Shows the change at once and saves it in order with other changes. */
+  update: (eventId: string, update: EventUpdate) => void;
+  remove: (eventId: string) => void;
+  undo: () => void;
+  redo: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  notice: ChartNotice | null;
+  dismissNotice: () => void;
+}
+
+interface EditorOptions {
+  projectSlug: string;
+  calendar: ChartCalendar;
+  events: TimelineEvent[];
+  eras: Era[];
+  /** An event as saved (or as shown until its save finishes), with its era's range. */
+  onSaved: (event: TimelineEvent) => void;
+  onCreated: (event: TimelineEvent) => void;
+  onDeleted: (eventId: string) => void;
+  /** Reloads events and eras, after an undo or a failure leaves them unknown. */
+  onReload: () => void;
+}
+
+const NEW_EVENT_NAME = "New event";
+
+function failure(err: unknown, action: string): string {
+  return err instanceof ApiError && err.message
+    ? `Couldn't ${action}: ${err.message}`
+    : `Couldn't ${action}. Check your connection and try again.`;
+}
+
+/**
+ * Saves the chart's edits through the timeline API and keeps its undo and
+ * redo stacks. Requests run one at a time in the order the edits were made,
+ * so a quick move followed by a rename is saved in that order, and undo
+ * never overtakes a save.
+ */
+export function useTimelineEditor(options: EditorOptions): TimelineEditing {
+  const latest = useRef(options);
+  useEffect(() => {
+    latest.current = options;
+  });
+
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const enqueue = useCallback((task: () => Promise<void>) => {
+    queue.current = queue.current.then(task);
+  }, []);
+
+  // Updates sent or waiting, per event, re-applied over each save's response
+  // so a response never hides a newer change that is still on its way.
+  const pending = useRef(new Map<string, EventUpdate[]>());
+
+  const [stacks, setStacksState] = useState<UndoStacks>(EMPTY_STACKS);
+  const stacksRef = useRef(stacks);
+  const setStacks = useCallback((change: (s: UndoStacks) => UndoStacks) => {
+    stacksRef.current = change(stacksRef.current);
+    setStacksState(stacksRef.current);
+  }, []);
+
+  const [notice, setNotice] = useState<ChartNotice | null>(null);
+  const noticeId = useRef(0);
+  const notify = useCallback((next: Omit<ChartNotice, "id">) => {
+    noticeId.current += 1;
+    setNotice({ ...next, id: noticeId.current });
+  }, []);
+
+  /** An event with updates applied, as the chart shows it before the save returns. */
+  const applyUpdates = useCallback(
+    (event: TimelineEvent, updates: EventUpdate[]): TimelineEvent => {
+      let next = event;
+      for (const { eraSlug, ...fields } of updates) {
+        next = { ...next, ...fields };
+        if (eraSlug !== undefined) {
+          const era = latest.current.eras.find((e) => e.slug === eraSlug);
+          next = {
+            ...next,
+            eraId: era?.id ?? null,
+            era: era
+              ? {
+                  id: era.id,
+                  name: era.name,
+                  slug: era.slug,
+                  color: era.color,
+                  startDate: era.startDate,
+                  endDate: era.endDate,
+                }
+              : null,
+          };
+        }
+      }
+      return next;
+    },
+    [],
+  );
+
+  const update = useCallback(
+    (eventId: string, change: EventUpdate) => {
+      const current = latest.current.events.find((e) => e.id === eventId);
+      if (!current || Object.keys(change).length === 0) return;
+      const waiting = [...(pending.current.get(eventId) ?? []), change];
+      pending.current.set(eventId, waiting);
+      // Updates hold whole field values, so applying one twice is harmless.
+      latest.current.onSaved(applyUpdates(current, waiting));
+
+      enqueue(async () => {
+        const { projectSlug } = latest.current;
+        try {
+          const { data, historyEntryId } =
+            await apiWithHistoryEntry<TimelineEvent>(
+              `/projects/${projectSlug}/timeline/${eventId}`,
+              { method: "PATCH", body: JSON.stringify(change) },
+            );
+          const rest = (pending.current.get(eventId) ?? []).slice(1);
+          pending.current.set(eventId, rest);
+          latest.current.onSaved(applyUpdates(data, rest));
+          if (historyEntryId) {
+            setStacks((s) =>
+              recordChange(s, {
+                kind: "update",
+                eventId,
+                historyEntryId,
+                patch: change,
+              }),
+            );
+          }
+        } catch (err) {
+          pending.current.delete(eventId);
+          notify({
+            tone: "error",
+            message: failure(err, `save "${current.name}"`),
+          });
+          latest.current.onReload();
+        }
+      });
+    },
+    [applyUpdates, enqueue, notify, setStacks],
+  );
+
+  const create = useCallback(
+    (placement: Placement, eraId: string | null) =>
+      new Promise<TimelineEvent | null>((resolve) => {
+        enqueue(async () => {
+          const { projectSlug, calendar, events, eras } = latest.current;
+          const era = eras.find((e) => e.id === eraId);
+          const fields = {
+            name: NEW_EVENT_NAME,
+            significance: "moderate",
+            sortOrder: Math.max(0, ...events.map((e) => e.sortOrder)) + 1,
+            ...(era && { eraSlug: era.slug }),
+            ...placementPatch(placement, calendar),
+          };
+          try {
+            const { data, historyEntryId } =
+              await apiWithHistoryEntry<TimelineEvent>(
+                `/projects/${projectSlug}/timeline`,
+                { method: "POST", body: JSON.stringify(fields) },
+              );
+            latest.current.onCreated(data);
+            if (historyEntryId) {
+              setStacks((s) =>
+                recordChange(s, {
+                  kind: "create",
+                  eventId: data.id,
+                  historyEntryId,
+                  fields,
+                }),
+              );
+            }
+            resolve(data);
+          } catch (err) {
+            notify({ tone: "error", message: failure(err, "add the event") });
+            resolve(null);
+          }
+        });
+      }),
+    [enqueue, notify, setStacks],
+  );
+
+  const undo = useCallback(() => {
+    enqueue(async () => {
+      const change = stacksRef.current.done.at(-1);
+      if (!change) return;
+      try {
+        await api(
+          `/projects/${latest.current.projectSlug}/history/${change.historyEntryId}/undo`,
+          { method: "POST" },
+        );
+        setStacks(markUndone);
+        notify({ tone: "info", message: "Undone." });
+      } catch (err) {
+        setStacks(dropLatestDone);
+        notify({ tone: "error", message: failure(err, "undo that change") });
+      }
+      latest.current.onReload();
+    });
+  }, [enqueue, notify, setStacks]);
+
+  const remove = useCallback(
+    (eventId: string) => {
+      const current = latest.current.events.find((e) => e.id === eventId);
+      if (!current) return;
+      latest.current.onDeleted(eventId);
+      enqueue(async () => {
+        try {
+          const { historyEntryId } = await apiWithHistoryEntry<void>(
+            `/projects/${latest.current.projectSlug}/timeline/${eventId}`,
+            { method: "DELETE" },
+          );
+          if (historyEntryId) {
+            setStacks((s) =>
+              recordChange(s, { kind: "delete", eventId, historyEntryId }),
+            );
+          }
+          notify({
+            tone: "info",
+            message: "Deleted.",
+            action: historyEntryId ? { label: "Undo", run: undo } : undefined,
+          });
+        } catch (err) {
+          notify({
+            tone: "error",
+            message: failure(err, `delete "${current.name}"`),
+          });
+          latest.current.onReload();
+        }
+      });
+    },
+    [enqueue, notify, setStacks, undo],
+  );
+
+  /** Makes an undone change again; history records it as a new entry. */
+  const redoChange = useCallback(
+    async (change: ChartChange): Promise<ChartChange> => {
+      const { projectSlug } = latest.current;
+      const base = `/projects/${projectSlug}/timeline`;
+      switch (change.kind) {
+        case "update": {
+          const { data, historyEntryId } =
+            await apiWithHistoryEntry<TimelineEvent>(
+              `${base}/${change.eventId}`,
+              {
+                method: "PATCH",
+                body: JSON.stringify(change.patch),
+              },
+            );
+          latest.current.onSaved(data);
+          return { ...change, historyEntryId: historyEntryId ?? "" };
+        }
+        case "delete": {
+          const { historyEntryId } = await apiWithHistoryEntry<void>(
+            `${base}/${change.eventId}`,
+            { method: "DELETE" },
+          );
+          latest.current.onDeleted(change.eventId);
+          return { ...change, historyEntryId: historyEntryId ?? "" };
+        }
+        case "create": {
+          const { data, historyEntryId } =
+            await apiWithHistoryEntry<TimelineEvent>(base, {
+              method: "POST",
+              body: JSON.stringify(change.fields),
+            });
+          latest.current.onCreated(data);
+          return {
+            ...change,
+            eventId: data.id,
+            historyEntryId: historyEntryId ?? "",
+          };
+        }
+      }
+    },
+    [],
+  );
+
+  const redo = useCallback(() => {
+    enqueue(async () => {
+      const change = stacksRef.current.undone.at(-1);
+      if (!change) return;
+      try {
+        const redone = await redoChange(change);
+        setStacks((s) =>
+          redone.historyEntryId ? markRedone(s, redone) : dropLatestUndone(s),
+        );
+        notify({ tone: "info", message: "Redone." });
+      } catch (err) {
+        setStacks(dropLatestUndone);
+        notify({ tone: "error", message: failure(err, "redo that change") });
+        latest.current.onReload();
+      }
+    });
+  }, [enqueue, notify, redoChange, setStacks]);
+
+  const dismissNotice = useCallback(() => setNotice(null), []);
+
+  return {
+    create,
+    update,
+    remove,
+    undo,
+    redo,
+    canUndo: stacks.done.length > 0,
+    canRedo: stacks.undone.length > 0,
+    notice,
+    dismissNotice,
+  };
+}

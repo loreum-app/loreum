@@ -65,6 +65,14 @@ export interface WikiOverview {
     plotlines: number;
     works: number;
   };
+  /** How the world's timeline dates are written; see the timeline-config endpoint. */
+  calendar: {
+    mode: "standard" | "custom";
+    prefix: string | null;
+    suffix: string | null;
+    beforeZeroPrefix: string | null;
+    beforeZeroSuffix: string | null;
+  };
 }
 
 export interface WikiEntityListItem extends WikiEntityRef {

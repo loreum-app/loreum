@@ -195,22 +195,24 @@ Project-scoped API tokens for third-party access.
 
 A worldbuilding project. The top-level container for all world data.
 
-| Field                 | Type            | Notes                                           |
-| --------------------- | --------------- | ----------------------------------------------- |
-| `id`                  | String (cuid)   | PK                                              |
-| `name`                | String          |                                                 |
-| `slug`                | String          | Unique, used in URLs                            |
-| `description`         | String? (Text)  |                                                 |
-| `visibility`          | Visibility enum | `PRIVATE`, `PUBLIC`, `UNLISTED`                 |
-| `ownerId`             | String          | FK -> User                                      |
-| `graphLayout`         | Json?           | Saved node positions for knowledge graph        |
-| `timelineMode`        | String          | `"standard"` (calendar) or `"custom"` (numeric) |
-| `timelineStart`       | Float?          | Viewport/range start                            |
-| `timelineEnd`         | Float?          | Viewport/range end                              |
-| `timelineLabelPrefix` | String?         | e.g. "" for standard, "Year " for custom        |
-| `timelineLabelSuffix` | String?         | e.g. " BBY", " AR"                              |
-| `createdAt`           | DateTime        |                                                 |
-| `updatedAt`           | DateTime        |                                                 |
+| Field                      | Type            | Notes                                                       |
+| -------------------------- | --------------- | ----------------------------------------------------------- |
+| `id`                       | String (cuid)   | PK                                                          |
+| `name`                     | String          |                                                             |
+| `slug`                     | String          | Unique, used in URLs                                        |
+| `description`              | String? (Text)  |                                                             |
+| `visibility`               | Visibility enum | `PRIVATE`, `PUBLIC`, `UNLISTED`                             |
+| `ownerId`                  | String          | FK -> User                                                  |
+| `graphLayout`              | Json?           | Saved node positions for knowledge graph                    |
+| `timelineMode`             | String          | `"standard"` (calendar) or `"custom"` (numeric)             |
+| `timelineStart`            | Float?          | Viewport/range start                                        |
+| `timelineEnd`              | Float?          | Viewport/range end                                          |
+| `timelineLabelPrefix`      | String?         | e.g. "" for standard, "Year " for custom                    |
+| `timelineLabelSuffix`      | String?         | e.g. " ABY", " AR"                                          |
+| `timelineBeforeZeroPrefix` | String?         | Custom calendars: prefix for values below zero              |
+| `timelineBeforeZeroSuffix` | String?         | Custom calendars: suffix for values below zero, e.g. " BBY" |
+| `createdAt`                | DateTime        |                                                             |
+| `updatedAt`                | DateTime        |                                                             |
 
 **Relations:** Entity[], EntitySchema[], Relationship[], TimelineEvent[], LoreArticle[], Tag[], Era[], Map[], Plotline[], Work[]
 **Indexes:** `ownerId`

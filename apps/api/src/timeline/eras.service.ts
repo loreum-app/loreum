@@ -18,6 +18,7 @@ import { generateUniqueSlug } from "../common/utils/slug";
 import { timelineEventInclude } from "./timeline.service";
 import { withDisplayNames } from "../entities/entity-names";
 import {
+  calendarLabels,
   EraShiftUnit,
   shiftEraYear,
   shiftEventDates,
@@ -178,6 +179,8 @@ export class ErasService {
           timelineMode: true,
           timelineLabelPrefix: true,
           timelineLabelSuffix: true,
+          timelineBeforeZeroPrefix: true,
+          timelineBeforeZeroSuffix: true,
         },
       });
       const mode = timelineMode(project.timelineMode);
@@ -246,10 +249,12 @@ export class ErasService {
       });
 
       for (const event of events) {
-        const dates = shiftEventDates(event, dto.amount, dto.unit, {
-          prefix: project.timelineLabelPrefix,
-          suffix: project.timelineLabelSuffix,
-        });
+        const dates = shiftEventDates(
+          event,
+          dto.amount,
+          dto.unit,
+          calendarLabels(project),
+        );
         if (!dates) continue;
         await tx.timelineEvent.update({ where: { id: event.id }, data: dates });
         await ledger.record({
