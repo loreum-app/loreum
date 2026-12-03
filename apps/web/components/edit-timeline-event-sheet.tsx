@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { confirmDiscard, useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { api, ApiError } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
@@ -31,6 +32,31 @@ import {
   isoDateToPickerValue,
   type TimelineConfig,
 } from "@/lib/timeline-dates";
+
+/** The form's fields as the event stores them, for the unsaved-changes check. */
+interface EventSheetFields {
+  name: string;
+  date: string;
+  endDate: string;
+  dateValue: string;
+  endDateValue: string;
+  description: string;
+  significance: string;
+  eraSlug: string;
+}
+
+function storedFields(event: TimelineEvent): EventSheetFields {
+  return {
+    name: event.name,
+    date: event.date,
+    endDate: event.endDate ?? "",
+    dateValue: event.dateValue != null ? String(event.dateValue) : "",
+    endDateValue: event.endDateValue != null ? String(event.endDateValue) : "",
+    description: event.description ?? "",
+    significance: event.significance,
+    eraSlug: event.era?.slug ?? "",
+  };
+}
 
 interface EditTimelineEventSheetProps {
   open: boolean;
@@ -64,20 +90,51 @@ export function EditTimelineEventSheet({
   const [eras, setEras] = useState<Era[]>([]);
   const [config, setConfig] = useState<TimelineConfig | null>(null);
 
+  const stored = event && storedFields(event);
+  const fields = {
+    name,
+    date,
+    endDate,
+    dateValue,
+    endDateValue,
+    description,
+    significance,
+    eraSlug,
+  };
+  const dirty =
+    stored !== null && JSON.stringify(fields) !== JSON.stringify(stored);
+
+  const resetFields = (from: EventSheetFields) => {
+    setName(from.name);
+    setDate(from.date);
+    setEndDate(from.endDate);
+    setDateValue(from.dateValue);
+    setEndDateValue(from.endDateValue);
+    setDescription(from.description);
+    setSignificance(from.significance);
+    setEraSlug(from.eraSlug);
+  };
+
   useEffect(() => {
-    if (event) {
-      setName(event.name);
-      setDate(event.date);
-      setEndDate(event.endDate ?? "");
-      setDateValue(event.dateValue != null ? String(event.dateValue) : "");
-      setEndDateValue(
-        event.endDateValue != null ? String(event.endDateValue) : "",
-      );
-      setDescription(event.description ?? "");
-      setSignificance(event.significance);
-      setEraSlug(event.era?.slug ?? "");
-    }
+    if (event) resetFields(storedFields(event));
   }, [event]);
+
+  useUnsavedChangesGuard(open && dirty, () => {
+    if (stored) resetFields(stored);
+  });
+
+  /** Closes the sheet, asking first when the form has unsaved changes. */
+  const handleOpenChange = (next: boolean) => {
+    if (next || !dirty) {
+      onOpenChange(next);
+      return;
+    }
+    void confirmDiscard().then((discard) => {
+      if (!discard || !stored) return;
+      resetFields(stored);
+      onOpenChange(false);
+    });
+  };
 
   useEffect(() => {
     if (open) {
@@ -139,7 +196,7 @@ export function EditTimelineEventSheet({
   };
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={handleOpenChange}>
       <SheetContent>
         <SheetHeader>
           <SheetTitle>Edit timeline event</SheetTitle>

@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { DRAFT_STATUSES, formatWords } from "@/lib/storyboard";
+import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { clearDraft, readDraft, writeDraft } from "@/lib/manuscript-draft";
 import { LoadFailure } from "@/components/load-failure";
 import { InlineReferences } from "@/components/references/inline-references";
@@ -57,8 +58,8 @@ const OUTLINE_PANEL_KEY = "loreum:writing-outline-hidden";
  *
  * Saving is explicit (Save or Ctrl/Cmd+S, and before moving to another
  * scene), so each save is one entry in the project history that can be
- * undone. Unsaved text is kept in this browser until it is saved, and the
- * page warns before closing with unsaved changes. A save is refused if the
+ * undone. Unsaved text is kept in this browser until it is saved, and
+ * leaving the page with unsaved changes asks first. A save is refused if the
  * scene's text changed elsewhere since it was loaded.
  */
 export default function WriteScenePage() {
@@ -166,12 +167,10 @@ export default function WriteScenePage() {
     return () => window.clearTimeout(timer);
   }, [scene, dirty, text, baseHash]);
 
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  // Leaving the page asks first; Discard drops the text kept in this browser.
+  useUnsavedChangesGuard(dirty, () => {
+    if (scene) clearDraft(scene.id);
+  });
 
   const save = useCallback(async (): Promise<boolean> => {
     if (!scene) return false;

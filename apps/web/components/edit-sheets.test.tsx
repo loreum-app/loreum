@@ -1,0 +1,162 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Era, TimelineEvent } from "@loreum/types";
+import { api } from "@/lib/api";
+import type { TimelineConfig } from "@/lib/timeline-dates";
+import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
+import { EditEraSheet } from "./edit-era-sheet";
+import { EditTimelineEventSheet } from "./edit-timeline-event-sheet";
+
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  api: vi.fn(),
+}));
+
+const CONFIG: TimelineConfig = {
+  timelineMode: "custom",
+  timelineStart: null,
+  timelineEnd: null,
+  timelineLabelPrefix: "Year ",
+  timelineLabelSuffix: null,
+  timelineBeforeZeroPrefix: null,
+  timelineBeforeZeroSuffix: null,
+};
+
+const AGE_OF_SALT: Era = {
+  id: "era-1",
+  name: "Age of Salt",
+  slug: "age-of-salt",
+  description: null,
+  color: "#7a7a7a",
+  startDate: 0,
+  endDate: 200,
+  sortOrder: 0,
+};
+
+const FOUNDING: TimelineEvent = {
+  id: "event-1",
+  projectId: "project-1",
+  name: "Founding of Saltmere",
+  description: null,
+  date: "Year 100",
+  dateValue: 100,
+  endDate: null,
+  endDateValue: null,
+  sortOrder: 1,
+  periodStart: null,
+  periodEnd: null,
+  significance: "major",
+  eraId: null,
+  era: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  entities: [],
+};
+
+beforeEach(() => {
+  vi.mocked(api).mockReset();
+  // The event sheet loads eras, the calendar, and backlinks; there are none.
+  vi.mocked(api).mockImplementation(async (path: string) =>
+    path.endsWith("/timeline-config")
+      ? CONFIG
+      : path.endsWith("/timeline/eras") || path.includes("/backlinks?")
+        ? []
+        : {},
+  );
+});
+
+function unload(): boolean {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+async function answer(choice: "Stay" | "Discard") {
+  const dialog = await screen.findByRole("dialog", {
+    name: "Discard changes?",
+  });
+  await act(async () => {
+    fireEvent.click(within(dialog).getByRole("button", { name: choice }));
+  });
+}
+
+describe("EditEraSheet", () => {
+  function renderSheet() {
+    const onOpenChange = vi.fn();
+    render(
+      <>
+        <EditEraSheet
+          era={AGE_OF_SALT}
+          open
+          onOpenChange={onOpenChange}
+          projectSlug="reach"
+          config={CONFIG}
+          onUpdated={() => {}}
+          onDeleted={() => {}}
+        />
+        <UnsavedChangesDialog />
+      </>,
+    );
+    return { onOpenChange };
+  }
+
+  it("closes without asking when nothing changed", () => {
+    const { onOpenChange } = renderSheet();
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+    expect(onOpenChange.mock.calls).toEqual([[false]]);
+    expect(unload()).toBe(false);
+  });
+
+  it("asks before closing with changes, and closes only on Discard", async () => {
+    const { onOpenChange } = renderSheet();
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+      target: { value: "Age of Brine" },
+    });
+    expect(unload()).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await answer("Stay");
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(
+      "Age of Brine",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await answer("Discard");
+    expect(onOpenChange.mock.calls).toEqual([[false]]);
+  });
+});
+
+describe("EditTimelineEventSheet", () => {
+  it("asks before closing with changes, and closes only on Discard", async () => {
+    const onOpenChange = vi.fn();
+    render(
+      <>
+        <EditTimelineEventSheet
+          open
+          onOpenChange={onOpenChange}
+          projectSlug="reach"
+          event={FOUNDING}
+          onUpdated={() => {}}
+          onDeleted={() => {}}
+        />
+        <UnsavedChangesDialog />
+      </>,
+    );
+    expect(unload()).toBe(false);
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+      target: { value: "Saltmere founded" },
+    });
+    expect(unload()).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await answer("Stay");
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await answer("Discard");
+    expect(onOpenChange.mock.calls).toEqual([[false]]);
+  });
+});

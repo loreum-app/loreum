@@ -43,11 +43,12 @@ export default function TimelineDocsPage() {
         opens. Drag an event to move it, and drag the ends of a span to change
         its start and end. A selected point has a handle you can drag right to
         make it a span. Moves snap to whole years, or to finer steps while you
-        hold <Ui>Alt</Ui>. The card edits the name, era, significance, dates,
-        and description, and saves as you type. <Ui>Ctrl</Ui> + <Ui>Z</Ui>{" "}
-        undoes moves, edits, and deletes, and <Ui>Ctrl</Ui> + <Ui>Shift</Ui> +{" "}
-        <Ui>Z</Ui> redoes them. Events also appear on the pages of the entities
-        linked to them.
+        hold <Ui>Alt</Ui>. Choose <Ui>Edit</Ui> in the card to change the name,
+        dates, era, significance, and description, then <Ui>Save</Ui> or{" "}
+        <Ui>Cancel</Ui>. While the card is open for editing, its event cannot be
+        dragged. <Ui>Ctrl</Ui> + <Ui>Z</Ui> undoes moves, saved edits, and
+        deletes, and <Ui>Ctrl</Ui> + <Ui>Shift</Ui> + <Ui>Z</Ui> redoes them.
+        Events also appear on the pages of the entities linked to them.
       </P>
 
       <H2 id="eras">Eras</H2>

@@ -16,6 +16,7 @@ import {
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { EraFormFields, eraRequest, useEraForm } from "@/components/era-form";
 import type { TimelineConfig } from "@/lib/timeline-dates";
+import { confirmDiscard, useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 
 /**
  * Edits or deletes an era. The form reads the era on mount, so give the sheet
@@ -39,6 +40,23 @@ export function EditEraSheet({
   onDeleted: (era: Era) => void;
 }) {
   const form = useEraForm(era);
+  // The values as last saved, for the unsaved-changes check.
+  const [stored, setStored] = useState(form.values);
+  const dirty = JSON.stringify(form.values) !== JSON.stringify(stored);
+  useUnsavedChangesGuard(open && dirty, () => form.set(stored));
+
+  /** Closes the sheet, asking first when the form has unsaved changes. */
+  const handleOpenChange = (next: boolean) => {
+    if (next || !dirty) {
+      onOpenChange(next);
+      return;
+    }
+    void confirmDiscard().then((discard) => {
+      if (!discard) return;
+      form.set(stored);
+      onOpenChange(false);
+    });
+  };
   const [saving, setSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +75,7 @@ export function EditEraSheet({
         `/projects/${projectSlug}/timeline/eras/${era.slug}`,
         { method: "PATCH", body: JSON.stringify(request.body) },
       );
+      setStored(form.values);
       onUpdated(updated);
       onOpenChange(false);
     } catch (err) {
@@ -79,7 +98,7 @@ export function EditEraSheet({
   };
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={handleOpenChange}>
       <SheetContent>
         <form onSubmit={handleSave} className="flex h-full flex-col">
           <SheetHeader>

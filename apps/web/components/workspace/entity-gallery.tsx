@@ -34,6 +34,7 @@ import {
   updateGalleryImage,
   uploadImage,
 } from "@/lib/images";
+import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { cn } from "@/lib/utils";
 
 // Each bracket overlays the frame's 1px border and shares its corner radius,
@@ -127,6 +128,15 @@ export function EntityGallery({
     repositioning && repositioning.imageId === shown?.imageId
       ? repositioning.crop
       : null;
+  // Leaving the page with a moved, unsaved position asks first.
+  useUnsavedChangesGuard(
+    Boolean(
+      shown &&
+      cropDraft &&
+      (cropDraft.x !== shown.crop.x || cropDraft.y !== shown.crop.y),
+    ),
+    () => setRepositioning(null),
+  );
   // The gallery frame crops only pictures close to its 3:4 shape (others are
   // shown whole); square avatars crop anything that isn't square.
   const frameCrops = Boolean(

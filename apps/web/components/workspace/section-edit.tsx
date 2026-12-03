@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Pencil } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 import { ApiError } from "@/lib/api";
+import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { cn } from "@/lib/utils";
 import { WorkspaceSection } from "./section";
 
@@ -14,8 +15,8 @@ import { WorkspaceSection } from "./section";
  * - Ctrl+S, Cmd+S, and Ctrl+Enter save the section that has focus; Escape
  *   cancels it when nothing has changed.
  * - While a section has unsaved changes, its values are kept in localStorage
- *   under its draft key, and leaving the page asks for confirmation. A stored
- *   draft reopens its section with the draft's values the next time the
+ *   under its draft key, and leaving the page asks first (see
+ *   useUnsavedChangesGuard). A stored draft reopens its section with the draft's values the next time the
  *   section mounts.
  */
 
@@ -97,70 +98,6 @@ function matchesShape<T>(template: T, candidate: unknown): candidate is T {
 
 function sameValues(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
-}
-
-// ── Leaving with unsaved changes ──
-// One listener pair serves every dirty section on the page, so leaving asks
-// once however many sections have changes.
-
-const LEAVE_MESSAGE = "You have unsaved changes. Leave this page?";
-const unsavedSections = new Set<string>();
-
-function warnBeforeUnload(event: BeforeUnloadEvent) {
-  event.preventDefault();
-  // Older browsers show the prompt only when returnValue is set.
-  event.returnValue = "";
-}
-
-/**
- * Asks before an in-app link navigates away. The Next.js router has no
- * navigation event to cancel, so this runs in the capture phase, before the
- * Link's own click handler, and stops the click when the user stays.
- */
-function confirmLinkNavigation(event: MouseEvent) {
-  if (
-    event.defaultPrevented ||
-    event.button !== 0 ||
-    event.metaKey ||
-    event.ctrlKey ||
-    event.shiftKey ||
-    event.altKey
-  ) {
-    return;
-  }
-  const target = event.target;
-  if (!(target instanceof Element)) return;
-  const anchor = target.closest("a[href]");
-  if (!(anchor instanceof HTMLAnchorElement)) return;
-  if (anchor.target && anchor.target !== "_self") return;
-  if (anchor.hasAttribute("download")) return;
-  const url = new URL(anchor.href, window.location.href);
-  if (url.origin !== window.location.origin) return;
-  // In-page anchors such as the contents list do not leave the page.
-  if (
-    url.pathname === window.location.pathname &&
-    url.search === window.location.search
-  ) {
-    return;
-  }
-  if (window.confirm(LEAVE_MESSAGE)) return;
-  event.preventDefault();
-  event.stopPropagation();
-}
-
-function markUnsaved(key: string): () => void {
-  if (unsavedSections.size === 0) {
-    window.addEventListener("beforeunload", warnBeforeUnload);
-    document.addEventListener("click", confirmLinkNavigation, true);
-  }
-  unsavedSections.add(key);
-  return () => {
-    unsavedSections.delete(key);
-    if (unsavedSections.size === 0) {
-      window.removeEventListener("beforeunload", warnBeforeUnload);
-      document.removeEventListener("click", confirmLinkNavigation, true);
-    }
-  };
 }
 
 // ── The hook ──
@@ -247,11 +184,6 @@ export function useSectionEdit<T>({
   }, [editing, dirty, draftKey, values]);
 
   useEffect(() => {
-    if (!dirty) return;
-    return markUnsaved(draftKey);
-  }, [dirty, draftKey]);
-
-  useEffect(() => {
     const target = focusOnRender.current;
     focusOnRender.current = null;
     if (target === "button") editButton.current?.focus();
@@ -280,6 +212,9 @@ export function useSectionEdit<T>({
     focusOnRender.current = "button";
     setEditing(false);
   }, [draftKey]);
+
+  // Leaving the page asks first; Discard closes the form and drops its draft.
+  useUnsavedChangesGuard(dirty, close);
 
   const save = useCallback(async () => {
     if (saving || !editing) return;

@@ -457,6 +457,25 @@ describe("EntityGallery", () => {
       ).toHaveStyle({ objectPosition: "50% 50%" });
       expect(fetchMock).not.toHaveBeenCalled();
     });
+
+    it("asks before the page unloads only while a moved position is unsaved", () => {
+      vi.stubGlobal("fetch", vi.fn());
+      renderGallery([cloneWars], true);
+      const unload = () => {
+        const event = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+
+      fireEvent.click(screen.getByRole("button", { name: "Reposition" }));
+      expect(unload()).toBe(false);
+
+      dragAvatarDown(8);
+      expect(unload()).toBe(true);
+
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(unload()).toBe(false);
+    });
   });
 
   it("shows the new order right away and saves it when the shown image moves later", async () => {
