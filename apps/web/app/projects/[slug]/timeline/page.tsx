@@ -131,6 +131,23 @@ export default function TimelinePage() {
     }));
   };
 
+  /** Takes a moved era's range and its moved events. */
+  const handleEraShifted = (
+    moved: Pick<Era, "id" | "startDate" | "endDate">,
+    movedEvents: TimelineEvent[],
+  ) => {
+    const byId = new Map(movedEvents.map((event) => [event.id, event]));
+    update((prev) => ({
+      ...prev,
+      eras: prev.eras.map((era) =>
+        era.id === moved.id
+          ? { ...era, startDate: moved.startDate, endDate: moved.endDate }
+          : era,
+      ),
+      events: prev.events.map((event) => byId.get(event.id) ?? event),
+    }));
+  };
+
   const handleEraDeleted = (era: Era) => {
     update((prev) => ({
       ...prev,
@@ -234,6 +251,7 @@ export default function TimelinePage() {
                 }))
               }
               onDeleted={handleEventDeleted}
+              onEraShifted={handleEraShifted}
               onReload={reload}
             />
           </>
@@ -304,6 +322,7 @@ function EditableTimelineChart({
   onSaved,
   onCreated,
   onDeleted,
+  onEraShifted,
   onReload,
   ref,
 }: {
@@ -316,6 +335,10 @@ function EditableTimelineChart({
   onSaved: (event: TimelineEvent) => void;
   onCreated: (event: TimelineEvent) => void;
   onDeleted: (id: string) => void;
+  onEraShifted: (
+    era: Pick<Era, "id" | "startDate" | "endDate">,
+    events: TimelineEvent[],
+  ) => void;
   onReload: () => void;
 }) {
   const editing = useTimelineEditor({
@@ -326,6 +349,7 @@ function EditableTimelineChart({
     onSaved,
     onCreated,
     onDeleted,
+    onEraShifted,
     onReload,
   });
   return (

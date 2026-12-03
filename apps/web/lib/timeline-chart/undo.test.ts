@@ -73,6 +73,23 @@ describe("undo stacks", () => {
     });
   });
 
+  it("redoes an era move as one change, with the entry its redo recorded", () => {
+    const eraMove: ChartChange = {
+      kind: "shiftEra",
+      eraId: "galactic-civil-war",
+      historyEntryId: "entry-6",
+      shift: { amount: 2, unit: "value" },
+    };
+    const undone = markUndone(
+      recordChange(recordChange(EMPTY_STACKS, move), eraMove),
+    );
+    const redone: ChartChange = { ...eraMove, historyEntryId: "entry-7" };
+    expect(markRedone(undone, redone)).toEqual({
+      done: [move, redone],
+      undone: [],
+    });
+  });
+
   it("forgets a change that history refused to undo", () => {
     const stacks = recordChange(recordChange(EMPTY_STACKS, move), rename);
     expect(dropLatestDone(stacks)).toEqual({ done: [move], undone: [] });

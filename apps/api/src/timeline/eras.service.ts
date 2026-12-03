@@ -19,6 +19,7 @@ import { timelineEventInclude } from "./timeline.service";
 import {
   calendarLabels,
   EraShiftUnit,
+  roundCustomValue,
   shiftEraYear,
   shiftEventDates,
   TimelineMode,
@@ -163,7 +164,8 @@ export class ErasService {
    * Moves an era and every event in it by the same amount, as one operation:
    * undoing the era's entry moves them all back. Events with no position on
    * the project's calendar (see shiftEventDates) keep their dates. Returns the
-   * moved era and the events in it.
+   * moved era, the events in it, and the era's history entry, which opens the
+   * operation (null without an audit context).
    */
   async shift(
     projectId: string,
@@ -229,7 +231,7 @@ export class ErasService {
 
       const shiftBound = (value: number) =>
         dto.unit === "value"
-          ? value + dto.amount
+          ? roundCustomValue(value + dto.amount)
           : shiftEraYear(value, dto.amount, dto.unit);
       const moved = await tx.era.update({
         where: { id: era.id },
@@ -273,6 +275,7 @@ export class ErasService {
           orderBy: { sortOrder: "asc" },
           include: timelineEventInclude,
         }),
+        historyEntryId: ledger.entryIdFor("Era", era.id) ?? null,
       };
     });
   }

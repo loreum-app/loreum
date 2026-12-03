@@ -266,13 +266,15 @@ export function registerTimelineTools(
           ),
       }),
     },
-    async ({ eraSlug, amount, unit }) =>
-      deps.eras.shift(
+    async ({ eraSlug, amount, unit }) => {
+      const { era, events } = await deps.eras.shift(
         ctx.projectId,
         eraSlug,
         { amount, unit },
         auditContextFromMcp(ctx),
-      ),
+      );
+      return { era, events };
+    },
   );
 
   reg.tool(

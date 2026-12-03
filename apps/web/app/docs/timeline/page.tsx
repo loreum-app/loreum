@@ -71,6 +71,14 @@ export default function TimelineDocsPage() {
         along the top of the chart so every event sits in its historical
         context.
       </P>
+      <P>
+        To move an era and all its events together, drag its header row or its
+        band along the top of the chart. Moves snap to whole years, or to finer
+        steps while you hold <Ui>Alt</Ui>, and a label shows the new range and
+        how far it moves. Press <Ui>Esc</Ui> to cancel a move. Clicking the
+        header opens the era&apos;s settings, and <Ui>Ctrl</Ui> + <Ui>Z</Ui>{" "}
+        moves the era and its events back in one step.
+      </P>
 
       <H2 id="calendars">Calendars</H2>
       <P>
