@@ -205,6 +205,28 @@ function roundTenths(value: number): number {
 }
 
 /**
+ * A dragged distance (chart units) as an amount of snap units: whole years,
+ * months, or days in standard mode, and whole values or tenths in custom
+ * mode. Never -0, so a drag back to its start reads as no move.
+ */
+export function snapAmount(distance: number, unit: SnapUnit): number {
+  const amount =
+    unit === "whole"
+      ? Math.round(distance)
+      : unit === "tenth"
+        ? roundTenths(distance)
+        : Math.round(
+            distance /
+              (unit === "year"
+                ? YEAR_MS
+                : unit === "month"
+                  ? MONTH_MS
+                  : DAY_MS),
+          );
+  return amount || 0;
+}
+
+/**
  * Moves a position by a dragged distance, rounded to whole snap units. In
  * standard mode the date moves by calendar units (see shiftLocalDate), so
  * 31 January moved by a month is the end of February.
@@ -214,17 +236,14 @@ export function shiftPosition(
   distance: number,
   unit: SnapUnit,
 ): number {
+  const amount = snapAmount(distance, unit);
   switch (unit) {
     case "whole":
-      return value + Math.round(distance);
+      return value + amount;
     case "tenth":
-      return roundTenths(value + roundTenths(distance));
-    case "year":
-      return shiftLocalDate(value, Math.round(distance / YEAR_MS), "year");
-    case "month":
-      return shiftLocalDate(value, Math.round(distance / MONTH_MS), "month");
-    case "day":
-      return shiftLocalDate(value, Math.round(distance / DAY_MS), "day");
+      return roundTenths(value + amount);
+    default:
+      return shiftLocalDate(value, amount, unit);
   }
 }
 

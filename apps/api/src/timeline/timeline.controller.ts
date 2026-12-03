@@ -20,14 +20,9 @@ import { AuthUser } from "../auth/types/jwt.types";
 import { ProjectsService } from "../projects/projects.service";
 import { TimelineService } from "./timeline.service";
 import { auditContextFromUser } from "../audit/audit.types";
-import { HISTORY_ENTRY_HEADER } from "../audit/history-entry-header";
+import { setHistoryEntryHeader } from "../audit/history-entry-header";
 import { CreateTimelineEventDto } from "./dto/create-timeline-event.dto";
 import { UpdateTimelineEventDto } from "./dto/update-timeline-event.dto";
-
-/** Names the history entry a write recorded, so the client can undo it. */
-function setHistoryEntry(res: Response, historyEntryId: string | null) {
-  if (historyEntryId) res.setHeader(HISTORY_ENTRY_HEADER, historyEntryId);
-}
 
 @ApiTags("Timeline")
 @Controller("projects/:projectSlug/timeline")
@@ -53,7 +48,7 @@ export class TimelineController {
       dto,
       auditContextFromUser(user),
     );
-    setHistoryEntry(res, historyEntryId);
+    setHistoryEntryHeader(res, historyEntryId);
     return event;
   }
 
@@ -99,7 +94,7 @@ export class TimelineController {
       dto,
       auditContextFromUser(user),
     );
-    setHistoryEntry(res, historyEntryId);
+    setHistoryEntryHeader(res, historyEntryId);
     return event;
   }
 
@@ -118,6 +113,6 @@ export class TimelineController {
       id,
       auditContextFromUser(user),
     );
-    setHistoryEntry(res, historyEntryId);
+    setHistoryEntryHeader(res, historyEntryId);
   }
 }

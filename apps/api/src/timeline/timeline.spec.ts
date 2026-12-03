@@ -478,6 +478,45 @@ describe("Timeline (integration)", () => {
     });
   });
 
+  it("names an era move's history entry in a response header, and undoing that entry moves the era and its events back", async () => {
+    await useCustomCalendar();
+    const era = await createEra({
+      name: "The Ember Years",
+      startDate: 610,
+      endDate: 1010,
+    });
+    const event = await createEvent({
+      name: "First Spark",
+      date: "Year 650 AR",
+      dateValue: 650,
+      eraSlug: era.slug,
+    });
+
+    const res = await call("post", `/timeline/eras/${era.slug}/shift`)
+      .send({ amount: 2.5, unit: "value" })
+      .expect(200);
+
+    const entryId = res.headers["loreum-history-entry"];
+    expect(entryId).toBe((await latestEntry("Era", era.id)).id);
+    expect(Object.keys(res.body).sort()).toEqual(["era", "events"]);
+    expect(await eventDates(event.id)).toEqual({
+      date: "Year 652.5 AR",
+      dateValue: 652.5,
+      endDate: null,
+      endDateValue: null,
+    });
+
+    await call("post", `/history/${entryId}/undo`).expect(200);
+
+    expect(await eraRange(era.slug)).toEqual({ startDate: 610, endDate: 1010 });
+    expect(await eventDates(event.id)).toEqual({
+      date: "Year 650 AR",
+      dateValue: 650,
+      endDate: null,
+      endDateValue: null,
+    });
+  });
+
   it("moves a standard-calendar era by months, clamping event days to shorter months", async () => {
     const era = await createEra({
       name: "Winter Campaign",
