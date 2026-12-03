@@ -19,6 +19,7 @@ import { timelineEventInclude } from "./timeline.service";
 import {
   calendarLabels,
   EraShiftUnit,
+  roundCustomValue,
   shiftEraYear,
   shiftEventDates,
   TimelineMode,
@@ -230,7 +231,7 @@ export class ErasService {
 
       const shiftBound = (value: number) =>
         dto.unit === "value"
-          ? value + dto.amount
+          ? roundCustomValue(value + dto.amount)
           : shiftEraYear(value, dto.amount, dto.unit);
       const moved = await tx.era.update({
         where: { id: era.id },

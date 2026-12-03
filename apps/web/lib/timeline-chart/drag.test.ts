@@ -57,6 +57,17 @@ describe("dragging an event", () => {
     });
   });
 
+  it("moves a fractional custom date by whole years without floating-point noise", () => {
+    expect(
+      savedAfterDrag({ start: 0.57, end: null }, "move", 1.2, "whole"),
+    ).toEqual({
+      date: "1.6 ABY",
+      dateValue: 1.57,
+      endDate: null,
+      endDateValue: null,
+    });
+  });
+
   it("moves in tenths for finer steps", () => {
     expect(
       savedAfterDrag({ start: 4, end: null }, "move", 0.44, "tenth"),

@@ -230,7 +230,7 @@ Save timeline configuration.
 
 **Body:** `{ timelineMode?, timelineStart?, timelineEnd?, timelineLabelPrefix?, timelineLabelSuffix?, timelineBeforeZeroPrefix?, timelineBeforeZeroSuffix? }`
 
-In a custom calendar, a value is labeled `prefix + value + suffix`, with whole values as they are and others to one decimal place. When `timelineBeforeZeroPrefix` or `timelineBeforeZeroSuffix` is set, a value below zero is labeled by its absolute value with those instead: with the suffix `" ABY"` and the before-zero suffix `" BBY"`, -19 is `19 BBY` and 4 is `4 ABY`. While both are null, -19 is `-19 ABY`. The API writes these labels when it moves an era's events.
+In a custom calendar, a value is labeled `prefix + value + suffix`, with whole values as they are and others to one decimal place. When `timelineBeforeZeroPrefix` or `timelineBeforeZeroSuffix` is set, a value below zero is labeled by its absolute value with those instead: with the suffix `" ABY"` and the before-zero suffix `" BBY"`, -19 is `19 BBY` and 4 is `4 ABY`. While both are null, -19 is `-19 ABY`. The API writes these labels when it moves an era's events. Event `dateValue` and `endDateValue`, and the values an era move computes, are stored rounded to six decimal places, so floating-point noise such as `4.699999999999999` is stored as `4.7`.
 
 ---
 

@@ -517,6 +517,60 @@ describe("Timeline (integration)", () => {
     });
   });
 
+  it("stores clean values when an era is moved by tenths several times", async () => {
+    await useCustomCalendar();
+    const era = await createEra({
+      name: "Short Thaw",
+      startDate: 4.6,
+      endDate: 5.6,
+    });
+    const event = await createEvent({
+      name: "First Bloom",
+      date: "Year 4.6 AR",
+      dateValue: 4.6,
+      endDate: "Year 5.1 AR",
+      endDateValue: 5.1,
+      eraSlug: era.slug,
+    });
+
+    for (let i = 0; i < 3; i++) {
+      await call("post", `/timeline/eras/${era.slug}/shift`)
+        .send({ amount: 0.1, unit: "value" })
+        .expect(200);
+    }
+
+    expect(await eraRange(era.slug)).toEqual({ startDate: 4.9, endDate: 5.9 });
+    expect(await eventDates(event.id)).toEqual({
+      date: "Year 4.9 AR",
+      dateValue: 4.9,
+      endDate: "Year 5.4 AR",
+      endDateValue: 5.4,
+    });
+  });
+
+  it("stores a clean value when a client sends an event moved by a tenth with floating-point noise", async () => {
+    await useCustomCalendar();
+    const event = await createEvent({
+      name: "First Bloom",
+      date: "Year 4.6 AR",
+      dateValue: 4.6,
+    });
+    // What a client computes for 4.6 moved by 0.1, before any rounding.
+    const moved = 4.6 + 0.1;
+    expect(moved).not.toBe(4.7);
+
+    await call("patch", `/timeline/${event.id}`)
+      .send({ date: "Year 4.7 AR", dateValue: moved, endDateValue: moved + 1 })
+      .expect(200);
+
+    expect(await eventDates(event.id)).toEqual({
+      date: "Year 4.7 AR",
+      dateValue: 4.7,
+      endDate: null,
+      endDateValue: 5.7,
+    });
+  });
+
   it("moves a standard-calendar era by months, clamping event days to shorter months", async () => {
     const era = await createEra({
       name: "Winter Campaign",

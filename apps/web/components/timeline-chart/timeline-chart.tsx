@@ -75,6 +75,7 @@ import {
   shiftedEventDates,
   type EraShift,
 } from "@/lib/timeline-chart/era-shift";
+import { dragTooltipPosition } from "@/lib/timeline-chart/tooltip";
 import { useMediaQuery, useTextWidth } from "./browser-hooks";
 import { ChartEventItem } from "./chart-event";
 import { EventCard } from "./event-card";
@@ -1228,26 +1229,18 @@ export function TimelineChart({
         )}
 
         {drag && dragged && (
-          <div
-            role="status"
-            className="pointer-events-none fixed z-50 rounded-md border bg-popover px-2 py-1 font-mono text-xs text-popover-foreground shadow-md"
-            style={{ left: drag.clientX + 14, top: drag.clientY + 18 }}
-          >
+          <DragTooltip x={drag.clientX} y={drag.clientY}>
             {dragged.dateText}
-          </div>
+          </DragTooltip>
         )}
 
         {eraDrag && draggedEra && (
-          <div
-            role="status"
-            className="pointer-events-none fixed z-50 rounded-md border bg-popover px-2 py-1 font-mono text-xs text-popover-foreground shadow-md"
-            style={{ left: eraDrag.clientX + 14, top: eraDrag.clientY + 18 }}
-          >
+          <DragTooltip x={eraDrag.clientX} y={eraDrag.clientY}>
             <div>{formatEraRange(boundsOf(draggedEra), config)}</div>
             <div className="text-muted-foreground">
               {eraShiftLabel(eraDrag.shift)}
             </div>
-          </div>
+          </DragTooltip>
         )}
 
         {editing?.notice && (
@@ -1676,6 +1669,47 @@ function ListRow({
         {event.dateText}
       </span>
     </button>
+  );
+}
+
+/**
+ * The label that follows the pointer during a drag. It is measured after
+ * each render and placed inside the viewport (see dragTooltipPosition), and
+ * stays hidden until then so it never shows at the wrong place.
+ */
+function DragTooltip({
+  x,
+  y,
+  children,
+}: {
+  x: number;
+  y: number;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const { left, top } = dragTooltipPosition(
+      { x, y },
+      { width: element.offsetWidth, height: element.offsetHeight },
+      {
+        width: document.documentElement.clientWidth,
+        height: document.documentElement.clientHeight,
+      },
+    );
+    element.style.left = `${left}px`;
+    element.style.top = `${top}px`;
+    element.style.visibility = "visible";
+  });
+  return (
+    <div
+      ref={ref}
+      role="status"
+      className="pointer-events-none invisible fixed top-0 left-0 z-50 rounded-md border bg-popover px-2 py-1 font-mono text-xs whitespace-nowrap text-popover-foreground shadow-md"
+    >
+      {children}
+    </div>
   );
 }
 

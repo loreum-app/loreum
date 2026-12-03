@@ -4,6 +4,7 @@ import {
   eraYearToValue,
   formatIsoDate,
   parseIsoDate,
+  roundCustomValue,
   shiftLocalDate,
   timelineMode,
   type CalendarLabelConfig,
@@ -239,7 +240,8 @@ export function shiftPosition(
   const amount = snapAmount(distance, unit);
   switch (unit) {
     case "whole":
-      return value + amount;
+      // A fractional value can pick up noise (0.57 + 1 is 1.5699999999999998).
+      return roundCustomValue(value + amount);
     case "tenth":
       return roundTenths(value + amount);
     default:

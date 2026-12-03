@@ -4,6 +4,7 @@ import {
   eraYearToValue,
   formatIsoDate,
   parseIsoDate,
+  roundCustomValue,
   shiftLocalDate,
 } from "@/lib/timeline-dates";
 import {
@@ -19,7 +20,7 @@ import {
  * show the same result while the era is dragged, using the API's arithmetic
  * (era-calendar.ts): standard calendars move by whole years, months, or days,
  * with a day the target month lacks clamped to its last day, and custom
- * calendars add the amount to every value.
+ * calendars add the amount to every value, rounded as the API stores it.
  */
 
 /** How far an era is moved: an amount of `unit`s, as `snapAmount` measures it. */
@@ -57,6 +58,7 @@ export function shiftedEraBounds(
     switch (shift.unit) {
       case "whole":
       case "tenth":
+        return roundCustomValue(bound + shift.amount);
       case "year":
         // A year is a whole era-year number, so 2040 moves to 2043.
         return bound + shift.amount;
@@ -102,9 +104,11 @@ export function shiftedEventDates(
   const endDate = event.endDate ?? null;
   if (calendar.mode === "custom") {
     if (event.dateValue == null) return null;
-    const dateValue = event.dateValue + shift.amount;
+    const dateValue = roundCustomValue(event.dateValue + shift.amount);
     const endDateValue =
-      event.endDateValue == null ? null : event.endDateValue + shift.amount;
+      event.endDateValue == null
+        ? null
+        : roundCustomValue(event.endDateValue + shift.amount);
     return {
       date: customDateLabel(dateValue, calendar.labels),
       dateValue,

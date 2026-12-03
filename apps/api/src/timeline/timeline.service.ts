@@ -18,6 +18,7 @@ import {
   EraRange,
   EventDates,
   expandEraToContain,
+  roundCustomValue,
   timelineMode,
 } from "./era-calendar";
 
@@ -52,6 +53,15 @@ export const timelineEventInclude = {
     },
   },
 };
+
+/**
+ * A custom-calendar value as stored: clients compute moved values with
+ * floating-point arithmetic, so a value sent as 4.699999999999999 is stored
+ * as 4.7 (see roundCustomValue).
+ */
+function roundOptionalValue<T extends number | null | undefined>(value: T): T {
+  return (typeof value === "number" ? roundCustomValue(value) : value) as T;
+}
 
 /**
  * The history entry a write recorded for the event. Undoing it reverts the
@@ -91,9 +101,9 @@ export class TimelineService {
           name: dto.name,
           description: dto.description,
           date: dto.date,
-          dateValue: dto.dateValue,
+          dateValue: roundOptionalValue(dto.dateValue),
           endDate: dto.endDate,
-          endDateValue: dto.endDateValue,
+          endDateValue: roundOptionalValue(dto.endDateValue),
           sortOrder: dto.sortOrder,
           periodStart: dto.periodStart,
           periodEnd: dto.periodEnd,
@@ -181,9 +191,11 @@ export class TimelineService {
       if (dto.periodStart !== undefined) data.periodStart = dto.periodStart;
       if (dto.periodEnd !== undefined) data.periodEnd = dto.periodEnd;
       if (dto.significance !== undefined) data.significance = dto.significance;
-      if (dto.dateValue !== undefined) data.dateValue = dto.dateValue;
+      if (dto.dateValue !== undefined)
+        data.dateValue = roundOptionalValue(dto.dateValue);
       if (dto.endDate !== undefined) data.endDate = dto.endDate;
-      if (dto.endDateValue !== undefined) data.endDateValue = dto.endDateValue;
+      if (dto.endDateValue !== undefined)
+        data.endDateValue = roundOptionalValue(dto.endDateValue);
 
       // Only a change to where the event sits, or to which era it is in, can
       // move it out of its era; other edits leave the era alone even when

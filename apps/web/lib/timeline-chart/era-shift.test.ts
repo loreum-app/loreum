@@ -6,6 +6,7 @@ import {
   eraShiftRequest,
   shiftedEraBounds,
   shiftedEventDates,
+  type ShiftedEventDates,
 } from "./era-shift";
 
 const starWars = chartCalendar({
@@ -76,6 +77,15 @@ describe("an era's bounds after a shift", () => {
     ).toEqual({ startDate: -20, endDate: -17 });
   });
 
+  it("gives clean custom bounds after a move by a tenth", () => {
+    expect(
+      shiftedEraBounds(
+        { startDate: 4.6, endDate: 5.6 },
+        { amount: 0.1, unit: "tenth" },
+      ),
+    ).toEqual({ startDate: 4.7, endDate: 5.7 });
+  });
+
   it("keeps whole standard years whole", () => {
     expect(
       shiftedEraBounds(
@@ -128,6 +138,25 @@ describe("an event's dates after its era moves", () => {
       dateValue: -19.5,
       endDate: null,
       endDateValue: null,
+    });
+  });
+
+  it("gives clean values after three moves by a tenth, as the API stores them", () => {
+    const tenth = { amount: 0.1, unit: "tenth" } as const;
+    let dates: ShiftedEventDates = {
+      date: "4.6 ABY",
+      endDate: "5.1 ABY",
+      dateValue: 4.6,
+      endDateValue: 5.1,
+    };
+    for (let i = 0; i < 3; i++) {
+      dates = shiftedEventDates(dates, tenth, starWars)!;
+    }
+    expect(dates).toEqual({
+      date: "4.9 ABY",
+      dateValue: 4.9,
+      endDate: "5.4 ABY",
+      endDateValue: 5.4,
     });
   });
 
