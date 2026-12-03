@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Editor } from "@tiptap/core";
 import { api } from "@/lib/api";
+import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import WorkDetailPage from "./page";
 
 const router = { replace: vi.fn(), push: vi.fn() };
@@ -180,5 +181,66 @@ describe("work page", () => {
 
     expect(patches()).toEqual([[WORK_URL, { publishManuscript: true }]]);
     expect(screen.getByText("Manuscript published")).toBeInTheDocument();
+  });
+});
+
+describe("chapter form", () => {
+  beforeEach(() => {
+    const twoChapters = {
+      ...work,
+      chapters: [
+        ...work.chapters,
+        { id: "chapter-2", title: "High Tide", sequenceNumber: 2, notes: null },
+      ],
+    };
+    vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) =>
+      url === WORK_URL && !init?.method
+        ? Promise.resolve(twoChapters)
+        : serve(url, init)) as typeof api);
+  });
+
+  async function editChapter(title: string) {
+    fireEvent.click(
+      screen.getByRole("button", { name: `Actions for ${title}` }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Edit chapter" }),
+    );
+  }
+
+  async function answer(choice: "Stay" | "Discard") {
+    const dialog = await screen.findByRole("dialog", {
+      name: "Discard changes?",
+    });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: choice }));
+    });
+  }
+
+  it("asks before opening another chapter over unsaved edits", async () => {
+    render(
+      <>
+        <WorkDetailPage />
+        <UnsavedChangesDialog />
+      </>,
+    );
+    await screen.findByRole("heading", { level: 1, name: "The Drowned Bell" });
+
+    await editChapter("Chapter 1: Low Water");
+    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
+      target: { value: "Slack Water" },
+    });
+
+    await editChapter("Chapter 2: High Tide");
+    await answer("Stay");
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue(
+      "Slack Water",
+    );
+
+    await editChapter("Chapter 2: High Tide");
+    await answer("Discard");
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue(
+      "High Tide",
+    );
   });
 });

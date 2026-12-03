@@ -12,6 +12,7 @@ import {
 } from "@loreum/ui/dialog";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
+import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 
 /**
  * Asks for a category name, for creating or renaming a category. `onSubmit`
@@ -48,6 +49,8 @@ export function CategoryNameDialog({
     }
   }
 
+  const leave = useUnsavedChangesGuard(open && name !== initialName);
+
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!name.trim()) return;
@@ -67,7 +70,9 @@ export function CategoryNameDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!pending) onOpenChange(next);
+        if (pending) return;
+        if (next) onOpenChange(true);
+        else leave(() => onOpenChange(false));
       }}
     >
       <DialogContent>

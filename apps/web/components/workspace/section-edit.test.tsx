@@ -1,6 +1,7 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
+import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import { EditableSection, useSectionEdit } from "./section-edit";
 
 const DRAFT_KEY = "reach/entity-1/region";
@@ -233,8 +234,7 @@ describe("unsaved changes", () => {
     expect(unload()).toBe(false);
   });
 
-  it("stops a link to another page when the user chooses to stay", () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  it("asks in the app's dialog before a link leaves, and follows it on Discard without keeping a draft", async () => {
     const followed = vi.fn((e: React.MouseEvent) => e.preventDefault());
     render(
       <>
@@ -242,34 +242,23 @@ describe("unsaved changes", () => {
         <a href={TIMELINE_HREF} onClick={followed}>
           Timeline
         </a>
+        <UnsavedChangesDialog />
       </>,
     );
     openAndType("Saltmere Coast");
 
     fireEvent.click(screen.getByRole("link", { name: "Timeline" }));
-
-    expect(confirm.mock.calls).toEqual([
-      ["You have unsaved changes. Leave this page?"],
-    ]);
+    const dialog = await screen.findByRole("dialog", {
+      name: "Discard changes?",
+    });
     expect(followed).not.toHaveBeenCalled();
-  });
 
-  it("follows the link when the user confirms leaving", () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    const followed = vi.fn((e: React.MouseEvent) => e.preventDefault());
-    render(
-      <>
-        <RegionSection stored="The Reach" onSave={saved()} />
-        <a href={TIMELINE_HREF} onClick={followed}>
-          Timeline
-        </a>
-      </>,
-    );
-    openAndType("Saltmere Coast");
-
-    fireEvent.click(screen.getByRole("link", { name: "Timeline" }));
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Discard" }));
+    });
 
     expect(followed).toHaveBeenCalledTimes(1);
+    expect(window.localStorage.getItem(STORED_DRAFT_KEY)).toBeNull();
   });
 });
 

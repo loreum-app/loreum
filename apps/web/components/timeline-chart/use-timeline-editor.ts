@@ -52,8 +52,17 @@ export interface TimelineEditing {
     placement: Placement,
     eraId: string | null,
   ) => Promise<TimelineEvent | null>;
-  /** Shows the change at once and saves it in order with other changes. */
+  /**
+   * Shows the change at once and saves it in order with other changes, as
+   * one history entry and one undo step. A failure shows a notice.
+   */
   update: (eventId: string, update: EventUpdate) => void;
+  /**
+   * The same as `update`, for a form that reports its own failure: the
+   * promise resolves once the change is saved and rejects with the error
+   * when it is not, and no notice is shown.
+   */
+  save: (eventId: string, update: EventUpdate) => Promise<void>;
   remove: (eventId: string) => void;
   /**
    * Moves an era and all its events by the shift, shows the result at once,
@@ -163,47 +172,60 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
     [],
   );
 
+  const save = useCallback(
+    (eventId: string, change: EventUpdate) =>
+      new Promise<void>((resolve, reject) => {
+        const current = latest.current.events.find((e) => e.id === eventId);
+        if (!current || Object.keys(change).length === 0) {
+          resolve();
+          return;
+        }
+        const waiting = [...(pending.current.get(eventId) ?? []), change];
+        pending.current.set(eventId, waiting);
+        // Updates hold whole field values, so applying one twice is harmless.
+        latest.current.onSaved(applyUpdates(current, waiting));
+
+        enqueue(async () => {
+          const { projectSlug } = latest.current;
+          try {
+            const { data, historyEntryId } =
+              await apiWithHistoryEntry<TimelineEvent>(
+                `/projects/${projectSlug}/timeline/${eventId}`,
+                { method: "PATCH", body: JSON.stringify(change) },
+              );
+            const rest = (pending.current.get(eventId) ?? []).slice(1);
+            pending.current.set(eventId, rest);
+            latest.current.onSaved(applyUpdates(data, rest));
+            if (historyEntryId) {
+              setStacks((s) =>
+                recordChange(s, {
+                  kind: "update",
+                  eventId,
+                  historyEntryId,
+                  patch: change,
+                }),
+              );
+            }
+            resolve();
+          } catch (err) {
+            pending.current.delete(eventId);
+            latest.current.onReload();
+            reject(err);
+          }
+        });
+      }),
+    [applyUpdates, enqueue, setStacks],
+  );
+
   const update = useCallback(
     (eventId: string, change: EventUpdate) => {
-      const current = latest.current.events.find((e) => e.id === eventId);
-      if (!current || Object.keys(change).length === 0) return;
-      const waiting = [...(pending.current.get(eventId) ?? []), change];
-      pending.current.set(eventId, waiting);
-      // Updates hold whole field values, so applying one twice is harmless.
-      latest.current.onSaved(applyUpdates(current, waiting));
-
-      enqueue(async () => {
-        const { projectSlug } = latest.current;
-        try {
-          const { data, historyEntryId } =
-            await apiWithHistoryEntry<TimelineEvent>(
-              `/projects/${projectSlug}/timeline/${eventId}`,
-              { method: "PATCH", body: JSON.stringify(change) },
-            );
-          const rest = (pending.current.get(eventId) ?? []).slice(1);
-          pending.current.set(eventId, rest);
-          latest.current.onSaved(applyUpdates(data, rest));
-          if (historyEntryId) {
-            setStacks((s) =>
-              recordChange(s, {
-                kind: "update",
-                eventId,
-                historyEntryId,
-                patch: change,
-              }),
-            );
-          }
-        } catch (err) {
-          pending.current.delete(eventId);
-          notify({
-            tone: "error",
-            message: failure(err, `save "${current.name}"`),
-          });
-          latest.current.onReload();
-        }
+      const name =
+        latest.current.events.find((e) => e.id === eventId)?.name ?? "";
+      save(eventId, change).catch((err: unknown) => {
+        notify({ tone: "error", message: failure(err, `save "${name}"`) });
       });
     },
-    [applyUpdates, enqueue, notify, setStacks],
+    [notify, save],
   );
 
   const create = useCallback(
@@ -438,6 +460,7 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
   return {
     create,
     update,
+    save,
     remove,
     shiftEra,
     undo,

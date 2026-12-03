@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import { useDialogUnsavedChanges } from "@/lib/unsaved-changes";
 import type { Relationship } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
@@ -34,12 +35,14 @@ export function EditRelationshipDialog({
   onUpdated,
   onDeleted,
 }: EditRelationshipDialogProps) {
+  const guarded = useDialogUnsavedChanges(open, onOpenChange);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={guarded.onOpenChange}>
       <DialogContent>
         {open && relationship && (
           <RelationshipForm
             key={relationship.id}
+            onDirtyChange={guarded.onDirtyChange}
             projectSlug={projectSlug}
             relationship={relationship}
             onUpdated={onUpdated}
@@ -57,6 +60,7 @@ interface FormProps {
   relationship: Relationship;
   onUpdated: (relationship: Relationship) => void;
   onDeleted: (id: string) => void;
+  onDirtyChange: (dirty: boolean) => void;
   close: () => void;
 }
 
@@ -66,6 +70,7 @@ function RelationshipForm({
   relationship,
   onUpdated,
   onDeleted,
+  onDirtyChange,
   close,
 }: FormProps) {
   const [label, setLabel] = useState(relationship.label);
@@ -75,6 +80,14 @@ function RelationshipForm({
   const [submitting, setSubmitting] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const dirty =
+    label !== relationship.label ||
+    description !== (relationship.description ?? "");
+  useEffect(() => {
+    onDirtyChange(dirty);
+    return () => onDirtyChange(false);
+  }, [dirty, onDirtyChange]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -9,6 +9,7 @@ import type {
 } from "@loreum/types";
 import { useCustomTypes } from "@/lib/custom-types-context";
 import { api, ApiError } from "@/lib/api";
+import { useDialogUnsavedChanges } from "@/lib/unsaved-changes";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
@@ -143,6 +144,26 @@ function parseNumber(text: string): number | null | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
+/** What the user can change in the rows, for the unsaved-changes check. */
+function editedValues(rows: FieldRowState[]): string {
+  return JSON.stringify(
+    rows.map((row) => [
+      row.key,
+      row.label,
+      row.type,
+      row.options.map((o) => o.value),
+      row.required,
+      row.description,
+      row.section,
+      row.unit,
+      row.minText,
+      row.maxText,
+      row.stepText,
+      row.entityTypeId,
+    ]),
+  );
+}
+
 function toRow(field: FieldDefinition, rowId: number): FieldRowState {
   return {
     rowId,
@@ -235,11 +256,16 @@ export function EntityFieldSchemaDialog({
   onOpenChange,
   ...editorProps
 }: EntityFieldSchemaDialogProps) {
+  const guarded = useDialogUnsavedChanges(open, onOpenChange);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={guarded.onOpenChange}>
       <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
         {open && (
-          <SchemaEditor {...editorProps} close={() => onOpenChange(false)} />
+          <SchemaEditor
+            {...editorProps}
+            onDirtyChange={guarded.onDirtyChange}
+            close={() => onOpenChange(false)}
+          />
         )}
       </DialogContent>
     </Dialog>
@@ -251,11 +277,15 @@ function SchemaEditor({
   projectSlug,
   target,
   entityTypeLabel,
+  onDirtyChange,
   close,
 }: Omit<EntityFieldSchemaDialogProps, "open" | "onOpenChange"> & {
+  onDirtyChange: (dirty: boolean) => void;
   close: () => void;
 }) {
   const [rows, setRows] = useState<FieldRowState[]>([]);
+  // The rows as loaded, for the unsaved-changes check.
+  const [loadedValues, setLoadedValues] = useState(editedValues([]));
   const { types, upsert } = useCustomTypes();
   const customTypes = types ?? [];
   const [loading, setLoading] = useState(true);
@@ -280,11 +310,11 @@ function SchemaEditor({
     )
       .then((schema) => {
         if (stale) return;
-        setRows(
-          (Array.isArray(schema) ? schema : []).map((f) =>
-            toRow(f, nextRowId.current++),
-          ),
+        const loaded = (Array.isArray(schema) ? schema : []).map((f) =>
+          toRow(f, nextRowId.current++),
         );
+        setRows(loaded);
+        setLoadedValues(editedValues(loaded));
       })
       .catch((err) => {
         if (stale) return;
@@ -301,6 +331,12 @@ function SchemaEditor({
       stale = true;
     };
   }, [schemaPath, target.kind, attempt]);
+
+  const dirty = editedValues(rows) !== loadedValues;
+  useEffect(() => {
+    onDirtyChange(dirty);
+    return () => onDirtyChange(false);
+  }, [dirty, onDirtyChange]);
 
   const addField = () => {
     setRows((prev) => [

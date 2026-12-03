@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { useProject } from "@/lib/project-context";
+import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { Button } from "@loreum/ui/button";
 import { Label } from "@loreum/ui/label";
 import { Textarea } from "@loreum/ui/textarea";
@@ -131,6 +132,7 @@ export default function StyleGuidePage() {
   });
 
   const dirty = JSON.stringify(guide) !== JSON.stringify(original);
+  useUnsavedChangesGuard(dirty, () => setGuide(original));
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();

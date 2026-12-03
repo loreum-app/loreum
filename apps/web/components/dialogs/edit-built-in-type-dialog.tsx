@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import type {
   BuiltInEntityType,
@@ -8,6 +8,7 @@ import type {
   UpdateBuiltInTypeAppearanceRequest,
 } from "@loreum/types";
 import { api, ApiError } from "@/lib/api";
+import { useDialogUnsavedChanges } from "@/lib/unsaved-changes";
 import { useBuiltInTypeColors } from "@/lib/built-in-type-colors-context";
 import { Button } from "@loreum/ui/button";
 import {
@@ -44,11 +45,16 @@ export function EditBuiltInTypeDialog({
   onOpenChange,
   ...formProps
 }: EditBuiltInTypeDialogProps) {
+  const guarded = useDialogUnsavedChanges(open, onOpenChange);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={guarded.onOpenChange}>
       <DialogContent>
         {open && (
-          <BuiltInTypeForm {...formProps} close={() => onOpenChange(false)} />
+          <BuiltInTypeForm
+            {...formProps}
+            onDirtyChange={guarded.onDirtyChange}
+            close={() => onOpenChange(false)}
+          />
         )}
       </DialogContent>
     </Dialog>
@@ -61,8 +67,10 @@ function BuiltInTypeForm({
   entityType,
   title,
   icon: Icon,
+  onDirtyChange,
   close,
 }: Omit<EditBuiltInTypeDialogProps, "open" | "onOpenChange"> & {
+  onDirtyChange: (dirty: boolean) => void;
   close: () => void;
 }) {
   const { colors, error: loadError, setColor } = useBuiltInTypeColors();
@@ -72,6 +80,12 @@ function BuiltInTypeForm({
   const [color, setDraftColor] = useState<string | null>(stored);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const dirty = color !== stored;
+  useEffect(() => {
+    onDirtyChange(dirty);
+    return () => onDirtyChange(false);
+  }, [dirty, onDirtyChange]);
 
   const save = async (next: string | null) => {
     if (submitting) return;

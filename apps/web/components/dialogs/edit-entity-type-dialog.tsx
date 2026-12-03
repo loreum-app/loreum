@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useDialogUnsavedChanges } from "@/lib/unsaved-changes";
 import { api, ApiError } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
 import {
@@ -67,12 +68,14 @@ export function EditEntityTypeDialog({
   onUpdated,
   onDeleted,
 }: EditEntityTypeDialogProps) {
+  const guarded = useDialogUnsavedChanges(open, onOpenChange);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={guarded.onOpenChange}>
       <DialogContent>
         {open && entityType && (
           <EntityTypeForm
             key={entityType.id}
+            onDirtyChange={guarded.onDirtyChange}
             projectSlug={projectSlug}
             entityType={entityType}
             otherTypes={otherTypes}
@@ -94,6 +97,7 @@ interface EntityTypeFormProps {
   startWithDelete: boolean;
   onUpdated: (previousSlug: string, entityType: ItemTypeWithCount) => void;
   onDeleted: (slug: string) => void;
+  onDirtyChange: (dirty: boolean) => void;
   close: () => void;
 }
 
@@ -105,6 +109,7 @@ function EntityTypeForm({
   startWithDelete,
   onUpdated,
   onDeleted,
+  onDirtyChange,
   close,
 }: EntityTypeFormProps) {
   const [name, setName] = useState(entityType.name);
@@ -115,6 +120,16 @@ function EntityTypeForm({
   const [confirmingDelete, setConfirmingDelete] = useState(startWithDelete);
   const [fieldsOpen, setFieldsOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const dirty =
+    name !== entityType.name ||
+    description !== (entityType.description ?? "") ||
+    icon !== (entityType.icon ?? "") ||
+    color !== pickerColor(entityType.color);
+  useEffect(() => {
+    onDirtyChange(dirty);
+    return () => onDirtyChange(false);
+  }, [dirty, onDirtyChange]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

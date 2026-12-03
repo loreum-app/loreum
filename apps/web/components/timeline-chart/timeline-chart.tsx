@@ -81,7 +81,8 @@ import { escapeAction, type EscapeAction } from "@/lib/timeline-chart/escape";
 import { dragTooltipPosition } from "@/lib/timeline-chart/tooltip";
 import { useMediaQuery, useTextWidth } from "./browser-hooks";
 import { ChartEventItem } from "./chart-event";
-import { EventCard } from "./event-card";
+import { confirmDiscard } from "@/lib/unsaved-changes";
+import { EventCard, type CardEditState } from "./event-card";
 import { useFullWindow } from "./full-window";
 import { OverviewStrip } from "./overview-strip";
 import type { TimelineEditing } from "./use-timeline-editor";
@@ -201,7 +202,10 @@ export function TimelineChart({
   const [layout, setLayout] = useState<ChartLayout>("packed");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [focusNameId, setFocusNameId] = useState<string | null>(null);
+  // The event just added, whose card opens in edit mode.
+  const [newEventId, setNewEventId] = useState<string | null>(null);
+  // The card's edit mode, while it is in it.
+  const [cardEdit, setCardEdit] = useState<CardEditState | null>(null);
   const [query, setQuery] = useState("");
   const [matchIndex, setMatchIndex] = useState(-1);
   const [drag, setDrag] = useState<DragPreview | null>(null);
@@ -461,7 +465,7 @@ export function TimelineChart({
     searching ? searchable.filter((e) => !e.matches).map((e) => e.id) : [],
   );
 
-  const select = useCallback(
+  const showEvent = useCallback(
     (
       eventId: string | null,
       options?: { center?: boolean; scroll?: boolean },
@@ -489,6 +493,34 @@ export function TimelineChart({
     [placed, eraOf, animateTo],
   );
 
+  /** Runs `action`, asking first when the card has unsaved edits it would lose. */
+  const unlessCardUnsaved = (action: () => void) => {
+    if (!cardEdit?.dirty) {
+      action();
+      return;
+    }
+    const { discard } = cardEdit;
+    void confirmDiscard().then((discarded) => {
+      if (!discarded) return;
+      discard();
+      action();
+    });
+  };
+
+  /** Opens an event's card, or closes the card with null. */
+  const select = (
+    eventId: string | null,
+    options?: { center?: boolean; scroll?: boolean },
+  ) => {
+    if (eventId === selectedId) showEvent(eventId, options);
+    else {
+      unlessCardUnsaved(() => {
+        setNewEventId(null);
+        showEvent(eventId, options);
+      });
+    }
+  };
+
   // Scrolls a selected event's row into view once the chart has laid it out.
   useEffect(() => {
     const eventId = pendingScrollTo.current;
@@ -505,6 +537,7 @@ export function TimelineChart({
   });
 
   const order = placed.map(({ source }) => source);
+  const editedId = cardEdit ? selectedId : null;
   const selectedIndex = order.findIndex((event) => event.id === selectedId);
   const selected = selectedIndex >= 0 ? order[selectedIndex]! : null;
   const neighbor = (offset: number) => {
@@ -514,17 +547,19 @@ export function TimelineChart({
 
   // ---- Editing ----------------------------------------------------------
 
-  const addEventAt = async (value: number, eraId: string | null) => {
+  const addEventAt = (value: number, eraId: string | null) => {
     if (!editing) return;
     const unit = snapUnit(calendar, span, false);
-    const created = await editing.create(
-      { start: snapPosition(value, unit), end: null },
-      eraId,
-    );
-    if (created) {
-      setSelectedId(created.id);
-      setFocusNameId(created.id);
-    }
+    unlessCardUnsaved(async () => {
+      const created = await editing.create(
+        { start: snapPosition(value, unit), end: null },
+        eraId,
+      );
+      if (created) {
+        setSelectedId(created.id);
+        setNewEventId(created.id);
+      }
+    });
   };
 
   const addEventInView = () => {
@@ -535,7 +570,7 @@ export function TimelineChart({
           const range = sections.find((s) => s.key === era.id)?.era?.range;
           return range && range.start <= middle && middle <= range.end;
         })?.id ?? null);
-    void addEventAt(middle, section);
+    addEventAt(middle, section);
   };
   useImperativeHandle(ref, () => ({ addEvent: addEventInView }));
 
@@ -636,7 +671,8 @@ export function TimelineChart({
     const placement = eventId
       ? placed.find(({ source }) => source.id === eventId)?.placement
       : undefined;
-    if (editing && eventId && handle && placement) {
+    // The event open in the card's form keeps its dates while it is edited.
+    if (editing && eventId && handle && placement && eventId !== editedId) {
       gesture.current = {
         kind: "drag",
         pointerId: event.pointerId,
@@ -793,7 +829,7 @@ export function TimelineChart({
     const row = rows.find((r) => y >= r.y && y < r.y + r.height + 6);
     if (!row) return;
     const value = valueAt(event.clientX - rect.left, view, chartWidth);
-    void addEventAt(value, row.section.era?.id ?? null);
+    addEventAt(value, row.section.era?.id ?? null);
   };
 
   // Ctrl or ⌘ with the wheel (or a trackpad pinch) zooms around the pointer;
@@ -874,7 +910,7 @@ export function TimelineChart({
     if (action === "cancel-drag") {
       cancelDrag();
     } else if (action === "close-card") {
-      setSelectedId(null);
+      select(null);
     } else if (action === "exit-full-window") {
       setFullWindow(false);
     }
@@ -1260,7 +1296,7 @@ export function TimelineChart({
                         color={colorOf(event.id)}
                         selected={event.id === selectedId}
                         dimmed={dimmed.has(event.id)}
-                        editable={!!editing}
+                        editable={!!editing && event.id !== editedId}
                         onOpen={(id) => select(id)}
                       />
                     );
@@ -1281,15 +1317,16 @@ export function TimelineChart({
             previous={neighbor(-1)}
             next={neighbor(1)}
             onSelect={(id) => select(id, { center: true, scroll: true })}
-            onClose={() => setSelectedId(null)}
+            onClose={() => select(null)}
             editing={
               editing && {
-                update: (update) => editing.update(selected.id, update),
+                save: (update) => editing.save(selected.id, update),
                 remove: () => {
                   setSelectedId(null);
                   editing.remove(selected.id);
                 },
-                focusName: focusNameId === selected.id,
+                startInEditMode: newEventId === selected.id,
+                onEditStateChange: setCardEdit,
               }
             }
           />

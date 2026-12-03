@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { AuthProvider } from "@/lib/auth-context";
 import { AppBar } from "@/components/app-bar";
 import { SiteChrome } from "@/components/site-chrome";
+import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import "./globals.css";
 
 const sora = Sora({
@@ -53,6 +54,7 @@ export default function RootLayout({
           {/* Fills the viewport below the 3.5rem app bar, so full-height pages end flush with the footer. */}
           <main className="min-h-[calc(100svh-3.5rem)]">{children}</main>
           <SiteChrome />
+          <UnsavedChangesDialog />
         </AuthProvider>
       </body>
     </html>

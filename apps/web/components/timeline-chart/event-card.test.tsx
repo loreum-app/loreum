@@ -1,8 +1,393 @@
-import { describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useState } from "react";
+import type { Editor } from "@tiptap/core";
 import type { TimelineEvent } from "@loreum/types";
-import { chartCalendar } from "@/lib/timeline-chart/calendar";
-import { EventCard } from "./event-card";
+import { api, apiWithHistoryEntry, ApiError } from "@/lib/api";
+import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
+import {
+  chartCalendar,
+  type ChartCalendar,
+} from "@/lib/timeline-chart/calendar";
+import { EventCard, type CardEditState } from "./event-card";
+import { useTimelineEditor, type EventUpdate } from "./use-timeline-editor";
+
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  api: vi.fn(),
+  apiWithHistoryEntry: vi.fn(),
+}));
+
+/** Years counted from zero, labelled "Year 120". */
+const CALENDAR: ChartCalendar = {
+  mode: "custom",
+  labels: {
+    timelineLabelPrefix: "Year ",
+    timelineLabelSuffix: null,
+    timelineBeforeZeroPrefix: null,
+    timelineBeforeZeroSuffix: null,
+  },
+};
+
+const FOUNDING: TimelineEvent = {
+  id: "event-1",
+  projectId: "project-1",
+  name: "Founding of Saltmere",
+  description: "Fishers settle the river mouth.",
+  date: "Year 100",
+  dateValue: 100,
+  endDate: null,
+  endDateValue: null,
+  sortOrder: 1,
+  periodStart: null,
+  periodEnd: null,
+  significance: "major",
+  eraId: null,
+  era: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  entities: [],
+};
+
+type Save = (update: EventUpdate) => Promise<void>;
+
+function renderCard({
+  save = vi.fn<Save>(async () => {}),
+  startInEditMode = false,
+  onEditStateChange = vi.fn<(state: CardEditState | null) => void>(),
+}: {
+  save?: ReturnType<typeof vi.fn<Save>>;
+  startInEditMode?: boolean;
+  onEditStateChange?: (state: CardEditState | null) => void;
+} = {}) {
+  render(
+    <>
+      <EventCard
+        event={FOUNDING}
+        placement={{ start: 100, end: null }}
+        calendar={CALENDAR}
+        eras={[]}
+        projectSlug="reach"
+        previous={null}
+        next={null}
+        onSelect={() => {}}
+        onClose={() => {}}
+        editing={{
+          save,
+          remove: () => {},
+          startInEditMode,
+          onEditStateChange,
+        }}
+      />
+      <UnsavedChangesDialog />
+    </>,
+  );
+  return { save };
+}
+
+async function descriptionEditor() {
+  const box = await screen.findByRole("textbox", { name: "Description" });
+  const editor = (box as HTMLElement & { editor?: Editor }).editor;
+  if (!editor) throw new Error("The editor has not mounted");
+  return editor;
+}
+
+const nameInput = () => screen.getByRole("textbox", { name: "Name" });
+
+function openEditor() {
+  fireEvent.click(screen.getByRole("button", { name: "Edit event" }));
+}
+
+async function clickSave() {
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  });
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  // Reference lookups while the editor renders find nothing.
+  vi.mocked(api).mockReset();
+  vi.mocked(api).mockResolvedValue({});
+  vi.mocked(apiWithHistoryEntry).mockReset();
+});
+
+describe("EventCard", () => {
+  it("shows the event's details as text with an Edit button", () => {
+    renderCard();
+
+    expect(
+      screen.getByRole("heading", { name: "Founding of Saltmere" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Year 100")).toBeInTheDocument();
+    expect(
+      screen.getByText("Fishers settle the river mouth."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit event" })).toBeVisible();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  it("sends nothing while you type the name and description", async () => {
+    const { save } = renderCard();
+    openEditor();
+
+    fireEvent.change(nameInput(), { target: { value: "Saltmere founded" } });
+    const editor = await descriptionEditor();
+    act(() => {
+      editor.commands.setContent("Fishers and salt panners settle.");
+    });
+
+    expect(save).not.toHaveBeenCalled();
+    expect(apiWithHistoryEntry).not.toHaveBeenCalled();
+  });
+
+  it("sends every changed field in one update on Save", async () => {
+    const { save } = renderCard();
+    openEditor();
+
+    fireEvent.change(nameInput(), { target: { value: "Saltmere founded" } });
+    fireEvent.change(screen.getByRole("spinbutton", { name: /Date/ }), {
+      target: { value: "120" },
+    });
+    const editor = await descriptionEditor();
+    act(() => {
+      editor.commands.setContent("Fishers and salt panners settle.");
+    });
+    await clickSave();
+
+    expect(save.mock.calls).toEqual([
+      [
+        {
+          name: "Saltmere founded",
+          description: "Fishers and salt panners settle.",
+          date: "Year 120",
+          dateValue: 120,
+          endDate: null,
+          endDateValue: null,
+        },
+      ],
+    ]);
+    expect(
+      screen.queryByRole("button", { name: "Save" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("sends nothing on Cancel and shows the stored values again", () => {
+    const { save } = renderCard();
+    openEditor();
+    fireEvent.change(nameInput(), { target: { value: "Saltmere founded" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(save).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("heading", { name: "Founding of Saltmere" }),
+    ).toBeInTheDocument();
+    openEditor();
+    expect(nameInput()).toHaveValue("Founding of Saltmere");
+  });
+
+  it("keeps Save disabled until something changes", () => {
+    renderCard();
+    openEditor();
+
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    fireEvent.change(nameInput(), { target: { value: "Saltmere founded" } });
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("disables Save and says why when the name is empty", () => {
+    renderCard();
+    openEditor();
+
+    fireEvent.change(nameInput(), { target: { value: "  " } });
+
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a name.");
+  });
+
+  it("disables Save and says why when a span ends before it starts", () => {
+    renderCard();
+    openEditor();
+
+    fireEvent.click(screen.getByRole("button", { name: "Span" }));
+    fireEvent.change(screen.getByRole("spinbutton", { name: /End/ }), {
+      target: { value: "90" },
+    });
+
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The end must come after the start.",
+    );
+  });
+
+  it("keeps the form open with the error when the save fails", async () => {
+    const save = vi.fn<Save>(async () => {
+      throw new ApiError(400, {}, "Name is too long");
+    });
+    renderCard({ save });
+    openEditor();
+    fireEvent.change(nameInput(), { target: { value: "Saltmere founded" } });
+
+    await clickSave();
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Name is too long");
+    expect(nameInput()).toHaveValue("Saltmere founded");
+  });
+
+  it("asks before Escape discards unsaved changes, and keeps them on Stay", async () => {
+    const { save } = renderCard();
+    openEditor();
+    fireEvent.change(nameInput(), { target: { value: "Saltmere founded" } });
+
+    fireEvent.keyDown(nameInput(), { key: "Escape" });
+    const dialog = await screen.findByRole("dialog", {
+      name: "Discard changes?",
+    });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Stay" }));
+    });
+
+    expect(nameInput()).toHaveValue("Saltmere founded");
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("leaves edit mode without saving when Escape's question is answered Discard", async () => {
+    const { save } = renderCard();
+    openEditor();
+    fireEvent.change(nameInput(), { target: { value: "Saltmere founded" } });
+
+    fireEvent.keyDown(nameInput(), { key: "Escape" });
+    const dialog = await screen.findByRole("dialog", {
+      name: "Discard changes?",
+    });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Discard" }));
+    });
+
+    expect(
+      screen.getByRole("heading", { name: "Founding of Saltmere" }),
+    ).toBeInTheDocument();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("opens a new event in edit mode with its name selected", () => {
+    renderCard({ startInEditMode: true });
+
+    const input = nameInput() as HTMLInputElement;
+    expect(input).toHaveFocus();
+    expect([input.selectionStart, input.selectionEnd]).toEqual([
+      0,
+      "Founding of Saltmere".length,
+    ]);
+  });
+
+  it("tells the chart when it has unsaved changes", () => {
+    const onEditStateChange = vi.fn<(state: CardEditState | null) => void>();
+    renderCard({ onEditStateChange });
+
+    openEditor();
+    expect(onEditStateChange).toHaveBeenLastCalledWith({
+      dirty: false,
+      discard: expect.any(Function),
+    });
+
+    fireEvent.change(nameInput(), { target: { value: "Saltmere founded" } });
+    expect(onEditStateChange).toHaveBeenLastCalledWith({
+      dirty: true,
+      discard: expect.any(Function),
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onEditStateChange).toHaveBeenLastCalledWith(null);
+  });
+});
+
+/** The card wired to the chart's editor, with its Undo button. */
+function EditorHarness() {
+  const [events, setEvents] = useState([FOUNDING]);
+  const replace = (saved: TimelineEvent) =>
+    setEvents((prev) => prev.map((e) => (e.id === saved.id ? saved : e)));
+  const editing = useTimelineEditor({
+    projectSlug: "reach",
+    calendar: CALENDAR,
+    events,
+    eras: [],
+    onSaved: replace,
+    onCreated: () => {},
+    onDeleted: () => {},
+    onEraShifted: () => {},
+    onReload: () => {},
+  });
+  const event = events[0]!;
+  return (
+    <>
+      <EventCard
+        event={event}
+        placement={{ start: event.dateValue ?? 0, end: null }}
+        calendar={CALENDAR}
+        eras={[]}
+        projectSlug="reach"
+        previous={null}
+        next={null}
+        onSelect={() => {}}
+        onClose={() => {}}
+        editing={{
+          save: (update) => editing.save(event.id, update),
+          remove: () => {},
+          startInEditMode: false,
+          onEditStateChange: () => {},
+        }}
+      />
+      <button disabled={!editing.canUndo} onClick={editing.undo}>
+        Undo
+      </button>
+    </>
+  );
+}
+
+describe("EventCard with the timeline editor", () => {
+  it("records one Save as one history entry and one undo step", async () => {
+    vi.mocked(apiWithHistoryEntry).mockImplementation(async (_path, init) => ({
+      data: { ...FOUNDING, ...JSON.parse(String(init?.body)) },
+      historyEntryId: "history-1",
+    }));
+    render(<EditorHarness />);
+    openEditor();
+    fireEvent.change(nameInput(), { target: { value: "Saltmere founded" } });
+    const editor = await descriptionEditor();
+    act(() => {
+      editor.commands.setContent("Fishers and salt panners settle.");
+    });
+
+    await clickSave();
+
+    expect(vi.mocked(apiWithHistoryEntry).mock.calls).toEqual([
+      [
+        "/projects/reach/timeline/event-1",
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            name: "Saltmere founded",
+            description: "Fishers and salt panners settle.",
+          }),
+        },
+      ],
+    ]);
+    const undo = screen.getByRole("button", { name: "Undo" });
+    expect(undo).toBeEnabled();
+
+    vi.mocked(api).mockClear();
+    await act(async () => {
+      fireEvent.click(undo);
+    });
+
+    expect(vi.mocked(api).mock.calls).toEqual([
+      ["/projects/reach/history/history-1/undo", { method: "POST" }],
+    ]);
+    expect(undo).toBeDisabled();
+  });
+});
 
 const yavin: TimelineEvent = {
   id: "yavin",
@@ -45,7 +430,7 @@ const yavin: TimelineEvent = {
   ],
 };
 
-describe("EventCard", () => {
+describe("EventCard involved entities", () => {
   it("lists an involved entity by the name it goes by at the event, with its main name beside it", () => {
     render(
       <EventCard

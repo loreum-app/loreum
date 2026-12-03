@@ -1,8 +1,16 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FieldDefinition } from "@loreum/types";
 import { api } from "@/lib/api";
 import { CustomTypesValueProvider } from "@/lib/custom-types-context";
+import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import { EntityFieldSchemaDialog } from "./entity-field-schema-dialog";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
@@ -135,5 +143,69 @@ describe("EntityFieldSchemaDialog", () => {
         },
       ]),
     );
+  });
+});
+
+describe("closing EntityFieldSchemaDialog", () => {
+  async function renderClosable() {
+    serveSchema([{ key: "rank", label: "Rank", type: "text" }]);
+    const onOpenChange = vi.fn();
+    render(
+      <CustomTypesValueProvider value={noTypes}>
+        <EntityFieldSchemaDialog
+          open
+          onOpenChange={onOpenChange}
+          projectSlug="reach"
+          target={{ kind: "builtIn", entityType: "CHARACTER" }}
+          entityTypeLabel="Characters"
+        />
+        <UnsavedChangesDialog />
+      </CustomTypesValueProvider>,
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Custom fields for Characters",
+    });
+    await screen.findByRole("textbox", { name: "Name" });
+    const close = () =>
+      fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    return { onOpenChange, close };
+  }
+
+  async function answer(choice: "Stay" | "Discard") {
+    const question = await screen.findByRole("dialog", {
+      name: "Discard changes?",
+    });
+    await act(async () => {
+      fireEvent.click(within(question).getByRole("button", { name: choice }));
+    });
+  }
+
+  it("closes without asking when the loaded fields are unchanged", async () => {
+    const { onOpenChange, close } = await renderClosable();
+
+    close();
+
+    expect(onOpenChange.mock.calls).toEqual([[false]]);
+    expect(
+      screen.queryByRole("dialog", { name: "Discard changes?" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("asks before closing with an added field, and closes only on Discard", async () => {
+    const { onOpenChange, close } = await renderClosable();
+    fireEvent.click(screen.getByRole("button", { name: "Add field" }));
+
+    close();
+    await answer("Stay");
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(
+      screen
+        .getAllByRole<HTMLInputElement>("textbox", { name: "Name" })
+        .map((input) => input.value),
+    ).toEqual(["Rank", ""]);
+
+    close();
+    await answer("Discard");
+    expect(onOpenChange.mock.calls).toEqual([[false]]);
   });
 });

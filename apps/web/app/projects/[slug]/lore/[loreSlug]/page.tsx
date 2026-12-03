@@ -10,6 +10,7 @@ import { Layers, Plus } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { invalidateReferences } from "@/lib/references";
 import { extractArticleOutline } from "@/lib/article-outline";
+import { confirmNavigation } from "@/lib/unsaved-changes";
 import { Button } from "@loreum/ui/button";
 import { HistorySection } from "@/components/history-section";
 import { LinkedFromSection } from "@/components/references/linked-from";
@@ -352,7 +353,8 @@ export default function LoreArticlePage() {
         parentArticle={{ slug: article.slug, title: article.title }}
         onCreated={(created) => {
           setCreatingSubArticle(false);
-          router.push(`${base}/lore/${created.slug}`);
+          // Another section of this article can still hold unsaved edits.
+          confirmNavigation(() => router.push(`${base}/lore/${created.slug}`));
         }}
       />
     </div>

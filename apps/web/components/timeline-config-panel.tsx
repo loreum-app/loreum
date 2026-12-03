@@ -11,6 +11,44 @@ import {
   timelineMode,
   type TimelineConfig,
 } from "@/lib/timeline-dates";
+import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
+
+/** The form's inputs, as typed. */
+interface ConfigFields {
+  mode: ReturnType<typeof timelineMode>;
+  start: string;
+  end: string;
+  prefix: string;
+  suffix: string;
+  beforeZeroPrefix: string;
+  beforeZeroSuffix: string;
+}
+
+function fieldsFrom(config: TimelineConfig): ConfigFields {
+  return {
+    mode: timelineMode(config),
+    start: config.timelineStart != null ? String(config.timelineStart) : "",
+    end: config.timelineEnd != null ? String(config.timelineEnd) : "",
+    prefix: config.timelineLabelPrefix ?? "",
+    suffix: config.timelineLabelSuffix ?? "",
+    beforeZeroPrefix: config.timelineBeforeZeroPrefix ?? "",
+    beforeZeroSuffix: config.timelineBeforeZeroSuffix ?? "",
+  };
+}
+
+/** The settings the fields save; labels apply only to a custom timeline. */
+function configRequest(fields: ConfigFields) {
+  const custom = fields.mode === "custom";
+  return {
+    timelineMode: fields.mode,
+    timelineStart: fields.start ? parseFloat(fields.start) : null,
+    timelineEnd: fields.end ? parseFloat(fields.end) : null,
+    timelineLabelPrefix: custom ? fields.prefix || null : null,
+    timelineLabelSuffix: custom ? fields.suffix || null : null,
+    timelineBeforeZeroPrefix: custom ? fields.beforeZeroPrefix || null : null,
+    timelineBeforeZeroSuffix: custom ? fields.beforeZeroSuffix || null : null,
+  };
+}
 
 interface TimelineConfigPanelProps {
   projectSlug: string;
@@ -32,21 +70,29 @@ export function TimelineConfigPanel({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [mode, setMode] = useState(timelineMode(config));
-  const [start, setStart] = useState(
-    config.timelineStart != null ? String(config.timelineStart) : "",
-  );
-  const [end, setEnd] = useState(
-    config.timelineEnd != null ? String(config.timelineEnd) : "",
-  );
-  const [prefix, setPrefix] = useState(config.timelineLabelPrefix ?? "");
-  const [suffix, setSuffix] = useState(config.timelineLabelSuffix ?? "");
-  const [beforeZeroPrefix, setBeforeZeroPrefix] = useState(
-    config.timelineBeforeZeroPrefix ?? "",
-  );
-  const [beforeZeroSuffix, setBeforeZeroSuffix] = useState(
-    config.timelineBeforeZeroSuffix ?? "",
-  );
+  const [fields, setFields] = useState(() => fieldsFrom(config));
+  const {
+    mode,
+    start,
+    end,
+    prefix,
+    suffix,
+    beforeZeroPrefix,
+    beforeZeroSuffix,
+  } = fields;
+  const set = (patch: Partial<ConfigFields>) =>
+    setFields((current) => ({ ...current, ...patch }));
+
+  const dirty =
+    JSON.stringify(configRequest(fields)) !==
+    JSON.stringify(configRequest(fieldsFrom(config)));
+  /** Puts the fields back to the saved settings. */
+  const reset = () => {
+    setFields(fieldsFrom(config));
+    setError(null);
+  };
+  useUnsavedChangesGuard(expanded && dirty, reset);
+
   const draftLabels = {
     timelineLabelPrefix: prefix || null,
     timelineLabelSuffix: suffix || null,
@@ -62,17 +108,7 @@ export function TimelineConfigPanel({
         `/projects/${projectSlug}/timeline-config`,
         {
           method: "PUT",
-          body: JSON.stringify({
-            timelineMode: mode,
-            timelineStart: start ? parseFloat(start) : null,
-            timelineEnd: end ? parseFloat(end) : null,
-            timelineLabelPrefix: mode === "custom" ? prefix || null : null,
-            timelineLabelSuffix: mode === "custom" ? suffix || null : null,
-            timelineBeforeZeroPrefix:
-              mode === "custom" ? beforeZeroPrefix || null : null,
-            timelineBeforeZeroSuffix:
-              mode === "custom" ? beforeZeroSuffix || null : null,
-          }),
+          body: JSON.stringify(configRequest(fields)),
         },
       );
       onSaved(saved);
@@ -119,7 +155,7 @@ export function TimelineConfigPanel({
           size="sm"
           variant={mode === "standard" ? "secondary" : "outline"}
           aria-pressed={mode === "standard"}
-          onClick={() => setMode("standard")}
+          onClick={() => set({ mode: "standard" })}
         >
           Standard calendar
         </Button>
@@ -127,7 +163,7 @@ export function TimelineConfigPanel({
           size="sm"
           variant={mode === "custom" ? "secondary" : "outline"}
           aria-pressed={mode === "custom"}
-          onClick={() => setMode("custom")}
+          onClick={() => set({ mode: "custom" })}
         >
           Custom timeline
         </Button>
@@ -144,7 +180,7 @@ export function TimelineConfigPanel({
                 id="tl-start"
                 type="number"
                 value={start}
-                onChange={(e) => setStart(e.target.value)}
+                onChange={(e) => set({ start: e.target.value })}
                 placeholder="e.g. 2040"
                 className="h-8 w-28 text-sm"
               />
@@ -157,7 +193,7 @@ export function TimelineConfigPanel({
                 id="tl-end"
                 type="number"
                 value={end}
-                onChange={(e) => setEnd(e.target.value)}
+                onChange={(e) => set({ end: e.target.value })}
                 placeholder="e.g. 2100"
                 className="h-8 w-28 text-sm"
               />
@@ -178,7 +214,7 @@ export function TimelineConfigPanel({
                 id="tl-start"
                 type="number"
                 value={start}
-                onChange={(e) => setStart(e.target.value)}
+                onChange={(e) => set({ start: e.target.value })}
                 placeholder="e.g. 35000"
                 className="h-8 w-28 text-sm"
               />
@@ -191,7 +227,7 @@ export function TimelineConfigPanel({
                 id="tl-end"
                 type="number"
                 value={end}
-                onChange={(e) => setEnd(e.target.value)}
+                onChange={(e) => set({ end: e.target.value })}
                 placeholder="e.g. 36000"
                 className="h-8 w-28 text-sm"
               />
@@ -203,7 +239,7 @@ export function TimelineConfigPanel({
               <Input
                 id="tl-prefix"
                 value={prefix}
-                onChange={(e) => setPrefix(e.target.value)}
+                onChange={(e) => set({ prefix: e.target.value })}
                 placeholder="Year "
                 className="h-8 w-24 text-sm"
               />
@@ -215,7 +251,7 @@ export function TimelineConfigPanel({
               <Input
                 id="tl-suffix"
                 value={suffix}
-                onChange={(e) => setSuffix(e.target.value)}
+                onChange={(e) => set({ suffix: e.target.value })}
                 placeholder=" CE"
                 className="h-8 w-24 text-sm"
               />
@@ -227,7 +263,7 @@ export function TimelineConfigPanel({
               <Input
                 id="tl-before-prefix"
                 value={beforeZeroPrefix}
-                onChange={(e) => setBeforeZeroPrefix(e.target.value)}
+                onChange={(e) => set({ beforeZeroPrefix: e.target.value })}
                 className="h-8 w-24 text-sm"
               />
             </div>
@@ -238,7 +274,7 @@ export function TimelineConfigPanel({
               <Input
                 id="tl-before-suffix"
                 value={beforeZeroSuffix}
-                onChange={(e) => setBeforeZeroSuffix(e.target.value)}
+                onChange={(e) => set({ beforeZeroSuffix: e.target.value })}
                 placeholder=" BCE"
                 className="h-8 w-24 text-sm"
               />
@@ -274,7 +310,14 @@ export function TimelineConfigPanel({
           {saving ? "Saving..." : "Save"}
         </Button>
         {isConfigured && (
-          <Button size="sm" variant="ghost" onClick={() => setExpanded(false)}>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              reset();
+              setExpanded(false);
+            }}
+          >
             Cancel
           </Button>
         )}
