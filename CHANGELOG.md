@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- You can drag an era on the timeline to move it and its events together.
+- The label that shows dates while you drag on the timeline stays on screen.
+
 ## [0.4.0] - 2026-12-03
 
 A rebuilt timeline chart, gallery image positioning, a sortable worlds directory, addresses in every script, and MCP tools for images and galleries.

@@ -11,6 +11,7 @@ import {
 } from "react";
 import {
   ChevronDown,
+  GripVertical,
   Maximize2,
   Minus,
   Plus,
@@ -24,7 +25,11 @@ import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { cn } from "@/lib/utils";
 import { DEFAULT_ERA_COLOR } from "@/lib/timeline-style";
-import { formatEraBound, type TimelineConfig } from "@/lib/timeline-dates";
+import {
+  formatEraBound,
+  formatEraRange,
+  type TimelineConfig,
+} from "@/lib/timeline-dates";
 import {
   chartCalendar,
   eventPlacement,
@@ -63,6 +68,14 @@ import {
   samePlacement,
   type DragHandle,
 } from "@/lib/timeline-chart/drag";
+import {
+  eraShiftFor,
+  eraShiftLabel,
+  shiftedEraBounds,
+  shiftedEventDates,
+  type EraShift,
+} from "@/lib/timeline-chart/era-shift";
+import { dragTooltipPosition } from "@/lib/timeline-chart/tooltip";
 import { useMediaQuery, useTextWidth } from "./browser-hooks";
 import { ChartEventItem } from "./chart-event";
 import { EventCard } from "./event-card";
@@ -127,6 +140,14 @@ type Gesture =
       original: Placement;
       moved: boolean;
     }
+  | {
+      /** An era's header or axis band: a drag moves the era, a click opens it. */
+      kind: "era";
+      pointerId: number;
+      x: number;
+      eraId: string;
+      moved: boolean;
+    }
   | { kind: "pinch"; distance: number; view: View; anchor: number };
 
 interface DragPreview {
@@ -136,6 +157,16 @@ interface DragPreview {
   clientX: number;
   clientY: number;
   /** The rows when the drag began, kept so the event stays in its lane. */
+  rows: Row[];
+}
+
+interface EraDragPreview {
+  eraId: string;
+  shift: EraShift;
+  /** Where the pointer is, for the range tooltip. */
+  clientX: number;
+  clientY: number;
+  /** The rows when the drag began, kept so the events stay in their lanes. */
   rows: Row[];
 }
 
@@ -169,6 +200,7 @@ export function TimelineChart({
   const [query, setQuery] = useState("");
   const [matchIndex, setMatchIndex] = useState(-1);
   const [drag, setDrag] = useState<DragPreview | null>(null);
+  const [eraDrag, setEraDrag] = useState<EraDragPreview | null>(null);
   const [panning, setPanning] = useState(false);
   const gesture = useRef<Gesture | null>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
@@ -211,10 +243,18 @@ export function TimelineChart({
     }),
     [calendar],
   );
+  /** Where an event shows while its era is dragged, as the move will save it. */
+  const withEraDrag = (source: TimelineEvent, placement: Placement) => {
+    if (!eraDrag || eraOf(source) !== eraDrag.eraId) return placement;
+    const dates = shiftedEventDates(source, eraDrag.shift, calendar);
+    return (dates && eventPlacement(dates, calendar)) ?? placement;
+  };
   const shownEvents = placed.map(({ source, placement }) =>
     toChartEvent(
       source,
-      drag?.eventId === source.id ? drag.placement : placement,
+      drag?.eventId === source.id
+        ? drag.placement
+        : withEraDrag(source, placement),
     ),
   );
   const shownById = new Map(shownEvents.map((event) => [event.id, event]));
@@ -224,6 +264,9 @@ export function TimelineChart({
     () => [...eras].sort((a, b) => a.startDate - b.startDate),
     [eras],
   );
+  /** An era's bounds, moved while it is dragged. */
+  const boundsOf = (era: Era) =>
+    eraDrag?.eraId === era.id ? shiftedEraBounds(era, eraDrag.shift) : era;
   // Eras grow to contain their events, as the API grows them on save, so a
   // drag past an era's edge shows the growth while it happens.
   const sections: Section[] = sortedEras.map((era) => {
@@ -237,7 +280,7 @@ export function TimelineChart({
         name: era.name,
         color: era.color || DEFAULT_ERA_COLOR,
         range: stretchedEraRange(
-          era,
+          boundsOf(era),
           members.map((event) => event.placement),
           calendar,
         ),
@@ -379,8 +422,12 @@ export function TimelineChart({
     width: chartWidth,
   });
   // While dragging, rows stay as they were when the drag began.
-  const rows = drag ? drag.rows : live.rows;
-  const height = Math.max(live.height, drag ? (rows.at(-1)?.y ?? 0) + 120 : 0);
+  const frozenRows = drag?.rows ?? eraDrag?.rows ?? null;
+  const rows = frozenRows ?? live.rows;
+  const height = Math.max(
+    live.height,
+    frozenRows ? (rows.at(-1)?.y ?? 0) + 120 : 0,
+  );
   const showList = layout === "rows" && wide;
   const ticks = axisTicks(view, chartWidth, calendar);
 
@@ -501,15 +548,54 @@ export function TimelineChart({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [editing]);
 
+  // Esc cancels a drag wherever focus is: an era dragged by its axis band
+  // never focuses the chart.
+  const dragging = drag !== null || eraDrag !== null;
+  useEffect(() => {
+    if (!dragging) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      gesture.current = null;
+      setDrag(null);
+      setEraDrag(null);
+      setPanning(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [dragging]);
+
   // ---- Pointer input ----------------------------------------------------
 
   const localX = (clientX: number) =>
     clientX - (chartRef.current?.getBoundingClientRect().left ?? 0);
 
+  /**
+   * Starts an era gesture when an editor presses an era's header or axis
+   * band, including the era's name. Returns whether it started one.
+   */
+  const beginEraGesture = (event: React.PointerEvent<HTMLElement>) => {
+    if (!editing) return false;
+    const eraId = (event.target as HTMLElement).closest<HTMLElement>(
+      "[data-era-handle]",
+    )?.dataset.eraHandle;
+    if (!eraId) return false;
+    gesture.current = {
+      kind: "era",
+      pointerId: event.pointerId,
+      x: event.clientX,
+      eraId,
+      moved: false,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    return true;
+  };
+
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 && event.pointerType === "mouse") return;
     const target = event.target as HTMLElement;
-    if (target.closest("button, input, a")) return;
+    const control = target.closest("button, input, a");
+    if (control && !control.matches("[data-era-name]")) return;
     pointers.current.set(event.pointerId, {
       x: event.clientX,
       y: event.clientY,
@@ -524,8 +610,10 @@ export function TimelineChart({
         anchor: valueAt(localX((a!.x + b!.x) / 2), view, chartWidth),
       };
       setDrag(null);
+      setEraDrag(null);
       return;
     }
+    if (beginEraGesture(event)) return;
 
     const eventId =
       target.closest<HTMLElement>("[data-event-id]")?.dataset.eventId ?? null;
@@ -602,6 +690,17 @@ export function TimelineChart({
     current.moved = true;
     const distance = (dx / chartWidth) * span;
     const unit = snapUnit(calendar, span, event.altKey);
+    if (current.kind === "era") {
+      setPanning(true);
+      setEraDrag((prev) => ({
+        eraId: current.eraId,
+        shift: eraShiftFor(distance, unit),
+        clientX: event.clientX,
+        clientY: event.clientY,
+        rows: prev?.rows ?? live.rows,
+      }));
+      return;
+    }
     setDrag((prev) => ({
       eventId: current.eventId,
       placement: dragPlacement(
@@ -634,6 +733,20 @@ export function TimelineChart({
       return;
     }
 
+    if (current.kind === "era") {
+      // A press without movement opens the era; a release saves the move.
+      const preview = eraDrag;
+      setEraDrag(null);
+      if (!current.moved) {
+        if (released) onEraOpen?.(current.eraId);
+        return;
+      }
+      if (released && editing && preview && preview.shift.amount !== 0) {
+        editing.shiftEra(current.eraId, preview.shift);
+      }
+      return;
+    }
+
     // A drag: a press without movement opens the event; a release saves.
     const preview = drag;
     setDrag(null);
@@ -657,7 +770,8 @@ export function TimelineChart({
   const handleDoubleClick = (event: React.MouseEvent<HTMLDivElement>) => {
     if (!editing) return;
     const target = event.target as HTMLElement;
-    if (target.closest("[data-event-id], button, input, a")) return;
+    if (target.closest("[data-event-id], [data-era-handle], button, input, a"))
+      return;
     const chart = chartRef.current;
     if (!chart) return;
     const rect = chart.getBoundingClientRect();
@@ -728,12 +842,8 @@ export function TimelineChart({
         animateTo(fitAll);
         break;
       case "Escape":
-        if (drag) {
-          gesture.current = null;
-          setDrag(null);
-        } else {
-          setSelectedId(null);
-        }
+        // A drag is cancelled by the document's Esc listener above.
+        if (!dragging) setSelectedId(null);
         break;
       default:
         return;
@@ -786,6 +896,9 @@ export function TimelineChart({
   };
 
   const dragged = drag ? shownById.get(drag.eventId) : undefined;
+  const draggedEra = eraDrag
+    ? eras.find((era) => era.id === eraDrag.eraId)
+    : undefined;
 
   return (
     <div className="flex h-[min(78dvh,860px)] min-h-[480px] flex-col overflow-hidden rounded-xl border bg-background">
@@ -957,6 +1070,13 @@ export function TimelineChart({
               sections={sections}
               view={view}
               width={chartWidth}
+              editable={!!editing}
+              onPointerDown={(event) => {
+                if (event.button !== 0 && event.pointerType === "mouse") return;
+                beginEraGesture(event);
+              }}
+              onPointerMove={handlePointerMove}
+              onPointerEnd={finishGesture}
             />
           </div>
           <div
@@ -1109,13 +1229,18 @@ export function TimelineChart({
         )}
 
         {drag && dragged && (
-          <div
-            role="status"
-            className="pointer-events-none fixed z-50 rounded-md border bg-popover px-2 py-1 font-mono text-xs text-popover-foreground shadow-md"
-            style={{ left: drag.clientX + 14, top: drag.clientY + 18 }}
-          >
+          <DragTooltip x={drag.clientX} y={drag.clientY}>
             {dragged.dateText}
-          </div>
+          </DragTooltip>
+        )}
+
+        {eraDrag && draggedEra && (
+          <DragTooltip x={eraDrag.clientX} y={eraDrag.clientY}>
+            <div>{formatEraRange(boundsOf(draggedEra), config)}</div>
+            <div className="text-muted-foreground">
+              {eraShiftLabel(eraDrag.shift)}
+            </div>
+          </DragTooltip>
         )}
 
         {editing?.notice && (
@@ -1137,8 +1262,9 @@ export function TimelineChart({
         </span>
         {editing && (
           <span className="hidden sm:inline">
-            Double-click to add an event, hold <Kbd>Alt</Kbd> for finer steps,{" "}
-            <Kbd>Ctrl</Kbd> + <Kbd>Z</Kbd> to undo
+            Double-click to add an event, drag an era&apos;s header to move it,
+            hold <Kbd>Alt</Kbd> for finer steps, <Kbd>Ctrl</Kbd> + <Kbd>Z</Kbd>{" "}
+            to undo
           </span>
         )}
         {unplacedCount > 0 && (
@@ -1185,19 +1311,38 @@ function Legend() {
   );
 }
 
+/**
+ * The time axis with a band per era. An editor can drag a band to move its
+ * era; the axis holds the pointer for the whole drag, since a band can scroll
+ * out of view and unmount while it moves.
+ */
 function Axis({
   ticks,
   sections,
   view,
   width,
+  editable,
+  onPointerDown,
+  onPointerMove,
+  onPointerEnd,
 }: {
   ticks: ReturnType<typeof axisTicks>;
   sections: Section[];
   view: View;
   width: number;
+  editable: boolean;
+  onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void;
+  onPointerMove: (event: React.PointerEvent<HTMLDivElement>) => void;
+  onPointerEnd: (event: React.PointerEvent<HTMLDivElement>) => void;
 }) {
   return (
-    <div className="relative h-[54px] overflow-hidden">
+    <div
+      className="relative h-[54px] overflow-hidden select-none"
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerEnd}
+      onPointerCancel={onPointerEnd}
+    >
       {sections.map((section) => {
         if (!section.era) return null;
         const a = xOf(section.era.range.start, view, width);
@@ -1207,7 +1352,17 @@ function Axis({
         return (
           <div
             key={section.key}
-            className="absolute top-0 h-[22px] overflow-hidden border-l"
+            data-era-handle={editable ? section.era.id : undefined}
+            title={
+              editable
+                ? `Drag to move ${section.era.name} and its events`
+                : undefined
+            }
+            className={cn(
+              "absolute top-0 h-[22px] overflow-hidden border-l",
+              editable &&
+                "cursor-grab touch-pan-y hover:brightness-110 active:cursor-grabbing",
+            )}
             style={{
               left,
               width: Math.max(Math.min(b, width) - left, 0),
@@ -1269,15 +1424,21 @@ function SectionToggle({
   );
 }
 
-/** A section's color and name; the name opens the era when `onOpenEra` is given. */
+/**
+ * A section's color and name; the name opens the era when `onOpenEra` is
+ * given. On a draggable header the chart's era gesture opens the era for a
+ * pointer click, so the button itself answers only the keyboard.
+ */
 function SectionName({
   color,
   title,
   onOpenEra,
+  draggable = false,
 }: {
   color: string;
   title: string;
   onOpenEra?: () => void;
+  draggable?: boolean;
 }) {
   const className = "min-w-0 truncate font-display text-[13.5px] font-semibold";
   return (
@@ -1290,8 +1451,16 @@ function SectionName({
         <button
           type="button"
           title={`Edit ${title}`}
-          onClick={onOpenEra}
-          className={cn(className, "hover:underline hover:underline-offset-4")}
+          data-era-name={draggable || undefined}
+          onClick={(event) => {
+            // A keyboard press has no click count (detail 0).
+            if (!draggable || event.detail === 0) onOpenEra();
+          }}
+          className={cn(
+            className,
+            "hover:underline hover:underline-offset-4",
+            draggable && "cursor-pointer",
+          )}
         >
           {title}
         </button>
@@ -1337,12 +1506,25 @@ function ChartRow({
   const style = { top: row.y, height: row.height };
   const color = row.section.era?.color ?? DEFAULT_ERA_COLOR;
   switch (row.kind) {
-    case "header":
+    case "header": {
+      // An editor drags an era's header to move the era and its events.
+      const era = editable ? row.section.era : null;
       return (
         <div
-          className="absolute inset-x-0 flex items-center gap-2.5 border-t bg-background/80 px-3 backdrop-blur-sm"
+          data-era-handle={era?.id}
+          title={era ? `Drag to move ${era.name} and its events` : undefined}
+          className={cn(
+            "absolute inset-x-0 flex items-center gap-2.5 border-t bg-background/80 px-3 backdrop-blur-sm",
+            era && "cursor-grab pl-1 active:cursor-grabbing",
+          )}
           style={style}
         >
+          {era && (
+            <GripVertical
+              aria-hidden
+              className="size-3.5 shrink-0 text-muted-foreground"
+            />
+          )}
           {showTitle && (
             <>
               <SectionToggle
@@ -1350,7 +1532,12 @@ function ChartRow({
                 title={title}
                 onToggle={onToggle}
               />
-              <SectionName color={color} title={title} onOpenEra={onOpenEra} />
+              <SectionName
+                color={color}
+                title={title}
+                onOpenEra={onOpenEra}
+                draggable={!!era}
+              />
             </>
           )}
           <span className="hidden font-mono text-[11.5px] whitespace-nowrap text-muted-foreground sm:inline">
@@ -1366,6 +1553,7 @@ function ChartRow({
           </Button>
         </div>
       );
+    }
     case "collapsed":
       return (
         <>
@@ -1481,6 +1669,47 @@ function ListRow({
         {event.dateText}
       </span>
     </button>
+  );
+}
+
+/**
+ * The label that follows the pointer during a drag. It is measured after
+ * each render and placed inside the viewport (see dragTooltipPosition), and
+ * stays hidden until then so it never shows at the wrong place.
+ */
+function DragTooltip({
+  x,
+  y,
+  children,
+}: {
+  x: number;
+  y: number;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const { left, top } = dragTooltipPosition(
+      { x, y },
+      { width: element.offsetWidth, height: element.offsetHeight },
+      {
+        width: document.documentElement.clientWidth,
+        height: document.documentElement.clientHeight,
+      },
+    );
+    element.style.left = `${left}px`;
+    element.style.top = `${top}px`;
+    element.style.visibility = "visible";
+  });
+  return (
+    <div
+      ref={ref}
+      role="status"
+      className="pointer-events-none invisible fixed top-0 left-0 z-50 rounded-md border bg-popover px-2 py-1 font-mono text-xs whitespace-nowrap text-popover-foreground shadow-md"
+    >
+      {children}
+    </div>
   );
 }
 

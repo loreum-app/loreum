@@ -34,6 +34,28 @@ export interface EventDates {
 
 const ISO_DATE = /^(-?\d{4,6})-(\d{2})-(\d{2})/;
 
+/**
+ * Decimal places a custom-calendar value keeps when stored. Adding binary
+ * floating-point numbers leaves noise far past this point (4.6 + 0.1 is
+ * 4.699999999999999), and rounding the result removes it. Six places keeps
+ * every value people write on a year-like scale (labels show one decimal
+ * place and the chart moves by tenths) and stays clear of the noise for
+ * values up to about a billion, where a sum's error (about 2e-7) is still
+ * less than half of the last kept place.
+ */
+export const CUSTOM_VALUE_DECIMALS = 6;
+
+/**
+ * A custom-calendar value rounded to CUSTOM_VALUE_DECIMALS, so arithmetic on
+ * it stores a clean decimal. The web app rounds the same way
+ * (lib/timeline-dates.ts).
+ */
+export function roundCustomValue(value: number): number {
+  // toFixed rounds in decimal and is exact up to 1e21, unlike scaling by 1e6.
+  const rounded = Number(value.toFixed(CUSTOM_VALUE_DECIMALS));
+  return rounded === 0 ? 0 : rounded;
+}
+
 /** Normalizes a stored mode string; anything other than "custom" is standard. */
 export function timelineMode(stored: string): TimelineMode {
   return stored === "custom" ? "custom" : "standard";
@@ -220,9 +242,11 @@ export function shiftEventDates(
 ): EventDates | null {
   if (unit === "value") {
     if (event.dateValue === null) return null;
-    const dateValue = event.dateValue + amount;
+    const dateValue = roundCustomValue(event.dateValue + amount);
     const endDateValue =
-      event.endDateValue === null ? null : event.endDateValue + amount;
+      event.endDateValue === null
+        ? null
+        : roundCustomValue(event.endDateValue + amount);
     return {
       date: customDateLabel(dateValue, labels),
       dateValue,
