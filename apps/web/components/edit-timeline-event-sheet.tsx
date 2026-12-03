@@ -24,7 +24,7 @@ import {
 } from "@loreum/ui/sheet";
 import { Trash2 } from "lucide-react";
 import type { Era, TimelineEvent } from "@loreum/types";
-import { SIGNIFICANCE_LABELS } from "@/components/gantt/gantt-utils";
+import { SIGNIFICANCE_LABELS } from "@/lib/timeline-style";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import {
   formatIsoDate,

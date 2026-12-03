@@ -7,19 +7,27 @@ import {
   Body,
   Param,
   Query,
+  Res,
   UseGuards,
   HttpCode,
   HttpStatus,
 } from "@nestjs/common";
 import { ApiTags, ApiOperation, ApiCookieAuth } from "@nestjs/swagger";
+import type { Response } from "express";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
 import { ProjectsService } from "../projects/projects.service";
 import { TimelineService } from "./timeline.service";
 import { auditContextFromUser } from "../audit/audit.types";
+import { HISTORY_ENTRY_HEADER } from "../audit/history-entry-header";
 import { CreateTimelineEventDto } from "./dto/create-timeline-event.dto";
 import { UpdateTimelineEventDto } from "./dto/update-timeline-event.dto";
+
+/** Names the history entry a write recorded, so the client can undo it. */
+function setHistoryEntry(res: Response, historyEntryId: string | null) {
+  if (historyEntryId) res.setHeader(HISTORY_ENTRY_HEADER, historyEntryId);
+}
 
 @ApiTags("Timeline")
 @Controller("projects/:projectSlug/timeline")
@@ -37,13 +45,16 @@ export class TimelineController {
     @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
     @Body() dto: CreateTimelineEventDto,
+    @Res({ passthrough: true }) res: Response,
   ) {
     const project = await this.projectsService.findBySlug(projectSlug, user.id);
-    return this.timelineService.create(
+    const { event, historyEntryId } = await this.timelineService.create(
       project.id,
       dto,
       auditContextFromUser(user),
     );
+    setHistoryEntry(res, historyEntryId);
+    return event;
   }
 
   @Get()
@@ -79,14 +90,17 @@ export class TimelineController {
     @User() user: AuthUser,
     @Param("id") id: string,
     @Body() dto: UpdateTimelineEventDto,
+    @Res({ passthrough: true }) res: Response,
   ) {
     const project = await this.projectsService.findBySlug(projectSlug, user.id);
-    return this.timelineService.update(
+    const { event, historyEntryId } = await this.timelineService.update(
       project.id,
       id,
       dto,
       auditContextFromUser(user),
     );
+    setHistoryEntry(res, historyEntryId);
+    return event;
   }
 
   @Delete(":id")
@@ -96,12 +110,14 @@ export class TimelineController {
     @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
     @Param("id") id: string,
+    @Res({ passthrough: true }) res: Response,
   ) {
     const project = await this.projectsService.findBySlug(projectSlug, user.id);
-    return this.timelineService.delete(
+    const { historyEntryId } = await this.timelineService.delete(
       project.id,
       id,
       auditContextFromUser(user),
     );
+    setHistoryEntry(res, historyEntryId);
   }
 }

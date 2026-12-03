@@ -257,6 +257,111 @@ describe("Timeline (integration)", () => {
     });
   });
 
+  it("names a move's history entry in a response header, and undoing that entry restores the era the move stretched", async () => {
+    await useCustomCalendar();
+    const era = await createEra({
+      name: "The Flood",
+      startDate: 420,
+      endDate: 610,
+    });
+    const event = await createEvent({
+      name: "The Breach",
+      date: "Year 500 AR",
+      dateValue: 500,
+      eraSlug: era.slug,
+    });
+
+    const moved = await call("patch", `/timeline/${event.id}`)
+      .send({ dateValue: 640, date: "Year 640 AR" })
+      .expect(200);
+    const entryId = moved.headers["loreum-history-entry"];
+    expect(entryId).toBe((await latestEntry("TimelineEvent", event.id)).id);
+    expect(await eraRange(era.slug)).toEqual({ startDate: 420, endDate: 640 });
+
+    await call("post", `/history/${entryId}/undo`).expect(200);
+
+    expect(await eraRange(era.slug)).toEqual({ startDate: 420, endDate: 610 });
+    expect(await eventDates(event.id)).toEqual({
+      date: "Year 500 AR",
+      dateValue: 500,
+      endDate: null,
+      endDateValue: null,
+    });
+  });
+
+  it("names a delete's history entry in a response header, and undoing it restores the event", async () => {
+    const event = await createEvent({
+      name: "Lost Treaty",
+      date: "2040-05-01",
+    });
+
+    const deleted = await call("delete", `/timeline/${event.id}`).expect(204);
+    const entryId = deleted.headers["loreum-history-entry"];
+    expect(entryId).toBe((await latestEntry("TimelineEvent", event.id)).id);
+
+    await call("post", `/history/${entryId}/undo`).expect(200);
+    const restored = await call("get", `/timeline/${event.id}`).expect(200);
+    expect(restored.body).toMatchObject({
+      id: event.id,
+      name: "Lost Treaty",
+      date: "2040-05-01",
+    });
+  });
+
+  it("names a new event's history entry in a response header", async () => {
+    const res = await call("post", "/timeline")
+      .send({ name: "Founding", date: "2040-01-01", sortOrder: 0 })
+      .expect(201);
+    expect(res.headers["loreum-history-entry"]).toBe(
+      (await latestEntry("TimelineEvent", res.body.id)).id,
+    );
+  });
+
+  it("saves before-zero labels and writes them when an era move takes an event below zero", async () => {
+    const saved = await call("put", "/timeline-config")
+      .send({
+        timelineMode: "custom",
+        timelineStart: -35,
+        timelineEnd: 36,
+        timelineLabelSuffix: " ABY",
+        timelineBeforeZeroSuffix: " BBY",
+      })
+      .expect(200);
+    expect(saved.body).toEqual({
+      timelineMode: "custom",
+      timelineStart: -35,
+      timelineEnd: 36,
+      timelineLabelPrefix: null,
+      timelineLabelSuffix: " ABY",
+      timelineBeforeZeroPrefix: null,
+      timelineBeforeZeroSuffix: " BBY",
+    });
+    const era = await createEra({
+      name: "Rebellion",
+      startDate: 0,
+      endDate: 4,
+    });
+    const event = await createEvent({
+      name: "Battle of Yavin",
+      date: "0 ABY",
+      dateValue: 0,
+      endDate: "4 ABY",
+      endDateValue: 4,
+      eraSlug: era.slug,
+    });
+
+    await call("post", `/timeline/eras/${era.slug}/shift`)
+      .send({ amount: -19, unit: "value" })
+      .expect(200);
+
+    expect(await eventDates(event.id)).toEqual({
+      date: "19 BBY",
+      dateValue: -19,
+      endDate: "15 BBY",
+      endDateValue: -15,
+    });
+  });
+
   it("grows a standard-calendar era back to the whole year of a new event that starts before it", async () => {
     const era = await createEra({
       name: "Reconstruction",

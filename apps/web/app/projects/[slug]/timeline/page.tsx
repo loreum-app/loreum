@@ -1,24 +1,25 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouteParams } from "@/lib/use-route-params";
 import { api, ApiError } from "@/lib/api";
 import type { Era, TimelineEvent } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
-import {
-  CreateTimelineEventDialog,
-  type NewEventDefaults,
-} from "@/components/dialogs/create-timeline-event-dialog";
+import { CreateTimelineEventDialog } from "@/components/dialogs/create-timeline-event-dialog";
 import { CreateEraDialog } from "@/components/dialogs/create-era-dialog";
 import { EditTimelineEventSheet } from "@/components/edit-timeline-event-sheet";
 import { EditEraSheet } from "@/components/edit-era-sheet";
-import { TimelineGantt } from "@/components/timeline-gantt";
+import {
+  TimelineChart,
+  type TimelineChartHandle,
+} from "@/components/timeline-chart/timeline-chart";
+import { useTimelineEditor } from "@/components/timeline-chart/use-timeline-editor";
 import { TimelineConfigPanel } from "@/components/timeline-config-panel";
 import { LoadFailure } from "@/components/load-failure";
 import { ListHeader } from "@/components/workspace/entity-list";
 import { InlineReferences } from "@/components/references/inline-references";
-import { SIGNIFICANCE_COLORS } from "@/components/gantt/gantt-utils";
-import { DEFAULT_ERA_COLOR } from "@/components/gantt/gantt-adapter";
+import { DEFAULT_ERA_COLOR, SIGNIFICANCE_COLORS } from "@/lib/timeline-style";
+import { chartCalendar } from "@/lib/timeline-chart/calendar";
 import {
   compareEventsChronologically,
   formatEraRange,
@@ -41,11 +42,10 @@ export default function TimelinePage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [view, setView] = useState<View>("list");
+  const chartRef = useRef<TimelineChartHandle>(null);
 
   const [eventDialogOpen, setEventDialogOpen] = useState(false);
-  // The dialogs read their starting values on mount, so every open remounts
-  // them with a new key and a fresh form.
-  const [eventDefaults, setEventDefaults] = useState<NewEventDefaults>();
+  // Every open remounts the dialogs with a new key and a fresh form.
   const [eventDialogKey, setEventDialogKey] = useState(0);
   const [editingEvent, setEditingEvent] = useState<TimelineEvent | null>(null);
   const [eraDialogOpen, setEraDialogOpen] = useState(false);
@@ -122,15 +122,6 @@ export default function TimelinePage() {
     }));
   };
 
-  const handleEraMoved = (moved: { era: Era; events: TimelineEvent[] }) => {
-    const byId = new Map(moved.events.map((e) => [e.id, e]));
-    update((prev) => ({
-      ...prev,
-      events: prev.events.map((e) => byId.get(e.id) ?? e),
-      eras: prev.eras.map((era) => (era.id === moved.era.id ? moved.era : era)),
-    }));
-  };
-
   const handleEraSaved = (era: Era) => {
     update((prev) => ({
       ...prev,
@@ -152,8 +143,13 @@ export default function TimelinePage() {
     }));
   };
 
-  const openNewEvent = (defaults?: NewEventDefaults) => {
-    setEventDefaults(defaults);
+  // In the Gantt view, New event adds the event on the chart and opens its
+  // card there; the List view, and an empty timeline, use the dialog.
+  const openNewEvent = () => {
+    if (view === "gantt" && chartRef.current) {
+      chartRef.current.addEvent();
+      return;
+    }
     setEventDialogKey((k) => k + 1);
     setEventDialogOpen(true);
   };
@@ -222,17 +218,23 @@ export default function TimelinePage() {
                 update((prev) => ({ ...prev, config: saved }))
               }
             />
-            <TimelineGantt
+            <EditableTimelineChart
+              ref={chartRef}
               events={events}
               eras={eras}
               config={config}
               projectSlug={params.slug}
-              onEventClick={setEditingEvent}
-              onEraClick={openEra}
-              onEventSaved={handleEventSaved}
-              onEraMoved={handleEraMoved}
+              onEraOpen={openEra}
+              onSaved={handleEventSaved}
+              onCreated={(event) =>
+                update((prev) => ({
+                  ...prev,
+                  events: [...prev.events, event],
+                  eras: withEraRange(prev, event),
+                }))
+              }
+              onDeleted={handleEventDeleted}
               onReload={reload}
-              onCreateAt={openNewEvent}
             />
           </>
         ) : (
@@ -249,7 +251,6 @@ export default function TimelinePage() {
 
       <CreateTimelineEventDialog
         key={eventDialogKey}
-        defaults={eventDefaults}
         open={eventDialogOpen}
         onOpenChange={setEventDialogOpen}
         projectSlug={params.slug}
@@ -287,6 +288,59 @@ export default function TimelinePage() {
         />
       )}
     </div>
+  );
+}
+
+/**
+ * The chart with editing. The workspace is open only to the world's owner,
+ * who can always edit it.
+ */
+function EditableTimelineChart({
+  events,
+  eras,
+  config,
+  projectSlug,
+  onEraOpen,
+  onSaved,
+  onCreated,
+  onDeleted,
+  onReload,
+  ref,
+}: {
+  ref: React.Ref<TimelineChartHandle>;
+  events: TimelineEvent[];
+  eras: Era[];
+  config: TimelineConfig;
+  projectSlug: string;
+  onEraOpen: (era: Era) => void;
+  onSaved: (event: TimelineEvent) => void;
+  onCreated: (event: TimelineEvent) => void;
+  onDeleted: (id: string) => void;
+  onReload: () => void;
+}) {
+  const editing = useTimelineEditor({
+    projectSlug,
+    calendar: chartCalendar(config),
+    events,
+    eras,
+    onSaved,
+    onCreated,
+    onDeleted,
+    onReload,
+  });
+  return (
+    <TimelineChart
+      ref={ref}
+      events={events}
+      eras={eras}
+      config={config}
+      projectSlug={projectSlug}
+      editing={editing}
+      onEraOpen={(eraId) => {
+        const era = eras.find((e) => e.id === eraId);
+        if (era) onEraOpen(era);
+      }}
+    />
   );
 }
 

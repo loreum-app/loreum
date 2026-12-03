@@ -116,6 +116,12 @@ export interface LedgerWriter {
    * belongs to none or nothing was recorded.
    */
   record(input: LedgerRecordInput): Promise<string | undefined>;
+  /**
+   * The id of the entry this transaction last recorded for a record, so a
+   * caller can tell its client which entry to undo. Undefined when nothing
+   * was recorded for it (or there is no audit context).
+   */
+  entryIdFor(model: LedgerModel, targetId: string): string | undefined;
 }
 
 interface FindOptions {
@@ -153,6 +159,8 @@ export class AuditLedgerService {
       const priorNames = new Map<string, string | null>();
       // Whether this transaction holds the project's rename lock.
       let renameLocked = false;
+      // The last entry recorded for each record, keyed "Model:id".
+      const recordedEntries = new Map<string, string>();
 
       const ledger: LedgerWriter = {
         enabled: audit !== undefined,
@@ -215,6 +223,7 @@ export class AuditLedgerService {
           let operationId = input.operationId;
           if (audit) {
             const id = await this.appendEntry(tx, input, audit);
+            recordedEntries.set(`${input.model}:${input.targetId}`, id);
             touchedProjects.add(input.projectId);
             if ((rename || input.opensOperation) && !operationId) {
               operationId = id;
@@ -237,6 +246,8 @@ export class AuditLedgerService {
           }
           return operationId;
         },
+        entryIdFor: (model, targetId) =>
+          recordedEntries.get(`${model}:${targetId}`),
       };
       return work(tx, ledger);
     }, TRANSACTION_OPTIONS);

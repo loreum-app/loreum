@@ -23,34 +23,21 @@ import {
   SelectValue,
 } from "@loreum/ui/select";
 import type { Era, TimelineEvent } from "@loreum/types";
-import { SIGNIFICANCE_LABELS } from "@/components/gantt/gantt-utils";
+import { SIGNIFICANCE_LABELS } from "@/lib/timeline-style";
 import { ApiError } from "@/lib/api";
 import {
+  customDateLabel,
   formatEraRange,
   formatIsoDate,
   isoDateToPickerValue,
   type TimelineConfig,
 } from "@/lib/timeline-dates";
 
-/** Starting values for a new event, e.g. from a click on the gantt chart. */
-export interface NewEventDefaults {
-  /** An ISO date in standard mode; a display label in custom mode. */
-  date: string;
-  /** Custom mode only. */
-  dateValue?: number;
-  eraSlug?: string;
-}
-
 interface CreateTimelineEventDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   projectSlug: string;
   onCreated: (event: TimelineEvent) => void;
-  /**
-   * Starting date and era, e.g. from a click on the gantt chart. Read on
-   * mount only, so give the dialog a new `key` when they change.
-   */
-  defaults?: NewEventDefaults;
   /** Starting name, e.g. text typed into a picker. Read on mount only. */
   initialName?: string;
 }
@@ -60,19 +47,16 @@ export function CreateTimelineEventDialog({
   onOpenChange,
   projectSlug,
   onCreated,
-  defaults,
   initialName,
 }: CreateTimelineEventDialogProps) {
   const [name, setName] = useState(initialName ?? "");
-  const [date, setDate] = useState(defaults?.date ?? "");
+  const [date, setDate] = useState("");
   const [endDate, setEndDate] = useState("");
-  const [dateValue, setDateValue] = useState(
-    defaults?.dateValue !== undefined ? String(defaults.dateValue) : "",
-  );
+  const [dateValue, setDateValue] = useState("");
   const [endDateValue, setEndDateValue] = useState("");
   const [description, setDescription] = useState("");
   const [significance, setSignificance] = useState("moderate");
-  const [eraSlug, setEraSlug] = useState(defaults?.eraSlug ?? "");
+  const [eraSlug, setEraSlug] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -95,10 +79,9 @@ export function CreateTimelineEventDialog({
 
   // Auto-fill date label from dateValue + config
   const formatDateLabel = (val: string) => {
-    if (!val || !config) return "";
-    const prefix = config.timelineLabelPrefix ?? "";
-    const suffix = config.timelineLabelSuffix ?? "";
-    return `${prefix}${val}${suffix}`.trim();
+    const value = parseFloat(val);
+    if (!config || Number.isNaN(value)) return "";
+    return customDateLabel(value, config).trim();
   };
 
   const handleDateValueChange = (val: string) => {

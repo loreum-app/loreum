@@ -15,6 +15,18 @@ import {
   ImagesService,
   lockProjectImageObjectKeys,
 } from "../images/images.service";
+import { calendarLabels, customDateLabel } from "../timeline/era-calendar";
+
+/** The project columns the timeline-config endpoint reads and writes. */
+export const TIMELINE_CONFIG_SELECT = {
+  timelineMode: true,
+  timelineStart: true,
+  timelineEnd: true,
+  timelineLabelPrefix: true,
+  timelineLabelSuffix: true,
+  timelineBeforeZeroPrefix: true,
+  timelineBeforeZeroSuffix: true,
+} as const;
 
 /**
  * Tells API/MCP callers how to fill timeline date fields for this world. The
@@ -27,15 +39,18 @@ export function timelineDateGuide(project: {
   timelineEnd: number | null;
   timelineLabelPrefix: string | null;
   timelineLabelSuffix: string | null;
+  timelineBeforeZeroPrefix: string | null;
+  timelineBeforeZeroSuffix: string | null;
 }): string {
   if (project.timelineMode === "custom") {
-    const prefix = project.timelineLabelPrefix ?? "";
-    const suffix = project.timelineLabelSuffix ?? "";
     const range =
       project.timelineStart != null && project.timelineEnd != null
         ? ` between ${project.timelineStart} and ${project.timelineEnd}`
         : "";
-    const example = `${prefix}${project.timelineStart ?? 1000}${suffix}`;
+    const example = customDateLabel(
+      project.timelineStart ?? 1000,
+      calendarLabels(project),
+    );
     return (
       `Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number${range}; ` +
       `the gantt ignores the date string, so set date to the display label, e.g. "${example}". ` +
@@ -136,6 +151,8 @@ export class ProjectsService {
         end: project.timelineEnd,
         labelPrefix: project.timelineLabelPrefix,
         labelSuffix: project.timelineLabelSuffix,
+        beforeZeroPrefix: project.timelineBeforeZeroPrefix,
+        beforeZeroSuffix: project.timelineBeforeZeroSuffix,
         dateGuide: timelineDateGuide(project),
       },
       counts: {
@@ -256,6 +273,8 @@ export class ProjectsService {
       timelineEnd?: number | null;
       timelineLabelPrefix?: string | null;
       timelineLabelSuffix?: string | null;
+      timelineBeforeZeroPrefix?: string | null;
+      timelineBeforeZeroSuffix?: string | null;
     },
     audit?: AuditContext,
   ) {
@@ -278,14 +297,10 @@ export class ProjectsService {
           timelineEnd: config.timelineEnd,
           timelineLabelPrefix: config.timelineLabelPrefix,
           timelineLabelSuffix: config.timelineLabelSuffix,
+          timelineBeforeZeroPrefix: config.timelineBeforeZeroPrefix,
+          timelineBeforeZeroSuffix: config.timelineBeforeZeroSuffix,
         },
-        select: {
-          timelineMode: true,
-          timelineStart: true,
-          timelineEnd: true,
-          timelineLabelPrefix: true,
-          timelineLabelSuffix: true,
-        },
+        select: TIMELINE_CONFIG_SELECT,
       });
 
       await ledger.record({

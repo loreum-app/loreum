@@ -1,0 +1,1529 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  ChevronDown,
+  Maximize2,
+  Minus,
+  Plus,
+  Redo2,
+  Search,
+  Undo2,
+  X,
+} from "lucide-react";
+import type { Era, TimelineEvent } from "@loreum/types";
+import { Button } from "@loreum/ui/button";
+import { Input } from "@loreum/ui/input";
+import { cn } from "@/lib/utils";
+import { DEFAULT_ERA_COLOR } from "@/lib/timeline-style";
+import { formatEraBound, type TimelineConfig } from "@/lib/timeline-dates";
+import {
+  chartCalendar,
+  eventPlacement,
+  formatPlacement,
+  formatPosition,
+  placementPatch,
+  snapPosition,
+  snapUnit,
+  stretchedEraRange,
+  type Placement,
+  valueToEraYear,
+  type Range,
+} from "@/lib/timeline-chart/calendar";
+import {
+  axisTicks,
+  clampView,
+  fitView,
+  panBy,
+  timelineDomain,
+  valueAt,
+  xOf,
+  zoomAround,
+  type View,
+} from "@/lib/timeline-chart/view";
+import {
+  buildRows,
+  eventBox,
+  matchesQuery,
+  type ChartEvent,
+  type ChartLayout,
+  type Row,
+  type Section,
+} from "@/lib/timeline-chart/layout";
+import {
+  dragPlacement,
+  samePlacement,
+  type DragHandle,
+} from "@/lib/timeline-chart/drag";
+import { useMediaQuery, useTextWidth } from "./browser-hooks";
+import { ChartEventItem } from "./chart-event";
+import { EventCard } from "./event-card";
+import { OverviewStrip } from "./overview-strip";
+import type { TimelineEditing } from "./use-timeline-editor";
+
+export interface TimelineChartHandle {
+  /**
+   * Adds a point event in the middle of the view, in the selected event's
+   * era or the era there, and opens its card with the name selected.
+   */
+  addEvent: () => void;
+}
+
+interface TimelineChartProps {
+  events: TimelineEvent[];
+  eras: Era[];
+  config: TimelineConfig;
+  projectSlug: string;
+  /** Present when the user can edit the world. */
+  editing?: TimelineEditing;
+  /** Opens an era's settings; its name in the section header becomes a button. */
+  onEraOpen?: (eraId: string) => void;
+  /** Lets the page's own add button add an event on the chart. */
+  ref?: React.Ref<TimelineChartHandle>;
+}
+
+/** Width of the event list beside the chart in the Rows layout. */
+const LIST_WIDTH = 260;
+/** A press that moves less than this many pixels is a click. */
+const CLICK_SLOP = 4;
+const NO_ERA_KEY = "no-era";
+
+/** Whether a key press belongs to a text field, which keeps its own shortcuts. */
+function isTextEntry(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return (
+    target.isContentEditable ||
+    target.closest("input, textarea, select, [contenteditable='true']") !== null
+  );
+}
+
+type Gesture =
+  | {
+      kind: "pan";
+      pointerId: number;
+      x: number;
+      y: number;
+      view: View;
+      scrollTop: number;
+      /** Touch leaves vertical scrolling to the browser. */
+      vertical: boolean;
+      moved: boolean;
+      eventId: string | null;
+    }
+  | {
+      kind: "drag";
+      pointerId: number;
+      x: number;
+      eventId: string;
+      handle: DragHandle;
+      original: Placement;
+      moved: boolean;
+    }
+  | { kind: "pinch"; distance: number; view: View; anchor: number };
+
+interface DragPreview {
+  eventId: string;
+  placement: Placement;
+  /** Where the pointer is, for the date tooltip. */
+  clientX: number;
+  clientY: number;
+  /** The rows when the drag began, kept so the event stays in its lane. */
+  rows: Row[];
+}
+
+/**
+ * The timeline as a zoomable chart: events grouped into era sections, an
+ * overview strip, search, and a detail card. With `editing`, events can be
+ * added, moved, resized, edited, and deleted on the chart, with undo.
+ */
+export function TimelineChart({
+  events,
+  eras,
+  config,
+  projectSlug,
+  editing,
+  onEraOpen,
+  ref,
+}: TimelineChartProps) {
+  const calendar = useMemo(() => chartCalendar(config), [config]);
+  const textWidth = useTextWidth();
+  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const wide = useMediaQuery("(min-width: 768px)");
+
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const chartRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const [storedView, setStoredView] = useState<View | null>(null);
+  const [layout, setLayout] = useState<ChartLayout>("packed");
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [focusNameId, setFocusNameId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [matchIndex, setMatchIndex] = useState(-1);
+  const [drag, setDrag] = useState<DragPreview | null>(null);
+  const [panning, setPanning] = useState(false);
+  const gesture = useRef<Gesture | null>(null);
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const animation = useRef<number | null>(null);
+  const pendingScrollTo = useRef<string | null>(null);
+
+  // ---- Data -------------------------------------------------------------
+
+  const placed = useMemo(() => {
+    const list: { source: TimelineEvent; placement: Placement }[] = [];
+    for (const event of events) {
+      const placement = eventPlacement(event, calendar);
+      if (placement) list.push({ source: event, placement });
+    }
+    return list.sort(
+      (a, b) =>
+        a.placement.start - b.placement.start ||
+        a.source.sortOrder - b.source.sortOrder,
+    );
+  }, [events, calendar]);
+  const unplacedCount = events.length - placed.length;
+
+  const eraIds = useMemo(() => new Set(eras.map((era) => era.id)), [eras]);
+  const eraOf = useCallback(
+    (event: TimelineEvent): string | null => {
+      const id = event.eraId ?? event.era?.id ?? null;
+      return id && eraIds.has(id) ? id : null;
+    },
+    [eraIds],
+  );
+
+  /** The chart's events, with the one being dragged where it is dragged to. */
+  const toChartEvent = useCallback(
+    (source: TimelineEvent, placement: Placement): ChartEvent => ({
+      id: source.id,
+      name: source.name,
+      placement,
+      dateText: formatPlacement(placement, calendar),
+      significance: source.significance,
+    }),
+    [calendar],
+  );
+  const shownEvents = placed.map(({ source, placement }) =>
+    toChartEvent(
+      source,
+      drag?.eventId === source.id ? drag.placement : placement,
+    ),
+  );
+  const shownById = new Map(shownEvents.map((event) => [event.id, event]));
+  const sourceById = new Map(events.map((event) => [event.id, event]));
+
+  const sortedEras = useMemo(
+    () => [...eras].sort((a, b) => a.startDate - b.startDate),
+    [eras],
+  );
+  // Eras grow to contain their events, as the API grows them on save, so a
+  // drag past an era's edge shows the growth while it happens.
+  const sections: Section[] = sortedEras.map((era) => {
+    const members = shownEvents.filter(
+      (event) => eraOf(sourceById.get(event.id)!) === era.id,
+    );
+    return {
+      key: era.id,
+      era: {
+        id: era.id,
+        name: era.name,
+        color: era.color || DEFAULT_ERA_COLOR,
+        range: stretchedEraRange(
+          era,
+          members.map((event) => event.placement),
+          calendar,
+        ),
+      },
+      events: members,
+    };
+  });
+  const withoutEra = shownEvents.filter(
+    (event) => eraOf(sourceById.get(event.id)!) === null,
+  );
+  if (withoutEra.length > 0 || sections.length === 0) {
+    sections.push({ key: NO_ERA_KEY, era: null, events: withoutEra });
+  }
+  const colorOf = (eventId: string) => {
+    const eraId = eraOf(sourceById.get(eventId)!);
+    return (
+      sections.find((s) => s.era?.id === eraId)?.era?.color ?? DEFAULT_ERA_COLOR
+    );
+  };
+
+  // ---- View -------------------------------------------------------------
+
+  const contentRange: Range | null = useMemo(() => {
+    const extents: Range[] = placed.map(({ placement }) => ({
+      start: placement.start,
+      end: placement.end ?? placement.start,
+    }));
+    for (const era of eras) {
+      const range = stretchedEraRange(era, [], calendar);
+      extents.push(range);
+    }
+    if (
+      calendar.mode === "custom" &&
+      config.timelineStart != null &&
+      config.timelineEnd != null
+    ) {
+      extents.push({ start: config.timelineStart, end: config.timelineEnd });
+    }
+    if (extents.length === 0) return null;
+    return {
+      start: Math.min(...extents.map((e) => e.start)),
+      end: Math.max(...extents.map((e) => e.end)),
+    };
+  }, [placed, eras, calendar, config.timelineStart, config.timelineEnd]);
+
+  const [now] = useState(() => Date.now());
+  const domain = useMemo(
+    () =>
+      timelineDomain(
+        contentRange ? [contentRange] : [],
+        calendar,
+        calendar.mode === "custom" ? 0 : now,
+      ),
+    [contentRange, calendar, now],
+  );
+  const fitAll = useMemo(
+    () => fitView(contentRange ?? domain, calendar),
+    [contentRange, domain, calendar],
+  );
+  const view = clampView(storedView ?? fitAll, domain, calendar);
+  const viewRef = useRef(view);
+  useEffect(() => {
+    viewRef.current = view;
+  });
+
+  const setView = useCallback(
+    (next: View) => {
+      if (animation.current) cancelAnimationFrame(animation.current);
+      animation.current = null;
+      setStoredView(clampView(next, domain, calendar));
+    },
+    [domain, calendar],
+  );
+
+  const animateTo = useCallback(
+    (target: View) => {
+      const goal = clampView(target, domain, calendar);
+      if (animation.current) cancelAnimationFrame(animation.current);
+      if (reducedMotion) {
+        setStoredView(goal);
+        return;
+      }
+      const from = viewRef.current;
+      const began = performance.now();
+      const step = (now: number) => {
+        const progress = Math.min(1, (now - began) / 320);
+        const eased = 1 - Math.pow(1 - progress, 3);
+        setStoredView({
+          start: from.start + (goal.start - from.start) * eased,
+          end: from.end + (goal.end - from.end) * eased,
+        });
+        animation.current = progress < 1 ? requestAnimationFrame(step) : null;
+      };
+      animation.current = requestAnimationFrame(step);
+    },
+    [domain, calendar, reducedMotion],
+  );
+
+  useEffect(
+    () => () => {
+      if (animation.current) cancelAnimationFrame(animation.current);
+    },
+    [],
+  );
+
+  useLayoutEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const observer = new ResizeObserver(() => setWidth(chart.clientWidth));
+    observer.observe(chart);
+    setWidth(chart.clientWidth);
+    return () => observer.disconnect();
+  }, []);
+
+  const chartWidth = width || 800;
+  const span = view.end - view.start;
+  const zoomBy = (factor: number) => {
+    const middle = (view.start + view.end) / 2;
+    animateTo(zoomAround(view, factor, middle));
+  };
+  /** Window edges in the toolbar, to whole values in custom calendars. */
+  const roundForRange = (value: number) =>
+    calendar.mode === "custom" ? Math.round(value) : value;
+
+  // ---- Layout -----------------------------------------------------------
+
+  const boxOf = (event: ChartEvent) =>
+    eventBox(
+      event,
+      textWidth(event.name, "label") + 8 + textWidth(event.dateText, "date"),
+      view,
+      chartWidth,
+    );
+  const live = buildRows({
+    sections,
+    collapsed,
+    layout,
+    boxOf,
+    width: chartWidth,
+  });
+  // While dragging, rows stay as they were when the drag began.
+  const rows = drag ? drag.rows : live.rows;
+  const height = Math.max(live.height, drag ? (rows.at(-1)?.y ?? 0) + 120 : 0);
+  const showList = layout === "rows" && wide;
+  const ticks = axisTicks(view, chartWidth, calendar);
+
+  // ---- Search and selection ---------------------------------------------
+
+  const searchable = placed.map(({ source }) => ({
+    id: source.id,
+    matches: matchesQuery(
+      {
+        name: source.name,
+        description: source.description,
+        entityNames: source.entities.map((link) => link.entity.name),
+      },
+      query,
+    ),
+  }));
+  const searching = query.trim() !== "";
+  const matches = searching ? searchable.filter((e) => e.matches) : [];
+  const dimmed = new Set(
+    searching ? searchable.filter((e) => !e.matches).map((e) => e.id) : [],
+  );
+
+  const select = useCallback(
+    (
+      eventId: string | null,
+      options?: { center?: boolean; scroll?: boolean },
+    ) => {
+      setSelectedId(eventId);
+      if (!eventId) return;
+      const event = placed.find(({ source }) => source.id === eventId);
+      if (!event) return;
+      const eraId = eraOf(event.source) ?? NO_ERA_KEY;
+      setCollapsed((prev) => {
+        if (!prev.has(eraId)) return prev;
+        const next = new Set(prev);
+        next.delete(eraId);
+        return next;
+      });
+      if (options?.center) {
+        const current = viewRef.current;
+        const width = current.end - current.start;
+        const { start, end } = event.placement;
+        const middle = end === null ? start : (start + end) / 2;
+        animateTo({ start: middle - width * 0.35, end: middle + width * 0.65 });
+      }
+      if (options?.scroll) pendingScrollTo.current = eventId;
+    },
+    [placed, eraOf, animateTo],
+  );
+
+  // Scrolls a selected event's row into view once the chart has laid it out.
+  useEffect(() => {
+    const eventId = pendingScrollTo.current;
+    if (!eventId) return;
+    const row = rows.find(
+      (r) => r.kind === "events" && r.events.some((e) => e.id === eventId),
+    );
+    if (!row) return;
+    pendingScrollTo.current = null;
+    scrollerRef.current?.scrollTo({
+      top: Math.max(row.y - 100, 0),
+      behavior: reducedMotion ? "auto" : "smooth",
+    });
+  });
+
+  const order = placed.map(({ source }) => source);
+  const selectedIndex = order.findIndex((event) => event.id === selectedId);
+  const selected = selectedIndex >= 0 ? order[selectedIndex]! : null;
+  const neighbor = (offset: number) => {
+    const event = order[selectedIndex + offset];
+    return event ? { id: event.id, name: event.name } : null;
+  };
+
+  // ---- Editing ----------------------------------------------------------
+
+  const addEventAt = async (value: number, eraId: string | null) => {
+    if (!editing) return;
+    const unit = snapUnit(calendar, span, false);
+    const created = await editing.create(
+      { start: snapPosition(value, unit), end: null },
+      eraId,
+    );
+    if (created) {
+      setSelectedId(created.id);
+      setFocusNameId(created.id);
+    }
+  };
+
+  const addEventInView = () => {
+    const middle = (view.start + view.end) / 2;
+    const section = selected
+      ? (eraOf(selected) ?? null)
+      : (sortedEras.find((era) => {
+          const range = sections.find((s) => s.key === era.id)?.era?.range;
+          return range && range.start <= middle && middle <= range.end;
+        })?.id ?? null);
+    void addEventAt(middle, section);
+  };
+  useImperativeHandle(ref, () => ({ addEvent: addEventInView }));
+
+  // Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) undo and redo chart changes, except
+  // in text fields, which keep their own undo.
+  useEffect(() => {
+    if (!editing) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || isTextEntry(event.target))
+        return;
+      const key = event.key.toLowerCase();
+      if (key === "z" && !event.shiftKey) {
+        event.preventDefault();
+        editing.undo();
+      } else if ((key === "z" && event.shiftKey) || key === "y") {
+        event.preventDefault();
+        editing.redo();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [editing]);
+
+  // ---- Pointer input ----------------------------------------------------
+
+  const localX = (clientX: number) =>
+    clientX - (chartRef.current?.getBoundingClientRect().left ?? 0);
+
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 && event.pointerType === "mouse") return;
+    const target = event.target as HTMLElement;
+    if (target.closest("button, input, a")) return;
+    pointers.current.set(event.pointerId, {
+      x: event.clientX,
+      y: event.clientY,
+    });
+
+    if (pointers.current.size === 2) {
+      const [a, b] = [...pointers.current.values()];
+      gesture.current = {
+        kind: "pinch",
+        distance: Math.abs(a!.x - b!.x) || 1,
+        view,
+        anchor: valueAt(localX((a!.x + b!.x) / 2), view, chartWidth),
+      };
+      setDrag(null);
+      return;
+    }
+
+    const eventId =
+      target.closest<HTMLElement>("[data-event-id]")?.dataset.eventId ?? null;
+    const handle = target.closest<HTMLElement>("[data-handle]")?.dataset
+      .handle as DragHandle | undefined;
+    const placement = eventId
+      ? placed.find(({ source }) => source.id === eventId)?.placement
+      : undefined;
+    if (editing && eventId && handle && placement) {
+      gesture.current = {
+        kind: "drag",
+        pointerId: event.pointerId,
+        x: event.clientX,
+        eventId,
+        handle,
+        original: placement,
+        moved: false,
+      };
+    } else {
+      gesture.current = {
+        kind: "pan",
+        pointerId: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        view,
+        scrollTop: scrollerRef.current?.scrollTop ?? 0,
+        vertical: event.pointerType !== "touch",
+        moved: false,
+        eventId,
+      };
+    }
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (pointers.current.has(event.pointerId)) {
+      pointers.current.set(event.pointerId, {
+        x: event.clientX,
+        y: event.clientY,
+      });
+    }
+    const current = gesture.current;
+    if (!current) return;
+
+    if (current.kind === "pinch") {
+      if (pointers.current.size < 2) return;
+      const [a, b] = [...pointers.current.values()];
+      const factor = current.distance / (Math.abs(a!.x - b!.x) || 1);
+      setView(zoomAround(current.view, factor, current.anchor));
+      return;
+    }
+    if (event.pointerId !== current.pointerId) return;
+
+    const dx = event.clientX - current.x;
+    if (current.kind === "pan") {
+      const dy = event.clientY - current.y;
+      if (
+        !current.moved &&
+        Math.hypot(dx, current.vertical ? dy : 0) <= CLICK_SLOP
+      ) {
+        return;
+      }
+      if (!current.moved) setPanning(true);
+      current.moved = true;
+      const viewSpan = current.view.end - current.view.start;
+      setView(panBy(current.view, (-dx / chartWidth) * viewSpan));
+      if (current.vertical && scrollerRef.current) {
+        scrollerRef.current.scrollTop = current.scrollTop - dy;
+      }
+      return;
+    }
+
+    if (!current.moved && Math.abs(dx) <= CLICK_SLOP) return;
+    current.moved = true;
+    const distance = (dx / chartWidth) * span;
+    const unit = snapUnit(calendar, span, event.altKey);
+    setDrag((prev) => ({
+      eventId: current.eventId,
+      placement: dragPlacement(
+        current.original,
+        current.handle,
+        distance,
+        unit,
+      ),
+      clientX: event.clientX,
+      clientY: event.clientY,
+      rows: prev?.rows ?? live.rows,
+    }));
+  };
+
+  const finishGesture = (event: React.PointerEvent<HTMLDivElement>) => {
+    pointers.current.delete(event.pointerId);
+    const current = gesture.current;
+    if (!current) return;
+    if (current.kind === "pinch") {
+      if (pointers.current.size < 2) gesture.current = null;
+      return;
+    }
+    if (event.pointerId !== current.pointerId) return;
+    gesture.current = null;
+    setPanning(false);
+    const released = event.type === "pointerup";
+
+    if (current.kind === "pan") {
+      if (!current.moved && released) select(current.eventId);
+      return;
+    }
+
+    // A drag: a press without movement opens the event; a release saves.
+    const preview = drag;
+    setDrag(null);
+    if (!current.moved) {
+      if (released) select(current.eventId);
+      return;
+    }
+    if (
+      released &&
+      editing &&
+      preview &&
+      !samePlacement(preview.placement, current.original)
+    ) {
+      editing.update(
+        current.eventId,
+        placementPatch(preview.placement, calendar),
+      );
+    }
+  };
+
+  const handleDoubleClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!editing) return;
+    const target = event.target as HTMLElement;
+    if (target.closest("[data-event-id], button, input, a")) return;
+    const chart = chartRef.current;
+    if (!chart) return;
+    const rect = chart.getBoundingClientRect();
+    const y = event.clientY - rect.top;
+    const row = rows.find((r) => y >= r.y && y < r.y + r.height + 6);
+    if (!row) return;
+    const value = valueAt(event.clientX - rect.left, view, chartWidth);
+    void addEventAt(value, row.section.era?.id ?? null);
+  };
+
+  // Ctrl or ⌘ with the wheel (or a trackpad pinch) zooms around the pointer;
+  // Shift with the wheel, or a sideways wheel, moves through time. Other
+  // wheel movement scrolls the rows. React's wheel listener is passive, so
+  // the chart listens itself to prevent the page from zooming or scrolling.
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const onWheel = (event: WheelEvent) => {
+      const chart = chartRef.current;
+      if (!chart) return;
+      const rect = chart.getBoundingClientRect();
+      if (event.clientX < rect.left) return;
+      const scale = event.deltaMode === 1 ? 16 : 1;
+      const dx = event.deltaX * scale;
+      const dy = event.deltaY * scale;
+      const current = viewRef.current;
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        const anchor = valueAt(event.clientX - rect.left, current, rect.width);
+        setView(zoomAround(current, Math.exp(dy * 0.0025), anchor));
+      } else if (event.shiftKey || Math.abs(dx) > Math.abs(dy)) {
+        event.preventDefault();
+        const along = event.shiftKey && !dx ? dy : dx;
+        setView(
+          panBy(current, (along / rect.width) * (current.end - current.start)),
+        );
+      }
+    };
+    scroller.addEventListener("wheel", onWheel, { passive: false });
+    return () => scroller.removeEventListener("wheel", onWheel);
+  }, [setView]);
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (isTextEntry(event.target)) return;
+    const middle = (view.start + view.end) / 2;
+    switch (event.key) {
+      case "+":
+      case "=":
+        animateTo(zoomAround(view, 0.7, middle));
+        break;
+      case "-":
+      case "_":
+        animateTo(zoomAround(view, 1.5, middle));
+        break;
+      case "ArrowLeft":
+        setView(panBy(view, -span * 0.1));
+        break;
+      case "ArrowRight":
+        setView(panBy(view, span * 0.1));
+        break;
+      case "ArrowUp":
+        scrollerRef.current?.scrollBy({ top: -40 });
+        break;
+      case "ArrowDown":
+        scrollerRef.current?.scrollBy({ top: 40 });
+        break;
+      case "0":
+        animateTo(fitAll);
+        break;
+      case "Escape":
+        if (drag) {
+          gesture.current = null;
+          setDrag(null);
+        } else {
+          setSelectedId(null);
+        }
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+  };
+
+  // ---- Rendering --------------------------------------------------------
+
+  const toggleSection = (key: string) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  const allCollapsed = sections.every((s) => collapsed.has(s.key));
+
+  const sectionMeta = (section: Section) => {
+    const count = `${section.events.length} ${section.events.length === 1 ? "event" : "events"}`;
+    if (!section.era) return count;
+    // Era bounds read as eras are written elsewhere: whole years as years.
+    const bound = (value: number) =>
+      formatEraBound(
+        calendar.mode === "custom" ? value : valueToEraYear(value),
+        config,
+      );
+    return `${bound(section.era.range.start)} to ${bound(section.era.range.end)} · ${count}`;
+  };
+  const zoomToSection = (section: Section) => {
+    const range =
+      section.era?.range ??
+      (section.events.length > 0
+        ? {
+            start: Math.min(...section.events.map((e) => e.placement.start)),
+            end: Math.max(
+              ...section.events.map(
+                (e) => e.placement.end ?? e.placement.start,
+              ),
+            ),
+          }
+        : null);
+    if (range) animateTo(fitView(range, calendar));
+  };
+  const sectionTitle = (section: Section) =>
+    section.era?.name ?? (eras.length > 0 ? "Outside any era" : "Events");
+  const eraOpener = (section: Section) => {
+    const eraId = section.era?.id;
+    return onEraOpen && eraId ? () => onEraOpen(eraId) : undefined;
+  };
+
+  const dragged = drag ? shownById.get(drag.eventId) : undefined;
+
+  return (
+    <div className="flex h-[min(78dvh,860px)] min-h-[480px] flex-col overflow-hidden rounded-xl border bg-background">
+      {/* Toolbar */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-3 py-2.5 sm:px-4">
+        <div className="relative min-w-0 flex-1 basis-40 sm:max-w-64">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            type="search"
+            value={query}
+            placeholder="Find an event or character"
+            aria-label="Find an event or character"
+            className="h-8 pl-8 text-sm"
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setMatchIndex(-1);
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" || matches.length === 0) return;
+              e.preventDefault();
+              const next =
+                (matchIndex + (e.shiftKey ? -1 : 1) + matches.length) %
+                matches.length;
+              setMatchIndex(next);
+              select(matches[next]!.id, { center: true, scroll: true });
+            }}
+          />
+        </div>
+        <span
+          aria-live="polite"
+          className="min-w-16 font-mono text-xs text-muted-foreground"
+        >
+          {searching &&
+            (matchIndex >= 0 && matches.length > 0
+              ? `${matchIndex + 1} of ${matches.length}`
+              : `${matches.length} ${matches.length === 1 ? "match" : "matches"}`)}
+        </span>
+        <div
+          role="group"
+          aria-label="Layout"
+          className="flex rounded-lg border p-0.5"
+        >
+          {(["packed", "rows"] as const).map((value) => (
+            <Button
+              key={value}
+              size="xs"
+              variant={layout === value ? "secondary" : "ghost"}
+              aria-pressed={layout === value}
+              title={
+                value === "packed"
+                  ? "Events share rows when they don't overlap"
+                  : "One row per event, with a list"
+              }
+              onClick={() => setLayout(value)}
+            >
+              {value === "packed" ? "Packed" : "Rows"}
+            </Button>
+          ))}
+        </div>
+        <div className="flex items-center gap-1">
+          <Button
+            size="icon-sm"
+            variant="outline"
+            aria-label="Zoom out"
+            title="Zoom out (−)"
+            onClick={() => zoomBy(1.5)}
+          >
+            <Minus />
+          </Button>
+          <span className="hidden min-w-36 text-center font-mono text-xs text-muted-foreground tabular-nums lg:inline">
+            {formatPosition(roundForRange(view.start), calendar)} to{" "}
+            {formatPosition(roundForRange(view.end), calendar)}
+          </span>
+          <Button
+            size="icon-sm"
+            variant="outline"
+            aria-label="Zoom in"
+            title="Zoom in (+)"
+            onClick={() => zoomBy(0.7)}
+          >
+            <Plus />
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            title="Show everything (0)"
+            onClick={() => animateTo(fitAll)}
+          >
+            <Maximize2 />
+            Fit all
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="hidden sm:inline-flex"
+            onClick={() =>
+              setCollapsed(
+                allCollapsed ? new Set() : new Set(sections.map((s) => s.key)),
+              )
+            }
+          >
+            {allCollapsed ? "Expand all" : "Collapse all"}
+          </Button>
+        </div>
+        {editing && (
+          <div className="ml-auto flex items-center gap-1">
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Undo"
+              title="Undo (Ctrl+Z)"
+              disabled={!editing.canUndo}
+              onClick={editing.undo}
+            >
+              <Undo2 />
+            </Button>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Redo"
+              title="Redo (Ctrl+Shift+Z)"
+              disabled={!editing.canRedo}
+              onClick={editing.redo}
+            >
+              <Redo2 />
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {/* Overview */}
+      <div className="border-b px-3 py-2.5 sm:px-4">
+        <OverviewStrip
+          domain={domain}
+          view={view}
+          calendar={calendar}
+          eras={sections.flatMap((s) => (s.era ? [s.era] : []))}
+          events={shownEvents.map((e) => ({
+            id: e.id,
+            start: e.placement.start,
+            significance: e.significance,
+          }))}
+          onViewChange={setView}
+        />
+      </div>
+
+      {/* Chart */}
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={scrollerRef}
+          className="absolute inset-0 overflow-x-hidden overflow-y-auto overscroll-contain"
+        >
+          <div
+            className="sticky top-0 z-10 grid border-b bg-background"
+            style={{
+              gridTemplateColumns: `${showList ? LIST_WIDTH : 0}px minmax(0,1fr)`,
+            }}
+          >
+            <div
+              className={cn(
+                "flex items-end overflow-hidden border-r pb-2 pl-4 eyebrow text-muted-foreground",
+                !showList && "invisible",
+              )}
+            >
+              Events
+            </div>
+            <Axis
+              ticks={ticks}
+              sections={sections}
+              view={view}
+              width={chartWidth}
+            />
+          </div>
+          <div
+            className="grid"
+            style={{
+              gridTemplateColumns: `${showList ? LIST_WIDTH : 0}px minmax(0,1fr)`,
+            }}
+          >
+            <div
+              className="relative overflow-hidden border-r"
+              style={{ height }}
+            >
+              {showList &&
+                rows.map((row) => (
+                  <ListRow
+                    key={`${row.section.key}-${row.kind}-${row.y}`}
+                    row={row}
+                    collapsed={collapsed.has(row.section.key)}
+                    title={sectionTitle(row.section)}
+                    onOpenEra={eraOpener(row.section)}
+                    selectedId={selectedId}
+                    dimmed={dimmed}
+                    onToggle={() => toggleSection(row.section.key)}
+                    onSelect={(id) => select(id, { center: true })}
+                  />
+                ))}
+            </div>
+            <div
+              ref={chartRef}
+              tabIndex={0}
+              aria-label="Timeline chart. Use plus and minus to zoom, and the arrow keys to move."
+              className={cn(
+                "relative touch-pan-y overflow-hidden outline-none select-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                panning ? "cursor-grabbing" : "cursor-grab",
+              )}
+              style={{ height }}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={finishGesture}
+              onPointerCancel={finishGesture}
+              onDoubleClick={handleDoubleClick}
+              onKeyDown={handleKeyDown}
+            >
+              {sections.map(
+                (section) =>
+                  section.era && (
+                    <div
+                      key={section.key}
+                      aria-hidden
+                      className="pointer-events-none absolute inset-y-0 border-l"
+                      style={{
+                        left: xOf(section.era.range.start, view, chartWidth),
+                        width: Math.max(
+                          xOf(section.era.range.end, view, chartWidth) -
+                            xOf(section.era.range.start, view, chartWidth),
+                          0,
+                        ),
+                        borderColor: `color-mix(in oklch, ${section.era.color} 45%, transparent)`,
+                        backgroundColor: `color-mix(in oklch, ${section.era.color} 6%, transparent)`,
+                      }}
+                    />
+                  ),
+              )}
+              {ticks.map((tick) => (
+                <div
+                  key={tick.value}
+                  aria-hidden
+                  className={cn(
+                    "pointer-events-none absolute inset-y-0 border-l",
+                    tick.zero
+                      ? "border-dashed border-signal"
+                      : "border-border/50",
+                  )}
+                  style={{ left: xOf(tick.value, view, chartWidth) }}
+                />
+              ))}
+              {rows.map((row) => (
+                <ChartRow
+                  key={`${row.section.key}-${row.kind}-${row.y}`}
+                  row={row}
+                  title={sectionTitle(row.section)}
+                  onOpenEra={eraOpener(row.section)}
+                  meta={sectionMeta(
+                    // Rows are kept while dragging; the era's range is live.
+                    sections.find((s) => s.key === row.section.key) ??
+                      row.section,
+                  )}
+                  collapsed={collapsed.has(row.section.key)}
+                  showTitle={!showList}
+                  editable={!!editing}
+                  view={view}
+                  width={chartWidth}
+                  onToggle={() => toggleSection(row.section.key)}
+                  onZoom={() => zoomToSection(row.section)}
+                  onSelect={(id) => select(id)}
+                  dimmed={dimmed}
+                  colorOf={colorOf}
+                />
+              ))}
+              {rows.map(
+                (row) =>
+                  row.kind === "events" &&
+                  row.events.map((frozen) => {
+                    const event = shownById.get(frozen.id);
+                    if (!event) return null;
+                    const box = boxOf(event);
+                    if (box.x2 < -40 || box.x1 > chartWidth + 40) return null;
+                    return (
+                      <ChartEventItem
+                        key={event.id}
+                        event={event}
+                        box={box}
+                        top={row.y}
+                        color={colorOf(event.id)}
+                        selected={event.id === selectedId}
+                        dimmed={dimmed.has(event.id)}
+                        editable={!!editing}
+                        onOpen={(id) => select(id)}
+                      />
+                    );
+                  }),
+              )}
+            </div>
+          </div>
+        </div>
+
+        {selected && (
+          <EventCard
+            key={selected.id}
+            event={selected}
+            placement={shownById.get(selected.id)?.placement ?? null}
+            calendar={calendar}
+            eras={sortedEras}
+            projectSlug={projectSlug}
+            previous={neighbor(-1)}
+            next={neighbor(1)}
+            onSelect={(id) => select(id, { center: true, scroll: true })}
+            onClose={() => setSelectedId(null)}
+            editing={
+              editing && {
+                update: (update) => editing.update(selected.id, update),
+                remove: () => {
+                  setSelectedId(null);
+                  editing.remove(selected.id);
+                },
+                focusName: focusNameId === selected.id,
+              }
+            }
+          />
+        )}
+
+        {drag && dragged && (
+          <div
+            role="status"
+            className="pointer-events-none fixed z-50 rounded-md border bg-popover px-2 py-1 font-mono text-xs text-popover-foreground shadow-md"
+            style={{ left: drag.clientX + 14, top: drag.clientY + 18 }}
+          >
+            {dragged.dateText}
+          </div>
+        )}
+
+        {editing?.notice && (
+          <Notice
+            key={editing.notice.id}
+            notice={editing.notice}
+            onDismiss={editing.dismissNotice}
+          />
+        )}
+      </div>
+
+      {/* Footer */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-3 py-2 text-xs text-muted-foreground sm:px-4">
+        <span>
+          <Kbd>Ctrl</Kbd>/<Kbd>⌘</Kbd> + scroll or pinch to zoom
+        </span>
+        <span>
+          Drag or <Kbd>Shift</Kbd> + scroll to move
+        </span>
+        {editing && (
+          <span className="hidden sm:inline">
+            Double-click to add an event, hold <Kbd>Alt</Kbd> for finer steps,{" "}
+            <Kbd>Ctrl</Kbd> + <Kbd>Z</Kbd> to undo
+          </span>
+        )}
+        {unplacedCount > 0 && (
+          <span>
+            {unplacedCount} {unplacedCount === 1 ? "event has" : "events have"}{" "}
+            no date on this calendar
+          </span>
+        )}
+        <Legend />
+      </div>
+    </div>
+  );
+}
+
+function Kbd({ children }: { children: React.ReactNode }) {
+  return (
+    <kbd className="rounded border bg-card px-1 font-mono text-[11px] text-foreground">
+      {children}
+    </kbd>
+  );
+}
+
+function Legend() {
+  const item = (label: string, className: string) => (
+    <span className="flex items-center gap-1.5">
+      <i
+        className={cn(
+          "inline-block size-2.5 rotate-45 rounded-[1px] border-2 border-muted-foreground",
+          className,
+        )}
+      />
+      {label}
+    </span>
+  );
+  return (
+    <span className="ml-auto hidden items-center gap-3 md:flex">
+      {item("Moderate", "")}
+      {item("Major", "bg-muted-foreground")}
+      {item(
+        "Critical",
+        "bg-muted-foreground shadow-[0_0_0_2px_color-mix(in_oklch,var(--muted-foreground)_30%,transparent)]",
+      )}
+    </span>
+  );
+}
+
+function Axis({
+  ticks,
+  sections,
+  view,
+  width,
+}: {
+  ticks: ReturnType<typeof axisTicks>;
+  sections: Section[];
+  view: View;
+  width: number;
+}) {
+  return (
+    <div className="relative h-[54px] overflow-hidden">
+      {sections.map((section) => {
+        if (!section.era) return null;
+        const a = xOf(section.era.range.start, view, width);
+        const b = xOf(section.era.range.end, view, width);
+        if (b < 0 || a > width) return null;
+        const left = Math.max(a, 0);
+        return (
+          <div
+            key={section.key}
+            className="absolute top-0 h-[22px] overflow-hidden border-l"
+            style={{
+              left,
+              width: Math.max(Math.min(b, width) - left, 0),
+              borderColor: section.era.color,
+              backgroundColor: `color-mix(in oklch, ${section.era.color} 16%, transparent)`,
+            }}
+          >
+            <span
+              className="block truncate px-2 py-1 font-mono text-[11px] font-semibold tracking-wide uppercase"
+              style={{ color: section.era.color }}
+            >
+              {section.era.name}
+            </span>
+          </div>
+        );
+      })}
+      {ticks.map((tick) => (
+        <div
+          key={tick.value}
+          className={cn(
+            "absolute top-[26px] bottom-0 border-l pl-1.5 font-mono text-[11px] whitespace-nowrap tabular-nums",
+            tick.zero
+              ? "border-dashed border-signal text-foreground"
+              : "text-muted-foreground",
+          )}
+          style={{ left: xOf(tick.value, view, width) }}
+        >
+          {tick.label}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function SectionToggle({
+  collapsed,
+  title,
+  onToggle,
+}: {
+  collapsed: boolean;
+  title: string;
+  onToggle: () => void;
+}) {
+  return (
+    <Button
+      size="icon-xs"
+      variant="ghost"
+      aria-expanded={!collapsed}
+      aria-label={`${collapsed ? "Expand" : "Collapse"} ${title}`}
+      onClick={onToggle}
+    >
+      <ChevronDown
+        className={cn(
+          "transition-transform motion-reduce:transition-none",
+          collapsed && "-rotate-90",
+        )}
+      />
+    </Button>
+  );
+}
+
+/** A section's color and name; the name opens the era when `onOpenEra` is given. */
+function SectionName({
+  color,
+  title,
+  onOpenEra,
+}: {
+  color: string;
+  title: string;
+  onOpenEra?: () => void;
+}) {
+  const className = "min-w-0 truncate font-display text-[13.5px] font-semibold";
+  return (
+    <>
+      <span
+        className="size-2.5 shrink-0 rounded-[3px]"
+        style={{ backgroundColor: color }}
+      />
+      {onOpenEra ? (
+        <button
+          type="button"
+          title={`Edit ${title}`}
+          onClick={onOpenEra}
+          className={cn(className, "hover:underline hover:underline-offset-4")}
+        >
+          {title}
+        </button>
+      ) : (
+        <span className={className}>{title}</span>
+      )}
+    </>
+  );
+}
+
+/** A row's backdrop in the chart: section headers, collapsed dots, and notes. */
+function ChartRow({
+  row,
+  title,
+  onOpenEra,
+  meta,
+  collapsed,
+  showTitle,
+  editable,
+  view,
+  width,
+  onToggle,
+  onZoom,
+  onSelect,
+  dimmed,
+  colorOf,
+}: {
+  row: Row;
+  title: string;
+  onOpenEra?: () => void;
+  meta: string;
+  collapsed: boolean;
+  showTitle: boolean;
+  editable: boolean;
+  view: View;
+  width: number;
+  onToggle: () => void;
+  onZoom: () => void;
+  onSelect: (eventId: string) => void;
+  dimmed: Set<string>;
+  colorOf: (eventId: string) => string;
+}) {
+  const style = { top: row.y, height: row.height };
+  const color = row.section.era?.color ?? DEFAULT_ERA_COLOR;
+  switch (row.kind) {
+    case "header":
+      return (
+        <div
+          className="absolute inset-x-0 flex items-center gap-2.5 border-t bg-background/80 px-3 backdrop-blur-sm"
+          style={style}
+        >
+          {showTitle && (
+            <>
+              <SectionToggle
+                collapsed={collapsed}
+                title={title}
+                onToggle={onToggle}
+              />
+              <SectionName color={color} title={title} onOpenEra={onOpenEra} />
+            </>
+          )}
+          <span className="hidden font-mono text-[11.5px] whitespace-nowrap text-muted-foreground sm:inline">
+            {meta}
+          </span>
+          <Button
+            size="xs"
+            variant="outline"
+            className="ml-auto shrink-0"
+            onClick={onZoom}
+          >
+            Zoom to era
+          </Button>
+        </div>
+      );
+    case "collapsed":
+      return (
+        <>
+          {row.section.events.map((event) => {
+            const x = xOf(event.placement.start, view, width);
+            if (x < -10 || x > width + 10) return null;
+            return (
+              <button
+                key={event.id}
+                type="button"
+                title={`${event.name}, ${event.dateText}`}
+                aria-label={`${event.name}, ${event.dateText}`}
+                onClick={() => onSelect(event.id)}
+                className={cn(
+                  "absolute size-2.5 -translate-x-1/2 rounded-full border-2 border-background",
+                  event.significance === "critical" && "size-3",
+                  dimmed.has(event.id) && "opacity-25",
+                )}
+                style={{
+                  left: x,
+                  top: row.y + row.height / 2 - 5,
+                  backgroundColor: colorOf(event.id),
+                }}
+              />
+            );
+          })}
+        </>
+      );
+    case "empty":
+      return (
+        <p
+          className="absolute inset-x-0 flex items-center pl-12 font-mono text-[11.5px] text-muted-foreground"
+          style={style}
+        >
+          No events yet.{editable && " Double-click here to add one."}
+        </p>
+      );
+    case "offscreen": {
+      const count = row.section.events.length;
+      const where =
+        row.side === "both"
+          ? ""
+          : row.side === "earlier"
+            ? " earlier"
+            : " later";
+      return (
+        <p
+          className="absolute inset-x-0 flex items-center pl-12 font-mono text-[11.5px] text-muted-foreground"
+          style={style}
+        >
+          {count} {count === 1 ? "event" : "events"}
+          {where}, outside this view
+        </p>
+      );
+    }
+    case "events":
+      return null;
+  }
+}
+
+/** A row of the event list beside the chart, in the Rows layout. */
+function ListRow({
+  row,
+  collapsed,
+  title,
+  onOpenEra,
+  selectedId,
+  dimmed,
+  onToggle,
+  onSelect,
+}: {
+  row: Row;
+  collapsed: boolean;
+  title: string;
+  onOpenEra?: () => void;
+  selectedId: string | null;
+  dimmed: Set<string>;
+  onToggle: () => void;
+  onSelect: (eventId: string) => void;
+}) {
+  const style = { top: row.y, height: row.height };
+  if (row.kind === "header") {
+    const color = row.section.era?.color ?? DEFAULT_ERA_COLOR;
+    return (
+      <div
+        className="absolute inset-x-0 flex items-center gap-2.5 border-t px-3"
+        style={style}
+      >
+        <SectionToggle
+          collapsed={collapsed}
+          title={title}
+          onToggle={onToggle}
+        />
+        <SectionName color={color} title={title} onOpenEra={onOpenEra} />
+      </div>
+    );
+  }
+  if (row.kind !== "events") return null;
+  const event = row.events[0]!;
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(event.id)}
+      className={cn(
+        "absolute inset-x-0 flex items-center gap-2 pr-3 pl-12 text-left hover:bg-muted",
+        event.id === selectedId && "bg-signal/15",
+        dimmed.has(event.id) && "opacity-25",
+      )}
+      style={style}
+    >
+      <span className="min-w-0 flex-1 truncate text-[13px]">{event.name}</span>
+      <span className="font-mono text-[11px] whitespace-nowrap text-muted-foreground">
+        {event.dateText}
+      </span>
+    </button>
+  );
+}
+
+function Notice({
+  notice,
+  onDismiss,
+}: {
+  notice: NonNullable<TimelineEditing["notice"]>;
+  onDismiss: () => void;
+}) {
+  useEffect(() => {
+    const timer = setTimeout(onDismiss, 6000);
+    return () => clearTimeout(timer);
+  }, [onDismiss]);
+  return (
+    <div
+      role={notice.tone === "error" ? "alert" : "status"}
+      className={cn(
+        "absolute bottom-3 left-4 z-30 flex max-w-[calc(100%-2rem)] items-center gap-3 rounded-lg border bg-popover px-3 py-2 text-sm shadow-lg",
+        notice.tone === "error" && "border-destructive/40 text-destructive",
+      )}
+    >
+      <span>{notice.message}</span>
+      {notice.action && (
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => {
+            notice.action!.run();
+            onDismiss();
+          }}
+        >
+          {notice.action.label}
+        </Button>
+      )}
+      <Button
+        size="icon-xs"
+        variant="ghost"
+        aria-label="Dismiss"
+        onClick={onDismiss}
+      >
+        <X />
+      </Button>
+    </div>
+  );
+}
