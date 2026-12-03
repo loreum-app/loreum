@@ -4,6 +4,15 @@ import { SignalDot } from "@/components/signal-panel";
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.5.2",
+    date: "December 2026",
+    title: "Other names in lists",
+    highlights: [
+      "Lists show a record's other names, and each other name gets its own entry in the A to Z list",
+      "A renamed record's old address still opens it",
+    ],
+  },
+  {
     version: "0.5.1",
     date: "December 2026",
     title: "Safer dialogs and drafts",
