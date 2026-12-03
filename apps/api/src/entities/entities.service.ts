@@ -50,6 +50,7 @@ import {
   withStatusViews,
   writeStatuses,
 } from "./entity-statuses";
+import { recordFormerSlug, resolveEntitySlug } from "./entity-slugs";
 
 const listInclude = {
   character: true,
@@ -511,11 +512,22 @@ export class EntitiesService {
     return entity;
   }
 
+  /**
+   * An entity with everything connected to it. Besides the current slug, a
+   * former slug or the slug form of an other name finds it (see
+   * resolveEntitySlug); the result carries the current slug, so callers can
+   * tell when they asked by another address.
+   */
   async findBySlugWithHub(projectId: string, slug: string) {
-    const entity = await this.prisma.entity.findUnique({
-      where: { projectId_slug: { projectId, slug } },
-      include: hubInclude,
+    const id = await resolveEntitySlug(this.prisma, projectId, slug, {
+      includeSecretNames: true,
     });
+    const entity =
+      id &&
+      (await this.prisma.entity.findUnique({
+        where: { id },
+        include: hubInclude,
+      }));
 
     if (!entity) {
       throw new NotFoundException("Entity not found");
@@ -668,6 +680,14 @@ export class EntitiesService {
       }
 
       await tx.entity.update({ where: { id: entity.id }, data });
+      if (typeof data.slug === "string") {
+        await recordFormerSlug(tx, {
+          projectId,
+          entityId: entity.id,
+          from: entity.slug,
+          to: data.slug,
+        });
+      }
       if (names !== undefined) await this.writeNames(tx, entity.id, names);
       if (statuses !== undefined) {
         await writeStatuses(tx, entity.id, statuses);

@@ -1,0 +1,415 @@
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import request from "supertest";
+import { INestApplication } from "@nestjs/common";
+import { TestingModule } from "@nestjs/testing";
+import { PrismaService } from "../prisma/prisma.service";
+import {
+  createTestApp,
+  createAuthenticatedUser,
+  cleanDatabase,
+} from "../test/helpers";
+import { TestMcpClient } from "../test/mcp-client";
+import { ApiKeysService } from "../api-keys/api-keys.service";
+
+type Method = "get" | "post" | "patch" | "delete";
+
+interface Found {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+/*
+ * Addresses that lead to an entity besides its current slug: slugs it had
+ * before a rename, and the slug form of an other name only it has.
+ */
+describe("Entity addresses (integration)", () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let module: TestingModule;
+  let authCookie: string;
+  let csrfToken: string;
+  let projectSlug: string;
+  let projectId: string;
+  let userId: string;
+
+  beforeAll(async () => {
+    ({ app, prisma, module } = await createTestApp());
+  });
+
+  afterAll(async () => {
+    await cleanDatabase(prisma);
+    await app.close();
+  });
+
+  beforeEach(async () => {
+    await cleanDatabase(prisma);
+    const auth = await createAuthenticatedUser(prisma, module);
+    authCookie = auth.cookie;
+    csrfToken = auth.csrfToken;
+    userId = auth.user.id;
+    const res = await request(app.getHttpServer())
+      .post("/v1/projects")
+      .set("Cookie", authCookie)
+      .set("x-csrf-token", csrfToken)
+      .send({ name: "Galaxy", visibility: "PUBLIC" })
+      .expect(201);
+    projectSlug = res.body.slug;
+    projectId = res.body.id;
+  });
+
+  function call(method: Method, path: string, body?: object) {
+    const req = request(app.getHttpServer())
+      [method](`/v1/projects/${projectSlug}${path}`)
+      .set("Cookie", authCookie)
+      .set("x-csrf-token", csrfToken);
+    return body ? req.send(body) : req;
+  }
+
+  function publicGet(path: string) {
+    return request(app.getHttpServer()).get(`/v1/worlds/${projectSlug}${path}`);
+  }
+
+  async function createCharacter(name: string, extra: object = {}) {
+    const res = await call("post", "/entities", {
+      type: "CHARACTER",
+      name,
+      ...extra,
+    }).expect(201);
+    return res.body as Found;
+  }
+
+  async function rename(slug: string, name: string, extra: object = {}) {
+    const res = await call("patch", `/entities/${slug}`, {
+      name,
+      ...extra,
+    }).expect(200);
+    return res.body as Found;
+  }
+
+  /** Undoes the entity's latest change still undoable, or its creation. */
+  async function undoLatest(entityId: string, operation?: "CREATE") {
+    const history = await call(
+      "get",
+      `/history?targetModel=Entity&targetId=${entityId}`,
+    ).expect(200);
+    const entries = history.body.entries as {
+      id: string;
+      operation: string;
+      undoneByEntryId: string | null;
+    }[];
+    const entry = entries.find(
+      (e) =>
+        e.operation !== "UNDO" &&
+        !e.undoneByEntryId &&
+        (!operation || e.operation === operation),
+    );
+    if (!entry) throw new Error("No change to undo");
+    await call("post", `/history/${entry.id}/undo`).expect(200);
+  }
+
+  function found(body: Found): Found {
+    return { id: body.id, name: body.name, slug: body.slug };
+  }
+
+  describe("in the workspace API", () => {
+    it("finds a renamed entity by its old slug and reports the current one", async () => {
+      const vader = await createCharacter("Darth Vader");
+      await rename("darth-vader", "Anakin Skywalker");
+
+      const res = await call("get", "/entities/darth-vader").expect(200);
+
+      expect(found(res.body)).toEqual({
+        id: vader.id,
+        name: "Anakin Skywalker",
+        slug: "anakin-skywalker",
+      });
+    });
+
+    it("keeps every slug of an entity renamed twice", async () => {
+      const vader = await createCharacter("Darth Vader");
+      await rename("darth-vader", "Lord Vader");
+      await rename("lord-vader", "Anakin Skywalker");
+
+      const first = await call("get", "/entities/darth-vader").expect(200);
+      const second = await call("get", "/entities/lord-vader").expect(200);
+
+      expect(found(first.body)).toEqual({
+        id: vader.id,
+        name: "Anakin Skywalker",
+        slug: "anakin-skywalker",
+      });
+      expect(found(second.body)).toEqual(found(first.body));
+    });
+
+    it("opens the entity that has a slug now, not the one that had it before", async () => {
+      await createCharacter("Darth Vader");
+      await rename("darth-vader", "Anakin Skywalker");
+      const newcomer = await createCharacter("Darth Vader");
+
+      const res = await call("get", "/entities/darth-vader").expect(200);
+
+      expect(found(res.body)).toEqual({
+        id: newcomer.id,
+        name: "Darth Vader",
+        slug: "darth-vader",
+      });
+    });
+
+    it("leads an old slug to the entity that most recently gave it up", async () => {
+      await createCharacter("Darth Vader");
+      await rename("darth-vader", "Anakin Skywalker");
+      const newcomer = await createCharacter("Darth Vader");
+      await rename("darth-vader", "Darth Maul");
+
+      const res = await call("get", "/entities/darth-vader").expect(200);
+
+      expect(found(res.body)).toEqual({
+        id: newcomer.id,
+        name: "Darth Maul",
+        slug: "darth-maul",
+      });
+    });
+
+    it("keeps the slug an undone rename gave up", async () => {
+      const vader = await createCharacter("Darth Vader");
+      await rename("darth-vader", "Anakin Skywalker");
+      const history = await call(
+        "get",
+        `/history?targetModel=Entity&targetId=${vader.id}`,
+      ).expect(200);
+      await call("post", `/history/${history.body.entries[0].id}/undo`).expect(
+        200,
+      );
+
+      const res = await call("get", "/entities/anakin-skywalker").expect(200);
+
+      expect(found(res.body)).toEqual({
+        id: vader.id,
+        name: "Darth Vader",
+        slug: "darth-vader",
+      });
+    });
+
+    it("finds an entity by the slug form of an other name, secret ones included", async () => {
+      const palpatine = await createCharacter("Emperor Palpatine", {
+        names: [
+          { name: "Darth Sidious" },
+          { name: "The Phantom", secret: true },
+        ],
+      });
+
+      const byName = await call("get", "/entities/darth-sidious").expect(200);
+      const bySecretName = await call("get", "/entities/the-phantom").expect(
+        200,
+      );
+
+      const expected = {
+        id: palpatine.id,
+        name: "Emperor Palpatine",
+        slug: "emperor-palpatine",
+      };
+      expect(found(byName.body)).toEqual(expected);
+      expect(found(bySecretName.body)).toEqual(expected);
+    });
+
+    it("returns 404 for an other name that two entities share", async () => {
+      await createCharacter("Emperor Palpatine", {
+        names: [{ name: "Darth Sidious" }],
+      });
+      await createCharacter("Sheev Impostor", {
+        names: [{ name: "Darth Sidious" }],
+      });
+
+      const res = await call("get", "/entities/darth-sidious").expect(404);
+
+      expect(res.body.message).toBe("Entity not found");
+    });
+
+    it("forgets an entity's old slugs when the entity is deleted", async () => {
+      await createCharacter("Darth Vader");
+      await rename("darth-vader", "Anakin Skywalker");
+      await call("delete", "/entities/anakin-skywalker").expect(204);
+
+      await call("get", "/entities/darth-vader").expect(404);
+      expect(await prisma.entityFormerSlug.count()).toBe(0);
+    });
+
+    it("brings back a deleted entity's old slugs when the delete is undone", async () => {
+      const vader = await createCharacter("Darth Vader");
+      await rename("darth-vader", "Lord Vader");
+      await rename("lord-vader", "Anakin Skywalker");
+      await call("delete", "/entities/anakin-skywalker").expect(204);
+      await undoLatest(vader.id);
+
+      const first = await call("get", "/entities/darth-vader").expect(200);
+      const second = await call("get", "/entities/lord-vader").expect(200);
+
+      const expected = {
+        id: vader.id,
+        name: "Anakin Skywalker",
+        slug: "anakin-skywalker",
+      };
+      expect(found(first.body)).toEqual(expected);
+      expect(found(second.body)).toEqual(expected);
+    });
+
+    it("restores a deleted entity without the old slugs other entities took meanwhile", async () => {
+      const vader = await createCharacter("Darth Vader");
+      await rename("darth-vader", "Lord Vader");
+      await rename("lord-vader", "Anakin Skywalker");
+      await call("delete", "/entities/anakin-skywalker").expect(204);
+      // One old slug becomes another entity's slug, the other its old slug.
+      const maul = await createCharacter("Lord Vader");
+      await rename("lord-vader", "Darth Maul");
+      const newcomer = await createCharacter("Darth Vader");
+      await undoLatest(vader.id);
+
+      const byOld = await call("get", "/entities/lord-vader").expect(200);
+      const byCurrent = await call("get", "/entities/darth-vader").expect(200);
+      const restored = await call("get", "/entities/anakin-skywalker").expect(
+        200,
+      );
+
+      expect(found(byOld.body)).toEqual({
+        id: maul.id,
+        name: "Darth Maul",
+        slug: "darth-maul",
+      });
+      expect(found(byCurrent.body)).toEqual({
+        id: newcomer.id,
+        name: "Darth Vader",
+        slug: "darth-vader",
+      });
+      expect(found(restored.body)).toEqual({
+        id: vader.id,
+        name: "Anakin Skywalker",
+        slug: "anakin-skywalker",
+      });
+    });
+
+    it("still undoes the creation of an entity that has old slugs", async () => {
+      const vader = await createCharacter("Darth Vader");
+      await rename("darth-vader", "Anakin Skywalker");
+      await undoLatest(vader.id);
+      await undoLatest(vader.id, "CREATE");
+
+      await call("get", "/entities/darth-vader").expect(404);
+      await call("get", "/entities/anakin-skywalker").expect(404);
+    });
+  });
+
+  describe("on the public wiki", () => {
+    it("serves the article for an old slug with the current slug to redirect to", async () => {
+      const vader = await createCharacter("Darth Vader");
+      await rename("darth-vader", "Anakin Skywalker");
+
+      const res = await publicGet("/entities/darth-vader").expect(200);
+
+      expect(found(res.body)).toEqual({
+        id: vader.id,
+        name: "Anakin Skywalker",
+        slug: "anakin-skywalker",
+      });
+    });
+
+    it("finds an entity by a public other name only", async () => {
+      const palpatine = await createCharacter("Emperor Palpatine", {
+        names: [
+          { name: "Darth Sidious" },
+          { name: "The Phantom", secret: true },
+        ],
+      });
+
+      const byName = await publicGet("/entities/darth-sidious").expect(200);
+      await publicGet("/entities/the-phantom").expect(404);
+
+      expect(found(byName.body)).toEqual({
+        id: palpatine.id,
+        name: "Emperor Palpatine",
+        slug: "emperor-palpatine",
+      });
+    });
+
+    it("ignores a secret name when deciding whether an other name is unique", async () => {
+      const palpatine = await createCharacter("Emperor Palpatine", {
+        names: [{ name: "Darth Sidious" }],
+      });
+      await createCharacter("Sheev Impostor", {
+        names: [{ name: "Darth Sidious", secret: true }],
+      });
+
+      const res = await publicGet("/entities/darth-sidious").expect(200);
+
+      expect(found(res.body)).toEqual({
+        id: palpatine.id,
+        name: "Emperor Palpatine",
+        slug: "emperor-palpatine",
+      });
+    });
+
+    it("does not follow an old slug that is now one of the entity's secret names", async () => {
+      const killer = await createCharacter("Masked Killer");
+      await rename("masked-killer", "John Smith", {
+        names: [{ name: "Masked Killer", secret: true }],
+      });
+
+      await publicGet("/entities/masked-killer").expect(404);
+      const owner = await call("get", "/entities/masked-killer").expect(200);
+      expect(found(owner.body)).toEqual({
+        id: killer.id,
+        name: "John Smith",
+        slug: "john-smith",
+      });
+    });
+
+    it("lists each entity's public other names in order", async () => {
+      await createCharacter("Anakin Skywalker", {
+        names: [
+          { name: "Darth Vader" },
+          { name: "Ani", secret: true },
+          { name: "Lord Vader" },
+        ],
+      });
+      await createCharacter("Leia Organa");
+
+      const res = await publicGet("/entities").expect(200);
+
+      expect(
+        res.body.map((e: { name: string; names: unknown }) => ({
+          name: e.name,
+          names: e.names,
+        })),
+      ).toEqual([
+        {
+          name: "Anakin Skywalker",
+          names: [{ name: "Darth Vader" }, { name: "Lord Vader" }],
+        },
+        { name: "Leia Organa", names: [] },
+      ]);
+    });
+  });
+
+  describe("over MCP", () => {
+    it("reads an entity by its old slug and returns the current slug", async () => {
+      const vader = await createCharacter("Darth Vader");
+      await rename("darth-vader", "Anakin Skywalker");
+      const key = await module.get(ApiKeysService).create(projectId, userId, {
+        name: "read",
+        permissions: "READ_ONLY",
+      });
+      const mcp = new TestMcpClient(app, `/v1/mcp/${projectSlug}`, key.key);
+
+      const read = await mcp.call<Found>("get_entity", {
+        entitySlug: "darth-vader",
+      });
+
+      expect(read.ok).toBe(true);
+      expect(found(read.data)).toEqual({
+        id: vader.id,
+        name: "Anakin Skywalker",
+        slug: "anakin-skywalker",
+      });
+    });
+  });
+});

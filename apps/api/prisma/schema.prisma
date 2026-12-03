@@ -215,6 +215,9 @@ model Project {
   maps           Map[]
   images         Image[]
 
+  /// Slugs entities had before a rename, so their old addresses still resolve.
+  entityFormerSlugs EntityFormerSlug[]
+
   // Storyboard
   plotlines Plotline[]
   works     Work[]
@@ -276,6 +279,7 @@ model Entity {
   names                 EntityName[]
   /// Status changes over the timeline (see EntityStatus).
   statuses              EntityStatus[]
+  formerSlugs           EntityFormerSlug[]
 
   // Storyboard
   locationScenes     Scene[]           @relation("SceneLocation")
@@ -357,6 +361,25 @@ model EntityStatus {
   @@unique([entityId, position])
   @@index([eventId])
   @@map("entity_statuses")
+}
+
+/// A slug an entity had before a rename. Reads by slug fall back to these
+/// rows, so links to the old address keep working. A slug that an entity uses
+/// now always wins over a former slug, and each former slug of a project
+/// leads to one entity: the one renamed away from it most recently.
+model EntityFormerSlug {
+  id        String   @id @default(cuid())
+  projectId String
+  slug      String
+  entityId  String
+  createdAt DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  entity  Entity  @relation(fields: [entityId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, slug])
+  @@index([entityId])
+  @@map("entity_former_slugs")
 }
 
 // ── Extension tables ──

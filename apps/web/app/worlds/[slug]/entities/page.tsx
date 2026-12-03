@@ -6,11 +6,13 @@ import { cn } from "@/lib/utils";
 import { wikiGet } from "@/lib/wiki-api";
 import {
   EntityRow,
+  OtherNameRow,
   builtInTypeColors,
   WikiPageHeader,
   WikiSection,
 } from "@/components/wiki/parts";
 import { decodeRouteParams } from "@/lib/route-params";
+import { nameEntries, type NameEntry } from "@/lib/entity-names";
 
 /**
  * Sorting and filtering come from the query string, so this page renders per
@@ -107,22 +109,31 @@ export default async function EntityListPage({ params, searchParams }: Props) {
   };
 
   // Alphabetical sort gets one section per initial, which "On this page"
-  // turns into an A to Z index.
-  const groups =
+  // turns into an A to Z index. Each other name gets an entry under its own
+  // initial that leads to its entity.
+  type Entry = NameEntry<WikiEntityListItem>;
+  const groups: [string, Entry[]][] =
     sort === "name"
       ? Object.entries(
-          visible.reduce<Record<string, WikiEntityListItem[]>>(
-            (acc, entity) => {
-              const initial = /[a-z]/i.test(entity.name[0] ?? "")
-                ? entity.name[0]!.toUpperCase()
-                : "#";
-              (acc[initial] ??= []).push(entity);
-              return acc;
-            },
-            {},
-          ),
+          nameEntries(visible).reduce<Record<string, Entry[]>>((acc, entry) => {
+            const initial = /[a-z]/i.test(entry.name[0] ?? "")
+              ? entry.name[0]!.toUpperCase()
+              : "#";
+            (acc[initial] ??= []).push(entry);
+            return acc;
+          }, {}),
         )
-      : [["Recently updated", visible] as [string, WikiEntityListItem[]]];
+      : [
+          [
+            "Recently updated",
+            visible.map((entity): Entry => ({
+              kind: "main",
+              key: entity.id,
+              name: entity.name,
+              entity,
+            })),
+          ],
+        ];
 
   const chip = (active: boolean) =>
     cn(
@@ -192,14 +203,24 @@ export default async function EntityListPage({ params, searchParams }: Props) {
             className="py-6"
           >
             <ul className="divide-y">
-              {members.map((entity) => (
-                <EntityRow
-                  key={entity.id}
-                  worldSlug={slug}
-                  entity={entity}
-                  typeColors={typeColors}
-                />
-              ))}
+              {members.map((entry) =>
+                entry.kind === "main" ? (
+                  <EntityRow
+                    key={entry.key}
+                    worldSlug={slug}
+                    entity={entry.entity}
+                    typeColors={typeColors}
+                  />
+                ) : (
+                  <OtherNameRow
+                    key={entry.key}
+                    worldSlug={slug}
+                    name={entry.name}
+                    entity={entry.entity}
+                    typeColors={typeColors}
+                  />
+                ),
+              )}
             </ul>
           </WikiSection>
         ))

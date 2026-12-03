@@ -158,7 +158,9 @@ export default function OrganizationDetailPage() {
   useEffect(() => {
     api<EntityHub>(`/projects/${params.slug}/entities/${params.entitySlug}`)
       .then((data) => {
-        if (data.type !== "ORGANIZATION") {
+        // Another type's page, or another address of this entity (a former
+        // slug or an other name's slug form), moves to the current one.
+        if (data.type !== "ORGANIZATION" || data.slug !== params.entitySlug) {
           router.replace(
             `/projects/${params.slug}/${TYPE_ROUTE[data.type] ?? "entities"}/${data.slug}`,
           );

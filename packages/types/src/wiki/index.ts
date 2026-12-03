@@ -92,6 +92,8 @@ export interface WikiEntityListItem extends WikiEntityRef {
     } | null;
   } | null;
   entityTags: { tag: WikiTag }[];
+  /** Other names in the author's order, without secret ones. */
+  names: { name: string }[];
 }
 
 export interface WikiSceneRef {

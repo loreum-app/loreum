@@ -18,6 +18,7 @@ import { EntityLink } from "./entity-link";
 import { cn } from "@/lib/utils";
 import { SignalDot } from "@/components/signal-panel";
 import { EntityThumb } from "./entity-image";
+import { EntityNameLine } from "@/components/other-names";
 import {
   CHARACTER_ROLE_OPTIONS,
   CHARACTER_SPECIES_OPTIONS,
@@ -161,6 +162,9 @@ export function builtInTypeColors(
   );
 }
 
+const ROW_NAME =
+  "font-medium group-hover:underline group-hover:decoration-signal group-hover:underline-offset-4";
+
 export function EntityRow({
   worldSlug,
   entity,
@@ -186,9 +190,11 @@ export function EntityRow({
           builtInColor={typeColors[entity.type]}
         />
         <div className="min-w-0 flex-1">
-          <p className="truncate font-medium group-hover:underline group-hover:decoration-signal group-hover:underline-offset-4">
-            {entity.name}
-          </p>
+          <EntityNameLine
+            name={entity.name}
+            names={entity.names}
+            nameClassName={ROW_NAME}
+          />
           {entity.summary && (
             <p className="truncate text-sm text-muted-foreground">
               {entity.summary}
@@ -207,6 +213,48 @@ export function EntityRow({
             ))}
           </ul>
         )}
+      </Link>
+    </li>
+  );
+}
+
+/**
+ * A list entry for one of an entity's other names, under that name's initial:
+ * "Darth Vader, see Anakin Skywalker". It shows the entity's image and opens
+ * its article.
+ */
+export function OtherNameRow({
+  worldSlug,
+  name,
+  entity,
+  typeColors,
+}: {
+  worldSlug: string;
+  /** The other name. */
+  name: string;
+  entity: WikiEntityListItem;
+  /** Built-in type colors, from builtInTypeColors. */
+  typeColors: Partial<Record<EntityType, string | null>>;
+}) {
+  return (
+    <li>
+      <Link
+        href={`/worlds/${worldSlug}/entities/${entity.slug}`}
+        className="group flex items-center gap-4 py-3.5 transition-colors"
+      >
+        <EntityThumb
+          imageUrl={entity.imageUrl}
+          imageCrop={entity.imageCrop}
+          type={entity.type}
+          itemType={entity.item?.itemType}
+          builtInColor={typeColors[entity.type]}
+        />
+        <div className="min-w-0 flex-1">
+          <p className={cn("truncate", ROW_NAME)}>{name}</p>
+          <p className="truncate text-sm text-muted-foreground">
+            See {entity.name}
+          </p>
+        </div>
       </Link>
     </li>
   );

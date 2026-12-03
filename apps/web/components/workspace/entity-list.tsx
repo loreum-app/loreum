@@ -7,12 +7,16 @@ import { Search } from "lucide-react";
 import type { ImageCrop } from "@loreum/types";
 import { Input } from "@loreum/ui/input";
 import { SignalDot } from "@/components/signal-panel";
+import { EntityNameLine, SecretNameMark } from "@/components/other-names";
+import { nameEntries, type ListedName } from "@/lib/entity-names";
 import { EntityPortrait } from "./entity-portrait";
 
 export interface EntityRowData {
   id: string;
   href: string;
   name: string;
+  /** Other names in the author's order, secret ones included. */
+  names: ListedName[];
   summary: string | null;
   imageUrl: string | null;
   imageCrop: ImageCrop | null;
@@ -59,8 +63,10 @@ export function ListHeader({
 }
 
 /**
- * Rows of entities with an instant name and summary filter. Rows keep a fixed
- * thumbnail slot so lists line up whether or not entries have images.
+ * Rows of entities in name order with an instant filter. Each row shows the
+ * entity's other names after its main name, and each other name also gets a
+ * row of its own that leads to the entity. Rows keep a fixed thumbnail slot
+ * so lists line up whether or not entries have images.
  */
 export function EntityList({
   rows,
@@ -76,16 +82,20 @@ export function EntityList({
   noun: string;
 }) {
   const [query, setQuery] = useState("");
+  const entries = useMemo(() => nameEntries(rows), [rows]);
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter(
-      (row) =>
-        row.name.toLowerCase().includes(q) ||
-        (row.summary ?? "").toLowerCase().includes(q) ||
-        row.facts.some((fact) => fact.toLowerCase().includes(q)),
+    if (!q) return entries;
+    const has = (text: string | null) => (text ?? "").toLowerCase().includes(q);
+    return entries.filter(({ kind, name, entity: row }) =>
+      kind === "other"
+        ? has(name) || has(row.name)
+        : has(row.name) ||
+          row.names.some((other) => has(other.name)) ||
+          has(row.summary) ||
+          row.facts.some(has),
     );
-  }, [rows, query]);
+  }, [entries, query]);
 
   return (
     <div>
@@ -110,42 +120,61 @@ export function EntityList({
         </p>
       ) : (
         <ul className="mt-6 divide-y rounded-xl border">
-          {visible.map((row) => (
-            <li key={row.id}>
-              <Link
-                href={row.href}
-                className="group flex items-center gap-4 px-4 py-3 transition-colors hover:bg-muted/50"
-              >
-                <EntityPortrait
-                  imageUrl={row.imageUrl}
-                  imageCrop={row.imageCrop}
-                  name={row.name}
-                  icon={icon}
-                  iconColor={iconColor}
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="font-medium">{row.name}</p>
-                  {row.summary && (
-                    <p className="truncate text-sm text-muted-foreground">
-                      {row.summary}
-                    </p>
+          {visible.map((entry) => {
+            const row = entry.entity;
+            return (
+              <li key={entry.key}>
+                <Link
+                  href={row.href}
+                  className="group flex items-center gap-4 px-4 py-3 transition-colors hover:bg-muted/50"
+                >
+                  <EntityPortrait
+                    imageUrl={row.imageUrl}
+                    imageCrop={row.imageCrop}
+                    name={row.name}
+                    icon={icon}
+                    iconColor={iconColor}
+                  />
+                  {entry.kind === "other" ? (
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium">
+                        {entry.name}
+                        {entry.secret && <SecretNameMark />}
+                      </p>
+                      <p className="truncate text-sm text-muted-foreground">
+                        See {row.name}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="min-w-0 flex-1">
+                      <EntityNameLine
+                        name={row.name}
+                        names={row.names}
+                        nameClassName="font-medium"
+                      />
+                      {row.summary && (
+                        <p className="truncate text-sm text-muted-foreground">
+                          {row.summary}
+                        </p>
+                      )}
+                    </div>
                   )}
-                </div>
-                {row.facts.length > 0 && (
-                  <ul className="hidden shrink-0 gap-1.5 md:flex">
-                    {row.facts.map((fact) => (
-                      <li
-                        key={fact}
-                        className="rounded-md border px-2 py-0.5 text-xs text-muted-foreground"
-                      >
-                        {fact}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </Link>
-            </li>
-          ))}
+                  {entry.kind === "main" && row.facts.length > 0 && (
+                    <ul className="hidden shrink-0 gap-1.5 md:flex">
+                      {row.facts.map((fact) => (
+                        <li
+                          key={fact}
+                          className="rounded-md border px-2 py-0.5 text-xs text-muted-foreground"
+                        >
+                          {fact}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </Link>
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>

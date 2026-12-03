@@ -121,4 +121,23 @@ describe("BuiltInEntityList", () => {
       },
     );
   });
+
+  it("counts an entity once though its other name has a row of its own", async () => {
+    const maraWithOtherName = {
+      ...mara,
+      names: [
+        { id: "n1", name: "The Tide", secret: false, start: null, end: null },
+      ],
+    };
+    vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) =>
+      url === "/projects/reach/entities?type=CHARACTER"
+        ? Promise.resolve([maraWithOtherName])
+        : serve(url, init)) as unknown as typeof api);
+    renderCharacters();
+
+    await screen.findByText("See Mara Vell");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+      /^Characters1$/,
+    );
+  });
 });

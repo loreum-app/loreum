@@ -78,6 +78,7 @@ export type Table =
   | "timelineEventEntity"
   | "entityName"
   | "entityStatus"
+  | "entityFormerSlug"
   | "loreCategory"
   | "loreArticle"
   | "loreArticleEntity"
@@ -146,6 +147,7 @@ const INSERT_ORDER: Table[] = [
   "timelineEventEntity",
   "entityName",
   "entityStatus",
+  "entityFormerSlug",
   "loreCategory",
   "loreArticle",
   "loreArticleEntity",
@@ -182,6 +184,7 @@ const TABLE_KEY: Record<Table, string[]> = {
   timelineEventEntity: ["timelineEventId", "entityId"],
   entityName: ["id"],
   entityStatus: ["id"],
+  entityFormerSlug: ["id"],
   loreCategory: ["id"],
   loreArticle: ["id"],
   loreArticleEntity: ["loreArticleId", "entityId"],
@@ -243,6 +246,7 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
     ["entityId", "entity", "id"],
     ["eventId", "timelineEvent", "id"],
   ],
+  entityFormerSlug: [["entityId", "entity", "id"]],
   loreArticle: [
     ["parentArticleId", "loreArticle", "id"],
     ["categoryId", "loreCategory", "id"],
@@ -308,6 +312,7 @@ const NOUN: Record<Table, [string, string]> = {
   timelineEventEntity: ["timeline event link", "timeline event links"],
   entityName: ["other name", "other names"],
   entityStatus: ["status change", "status changes"],
+  entityFormerSlug: ["former address", "former addresses"],
   loreCategory: ["lore category", "lore categories"],
   loreArticle: ["lore article", "lore articles"],
   loreArticleEntity: ["lore article link", "lore article links"],
@@ -710,6 +715,11 @@ async function captureDependents(
           entityId: id,
         }),
         sceneCharacter: await rowsWhere(tx, "sceneCharacter", { entityId: id }),
+        // The entity's old addresses go with it, and an undone delete
+        // brings them back (see restorableFormerSlugs).
+        entityFormerSlug: await rowsWhere(tx, "entityFormerSlug", {
+          entityId: id,
+        }),
       };
       if (type === "CHARACTER") {
         cascade.orgMember = await rowsWhere(tx, "orgMember", {
@@ -1369,6 +1379,30 @@ function mergeRows(...groups: TableRows[]): TableRows {
   return merged;
 }
 
+/**
+ * The former slugs of a deleted entity that can lead to it again. A slug
+ * another entity uses now, or that has since been recorded as another
+ * entity's former slug, stays with that entity, and the undo goes ahead
+ * without it.
+ */
+async function restorableFormerSlugs(tx: Tx, rows: Row[]): Promise<Row[]> {
+  const restorable: Row[] = [];
+  for (const row of rows) {
+    const projectId = String(row.projectId);
+    const slug = String(row.slug);
+    const inUse = await tx.entity.findFirst({
+      where: { projectId, slug, id: { not: String(row.entityId) } },
+      select: { id: true },
+    });
+    const recorded = await tx.entityFormerSlug.findUnique({
+      where: { projectId_slug: { projectId, slug } },
+      select: { id: true },
+    });
+    if (!inUse && !recorded) restorable.push(row);
+  }
+  return restorable;
+}
+
 /** Reverses a DELETE: re-inserts the record and everything the delete removed. */
 export async function restoreDeleted(
   tx: Tx,
@@ -1386,6 +1420,12 @@ export async function restoreDeleted(
   }
 
   const toWrite = mergeRows(snapshot.rows, snapshot.cascade);
+  if (toWrite.entityFormerSlug) {
+    toWrite.entityFormerSlug = await restorableFormerSlugs(
+      tx,
+      toWrite.entityFormerSlug,
+    );
+  }
   await assertDependencies(tx, toWrite, snapshot.labels);
   await assertNoCycles(tx, toWrite, snapshot.pointers);
   await assertNamesAvailable(tx, toWrite);
@@ -1528,6 +1568,8 @@ export async function deleteCreated(
 
   const blockers: string[] = [];
   for (const [table, rows] of eachTable(current.cascade)) {
+    // Old addresses only lead to the record; they go with it.
+    if (table === "entityFormerSlug") continue;
     blockers.push(countPhrase(table, rows.length));
   }
   for (const pointer of current.pointers) {

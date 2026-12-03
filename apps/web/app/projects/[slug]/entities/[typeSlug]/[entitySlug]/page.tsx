@@ -129,6 +129,14 @@ export default function ItemDetailPage() {
           );
           return;
         }
+        // Another address of this item (a former slug or an other name's
+        // slug form) moves to the current one.
+        if (data.slug !== params.entitySlug) {
+          router.replace(
+            `/projects/${params.slug}/entities/${data.item?.itemType?.slug ?? UNTYPED_TYPE_SLUG}/${data.slug}`,
+          );
+          return;
+        }
         setEntity(data);
         setLoadError(null);
         setNotFound(false);

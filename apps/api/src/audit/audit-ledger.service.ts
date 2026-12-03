@@ -11,6 +11,7 @@ import { EntitlementsService } from "../billing/entitlements.service";
 import { AuditContext } from "./audit.types";
 import type { FieldDefinition } from "@loreum/types";
 import { readFieldSchema } from "../entity-field-schemas/field-schema";
+import { recordFormerSlug } from "../entities/entity-slugs";
 import {
   DescribableEntry,
   DescribeContext,
@@ -810,6 +811,7 @@ async function reverseEntry(tx: Tx, entry: EntryRow, actor: AuditContext) {
         await restoreOutline(tx, ref, restore!);
       } else {
         await restoreUpdated(tx, restore!);
+        await recordUndoneRename(tx, entry, current);
       }
       break;
     case "DELETE":
@@ -829,6 +831,32 @@ async function reverseEntry(tx: Tx, entry: EntryRow, actor: AuditContext) {
       ),
     },
     omit: { restoreData: true },
+  });
+}
+
+/**
+ * Undoing an entity's rename gives it its earlier slug back. The slug it
+ * leaves is recorded as a former slug, as a rename records it, so links made
+ * to that address in the meantime keep working.
+ */
+async function recordUndoneRename(
+  tx: Tx,
+  entry: EntryRow,
+  current: RecordSnapshot | null,
+) {
+  if (entry.targetModel !== "Entity") return;
+  const from = current?.rows.entity?.[0]?.slug;
+  if (typeof from !== "string") return;
+  const restored = await tx.entity.findUnique({
+    where: { id: entry.targetId },
+    select: { slug: true },
+  });
+  if (!restored) return;
+  await recordFormerSlug(tx, {
+    projectId: entry.projectId,
+    entityId: entry.targetId,
+    from,
+    to: restored.slug,
   });
 }
 
