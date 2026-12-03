@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## [0.5.2] - 2026-12-03
+
+Lists show a record's other names, and a renamed record's old address still opens it.
+
 ### Other names
 
 - Lists show other names and give each one an entry, and a renamed record's old address still opens it.

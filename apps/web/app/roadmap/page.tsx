@@ -196,7 +196,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Other names",
         description:
-          "Aliases, titles, and former names for any record, each for a period of the timeline, with secret names kept off the public wiki.",
+          "Aliases, titles, and former names for any record, each for a period of the timeline, shown in lists and kept off the public wiki when secret. A renamed record keeps its old address.",
         status: "done",
       },
       {
