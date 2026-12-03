@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 import type {
   WikiEntityArticle,
   WikiEntityRef,
@@ -117,6 +117,13 @@ export default async function EntityArticlePage({ params }: Props) {
   const { slug, entitySlug } = decodeRouteParams(await params);
   const [world, entity] = await load(slug, entitySlug);
   if (!world || !entity) notFound();
+  // The API also finds an entity by a former slug or by the slug form of one
+  // of its other names; those addresses move to the current one.
+  if (entity.slug !== entitySlug) {
+    permanentRedirect(
+      `/worlds/${encodeURIComponent(slug)}/entities/${encodeURIComponent(entity.slug)}`,
+    );
+  }
 
   const base = `/worlds/${slug}`;
   const listQuery = new URLSearchParams({ type: entity.type });

@@ -102,6 +102,12 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 `prisma migrate deploy` applies every migration listed here. The other steps
 are manual.
 
+- **0.5.2:** Migration `20261209000000_entity_former_slugs` adds the
+  `entity_former_slugs` table and is additive. The shared types changed, so
+  build `@loreum/types` before the API and web app, and run `prisma generate`
+  before building the API. No new environment variables or backfills. Old
+  slugs are recorded from this release on; an entity renamed before it keeps
+  returning 404 at its old address unless you add a row for that slug.
 - **0.5.1:** No migrations, environment variables, or backfills. Only the
   web app changed, so rebuild and restart it.
 - **0.5.0:** Migration `20261208000000_entity_names` adds the

@@ -274,6 +274,8 @@ List entities with optional filters.
 
 Get entity with all connected data: relationships, timeline events, lore articles, scene appearances, and `names`.
 
+`:slug` may also be another address of the entity; see [Entity addresses](#entity-addresses). The response's `slug` is always the current one.
+
 #### `PATCH /projects/:projectSlug/entities/:slug` - Built
 
 Update an entity. Same body shape as create, all fields optional. `names` replaces the whole list in the order sent; `[]` removes every other name, and leaving it out keeps them.
@@ -318,6 +320,18 @@ Other names count everywhere a name is looked up: `q` on the entity list, `GET /
 Secret names (`secret: true`) work the same way for the owner, their API keys, and MCP. The public wiki never serves them: they are left out of entity articles, the search index, reference resolution and backlinks, and timeline display names.
 
 When an event that bounds a period is deleted, the period keeps the event's date as a date end. Undoing the delete links the event again. Changes to other names are recorded in the entity's history and undo with it.
+
+#### Entity addresses
+
+Renaming an entity can change its slug. Reads by slug accept these addresses, and the first match wins:
+
+1. The slug an entity has now.
+2. A slug an entity had before a rename. Each old slug leads to the entity that gave it up most recently. History starts with release 0.5.2; renames before it left no record.
+3. The slug form of an other name, when exactly one entity in the world has an other name with that slug form. A shared other name matches nothing.
+
+Otherwise the read returns 404. Deleting an entity removes its old slugs, and undoing the delete puts back those that no other entity has taken since. `GET /projects/:projectSlug/entities/:slug`, `GET /worlds/:slug/entities/:entitySlug`, and MCP `get_entity` use these rules, and their responses carry the current `slug`; the web app redirects to it. Writes (`PATCH`, `DELETE`, members, gallery) take the current slug only.
+
+The public wiki leaves secret names out of step 3 and does not follow an old slug that is the slug form of one of the entity's secret names.
 
 #### `DELETE /projects/:projectSlug/entities/:slug` - Built
 
@@ -824,11 +838,11 @@ Get public project overview: `{ id, name, slug, description }`.
 
 #### `GET /worlds/:slug/entities` - Built
 
-List public entities. Optional `?type=` filter.
+List public entities. Optional `?type=` filter. Each entity has `names`: its non-secret other names in order, as `{ name }`.
 
 #### `GET /worlds/:slug/entities/:entitySlug` - Built
 
-Get a public entity with relationships, timeline events, lore articles, and `names`: its non-secret other names in order, in the shape above without `secret`.
+Get a public entity with relationships, timeline events, lore articles, and `names`: its non-secret other names in order, in the shape above without `secret`. `:entitySlug` may be another address of the entity, as in [Entity addresses](#entity-addresses), and `slug` in the response is the current one.
 
 #### `GET /worlds/:slug/relationships` - Built
 

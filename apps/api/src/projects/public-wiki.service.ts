@@ -15,6 +15,7 @@ import {
   publicEntityNamesInclude,
   publicEntityNameView,
 } from "../entities/entity-names";
+import { resolveEntitySlug } from "../entities/entity-slugs";
 import { calendarLabels, timelineMode } from "../timeline/era-calendar";
 
 /*
@@ -56,6 +57,11 @@ const entityListSelect = {
   },
   entityTags: {
     select: { tag: { select: { id: true, name: true, color: true } } },
+  },
+  names: {
+    where: { secret: false },
+    orderBy: { position: "asc" },
+    select: { name: true },
   },
 } as const;
 
@@ -361,12 +367,22 @@ export class PublicWikiService {
     return this.imageUrls.resolve(entities);
   }
 
+  /**
+   * An entity's article. A former slug or the slug form of a public other
+   * name also finds it (see resolveEntitySlug); `slug` in the result is the
+   * current one, which the wiki redirects to.
+   */
   async entityArticle(slug: string, entitySlug: string) {
     const project = await this.projects.findPublicBySlug(slug);
-    const entity = await this.prisma.entity.findUnique({
-      where: { projectId_slug: { projectId: project.id, slug: entitySlug } },
-      select: entityArticleSelect,
+    const id = await resolveEntitySlug(this.prisma, project.id, entitySlug, {
+      includeSecretNames: false,
     });
+    const entity =
+      id &&
+      (await this.prisma.entity.findUnique({
+        where: { id },
+        select: entityArticleSelect,
+      }));
     if (!entity) throw new NotFoundException("Entity not found");
 
     // Built-in types keep their custom field definitions per project; items
