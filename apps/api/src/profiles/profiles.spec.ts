@@ -363,38 +363,47 @@ describe("Public profiles and world credits (integration)", () => {
 
       const res = await get("/worlds").expect(200);
 
-      expect(res.body).toEqual([
-        {
-          id: expect.any(String),
-          name: "Bright Harbor",
-          slug: "bright-harbor",
-          description: "Bright Harbor lore",
-          credit: {
-            kind: "custom",
-            name: "Gray Owl Studio",
-            url: "https://grayowl.example.com",
+      expect(res.body).toEqual({
+        worlds: [
+          {
+            id: expect.any(String),
+            name: "Bright Harbor",
+            slug: "bright-harbor",
+            description: "Bright Harbor lore",
+            credit: {
+              kind: "custom",
+              name: "Gray Owl Studio",
+              url: "https://grayowl.example.com",
+            },
+            recordCount: 0,
+            updatedAt: expect.any(String),
           },
-        },
-        {
-          id: expect.any(String),
-          name: "Ashen Reach",
-          slug: "ashen-reach",
-          description: "Ashen Reach lore",
-          credit: {
-            kind: "profile",
-            handle: "ada",
-            name: "Ada Quill",
-            avatar: { kind: "initials", initials: "AQ" },
+          {
+            id: expect.any(String),
+            name: "Ashen Reach",
+            slug: "ashen-reach",
+            description: "Ashen Reach lore",
+            credit: {
+              kind: "profile",
+              handle: "ada",
+              name: "Ada Quill",
+              avatar: { kind: "initials", initials: "AQ" },
+            },
+            recordCount: 0,
+            updatedAt: expect.any(String),
           },
-        },
-        {
-          id: expect.any(String),
-          name: "Anonymous Reach",
-          slug: "anonymous-reach",
-          description: "Anonymous Reach lore",
-          credit: null,
-        },
-      ]);
+          {
+            id: expect.any(String),
+            name: "Anonymous Reach",
+            slug: "anonymous-reach",
+            description: "Anonymous Reach lore",
+            credit: null,
+            recordCount: 0,
+            updatedAt: expect.any(String),
+          },
+        ],
+        nextOffset: null,
+      });
       expectNoAccountData(res.body);
     });
 
@@ -410,7 +419,7 @@ describe("Public profiles and world credits (integration)", () => {
       const list = await get("/worlds").expect(200);
       const overview = await get(`/worlds/${slug}`).expect(200);
 
-      expect(list.body[0].credit).toBeNull();
+      expect(list.body.worlds[0].credit).toBeNull();
       expect(overview.body.credit).toBeNull();
       expectNoAccountData(list.body);
       expectNoAccountData(overview.body);

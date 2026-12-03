@@ -1,5 +1,6 @@
 import { cn } from "@/lib/utils";
-import { tileClass, tileGridClass } from "@/lib/tile-grid";
+import { tileGridClass } from "@/lib/tile-grid";
+import { TileGridFillers } from "@/components/tile-grid-fillers";
 import Link from "next/link";
 import { ArrowRight, FileText, Bot, Globe, FolderOpen } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
@@ -54,14 +55,8 @@ export default function MigratePage() {
           tileGridClass(guides.length),
         )}
       >
-        {guides.map((guide, tileIndex) => (
-          <li
-            key={guide.title}
-            className={cn(
-              "flex flex-col bg-card p-6",
-              tileClass(tileIndex, guides.length),
-            )}
-          >
+        {guides.map((guide) => (
+          <li key={guide.title} className="flex flex-col bg-card p-6">
             <div className="flex items-start justify-between gap-4">
               <guide.icon aria-hidden className="size-5 text-signal" />
               <span className="eyebrow rounded-full border px-2 py-0.5 text-muted-foreground">
@@ -74,6 +69,7 @@ export default function MigratePage() {
             </p>
           </li>
         ))}
+        <TileGridFillers count={guides.length} />
       </ul>
 
       <SignalFrame className="mt-16 p-8 sm:p-12">

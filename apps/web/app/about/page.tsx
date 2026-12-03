@@ -1,5 +1,6 @@
 import { cn } from "@/lib/utils";
-import { tileClass, tileGridClass } from "@/lib/tile-grid";
+import { tileGridClass } from "@/lib/tile-grid";
+import { TileGridFillers } from "@/components/tile-grid-fillers";
 import Link from "next/link";
 import { audiences } from "@/components/audiences";
 import {
@@ -111,14 +112,11 @@ export default function AboutPage() {
             tileGridClass(features.length),
           )}
         >
-          {features.map((feature, tileIndex) => (
+          {features.map((feature) => (
             <li
               key={feature.slug}
               id={feature.aboutAnchor}
-              className={cn(
-                "scroll-mt-24 bg-card",
-                tileClass(tileIndex, features.length),
-              )}
+              className="scroll-mt-24 bg-card"
             >
               {feature.slug === "entities" && (
                 <span id="custom-types" className="block scroll-mt-24" />
@@ -138,6 +136,7 @@ export default function AboutPage() {
               </Link>
             </li>
           ))}
+          <TileGridFillers count={features.length} />
         </ul>
         <Link
           href="/features"
@@ -155,14 +154,8 @@ export default function AboutPage() {
             tileGridClass(engineeringPoints.length),
           )}
         >
-          {engineeringPoints.map((point, tileIndex) => (
-            <li
-              key={point.title}
-              className={cn(
-                "bg-card p-6",
-                tileClass(tileIndex, engineeringPoints.length),
-              )}
-            >
+          {engineeringPoints.map((point) => (
+            <li key={point.title} className="bg-card p-6">
               <point.icon className="size-5 text-signal" />
               <h3 className="mt-4 text-lg tracking-[-0.02em]">{point.title}</h3>
               <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
@@ -170,6 +163,7 @@ export default function AboutPage() {
               </p>
             </li>
           ))}
+          <TileGridFillers count={engineeringPoints.length} />
         </ul>
       </section>
 
@@ -196,14 +190,8 @@ export default function AboutPage() {
             tileGridClass(audiences.length),
           )}
         >
-          {audiences.map((audience, tileIndex) => (
-            <li
-              key={audience.title}
-              className={cn(
-                "bg-card p-6",
-                tileClass(tileIndex, audiences.length),
-              )}
-            >
+          {audiences.map((audience) => (
+            <li key={audience.title} className="bg-card p-6">
               <audience.icon className="size-4 text-muted-foreground" />
               <p className="mt-4 font-display font-semibold tracking-[-0.02em]">
                 {audience.title}
@@ -213,6 +201,7 @@ export default function AboutPage() {
               </p>
             </li>
           ))}
+          <TileGridFillers count={audiences.length} />
         </ul>
       </section>
 

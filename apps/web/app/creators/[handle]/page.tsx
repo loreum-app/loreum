@@ -4,7 +4,9 @@ import { notFound } from "next/navigation";
 import { ArrowUpRight, Globe } from "lucide-react";
 import type { PublicProfile } from "@loreum/types";
 import { cn } from "@/lib/utils";
-import { tileClass, tileGridClass } from "@/lib/tile-grid";
+import { tileGridClass } from "@/lib/tile-grid";
+import { markdownPlainText } from "@/lib/article-outline";
+import { TileGridFillers } from "@/components/tile-grid-fillers";
 import { wikiGet } from "@/lib/wiki-api";
 import { PageHeader } from "@/components/page-header";
 import { ProfileAvatar } from "@/components/world-byline";
@@ -94,14 +96,8 @@ export default async function CreatorPage({ params }: Params) {
               tileGridClass(profile.worlds.length),
             )}
           >
-            {profile.worlds.map((world, tileIndex) => (
-              <li
-                key={world.slug}
-                className={cn(
-                  "bg-card",
-                  tileClass(tileIndex, profile.worlds.length),
-                )}
-              >
+            {profile.worlds.map((world) => (
+              <li key={world.slug} className="bg-card">
                 <Link
                   href={`/worlds/${world.slug}`}
                   className="group flex h-full flex-col p-6 transition-colors hover:bg-muted/50"
@@ -117,12 +113,13 @@ export default async function CreatorPage({ params }: Params) {
                   </span>
                   {world.description && (
                     <span className="mt-2 line-clamp-2 text-sm leading-relaxed text-muted-foreground">
-                      {world.description}
+                      {markdownPlainText(world.description)}
                     </span>
                   )}
                 </Link>
               </li>
             ))}
+            <TileGridFillers count={profile.worlds.length} />
           </ul>
         )}
       </section>

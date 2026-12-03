@@ -95,4 +95,22 @@ export interface PublicWorldListItem {
   slug: string;
   description: string | null;
   credit: WorldCredit;
+  /** Entities in the world: characters, locations, organizations, items. */
+  recordCount: number;
+  /** ISO time of the world's latest change, or of its own settings if later. */
+  updatedAt: string;
+}
+
+/**
+ * Orders of the public worlds directory. `active` ranks by changes in the
+ * last 7 days, the history every plan keeps.
+ */
+export type PublicWorldSort =
+  "updated" | "active" | "newest" | "records" | "name";
+
+/** A page of the public worlds directory, GET /worlds. */
+export interface PublicWorldPage {
+  worlds: PublicWorldListItem[];
+  /** Offset of the next page, or null when this page is the last. */
+  nextOffset: number | null;
 }

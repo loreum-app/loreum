@@ -1,5 +1,6 @@
 import { cn } from "@/lib/utils";
-import { tileClass, tileGridClass } from "@/lib/tile-grid";
+import { tileGridClass } from "@/lib/tile-grid";
+import { TileGridFillers } from "@/components/tile-grid-fillers";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
@@ -32,10 +33,7 @@ export default function FeaturesPage() {
         )}
       >
         {features.map((feature, i) => (
-          <li
-            key={feature.slug}
-            className={cn("bg-card", tileClass(i, features.length))}
-          >
+          <li key={feature.slug} className="bg-card">
             <Link
               href={`/features/${feature.slug}`}
               className="group flex h-full flex-col p-6 transition-colors hover:bg-muted/50 sm:p-7"
@@ -58,6 +56,7 @@ export default function FeaturesPage() {
             </Link>
           </li>
         ))}
+        <TileGridFillers count={features.length} />
       </ul>
     </div>
   );
