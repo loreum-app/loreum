@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { Era } from "@loreum/types";
 import { api, ApiError } from "@/lib/api";
+import { useDialogCloseGuard } from "@/lib/unsaved-changes";
 import { Button } from "@loreum/ui/button";
 import {
   Dialog,
@@ -33,6 +34,13 @@ export function CreateEraDialog({
   onCreated: (era: Era) => void;
 }) {
   const form = useEraForm();
+  const [empty] = useState(form.values);
+  const guardedOpenChange = useDialogCloseGuard(
+    open,
+    JSON.stringify(form.values) !== JSON.stringify(empty),
+    onOpenChange,
+    () => form.set(empty),
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -64,7 +72,7 @@ export function CreateEraDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={guardedOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <form onSubmit={handleSubmit}>
           <DialogHeader>

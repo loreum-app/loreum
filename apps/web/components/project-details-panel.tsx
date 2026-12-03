@@ -3,6 +3,12 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
+import {
+  clearDraft,
+  draftKey,
+  restoreDraft,
+  useStoredDraft,
+} from "@/lib/drafts";
 import { useProject } from "@/lib/project-context";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import type { Project, ProjectVisibility } from "@loreum/types";
@@ -25,13 +31,36 @@ import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { Textarea } from "@loreum/ui/textarea";
 
+interface DetailsFields {
+  name: string;
+  description: string;
+  visibility: ProjectVisibility;
+}
+
+function fieldsFrom(project: Project): DetailsFields {
+  return {
+    name: project.name,
+    description: project.description ?? "",
+    visibility: project.visibility,
+  };
+}
+
 export function ProjectDetailsPanel() {
   const router = useRouter();
   const { project, setProject } = useProject();
-  const [name, setName] = useState(project.name);
-  const [description, setDescription] = useState(project.description ?? "");
+  // Unsaved fields are kept as a draft, so they outlive a reload and the
+  // navigation that follows renaming the project.
+  const storageKey = draftKey(project.id, "project-details");
+  const [restored] = useState(() =>
+    restoreDraft(storageKey, fieldsFrom(project)),
+  );
+  const [name, setName] = useState(restored?.name ?? project.name);
+  const [description, setDescription] = useState(
+    restored?.description ?? project.description ?? "",
+  );
   const [visibility, setVisibility] = useState<ProjectVisibility>(
-    project.visibility,
+    VISIBILITY_OPTIONS.find((o) => o.value === restored?.visibility)?.value ??
+      project.visibility,
   );
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -46,7 +75,9 @@ export function ProjectDetailsPanel() {
     name.trim() !== project.name ||
     description.trim() !== (project.description ?? "") ||
     visibility !== project.visibility;
+  useStoredDraft(storageKey, { name, description, visibility }, dirty);
   useUnsavedChangesGuard(dirty, () => {
+    clearDraft(storageKey);
     setName(project.name);
     setDescription(project.description ?? "");
     setVisibility(project.visibility);
@@ -68,6 +99,7 @@ export function ProjectDetailsPanel() {
           visibility,
         }),
       });
+      clearDraft(storageKey);
       setProject(updated);
       setSaved(true);
       if (updated.slug !== project.slug) {

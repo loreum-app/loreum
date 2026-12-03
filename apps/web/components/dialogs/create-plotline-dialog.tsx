@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { api } from "@/lib/api";
+import { useDialogCloseGuard } from "@/lib/unsaved-changes";
 import type { Plotline } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import {
@@ -40,6 +41,19 @@ export function CreatePlotlineDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const reset = () => {
+    setName(initialName ?? "");
+    setDescription("");
+    setError(null);
+  };
+  const dirty = name !== (initialName ?? "") || description !== "";
+  const guardedOpenChange = useDialogCloseGuard(
+    open,
+    dirty,
+    onOpenChange,
+    reset,
+  );
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
@@ -58,8 +72,7 @@ export function CreatePlotlineDialog({
           }),
         },
       );
-      setName("");
-      setDescription("");
+      reset();
       onCreated(plotline);
     } catch {
       setError("Failed to create plotline");
@@ -69,7 +82,7 @@ export function CreatePlotlineDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={guardedOpenChange}>
       <DialogContent>
         <form onSubmit={handleSubmit}>
           <DialogHeader>

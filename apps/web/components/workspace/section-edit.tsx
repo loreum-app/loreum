@@ -4,6 +4,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Pencil } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 import { ApiError } from "@/lib/api";
+import {
+  clearDraft,
+  draftKey,
+  readDraft,
+  matchesShape,
+  sameValues,
+  writeDraft,
+} from "@/lib/drafts";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { cn } from "@/lib/utils";
 import { WorkspaceSection } from "./section";
@@ -15,12 +23,10 @@ import { WorkspaceSection } from "./section";
  * - Ctrl+S, Cmd+S, and Ctrl+Enter save the section that has focus; Escape
  *   cancels it when nothing has changed.
  * - While a section has unsaved changes, its values are kept in localStorage
- *   under its draft key, and leaving the page asks first (see
- *   useUnsavedChangesGuard). A stored draft reopens its section with the draft's values the next time the
- *   section mounts.
+ *   under its draft key (see lib/drafts), and leaving the page asks first
+ *   (see useUnsavedChangesGuard). A stored draft reopens its section with
+ *   the draft's values the next time the section mounts.
  */
-
-const DRAFT_PREFIX = "loreum:section-draft:";
 
 /**
  * The storage key of one section of one record. It uses the record's id,
@@ -32,72 +38,7 @@ export function sectionDraftKey(
   recordId: string,
   section: string,
 ): string {
-  return `${projectSlug}/${recordId}/${section}`;
-}
-
-// ── Drafts in localStorage ──
-// Storage can be unavailable (private windows, blocked site data); every
-// access is guarded, and the form keeps working without it.
-
-function readDraft(key: string): unknown {
-  try {
-    const raw = window.localStorage.getItem(DRAFT_PREFIX + key);
-    if (raw === null) return undefined;
-    const parsed: unknown = JSON.parse(raw);
-    return parsed !== null && typeof parsed === "object" && "values" in parsed
-      ? parsed.values
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function writeDraft(key: string, values: unknown): void {
-  try {
-    window.localStorage.setItem(
-      DRAFT_PREFIX + key,
-      JSON.stringify({ values, at: new Date().toISOString() }),
-    );
-  } catch {
-    // Storage full or blocked: the open form still holds the values.
-  }
-}
-
-function clearDraft(key: string): void {
-  try {
-    window.localStorage.removeItem(DRAFT_PREFIX + key);
-  } catch {
-    // Nothing to clear when storage is blocked.
-  }
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-/**
- * Whether a stored draft has the structure of the section's values, so a
- * draft written by an older form is dropped instead of reaching the inputs.
- * Values typed as unknown (custom field values) are checked only for being
- * present; the API validates them on save.
- */
-function matchesShape<T>(template: T, candidate: unknown): candidate is T {
-  if (Array.isArray(template)) return Array.isArray(candidate);
-  if (isPlainObject(template)) {
-    if (!isPlainObject(candidate)) return false;
-    return Object.entries(template).every(
-      ([key, value]) =>
-        value === null ||
-        value === undefined ||
-        (key in candidate && matchesShape(value, candidate[key])),
-    );
-  }
-  if (template === null || template === undefined) return true;
-  return typeof candidate === typeof template;
-}
-
-function sameValues(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  return draftKey(projectSlug, recordId, section);
 }
 
 // ── The hook ──

@@ -2,6 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import {
+  clearDraft,
+  draftKey,
+  restoreDraft,
+  useStoredDraft,
+} from "@/lib/drafts";
 import { useProject } from "@/lib/project-context";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { Button } from "@loreum/ui/button";
@@ -98,6 +104,8 @@ export default function StyleGuidePage() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Unsaved fields are kept as a draft, restored when the guide loads.
+  const storageKey = draftKey(project.id, "style-guide");
 
   useEffect(() => {
     let stale = false;
@@ -105,7 +113,7 @@ export default function StyleGuidePage() {
       .then((data) => {
         if (stale) return;
         const normalized = normalize(data);
-        setGuide(normalized);
+        setGuide(restoreDraft(storageKey, normalized) ?? normalized);
         setOriginal(normalized);
       })
       .catch(() => {
@@ -117,7 +125,7 @@ export default function StyleGuidePage() {
     return () => {
       stale = true;
     };
-  }, [project.slug]);
+  }, [project.slug, storageKey]);
 
   const normalize = (g: StyleGuide): StyleGuide => ({
     pov: g.pov ?? "",
@@ -132,7 +140,11 @@ export default function StyleGuidePage() {
   });
 
   const dirty = JSON.stringify(guide) !== JSON.stringify(original);
-  useUnsavedChangesGuard(dirty, () => setGuide(original));
+  useStoredDraft(storageKey, guide, dirty);
+  useUnsavedChangesGuard(dirty, () => {
+    clearDraft(storageKey);
+    setGuide(original);
+  });
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -156,6 +168,7 @@ export default function StyleGuidePage() {
         { method: "PUT", body: JSON.stringify(body) },
       );
       const normalized = normalize(updated);
+      clearDraft(storageKey);
       setGuide(normalized);
       setOriginal(normalized);
       setSaved(true);

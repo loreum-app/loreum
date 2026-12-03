@@ -26,6 +26,12 @@ import {
 import { Textarea } from "@loreum/ui/textarea";
 import { ImageUp, Plus, X } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import {
+  clearDraft,
+  draftKey,
+  restoreDraft,
+  useStoredDraft,
+} from "@/lib/drafts";
 import { ACCEPTED_IMAGE_TYPES, uploadAccountImage } from "@/lib/images";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import {
@@ -91,13 +97,23 @@ const rowClass = "space-y-2 px-6 py-4";
  * Editing it never touches the Google name, email, or picture.
  */
 export function PublicProfilePanel({
+  userId,
   profile: saved,
   onSaved,
 }: {
+  /** The signed-in user, whose unsaved profile edits are kept as a draft. */
+  userId: string;
   profile: MyProfile;
   onSaved: (profile: MyProfile) => void;
 }) {
-  const [draft, setDraft] = useState<Draft>(() => toDraft(saved));
+  const storageKey = draftKey(userId, "public-profile");
+  const [draft, setDraft] = useState<Draft>(() => {
+    const restored = restoreDraft(storageKey, toDraft(saved));
+    return restored &&
+      AVATAR_OPTIONS.some((o) => o.value === restored.avatarStyle)
+      ? restored
+      : toDraft(saved);
+  });
   const [saving, setSaving] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -141,7 +157,11 @@ export function PublicProfilePanel({
   const request = toRequest(draft);
   const dirty =
     JSON.stringify(request) !== JSON.stringify(toRequest(toDraft(saved)));
-  useUnsavedChangesGuard(dirty, () => setDraft(toDraft(saved)));
+  useStoredDraft(storageKey, draft, dirty);
+  useUnsavedChangesGuard(dirty, () => {
+    clearDraft(storageKey);
+    setDraft(toDraft(saved));
+  });
   const preview = profileCreditPreview({
     ...request,
     avatarImageUrl: draft.avatarImageUrl,
@@ -157,6 +177,7 @@ export function PublicProfilePanel({
         method: "PUT",
         body: JSON.stringify(request),
       });
+      clearDraft(storageKey);
       setDraft(toDraft(profile));
       setJustSaved(true);
       onSaved(profile);

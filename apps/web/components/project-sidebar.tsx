@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useDecodedPathname } from "@/lib/use-route-params";
 import Link from "next/link";
 import { api, ApiError } from "@/lib/api";
+import { confirmDiscard } from "@/lib/unsaved-changes";
 import { SignalDot } from "@/components/signal-panel";
 import {
   Sidebar,
@@ -152,6 +153,12 @@ export function ProjectSidebar({
 
   const handleNavClick = () => {
     if (isMobile) setOpenMobile(false);
+  };
+
+  const closeAddType = () => {
+    setAddingType(false);
+    setNewTypeName("");
+    setAddTypeError(null);
   };
 
   const handleAddType = async () => {
@@ -340,11 +347,14 @@ export function ProjectSidebar({
                           }}
                           onKeyDown={(e) => {
                             if (e.key === "Enter") handleAddType();
-                            if (e.key === "Escape") {
-                              setAddingType(false);
-                              setNewTypeName("");
-                              setAddTypeError(null);
-                            }
+                            if (e.key !== "Escape") return;
+                            // Escape asks before dropping a typed name; the
+                            // X button is the field's Cancel.
+                            if (!newTypeName.trim()) closeAddType();
+                            else
+                              void confirmDiscard().then(
+                                (discard) => discard && closeAddType(),
+                              );
                           }}
                           placeholder="Type name..."
                           className="h-7 text-sm"
@@ -363,11 +373,7 @@ export function ProjectSidebar({
                         <Button
                           size="icon-sm"
                           variant="ghost"
-                          onClick={() => {
-                            setAddingType(false);
-                            setNewTypeName("");
-                            setAddTypeError(null);
-                          }}
+                          onClick={closeAddType}
                         >
                           <X className="h-3.5 w-3.5" />
                         </Button>

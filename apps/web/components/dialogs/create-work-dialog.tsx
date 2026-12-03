@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { api } from "@/lib/api";
+import { useDialogCloseGuard } from "@/lib/unsaved-changes";
 import type { Work as WorkBase } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import {
@@ -37,6 +38,20 @@ export function CreateWorkDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const reset = () => {
+    setTitle("");
+    setSynopsis("");
+    setOrder("1");
+    setError(null);
+  };
+  const dirty = title !== "" || synopsis !== "" || order !== "1";
+  const guardedOpenChange = useDialogCloseGuard(
+    open,
+    dirty,
+    onOpenChange,
+    reset,
+  );
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
@@ -59,9 +74,7 @@ export function CreateWorkDialog({
           }),
         },
       );
-      setTitle("");
-      setSynopsis("");
-      setOrder("1");
+      reset();
       onCreated(work);
     } catch {
       setError("Failed to create work");
@@ -71,7 +84,7 @@ export function CreateWorkDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={guardedOpenChange}>
       <DialogContent>
         <form onSubmit={handleSubmit}>
           <DialogHeader>

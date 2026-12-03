@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { api } from "@/lib/api";
+import { useDialogCloseGuard } from "@/lib/unsaved-changes";
 import { Button } from "@loreum/ui/button";
 import {
   Dialog,
@@ -49,6 +50,19 @@ export function CreateApiKeyDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const reset = () => {
+    setName("");
+    setPermissions("READ_WRITE");
+    setError(null);
+  };
+  const dirty = name !== "" || permissions !== "READ_WRITE";
+  const guardedOpenChange = useDialogCloseGuard(
+    open,
+    dirty,
+    onOpenChange,
+    reset,
+  );
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
@@ -71,8 +85,7 @@ export function CreateApiKeyDialog({
           permissions,
         }),
       });
-      setName("");
-      setPermissions("READ_WRITE");
+      reset();
       onCreated({ ...result, lastUsedAt: null });
     } catch {
       setError("Failed to create API key");
@@ -82,7 +95,7 @@ export function CreateApiKeyDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={guardedOpenChange}>
       <DialogContent>
         <form onSubmit={handleSubmit}>
           <DialogHeader>

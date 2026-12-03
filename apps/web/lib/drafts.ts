@@ -1,0 +1,152 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+
+/*
+ * Unsaved editor values kept in this browser's localStorage, so they survive
+ * a reload, closing the tab, and a navigation that remounts the page, such as
+ * the one that follows renaming a record. Editors key their drafts by stable
+ * ids, never slugs, so a rename does not orphan them.
+ *
+ * Storage can be unavailable (private windows, blocked site data); every
+ * access is guarded, and editors keep working without it.
+ */
+
+// The prefix predates drafts outside record sections. It is kept so that
+// drafts stored by earlier versions are still found.
+const STORAGE_PREFIX = "loreum:section-draft:";
+
+/** A draft key from stable ids and names, such as a record id and a form. */
+export function draftKey(...parts: string[]): string {
+  return parts.join("/");
+}
+
+export function readDraft(key: string): unknown {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_PREFIX + key);
+    if (raw === null) return undefined;
+    const parsed: unknown = JSON.parse(raw);
+    return parsed !== null && typeof parsed === "object" && "values" in parsed
+      ? parsed.values
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function writeDraft(key: string, values: unknown): void {
+  try {
+    window.localStorage.setItem(
+      STORAGE_PREFIX + key,
+      JSON.stringify({ values, at: new Date().toISOString() }),
+    );
+  } catch {
+    // Storage full or blocked: the open editor still holds the values.
+  }
+}
+
+export function clearDraft(key: string): void {
+  try {
+    window.localStorage.removeItem(STORAGE_PREFIX + key);
+  } catch {
+    // Nothing to clear when storage is blocked.
+  }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Whether a stored draft has the structure of the editor's values, so a
+ * draft written by an older form is dropped instead of reaching the inputs.
+ * Values typed as unknown (custom field values) are checked only for being
+ * present; the API validates them on save.
+ */
+export function matchesShape<T>(
+  template: T,
+  candidate: unknown,
+): candidate is T {
+  if (Array.isArray(template)) return Array.isArray(candidate);
+  if (isPlainObject(template)) {
+    if (!isPlainObject(candidate)) return false;
+    return Object.entries(template).every(
+      ([key, value]) =>
+        value === null ||
+        value === undefined ||
+        (key in candidate && matchesShape(value, candidate[key])),
+    );
+  }
+  if (template === null || template === undefined) return true;
+  return typeof candidate === typeof template;
+}
+
+export function sameValues(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/**
+ * The draft stored under `key` when it has the shape of `saved` and differs
+ * from it; otherwise undefined, and a stored draft that cannot be used is
+ * removed.
+ */
+export function restoreDraft<T>(key: string, saved: T): T | undefined {
+  const draft = readDraft(key);
+  if (draft === undefined) return undefined;
+  if (matchesShape(saved, draft) && !sameValues(draft, saved)) return draft;
+  clearDraft(key);
+  return undefined;
+}
+
+/**
+ * restoreDraft for an editor that shows one record of several, such as a
+ * form that edits any chapter of a work: `savedFor` returns the saved values
+ * of the record the stored draft is for, or undefined when that record is
+ * gone, which drops the draft.
+ */
+export function restoreDraftOf<T>(
+  key: string,
+  savedFor: (draft: Record<string, unknown>) => T | undefined,
+): T | undefined {
+  const draft = readDraft(key);
+  if (draft === undefined) return undefined;
+  const saved = isPlainObject(draft) ? savedFor(draft) : undefined;
+  if (
+    saved !== undefined &&
+    matchesShape(saved, draft) &&
+    !sameValues(draft, saved)
+  ) {
+    return draft;
+  }
+  clearDraft(key);
+  return undefined;
+}
+
+/**
+ * Stores an editor's values under `key` while `dirty` is true, and removes
+ * them when it turns false: on save, on Cancel, or on Discard. A null key
+ * stores nothing, for an editor with nothing to key its draft by yet.
+ *
+ * The editor restores a draft itself with restoreDraft, when it first has
+ * its saved values. Unmounting leaves the draft stored, which is what lets it
+ * outlive a navigation.
+ */
+export function useStoredDraft(
+  key: string | null,
+  values: unknown,
+  dirty: boolean,
+): void {
+  // The key whose draft this editor wrote, so that turning clean removes
+  // only a draft it stored and never one it has yet to restore.
+  const stored = useRef<string | null>(null);
+  useEffect(() => {
+    if (key === null) return;
+    if (dirty) {
+      writeDraft(key, values);
+      stored.current = key;
+    } else if (stored.current === key) {
+      clearDraft(key);
+      stored.current = null;
+    }
+  }, [key, values, dirty]);
+}

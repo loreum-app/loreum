@@ -10,6 +10,7 @@ import type {
 import { FieldInput } from "@/components/fields/field-input";
 import { useEntityOptions } from "@/components/fields/use-entity-options";
 import { useCustomTypes } from "@/lib/custom-types-context";
+import { useDialogCloseGuard } from "@/lib/unsaved-changes";
 import {
   isEmptyFieldValue,
   missingRequiredFields,
@@ -140,7 +141,7 @@ export function CreateEntityDialog({
   const [orgIdeology, setOrgIdeology] = useState("");
 
   const resetFields = () => {
-    setName("");
+    setName(initialName ?? "");
     setSummary("");
     setCharStatus("");
     setCharSpecies("");
@@ -158,6 +159,35 @@ export function CreateEntityDialog({
     setShowMore(false);
     setError(null);
   };
+
+  const dirty =
+    name !== (initialName ?? "") ||
+    type !== (defaultType ?? "CHARACTER") ||
+    [
+      summary,
+      description,
+      secrets,
+      notes,
+      charStatus,
+      charSpecies,
+      charAge,
+      charRole,
+      locRegion,
+      locCondition,
+      orgStatus,
+      orgTerritory,
+      orgIdeology,
+    ].some((value) => value !== "") ||
+    Object.values(itemValues).some((value) => !isEmptyFieldValue(value));
+  const guardedOpenChange = useDialogCloseGuard(
+    open,
+    dirty,
+    (next) => {
+      if (!next) resetFields();
+      onOpenChange(next);
+    },
+    resetFields,
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -227,13 +257,7 @@ export function CreateEntityDialog({
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(v) => {
-        if (!v) resetFields();
-        onOpenChange(v);
-      }}
-    >
+    <Dialog open={open} onOpenChange={guardedOpenChange}>
       <DialogContent className="max-h-[85vh] overflow-y-auto">
         <form onSubmit={handleSubmit}>
           <DialogHeader>

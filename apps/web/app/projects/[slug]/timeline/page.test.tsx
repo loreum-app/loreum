@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Era, TimelineEvent } from "@loreum/types";
+import type { Era, Project, TimelineEvent } from "@loreum/types";
 import { api } from "@/lib/api";
+import { ProjectProvider } from "@/lib/project-context";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 import TimelinePage from "./page";
 
@@ -51,6 +52,29 @@ function serve(timeline: { events: TimelineEvent[]; eras: Era[] }) {
   }) as typeof api);
 }
 
+const project: Project = {
+  id: "project-1",
+  name: "Reach",
+  slug: "reach",
+  description: null,
+  visibility: "PRIVATE",
+  ownerId: "user-1",
+  creditKind: "NONE",
+  creditName: null,
+  creditUrl: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+};
+
+/** The timeline page inside its project layout. */
+function renderPage() {
+  return render(
+    <ProjectProvider value={{ project, setProject: () => {} }}>
+      <TimelinePage />
+    </ProjectProvider>,
+  );
+}
+
 /** The chart's outermost element, which covers the window in full window. */
 function chartRoot() {
   return document.querySelector<HTMLElement>("[data-slot='timeline-chart']")!;
@@ -81,7 +105,7 @@ beforeEach(() => {
 describe("timeline page", () => {
   it("opens in the Gantt view", async () => {
     serve({ events: [bellRings], eras: [] });
-    render(<TimelinePage />);
+    renderPage();
 
     expect(
       await screen.findByRole("searchbox", {
@@ -100,7 +124,7 @@ describe("timeline page", () => {
 
   it("shows the empty state with ways to add the first event and era", async () => {
     serve({ events: [], eras: [] });
-    render(<TimelinePage />);
+    renderPage();
 
     expect(
       await screen.findByText("No timeline events yet"),
@@ -118,7 +142,7 @@ describe("timeline page", () => {
 describe("timeline chart full window", () => {
   async function enterFullWindow() {
     serve({ events: [bellRings], eras: [] });
-    render(<TimelinePage />);
+    renderPage();
     await screen.findByRole("searchbox", {
       name: "Find an event or character",
     });

@@ -44,6 +44,13 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import {
+  clearDraft,
+  draftKey,
+  restoreDraft,
+  restoreDraftOf,
+  useStoredDraft,
+} from "@/lib/drafts";
+import {
   chapterOf,
   formatWords,
   moveBy,
@@ -146,6 +153,74 @@ const collisions: CollisionDetection = (args) => {
   return pointerWithin({ ...args, droppableContainers: only("chapter") });
 };
 
+interface ChapterForm {
+  id: string;
+  title: string;
+  notes: string;
+}
+
+interface OpenSceneForm {
+  target:
+    { kind: "edit"; sceneId: string } | { kind: "add"; chapterId: string };
+  values: SceneFormValues;
+}
+
+const chapterFormValues = (chapter: Chapter): ChapterForm => ({
+  id: chapter.id,
+  title: chapter.title,
+  notes: chapter.notes ?? "",
+});
+
+/**
+ * The storage keys of the work page's forms. The page shows at most one of
+ * each, so a key per work is enough; drafts name the chapter or scene.
+ */
+const workFormKey = (
+  workId: string,
+  form: "new-chapter" | "chapter-form" | "scene-form",
+) => draftKey(workId, form);
+
+/**
+ * The forms kept from an earlier visit, for reopening them when the work
+ * loads. A form whose chapter or scene is gone is dropped.
+ */
+function restoreWorkForms(work: Work, scenes: OutlineScene[]) {
+  const newChapterTitle = restoreDraft(workFormKey(work.id, "new-chapter"), "");
+  const chapterForm = restoreDraftOf<ChapterForm>(
+    workFormKey(work.id, "chapter-form"),
+    (draft) => {
+      const chapter = work.chapters.find((c) => c.id === draft.id);
+      return chapter && chapterFormValues(chapter);
+    },
+  );
+  const sceneForm = restoreDraftOf<OpenSceneForm>(
+    workFormKey(work.id, "scene-form"),
+    ({ target }) => {
+      if (target === null || typeof target !== "object") return undefined;
+      if ("sceneId" in target) {
+        const scene = scenes.find((s) => s.id === target.sceneId);
+        return (
+          scene && {
+            target: { kind: "edit", sceneId: scene.id },
+            values: sceneFormValues(scene),
+          }
+        );
+      }
+      if ("chapterId" in target) {
+        const chapter = work.chapters.find((c) => c.id === target.chapterId);
+        return (
+          chapter && {
+            target: { kind: "add", chapterId: chapter.id },
+            values: sceneFormValues(),
+          }
+        );
+      }
+      return undefined;
+    },
+  );
+  return { newChapterTitle, chapterForm, sceneForm };
+}
+
 type PendingDelete =
   | { kind: "chapter"; id: string; name: string; scenes: number }
   | { kind: "scene"; id: string; name: string };
@@ -173,44 +248,54 @@ export default function WorkDetailPage() {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [addingChapter, setAddingChapter] = useState(false);
   const [newChapterTitle, setNewChapterTitle] = useState("");
-  const [editingChapter, setEditingChapter] = useState<{
-    id: string;
-    title: string;
-    notes: string;
-  } | null>(null);
-  const [sceneDraft, setSceneDraft] = useState<{
-    /** Scene id when editing, chapter id when adding. */
-    target:
-      { kind: "edit"; sceneId: string } | { kind: "add"; chapterId: string };
-    values: SceneFormValues;
-  } | null>(null);
+  const [editingChapter, setEditingChapter] = useState<ChapterForm | null>(
+    null,
+  );
+  const [sceneDraft, setSceneDraft] = useState<OpenSceneForm | null>(null);
   const [submittingScene, setSubmittingScene] = useState(false);
 
   // Each open form asks before its edits are lost: leaving the page, or
-  // opening another chapter or scene in its place.
-  useUnsavedChangesGuard(addingChapter && newChapterTitle.trim() !== "", () => {
+  // opening another chapter or scene in its place. Its unsaved values are
+  // kept as a draft, so they outlive a reload and the navigation that
+  // follows renaming the work.
+  const formKey = (form: Parameters<typeof workFormKey>[1]) =>
+    work ? workFormKey(work.id, form) : null;
+  const discardForm = (form: Parameters<typeof workFormKey>[1]) => {
+    const key = formKey(form);
+    if (key) clearDraft(key);
+  };
+  const newChapterDirty = addingChapter && newChapterTitle.trim() !== "";
+  useStoredDraft(formKey("new-chapter"), newChapterTitle, newChapterDirty);
+  useUnsavedChangesGuard(newChapterDirty, () => {
+    discardForm("new-chapter");
     setAddingChapter(false);
     setNewChapterTitle("");
   });
   const editedChapter = editingChapter
     ? chapters[editingChapter.id]
     : undefined;
-  const leaveChapter = useUnsavedChangesGuard(
+  const chapterDirty =
     editingChapter !== null &&
-      (editingChapter.title !== editedChapter?.title ||
-        editingChapter.notes !== (editedChapter?.notes ?? "")),
-    () => setEditingChapter(null),
-  );
+    (editingChapter.title !== editedChapter?.title ||
+      editingChapter.notes !== (editedChapter?.notes ?? ""));
+  useStoredDraft(formKey("chapter-form"), editingChapter, chapterDirty);
+  const leaveChapter = useUnsavedChangesGuard(chapterDirty, () => {
+    discardForm("chapter-form");
+    setEditingChapter(null);
+  });
   const editedScene =
     sceneDraft?.target.kind === "edit"
       ? scenes[sceneDraft.target.sceneId]
       : undefined;
-  const leaveScene = useUnsavedChangesGuard(
+  const sceneDirty =
     sceneDraft !== null &&
-      JSON.stringify(sceneDraft.values) !==
-        JSON.stringify(sceneFormValues(editedScene)),
-    () => setSceneDraft(null),
-  );
+    JSON.stringify(sceneDraft.values) !==
+      JSON.stringify(sceneFormValues(editedScene));
+  useStoredDraft(formKey("scene-form"), sceneDraft, sceneDirty);
+  const leaveScene = useUnsavedChangesGuard(sceneDirty, () => {
+    discardForm("scene-form");
+    setSceneDraft(null);
+  });
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(
     null,
   );
@@ -245,7 +330,17 @@ export default function WorkDetailPage() {
   useEffect(() => {
     let stale = false;
     fetchWork()
-      .then((data) => !stale && applyWork(data))
+      .then((data) => {
+        if (stale) return;
+        applyWork(data);
+        const restored = restoreWorkForms(data.loaded, data.sceneList);
+        if (restored.newChapterTitle !== undefined) {
+          setAddingChapter(true);
+          setNewChapterTitle(restored.newChapterTitle);
+        }
+        setEditingChapter(restored.chapterForm ?? null);
+        setSceneDraft(restored.sceneForm ?? null);
+      })
       .catch((err: unknown) => {
         if (stale) return;
         if (err instanceof ApiError && err.status === 404) setNotFound(true);
@@ -587,7 +682,7 @@ export default function WorkDetailPage() {
   const sceneHref = (id: string) => `${base}/works/${work.slug}/scenes/${id}`;
   const manuscriptHref = `${base}/works/${work.slug}/manuscript`;
 
-  const draftKey = (section: string) =>
+  const sectionKey = (section: string) =>
     sectionDraftKey(params.slug, work.id, section);
 
   const header = (
@@ -595,7 +690,7 @@ export default function WorkDetailPage() {
       eyebrow="Work"
       title={work.title}
       titleLabel="Title"
-      draftKey={draftKey("title")}
+      draftKey={sectionKey("title")}
       onSaveTitle={(title) => patch({ title })}
       deleteTitle={`Delete ${work.title}?`}
       deleteDescription="This removes the work with all its chapters, scenes, and manuscript text. You can restore it from the project history."
@@ -631,7 +726,7 @@ export default function WorkDetailPage() {
             ["Release order", work.releaseOrder],
             ["Chronological order", work.chronologicalOrder],
           ]}
-          draftKey={draftKey("details")}
+          draftKey={sectionKey("details")}
           onSaveStatus={(status) => patch({ status })}
           publishing={publishing}
           onTogglePublish={togglePublish}
@@ -643,7 +738,7 @@ export default function WorkDetailPage() {
         title="Synopsis"
         icon={FileText}
         value={work.synopsis}
-        draftKey={draftKey("synopsis")}
+        draftKey={sectionKey("synopsis")}
         onSave={(synopsis) => patch({ synopsis })}
         rows={5}
         placeholder="A summary of the work"

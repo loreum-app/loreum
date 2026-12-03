@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
@@ -366,6 +367,76 @@ describe("EntityGallery", () => {
       { label: "Season 7" },
       { caption: "On Mandalore" },
     ]);
+  });
+
+  it("asks before the page unloads while a typed label has not been sent, and not once its save answers", async () => {
+    const pending: Array<(response: Response) => void> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>((resolve) => pending.push(resolve))),
+    );
+    // The record page shows the gallery each save answers with.
+    function RecordPage() {
+      const [gallery, setGallery] = useState([cloneWars]);
+      return (
+        <EntityGallery
+          projectSlug="gallery-world"
+          entitySlug="ahsoka"
+          entityName="Ahsoka"
+          icon={Users}
+          gallery={gallery}
+          editing
+          onChange={setGallery}
+        />
+      );
+    }
+    render(<RecordPage />);
+    const label = screen.getByRole("textbox", { name: "Image label" });
+    const unload = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    label.focus();
+    fireEvent.change(label, { target: { value: "Season 7" } });
+    // Closing the tab does not move focus, so the label has not saved.
+    expect(unload()).toBe(true);
+
+    act(() => label.blur());
+    expect(unload()).toBe(false);
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => {
+      pending[0]!(Response.json([{ ...cloneWars, label: "Season 7" }]));
+    });
+    // The image's alt text is its label once the saved gallery is shown.
+    await screen.findByAltText("Season 7");
+    expect(unload()).toBe(false);
+  });
+
+  it("asks again before unloading when a label's save fails", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(Response.json({ message: "Down" }, { status: 503 })),
+      ),
+    );
+    renderGallery([cloneWars], true);
+    const label = screen.getByRole("textbox", { name: "Image label" });
+    const unload = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    label.focus();
+    fireEvent.change(label, { target: { value: "Season 7" } });
+    act(() => label.blur());
+
+    await screen.findByText("Down");
+    expect(label).toHaveValue("Season 7");
+    expect(unload()).toBe(true);
   });
 
   it("draws a repositioned image cropped where the user placed it", () => {

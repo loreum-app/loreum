@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Editing
+
+- Closing a new-item dialog with text in it asks first, and unsaved edits in more forms survive a reload or a rename.
+
 ## [0.5.0] - 2026-12-03
 
 Era dragging, a timeline that opens in Gantt view with a full window mode, other names for records, and Save and Cancel with a guard against losing unsaved edits.

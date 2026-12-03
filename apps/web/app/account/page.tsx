@@ -242,7 +242,11 @@ export default function AccountPage() {
           )}
 
           {profile && (
-            <PublicProfilePanel profile={profile} onSaved={setProfile} />
+            <PublicProfilePanel
+              userId={user.id}
+              profile={profile}
+              onSaved={setProfile}
+            />
           )}
 
           <SignalPanel

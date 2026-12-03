@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { api } from "@/lib/api";
+import { useDialogCloseGuard } from "@/lib/unsaved-changes";
 import type { Tag as TagItem } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import {
@@ -22,6 +23,8 @@ interface CreateTagDialogProps {
   onCreated: (tag: TagItem) => void;
 }
 
+const DEFAULT_COLOR = "#3b82f6";
+
 export function CreateTagDialog({
   open,
   onOpenChange,
@@ -29,9 +32,22 @@ export function CreateTagDialog({
   onCreated,
 }: CreateTagDialogProps) {
   const [name, setName] = useState("");
-  const [color, setColor] = useState("#3b82f6");
+  const [color, setColor] = useState(DEFAULT_COLOR);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const reset = () => {
+    setName("");
+    setColor(DEFAULT_COLOR);
+    setError(null);
+  };
+  const dirty = name !== "" || color !== DEFAULT_COLOR;
+  const guardedOpenChange = useDialogCloseGuard(
+    open,
+    dirty,
+    onOpenChange,
+    reset,
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -48,8 +64,7 @@ export function CreateTagDialog({
           color: color || undefined,
         }),
       });
-      setName("");
-      setColor("#3b82f6");
+      reset();
       onCreated(tag);
     } catch {
       setError("Failed to create tag");
@@ -59,7 +74,7 @@ export function CreateTagDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={guardedOpenChange}>
       <DialogContent>
         <form onSubmit={handleSubmit}>
           <DialogHeader>

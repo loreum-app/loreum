@@ -610,10 +610,39 @@ function GalleryEntryEditor({
   onSave,
 }: {
   image: GalleryImage;
-  onSave: (change: { label?: string | null; caption?: string | null }) => void;
+  /** Saves the change; settles once the save answers. */
+  onSave: (change: {
+    label?: string | null;
+    caption?: string | null;
+  }) => Promise<unknown>;
 }) {
   const [label, setLabel] = useState(image.label ?? "");
   const [caption, setCaption] = useState(image.caption ?? "");
+  // The text each field sent to be saved, until the save answers.
+  const [sending, setSending] = useState<{ label?: string; caption?: string }>(
+    {},
+  );
+  const unsent = (field: "label" | "caption", typed: string) =>
+    typed.trim() !== (image[field] ?? "") && typed.trim() !== sending[field];
+  // Closing the tab or reloading does not move focus, so the fields would
+  // not save; leaving asks while either holds text not yet sent.
+  useUnsavedChangesGuard(
+    unsent("label", label) || unsent("caption", caption),
+    () => {
+      setLabel(image.label ?? "");
+      setCaption(image.caption ?? "");
+    },
+  );
+
+  const save = (field: "label" | "caption", typed: string) => {
+    const text = typed.trim();
+    if (text === (image[field] ?? "")) return;
+    setSending((current) => ({ ...current, [field]: text }));
+    void onSave({ [field]: text || null }).finally(() =>
+      setSending((current) => ({ ...current, [field]: undefined })),
+    );
+  };
+
   return (
     <div className="space-y-2">
       <Input
@@ -622,11 +651,7 @@ function GalleryEntryEditor({
         maxLength={60}
         value={label}
         onChange={(e) => setLabel(e.target.value)}
-        onBlur={() => {
-          if (label.trim() !== (image.label ?? "")) {
-            onSave({ label: label.trim() || null });
-          }
-        }}
+        onBlur={() => save("label", label)}
       />
       <Textarea
         aria-label="Image caption"
@@ -635,11 +660,7 @@ function GalleryEntryEditor({
         rows={2}
         value={caption}
         onChange={(e) => setCaption(e.target.value)}
-        onBlur={() => {
-          if (caption.trim() !== (image.caption ?? "")) {
-            onSave({ caption: caption.trim() || null });
-          }
-        }}
+        onBlur={() => save("caption", caption)}
       />
     </div>
   );
