@@ -97,3 +97,11 @@ it("reports a misnamed required property without also reporting it as missing", 
 - Run the relevant tests and required build, type, lint, and format checks. Investigate failures. Do not suppress warnings or errors, add unsafe casts, or bypass checks just to obtain a clean result.
 - Verify setup and usage instructions by running them where practical. For work involving migrations or external systems, check the relevant integration path and identify any remaining validation needed.
 - Report the outcome, important decisions, checks actually run and their results, and any limitations or unresolved risks. Distinguish verified behavior from assumptions. Never claim a check passed unless it ran successfully.
+
+## Releases
+
+- Every production deploy is a release. Before deploying, move the Unreleased CHANGELOG entries into a version section dated that day, and bump `version` in apps/api and apps/web: a minor bump for features, a patch bump for fixes only.
+- Merge the release PR, deploy that commit, tag it `vX.Y.Z` (annotated), push the tag, and publish a GitHub release. Steps and commands are in docs/DEPLOYMENT.md under "Releasing".
+- GitHub release notes are the version's CHANGELOG section, unchanged.
+- Every user-visible PR adds a CHANGELOG bullet under Unreleased.
+- Changelog entries are one short line each, saying what changed and not how. No numbers, endpoints, field names, or commands; a breaking API change gets one short line. Operator steps go in docs/DEPLOYMENT.md.
