@@ -103,5 +103,6 @@ it("reports a misnamed required property without also reporting it as missing", 
 - Every production deploy is a release. Before deploying, move the Unreleased CHANGELOG entries into a version section dated that day, and bump `version` in apps/api and apps/web: a minor bump for features, a patch bump for fixes only.
 - Merge the release PR, deploy that commit, tag it `vX.Y.Z` (annotated), push the tag, and publish a GitHub release. Steps and commands are in docs/DEPLOYMENT.md under "Releasing".
 - GitHub release notes are the version's CHANGELOG section, unchanged.
+- Every release also updates the What's New page (apps/web/app/whats-new/page.tsx) and the Roadmap page (apps/web/app/roadmap/page.tsx) in the release PR: a summary of the version's highlights for users, and shipped roadmap items marked done.
 - Every user-visible PR adds a CHANGELOG bullet under Unreleased.
 - Changelog entries are one short line each, saying what changed and not how. No numbers, endpoints, field names, or commands; a breaking API change gets one short line. Operator steps go in docs/DEPLOYMENT.md.

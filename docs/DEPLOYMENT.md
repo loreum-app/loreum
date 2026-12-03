@@ -102,6 +102,10 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 `prisma migrate deploy` applies every migration listed here. The other steps
 are manual.
 
+- **0.5.0:** Migration `20261208000000_entity_names` adds the
+  `entity_names` table and is additive. The shared types changed, so build
+  `@loreum/types` before the API and web app, and run `prisma generate`
+  before building the API. No new environment variables or backfills.
 - **0.4.0:** Migrations `20261206000000_gallery_image_crop` and
   `20261207000000_timeline_before_zero_labels` are additive. Run
   `pnpm --filter api db:backfill-slugs` to list records whose slug the old
@@ -145,9 +149,14 @@ unchanged.
    beneath it, and add an empty `## Unreleased` above it. Bump `version` in
    `apps/api/package.json` and `apps/web/package.json`: a minor bump when the
    release has features, a patch bump when it has only fixes.
-2. Open the release PR, wait for CI, and squash-merge it.
-3. Deploy the merge commit.
-4. Tag it, push the tag, and publish the release:
+2. In the same branch, add the release to the What's New page
+   (`apps/web/app/whats-new/page.tsx`) with a short title and highlights
+   written for users, and update the Roadmap page
+   (`apps/web/app/roadmap/page.tsx`): mark shipped items done and add items
+   for shipped work it does not list.
+3. Open the release PR, wait for CI, and squash-merge it.
+4. Deploy the merge commit.
+5. Tag it, push the tag, and publish the release:
 
 ```sh
 git fetch origin
