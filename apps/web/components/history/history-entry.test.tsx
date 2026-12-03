@@ -11,6 +11,7 @@ function entry(overrides: Partial<HistoryEntry>): HistoryEntry {
     targetModel: "Entity",
     targetId: "cmx3tplpe002ke051l28yk2u7",
     operationId: null,
+    batch: false,
     undoneByEntryId: null,
     undoOfEntryId: null,
     reversible: true,

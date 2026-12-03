@@ -181,7 +181,7 @@ awk -v v='X.Y.Z' 'index($0, "## [" v "]") == 1 {f=1; next} f && /^## / {exit} f'
   | sed -e '/./,$!d' > release-notes.md
 
 gh release create vX.Y.Z --verify-tag --latest \
-  --title "vX.Y.Z — Short summary" --notes-file release-notes.md
+  --title "vX.Y.Z: Short summary" --notes-file release-notes.md
 ```
 
 To correct an existing release after editing its CHANGELOG section, extract

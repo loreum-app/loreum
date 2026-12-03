@@ -68,6 +68,8 @@ export interface HistoryEntry {
   targetId: string;
   /** Entries written by one action share it; see LedgerEntry.operationId. */
   operationId: string | null;
+  /** True on the first entry of an MCP batch; undoing it undoes the batch. */
+  batch: boolean;
   undoneByEntryId: string | null;
   undoOfEntryId: string | null;
   /** False for entries recorded before undo existed, and for project creation. */

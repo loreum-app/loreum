@@ -79,6 +79,9 @@ export function registerImageTools(
         "Store a PNG, JPEG, WebP, or GIF image (at most 8 MB) in this world and return its id, url, width, and height. Pass exactly one of url (a public https address, fetched by Loreum) or data (the bytes as base64). The type is detected from the bytes. Then add it to an entity with add_gallery_image, or show it in Markdown text as ![caption](image:<id>); an image that nothing uses is deleted after a day. Uploads count toward the owner's storage.",
       access: "write",
       openWorld: true,
+      // Fetches a URL and stores the file outside the database, which a
+      // batch's rollback couldn't undo.
+      batchable: false,
       input: z.object({
         url: z
           .string()

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### MCP
+
+- AI clients can edit and delete everything they can create, review and undo changes, and make several changes at once as one undoable step.
+
 ## [0.6.0] - 2026-12-03
 
 Records have statuses that change at timeline events, shown on the wiki and the timeline.

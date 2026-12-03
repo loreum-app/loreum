@@ -389,7 +389,7 @@ export function registerTimelineTools(
       beforeZeroSuffix,
     }) => {
       const current = await deps.projects.findBySlug(
-        ctx.projectSlug,
+        await deps.projects.currentSlug(ctx.projectId),
         ctx.ownerId,
       );
       const nextStart = start === undefined ? current.timelineStart : start;
@@ -400,7 +400,7 @@ export function registerTimelineTools(
         );
       }
       const saved = await deps.projects.saveTimelineConfig(
-        ctx.projectSlug,
+        await deps.projects.currentSlug(ctx.projectId),
         ctx.ownerId,
         {
           timelineMode: mode,

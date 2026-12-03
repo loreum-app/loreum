@@ -385,7 +385,7 @@ export function registerProjectWriteTools(
     },
     async (input) =>
       deps.projects.update(
-        ctx.projectSlug,
+        await deps.projects.currentSlug(ctx.projectId),
         ctx.ownerId,
         input,
         auditContextFromMcp(ctx),
@@ -403,7 +403,7 @@ export function registerProjectWriteTools(
     },
     async ({ kind, name, url }) =>
       deps.projects.saveCredit(
-        ctx.projectSlug,
+        await deps.projects.currentSlug(ctx.projectId),
         ctx.ownerId,
         { kind, name: trimToNull(name), url: trimToNull(url) },
         auditContextFromMcp(ctx),

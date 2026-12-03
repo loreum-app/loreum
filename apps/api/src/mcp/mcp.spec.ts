@@ -63,6 +63,8 @@ const WRITE_TOOLS = [
   "reorder_chapters",
   "reorder_scenes",
   "reorder_plot_points",
+  "undo_change",
+  "batch",
 ];
 
 const READ_TOOLS = [
