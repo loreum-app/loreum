@@ -142,47 +142,78 @@ const phases: RoadmapPhase[] = [
         title: "Wiki-style linking",
         description:
           "[[Name]] links in any text, with autocomplete, backlinks, automatic updates when something is renamed, and full MCP support.",
-        status: "in-progress",
+        status: "done",
       },
       {
         title: "Public wiki rebuild",
         description:
           "Server-rendered pages, a sidebar and section navigation, instant search, list views, and link previews.",
-        status: "in-progress",
+        status: "done",
       },
       {
         title: "Site redesign",
         description:
           "A new look for the site and docs, with light and dark themes.",
-        status: "in-progress",
+        status: "done",
+      },
+      {
+        title: "Manuscripts",
+        description:
+          "Write each scene in a focused view with word counts and draft status, and read a work or chapter as one manuscript.",
+        status: "done",
       },
     ],
   },
   {
     version: "v0.4",
-    name: "Media and portability",
-    description: "Images, export, and a redesigned workspace.",
+    name: "Media, timeline, and portability",
+    description:
+      "Images, a redesigned workspace, a rebuilt timeline, richer records, and export.",
     items: [
       {
         title: "Image uploads",
         description:
-          "Portraits for characters and art for locations and items, stored on Cloudflare R2.",
-        status: "planned",
-      },
-      {
-        title: "Export",
-        description: "JSON and Markdown export for backup and portability",
-        status: "planned",
+          "Galleries for every entity with a chosen profile image and focus position, images inside any text, and uploads from AI clients, stored on Cloudflare R2.",
+        status: "done",
       },
       {
         title: "Workspace redesign",
         description:
           "The signed-in app in the new design, with room for images on every entity.",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Rich text editor",
         description: "Formatting and inline links in every long text field",
+        status: "done",
+      },
+      {
+        title: "Timeline rebuild",
+        description:
+          "A Gantt chart with zooming, search, and a full window mode, where you edit events in place, drag events and eras, and undo moves, edits, and deletes.",
+        status: "done",
+      },
+      {
+        title: "Other names",
+        description:
+          "Aliases, titles, and former names for any record, each for a period of the timeline, with secret names kept off the public wiki.",
+        status: "done",
+      },
+      {
+        title: "Unsaved changes protection",
+        description:
+          "Editors save with Save and Cancel, and leaving unsaved edits asks before discarding them.",
+        status: "done",
+      },
+      {
+        title: "Worlds directory",
+        description:
+          "A sortable directory of public worlds that loads more as you browse.",
+        status: "done",
+      },
+      {
+        title: "Export",
+        description: "JSON and Markdown export for backup and portability",
         status: "planned",
       },
       {

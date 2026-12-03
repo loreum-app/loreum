@@ -2,12 +2,30 @@
 
 ## Unreleased
 
+## [0.5.0] - 2026-12-03
+
+Era dragging, a timeline that opens in Gantt view with a full window mode, other names for records, and Save and Cancel with a guard against losing unsaved edits.
+
+### Timeline
+
 - You can drag an era on the timeline to move it and its events together.
-- The label that shows dates while you drag on the timeline stays on screen.
 - The timeline opens in Gantt view, and the chart has a full window mode.
-- Characters and other records can have other names, shown on the wiki and used by search, links, and the timeline. Secret names stay off the wiki.
-- The timeline's event card saves with Save and Cancel, like the rest of the app.
+- The event card saves with Save and Cancel, like the rest of the app.
+- The label that shows dates while you drag on the timeline stays on screen.
+
+### Other names
+
+- Characters and other records can have other names, each for a period of the timeline.
+- The wiki, search, links, and the timeline use a record's other names.
+- Secret names stay off the public wiki.
+
+### Editing
+
 - Leaving unsaved edits asks before discarding them.
+
+### MCP
+
+- AI clients can move an era with its events and set a record's other names.
 
 ## [0.4.0] - 2026-12-03
 

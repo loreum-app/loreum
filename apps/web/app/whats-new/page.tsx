@@ -4,6 +4,35 @@ import { SignalDot } from "@/components/signal-panel";
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.5.0",
+    date: "December 2026",
+    title: "Era dragging, a full window timeline, and other names",
+    highlights: [
+      "Drag an era on the timeline to move it and all its events together, and undo the move in one step",
+      "The timeline opens in Gantt view, and a full window mode gives the chart the whole screen",
+      "Give characters and other records other names, such as aliases, titles, and former names, each for a period of the timeline",
+      "The timeline, the wiki, search, and links use a record's other names, and secret names stay off the public wiki",
+      "The timeline's event card saves with Save and Cancel, so one edit is one history entry",
+      "Leaving unsaved edits anywhere in the app asks before discarding them",
+      "AI clients can move eras and set a record's other names",
+    ],
+  },
+  {
+    version: "0.4.0",
+    date: "December 2026",
+    title: "A rebuilt timeline chart",
+    highlights: [
+      "The Gantt chart is rebuilt with zooming, an overview strip, collapsible eras, and search",
+      "Create and edit events in place, and drag events to move them or change their dates",
+      "Undo and redo cover timeline moves, edits, and deletes",
+      "Custom calendars can label years before zero differently, such as 19 BBY",
+      "Reposition a gallery image to choose which part stays in view in thumbnails and avatars",
+      "Sort the worlds directory and load more worlds as you browse",
+      "Names in any script get readable web addresses",
+      "AI clients can upload images, manage galleries, and set the timeline calendar",
+    ],
+  },
+  {
     version: "0.3.0",
     date: "December 2026",
     title: "The redesign: images, manuscripts, and linked worlds",
