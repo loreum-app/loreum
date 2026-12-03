@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## [0.5.1] - 2026-12-03
+
+New-item dialogs ask before discarding typed text, and unsaved edits in more forms survive a reload or a rename.
+
 ### Editing
 
 - Closing a new-item dialog with text in it asks first, and unsaved edits in more forms survive a reload or a rename.

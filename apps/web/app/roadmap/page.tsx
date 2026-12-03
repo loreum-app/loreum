@@ -202,7 +202,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Unsaved changes protection",
         description:
-          "Editors save with Save and Cancel, and leaving unsaved edits asks before discarding them.",
+          "Editors save with Save and Cancel, leaving unsaved edits or closing a new-item dialog asks before discarding them, and unsaved edits survive a reload.",
         status: "done",
       },
       {

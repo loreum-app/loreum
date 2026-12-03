@@ -4,6 +4,15 @@ import { SignalDot } from "@/components/signal-panel";
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.5.1",
+    date: "December 2026",
+    title: "Safer dialogs and drafts",
+    highlights: [
+      "Closing a new-item dialog with text in it asks before discarding what you typed",
+      "Unsaved edits in more forms survive a reload or a rename of the record",
+    ],
+  },
+  {
     version: "0.5.0",
     date: "December 2026",
     title: "Era dragging, a full window timeline, and other names",
