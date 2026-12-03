@@ -2,7 +2,8 @@
 
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import { useRouteParams } from "@/lib/use-route-params";
 import type { SceneDraftStatus } from "@loreum/types";
 import { ArrowLeft, PenLine } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
@@ -46,7 +47,7 @@ export default function ManuscriptPage() {
  * chapter headings and word counts; `?chapter=<id>` shows one chapter.
  */
 function ManuscriptView() {
-  const params = useParams<{ slug: string; workSlug: string }>();
+  const params = useRouteParams<{ slug: string; workSlug: string }>();
   const chapterId = useSearchParams().get("chapter");
   const base = `/projects/${params.slug}/storyboard`;
   const [manuscript, setManuscript] = useState<Manuscript | null>(null);

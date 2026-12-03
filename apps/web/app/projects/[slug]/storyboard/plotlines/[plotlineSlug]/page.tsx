@@ -2,7 +2,8 @@
 
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useCallback, useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
+import { useRouteParams } from "@/lib/use-route-params";
 import Link from "next/link";
 import { closestCenter, DndContext, type DragEndEvent } from "@dnd-kit/core";
 import {
@@ -142,7 +143,7 @@ function pointValues(point: PlotPoint): PointFormValues {
 }
 
 export default function PlotlineDetailPage() {
-  const params = useParams<{ slug: string; plotlineSlug: string }>();
+  const params = useRouteParams<{ slug: string; plotlineSlug: string }>();
   const router = useRouter();
   const base = `/projects/${params.slug}/storyboard`;
 

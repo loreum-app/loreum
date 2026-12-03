@@ -10,6 +10,7 @@ import {
   WikiPageHeader,
   WikiSection,
 } from "@/components/wiki/parts";
+import { decodeRouteParams } from "@/lib/route-params";
 
 /**
  * Sorting and filtering come from the query string, so this page renders per
@@ -56,7 +57,7 @@ export async function generateMetadata({
   params,
   searchParams,
 }: Props): Promise<Metadata> {
-  const { slug } = await params;
+  const { slug } = decodeRouteParams(await params);
   const { world, label } = await load(slug, await searchParams);
   if (!world) return {};
   return {
@@ -66,7 +67,7 @@ export async function generateMetadata({
 }
 
 export default async function EntityListPage({ params, searchParams }: Props) {
-  const { slug } = await params;
+  const { slug } = decodeRouteParams(await params);
   const raw = await searchParams;
   const { world, entities, type, itemType, label } = await load(slug, raw);
   if (!world || !entities) notFound();

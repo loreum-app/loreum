@@ -37,6 +37,7 @@ describe("MCP OAuth authorization server (integration)", () => {
   let otherProjectSlug: string;
   let foreignProjectSlug: string;
   let clientId: string;
+  let ownerId: string;
 
   const http = () => request(app.getHttpServer());
   const http_ = http;
@@ -132,6 +133,7 @@ describe("MCP OAuth authorization server (integration)", () => {
     });
     cookie = auth.cookie;
     csrfToken = auth.csrfToken;
+    ownerId = auth.user.id;
 
     const projectsService = module.get(ProjectsService);
     projectSlug = (
@@ -483,6 +485,39 @@ describe("MCP OAuth authorization server (integration)", () => {
       expect(replay.status).toBe(400);
       expect(replay.body.error).toBe("invalid_grant");
       expect((await mcp.rpc("tools/list")).status).toBe(401);
+    });
+
+    it("binds tokens to the percent-encoded MCP URL of a world with a Cyrillic slug", async () => {
+      await prisma.project.create({
+        data: { name: "Фортуна", slug: "фортуна", ownerId },
+      });
+      const encodedUrl = `${ISSUER}/v1/mcp/${encodeURIComponent("фортуна")}`;
+      const { verifier, challenge } = pkce();
+      const consent = await authorizeAndConsent({
+        challenge,
+        resource: encodedUrl,
+      });
+      expect(consent.status, JSON.stringify(consent.body)).toBe(200);
+      const code = new URL(consent.body.redirect).searchParams.get("code")!;
+
+      // A client may write the slug unencoded; it names the same resource.
+      const token = await exchange(code, verifier, {
+        resource: `${ISSUER}/v1/mcp/фортуна`,
+      });
+      expect(token.status, JSON.stringify(token.body)).toBe(200);
+
+      const connection = await prisma.mcpConnection.findFirstOrThrow({
+        where: { project: { slug: "фортуна" } },
+        select: { resource: true },
+      });
+      expect(connection.resource).toBe(encodedUrl);
+
+      const mcp = new TestMcpClient(
+        app,
+        `/v1/mcp/${encodeURIComponent("фортуна")}`,
+        token.body.access_token,
+      );
+      expect(await mcp.listTools()).toContain("create_entity");
     });
 
     it("rejects a wrong PKCE verifier", async () => {

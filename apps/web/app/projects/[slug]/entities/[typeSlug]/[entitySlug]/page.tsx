@@ -2,7 +2,8 @@
 
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
+import { useRouteParams } from "@/lib/use-route-params";
 import { api, ApiError } from "@/lib/api";
 import {
   RelationshipsSection,
@@ -91,7 +92,7 @@ const TYPE_ROUTE: Record<string, string> = {
 };
 
 export default function ItemDetailPage() {
-  const params = useParams<{
+  const params = useRouteParams<{
     slug: string;
     typeSlug: string;
     entitySlug: string;

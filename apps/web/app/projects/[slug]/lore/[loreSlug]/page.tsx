@@ -3,7 +3,8 @@
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
+import { useRouteParams } from "@/lib/use-route-params";
 import type { LoreArticle, LoreCategory } from "@loreum/types";
 import { Layers, Plus } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
@@ -40,7 +41,7 @@ const editedFormat = new Intl.DateTimeFormat(undefined, {
 });
 
 export default function LoreArticlePage() {
-  const params = useParams<{ slug: string; loreSlug: string }>();
+  const params = useRouteParams<{ slug: string; loreSlug: string }>();
   const router = useRouter();
   const base = `/projects/${params.slug}`;
 

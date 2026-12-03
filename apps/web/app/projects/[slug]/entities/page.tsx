@@ -3,7 +3,7 @@
 import { cn } from "@/lib/utils";
 import { tileClass, tileGridClass } from "@/lib/tile-grid";
 import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useRouteParams } from "@/lib/use-route-params";
 import Link from "next/link";
 import { Building2, MapPin, Users, type LucideIcon } from "lucide-react";
 import { entityTypeIcon } from "@/lib/entity-type-icons";
@@ -28,7 +28,7 @@ interface TypeTile {
  * of the "Entities" breadcrumb and the mobile bottom bar.
  */
 export default function EntitiesOverviewPage() {
-  const params = useParams<{ slug: string }>();
+  const params = useRouteParams<{ slug: string }>();
   const [summary, setSummary] = useState<ProjectSummaryResponse | null>(null);
   const { types, reload: reloadTypes } = useCustomTypes();
   const customTypes = types ?? [];

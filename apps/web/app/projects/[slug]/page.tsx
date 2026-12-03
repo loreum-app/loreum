@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useRouteParams } from "@/lib/use-route-params";
 import { api } from "@/lib/api";
 import type { Project, ProjectVisibility } from "@loreum/types";
 import { VisibilitySelect } from "@/components/visibility-select";
@@ -64,7 +64,7 @@ const sections = [
 ];
 
 export default function ProjectPage() {
-  const params = useParams<{ slug: string }>();
+  const params = useRouteParams<{ slug: string }>();
   const [visibility, setVisibility] = useState<ProjectVisibility>("PRIVATE");
 
   useEffect(() => {

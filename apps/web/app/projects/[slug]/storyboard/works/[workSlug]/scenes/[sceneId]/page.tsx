@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
+import { useRouteParams } from "@/lib/use-route-params";
 import Link from "next/link";
 import { countWords } from "@loreum/references";
 import type { SceneDraftStatus } from "@loreum/types";
@@ -61,7 +62,7 @@ const OUTLINE_PANEL_KEY = "loreum:writing-outline-hidden";
  * scene's text changed elsewhere since it was loaded.
  */
 export default function WriteScenePage() {
-  const params = useParams<{
+  const params = useRouteParams<{
     slug: string;
     workSlug: string;
     sceneId: string;

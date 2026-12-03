@@ -2,7 +2,8 @@
 
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
+import { useRouteParams } from "@/lib/use-route-params";
 import Link from "next/link";
 import { api, ApiError } from "@/lib/api";
 import type { FieldValues } from "@/lib/field-values";
@@ -117,7 +118,7 @@ const TYPE_ROUTE: Record<string, string> = {
 };
 
 export default function OrganizationDetailPage() {
-  const params = useParams<{ slug: string; entitySlug: string }>();
+  const params = useRouteParams<{ slug: string; entitySlug: string }>();
   const iconColor = useBuiltInTypeColor("ORGANIZATION");
   const router = useRouter();
   const [entity, setEntity] = useState<EntityHub | null>(null);

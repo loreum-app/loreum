@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useRouteParams } from "@/lib/use-route-params";
 import { api, ApiError } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
 import {
@@ -45,7 +45,7 @@ const TARGET_MODELS = [
 const FILTER_ITEMS = [{ value: "all", label: "All types" }, ...TARGET_MODELS];
 
 export default function HistoryPage() {
-  const params = useParams<{ slug: string }>();
+  const params = useRouteParams<{ slug: string }>();
   const [data, setData] = useState<HistoryListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
