@@ -333,17 +333,23 @@ export function CopyField({ value }: { value: string }) {
 export function CopyBlock({ value }: { value: string }) {
   const { copied, copy } = useCopy();
   return (
-    <div className="relative">
-      <pre className="overflow-x-auto rounded-md border bg-muted p-3 pr-20 text-xs">
+    // The button sits beside the block, outside its scroll area, so a long
+    // line scrolled sideways never passes under it.
+    <div className="flex items-start gap-2">
+      <pre className="min-w-0 flex-1 overflow-x-auto rounded-md border bg-muted p-3 text-xs">
         {value}
       </pre>
       <Button
         variant="outline"
-        size="xs"
+        size="sm"
         onClick={() => copy(value)}
-        className="absolute right-2 top-2"
+        className="shrink-0"
       >
-        {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+        {copied ? (
+          <Check className="h-3.5 w-3.5" />
+        ) : (
+          <Copy className="h-3.5 w-3.5" />
+        )}
         {copied ? "Copied" : "Copy"}
       </Button>
     </div>

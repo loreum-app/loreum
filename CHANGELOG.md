@@ -5,6 +5,7 @@
 - Gallery images can be repositioned. In gallery edit mode, Reposition lets you drag the picture to choose which part stays in view: a tall image moves up and down, a wide one left and right. A square preview shows how list and search avatars crop it, and you can drag it there too. The workspace gallery, wiki infoboxes, thumbnails, and avatars all use the saved position, and history records each change, which undo reverses.
 - API: gallery entries have a `crop` (`{ x, y }`, CSS object-position percentages from 0 to 100, 50 centered), which `PATCH .../entities/:slug/images/:imageId` accepts. Entity responses, reference targets, and wiki search entries have an `imageCrop` next to `imageUrl`, null when the entity shows no gallery image.
 - The gallery's Done button is shown beneath its controls, where other sections show Cancel and Save, so it stays in view while you edit a tall image.
+- After you create an API key, the panel that shows it has an "I've copied the key" button that closes it. Copy buttons on code blocks sit beside the block, so a long command scrolled sideways no longer shows through the button.
 
 ## [0.3.0] - 2026-12-01
 
