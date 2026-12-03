@@ -30,6 +30,16 @@ export interface TimelineConfig {
   timelineBeforeZeroSuffix: string | null;
 }
 
+/**
+ * A custom-calendar value rounded to six decimal places, as the API stores
+ * it (era-calendar.ts, roundCustomValue), so a value moved by floating-point
+ * arithmetic (4.6 + 0.1 is 4.699999999999999) shows as it will be saved.
+ */
+export function roundCustomValue(value: number): number {
+  const rounded = Number(value.toFixed(6));
+  return rounded === 0 ? 0 : rounded;
+}
+
 export function timelineMode(config: TimelineConfig): TimelineMode {
   return config.timelineMode === "custom" ? "custom" : "standard";
 }

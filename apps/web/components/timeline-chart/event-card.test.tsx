@@ -5,7 +5,10 @@ import type { Editor } from "@tiptap/core";
 import type { TimelineEvent } from "@loreum/types";
 import { api, apiWithHistoryEntry, ApiError } from "@/lib/api";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
-import type { ChartCalendar } from "@/lib/timeline-chart/calendar";
+import {
+  chartCalendar,
+  type ChartCalendar,
+} from "@/lib/timeline-chart/calendar";
 import { EventCard, type CardEditState } from "./event-card";
 import { useTimelineEditor, type EventUpdate } from "./use-timeline-editor";
 
@@ -313,6 +316,7 @@ function EditorHarness() {
     onSaved: replace,
     onCreated: () => {},
     onDeleted: () => {},
+    onEraShifted: () => {},
     onReload: () => {},
   });
   const event = events[0]!;
@@ -382,5 +386,78 @@ describe("EventCard with the timeline editor", () => {
       ["/projects/reach/history/history-1/undo", { method: "POST" }],
     ]);
     expect(undo).toBeDisabled();
+  });
+});
+
+const yavin: TimelineEvent = {
+  id: "yavin",
+  projectId: "galaxy",
+  name: "Battle of Yavin",
+  description: null,
+  date: "0019-09-01",
+  dateValue: null,
+  endDate: null,
+  endDateValue: null,
+  sortOrder: 0,
+  periodStart: null,
+  periodEnd: null,
+  significance: "major",
+  createdAt: "2026-12-03T00:00:00.000Z",
+  era: null,
+  entities: [
+    {
+      entityId: "anakin",
+      role: null,
+      entity: {
+        id: "anakin",
+        name: "Anakin Skywalker",
+        slug: "anakin-skywalker",
+        type: "CHARACTER",
+        displayName: "Darth Vader",
+      },
+    },
+    {
+      entityId: "leia",
+      role: null,
+      entity: {
+        id: "leia",
+        name: "Leia Organa",
+        slug: "leia-organa",
+        type: "CHARACTER",
+        displayName: null,
+      },
+    },
+  ],
+};
+
+describe("EventCard involved entities", () => {
+  it("lists an involved entity by the name it goes by at the event, with its main name beside it", () => {
+    render(
+      <EventCard
+        event={yavin}
+        placement={null}
+        calendar={chartCalendar({
+          timelineMode: "standard",
+          timelineStart: null,
+          timelineEnd: null,
+          timelineLabelPrefix: null,
+          timelineLabelSuffix: null,
+          timelineBeforeZeroPrefix: null,
+          timelineBeforeZeroSuffix: null,
+        })}
+        eras={[]}
+        projectSlug="galaxy"
+        previous={null}
+        next={null}
+        onSelect={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    const chips = screen.getByText("Involved").nextElementSibling!;
+    expect([...chips.children].map((chip) => chip.textContent)).toEqual([
+      "Darth Vader (Anakin Skywalker)",
+      "Leia Organa",
+    ]);
   });
 });

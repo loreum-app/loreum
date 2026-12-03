@@ -18,8 +18,10 @@ import {
   EraRange,
   EventDates,
   expandEraToContain,
+  roundCustomValue,
   timelineMode,
 } from "./era-calendar";
+import { withDisplayNames } from "../entities/entity-names";
 
 /** An era locked for an event write, with its range and its state before the write. */
 interface LockedEra {
@@ -52,6 +54,15 @@ export const timelineEventInclude = {
     },
   },
 };
+
+/**
+ * A custom-calendar value as stored: clients compute moved values with
+ * floating-point arithmetic, so a value sent as 4.699999999999999 is stored
+ * as 4.7 (see roundCustomValue).
+ */
+function roundOptionalValue<T extends number | null | undefined>(value: T): T {
+  return (typeof value === "number" ? roundCustomValue(value) : value) as T;
+}
 
 /**
  * The history entry a write recorded for the event. Undoing it reverts the
@@ -91,9 +102,9 @@ export class TimelineService {
           name: dto.name,
           description: dto.description,
           date: dto.date,
-          dateValue: dto.dateValue,
+          dateValue: roundOptionalValue(dto.dateValue),
           endDate: dto.endDate,
-          endDateValue: dto.endDateValue,
+          endDateValue: roundOptionalValue(dto.endDateValue),
           sortOrder: dto.sortOrder,
           periodStart: dto.periodStart,
           periodEnd: dto.periodEnd,
@@ -113,12 +124,27 @@ export class TimelineService {
       });
 
       return {
-        event: eraExpanded
-          ? await this.findById(projectId, created.id, tx)
-          : created,
+        event: await this.withDisplayName(
+          tx,
+          projectId,
+          eraExpanded ? await this.findRow(projectId, created.id, tx) : created,
+        ),
         historyEntryId: historyEntryId(ledger, created.id),
       };
     });
+  }
+
+  /**
+   * Events as the workspace and MCP read them: each linked entity carries the
+   * other name that applies at the event's date (see withDisplayNames).
+   */
+  private async withDisplayName<
+    E extends Awaited<ReturnType<TimelineService["findRow"]>>,
+  >(db: Tx, projectId: string, event: E) {
+    const [shown] = await withDisplayNames(db, projectId, [event], {
+      includeSecret: true,
+    });
+    return shown!;
   }
 
   async findAllByProject(
@@ -137,14 +163,25 @@ export class TimelineService {
       };
     }
 
-    return this.prisma.timelineEvent.findMany({
+    const events = await this.prisma.timelineEvent.findMany({
       where,
       orderBy: { sortOrder: "asc" },
       include: timelineEventInclude,
     });
+    return withDisplayNames(this.prisma, projectId, events, {
+      includeSecret: true,
+    });
   }
 
-  async findById(projectId: string, id: string, db: Tx = this.prisma) {
+  async findById(projectId: string, id: string) {
+    return this.withDisplayName(
+      this.prisma,
+      projectId,
+      await this.findRow(projectId, id),
+    );
+  }
+
+  private async findRow(projectId: string, id: string, db: Tx = this.prisma) {
     const event = await db.timelineEvent.findFirst({
       where: { id, projectId },
       include: timelineEventInclude,
@@ -164,7 +201,7 @@ export class TimelineService {
     audit?: AuditContext,
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const event = await this.findById(projectId, id, tx);
+      const event = await this.findRow(projectId, id, tx);
       const before = await ledger.capture(
         projectId,
         "TimelineEvent",
@@ -181,9 +218,11 @@ export class TimelineService {
       if (dto.periodStart !== undefined) data.periodStart = dto.periodStart;
       if (dto.periodEnd !== undefined) data.periodEnd = dto.periodEnd;
       if (dto.significance !== undefined) data.significance = dto.significance;
-      if (dto.dateValue !== undefined) data.dateValue = dto.dateValue;
+      if (dto.dateValue !== undefined)
+        data.dateValue = roundOptionalValue(dto.dateValue);
       if (dto.endDate !== undefined) data.endDate = dto.endDate;
-      if (dto.endDateValue !== undefined) data.endDateValue = dto.endDateValue;
+      if (dto.endDateValue !== undefined)
+        data.endDateValue = roundOptionalValue(dto.endDateValue);
 
       // Only a change to where the event sits, or to which era it is in, can
       // move it out of its era; other edits leave the era alone even when
@@ -245,9 +284,11 @@ export class TimelineService {
       });
 
       return {
-        event: eraExpanded
-          ? await this.findById(projectId, updated.id, tx)
-          : updated,
+        event: await this.withDisplayName(
+          tx,
+          projectId,
+          eraExpanded ? await this.findRow(projectId, updated.id, tx) : updated,
+        ),
         historyEntryId: historyEntryId(ledger, updated.id),
       };
     });
@@ -259,13 +300,29 @@ export class TimelineService {
     audit?: AuditContext,
   ): Promise<{ historyEntryId: string | null }> {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const event = await this.findById(projectId, id, tx);
+      const event = await this.findRow(projectId, id, tx);
       const before = await ledger.capture(
         projectId,
         "TimelineEvent",
         event.id,
         "delete",
       );
+
+      // Entity names whose period starts or ends at this event keep its
+      // date, so the period stays where it was. The foreign keys are then
+      // set to null by the delete; the snapshot's pointers relink them when
+      // the delete is undone, and the copied dates are ignored again.
+      await tx.entityName.updateMany({
+        where: { startEventId: event.id },
+        data: { startDate: event.date, startDateValue: event.dateValue },
+      });
+      await tx.entityName.updateMany({
+        where: { endEventId: event.id },
+        data: {
+          endDate: event.endDate ?? event.date,
+          endDateValue: event.endDateValue ?? event.dateValue,
+        },
+      });
 
       await tx.timelineEvent.delete({ where: { id: event.id } });
 

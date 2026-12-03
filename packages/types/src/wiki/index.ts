@@ -106,10 +106,15 @@ export interface WikiSceneRef {
   };
 }
 
+/** A public other name; secret names are never served. */
+export type WikiEntityName = Omit<import("../entities").EntityName, "secret">;
+
 export interface WikiEntityArticle extends Omit<
   WikiEntityListItem,
   "character" | "location" | "organization" | "item"
 > {
+  /** Other names in the author's order, without secret ones. */
+  names: WikiEntityName[];
   description: string | null;
   backstory: string | null;
   notes: string | null;
@@ -254,7 +259,11 @@ export interface WikiTimelineEvent {
   significance: string;
   sortOrder: number;
   era: { id: string; name: string; slug: string; color: string | null } | null;
-  entities: { entity: WikiEntityRef }[];
+  /**
+   * `displayName` is the entity's public other name that applies at the
+   * event's date, or null when the main name applies.
+   */
+  entities: { entity: WikiEntityRef & { displayName: string | null } }[];
 }
 
 export interface WikiEra {
@@ -389,6 +398,8 @@ export type WikiSearchEntry =
       entityType: EntityType;
       /** Custom item type name, when the entity has one. */
       label: string | null;
+      /** Public other names, which search also matches. */
+      otherNames: string[];
       summary: string | null;
       imageUrl: string | null;
       imageCrop: ImageCrop | null;

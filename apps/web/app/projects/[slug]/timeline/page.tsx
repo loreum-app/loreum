@@ -41,7 +41,7 @@ export default function TimelinePage() {
   const [data, setData] = useState<TimelineData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [view, setView] = useState<View>("list");
+  const [view, setView] = useState<View>("gantt");
   const chartRef = useRef<TimelineChartHandle>(null);
 
   const [eventDialogOpen, setEventDialogOpen] = useState(false);
@@ -128,6 +128,23 @@ export default function TimelinePage() {
       eras: prev.eras.some((e) => e.id === era.id)
         ? prev.eras.map((e) => (e.id === era.id ? era : e))
         : [...prev.eras, era],
+    }));
+  };
+
+  /** Takes a moved era's range and its moved events. */
+  const handleEraShifted = (
+    moved: Pick<Era, "id" | "startDate" | "endDate">,
+    movedEvents: TimelineEvent[],
+  ) => {
+    const byId = new Map(movedEvents.map((event) => [event.id, event]));
+    update((prev) => ({
+      ...prev,
+      eras: prev.eras.map((era) =>
+        era.id === moved.id
+          ? { ...era, startDate: moved.startDate, endDate: moved.endDate }
+          : era,
+      ),
+      events: prev.events.map((event) => byId.get(event.id) ?? event),
     }));
   };
 
@@ -234,6 +251,7 @@ export default function TimelinePage() {
                 }))
               }
               onDeleted={handleEventDeleted}
+              onEraShifted={handleEraShifted}
               onReload={reload}
             />
           </>
@@ -304,6 +322,7 @@ function EditableTimelineChart({
   onSaved,
   onCreated,
   onDeleted,
+  onEraShifted,
   onReload,
   ref,
 }: {
@@ -316,6 +335,10 @@ function EditableTimelineChart({
   onSaved: (event: TimelineEvent) => void;
   onCreated: (event: TimelineEvent) => void;
   onDeleted: (id: string) => void;
+  onEraShifted: (
+    era: Pick<Era, "id" | "startDate" | "endDate">,
+    events: TimelineEvent[],
+  ) => void;
   onReload: () => void;
 }) {
   const editing = useTimelineEditor({
@@ -326,6 +349,7 @@ function EditableTimelineChart({
     onSaved,
     onCreated,
     onDeleted,
+    onEraShifted,
     onReload,
   });
   return (
@@ -352,8 +376,8 @@ function ViewToggle({
   onChange: (view: View) => void;
 }) {
   const options: { value: View; label: string; icon: typeof List }[] = [
-    { value: "list", label: "List", icon: List },
     { value: "gantt", label: "Gantt", icon: BarChart3 },
+    { value: "list", label: "List", icon: List },
   ];
   return (
     <div
@@ -522,7 +546,17 @@ function EventRows({
                     key={link.entity.id}
                     className="rounded-md bg-muted px-1.5 py-0.5 text-xs"
                   >
-                    {link.entity.name}
+                    {link.entity.displayName ? (
+                      <>
+                        {link.entity.displayName}
+                        <span className="text-muted-foreground">
+                          {" "}
+                          ({link.entity.name})
+                        </span>
+                      </>
+                    ) : (
+                      link.entity.name
+                    )}
                   </span>
                 ))}
                 {event.timelineEventTags?.map((link) => (

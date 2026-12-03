@@ -1,4 +1,5 @@
 import {
+  ArrayMaxSize,
   IsString,
   IsOptional,
   IsArray,
@@ -9,6 +10,8 @@ import {
   MaxLength,
 } from "class-validator";
 import { Type } from "class-transformer";
+import { EntityNameDto } from "./entity-name.dto";
+import { MAX_ENTITY_NAMES } from "../entity-names";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import type { CreateEntityRequest } from "@loreum/types";
 import { IsReferenceSafeName } from "../../references/name-rules";
@@ -90,6 +93,17 @@ export class CreateEntityDto implements CreateEntityRequest {
   @IsArray()
   @IsString({ each: true })
   tags?: string[];
+
+  @ApiPropertyOptional({
+    type: [EntityNameDto],
+    description: "Other names in order",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_ENTITY_NAMES)
+  @ValidateNested({ each: true })
+  @Type(() => EntityNameDto)
+  names?: EntityNameDto[];
 
   @ApiPropertyOptional()
   @IsOptional()

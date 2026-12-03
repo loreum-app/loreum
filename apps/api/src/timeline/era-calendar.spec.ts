@@ -6,6 +6,7 @@ import {
   expandEraToContain,
   msToEraYear,
   parseIsoDate,
+  roundCustomValue,
   shiftEraYear,
   shiftIsoDate,
 } from "./era-calendar";
@@ -180,6 +181,22 @@ describe("expandEraToContain", () => {
         "custom",
       ),
     ).toBeNull();
+  });
+});
+
+describe("roundCustomValue", () => {
+  it("removes floating-point noise from a sum of tenths", () => {
+    expect(roundCustomValue(4.6 + 0.1)).toBe(4.7);
+    expect(roundCustomValue(-19 + 2.8)).toBe(-16.2);
+  });
+
+  it("keeps a value written with six decimal places", () => {
+    expect(roundCustomValue(4.123456)).toBe(4.123456);
+  });
+
+  it("keeps large values and never returns minus zero", () => {
+    expect(roundCustomValue(35_000_000_000.5)).toBe(35_000_000_000.5);
+    expect(Object.is(roundCustomValue(-0.0000001), 0)).toBe(true);
   });
 });
 

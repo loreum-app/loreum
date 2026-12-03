@@ -79,7 +79,9 @@ export class ReferencesController {
     @Query("target") target?: string | string[],
   ) {
     const project = await this.projects.findBySlug(slug, user.id);
-    return this.references.resolve(project.id, targetsOf(target));
+    return this.references.resolve(project.id, targetsOf(target), {
+      includeSecretNames: true,
+    });
   }
 }
 
@@ -117,6 +119,8 @@ export class PublicReferencesController {
     @Query("target") target?: string | string[],
   ) {
     const project = await this.projects.findPublicBySlug(slug);
-    return this.references.resolve(project.id, targetsOf(target));
+    return this.references.resolve(project.id, targetsOf(target), {
+      includeSecretNames: false,
+    });
   }
 }

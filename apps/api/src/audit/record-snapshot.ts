@@ -76,6 +76,7 @@ export type Table =
   | "entityTag"
   | "timelineEvent"
   | "timelineEventEntity"
+  | "entityName"
   | "loreCategory"
   | "loreArticle"
   | "loreArticleEntity"
@@ -142,6 +143,7 @@ const INSERT_ORDER: Table[] = [
   "entityImage",
   "timelineEvent",
   "timelineEventEntity",
+  "entityName",
   "loreCategory",
   "loreArticle",
   "loreArticleEntity",
@@ -176,6 +178,7 @@ const TABLE_KEY: Record<Table, string[]> = {
   entityTag: ["entityId", "tagId"],
   timelineEvent: ["id"],
   timelineEventEntity: ["timelineEventId", "entityId"],
+  entityName: ["id"],
   loreCategory: ["id"],
   loreArticle: ["id"],
   loreArticleEntity: ["loreArticleId", "entityId"],
@@ -227,6 +230,11 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
   timelineEventEntity: [
     ["timelineEventId", "timelineEvent", "id"],
     ["entityId", "entity", "id"],
+  ],
+  entityName: [
+    ["entityId", "entity", "id"],
+    ["startEventId", "timelineEvent", "id"],
+    ["endEventId", "timelineEvent", "id"],
   ],
   loreArticle: [
     ["parentArticleId", "loreArticle", "id"],
@@ -291,6 +299,7 @@ const NOUN: Record<Table, [string, string]> = {
   entityTag: ["tag link", "tag links"],
   timelineEvent: ["timeline event", "timeline events"],
   timelineEventEntity: ["timeline event link", "timeline event links"],
+  entityName: ["other name", "other names"],
   loreCategory: ["lore category", "lore categories"],
   loreArticle: ["lore article", "lore articles"],
   loreArticleEntity: ["lore article link", "lore article links"],
@@ -337,6 +346,7 @@ function ownedSets(
       return {
         entityTag: { entityId: targetId },
         entityImage: { entityId: targetId },
+        entityName: { entityId: targetId },
         orgMember: { organizationId: targetId },
       };
     case "LoreArticle":
@@ -467,6 +477,7 @@ async function captureOwnRows(
         entity: [entity],
         entityTag: await rowsWhere(tx, "entityTag", { entityId: id }),
         entityImage: await rowsWhere(tx, "entityImage", { entityId: id }),
+        entityName: await rowsWhere(tx, "entityName", { entityId: id }),
       };
       const extension = EXTENSION_TABLE[String(entity.type)];
       if (extension) {
@@ -722,6 +733,8 @@ async function captureDependents(
         pointers: [
           ...(await pointersTo(tx, "scene", "timelineEventId", id)),
           ...(await pointersTo(tx, "plotPoint", "timelineEventId", id)),
+          ...(await pointersTo(tx, "entityName", "startEventId", id)),
+          ...(await pointersTo(tx, "entityName", "endEventId", id)),
         ],
       };
     case "Era":
@@ -939,6 +952,8 @@ function setView(
       return ["tags", labelOf(snapshot, row.tagId)];
     case "entityImage":
       return ["images", galleryEntryView(row)];
+    case "entityName":
+      return ["names", nameEntryView(snapshot, row)];
     case "orgMember":
       return ["members", withRole(labelOf(snapshot, row.characterId))];
     case "loreArticleEntity":
@@ -975,6 +990,37 @@ function galleryEntryView(row: Row): string {
     cropX === 50 && cropY === 50 ? "" : ` (crop ${cropX}%, ${cropY}%)`;
   const profile = row.isProfile ? " (profile)" : "";
   return `${Number(row.position) + 1}. ${name}${caption}${crop}${profile}`;
+}
+
+/**
+ * One other name for the history view, e.g. `1. Darth Vader (secret, from
+ * Fall of the Republic to 4 ABY)`. The position leads so the sorted list
+ * keeps the author's order and a reorder shows as a change. An end that is an
+ * event shows the event's name; its date columns then hold only a copy.
+ */
+function nameEntryView(snapshot: RecordSnapshot, row: Row): string {
+  if (row.position === undefined) return "";
+  const end = (event: unknown, date: unknown, value: unknown) =>
+    event != null
+      ? labelOf(snapshot, event)
+      : date != null
+        ? String(date)
+        : value != null
+          ? String(value)
+          : null;
+  const from = end(row.startEventId, row.startDate, row.startDateValue);
+  const to = end(row.endEventId, row.endDate, row.endDateValue);
+  const period =
+    from && to
+      ? `from ${from} to ${to}`
+      : from
+        ? `from ${from}`
+        : to
+          ? `until ${to}`
+          : null;
+  const notes = [row.secret ? "secret" : null, period].filter(Boolean);
+  const suffix = notes.length ? ` (${notes.join(", ")})` : "";
+  return `${Number(row.position) + 1}. ${String(row.name)}${suffix}`;
 }
 
 /**

@@ -4,6 +4,7 @@ import { ProjectsService } from "./projects.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { PublicWikiService } from "./public-wiki.service";
 import { EntityImageUrls } from "../images/entity-image-urls";
+import { withDisplayNames } from "../entities/entity-names";
 
 const entityRef = {
   id: true,
@@ -107,7 +108,12 @@ export class PublicWikiController {
         entities: { select: { entity: { select: entityRef } } },
       },
     });
-    return this.imageUrls.resolve(events);
+    // Secret names are left out, so one never becomes a display name here.
+    return this.imageUrls.resolve(
+      await withDisplayNames(this.prisma, project.id, events, {
+        includeSecret: false,
+      }),
+    );
   }
 
   @Get("eras")

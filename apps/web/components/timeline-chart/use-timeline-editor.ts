@@ -19,6 +19,13 @@ import {
   type EventDatesPatch,
   type Placement,
 } from "@/lib/timeline-chart/calendar";
+import {
+  eraShiftRequest,
+  shiftedEraBounds,
+  shiftedEventDates,
+  type EraShift,
+  type EraShiftRequest,
+} from "@/lib/timeline-chart/era-shift";
 
 /** A change to an event as the API takes it. An empty `eraSlug` clears the era. */
 export type EventUpdate = Partial<
@@ -57,6 +64,11 @@ export interface TimelineEditing {
    */
   save: (eventId: string, update: EventUpdate) => Promise<void>;
   remove: (eventId: string) => void;
+  /**
+   * Moves an era and all its events by the shift, shows the result at once,
+   * and saves it as one change that one undo reverts.
+   */
+  shiftEra: (eraId: string, shift: EraShift) => void;
   undo: () => void;
   redo: () => void;
   canUndo: boolean;
@@ -74,11 +86,21 @@ interface EditorOptions {
   onSaved: (event: TimelineEvent) => void;
   onCreated: (event: TimelineEvent) => void;
   onDeleted: (eventId: string) => void;
+  /** An era's new range and its moved events, as shown until the move saves and then as saved. */
+  onEraShifted: (
+    era: Pick<Era, "id" | "startDate" | "endDate">,
+    events: TimelineEvent[],
+  ) => void;
   /** Reloads events and eras, after an undo or a failure leaves them unknown. */
   onReload: () => void;
 }
 
 const NEW_EVENT_NAME = "New event";
+
+interface EraShiftResponse {
+  era: Era;
+  events: TimelineEvent[];
+}
 
 function failure(err: unknown, action: string): string {
   return err instanceof ApiError && err.message
@@ -298,6 +320,75 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
     [enqueue, notify, setStacks, undo],
   );
 
+  /**
+   * Sends an era move and shows its result. The era is looked up when the
+   * request runs, so a rename saved just before it doesn't break the address.
+   * Updates to its events that are still waiting are applied over the
+   * response, as an update's own response does.
+   */
+  const sendEraShift = useCallback(
+    async (eraId: string, request: EraShiftRequest) => {
+      const { projectSlug, eras } = latest.current;
+      const era = eras.find((e) => e.id === eraId);
+      if (!era) throw new Error("That era no longer exists.");
+      const { data, historyEntryId } =
+        await apiWithHistoryEntry<EraShiftResponse>(
+          `/projects/${projectSlug}/timeline/eras/${era.slug}/shift`,
+          { method: "POST", body: JSON.stringify(request) },
+        );
+      latest.current.onEraShifted(
+        data.era,
+        data.events.map((event) =>
+          applyUpdates(event, pending.current.get(event.id) ?? []),
+        ),
+      );
+      return historyEntryId;
+    },
+    [applyUpdates],
+  );
+
+  const shiftEra = useCallback(
+    (eraId: string, shift: EraShift) => {
+      const { eras, events, calendar } = latest.current;
+      const era = eras.find((e) => e.id === eraId);
+      if (!era || shift.amount === 0) return;
+      const bounds = shiftedEraBounds(era, shift);
+      latest.current.onEraShifted(
+        { id: era.id, ...bounds },
+        events
+          .filter((event) => (event.eraId ?? event.era?.id) === eraId)
+          .map((event) => ({
+            ...event,
+            ...shiftedEventDates(event, shift, calendar),
+            era: event.era && { ...event.era, ...bounds },
+          })),
+      );
+      const request = eraShiftRequest(shift);
+      enqueue(async () => {
+        try {
+          const historyEntryId = await sendEraShift(eraId, request);
+          if (historyEntryId) {
+            setStacks((s) =>
+              recordChange(s, {
+                kind: "shiftEra",
+                eraId,
+                historyEntryId,
+                shift: request,
+              }),
+            );
+          }
+        } catch (err) {
+          notify({
+            tone: "error",
+            message: failure(err, `move "${era.name}"`),
+          });
+          latest.current.onReload();
+        }
+      });
+    },
+    [enqueue, notify, sendEraShift, setStacks],
+  );
+
   /** Makes an undone change again; history records it as a new entry. */
   const redoChange = useCallback(
     async (change: ChartChange): Promise<ChartChange> => {
@@ -337,9 +428,13 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
             historyEntryId: historyEntryId ?? "",
           };
         }
+        case "shiftEra": {
+          const historyEntryId = await sendEraShift(change.eraId, change.shift);
+          return { ...change, historyEntryId: historyEntryId ?? "" };
+        }
       }
     },
-    [],
+    [sendEraShift],
   );
 
   const redo = useCallback(() => {
@@ -367,6 +462,7 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
     update,
     save,
     remove,
+    shiftEra,
     undo,
     redo,
     canUndo: stacks.done.length > 0,

@@ -58,6 +58,7 @@ function editingStub(): TimelineEditing {
     update: vi.fn(),
     save: vi.fn(async () => {}),
     remove: vi.fn(),
+    shiftEra: vi.fn(),
     undo: vi.fn(),
     redo: vi.fn(),
     canUndo: false,

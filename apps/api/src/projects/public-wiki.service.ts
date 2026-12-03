@@ -11,13 +11,17 @@ import {
 import { EntityImageUrls } from "../images/entity-image-urls";
 import { cropOf, galleryInclude } from "../images/gallery-view";
 import { worldCredit, worldCreditSelect } from "../profiles/profile-rules";
+import {
+  publicEntityNamesInclude,
+  publicEntityNameView,
+} from "../entities/entity-names";
 import { calendarLabels, timelineMode } from "../timeline/era-calendar";
 
 /*
  * Read models for the public wiki. Everything here is readable by anyone with
  * the world's URL, so every select is an explicit allow-list: entity
- * `secrets`, character `voiceNotes`, scene style notes, chapter notes, and
- * project settings never leave this file. Scene prose leaves it only for a
+ * `secrets`, secret other names, character `voiceNotes`, scene style notes,
+ * chapter notes, and project settings never leave this file. Scene prose leaves it only for a
  * work whose author turned on `publishManuscript`. The owner appears only as
  * the world's resolved credit, built from their public profile.
  */
@@ -70,6 +74,7 @@ const sceneRef = {
 
 const entityArticleSelect = {
   ...entityListSelect,
+  names: publicEntityNamesInclude,
   description: true,
   backstory: true,
   notes: true,
@@ -399,9 +404,10 @@ export class PublicWikiService {
         })
       : [];
 
-    const { gallery, ...rest } = entity;
+    const { gallery, names, ...rest } = entity;
     return this.imageUrls.resolve({
       ...rest,
+      names: names.map(publicEntityNameView),
       gallery: gallery.map(({ image, cropX, cropY, ...entry }) => ({
         ...entry,
         crop: cropOf({ cropX, cropY }),
@@ -704,6 +710,11 @@ export class PublicWikiService {
           select: {
             ...entityRef,
             item: { select: { itemType: { select: { name: true } } } },
+            names: {
+              where: { secret: false },
+              orderBy: { position: "asc" },
+              select: { name: true },
+            },
           },
         }),
         this.prisma.loreArticle.findMany({
@@ -762,6 +773,7 @@ export class PublicWikiService {
         title: entity.name,
         entityType: entity.type,
         label: entity.item?.itemType?.name ?? null,
+        otherNames: entity.names.map((n) => n.name),
         summary: excerpt(entity.summary, 160),
         imageUrl: entity.imageUrl,
       })),

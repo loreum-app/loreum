@@ -52,5 +52,10 @@ export interface TimelineEventEntityLink {
     name: string;
     slug: string;
     type: EntityType;
+    /**
+     * The entity's other name that applies at the event's date, when it is
+     * not the main name; null or absent when the main name applies.
+     */
+    displayName?: string | null;
   };
 }

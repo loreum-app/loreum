@@ -72,24 +72,35 @@ export function entryHref(worldSlug: string, entry: WikiSearchEntry) {
   }
 }
 
+/** How well one query word matches a name: prefix, word start, anywhere, or not at all. */
+function nameScore(name: string, word: string): number {
+  if (name.startsWith(word)) return 6;
+  if (name.includes(` ${word}`)) return 4;
+  if (name.includes(word)) return 3;
+  return 0;
+}
+
 /**
- * Ranks entries for a query: every word must appear in the title or
- * description; title matches, and title prefixes most, rank higher.
+ * Ranks entries for a query: every word must appear in the title, one of an
+ * entity's other names, or the description; name matches, and name prefixes
+ * most, rank higher.
  */
 export function rankEntries(entries: WikiSearchEntry[], query: string) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
   const scored: { entry: WikiSearchEntry; score: number }[] = [];
   for (const entry of entries) {
-    const title = entry.title.toLowerCase();
+    const names = [
+      entry.title,
+      ...(entry.kind === "entity" ? entry.otherNames : []),
+    ].map((name) => name.toLowerCase());
     const rest =
       `${"label" in entry ? (entry.label ?? "") : ""} ${entry.summary ?? ""}`.toLowerCase();
     let score = 0;
     let matched = true;
     for (const word of words) {
-      if (title.startsWith(word)) score += 6;
-      else if (title.includes(` ${word}`)) score += 4;
-      else if (title.includes(word)) score += 3;
+      const best = Math.max(...names.map((name) => nameScore(name, word)));
+      if (best > 0) score += best;
       else if (rest.includes(word)) score += 1;
       else {
         matched = false;
