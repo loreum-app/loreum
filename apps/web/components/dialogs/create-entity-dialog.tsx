@@ -41,9 +41,7 @@ import { SuggestedValuePicker } from "@/components/fields/suggested-value-picker
 import {
   CHARACTER_ROLE_OPTIONS,
   CHARACTER_SPECIES_OPTIONS,
-  CHARACTER_STATUS_OPTIONS,
   LOCATION_CONDITION_OPTIONS,
-  ORGANIZATION_STATUS_OPTIONS,
 } from "@/lib/entity-options";
 
 type EntityType = "CHARACTER" | "LOCATION" | "ORGANIZATION" | "ITEM";
@@ -126,7 +124,6 @@ export function CreateEntityDialog({
   );
 
   // Character fields
-  const [charStatus, setCharStatus] = useState("");
   const [charSpecies, setCharSpecies] = useState("");
   const [charAge, setCharAge] = useState("");
   const [charRole, setCharRole] = useState("");
@@ -136,20 +133,17 @@ export function CreateEntityDialog({
   const [locCondition, setLocCondition] = useState("");
 
   // Organization fields
-  const [orgStatus, setOrgStatus] = useState("");
   const [orgTerritory, setOrgTerritory] = useState("");
   const [orgIdeology, setOrgIdeology] = useState("");
 
   const resetFields = () => {
     setName(initialName ?? "");
     setSummary("");
-    setCharStatus("");
     setCharSpecies("");
     setCharAge("");
     setCharRole("");
     setLocRegion("");
     setLocCondition("");
-    setOrgStatus("");
     setOrgTerritory("");
     setOrgIdeology("");
     setDescription("");
@@ -168,13 +162,11 @@ export function CreateEntityDialog({
       description,
       secrets,
       notes,
-      charStatus,
       charSpecies,
       charAge,
       charRole,
       locRegion,
       locCondition,
-      orgStatus,
       orgTerritory,
       orgIdeology,
     ].some((value) => value !== "") ||
@@ -212,7 +204,6 @@ export function CreateEntityDialog({
 
     if (type === "CHARACTER") {
       body.character = {
-        status: charStatus || undefined,
         species: charSpecies || undefined,
         age: charAge.trim() || undefined,
         role: charRole || undefined,
@@ -224,7 +215,6 @@ export function CreateEntityDialog({
       };
     } else if (type === "ORGANIZATION") {
       body.organization = {
-        status: orgStatus || undefined,
         territory: orgTerritory.trim() || undefined,
         ideology: orgIdeology.trim() || undefined,
       };
@@ -368,17 +358,6 @@ export function CreateEntityDialog({
             {type === "CHARACTER" && (
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <Label htmlFor="new-entity-status">Status</Label>
-                  <SuggestedValuePicker
-                    id="new-entity-status"
-                    label="Status"
-                    options={CHARACTER_STATUS_OPTIONS}
-                    value={charStatus}
-                    onValueChange={setCharStatus}
-                    placeholder="Status"
-                  />
-                </div>
-                <div className="space-y-1">
                   <Label htmlFor="new-entity-species">Species</Label>
                   <SuggestedValuePicker
                     id="new-entity-species"
@@ -440,17 +419,6 @@ export function CreateEntityDialog({
             {type === "ORGANIZATION" && (
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <Label htmlFor="new-entity-org-status">Status</Label>
-                    <SuggestedValuePicker
-                      id="new-entity-org-status"
-                      label="Status"
-                      options={ORGANIZATION_STATUS_OPTIONS}
-                      value={orgStatus}
-                      onValueChange={setOrgStatus}
-                      placeholder="Status"
-                    />
-                  </div>
                   <div className="space-y-1">
                     <Label>Territory</Label>
                     <Input

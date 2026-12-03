@@ -4,6 +4,16 @@ import { SignalDot } from "@/components/signal-panel";
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.6.0",
+    date: "December 2026",
+    title: "Status changes on the timeline",
+    highlights: [
+      "Give characters and other records statuses that change at timeline events, such as a character who dies partway through the story",
+      "The wiki and the timeline show each status change in place of the old single status, and secret changes stay off the public wiki",
+      "AI clients can read and set a record's status changes",
+    ],
+  },
+  {
     version: "0.5.2",
     date: "December 2026",
     title: "Other names in lists",

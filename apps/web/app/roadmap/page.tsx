@@ -200,6 +200,12 @@ const phases: RoadmapPhase[] = [
         status: "done",
       },
       {
+        title: "Status changes on the timeline",
+        description:
+          "Statuses such as alive or deceased that change at timeline events, shown on the wiki and the timeline.",
+        status: "done",
+      },
+      {
         title: "Unsaved changes protection",
         description:
           "Editors save with Save and Cancel, leaving unsaved edits or closing a new-item dialog asks before discarding them, and unsaved edits survive a reload.",

@@ -26,9 +26,14 @@ import { fieldValuesOf } from "@/lib/field-values";
 import { GallerySection } from "@/components/workspace/gallery-section";
 import { TagsSection } from "@/components/workspace/tags-section";
 import { NamesSection } from "@/components/workspace/names-section";
+import { StatusSection } from "@/components/workspace/status-section";
 import { sectionDraftKey } from "@/components/workspace/section-edit";
 import { ItemDetailsPanel } from "../../_components/item-details-panel";
-import type { EntityName, GalleryImage } from "@loreum/types";
+import type {
+  EntityName,
+  EntityStatusChange,
+  GalleryImage,
+} from "@loreum/types";
 
 const UNTYPED_TYPE_SLUG = "items";
 
@@ -50,6 +55,7 @@ interface EntityHub {
   imageUrl: string | null;
   gallery: GalleryImage[];
   names: EntityName[];
+  statuses: EntityStatusChange[];
   item: {
     itemTypeId: string | null;
     fields: Record<string, unknown>;
@@ -262,14 +268,22 @@ export default function ItemDetailPage() {
         />
       }
       rail={
-        <ItemDetailsPanel
-          projectSlug={params.slug}
-          itemTypes={itemTypes}
-          itemType={itemType}
-          storedFields={storedFields}
-          draftKey={draftKey("details")}
-          onSave={(item) => patch({ item })}
-        />
+        <>
+          <StatusSection
+            projectSlug={params.slug}
+            statuses={entity.statuses}
+            draftKey={draftKey("statuses")}
+            onSave={(statuses) => patch({ statuses })}
+          />
+          <ItemDetailsPanel
+            projectSlug={params.slug}
+            itemTypes={itemTypes}
+            itemType={itemType}
+            storedFields={storedFields}
+            draftKey={draftKey("details")}
+            onSave={(item) => patch({ item })}
+          />
+        </>
       }
     >
       <RichTextSection

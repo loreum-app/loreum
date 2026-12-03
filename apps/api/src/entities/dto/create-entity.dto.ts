@@ -12,6 +12,8 @@ import {
 import { Type } from "class-transformer";
 import { EntityNameDto } from "./entity-name.dto";
 import { MAX_ENTITY_NAMES } from "../entity-names";
+import { EntityStatusDto } from "./entity-status.dto";
+import { MAX_ENTITY_STATUSES } from "../entity-statuses";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import type { CreateEntityRequest } from "@loreum/types";
 import { IsReferenceSafeName } from "../../references/name-rules";
@@ -19,7 +21,14 @@ import { IsReferenceSafeName } from "../../references/name-rules";
 const ENTITY_TYPES = ["CHARACTER", "LOCATION", "ORGANIZATION", "ITEM"] as const;
 
 class CharacterFieldsDto {
-  @IsOptional() @IsString() status?: string;
+  /** Deprecated: use the entity's `statuses`. Still accepted. */
+  @ApiPropertyOptional({
+    deprecated: true,
+    description: "Deprecated: use the entity's statuses",
+  })
+  @IsOptional()
+  @IsString()
+  status?: string;
   @IsOptional() @IsString() species?: string;
   @IsOptional() @IsString() age?: string;
   @IsOptional() @IsString() role?: string;
@@ -36,7 +45,14 @@ class LocationFieldsDto {
 class OrganizationFieldsDto {
   @IsOptional() @IsString() ideology?: string;
   @IsOptional() @IsString() territory?: string;
-  @IsOptional() @IsString() status?: string;
+  /** Deprecated: use the entity's `statuses`. Still accepted. */
+  @ApiPropertyOptional({
+    deprecated: true,
+    description: "Deprecated: use the entity's statuses",
+  })
+  @IsOptional()
+  @IsString()
+  status?: string;
   @IsOptional() @IsString() parentOrgId?: string;
   @IsOptional() @IsObject() customFields?: Record<string, unknown>;
 }
@@ -104,6 +120,17 @@ export class CreateEntityDto implements CreateEntityRequest {
   @ValidateNested({ each: true })
   @Type(() => EntityNameDto)
   names?: EntityNameDto[];
+
+  @ApiPropertyOptional({
+    type: [EntityStatusDto],
+    description: "Status changes, each at a timeline event",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_ENTITY_STATUSES)
+  @ValidateNested({ each: true })
+  @Type(() => EntityStatusDto)
+  statuses?: EntityStatusDto[];
 
   @ApiPropertyOptional()
   @IsOptional()

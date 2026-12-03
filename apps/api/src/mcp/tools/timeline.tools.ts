@@ -94,7 +94,7 @@ export function registerTimelineTools(
     {
       title: "Get timeline",
       description:
-        "All timeline events in chronological order with their dates, significance, era, and involved entities. An entity's displayName is the other name that applies at the event's date (see update_entity names), when it is not the main name. Filter to one entity's events or by significance.",
+        "All timeline events in chronological order with their dates, significance, era, involved entities, and statusChanges (the entity status changes that take effect at the event; see update_entity statuses). An entity's displayName is the other name that applies at the event's date (see update_entity names), when it is not the main name. Filter to one entity's events or by significance.",
       access: "read",
       input: z.object({
         entitySlug: slugArg("entity")
@@ -117,7 +117,7 @@ export function registerTimelineTools(
     {
       title: "Get timeline event",
       description:
-        "One timeline event in full, including description and involved entities, each with the displayName that applies at the event's date when it is not the main name.",
+        "One timeline event in full, including description, involved entities, each with the displayName that applies at the event's date when it is not the main name, and statusChanges, the entity status changes that take effect at the event.",
       access: "read",
       linkedFrom: "TimelineEvent",
       input: z.object({ eventId: idArg("timeline event") }),
@@ -198,7 +198,7 @@ export function registerTimelineTools(
     {
       title: "Delete timeline event",
       description:
-        "Delete a timeline event. Scenes and plot points linked to it are kept but unlinked from it, and an entity's other name whose period starts or ends at it becomes open at that end. The delete is recorded in the world's history, and undo_change restores the event with its links. Confirm with the user before deleting.",
+        "Delete a timeline event. Scenes and plot points linked to it are kept but unlinked from it, an entity's other name whose period starts or ends at it becomes open at that end, and entity status changes at it keep its date and are marked needsEvent until update_entity gives them a new event. The delete is recorded in the world's history, and undo_change restores the event with its links. Confirm with the user before deleting.",
       access: "write",
       destructive: true,
       idempotent: true,

@@ -464,3 +464,73 @@ describe("EventCard involved entities", () => {
     ]);
   });
 });
+
+describe("EventCard status changes", () => {
+  it("lists each status an entity takes on at the event, with secret ones marked", () => {
+    const endor: TimelineEvent = {
+      ...FOUNDING,
+      name: "Battle of Endor",
+      statusChanges: [
+        {
+          id: "change-1",
+          status: "Deceased",
+          secret: false,
+          entity: {
+            id: "anakin",
+            name: "Anakin Skywalker",
+            slug: "anakin-skywalker",
+            type: "CHARACTER",
+          },
+        },
+        {
+          id: "change-2",
+          status: "Presumed Dead",
+          secret: true,
+          entity: {
+            id: "palpatine",
+            name: "Sheev Palpatine",
+            slug: "sheev-palpatine",
+            type: "CHARACTER",
+          },
+        },
+      ],
+    };
+    render(
+      <EventCard
+        event={endor}
+        placement={{ start: 100, end: null }}
+        calendar={CALENDAR}
+        eras={[]}
+        projectSlug="galaxy"
+        previous={null}
+        next={null}
+        onSelect={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    const list = screen.getByText("Status changes").nextElementSibling!;
+    expect([...list.children].map((item) => item.textContent)).toEqual([
+      "Anakin Skywalker: Deceased",
+      "Sheev Palpatine: Presumed DeadSecret",
+    ]);
+  });
+
+  it("shows no status changes heading when nothing changes at the event", () => {
+    render(
+      <EventCard
+        event={FOUNDING}
+        placement={{ start: 100, end: null }}
+        calendar={CALENDAR}
+        eras={[]}
+        projectSlug="galaxy"
+        previous={null}
+        next={null}
+        onSelect={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    expect(screen.queryByText("Status changes")).toBeNull();
+  });
+});

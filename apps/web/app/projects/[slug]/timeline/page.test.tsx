@@ -204,3 +204,53 @@ describe("timeline chart full window", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("timeline list view", () => {
+  it("lists the status changes at each event, with secret ones marked", async () => {
+    const endor: TimelineEvent = {
+      ...bellRings,
+      name: "Battle of Endor",
+      statusChanges: [
+        {
+          id: "change-1",
+          status: "Deceased",
+          secret: false,
+          entity: {
+            id: "anakin",
+            name: "Anakin Skywalker",
+            slug: "anakin-skywalker",
+            type: "CHARACTER",
+          },
+        },
+        {
+          id: "change-2",
+          status: "Presumed Dead",
+          secret: true,
+          entity: {
+            id: "palpatine",
+            name: "Sheev Palpatine",
+            slug: "sheev-palpatine",
+            type: "CHARACTER",
+          },
+        },
+      ],
+    };
+    serve({ events: [endor], eras: [] });
+    renderPage();
+
+    const views = await screen.findByRole("group", { name: "Timeline view" });
+    fireEvent.click(within(views).getByRole("button", { name: "List" }));
+
+    const row = (
+      await screen.findByRole("button", { name: "Battle of Endor" })
+    ).closest("li")!;
+    expect(
+      within(row)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual([
+      "Anakin Skywalker: Deceased",
+      "Sheev Palpatine: Presumed DeadSecret",
+    ]);
+  });
+});

@@ -41,6 +41,7 @@ import {
 import { samePlacement } from "@/lib/timeline-chart/drag";
 import { formatIsoDate, parseIsoDate } from "@/lib/timeline-dates";
 import type { EventUpdate } from "./use-timeline-editor";
+import { StatusChangeList } from "./status-changes";
 
 interface Neighbor {
   id: string;
@@ -193,6 +194,20 @@ function EntityChips({ event }: { event: TimelineEvent }) {
   );
 }
 
+/**
+ * The statuses entities take on at this event, such as "Anakin Skywalker:
+ * Deceased". Secret ones are marked; the public wiki never shows them.
+ */
+function StatusChanges({ event }: { event: TimelineEvent }) {
+  if (!event.statusChanges?.length) return null;
+  return (
+    <div>
+      <p className="eyebrow mb-1.5 text-muted-foreground">Status changes</p>
+      <StatusChangeList changes={event.statusChanges} />
+    </div>
+  );
+}
+
 /** The event as text, with any actions (Edit, Delete) beside its name. */
 function EventDetails({
   event,
@@ -250,6 +265,7 @@ function EventDetails({
           </p>
         )}
         <EntityChips event={event} />
+        <StatusChanges event={event} />
       </div>
     </>
   );

@@ -277,6 +277,8 @@ model Entity {
   gallery               EntityImage[]
   /// Other names, in the order the author lists them (see EntityName).
   names                 EntityName[]
+  /// Status changes over the timeline (see EntityStatus).
+  statuses              EntityStatus[]
   formerSlugs           EntityFormerSlug[]
 
   // Storyboard
@@ -328,6 +330,39 @@ model EntityName {
   @@map("entity_names")
 }
 
+/// A status an entity takes on at a timeline event, such as "Deceased" or
+/// "Dissolved". It holds until the entity's next status change. Changes are
+/// ordered by their event's start in the world's calendar, then by
+/// `position`, so moving an event moves its status change with it.
+///
+/// Every change is written with an event. Deleting the event copies its start
+/// date into `date` and `dateValue` (an ISO date, or a custom-calendar value
+/// with its label), so the change keeps its place and is marked as needing a
+/// new event; undoing the delete links the event again. While `eventId` is
+/// set, the date columns are ignored.
+///
+/// Secret changes never appear on the public wiki.
+model EntityStatus {
+  id        String  @id @default(cuid())
+  entityId  String
+  /// Author-defined label. Labels that differ only in case or spacing are
+  /// stored with the spelling the world already uses.
+  status    String
+  /// 0-based order the author gave; breaks ties between changes at one date.
+  position  Int
+  secret    Boolean @default(false)
+  eventId   String?
+  date      String?
+  dateValue Float?
+
+  entity Entity         @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  event  TimelineEvent? @relation(fields: [eventId], references: [id], onDelete: SetNull)
+
+  @@unique([entityId, position])
+  @@index([eventId])
+  @@map("entity_statuses")
+}
+
 /// A slug an entity had before a rename. Reads by slug fall back to these
 /// rows, so links to the old address keep working. A slug that an entity uses
 /// now always wins over a former slug, and each former slug of a project
@@ -351,7 +386,10 @@ model EntityFormerSlug {
 
 model Character {
   entityId     String  @id
-  status       String? // alive, deceased, unknown, dormant, distributed
+  /// Deprecated: replaced by EntityStatus. Kept for existing API callers and
+  /// shown only in the workspace. Values: alive, deceased, unknown, dormant,
+  /// distributed.
+  status       String?
   species      String? // human, synth, ai, hybrid
   age          String?
   role         String? // protagonist, antagonist, deuteragonist, supporting, minor
@@ -384,7 +422,10 @@ model Organization {
   parentOrgId  String?
   ideology     String? @db.Text
   territory    String?
-  status       String? // active, dissolved, underground, emerging
+  /// Deprecated: replaced by EntityStatus. Kept for existing API callers and
+  /// shown only in the workspace. Values: active, dissolved, underground,
+  /// emerging.
+  status       String?
   customFields Json    @default("{}")
 
   entity    Entity         @relation(fields: [entityId], references: [id], onDelete: Cascade)
@@ -546,8 +587,10 @@ model TimelineEvent {
   plotPoints PlotPoint[]
 
   // Entity names whose period starts or ends at this event
-  nameStarts EntityName[] @relation("EntityNameStart")
-  nameEnds   EntityName[] @relation("EntityNameEnd")
+  nameStarts    EntityName[]   @relation("EntityNameStart")
+  nameEnds      EntityName[]   @relation("EntityNameEnd")
+  // Entity status changes that take effect at this event
+  statusChanges EntityStatus[]
 
   @@index([projectId, sortOrder])
   @@index([projectId, dateValue])
@@ -682,17 +725,17 @@ model LoreArticleTag {
 /// images_one_owner (created in SQL). Account images count toward their
 /// owner's storage like the images of the projects they own.
 model Image {
-  id             String   @id @default(cuid())
-  projectId      String?
-  accountOwnerId String?
-  storageKey     String   @unique
+  id                  String    @id @default(cuid())
+  projectId           String?
+  accountOwnerId      String?
+  storageKey          String    @unique
   /// Detected from the file's bytes, never taken from the client.
-  contentType    String
-  byteSize       Int
-  width          Int
-  height         Int
-  uploadedById   String?
-  createdAt      DateTime @default(now())
+  contentType         String
+  byteSize            Int
+  width               Int
+  height              Int
+  uploadedById        String?
+  createdAt           DateTime  @default(now())
   /// When the resized variants were generated (see image-variants.ts); null
   /// for an image uploaded before variants existed that the backfill has not
   /// reached yet. Such an image is served at its original size.
