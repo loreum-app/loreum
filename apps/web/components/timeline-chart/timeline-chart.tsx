@@ -12,7 +12,9 @@ import {
 import {
   ChevronDown,
   GripVertical,
+  Maximize,
   Maximize2,
+  Minimize,
   Minus,
   Plus,
   Redo2,
@@ -75,10 +77,12 @@ import {
   shiftedEventDates,
   type EraShift,
 } from "@/lib/timeline-chart/era-shift";
+import { escapeAction, type EscapeAction } from "@/lib/timeline-chart/escape";
 import { dragTooltipPosition } from "@/lib/timeline-chart/tooltip";
 import { useMediaQuery, useTextWidth } from "./browser-hooks";
 import { ChartEventItem } from "./chart-event";
 import { EventCard } from "./event-card";
+import { useFullWindow } from "./full-window";
 import { OverviewStrip } from "./overview-strip";
 import type { TimelineEditing } from "./use-timeline-editor";
 
@@ -189,6 +193,7 @@ export function TimelineChart({
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const wide = useMediaQuery("(min-width: 768px)");
 
+  const rootRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -202,6 +207,7 @@ export function TimelineChart({
   const [drag, setDrag] = useState<DragPreview | null>(null);
   const [eraDrag, setEraDrag] = useState<EraDragPreview | null>(null);
   const [panning, setPanning] = useState(false);
+  const [fullWindow, setFullWindow] = useState(false);
   const gesture = useRef<Gesture | null>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const animation = useRef<number | null>(null);
@@ -551,19 +557,22 @@ export function TimelineChart({
   // Esc cancels a drag wherever focus is: an era dragged by its axis band
   // never focuses the chart.
   const dragging = drag !== null || eraDrag !== null;
+  const cancelDrag = useCallback(() => {
+    gesture.current = null;
+    setDrag(null);
+    setEraDrag(null);
+    setPanning(false);
+  }, []);
   useEffect(() => {
     if (!dragging) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
-      gesture.current = null;
-      setDrag(null);
-      setEraDrag(null);
-      setPanning(false);
+      cancelDrag();
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [dragging]);
+  }, [dragging, cancelDrag]);
 
   // ---- Pointer input ----------------------------------------------------
 
@@ -842,14 +851,36 @@ export function TimelineChart({
         animateTo(fitAll);
         break;
       case "Escape":
-        // A drag is cancelled by the document's Esc listener above.
-        if (!dragging) setSelectedId(null);
+        if (!event.defaultPrevented && !runEscape()) return;
         break;
       default:
         return;
     }
     event.preventDefault();
   };
+
+  /** Undoes the innermost of a drag, the open card, and full window. */
+  const runEscape = (): EscapeAction | null => {
+    const action = escapeAction({
+      dragging,
+      cardOpen: !!selected,
+      fullWindow,
+    });
+    if (action === "cancel-drag") {
+      cancelDrag();
+    } else if (action === "close-card") {
+      setSelectedId(null);
+    } else if (action === "exit-full-window") {
+      setFullWindow(false);
+    }
+    return action;
+  };
+
+  // The chart's own key handler covers Escape while the chart has focus;
+  // this covers the toolbar, the card, and focus left on the page.
+  useFullWindow(rootRef, fullWindow, (event) => {
+    if (runEscape()) event.preventDefault();
+  });
 
   // ---- Rendering --------------------------------------------------------
 
@@ -901,7 +932,17 @@ export function TimelineChart({
     : undefined;
 
   return (
-    <div className="flex h-[min(78dvh,860px)] min-h-[480px] flex-col overflow-hidden rounded-xl border bg-background">
+    <div
+      ref={rootRef}
+      data-slot="timeline-chart"
+      data-full-window={fullWindow || undefined}
+      className={cn(
+        "flex flex-col overflow-hidden bg-background",
+        fullWindow
+          ? "fixed inset-0 z-50 h-dvh"
+          : "h-[min(78dvh,860px)] min-h-[480px] rounded-xl border",
+      )}
+    >
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-3 py-2.5 sm:px-4">
         <div className="relative min-w-0 flex-1 basis-40 sm:max-w-64">
@@ -1003,30 +1044,51 @@ export function TimelineChart({
             {allCollapsed ? "Expand all" : "Collapse all"}
           </Button>
         </div>
-        {editing && (
-          <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex items-center gap-1">
+          {editing && fullWindow && (
             <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label="Undo"
-              title="Undo (Ctrl+Z)"
-              disabled={!editing.canUndo}
-              onClick={editing.undo}
+              size="sm"
+              title="Add an event in the middle of the view"
+              onClick={addEventInView}
             >
-              <Undo2 />
+              <Plus />
+              New event
             </Button>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label="Redo"
-              title="Redo (Ctrl+Shift+Z)"
-              disabled={!editing.canRedo}
-              onClick={editing.redo}
-            >
-              <Redo2 />
-            </Button>
-          </div>
-        )}
+          )}
+          {editing && (
+            <>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Undo"
+                title="Undo (Ctrl+Z)"
+                disabled={!editing.canUndo}
+                onClick={editing.undo}
+              >
+                <Undo2 />
+              </Button>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Redo"
+                title="Redo (Ctrl+Shift+Z)"
+                disabled={!editing.canRedo}
+                onClick={editing.redo}
+              >
+                <Redo2 />
+              </Button>
+            </>
+          )}
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={fullWindow ? "Exit full window" : "Full window"}
+            title={fullWindow ? "Exit full window (Esc)" : "Full window"}
+            onClick={() => setFullWindow((on) => !on)}
+          >
+            {fullWindow ? <Minimize /> : <Maximize />}
+          </Button>
+        </div>
       </div>
 
       {/* Overview */}

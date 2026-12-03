@@ -50,6 +50,21 @@ export default function TimelineDocsPage() {
         linked to them.
       </P>
 
+      <H2 id="views">Views</H2>
+      <P>
+        The timeline opens as a Gantt chart. Choose <Ui>List</Ui> to see the
+        events in date order under their eras.
+      </P>
+      <P>
+        Choose <Ui>Full window</Ui> in the chart&apos;s toolbar to give the
+        chart the whole browser window. The chart keeps its zoom, position, and
+        selected event, and everything on it works as before. While the chart
+        fills the window, its toolbar has a <Ui>New event</Ui> button. Press{" "}
+        <Ui>Esc</Ui> or choose <Ui>Exit full window</Ui> to return. If an
+        event&apos;s card is open, the first <Ui>Esc</Ui> closes the card and
+        the next one leaves full window.
+      </P>
+
       <H2 id="eras">Eras</H2>
       <P>
         Eras are named periods with a start, an end, and a colour. They run
