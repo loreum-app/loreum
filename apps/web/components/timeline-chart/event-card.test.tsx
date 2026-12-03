@@ -72,6 +72,7 @@ function renderCard({
         onSelect={() => {}}
         onClose={() => {}}
         editing={{
+          draftKey: "project-1/event-1/timeline-card",
           save,
           remove: () => {},
           startInEditMode,
@@ -309,6 +310,7 @@ function EditorHarness() {
   const replace = (saved: TimelineEvent) =>
     setEvents((prev) => prev.map((e) => (e.id === saved.id ? saved : e)));
   const editing = useTimelineEditor({
+    projectId: "project-1",
     projectSlug: "reach",
     calendar: CALENDAR,
     events,
@@ -333,6 +335,7 @@ function EditorHarness() {
         onSelect={() => {}}
         onClose={() => {}}
         editing={{
+          draftKey: "project-1/event-1/timeline-card",
           save: (update) => editing.save(event.id, update),
           remove: () => {},
           startInEditMode: false,

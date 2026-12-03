@@ -5,6 +5,7 @@ import { Pencil } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 import { ApiError } from "@/lib/api";
 import {
+  adoptDraft,
   clearDraft,
   draftKey,
   readDraft,
@@ -14,6 +15,7 @@ import {
 } from "@/lib/drafts";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { cn } from "@/lib/utils";
+import { RestoredDraftNote } from "@/components/restored-draft-note";
 import { WorkspaceSection } from "./section";
 
 /*
@@ -29,16 +31,34 @@ import { WorkspaceSection } from "./section";
  */
 
 /**
- * The storage key of one section of one record. It uses the record's id,
- * which a rename does not change, so the drafts of other open sections
- * survive a rename.
+ * The storage key of one section of one record. It uses ids, which a rename
+ * does not change, so the drafts of other open sections survive a rename of
+ * the record or the project.
  */
 export function sectionDraftKey(
-  projectSlug: string,
+  projectId: string,
   recordId: string,
   section: string,
 ): string {
-  return draftKey(projectSlug, recordId, section);
+  return draftKey(projectId, recordId, section);
+}
+
+/**
+ * 0.5.0 keyed section drafts by the project's slug in place of its id. The
+ * first time a section looks for its draft, a draft stored that way for the
+ * same record and section moves to the id-based key. Record ids are unique
+ * across projects, so the record id and section identify the draft.
+ */
+function adoptSlugKeyedDraft(key: string): void {
+  const [projectId, recordId, ...section] = key.split("/");
+  adoptDraft(key, (stored) => {
+    const [first, storedRecordId, ...storedSection] = stored.split("/");
+    return (
+      first !== projectId &&
+      storedRecordId === recordId &&
+      storedSection.join("/") === section.join("/")
+    );
+  });
 }
 
 // ── The hook ──
@@ -88,6 +108,7 @@ export function useSectionEdit<T>({
   // once, on the first render: record pages render their sections only after
   // the record loads in the browser, so storage is readable here.
   const [restorable] = useState<{ draft: T } | null>(() => {
+    adoptSlugKeyedDraft(draftKey);
     const draft = readDraft(draftKey);
     return draft !== undefined &&
       matchesShape(initial, draft) &&
@@ -270,11 +291,7 @@ export function SectionForm<T>({
     <div {...section.formProps} className={className}>
       {children}
       <div className={footerClassName}>
-        {section.restoredDraft && (
-          <p className="mt-3 text-xs text-muted-foreground">
-            Restored unsaved changes from your last visit.
-          </p>
-        )}
+        {section.restoredDraft && <RestoredDraftNote className="mt-3" />}
         {section.error && (
           <p role="alert" className="mt-3 text-sm text-destructive">
             {section.error}

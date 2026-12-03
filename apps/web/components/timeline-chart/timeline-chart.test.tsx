@@ -54,6 +54,7 @@ const EVENTS = [
 
 function editingStub(): TimelineEditing {
   return {
+    projectId: "project-1",
     create: vi.fn(async () => null),
     update: vi.fn(),
     save: vi.fn(async () => {}),

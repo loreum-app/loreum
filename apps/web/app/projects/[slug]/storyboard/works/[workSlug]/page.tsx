@@ -4,6 +4,7 @@ import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
+import { useProject } from "@/lib/project-context";
 import Link from "next/link";
 import {
   closestCenter,
@@ -48,8 +49,10 @@ import {
   draftKey,
   restoreDraft,
   restoreDraftOf,
+  useRestoredDraft,
   useStoredDraft,
 } from "@/lib/drafts";
+import { RestoredDraftNote } from "@/components/restored-draft-note";
 import {
   chapterOf,
   formatWords,
@@ -227,6 +230,7 @@ type PendingDelete =
 
 export default function WorkDetailPage() {
   const params = useRouteParams<{ slug: string; workSlug: string }>();
+  const { project } = useProject();
   const router = useRouter();
   const base = `/projects/${params.slug}/storyboard`;
 
@@ -266,6 +270,8 @@ export default function WorkDetailPage() {
   };
   const newChapterDirty = addingChapter && newChapterTitle.trim() !== "";
   useStoredDraft(formKey("new-chapter"), newChapterTitle, newChapterDirty);
+  const [newChapterRestored, markNewChapterRestored] =
+    useRestoredDraft(newChapterDirty);
   useUnsavedChangesGuard(newChapterDirty, () => {
     discardForm("new-chapter");
     setAddingChapter(false);
@@ -279,6 +285,7 @@ export default function WorkDetailPage() {
     (editingChapter.title !== editedChapter?.title ||
       editingChapter.notes !== (editedChapter?.notes ?? ""));
   useStoredDraft(formKey("chapter-form"), editingChapter, chapterDirty);
+  const [chapterRestored, markChapterRestored] = useRestoredDraft(chapterDirty);
   const leaveChapter = useUnsavedChangesGuard(chapterDirty, () => {
     discardForm("chapter-form");
     setEditingChapter(null);
@@ -292,6 +299,7 @@ export default function WorkDetailPage() {
     JSON.stringify(sceneDraft.values) !==
       JSON.stringify(sceneFormValues(editedScene));
   useStoredDraft(formKey("scene-form"), sceneDraft, sceneDirty);
+  const [sceneRestored, markSceneRestored] = useRestoredDraft(sceneDirty);
   const leaveScene = useUnsavedChangesGuard(sceneDirty, () => {
     discardForm("scene-form");
     setSceneDraft(null);
@@ -337,8 +345,11 @@ export default function WorkDetailPage() {
         if (restored.newChapterTitle !== undefined) {
           setAddingChapter(true);
           setNewChapterTitle(restored.newChapterTitle);
+          markNewChapterRestored();
         }
+        if (restored.chapterForm) markChapterRestored();
         setEditingChapter(restored.chapterForm ?? null);
+        if (restored.sceneForm) markSceneRestored();
         setSceneDraft(restored.sceneForm ?? null);
       })
       .catch((err: unknown) => {
@@ -353,7 +364,14 @@ export default function WorkDetailPage() {
     return () => {
       stale = true;
     };
-  }, [fetchWork, applyWork, attempt]);
+  }, [
+    fetchWork,
+    applyWork,
+    attempt,
+    markNewChapterRestored,
+    markChapterRestored,
+    markSceneRestored,
+  ]);
 
   const shown = dragOutline ?? outline.order;
   const wordsIn = useCallback(
@@ -683,7 +701,7 @@ export default function WorkDetailPage() {
   const manuscriptHref = `${base}/works/${work.slug}/manuscript`;
 
   const sectionKey = (section: string) =>
-    sectionDraftKey(params.slug, work.id, section);
+    sectionDraftKey(project.id, work.id, section);
 
   const header = (
     <RecordHeader
@@ -798,6 +816,9 @@ export default function WorkDetailPage() {
             </Button>
           </form>
         )}
+        {addingChapter && newChapterRestored && (
+          <RestoredDraftNote className="-mt-2 mb-4" />
+        )}
 
         {shown.length === 0 && !addingChapter ? (
           <div className="rounded-xl border border-dashed py-12 text-center">
@@ -879,6 +900,7 @@ export default function WorkDetailPage() {
                                   placeholder="Private notes for this chapter"
                                 />
                               </div>
+                              {chapterRestored && <RestoredDraftNote />}
                               <div className="flex gap-2">
                                 <Button
                                   type="submit"
@@ -1030,6 +1052,9 @@ export default function WorkDetailPage() {
                                     ) {
                                       return (
                                         <li key={scene.id} className="p-4">
+                                          {sceneRestored && (
+                                            <RestoredDraftNote className="mb-3" />
+                                          )}
                                           <SceneForm
                                             projectSlug={params.slug}
                                             idPrefix={`scene-${scene.id}`}
@@ -1105,6 +1130,9 @@ export default function WorkDetailPage() {
                               {sceneDraft?.target.kind === "add" &&
                               sceneDraft.target.chapterId === chapter.id ? (
                                 <div className="mt-3 rounded-lg border border-dashed p-4">
+                                  {sceneRestored && (
+                                    <RestoredDraftNote className="mb-3" />
+                                  )}
                                   <SceneForm
                                     projectSlug={params.slug}
                                     idPrefix={`new-scene-${chapter.id}`}

@@ -243,6 +243,7 @@ export default function TimelinePage() {
               events={events}
               eras={eras}
               config={config}
+              projectId={project.id}
               projectSlug={params.slug}
               onEraOpen={openEra}
               onSaved={handleEventSaved}
@@ -320,6 +321,7 @@ function EditableTimelineChart({
   events,
   eras,
   config,
+  projectId,
   projectSlug,
   onEraOpen,
   onSaved,
@@ -333,6 +335,7 @@ function EditableTimelineChart({
   events: TimelineEvent[];
   eras: Era[];
   config: TimelineConfig;
+  projectId: string;
   projectSlug: string;
   onEraOpen: (era: Era) => void;
   onSaved: (event: TimelineEvent) => void;
@@ -345,6 +348,7 @@ function EditableTimelineChart({
   onReload: () => void;
 }) {
   const editing = useTimelineEditor({
+    projectId,
     projectSlug,
     calendar: chartCalendar(config),
     events,

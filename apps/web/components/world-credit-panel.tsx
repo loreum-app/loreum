@@ -23,8 +23,10 @@ import {
   clearDraft,
   draftKey,
   restoreDraft,
+  useRestoredDraft,
   useStoredDraft,
 } from "@/lib/drafts";
+import { RestoredDraftNote } from "@/components/restored-draft-note";
 import { useProject } from "@/lib/project-context";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { CREDIT_LABELS, profileCreditPreview } from "@/lib/profile";
@@ -72,6 +74,7 @@ export function WorldCreditPanel() {
     request.name !== project.creditName ||
     request.url !== project.creditUrl;
   useStoredDraft(storageKey, { kind, name, url }, dirty);
+  const [showRestored] = useRestoredDraft(dirty, restored !== undefined);
   useUnsavedChangesGuard(dirty, () => {
     clearDraft(storageKey);
     setKind(project.creditKind);
@@ -211,6 +214,7 @@ export function WorldCreditPanel() {
           </div>
         )}
 
+        {showRestored && <RestoredDraftNote />}
         {error && <p className="text-sm text-destructive">{error}</p>}
         <div className="flex items-center gap-3">
           <Button

@@ -4,6 +4,7 @@ import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
+import { useProject } from "@/lib/project-context";
 import { api, ApiError } from "@/lib/api";
 import type { FieldValues } from "@/lib/field-values";
 import {
@@ -96,6 +97,7 @@ const TYPE_ROUTE: Record<string, string> = {
 
 export default function LocationDetailPage() {
   const params = useRouteParams<{ slug: string; entitySlug: string }>();
+  const { project } = useProject();
   const iconColor = useBuiltInTypeColor("LOCATION");
   const router = useRouter();
   const [entity, setEntity] = useState<EntityHub | null>(null);
@@ -192,7 +194,7 @@ export default function LocationDetailPage() {
   );
 
   const draftKey = (section: string) =>
-    sectionDraftKey(params.slug, entity.id, section);
+    sectionDraftKey(project.id, entity.id, section);
 
   return (
     <EntityRecord

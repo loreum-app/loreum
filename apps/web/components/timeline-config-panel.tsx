@@ -6,8 +6,10 @@ import {
   clearDraft,
   draftKey,
   restoreDraft,
+  useRestoredDraft,
   useStoredDraft,
 } from "@/lib/drafts";
+import { RestoredDraftNote } from "@/components/restored-draft-note";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
@@ -112,6 +114,10 @@ export function TimelineConfigPanel({
     setError(null);
   };
   useStoredDraft(storageKey, fields, expanded && dirty);
+  const [showRestored] = useRestoredDraft(
+    expanded && dirty,
+    restored !== undefined,
+  );
   useUnsavedChangesGuard(expanded && dirty, reset);
 
   const draftLabels = {
@@ -317,6 +323,7 @@ export function TimelineConfigPanel({
         </>
       )}
 
+      {showRestored && <RestoredDraftNote />}
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {error}

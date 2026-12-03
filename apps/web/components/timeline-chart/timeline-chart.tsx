@@ -86,6 +86,7 @@ import { EventCard, type CardEditState } from "./event-card";
 import { useFullWindow } from "./full-window";
 import { OverviewStrip } from "./overview-strip";
 import type { TimelineEditing } from "./use-timeline-editor";
+import { sectionDraftKey } from "@/components/workspace/section-edit";
 
 export interface TimelineChartHandle {
   /**
@@ -1320,6 +1321,11 @@ export function TimelineChart({
             onClose={() => select(null)}
             editing={
               editing && {
+                draftKey: sectionDraftKey(
+                  editing.projectId,
+                  selected.id,
+                  "timeline-card",
+                ),
                 save: (update) => editing.save(selected.id, update),
                 remove: () => {
                   setSelectedId(null);

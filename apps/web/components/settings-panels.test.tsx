@@ -105,6 +105,12 @@ describe("project settings", () => {
     expect(
       screen.getByLabelText("Name", { selector: "#project-name" }),
     ).toHaveValue("Far Reach");
+    // Only the credit panel opened with restored edits.
+    expect(
+      screen
+        .getAllByText("Restored unsaved changes from your last visit.")
+        .map((note) => note.closest("section")?.id),
+    ).toEqual(["credit"]);
   });
 
   it("forgets the unsaved credit once it is saved", async () => {

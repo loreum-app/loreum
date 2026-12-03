@@ -4,6 +4,7 @@ import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
+import { useProject } from "@/lib/project-context";
 import Link from "next/link";
 import { closestCenter, DndContext, type DragEndEvent } from "@dnd-kit/core";
 import {
@@ -36,8 +37,10 @@ import {
   clearDraft,
   draftKey,
   restoreDraftOf,
+  useRestoredDraft,
   useStoredDraft,
 } from "@/lib/drafts";
+import { RestoredDraftNote } from "@/components/restored-draft-note";
 import { moveBy, moveItem } from "@/lib/storyboard";
 import { useOptimisticOrder } from "@/lib/use-optimistic-order";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
@@ -175,6 +178,7 @@ function restorePointForm(plotline: Plotline): PointForm | null {
 
 export default function PlotlineDetailPage() {
   const params = useRouteParams<{ slug: string; plotlineSlug: string }>();
+  const { project } = useProject();
   const router = useRouter();
   const base = `/projects/${params.slug}/storyboard`;
 
@@ -206,6 +210,7 @@ export default function PlotlineDetailPage() {
     pointDraft,
     pointDirty,
   );
+  const [pointRestored, markPointRestored] = useRestoredDraft(pointDirty);
   const leavePoint = useUnsavedChangesGuard(pointDirty, () => {
     if (plotline) clearDraft(pointFormKey(plotline.id));
     setPointDraft(null);
@@ -237,7 +242,9 @@ export default function PlotlineDetailPage() {
       .then((loaded) => {
         if (stale) return;
         applyPlotline(loaded);
-        setPointDraft(restorePointForm(loaded));
+        const restored = restorePointForm(loaded);
+        if (restored) markPointRestored();
+        setPointDraft(restored);
       })
       .catch((err: unknown) => {
         if (stale) return;
@@ -253,7 +260,7 @@ export default function PlotlineDetailPage() {
     return () => {
       stale = true;
     };
-  }, [fetchPlotline, applyPlotline, attempt]);
+  }, [fetchPlotline, applyPlotline, attempt, markPointRestored]);
 
   // Picker options; a list that fails to load leaves its picker empty.
   useEffect(() => {
@@ -417,24 +424,27 @@ export default function PlotlineDetailPage() {
 
   const pointForm = (idPrefix: string) =>
     pointDraft && (
-      <PlotPointForm
-        idPrefix={idPrefix}
-        projectSlug={params.slug}
-        values={pointDraft.values}
-        onChange={(values) => setPointDraft({ ...pointDraft, values })}
-        entities={entities}
-        timelineEvents={timelineEvents}
-        createEntity={createEntity}
-        createTimelineEvent={createTimelineEvent}
-        onSubmit={handleSubmitPoint}
-        onCancel={() => setPointDraft(null)}
-        submitLabel={pointDraft.id ? "Save plot point" : "Add plot point"}
-        submitting={submittingPoint}
-      />
+      <>
+        {pointRestored && <RestoredDraftNote className="mb-3" />}
+        <PlotPointForm
+          idPrefix={idPrefix}
+          projectSlug={params.slug}
+          values={pointDraft.values}
+          onChange={(values) => setPointDraft({ ...pointDraft, values })}
+          entities={entities}
+          timelineEvents={timelineEvents}
+          createEntity={createEntity}
+          createTimelineEvent={createTimelineEvent}
+          onSubmit={handleSubmitPoint}
+          onCancel={() => setPointDraft(null)}
+          submitLabel={pointDraft.id ? "Save plot point" : "Add plot point"}
+          submitting={submittingPoint}
+        />
+      </>
     );
 
   const sectionKey = (section: string) =>
-    sectionDraftKey(params.slug, plotline.id, section);
+    sectionDraftKey(project.id, plotline.id, section);
 
   const header = (
     <RecordHeader

@@ -19,7 +19,6 @@ import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { InlineReferences } from "@/components/references/inline-references";
 import {
   SectionEditButton,
-  sectionDraftKey,
   useSectionEdit,
   type SectionEdit,
 } from "@/components/workspace/section-edit";
@@ -68,6 +67,8 @@ export interface EventCardProps {
   onClose: () => void;
   /** Present when the user can edit the world; the card then has an Edit button. */
   editing?: {
+    /** Keys the card's unsaved edits; from sectionDraftKey. */
+    draftKey: string;
     /** Saves the changed fields as one update; rejects when the save fails. */
     save: (update: EventUpdate) => Promise<void>;
     remove: () => void;
@@ -402,7 +403,8 @@ function EditableEvent({
   editing: NonNullable<EventCardProps["editing"]>;
   details: (actions: React.ReactNode) => React.ReactNode;
 }) {
-  const { save, remove, startInEditMode, onEditStateChange } = editing;
+  const { draftKey, save, remove, startInEditMode, onEditStateChange } =
+    editing;
   const initial = useMemo(
     () => formValues(event, placement, calendar, eras),
     [event, placement, calendar, eras],
@@ -411,7 +413,7 @@ function EditableEvent({
   // so a change made elsewhere meanwhile (an undo) is not written back.
   const [baseline, setBaseline] = useState(initial);
   const section = useSectionEdit<EventFormValues>({
-    draftKey: sectionDraftKey(projectSlug, event.id, "timeline-card"),
+    draftKey,
     initial,
     onSave: (values) => save(changedFields(baseline, values, calendar)),
     validate: (values) => formProblem(values, calendar),

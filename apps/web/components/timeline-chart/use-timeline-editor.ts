@@ -47,6 +47,8 @@ export interface ChartNotice {
 
 /** What the chart needs to edit a world's timeline. */
 export interface TimelineEditing {
+  /** The project whose timeline this edits, for keying drafts. */
+  projectId: string;
   /** Creates a point or span, saves it, and resolves to the saved event. */
   create: (
     placement: Placement,
@@ -78,6 +80,7 @@ export interface TimelineEditing {
 }
 
 interface EditorOptions {
+  projectId: string;
   projectSlug: string;
   calendar: ChartCalendar;
   events: TimelineEvent[];
@@ -458,6 +461,7 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
   const dismissNotice = useCallback(() => setNotice(null), []);
 
   return {
+    projectId: options.projectId,
     create,
     update,
     save,

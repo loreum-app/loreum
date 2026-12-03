@@ -30,6 +30,7 @@ import {
   clearDraft,
   draftKey,
   restoreDraft,
+  useRestoredDraft,
   useStoredDraft,
 } from "@/lib/drafts";
 import { ACCEPTED_IMAGE_TYPES, uploadAccountImage } from "@/lib/images";
@@ -41,6 +42,7 @@ import {
   profileCreditPreview,
   readableProfileError,
 } from "@/lib/profile";
+import { RestoredDraftNote } from "@/components/restored-draft-note";
 import { SignalPanel } from "@/components/signal-panel";
 import { ProfileAvatar, WorldByline } from "@/components/world-byline";
 
@@ -107,13 +109,13 @@ export function PublicProfilePanel({
   onSaved: (profile: MyProfile) => void;
 }) {
   const storageKey = draftKey(userId, "public-profile");
-  const [draft, setDraft] = useState<Draft>(() => {
-    const restored = restoreDraft(storageKey, toDraft(saved));
-    return restored &&
-      AVATAR_OPTIONS.some((o) => o.value === restored.avatarStyle)
-      ? restored
-      : toDraft(saved);
+  const [restored] = useState(() => {
+    const draft = restoreDraft(storageKey, toDraft(saved));
+    return draft && AVATAR_OPTIONS.some((o) => o.value === draft.avatarStyle)
+      ? draft
+      : undefined;
   });
+  const [draft, setDraft] = useState<Draft>(() => restored ?? toDraft(saved));
   const [saving, setSaving] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -158,6 +160,7 @@ export function PublicProfilePanel({
   const dirty =
     JSON.stringify(request) !== JSON.stringify(toRequest(toDraft(saved)));
   useStoredDraft(storageKey, draft, dirty);
+  const [showRestored] = useRestoredDraft(dirty, restored !== undefined);
   useUnsavedChangesGuard(dirty, () => {
     clearDraft(storageKey);
     setDraft(toDraft(saved));
@@ -426,6 +429,7 @@ export function PublicProfilePanel({
               View profile
             </Link>
           )}
+          {showRestored && <RestoredDraftNote className="w-full" />}
           {error && (
             <p role="alert" className="w-full text-sm text-destructive">
               {error}

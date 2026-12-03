@@ -7,8 +7,10 @@ import {
   clearDraft,
   draftKey,
   restoreDraft,
+  useRestoredDraft,
   useStoredDraft,
 } from "@/lib/drafts";
+import { RestoredDraftNote } from "@/components/restored-draft-note";
 import { useProject } from "@/lib/project-context";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import type { Project, ProjectVisibility } from "@loreum/types";
@@ -76,6 +78,7 @@ export function ProjectDetailsPanel() {
     description.trim() !== (project.description ?? "") ||
     visibility !== project.visibility;
   useStoredDraft(storageKey, { name, description, visibility }, dirty);
+  const [showRestored] = useRestoredDraft(dirty, restored !== undefined);
   useUnsavedChangesGuard(dirty, () => {
     clearDraft(storageKey);
     setName(project.name);
@@ -196,6 +199,7 @@ export function ProjectDetailsPanel() {
             )}
           </p>
         </div>
+        {showRestored && <RestoredDraftNote />}
         {error && <p className="text-sm text-destructive">{error}</p>}
         <div className="flex items-center gap-3">
           <Button type="submit" disabled={saving || !dirty || !name.trim()}>

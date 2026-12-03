@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 /*
  * Unsaved editor values kept in this browser's localStorage, so they survive
@@ -50,6 +50,33 @@ export function clearDraft(key: string): void {
     window.localStorage.removeItem(STORAGE_PREFIX + key);
   } catch {
     // Nothing to clear when storage is blocked.
+  }
+}
+
+/**
+ * Moves a draft stored under an earlier key format to `key`, when `key` has
+ * no draft of its own: the first stored key that `isEarlierKey` accepts is
+ * moved, and the rest are left alone.
+ */
+export function adoptDraft(
+  key: string,
+  isEarlierKey: (storedKey: string) => boolean,
+): void {
+  try {
+    const storage = window.localStorage;
+    if (storage.getItem(STORAGE_PREFIX + key) !== null) return;
+    for (let i = 0; i < storage.length; i++) {
+      const stored = storage.key(i);
+      if (!stored?.startsWith(STORAGE_PREFIX)) continue;
+      if (!isEarlierKey(stored.slice(STORAGE_PREFIX.length))) continue;
+      const raw = storage.getItem(stored);
+      if (raw === null) return;
+      storage.setItem(STORAGE_PREFIX + key, raw);
+      storage.removeItem(stored);
+      return;
+    }
+  } catch {
+    // Storage blocked: there is nothing to adopt.
   }
 }
 
@@ -149,4 +176,22 @@ export function useStoredDraft(
       stored.current = null;
     }
   }, [key, values, dirty]);
+}
+
+/**
+ * Whether the editor is showing values restored from a draft, for the
+ * RestoredDraftNote. Call `markRestored` when restoring one; the flag turns
+ * false once the editor has no unsaved changes (saved, cancelled, discarded,
+ * or edited back), so later edits do not read as restored.
+ */
+export function useRestoredDraft(
+  dirty: boolean,
+  initiallyRestored = false,
+): [restored: boolean, markRestored: () => void] {
+  const [restored, setRestored] = useState(initiallyRestored);
+  // Adjusting state while rendering, as React documents for state derived
+  // from props: no effect, so the note never shows for a clean editor.
+  if (restored && !dirty) setRestored(false);
+  const markRestored = useCallback(() => setRestored(true), []);
+  return [restored, markRestored];
 }
