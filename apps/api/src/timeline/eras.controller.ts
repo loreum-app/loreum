@@ -9,8 +9,11 @@ import {
   UseGuards,
   HttpCode,
   HttpStatus,
+  Res,
 } from "@nestjs/common";
 import { ApiTags, ApiOperation, ApiCookieAuth } from "@nestjs/swagger";
+import type { Response } from "express";
+import { setHistoryEntryHeader } from "../audit/history-entry-header";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
@@ -85,21 +88,24 @@ export class ErasController {
   @ApiOperation({
     summary: "Move an era and its events",
     description:
-      "Moves the era and every event in it by the same amount in one undoable change.",
+      "Moves the era and every event in it by the same amount in one undoable change. The Loreum-History-Entry response header names the history entry that undoes it.",
   })
   async shift(
     @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
     @Param("slug") slug: string,
     @Body() dto: ShiftEraDto,
+    @Res({ passthrough: true }) res: Response,
   ) {
     const project = await this.projectsService.findBySlug(projectSlug, user.id);
-    return this.erasService.shift(
+    const { era, events, historyEntryId } = await this.erasService.shift(
       project.id,
       slug,
       dto,
       auditContextFromUser(user),
     );
+    setHistoryEntryHeader(res, historyEntryId);
+    return { era, events };
   }
 
   @Delete(":slug")

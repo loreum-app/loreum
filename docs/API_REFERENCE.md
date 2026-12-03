@@ -230,7 +230,7 @@ Save timeline configuration.
 
 **Body:** `{ timelineMode?, timelineStart?, timelineEnd?, timelineLabelPrefix?, timelineLabelSuffix?, timelineBeforeZeroPrefix?, timelineBeforeZeroSuffix? }`
 
-In a custom calendar, a value is labeled `prefix + value + suffix`, with whole values as they are and others to one decimal place. When `timelineBeforeZeroPrefix` or `timelineBeforeZeroSuffix` is set, a value below zero is labeled by its absolute value with those instead: with the suffix `" ABY"` and the before-zero suffix `" BBY"`, -19 is `19 BBY` and 4 is `4 ABY`. While both are null, -19 is `-19 ABY`. The API writes these labels when it moves an era's events.
+In a custom calendar, a value is labeled `prefix + value + suffix`, with whole values as they are and others to one decimal place. When `timelineBeforeZeroPrefix` or `timelineBeforeZeroSuffix` is set, a value below zero is labeled by its absolute value with those instead: with the suffix `" ABY"` and the before-zero suffix `" BBY"`, -19 is `19 BBY` and 4 is `4 ABY`. While both are null, -19 is `-19 ABY`. The API writes these labels when it moves an era's events. Event `dateValue` and `endDateValue`, and the values an era move computes, are stored rounded to six decimal places, so floating-point noise such as `4.699999999999999` is stored as `4.7`.
 
 ---
 
@@ -567,6 +567,19 @@ Same fields as create, all optional.
 #### `GET /projects/:projectSlug/timeline/eras/:slug` - Built
 
 #### `PATCH /projects/:projectSlug/timeline/eras/:slug` - Built
+
+#### `POST /projects/:projectSlug/timeline/eras/:slug/shift` - Built
+
+Moves the era and every event in it by the same amount, as one change.
+
+| Field    | Type   | Required | Notes                                                                                    |
+| -------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `amount` | number | yes      | Negative moves earlier. A whole number for `year`, `month`, and `day`                    |
+| `unit`   | enum   | yes      | `year`, `month`, or `day` in standard-calendar worlds; `value` in custom-calendar worlds |
+
+In a standard calendar, event dates keep their day of the month, clamped to the last day of a shorter month, and era bounds move by the same calendar units. In a custom calendar, the amount is added to every value and the date labels are rewritten. Events with no position on the world's calendar keep their dates.
+
+**Response:** 200, `{ era, events }` with the moved era and the events in it. The `Loreum-History-Entry` header names the era's history entry; `POST /projects/:slug/history/:id/undo` with that id moves the era and all its events back.
 
 #### `DELETE /projects/:projectSlug/timeline/eras/:slug` - Built
 
@@ -953,7 +966,7 @@ Read (all credentials):
 | `get_work`           | `workSlug`                       | Work with chapters                                                                                                    |
 | `list_scenes`        | `chapterId`                      | Scenes with prose, POV, location, plotline                                                                            |
 
-Write (`READ_WRITE` only): `create_entity`, `update_entity`, `delete_entity`, `create_relationship`, `update_relationship`, `delete_relationship`, `create_lore_article`, `update_lore_article`, `delete_lore_article`, `create_timeline_event`, `update_timeline_event`, `delete_timeline_event`, `create_era`, `update_timeline_config`, `upload_image`, `add_gallery_image`, `update_gallery_image`, `reorder_gallery`, `remove_gallery_image`, `create_plotline`, `create_plot_point`, `update_plot_point`, `create_work`, `create_chapter`, `create_scene`, `update_scene`. Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; `create_entity` and `update_entity` accept `names` with the [other names](#other-names) rules, and `update_entity` replaces the list; scenes accept `content` prose). Delete tools and `remove_gallery_image` are annotated destructive.
+Write (`READ_WRITE` only): `create_entity`, `update_entity`, `delete_entity`, `create_relationship`, `update_relationship`, `delete_relationship`, `create_lore_article`, `update_lore_article`, `delete_lore_article`, `create_timeline_event`, `update_timeline_event`, `delete_timeline_event`, `create_era`, `shift_era`, `update_timeline_config`, `upload_image`, `add_gallery_image`, `update_gallery_image`, `reorder_gallery`, `remove_gallery_image`, `create_plotline`, `create_plot_point`, `update_plot_point`, `create_work`, `create_chapter`, `create_scene`, `update_scene`. Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; `create_entity` and `update_entity` accept `names` with the [other names](#other-names) rules, and `update_entity` replaces the list; scenes accept `content` prose). Delete tools and `remove_gallery_image` are annotated destructive.
 
 Images and the calendar:
 

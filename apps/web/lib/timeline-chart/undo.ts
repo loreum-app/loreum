@@ -1,10 +1,13 @@
 /**
  * The chart's undo and redo stacks. Each change made on the chart is undone
  * through the project history (POST /history/:id/undo with the entry the
- * change recorded), which also reverts any era growth the change caused.
+ * change recorded), which also reverts any era growth the change caused. An
+ * era move records one entry for the era and all its events.
  * History has no redo, so redoing a change makes it again, which records a
  * new entry to undo.
  */
+
+import type { EraShiftRequest } from "./era-shift";
 
 /** The fields a create sends, kept to make the event again on redo. */
 export type EventFields = Record<string, unknown>;
@@ -23,7 +26,14 @@ export type ChartChange =
       /** The update as sent, made again on redo. */
       patch: EventFields;
     }
-  | { kind: "delete"; eventId: string; historyEntryId: string };
+  | { kind: "delete"; eventId: string; historyEntryId: string }
+  | {
+      kind: "shiftEra";
+      eraId: string;
+      historyEntryId: string;
+      /** The shift as sent, made again on redo. */
+      shift: EraShiftRequest;
+    };
 
 export interface UndoStacks {
   /** Changes that can be undone, the latest last. */
@@ -67,6 +77,9 @@ export function markRedone(
   const original = stacks.undone.at(-1);
   if (!original) return stacks;
   const renamed = (change: ChartChange): ChartChange =>
+    original.kind === "create" &&
+    redone.kind === "create" &&
+    change.kind !== "shiftEra" &&
     change.eventId === original.eventId
       ? { ...change, eventId: redone.eventId }
       : change;
