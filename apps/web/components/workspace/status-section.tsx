@@ -1,7 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CircleAlert, Lock, Plus, Trash2 } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  CircleAlert,
+  Lock,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import type {
   EntityStatusChange,
   EntityStatusInput,
@@ -65,6 +72,25 @@ function validateDrafts(drafts: StatusDraft[]): string | null {
   }
   if (drafts.some((d) => !d.eventId && !d.keepId)) {
     return "Choose the event where each status takes effect.";
+  }
+  return null;
+}
+
+/**
+ * The index of the row that shares this row's event and comes just before
+ * (by -1) or after (by 1) it in the list, or null when there is none. Only
+ * changes at the same event have an order of their own: the others are
+ * ordered by their events' dates.
+ */
+export function sameEventNeighbor(
+  drafts: StatusDraft[],
+  index: number,
+  by: -1 | 1,
+): number | null {
+  const eventId = drafts[index]?.eventId;
+  if (!eventId) return null;
+  for (let i = index + by; i >= 0 && i < drafts.length; i += by) {
+    if (drafts[i]!.eventId === eventId) return i;
   }
   return null;
 }
@@ -244,6 +270,15 @@ function StatusEditor({
   const update = (index: number, patch: Partial<StatusDraft>) =>
     onChange(drafts.map((d, i) => (i === index ? { ...d, ...patch } : d)));
   const options = labels.map((label) => ({ value: label, label }));
+  // Swaps a row with the next change at the same event, which changes the
+  // order they are sent in and so their stored position.
+  const move = (index: number, by: -1 | 1) => {
+    const other = sameEventNeighbor(drafts, index, by);
+    if (other === null) return;
+    const next = [...drafts];
+    [next[index], next[other]] = [next[other]!, next[index]!];
+    onChange(next);
+  };
 
   return (
     <div className="space-y-3 p-4">
@@ -257,6 +292,9 @@ function StatusEditor({
         {drafts.map((draft, index) => {
           const id = (part: string) => `status-${draft.rowId}-${part}`;
           const label = draft.status.trim() || "without text";
+          const sharesEvent =
+            sameEventNeighbor(drafts, index, -1) !== null ||
+            sameEventNeighbor(drafts, index, 1) !== null;
           return (
             <li key={draft.rowId} className="space-y-2 rounded-lg border p-3">
               <div className="space-y-1">
@@ -309,15 +347,43 @@ function StatusEditor({
                   />
                   Secret
                 </label>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={`Remove status ${label}`}
-                  className="h-7 w-7 text-muted-foreground hover:text-destructive"
-                  onClick={() => onChange(drafts.filter((_, i) => i !== index))}
-                >
-                  <Trash2 className="h-4 w-4" />
-                </Button>
+                <div className="flex items-center gap-0.5">
+                  {sharesEvent && (
+                    <>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Move status ${label} earlier at this event`}
+                        className="h-7 w-7 text-muted-foreground"
+                        disabled={sameEventNeighbor(drafts, index, -1) === null}
+                        onClick={() => move(index, -1)}
+                      >
+                        <ArrowUp className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Move status ${label} later at this event`}
+                        className="h-7 w-7 text-muted-foreground"
+                        disabled={sameEventNeighbor(drafts, index, 1) === null}
+                        onClick={() => move(index, 1)}
+                      >
+                        <ArrowDown className="h-4 w-4" />
+                      </Button>
+                    </>
+                  )}
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Remove status ${label}`}
+                    className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                    onClick={() =>
+                      onChange(drafts.filter((_, i) => i !== index))
+                    }
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                </div>
               </div>
             </li>
           );

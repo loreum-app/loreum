@@ -182,4 +182,68 @@ describe("StatusSection", () => {
 
     expect(screen.queryByText(/Old status/)).toBeNull();
   });
+
+  describe("order at one event", () => {
+    const order66 = {
+      eventId: "order66",
+      eventName: "Order 66",
+      eventDate: "19 BBY",
+      secret: false,
+      needsEvent: false,
+    };
+    const purged: EntityStatusChange = {
+      ...order66,
+      id: "p",
+      status: "Purged",
+    };
+    const hiding: EntityStatusChange = {
+      ...order66,
+      id: "h",
+      status: "In Hiding",
+    };
+
+    it("saves two changes at the same event in their new order after a move", async () => {
+      const { onSave } = renderSection({ statuses: [alive, purged, hiding] });
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Edit status changes" }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Move status In Hiding earlier at this event",
+        }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() =>
+        expect(onSave).toHaveBeenCalledWith([
+          { status: "Alive", secret: false, eventId: "birth" },
+          { status: "In Hiding", secret: false, eventId: "order66" },
+          { status: "Purged", secret: false, eventId: "order66" },
+        ]),
+      );
+    });
+
+    it("offers moves only for changes that share an event, and not past the ends", () => {
+      renderSection({ statuses: [alive, purged, hiding] });
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Edit status changes" }),
+      );
+
+      expect(
+        screen
+          .getAllByRole("button", { name: /^Move status/ })
+          .map((button) => [
+            button.getAttribute("aria-label"),
+            (button as HTMLButtonElement).disabled,
+          ]),
+      ).toEqual([
+        ["Move status Purged earlier at this event", true],
+        ["Move status Purged later at this event", false],
+        ["Move status In Hiding earlier at this event", false],
+        ["Move status In Hiding later at this event", true],
+      ]);
+    });
+  });
 });

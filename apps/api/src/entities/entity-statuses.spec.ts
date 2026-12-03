@@ -143,6 +143,34 @@ describe("Entity status changes (integration)", () => {
       ]);
     });
 
+    it("reorders changes at the same event when an update sends them in a new order", async () => {
+      const order66 = await createEvent("Order 66", "0019-05-01");
+      const jedi = await createEntity(
+        "Jedi Order",
+        {
+          statuses: [
+            { status: "Purged", eventId: order66.id },
+            { status: "Underground", eventId: order66.id },
+          ],
+        },
+        "ORGANIZATION",
+      );
+
+      const res = await call("patch", `/entities/${jedi.slug}`, {
+        statuses: [
+          { status: "Underground", eventId: order66.id },
+          { status: "Purged", eventId: order66.id },
+        ],
+      }).expect(200);
+
+      const expected = [
+        change("Underground", order66),
+        change("Purged", order66),
+      ];
+      expect(res.body.statuses).toEqual(expected);
+      expect(await statusesOf(jedi.slug)).toEqual(expected);
+    });
+
     it("moves a status change when its event moves to another date", async () => {
       const birth = await createEvent("Birth", "0001-01-01");
       const exile = await createEvent("Exile", "0005-01-01");
