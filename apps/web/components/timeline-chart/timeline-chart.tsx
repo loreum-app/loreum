@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -68,6 +69,14 @@ import { EventCard } from "./event-card";
 import { OverviewStrip } from "./overview-strip";
 import type { TimelineEditing } from "./use-timeline-editor";
 
+export interface TimelineChartHandle {
+  /**
+   * Adds a point event in the middle of the view, in the selected event's
+   * era or the era there, and opens its card with the name selected.
+   */
+  addEvent: () => void;
+}
+
 interface TimelineChartProps {
   events: TimelineEvent[];
   eras: Era[];
@@ -77,6 +86,8 @@ interface TimelineChartProps {
   editing?: TimelineEditing;
   /** Opens an era's settings; its name in the section header becomes a button. */
   onEraOpen?: (eraId: string) => void;
+  /** Lets the page's own add button add an event on the chart. */
+  ref?: React.Ref<TimelineChartHandle>;
 }
 
 /** Width of the event list beside the chart in the Rows layout. */
@@ -140,6 +151,7 @@ export function TimelineChart({
   projectSlug,
   editing,
   onEraOpen,
+  ref,
 }: TimelineChartProps) {
   const calendar = useMemo(() => chartCalendar(config), [config]);
   const textWidth = useTextWidth();
@@ -457,7 +469,7 @@ export function TimelineChart({
     }
   };
 
-  const addEventFromToolbar = () => {
+  const addEventInView = () => {
     const middle = (view.start + view.end) / 2;
     const section = selected
       ? (eraOf(selected) ?? null)
@@ -467,6 +479,7 @@ export function TimelineChart({
         })?.id ?? null);
     void addEventAt(middle, section);
   };
+  useImperativeHandle(ref, () => ({ addEvent: addEventInView }));
 
   // Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) undo and redo chart changes, except
   // in text fields, which keep their own undo.
@@ -898,10 +911,6 @@ export function TimelineChart({
               onClick={editing.redo}
             >
               <Redo2 />
-            </Button>
-            <Button size="sm" onClick={addEventFromToolbar}>
-              <Plus />
-              Event
             </Button>
           </div>
         )}

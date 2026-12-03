@@ -22,8 +22,12 @@ import {
   durationLabel,
   formatPlacement,
   formatPosition,
+  fromSidedValue,
+  hasBeforeZeroLabels,
   placementPatch,
+  toSidedValue,
   withKind,
+  zeroSideLabel,
   type ChartCalendar,
   type Placement,
 } from "@/lib/timeline-chart/calendar";
@@ -472,7 +476,7 @@ function PlacementFields({
           </Button>
         ))}
       </div>
-      <div className={cn("grid gap-2", isSpan && "grid-cols-2")}>
+      <div className={cn("grid gap-2", isSpan && "sm:grid-cols-2")}>
         <PositionField
           label={isSpan ? "Start" : "Date"}
           value={placement.start}
@@ -494,8 +498,10 @@ function PlacementFields({
 }
 
 /**
- * One date: a number in a custom calendar, shown with its label and saved
- * on blur or Enter; a date picker in a standard calendar.
+ * One date, saved on blur or Enter. A custom calendar with before-zero labels
+ * takes a distance from zero and a side ("22" and "BBY") and saves the signed
+ * value; other custom calendars take the signed number, shown with its label.
+ * A standard calendar uses a date picker.
  */
 function PositionField({
   label,
@@ -531,14 +537,78 @@ function PositionField({
     );
   }
 
+  const sided = hasBeforeZeroLabels(calendar) ? toSidedValue(value) : null;
+  /** The signed value the typed number stands for, or null when it is not one. */
+  const typedValue = (text: string): number | null => {
+    const parsed = Number(text);
+    if (text.trim() === "" || !Number.isFinite(parsed)) return null;
+    if (!sided) return parsed;
+    // With sided labels the number is a distance from zero.
+    return parsed < 0
+      ? null
+      : fromSidedValue({ magnitude: parsed, side: sided.side });
+  };
   const commit = () => {
     if (draft === null) return;
-    const parsed = Number(draft);
-    if (draft.trim() !== "" && Number.isFinite(parsed) && parsed !== value) {
-      onChange(parsed);
-    }
+    const next = typedValue(draft);
+    if (next !== null && next !== value) onChange(next);
     setDraft(null);
   };
+  const shown = sided ? sided.magnitude : value;
+  const input = (
+    <Input
+      id={id}
+      type="number"
+      step="any"
+      min={sided ? 0 : undefined}
+      value={draft ?? String(shown)}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") commit();
+      }}
+      className="h-8 min-w-0 font-mono text-sm"
+    />
+  );
+
+  if (sided) {
+    const sides = {
+      before: zeroSideLabel("before", calendar),
+      after: zeroSideLabel("after", calendar),
+    };
+    return (
+      <div className="min-w-0 space-y-1">
+        <Label htmlFor={id} className="text-xs">
+          {label}
+        </Label>
+        <div className="flex gap-1.5">
+          {input}
+          <Select
+            items={sides}
+            value={sided.side}
+            onValueChange={(side) => {
+              if (side !== "before" && side !== "after") return;
+              const next = fromSidedValue({ magnitude: sided.magnitude, side });
+              if (next !== value) onChange(next);
+            }}
+          >
+            <SelectTrigger
+              size="sm"
+              className="h-8 shrink-0"
+              aria-label={`${label} side of zero`}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="before">{sides.before}</SelectItem>
+              <SelectItem value="after">{sides.after}</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-w-0 space-y-1">
       <Label htmlFor={id} className="text-xs">
@@ -547,18 +617,7 @@ function PositionField({
           {formatPosition(value, calendar)}
         </span>
       </Label>
-      <Input
-        id={id}
-        type="number"
-        step="any"
-        value={draft ?? String(value)}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") commit();
-        }}
-        className="h-8 font-mono text-sm"
-      />
+      {input}
     </div>
   );
 }

@@ -39,13 +39,13 @@ export default function TimelineDocsPage() {
       />
       <P>
         On the chart you can double-click an era&apos;s section, or choose{" "}
-        <Ui>Event</Ui>, to add an event, then name it in the card that opens.
-        Drag an event to move it, and drag the ends of a span to change its
-        start and end. A selected point has a handle you can drag right to make
-        it a span. Moves snap to whole years, or to finer steps while you hold{" "}
-        <Ui>Alt</Ui>. The card edits the name, era, significance, dates, and
-        description, and saves as you type. <Ui>Ctrl</Ui> + <Ui>Z</Ui> undoes
-        moves, edits, and deletes, and <Ui>Ctrl</Ui> + <Ui>Shift</Ui> +{" "}
+        <Ui>New event</Ui>, to add an event, then name it in the card that
+        opens. Drag an event to move it, and drag the ends of a span to change
+        its start and end. A selected point has a handle you can drag right to
+        make it a span. Moves snap to whole years, or to finer steps while you
+        hold <Ui>Alt</Ui>. The card edits the name, era, significance, dates,
+        and description, and saves as you type. <Ui>Ctrl</Ui> + <Ui>Z</Ui>{" "}
+        undoes moves, edits, and deletes, and <Ui>Ctrl</Ui> + <Ui>Shift</Ui> +{" "}
         <Ui>Z</Ui> redoes them. Events also appear on the pages of the entities
         linked to them.
       </P>

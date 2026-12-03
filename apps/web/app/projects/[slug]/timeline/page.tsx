@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouteParams } from "@/lib/use-route-params";
 import { api, ApiError } from "@/lib/api";
 import type { Era, TimelineEvent } from "@loreum/types";
@@ -9,7 +9,10 @@ import { CreateTimelineEventDialog } from "@/components/dialogs/create-timeline-
 import { CreateEraDialog } from "@/components/dialogs/create-era-dialog";
 import { EditTimelineEventSheet } from "@/components/edit-timeline-event-sheet";
 import { EditEraSheet } from "@/components/edit-era-sheet";
-import { TimelineChart } from "@/components/timeline-chart/timeline-chart";
+import {
+  TimelineChart,
+  type TimelineChartHandle,
+} from "@/components/timeline-chart/timeline-chart";
 import { useTimelineEditor } from "@/components/timeline-chart/use-timeline-editor";
 import { TimelineConfigPanel } from "@/components/timeline-config-panel";
 import { LoadFailure } from "@/components/load-failure";
@@ -39,6 +42,7 @@ export default function TimelinePage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [view, setView] = useState<View>("list");
+  const chartRef = useRef<TimelineChartHandle>(null);
 
   const [eventDialogOpen, setEventDialogOpen] = useState(false);
   // Every open remounts the dialogs with a new key and a fresh form.
@@ -139,7 +143,13 @@ export default function TimelinePage() {
     }));
   };
 
+  // In the Gantt view, New event adds the event on the chart and opens its
+  // card there; the List view, and an empty timeline, use the dialog.
   const openNewEvent = () => {
+    if (view === "gantt" && chartRef.current) {
+      chartRef.current.addEvent();
+      return;
+    }
     setEventDialogKey((k) => k + 1);
     setEventDialogOpen(true);
   };
@@ -209,6 +219,7 @@ export default function TimelinePage() {
               }
             />
             <EditableTimelineChart
+              ref={chartRef}
               events={events}
               eras={eras}
               config={config}
@@ -294,7 +305,9 @@ function EditableTimelineChart({
   onCreated,
   onDeleted,
   onReload,
+  ref,
 }: {
+  ref: React.Ref<TimelineChartHandle>;
   events: TimelineEvent[];
   eras: Era[];
   config: TimelineConfig;
@@ -317,6 +330,7 @@ function EditableTimelineChart({
   });
   return (
     <TimelineChart
+      ref={ref}
       events={events}
       eras={eras}
       config={config}

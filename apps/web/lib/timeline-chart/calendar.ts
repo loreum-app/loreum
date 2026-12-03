@@ -306,3 +306,52 @@ export function durationLabel(
   if (months < 24) return `Lasts ${plural(months, "month")}`;
   return `Lasts ${plural(roundTenths(months / 12), "year")}`;
 }
+
+/** Which side of zero a custom-calendar value is on, for its label. */
+export type ZeroSide = "before" | "after";
+
+/** A custom-calendar value as people write it: a count of years and a side of zero. */
+export interface SidedValue {
+  /** The value's distance from zero, never negative. */
+  magnitude: number;
+  side: ZeroSide;
+}
+
+/** Whether the calendar labels values before zero differently ("19 BBY"). */
+export function hasBeforeZeroLabels(calendar: ChartCalendar): boolean {
+  return (
+    calendar.mode === "custom" &&
+    (calendar.labels.timelineBeforeZeroPrefix != null ||
+      calendar.labels.timelineBeforeZeroSuffix != null)
+  );
+}
+
+/**
+ * Splits a signed value into a distance from zero and a side, so -22 is 22
+ * before zero. Zero itself is on the "after" side, as its label is ("0 ABY").
+ */
+export function toSidedValue(value: number): SidedValue {
+  return value < 0
+    ? { magnitude: -value, side: "before" }
+    : { magnitude: value === 0 ? 0 : value, side: "after" };
+}
+
+/** The signed value for a distance from zero and a side; the inverse of `toSidedValue`. */
+export function fromSidedValue({ magnitude, side }: SidedValue): number {
+  const distance = Math.abs(magnitude);
+  return side === "before" && distance !== 0 ? -distance : distance;
+}
+
+/**
+ * The words that name a side of zero in a calendar's labels, such as "BBY"
+ * and "ABY": the side's prefix and suffix without spaces.
+ */
+export function zeroSideLabel(side: ZeroSide, calendar: ChartCalendar): string {
+  const { labels } = calendar;
+  const text =
+    side === "before"
+      ? `${labels.timelineBeforeZeroPrefix ?? ""} ${labels.timelineBeforeZeroSuffix ?? ""}`
+      : `${labels.timelineLabelPrefix ?? ""} ${labels.timelineLabelSuffix ?? ""}`;
+  const words = text.trim().replace(/\s+/g, " ");
+  return words || (side === "before" ? "Before zero" : "From zero");
+}

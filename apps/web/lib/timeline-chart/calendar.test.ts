@@ -5,12 +5,16 @@ import {
   durationLabel,
   eventPlacement,
   formatPlacement,
+  fromSidedValue,
+  hasBeforeZeroLabels,
   placementPatch,
   shiftPosition,
   snapPosition,
   snapUnit,
   stretchedEraRange,
+  toSidedValue,
   withKind,
+  zeroSideLabel,
 } from "./calendar";
 
 const starWarsConfig: TimelineConfig = {
@@ -269,5 +273,47 @@ describe("stretchedEraRange", () => {
         standard,
       ),
     ).toEqual({ start: day(2040, 1, 1), end: day(2071, 1, 1) });
+  });
+});
+
+describe("sided values", () => {
+  it("splits values into a distance from zero and a side, with zero after it", () => {
+    expect([-22, -0.5, 0, 4].map(toSidedValue)).toEqual([
+      { magnitude: 22, side: "before" },
+      { magnitude: 0.5, side: "before" },
+      { magnitude: 0, side: "after" },
+      { magnitude: 4, side: "after" },
+    ]);
+  });
+
+  it("joins a distance and a side back into a signed value", () => {
+    expect(
+      [
+        { magnitude: 22, side: "before" as const },
+        { magnitude: 0.5, side: "before" as const },
+        { magnitude: 0, side: "before" as const },
+        { magnitude: 0, side: "after" as const },
+        { magnitude: 4, side: "after" as const },
+      ].map(fromSidedValue),
+    ).toEqual([-22, -0.5, 0, 0, 4]);
+  });
+
+  it("names each side with the calendar's labels", () => {
+    expect([
+      zeroSideLabel("before", starWars),
+      zeroSideLabel("after", starWars),
+    ]).toEqual(["BBY", "ABY"]);
+  });
+
+  it("uses sided values only for custom calendars with before-zero labels", () => {
+    const noBeforeZero = chartCalendar({
+      ...starWarsConfig,
+      timelineBeforeZeroSuffix: null,
+    });
+    expect([
+      hasBeforeZeroLabels(starWars),
+      hasBeforeZeroLabels(noBeforeZero),
+      hasBeforeZeroLabels(standard),
+    ]).toEqual([true, false, false]);
   });
 });
