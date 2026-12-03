@@ -155,6 +155,7 @@ export function BuiltInEntityList({
               id: entity.id,
               href: `/projects/${params.slug}/entities/${ROUTE[type]}/${entity.slug}`,
               name: entity.name,
+              names: entity.names ?? [],
               summary: entity.summary ?? null,
               imageUrl: entity.imageUrl ?? null,
               imageCrop: entity.imageCrop ?? null,
