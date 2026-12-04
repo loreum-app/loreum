@@ -273,6 +273,25 @@ describe("MCP batch and history tools (integration)", () => {
       expect(await prisma.entity.count({ where: { projectId } })).toBe(0);
     });
 
+    it("refuses a $ref path that names a built-in object property rather than a result field", async () => {
+      const error = await refused("batch", {
+        operations: [
+          { tool: "create_entity", args: { type: "CHARACTER", name: "Ilsa" } },
+          {
+            tool: "update_entity",
+            args: { entitySlug: { $ref: "0.constructor" }, summary: "A pilot" },
+          },
+        ],
+      });
+
+      expect(error).toEqual({
+        error:
+          'Operation 1 (update_entity) failed: $ref "0.constructor" doesn\'t match anything: the result at "0" has no "constructor". Nothing was saved.',
+        failedOperation: { index: 1, tool: "update_entity" },
+      });
+      expect(await prisma.entity.count({ where: { projectId } })).toBe(0);
+    });
+
     it("refuses read tools, unknown tools, upload_image, undo_change, and itself before writing anything", async () => {
       const cases: [string, string][] = [
         [

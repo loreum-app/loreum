@@ -76,8 +76,12 @@ function lookUp(ref: unknown, earlier: readonly unknown[]): unknown {
   }
   let current: unknown = earlier[position];
   for (const [depth, key] of path.entries()) {
+    // Own properties only, so a path such as "0.constructor" matches nothing
+    // rather than reaching into Object.prototype.
     const next =
-      typeof current === "object" && current !== null
+      typeof current === "object" &&
+      current !== null &&
+      Object.hasOwn(current, key)
         ? (current as Record<string, unknown>)[key]
         : undefined;
     if (next === undefined) {
