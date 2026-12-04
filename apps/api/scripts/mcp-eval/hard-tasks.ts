@@ -422,7 +422,7 @@ export const HARD_TASKS: Task[] = [
   {
     id: "retry-after-a-refused-name",
     prompt:
-      'Add three items: "Harbour Bell", "Map of the Shoals [copy]", and "Kestrel Banner". If the world refuses a name, drop the square brackets but keep the words, and make sure each item exists exactly once in the end.',
+      'Add three items: "Harbour Bell", "Map of the Shoals [[copy]]", and "Kestrel Banner". If the world refuses a name, drop the square brackets but keep the words, and make sure each item exists exactly once in the end.',
     check({ changes }) {
       const failures = expectSet(
         "new items",

@@ -80,3 +80,7 @@ Token counts come from the `modelUsage` entry for the agent's model in the final
 ```sh
 npx tsx scripts/mcp-eval/measure.ts --api-url http://localhost:4102   --db-name lorekeeper_evalnew_test --surface resource-tools --api-dir .
 ```
+
+## Latest results
+
+`results/comparison.md` compares origin/main's per-action tools with the resource tools on all 20 tasks, 3 runs each, with claude-sonnet-5-5 and claude-haiku-5-5 (`--model`). Each surface and model has its own results file, such as `results/resource-tools-haiku.json`. `results/*-size.md` holds the tool-definition sizes; `resource-tools-defs-size.md` measures a variant that moved reused schemas into `$defs`, which made the surface larger, so the branch doesn't use it.
