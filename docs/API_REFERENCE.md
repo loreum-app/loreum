@@ -805,13 +805,15 @@ Returns work with chapters array.
 
 ##### `POST /projects/:projectSlug/storyboard/works/:workSlug/chapters` - Built
 
-| Field            | Type   | Required | Notes             |
-| ---------------- | ------ | -------- | ----------------- |
-| `title`          | string | yes      | Min 1 char        |
-| `sequenceNumber` | number | yes      | Order within work |
-| `notes`          | string | no       | Author notes      |
+| Field            | Type   | Required | Notes                              |
+| ---------------- | ------ | -------- | ---------------------------------- |
+| `title`          | string | yes      | 1 to 200 chars                     |
+| `sequenceNumber` | number | yes      | Order within work; an integer >= 0 |
+| `notes`          | string | no       | Author notes                       |
 
 ##### `PATCH /projects/:projectSlug/storyboard/chapters/:id` - Built
+
+The same fields, all optional, with the same limits. `notes: null` clears the notes.
 
 ##### `DELETE /projects/:projectSlug/storyboard/chapters/:id` - Built
 
