@@ -24,7 +24,10 @@ import { SectionEditButton, SectionForm, useSectionEdit } from "./section-edit";
 
 /** One status change as the form holds it. */
 export interface StatusDraft {
-  /** Keys the row while it is edited; not sent. */
+  /**
+   * Keys the row while it is edited: the stored change's id, or `new-N` for
+   * a row added in this form.
+   */
   rowId: string;
   status: string;
   /** The chosen event, or "" for none yet. */
@@ -50,9 +53,12 @@ export function statusDrafts(statuses: EntityStatusChange[]): StatusDraft[] {
   }));
 }
 
+const NEW_ROW_PREFIX = "new-";
+
 /**
- * The list as the API takes it, in the form's order. A row without an event
- * is sent by id, which keeps a change whose event was deleted.
+ * The list as the API takes it, in the form's order. Stored changes are sent
+ * by id, so they keep their ids (an undo of an event delete links changes
+ * again by id), and a change sent without an event stays where it is.
  */
 export function statusInputs(drafts: StatusDraft[]): EntityStatusInput[] {
   return drafts.map((draft) => {
@@ -60,8 +66,8 @@ export function statusInputs(drafts: StatusDraft[]): EntityStatusInput[] {
       status: draft.status.trim(),
       secret: draft.secret,
     };
+    if (!draft.rowId.startsWith(NEW_ROW_PREFIX)) input.id = draft.rowId;
     if (draft.eventId) input.eventId = draft.eventId;
-    else if (draft.keepId) input.id = draft.keepId;
     return input;
   });
 }
@@ -99,7 +105,7 @@ let nextRowId = 0;
 function newDraft(status = ""): StatusDraft {
   nextRowId += 1;
   return {
-    rowId: `new-${nextRowId}`,
+    rowId: `${NEW_ROW_PREFIX}${nextRowId}`,
     status,
     eventId: "",
     secret: false,

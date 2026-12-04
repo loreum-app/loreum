@@ -340,13 +340,13 @@ An entity of any type has a list of status changes. Each status takes effect at 
 
 `eventDate` is the event's start date as the world writes dates: an ISO date in a standard-calendar world, or a label made from the value and the world's current prefix and suffix in a custom-calendar world. Moving an event moves its status changes with it.
 
-Requests send `{ status, eventId, secret? }` per change, at most 100. Rules, each rejected with 400 and a message naming the status:
+Requests send `{ status, eventId, secret?, id? }` per change, at most 100. A change sent with the `id` of one of the entity's changes updates that change and keeps its id; one sent without an `id` updates the stored change with the same status at the same event, if there is one. Rules, each rejected with 400 and a message naming the status:
 
 - A status is 1 to 60 characters after trimming, with repeated spaces collapsed. It is free text. A status that matches one the world already uses, or one of the defaults (Alive, Deceased, Missing, Imprisoned, Founded, and Dissolved), ignoring case and repeated spaces, is stored with that spelling.
 - `eventId` is an event of the same world with a date on its timeline. There are no free dates.
 - One entity can't take the same status twice at the same event.
 
-When an event with status changes is deleted, each change keeps the event's date as `eventDate`, gets `eventId: null`, `eventName: null`, and `needsEvent: true`, and stays in place. To keep such a change in an update, send it as `{ id, status, secret? }` without `eventId`; to fix it, send it with a new `eventId`. Undoing the delete links the event again. Changes to the status list are recorded in the entity's history and undo with it.
+When an event with status changes is deleted, each change keeps the event's date as `eventDate`, gets `eventId: null`, `eventName: null`, and `needsEvent: true`, and stays in place. To keep such a change in an update, send it as `{ id, status, secret? }` without `eventId`; to fix it, send it with a new `eventId`. A change sent by `id` without `eventId` always stays where it is, at its event or its kept date. An `id` that no longer exists is rejected unless the change has an `eventId`. Undoing the delete links the event again, also after the entity was saved in between. Changes to the status list are recorded in the entity's history and undo with it.
 
 Secret changes (`secret: true`) are returned to the owner, their API keys, and MCP. The public wiki never serves them.
 
@@ -359,12 +359,12 @@ The `status` field of `character` and `organization` is deprecated. It is still 
 Renaming an entity can change its slug. Reads by slug accept these addresses, and the first match wins:
 
 1. The slug an entity has now.
-2. A slug an entity had before a rename. Each old slug leads to the entity that gave it up most recently. History starts with release 0.5.2; renames before it left no record.
+2. A slug an entity had before a rename. Each old slug leads to the entity that gave it up most recently; undoing a rename that took over another entity's old slug gives it back to that entity. History starts with release 0.5.2; renames before it left no record.
 3. The slug form of an other name, when exactly one entity in the world has an other name with that slug form. A shared other name matches nothing.
 
-Otherwise the read returns 404. Deleting an entity removes its old slugs, and undoing the delete puts back those that no other entity has taken since. `GET /projects/:projectSlug/entities/:slug`, `GET /worlds/:slug/entities/:entitySlug`, and MCP `get_entity` use these rules, and their responses carry the current `slug`; the web app redirects to it. Writes (`PATCH`, `DELETE`, members, gallery) take the current slug only.
+Otherwise the read returns 404. Deleting an entity removes its old slugs, and undoing the delete puts back those that no other entity has taken since. `GET /projects/:projectSlug/entities/:slug`, `GET /worlds/:slug/entities/:entitySlug`, and MCP `get_entity` use these rules, and their responses carry the current `slug`; the web app redirects to it with a temporary redirect, because an address can later lead elsewhere. Writes (`PATCH`, `DELETE`, members, gallery) take the current slug only; for another address of an entity they return 404 with a message naming the current slug.
 
-The public wiki leaves secret names out of step 3 and does not follow an old slug that is the slug form of one of the entity's secret names.
+The public wiki leaves secret names out of step 3. It does not follow an old slug while the name the entity had with that slug is one of its secret other names (ignoring case and spacing), or while the old slug is the slug form of a secret other name. An old slug whose name is not kept as an other name, or is kept as a public one, still leads to the entity. Old slugs recorded before release 0.7.1 take their name from the entity's history where it still shows it.
 
 #### `DELETE /projects/:projectSlug/entities/:slug` - Built
 
