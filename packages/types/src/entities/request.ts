@@ -64,13 +64,18 @@ export interface EntityNameInput {
 export interface EntityStatusInput {
   status: string;
   /**
-   * The event where the status takes effect. Required, except for a change
-   * whose event was deleted: send its `id` without an event to keep it, with
-   * its kept date, until it gets a new event.
+   * The event where the status takes effect. Required for a new change. A
+   * change sent by `id` without an event stays where it is: at its event, or
+   * for a change whose event was deleted, at the date it kept.
    */
   eventId?: string | null;
   secret?: boolean;
-  /** An existing change's id; needed only to keep a change without an event. */
+  /**
+   * An existing change's id. The change is updated in place and keeps its
+   * id. Without one, a change takes over the stored change with the same
+   * status at the same event, if any. An id that no longer exists is an
+   * error unless an event is sent, which makes it a new change.
+   */
   id?: string;
 }
 

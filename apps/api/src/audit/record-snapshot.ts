@@ -1403,9 +1403,137 @@ async function restorableFormerSlugs(tx: Tx, rows: Row[]): Promise<Row[]> {
   return restorable;
 }
 
+/** A status change's or other name's link to a timeline event. */
+interface EventLink {
+  field: string;
+  date: string;
+  dateValue: string;
+  /** The end of a name's period, which keeps an event's end date. */
+  end: boolean;
+}
+
+const EVENT_LINKS: Partial<Record<Table, EventLink[]>> = {
+  entityStatus: [
+    { field: "eventId", date: "date", dateValue: "dateValue", end: false },
+  ],
+  entityName: [
+    {
+      field: "startEventId",
+      date: "startDate",
+      dateValue: "startDateValue",
+      end: false,
+    },
+    {
+      field: "endEventId",
+      date: "endDate",
+      dateValue: "endDateValue",
+      end: true,
+    },
+  ],
+};
+
+/**
+ * Status changes and other names about to be restored, linked to timeline
+ * events the way an event delete and its undo leave them, so their events
+ * never block an undo:
+ * - A row linked to an event that is gone keeps the event's date, taken from
+ *   the event's delete in the history, and loses the link, as the event's
+ *   delete does to rows that exist at the time. Without that history entry
+ *   the row is left as it is, and the undo is refused as before.
+ * - A row whose event was deleted while the row existed is linked to it
+ *   again when the event exists again, as undoing the event's delete does to
+ *   rows that exist at the time.
+ * Returns new rows; the snapshot is not changed.
+ */
+async function reconcileEventLinks(
+  tx: Tx,
+  projectId: string,
+  rows: TableRows,
+): Promise<TableRows> {
+  const linked = new Set<string>();
+  for (const [table, list] of eachTable(rows)) {
+    for (const link of EVENT_LINKS[table] ?? []) {
+      for (const row of list) {
+        if (typeof row[link.field] === "string") {
+          linked.add(row[link.field] as string);
+        }
+      }
+    }
+  }
+  const restoring = new Set(
+    (rows.timelineEvent ?? []).map((row) => String(row.id)),
+  );
+  const present = new Set(
+    (
+      await tx.timelineEvent.findMany({
+        where: { id: { in: [...linked] } },
+        select: { id: true },
+      })
+    ).map((event) => event.id),
+  );
+  const eventExists = async (id: string) =>
+    restoring.has(id) ||
+    present.has(id) ||
+    (await tx.timelineEvent.count({ where: { id } })) > 0;
+
+  const out: TableRows = { ...rows };
+  for (const table of Object.keys(EVENT_LINKS) as Table[]) {
+    const list = rows[table];
+    if (!list?.length) continue;
+    out[table] = [];
+    for (const original of list) {
+      const row = { ...original };
+      for (const link of EVENT_LINKS[table]!) {
+        const eventId = row[link.field];
+        if (typeof eventId === "string") {
+          if (await eventExists(eventId)) continue;
+          const deleted = await tx.ledgerEntry.findFirst({
+            where: {
+              projectId,
+              targetModel: "TimelineEvent",
+              targetId: eventId,
+              operation: "DELETE",
+            },
+            orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
+            select: { beforeData: true },
+          });
+          const event = deleted?.beforeData as Row | null | undefined;
+          if (!event) continue;
+          row[link.field] = null;
+          row[link.date] = (link.end ? event.endDate : null) ?? event.date;
+          row[link.dateValue] =
+            (link.end ? event.endDateValue : null) ?? event.dateValue;
+        } else if (row[link.date] != null || row[link.dateValue] != null) {
+          const lost = await tx.ledgerEntry.findFirst({
+            where: {
+              projectId,
+              targetModel: "TimelineEvent",
+              operation: "DELETE",
+              restoreData: {
+                path: ["pointers"],
+                array_contains: [
+                  { table, field: link.field, keys: [String(row.id)] },
+                ],
+              },
+            },
+            orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
+            select: { targetId: true },
+          });
+          if (lost && (await eventExists(lost.targetId))) {
+            row[link.field] = lost.targetId;
+          }
+        }
+      }
+      out[table].push(row);
+    }
+  }
+  return out;
+}
+
 /** Reverses a DELETE: re-inserts the record and everything the delete removed. */
 export async function restoreDeleted(
   tx: Tx,
+  projectId: string,
   snapshot: RecordSnapshot,
 ): Promise<void> {
   const main = MAIN_TABLE[snapshot.model];
@@ -1419,7 +1547,11 @@ export async function restoreDeleted(
     );
   }
 
-  const toWrite = mergeRows(snapshot.rows, snapshot.cascade);
+  const toWrite = await reconcileEventLinks(
+    tx,
+    projectId,
+    mergeRows(snapshot.rows, snapshot.cascade),
+  );
   if (toWrite.entityFormerSlug) {
     toWrite.entityFormerSlug = await restorableFormerSlugs(
       tx,
@@ -1431,6 +1563,9 @@ export async function restoreDeleted(
   await assertNamesAvailable(tx, toWrite);
   await insertRows(tx, toWrite);
 
+  // Rows that were deleted since, or given another value by the author, are
+  // left as they are: the pointer is put back only where the field still
+  // holds what the delete left in it.
   for (const pointer of snapshot.pointers) {
     const keyField = singleKey(pointer.table);
     await db(tx, pointer.table).updateMany({
@@ -1446,17 +1581,19 @@ export async function restoreDeleted(
 /** Reverses an UPDATE: writes the earlier rows back over the current ones. */
 export async function restoreUpdated(
   tx: Tx,
+  projectId: string,
   snapshot: RecordSnapshot,
 ): Promise<void> {
   const main = MAIN_TABLE[snapshot.model];
   const sets = ownedSets(snapshot.model, snapshot.targetId);
+  const toWrite = await reconcileEventLinks(tx, projectId, snapshot.rows);
 
-  await assertDependencies(tx, snapshot.rows, snapshot.labels);
-  await assertNoCycles(tx, snapshot.rows, []);
-  await assertNamesAvailable(tx, snapshot.rows);
+  await assertDependencies(tx, toWrite, snapshot.labels);
+  await assertNoCycles(tx, toWrite, []);
+  await assertNamesAvailable(tx, toWrite);
 
   for (const table of INSERT_ORDER) {
-    const rows = snapshot.rows[table];
+    const rows = toWrite[table];
     if (!rows) continue;
 
     const scope = sets[table];
@@ -1597,6 +1734,31 @@ export async function deleteCreated(
  */
 export interface StoredRestore extends RecordSnapshot {
   fromView?: Partial<Record<Table, string[]>>;
+}
+
+/**
+ * The earlier state an UPDATE's undo writes back: the record's own rows, and
+ * only those owned sets (tags, names, status changes, and so on) the change
+ * altered. An undo then restores only what the change changed, so a set it
+ * did not touch can't block it, for example a status change whose event was
+ * deleted since.
+ */
+export function changedRowsOnly(
+  before: RecordSnapshot,
+  after: RecordSnapshot | null,
+): RecordSnapshot {
+  if (!after) return before;
+  const sets = ownedSets(before.model, before.targetId);
+  const rows: TableRows = {};
+  for (const [name, list] of Object.entries(before.rows)) {
+    const table = name as Table;
+    const unchanged =
+      table in sets &&
+      canonicalRows({ [table]: list }) ===
+        canonicalRows({ [table]: after.rows[table] ?? [] });
+    if (!unchanged) rows[table] = list;
+  }
+  return { ...before, rows };
 }
 
 export function compactForStorage(

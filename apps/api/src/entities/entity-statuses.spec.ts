@@ -441,6 +441,171 @@ describe("Entity status changes (integration)", () => {
     });
   });
 
+  describe("saving again after an event is deleted", () => {
+    async function anakinWithDeath() {
+      const birth = await createEvent("Birth", "0001-01-01");
+      const death = await createEvent("Battle of Endor", "0023-03-01");
+      const anakin = await createEntity("Anakin Skywalker", {
+        statuses: [
+          { status: "Alive", eventId: birth.id },
+          { status: "Deceased", eventId: death.id },
+        ],
+      });
+      return { anakin, birth, death };
+    }
+
+    async function undoLatest(model: string, targetId: string) {
+      const history = await call(
+        "get",
+        `/history?targetModel=${model}&targetId=${targetId}`,
+      ).expect(200);
+      await call("post", `/history/${history.body.entries[0].id}/undo`).expect(
+        200,
+      );
+    }
+
+    it("keeps each change's id when the same changes are saved again", async () => {
+      const { anakin, birth, death } = await anakinWithDeath();
+      const before = (await statusesOf(anakin.slug)) as { id: string }[];
+
+      const res = await call("patch", `/entities/${anakin.slug}`, {
+        statuses: [
+          { status: "Alive", eventId: birth.id, id: before[0]!.id },
+          { status: "Deceased", eventId: death.id },
+        ],
+      }).expect(200);
+
+      expect(res.body.statuses).toEqual([
+        { ...change("Alive", birth), id: before[0]!.id },
+        { ...change("Deceased", death), id: before[1]!.id },
+      ]);
+    });
+
+    it("links the event again when its delete is undone after the changes were saved again", async () => {
+      const { anakin, birth, death } = await anakinWithDeath();
+      await call("delete", `/timeline/${death.id}`).expect(204);
+      const [alive, deceased] = (await statusesOf(anakin.slug)) as {
+        id: string;
+      }[];
+      await call("patch", `/entities/${anakin.slug}`, {
+        statuses: [
+          { status: "Alive", eventId: birth.id, id: alive!.id },
+          { status: "Deceased", id: deceased!.id },
+        ],
+      }).expect(200);
+
+      await undoLatest("TimelineEvent", death.id);
+
+      expect(await statusesOf(anakin.slug)).toEqual([
+        change("Alive", birth),
+        change("Deceased", death),
+      ]);
+    });
+
+    it("keeps a change at its event when it is sent by id without one after the event came back", async () => {
+      const { anakin, birth, death } = await anakinWithDeath();
+      await call("delete", `/timeline/${death.id}`).expect(204);
+      const [, deceased] = (await statusesOf(anakin.slug)) as { id: string }[];
+      await undoLatest("TimelineEvent", death.id);
+
+      const res = await call("patch", `/entities/${anakin.slug}`, {
+        statuses: [
+          { status: "Alive", eventId: birth.id },
+          { status: "Deceased", id: deceased!.id },
+        ],
+      }).expect(200);
+
+      expect(res.body.statuses).toEqual([
+        change("Alive", birth),
+        { ...change("Deceased", death), id: deceased!.id },
+      ]);
+    });
+
+    it("rejects a change sent by an id that no longer exists, saying it was removed", async () => {
+      const { anakin, birth } = await anakinWithDeath();
+
+      const res = await call("patch", `/entities/${anakin.slug}`, {
+        statuses: [
+          { status: "Alive", eventId: birth.id },
+          { status: "Deceased", id: "gone-status-id" },
+        ],
+      }).expect(400);
+
+      expect(res.body.message).toBe(
+        'The status change "Deceased" was removed or replaced since it was loaded. Reload the entity and try again.',
+      );
+    });
+  });
+
+  describe("undo after an event is deleted", () => {
+    async function undoLatest(model: string, targetId: string) {
+      const history = await call(
+        "get",
+        `/history?targetModel=${model}&targetId=${targetId}`,
+      ).expect(200);
+      await call("post", `/history/${history.body.entries[0].id}/undo`).expect(
+        200,
+      );
+    }
+
+    const orphanedDeceased = {
+      id: expect.any(String),
+      status: "Deceased",
+      secret: false,
+      eventId: null,
+      eventName: null,
+      eventDate: "0023-03-01",
+      needsEvent: true,
+    };
+
+    it("undoes an edit that did not touch the status changes although one of their events is gone", async () => {
+      const death = await createEvent("Battle of Endor", "0023-03-01");
+      const anakin = await createEntity("Anakin Skywalker", {
+        summary: "A Jedi Knight.",
+        statuses: [{ status: "Deceased", eventId: death.id }],
+      });
+      await call("patch", `/entities/${anakin.slug}`, {
+        summary: "A Sith Lord.",
+      }).expect(200);
+      await call("delete", `/timeline/${death.id}`).expect(204);
+
+      await undoLatest("Entity", anakin.id);
+
+      const res = await call("get", `/entities/${anakin.slug}`).expect(200);
+      expect(res.body.summary).toBe("A Jedi Knight.");
+      expect(res.body.statuses).toEqual([orphanedDeceased]);
+    });
+
+    it("restores a deleted entity's change as needing an event when its event is gone", async () => {
+      const death = await createEvent("Battle of Endor", "0023-03-01");
+      const anakin = await createEntity("Anakin Skywalker", {
+        statuses: [{ status: "Deceased", eventId: death.id }],
+      });
+      await call("delete", `/entities/${anakin.slug}`).expect(204);
+      await call("delete", `/timeline/${death.id}`).expect(204);
+
+      await undoLatest("Entity", anakin.id);
+
+      expect(await statusesOf(anakin.slug)).toEqual([orphanedDeceased]);
+    });
+
+    it("links a restored entity's change to its event again when the event's delete was undone first", async () => {
+      const death = await createEvent("Battle of Endor", "0023-03-01");
+      const anakin = await createEntity("Anakin Skywalker", {
+        statuses: [{ status: "Deceased", eventId: death.id }],
+      });
+      await call("delete", `/timeline/${death.id}`).expect(204);
+      await call("delete", `/entities/${anakin.slug}`).expect(204);
+      await undoLatest("TimelineEvent", death.id);
+
+      await undoLatest("Entity", anakin.id);
+
+      expect(await statusesOf(anakin.slug)).toEqual([
+        change("Deceased", death),
+      ]);
+    });
+  });
+
   // ── Timeline events ─────────────────────────────────────────────────────
 
   describe("on timeline events", () => {

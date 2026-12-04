@@ -207,7 +207,7 @@ const statusesField = z
         .string()
         .optional()
         .describe(
-          "The timeline event where the status takes effect (get_timeline). Required, except to keep a change whose event was deleted: send that change's id instead.",
+          "The timeline event where the status takes effect (get_timeline). Required for a new change; a change sent by id without one stays where it is.",
         ),
       secret: z
         .boolean()
@@ -217,7 +217,7 @@ const statusesField = z
         .string()
         .optional()
         .describe(
-          "An existing change's id from get_entity statuses; needed only to keep a change with needsEvent: true",
+          "An existing change's id from get_entity statuses. Send it to update that change in place and keep its id; required to keep a change with needsEvent: true",
         ),
     }),
   )

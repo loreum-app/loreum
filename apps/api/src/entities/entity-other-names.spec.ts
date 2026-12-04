@@ -598,6 +598,99 @@ describe("Other names for entities (integration)", () => {
     });
   });
 
+  describe("undo around a deleted period event", () => {
+    async function undoLatest(model: string, targetId: string) {
+      const history = await call(
+        "get",
+        `/history?targetModel=${model}&targetId=${targetId}`,
+      ).expect(200);
+      await call("post", `/history/${history.body.entries[0].id}/undo`).expect(
+        200,
+      );
+    }
+
+    async function vaderFromFall(extra: object = {}) {
+      const fall = await createEvent("Fall of the Jedi", "0019-05-01");
+      const anakin = await createCharacter("Anakin Skywalker", {
+        names: [{ name: "Darth Vader", start: { eventId: fall.id } }],
+        ...extra,
+      });
+      return { anakin, fall };
+    }
+
+    const vaderFrom = (start: NameBound) => [
+      {
+        id: expect.any(String),
+        name: "Darth Vader",
+        secret: false,
+        start,
+        end: null,
+      },
+    ];
+    const fallBound = (id: string) =>
+      eventBound(id, "Fall of the Jedi", "0019-05-01");
+
+    it("keeps a name's id when the names are saved again", async () => {
+      const { anakin, fall } = await vaderFromFall();
+      const [before] = (await namesOf(anakin.slug)) as { id: string }[];
+
+      const res = await call("patch", `/entities/${anakin.slug}`, {
+        names: [{ name: "Darth Vader", start: { eventId: fall.id } }],
+      }).expect(200);
+
+      expect(res.body.names[0].id).toBe(before!.id);
+    });
+
+    it("links the event again when its delete is undone after the names were saved again", async () => {
+      const { anakin, fall } = await vaderFromFall();
+      await call("delete", `/timeline/${fall.id}`).expect(204);
+      await call("patch", `/entities/${anakin.slug}`, {
+        names: [{ name: "Darth Vader", start: { date: "0019-05-01" } }],
+      }).expect(200);
+
+      await undoLatest("TimelineEvent", fall.id);
+
+      expect(await namesOf(anakin.slug)).toEqual(vaderFrom(fallBound(fall.id)));
+    });
+
+    it("undoes an edit that did not touch the names although a period event is gone", async () => {
+      const { anakin, fall } = await vaderFromFall({ summary: "A Jedi." });
+      await call("patch", `/entities/${anakin.slug}`, {
+        summary: "A Sith.",
+      }).expect(200);
+      await call("delete", `/timeline/${fall.id}`).expect(204);
+
+      await undoLatest("Entity", anakin.id);
+
+      const res = await call("get", `/entities/${anakin.slug}`).expect(200);
+      expect(res.body.summary).toBe("A Jedi.");
+      expect(res.body.names).toEqual(vaderFrom(dateBound("0019-05-01")));
+    });
+
+    it("restores a deleted entity's name with the period event's date when the event is gone", async () => {
+      const { anakin, fall } = await vaderFromFall();
+      await call("delete", `/entities/${anakin.slug}`).expect(204);
+      await call("delete", `/timeline/${fall.id}`).expect(204);
+
+      await undoLatest("Entity", anakin.id);
+
+      expect(await namesOf(anakin.slug)).toEqual(
+        vaderFrom(dateBound("0019-05-01")),
+      );
+    });
+
+    it("links a restored entity's name to its event again when the event's delete was undone first", async () => {
+      const { anakin, fall } = await vaderFromFall();
+      await call("delete", `/timeline/${fall.id}`).expect(204);
+      await call("delete", `/entities/${anakin.slug}`).expect(204);
+      await undoLatest("TimelineEvent", fall.id);
+
+      await undoLatest("Entity", anakin.id);
+
+      expect(await namesOf(anakin.slug)).toEqual(vaderFrom(fallBound(fall.id)));
+    });
+  });
+
   // ── Secret names and the public wiki ────────────────────────────────────
 
   describe("secret names on the public wiki", () => {

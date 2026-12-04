@@ -247,6 +247,8 @@ export async function statusLabelSuggestions(
 
 /** Row data for one status change, without its entity. */
 export interface StatusRowData {
+  /** The stored change this row updates; absent for a new change. */
+  id?: string;
   status: string;
   position: number;
   secret: boolean;
@@ -264,6 +266,13 @@ function invalid(message: string): never {
  * store, in the order sent. `entityId` is null for an entity being created,
  * which has no changes to keep. Throws BadRequestException naming the first
  * problem.
+ *
+ * A change keeps its id across saves, so the history of an event delete can
+ * still find it: an input sent with the id of one of the entity's changes
+ * updates that change, and one sent without an id updates the stored change
+ * with the same label at the same event, if there is one. An input sent by
+ * id without an event keeps the change where it is: at its event, or, for a
+ * change whose event was deleted, at the date it kept.
  */
 export async function prepareStatuses(
   db: Tx,
@@ -278,30 +287,22 @@ export async function prepareStatuses(
   }
   const { mode } = await loadStatusCalendar(db, projectId);
 
-  const eventIds = [
-    ...new Set(
-      inputs
-        .map((input) => input.eventId)
-        .filter((id): id is string => typeof id === "string" && id !== ""),
-    ),
-  ];
-  const [events, kept, used] = await Promise.all([
-    eventIds.length
-      ? db.timelineEvent.findMany({
-          where: { projectId, id: { in: eventIds } },
-          select: eventSelect,
-        })
-      : Promise.resolve([]),
+  const [stored, used] = await Promise.all([
     entityId
       ? db.entityStatus.findMany({
-          where: { entityId, eventId: null },
-          select: { id: true, date: true, dateValue: true },
+          where: { entityId },
+          select: {
+            id: true,
+            status: true,
+            eventId: true,
+            date: true,
+            dateValue: true,
+          },
         })
       : Promise.resolve([]),
     worldLabels(db, projectId),
   ]);
-  const eventsById = new Map(events.map((e) => [e.id, e]));
-  const keptById = new Map(kept.map((k) => [k.id, k]));
+  const storedById = new Map(stored.map((row) => [row.id, row]));
 
   // Existing spellings win over the defaults; within one request, the first
   // spelling of a new label wins.
@@ -311,8 +312,8 @@ export async function prepareStatuses(
     if (!spelling.has(key)) spelling.set(key, label);
   }
 
-  const seenAtEvent = new Set<string>();
-  return inputs.map((input, position) => {
+  const claimed = new Set<string>();
+  const checked = inputs.map((input) => {
     const typed =
       typeof input.status === "string" ? tidyStatusLabel(input.status) : "";
     if (!typed) invalid("Each status change needs a status.");
@@ -324,21 +325,67 @@ export async function prepareStatuses(
     const key = referenceKey(typed);
     if (!spelling.has(key)) spelling.set(key, typed);
     const status = spelling.get(key)!;
-    const secret = input.secret === true;
 
-    const eventId = input.eventId || null;
+    const sentEventId = input.eventId || null;
+    const existing = input.id ? storedById.get(input.id) : undefined;
+    if (input.id && !existing && sentEventId === null) {
+      invalid(
+        `The status change "${status}" was removed or replaced since it was loaded. Reload the entity and try again.`,
+      );
+    }
+    if (existing) {
+      if (claimed.has(existing.id)) {
+        invalid(`The status change "${status}" is listed twice.`);
+      }
+      claimed.add(existing.id);
+    }
+    return {
+      input,
+      key,
+      status,
+      existing,
+      eventId: sentEventId ?? existing?.eventId ?? null,
+    };
+  });
+
+  const eventIds = [
+    ...new Set(
+      checked.map((c) => c.eventId).filter((id): id is string => id !== null),
+    ),
+  ];
+  const events = eventIds.length
+    ? await db.timelineEvent.findMany({
+        where: { projectId, id: { in: eventIds } },
+        select: eventSelect,
+      })
+    : [];
+  const eventsById = new Map(events.map((e) => [e.id, e]));
+
+  // Inputs without an id take over the unclaimed stored change with the same
+  // label at the same event, so a client that never sends ids keeps them too.
+  const unclaimedAt = new Map<string, string>();
+  for (const row of stored) {
+    if (claimed.has(row.id) || row.eventId === null) continue;
+    unclaimedAt.set(`${referenceKey(row.status)}\n${row.eventId}`, row.id);
+  }
+
+  const seenAtEvent = new Set<string>();
+  return checked.map(({ key, status, existing, eventId, input }, position) => {
+    const secret = input.secret === true;
     if (eventId === null) {
-      const keep = input.id ? keptById.get(input.id) : undefined;
-      if (!keep) {
+      // Only a stored change whose event was deleted gets here: it has no
+      // event and was sent by id.
+      if (!existing) {
         invalid(`The status "${status}" needs a timeline event (eventId).`);
       }
       return {
+        id: existing.id,
         status,
         position,
         secret,
         eventId: null,
-        date: keep.date,
-        dateValue: keep.dateValue,
+        date: existing.date,
+        dateValue: existing.dateValue,
       };
     }
 
@@ -360,7 +407,13 @@ export async function prepareStatuses(
       );
     }
     seenAtEvent.add(pair);
+    let id = existing?.id;
+    if (id === undefined && unclaimedAt.has(pair)) {
+      id = unclaimedAt.get(pair)!;
+      unclaimedAt.delete(pair);
+    }
     return {
+      id,
       status,
       position,
       secret,
@@ -371,16 +424,72 @@ export async function prepareStatuses(
   });
 }
 
-/** Replaces an entity's status changes with these rows. */
+/**
+ * Makes these rows an entity's status changes: stored changes the rows name
+ * by id are updated in place and keep their ids, the rest are deleted, and
+ * rows without an id are created.
+ */
 export async function writeStatuses(
   db: Tx,
   entityId: string,
   rows: readonly StatusRowData[],
 ): Promise<void> {
-  await db.entityStatus.deleteMany({ where: { entityId } });
-  if (rows.length) {
-    await db.entityStatus.createMany({
-      data: rows.map((row) => ({ entityId, ...row })),
+  await writeOwnedRows(db.entityStatus, entityId, rows);
+}
+
+/** The delegate methods writeOwnedRows uses, shared by statuses and names. */
+interface PositionedRowDelegate<D> {
+  findMany(args: {
+    where: { entityId: string };
+    select: { position: true };
+  }): PromiseLike<{ position: number }[]>;
+  deleteMany(args: {
+    where: { entityId: string; id: { notIn: string[] } };
+  }): PromiseLike<unknown>;
+  update(args: {
+    where: { id: string };
+    data: Partial<D>;
+  }): PromiseLike<unknown>;
+  createMany(args: {
+    data: (D & { entityId: string })[];
+  }): PromiseLike<unknown>;
+}
+
+/**
+ * Writes an entity's ordered rows (status changes or other names): rows with
+ * an id update that stored row and keep the id, other stored rows are
+ * deleted, and rows without an id are created. Positions are unique per
+ * entity and never negative, so kept rows first move out of the way to
+ * positions past every stored and final one.
+ */
+export async function writeOwnedRows<
+  D extends { id?: string; position: number },
+>(
+  delegate: PositionedRowDelegate<D>,
+  entityId: string,
+  rows: readonly D[],
+): Promise<void> {
+  const kept = rows.filter((row) => row.id !== undefined);
+  await delegate.deleteMany({
+    where: { entityId, id: { notIn: kept.map((row) => row.id!) } },
+  });
+  const stored = await delegate.findMany({
+    where: { entityId },
+    select: { position: true },
+  });
+  const firstFree =
+    Math.max(rows.length - 1, ...stored.map((row) => row.position)) + 1;
+  for (const [index, row] of kept.entries()) {
+    const parked = { position: firstFree + index } as Partial<D>;
+    await delegate.update({ where: { id: row.id! }, data: parked });
+  }
+  for (const row of kept) {
+    await delegate.update({ where: { id: row.id! }, data: row });
+  }
+  const created = rows.filter((row) => row.id === undefined);
+  if (created.length) {
+    await delegate.createMany({
+      data: created.map((row) => ({ ...row, entityId })),
     });
   }
 }
