@@ -705,7 +705,7 @@ export function registerWriteTools(
         step.key,
         (step.single
           ? strictItem(operation.input)
-          : z.array(strictItem(operation.input)).min(1).max(MAX_ITEMS)
+          : z.array(strictItem(operation.input)).max(MAX_ITEMS)
         )
           .optional()
           .describe(operation.description),
@@ -734,7 +734,13 @@ export function registerWriteTools(
             unknown
           >;
           const plan: Planned[] = steps
-            .filter(({ step }) => args[step.key] !== undefined)
+            // An empty list asks for nothing; clients often send every key.
+            .filter(({ step }) => {
+              const value = args[step.key];
+              return Array.isArray(value)
+                ? value.length > 0
+                : value !== undefined;
+            })
             .map(({ step, operation }) => ({
               list: step.key,
               single: Boolean(step.single),

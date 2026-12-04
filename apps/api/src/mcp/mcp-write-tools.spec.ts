@@ -238,9 +238,9 @@ describe("MCP write, delete, and history tools (integration)", () => {
       expect(byName("entities").inputSchema).toMatchObject({
         type: "object",
         properties: {
-          create: { type: "array", minItems: 1, maxItems: 100 },
-          update: { type: "array", minItems: 1, maxItems: 100 },
-          add_members: { type: "array", minItems: 1, maxItems: 100 },
+          create: { type: "array", maxItems: 100 },
+          update: { type: "array", maxItems: 100 },
+          add_members: { type: "array", maxItems: 100 },
         },
       });
       expect(
@@ -766,21 +766,35 @@ describe("MCP write, delete, and history tools (integration)", () => {
       });
     });
 
-    it("accepts 100 items in a list and rejects 101 or none", async () => {
+    it("accepts 100 items in a list and rejects 101", async () => {
       const tag = (i: number) => ({ name: `tag-${i}` });
       const hundred = await write<Change<{ create: unknown[] }>>("tags", {
         create: Array.from({ length: 100 }, (_, i) => tag(i)),
       });
       expect(hundred.results.create).toHaveLength(100);
 
-      for (const create of [
-        Array.from({ length: 101 }, (_, i) => tag(i + 100)),
-        [],
-      ]) {
-        const res = await rw.call("tags", { create });
-        expect(res.ok).toBe(false);
-      }
+      const res = await rw.call("tags", {
+        create: Array.from({ length: 101 }, (_, i) => tag(i + 100)),
+      });
+      expect(res.ok).toBe(false);
       expect(await prisma.tag.count({ where: { projectId } })).toBe(100);
+    });
+
+    it("skips empty lists sent alongside the lists with changes", async () => {
+      const out = await write<Change>("tags", {
+        create: [{ name: "pilot" }],
+        update: [],
+      });
+
+      expect(Object.keys(out.results)).toEqual(["create"]);
+      expect(await prisma.tag.count({ where: { projectId } })).toBe(1);
+    });
+
+    it("refuses a call whose lists are all empty", async () => {
+      expect(await refused("tags", { create: [], update: [] })).toEqual({
+        error:
+          "tags failed, so nothing was saved: send at least one of: create, update",
+      });
     });
   });
 
