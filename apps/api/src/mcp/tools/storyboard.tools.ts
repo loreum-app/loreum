@@ -388,7 +388,7 @@ export function registerStoryboardTools(
     "create_chapter",
     {
       description:
-        "Add a chapter to a work. sequenceNumber defaults to the end.",
+        "Add a chapter to a work. Chapters are numbered from 1; leave sequenceNumber out to add the chapter at the end, which is usually what you want.",
       references: "Chapter",
       input: z.object({
         workSlug: slugArg("work"),
@@ -456,7 +456,7 @@ export function registerStoryboardTools(
     "create_scene",
     {
       description:
-        "Add a scene to a chapter with optional narrative content, POV character, location, plotline, and timeline event. sequenceNumber defaults to the end of the chapter.",
+        "Add a scene to a chapter with optional narrative content, POV character, location, plotline, and timeline event. Scenes are numbered from 1; leave sequenceNumber out to add the scene at the end of the chapter, which is usually what you want.",
       references: "Scene",
       input: z.object({
         chapterId: idArg("chapter (from get_work)"),
