@@ -27,17 +27,15 @@ function shapeEntry(entry: DescribedEntry) {
 }
 
 /**
- * The world's change history and undo. Registered for read-write credentials
- * only: history snapshots hold secrets and author notes, which the change
- * history design keeps from read-only credentials.
+ * The world's change history and undo. Any credential of the world's owner
+ * can read its history, as `GET .../history` allows read-only API keys; only
+ * read-write credentials can undo, as only they can write.
  */
 export function registerHistoryTools(
   reg: ToolRegistrar,
   ctx: McpAuthContext,
   ledger: AuditLedgerService,
 ) {
-  if (!reg.canWrite) return;
-
   reg.tool(
     "list_history",
     {

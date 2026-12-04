@@ -1,5 +1,6 @@
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
+import request from "supertest";
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import {
   createTestApp,
@@ -21,6 +22,9 @@ describe("MCP batch and history tools (integration)", () => {
   let module: TestingModule;
   let projectId: string;
   let keyId: string;
+  let projectSlug: string;
+  let rwKey: string;
+  let roKey: string;
   let rw: TestMcpClient;
   let ro: TestMcpClient;
 
@@ -43,11 +47,14 @@ describe("MCP batch and history tools (integration)", () => {
       permissions: "READ_WRITE",
     });
     keyId = key.id;
+    projectSlug = project.slug;
+    rwKey = key.key;
     rw = new TestMcpClient(app, `/v1/mcp/${project.slug}`, key.key);
     const readOnly = await keys.create(project.id, user.id, {
       name: "ro",
       permissions: "READ_ONLY",
     });
+    roKey = readOnly.key;
     ro = new TestMcpClient(app, `/v1/mcp/${project.slug}`, readOnly.key);
   });
 
@@ -548,12 +555,117 @@ describe("MCP batch and history tools (integration)", () => {
       );
       expect(next.entries.map((e) => e.operation)).toEqual(["CREATE"]);
     });
+  });
 
-    it("is not offered to read-only connections, which can't see history", async () => {
+  describe("history access by credential", () => {
+    const rest = (method: "get" | "post", path: string, key: string) =>
+      request(app.getHttpServer())
+        [method](`/v1/projects/${projectSlug}/history${path}`)
+        .set("Authorization", `Bearer ${key}`);
+
+    async function entityWithEdit() {
+      const ilsa = await write<{ id: string }>("create_entity", {
+        type: "CHARACTER",
+        name: "Ilsa",
+      });
+      await write("update_entity", { entitySlug: "ilsa", summary: "A pilot" });
+      const edit = await prisma.ledgerEntry.findFirstOrThrow({
+        where: { projectId, operation: "UPDATE" },
+        select: { id: true },
+      });
+      return { entityId: ilsa.id, editId: edit.id };
+    }
+
+    it("lets a read-only connection list history but not undo or batch", async () => {
+      const { entityId } = await entityWithEdit();
+
       const tools = await ro.listTools();
-      expect(tools).not.toContain("list_history");
-      expect(tools).not.toContain("undo_change");
-      expect(tools).not.toContain("batch");
+      const page = await ro.call<{
+        entries: { operation: string; targetId: string }[];
+        total: number;
+      }>("list_history", { targetModel: "Entity", targetId: entityId });
+
+      expect({
+        listHistory: tools.includes("list_history"),
+        undoChange: tools.includes("undo_change"),
+        batch: tools.includes("batch"),
+        batchDelete: tools.includes("batch_delete"),
+      }).toEqual({
+        listHistory: true,
+        undoChange: false,
+        batch: false,
+        batchDelete: false,
+      });
+      expect(page.ok).toBe(true);
+      expect({
+        total: page.data.total,
+        entries: page.data.entries.map((e) => [e.operation, e.targetId]),
+      }).toEqual({
+        total: 2,
+        entries: [
+          ["UPDATE", entityId],
+          ["CREATE", entityId],
+        ],
+      });
+    });
+
+    it("lets a read-only API key read history over REST but not undo", async () => {
+      const { entityId, editId } = await entityWithEdit();
+
+      const list = await rest(
+        "get",
+        `?targetModel=Entity&targetId=${entityId}`,
+        roKey,
+      ).expect(200);
+      const one = await rest("get", `/${editId}`, roKey).expect(200);
+      const undo = await rest("post", `/${editId}/undo`, roKey).expect(403);
+
+      expect({
+        listed: list.body.entries.map(
+          (e: { operation: string; id: string }) => e.operation,
+        ),
+        total: list.body.total,
+        one: one.body.id,
+        undo: undo.body.message,
+      }).toEqual({
+        listed: ["UPDATE", "CREATE"],
+        total: 2,
+        one: editId,
+        undo: "This API key is read-only",
+      });
+      expect(
+        await prisma.entity.findUniqueOrThrow({
+          where: { id: entityId },
+          select: { summary: true },
+        }),
+      ).toEqual({ summary: "A pilot" });
+      expect(
+        await prisma.ledgerEntry.count({
+          where: { projectId, operation: "UNDO" },
+        }),
+      ).toBe(0);
+    });
+
+    it("lets a read-write API key read history and undo over REST", async () => {
+      const { entityId, editId } = await entityWithEdit();
+
+      const list = await rest(
+        "get",
+        `?targetModel=Entity&targetId=${entityId}`,
+        rwKey,
+      ).expect(200);
+      const undo = await rest("post", `/${editId}/undo`, rwKey).expect(200);
+
+      expect({
+        total: list.body.total,
+        undo: [undo.body.operation, undo.body.undoOfEntryId],
+      }).toEqual({ total: 2, undo: ["UNDO", editId] });
+      expect(
+        await prisma.entity.findUniqueOrThrow({
+          where: { id: entityId },
+          select: { summary: true },
+        }),
+      ).toEqual({ summary: null });
     });
   });
 });

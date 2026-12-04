@@ -145,9 +145,9 @@ Retention never splits an operation, the entries that one action wrote together 
 - `POST /projects/:slug/history/:eventId/revert/preview` and `.../revert`
 - `POST /projects/:slug/history/revert-to/preview` and `.../revert-to` (body `{ at }`)
 
-Only project owners can read history or revert. Snapshots include `secrets` and author notes, so history never appears on the public wiki and is never returned to a read-only credential.
+Only the project owner and the credentials the owner made for the project can read its history. Snapshots include `secrets` and author notes, so history never appears on the public wiki. Read-only credentials can read history, through `GET .../history` and the MCP `list_history` tool, but cannot undo: `POST .../history/:id/undo` refuses read-only API keys, and `undo_change` is offered to read-write MCP connections only.
 
-MCP write tools are unchanged: they keep applying directly. A read-only `list_changes` tool can come later. Revert stays in the web UI, with a person confirming.
+MCP write tools apply directly and are recorded like any other change. `list_history` lists the history, and `undo_change` undoes one entry with the same rules and conflict messages as the web app's undo. Its description asks the client to confirm with the user before undoing changes it didn't make in the conversation.
 
 ## UI
 

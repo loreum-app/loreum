@@ -88,6 +88,7 @@ const READ_TOOLS = [
   "get_work",
   "list_scenes",
   "get_scene_manuscript",
+  "list_history",
 ];
 
 describe("MCP endpoint (integration)", () => {
