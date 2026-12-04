@@ -212,6 +212,12 @@ const phases: RoadmapPhase[] = [
         status: "done",
       },
       {
+        title: "Simpler MCP tools",
+        description:
+          "One write tool per kind of record and one delete tool, with automatic retries when changes collide with other work.",
+        status: "done",
+      },
+      {
         title: "Unsaved changes protection",
         description:
           "Editors save with Save and Cancel, leaving unsaved edits or closing a new-item dialog asks before discarding them, and unsaved edits survive a reload.",

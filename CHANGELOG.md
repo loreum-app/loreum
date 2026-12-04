@@ -2,14 +2,18 @@
 
 ## Unreleased
 
+## [0.8.0] - 2026-12-04
+
+AI clients use one write tool per kind of record and one delete tool, and changes that collide with other work are retried automatically.
+
 ### Fixes
 
 - Changes that collide with other work in progress are retried automatically before you are asked to try again.
-- Links in an open page follow renames right after your own edits, when you return to the tab, and within a minute otherwise.
+- Links in an open page follow renames right after your own edits, when you return to the tab, and shortly after otherwise.
 
 ### API
 
-- Chapters and scenes are numbered from 1; lower positions are refused.
+- Chapter and scene positions must be positive.
 
 ### MCP
 

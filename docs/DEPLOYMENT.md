@@ -113,7 +113,7 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 `prisma migrate deploy` applies every migration listed here. The other steps
 are manual.
 
-- **Unreleased (next release):** No migrations, environment variables, or
+- **0.8.0:** No migrations, environment variables, or
   backfills. The MCP write tools changed: the per-action tools and `batch`
   are replaced by one write tool per kind of record and a `delete` tool.
   Connected MCP clients keep a cached tool list, so after deploying, tell
