@@ -248,6 +248,60 @@ describe("MCP write, delete, and history tools (integration)", () => {
       ).toBeUndefined();
     });
 
+    it("refuses unknown keys in every write tool's schema, its items, and delete items", () => {
+      const writes = tools.filter(
+        (t) =>
+          t.annotations?.readOnlyHint === false &&
+          !["upload_image", "undo_change"].includes(t.name),
+      );
+      const open = writes.flatMap((t) => {
+        const schema = t.inputSchema as {
+          additionalProperties?: boolean;
+          properties: Record<
+            string,
+            {
+              additionalProperties?: boolean;
+              items?: { additionalProperties?: boolean };
+            }
+          >;
+        };
+        return [
+          ...(schema.additionalProperties === false ? [] : [t.name]),
+          ...Object.entries(schema.properties)
+            .filter(
+              ([, list]) => (list.items ?? list).additionalProperties !== false,
+            )
+            .map(([list]) => `${t.name}.${list}`),
+        ];
+      });
+      expect(open).toEqual([]);
+    });
+
+    it("tells clients to take slugs from results rather than guess them", () => {
+      const writes = tools.filter(
+        (t) =>
+          t.annotations?.readOnlyHint === false &&
+          !["upload_image", "undo_change"].includes(t.name),
+      );
+      expect(
+        writes.filter((t) =>
+          /lowercase with hyphens/.test(t.description ?? ""),
+        ),
+      ).toEqual([]);
+      expect(
+        writes
+          .filter((t) => !(t.description ?? "").includes("don't guess them"))
+          .map((t) => t.name),
+      ).toEqual([]);
+    });
+
+    it("tells clients what deleting a timeline event does to other names and status changes", () => {
+      const description = byName("delete").description ?? "";
+      expect(description).toContain(
+        "an entity's other name whose period starts or ends at it becomes open-ended at that end; status changes at it keep their date and are marked needsEvent",
+      );
+    });
+
     it("offers no write tool to read-only connections", async () => {
       const writes = tools
         .filter((t) => t.annotations?.readOnlyHint === false)
@@ -387,7 +441,287 @@ describe("MCP write, delete, and history tools (integration)", () => {
 
     it("refuses a call with no lists", async () => {
       expect(await refused("tags", {})).toEqual({
-        error: "Send at least one of: create, update.",
+        error:
+          "tags failed, so nothing was saved: send at least one of: create, update",
+      });
+    });
+
+    it("refuses a misspelled list before writing anything, naming the known lists", async () => {
+      const error = await refused("timeline", {
+        create_events: [{ name: "Founding", date: "2041-03-31" }],
+        update_event: [{ eventId: "x", name: "Renamed" }],
+      });
+
+      expect(error).toEqual({
+        error:
+          'timeline failed, so nothing was saved: unknown list "update_event"; known: create_eras, update_eras, shift_eras, create_events, update_events',
+      });
+      expect(await prisma.timelineEvent.count({ where: { projectId } })).toBe(
+        0,
+      );
+    });
+
+    it("refuses an unknown field in an item and names the item", async () => {
+      const error = await refused("entities", {
+        create: [
+          { type: "CHARACTER", name: "Ilsa" },
+          { type: "CHARACTER", name: "Oren", sumary: "A typo" },
+        ],
+      });
+
+      expect(error).toEqual({
+        error:
+          'create[1] failed, so nothing was saved: Unrecognized key: "sumary"',
+        failed: { list: "create", index: 1 },
+      });
+      expect(await entities()).toEqual([]);
+    });
+
+    it("reports an invalid item in the same shape as a failed write", async () => {
+      const error = await refused("entities", {
+        create: [{ type: "CHARACTER", name: "Ilsa" }, { type: "DRAGON" }],
+      });
+
+      expect(error).toEqual({
+        error:
+          'create[1] failed, so nothing was saved: type: Invalid option: expected one of "CHARACTER"|"LOCATION"|"ORGANIZATION"|"ITEM"; name: Invalid input: expected string, received undefined',
+        failed: { list: "create", index: 1 },
+      });
+      expect(await entities()).toEqual([]);
+    });
+
+    it("names a single world setting when it is invalid, and saves nothing", async () => {
+      const error = await refused("world", {
+        style_guide: { tone: "Salt-worn" },
+        project: { visibility: "SECRET" },
+      });
+
+      expect(error).toEqual({
+        error:
+          'project failed, so nothing was saved: visibility: Invalid option: expected one of "PRIVATE"|"PUBLIC"|"UNLISTED"',
+        failed: { list: "project" },
+      });
+      expect(await prisma.styleGuide.count({ where: { projectId } })).toBe(0);
+    });
+
+    it("keeps editing world settings after renaming the world in the same call", async () => {
+      await write("world", {
+        project: { name: "Tidewater" },
+        timeline_config: { mode: "custom", start: 0, end: 500 },
+      });
+
+      expect(
+        await prisma.project.findUniqueOrThrow({
+          where: { id: projectId },
+          select: { name: true, slug: true, timelineMode: true },
+        }),
+      ).toEqual({
+        name: "Tidewater",
+        slug: "tidewater",
+        timelineMode: "custom",
+      });
+    });
+
+    it("refuses more than 100 changes across all lists of one call", async () => {
+      const error = await refused("tags", {
+        create: Array.from({ length: 100 }, (_, i) => ({ name: `tag-${i}` })),
+        update: [{ tag: "tag-0", name: "renamed" }],
+      });
+
+      expect(error).toEqual({
+        error:
+          "tags failed, so nothing was saved: 101 changes is more than the 100 one call can make; split them across calls",
+      });
+      expect(await prisma.tag.count({ where: { projectId } })).toBe(0);
+    });
+
+    it("creates a work and its chapters in one call, and one undo removes them newest first", async () => {
+      const out = await write<
+        Change<{ create_chapters: { title: string; sequenceNumber: number }[] }>
+      >("story", {
+        create_works: [{ title: "The Drowned Road" }],
+        create_chapters: [
+          { workSlug: "the-drowned-road", title: "Low Tide" },
+          { workSlug: "the-drowned-road", title: "High Water" },
+        ],
+      });
+      expect(
+        out.results.create_chapters.map((c) => [c.title, c.sequenceNumber]),
+      ).toEqual([
+        ["Low Tide", 1],
+        ["High Water", 2],
+      ]);
+
+      await write("undo_change", { entryId: out.historyEntryId });
+
+      expect(await prisma.work.count({ where: { projectId } })).toBe(0);
+      expect(
+        await prisma.chapter.count({ where: { work: { projectId } } }),
+      ).toBe(0);
+    });
+
+    describe("renames within one call", () => {
+      it("refuses an era's old slug after the call renamed it, and saves nothing", async () => {
+        await rw.run("create_era", {
+          name: "Dawn",
+          startDate: 100,
+          endDate: 200,
+        });
+
+        const error = await refused("timeline", {
+          update_eras: [{ eraSlug: "dawn", name: "First Light" }],
+          shift_eras: [{ eraSlug: "dawn", amount: 10, unit: "year" }],
+        });
+
+        expect(error).toEqual({
+          error:
+            'shift_eras[0] failed, so nothing was saved: Era "dawn" was renamed to "first-light" earlier in this call; use "first-light".',
+          failed: { list: "shift_eras", index: 0 },
+        });
+        expect(
+          await prisma.era.findMany({
+            where: { projectId },
+            select: { slug: true },
+          }),
+        ).toEqual([{ slug: "dawn" }]);
+      });
+
+      it("refuses placing a new event in a renamed era by its old slug", async () => {
+        await rw.run("create_era", {
+          name: "Dawn",
+          startDate: 100,
+          endDate: 200,
+        });
+
+        const error = await refused("timeline", {
+          update_eras: [{ eraSlug: "dawn", name: "First Light" }],
+          create_events: [{ name: "Founding", date: "150", eraSlug: "dawn" }],
+        });
+
+        expect(error.failed).toEqual({ list: "create_events", index: 0 });
+        expect(error.error).toBe(
+          'create_events[0] failed, so nothing was saved: Era "dawn" was renamed to "first-light" earlier in this call; use "first-light".',
+        );
+      });
+
+      it("accepts the new slug of a record the call renamed", async () => {
+        await rw.run("create_era", {
+          name: "Dawn",
+          startDate: 100,
+          endDate: 200,
+        });
+
+        await write("timeline", {
+          update_eras: [{ eraSlug: "dawn", name: "First Light" }],
+          create_events: [
+            { name: "Founding", date: "150", eraSlug: "first-light" },
+          ],
+        });
+
+        expect(
+          await prisma.timelineEvent.findMany({
+            where: { projectId },
+            select: { name: true, era: { select: { slug: true } } },
+          }),
+        ).toEqual([{ name: "Founding", era: { slug: "first-light" } }]);
+      });
+
+      it("refuses a work's old slug for new chapters after the call renamed it", async () => {
+        await rw.run("create_work", { title: "The Drowned Road" });
+
+        const error = await refused("story", {
+          update_works: [{ workSlug: "the-drowned-road", title: "Saltway" }],
+          create_chapters: [
+            { workSlug: "the-drowned-road", title: "Low Tide" },
+          ],
+        });
+
+        expect(error).toEqual({
+          error:
+            'create_chapters[0] failed, so nothing was saved: Work "the-drowned-road" was renamed to "saltway" earlier in this call; use "saltway".',
+          failed: { list: "create_chapters", index: 0 },
+        });
+        expect(
+          await prisma.chapter.count({ where: { work: { projectId } } }),
+        ).toBe(0);
+      });
+
+      it("refuses filing an article under a category's old name instead of creating it again", async () => {
+        await rw.run("create_lore_category", { name: "Myths" });
+
+        const error = await refused("lore", {
+          update_categories: [{ category: "Myths", name: "Legends" }],
+          create_articles: [
+            { title: "The Drowned God", content: "Old.", category: "myths" },
+          ],
+        });
+
+        expect(error).toEqual({
+          error:
+            'create_articles[0] failed, so nothing was saved: Lore category "myths" was renamed to "Legends" earlier in this call; use "Legends".',
+          failed: { list: "create_articles", index: 0 },
+        });
+        expect(
+          await prisma.loreCategory.findMany({
+            where: { projectId },
+            select: { name: true },
+          }),
+        ).toEqual([{ name: "Myths" }]);
+      });
+    });
+
+    describe("the world's rename lock", () => {
+      /** Holds the world's rename lock until release() is called. */
+      async function holdRenameLock() {
+        let release!: () => void;
+        const released = new Promise<void>((r) => (release = r));
+        let locked!: () => void;
+        const isLocked = new Promise<void>((r) => (locked = r));
+        const holder = prisma.$transaction(
+          async (tx) => {
+            const key = `rename:${projectId}`;
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+            locked();
+            await released;
+          },
+          { timeout: 20_000 },
+        );
+        await isLocked;
+        return { release, holder };
+      }
+
+      it("lets writes that rename nothing run while a rename holds the lock", async () => {
+        await rw.run("create_entity", { type: "CHARACTER", name: "Ilsa" });
+        const lock = await holdRenameLock();
+        try {
+          await write("tags", { create: [{ name: "pilot" }] });
+          await write("entities", {
+            update: [{ entitySlug: "ilsa", summary: "A pilot" }],
+          });
+        } finally {
+          lock.release();
+          await lock.holder;
+        }
+        expect(await prisma.tag.count({ where: { projectId } })).toBe(1);
+      });
+
+      it("makes a rename wait for the lock", async () => {
+        await rw.run("create_entity", { type: "CHARACTER", name: "Ilsa" });
+        const lock = await holdRenameLock();
+        let done = false;
+        const rename = rw
+          .call("entities", {
+            update: [{ entitySlug: "ilsa", name: "Ilsa Marrow" }],
+          })
+          .then((res) => {
+            done = true;
+            return res;
+          });
+        await new Promise((r) => setTimeout(r, 1_000));
+        expect(done).toBe(false);
+        lock.release();
+        await lock.holder;
+        expect((await rename).ok).toBe(true);
       });
     });
 
@@ -451,6 +785,18 @@ describe("MCP write, delete, and history tools (integration)", () => {
   });
 
   describe("delete", () => {
+    it("refuses an unknown field in a delete item, naming the known ones", async () => {
+      const error = await refused("delete", {
+        items: [{ kind: "tag", name: "unresolved", force: true }],
+      });
+
+      expect(error).toEqual({
+        error:
+          'items[0] failed, so nothing was saved: unknown field "force"; known: kind, slug, id, name, characterSlug, entities, moveTo',
+        failed: { list: "items", index: 0 },
+      });
+    });
+
     async function seed() {
       for (const name of ["Ilsa", "Oren"]) {
         await rw.run("create_entity", { type: "CHARACTER", name });
@@ -555,6 +901,28 @@ describe("MCP write, delete, and history tools (integration)", () => {
   });
 
   describe("undo_change", () => {
+    it("explains a refused undo of a one-rename call as a rename", async () => {
+      await rw.run("create_entity", { type: "CHARACTER", name: "Ilsa Vane" });
+      const article = await rw.run<{ slug: string }>("create_lore_article", {
+        title: "The Crossing",
+        content: "Flown by [[Ilsa Vane]].",
+      });
+      const out = await write<Change>("entities", {
+        update: [{ entitySlug: "ilsa-vane", name: "Ilsa Marrow" }],
+      });
+      await rw.run("update_lore_article", {
+        articleSlug: article.data.slug,
+        content: "Flown by [[Ilsa Marrow]] at night.",
+      });
+
+      expect(
+        await refused("undo_change", { entryId: out.historyEntryId }),
+      ).toEqual({
+        error:
+          "This rename can't be undone: \"The Crossing\" changed after the rename, so its links can't be put back safely. Undo that change first.",
+      });
+    });
+
     it("refuses to undo a call when one of its records changed afterwards", async () => {
       const out = await write<Change>("entities", {
         create: [
@@ -568,7 +936,7 @@ describe("MCP write, delete, and history tools (integration)", () => {
         await refused("undo_change", { entryId: out.historyEntryId }),
       ).toEqual({
         error:
-          'This batch can\'t be undone: "Oren" changed after the batch. Undo that change first.',
+          'This change can\'t be undone: "Oren" changed after it. Undo that change first.',
       });
       expect(await prisma.entity.count({ where: { projectId } })).toBe(2);
     });

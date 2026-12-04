@@ -146,6 +146,8 @@ const LONGEST_TRANSACTION_MS = Math.max(
 /** The operation a batch records into; its id is set by the first entry. */
 interface BatchOperation {
   id: string | undefined;
+  /** The batch took the project's rename lock before any write. */
+  renameLocked: boolean;
 }
 
 @Injectable()
@@ -192,21 +194,29 @@ export class AuditLedgerService {
    * nothing is saved. Resolves to work's result and the batch's history entry
    * (null when the batch changed nothing).
    *
-   * The batch takes the project's rename lock first, so a rename inside it
-   * never waits for the lock while holding record locks.
+   * With lockRenames, the batch takes the project's rename lock first, so a
+   * rename inside it never waits for the lock while holding record locks.
+   * Callers set it when the work may rename a record whose references are
+   * rewritten; without it, batches and renames in a project don't queue
+   * behind each other, and a rename the caller didn't foresee takes the lock
+   * when it happens, as a single write does.
    */
   async batch<T>(
     projectId: string,
     audit: AuditContext,
     work: () => Promise<T>,
+    options: { lockRenames: boolean },
   ): Promise<{ result: T; historyEntryId: string | null }> {
     if (this.batches.getStore()) {
       throw new Error("A batch can't run inside another batch.");
     }
     const touchedProjects = new Set<string>();
-    const operation: BatchOperation = { id: undefined };
+    const operation: BatchOperation = {
+      id: undefined,
+      renameLocked: options.lockRenames,
+    };
     const result = await this.prisma.runInSharedTransaction(async (tx) => {
-      await lockRenames(tx, projectId);
+      if (options.lockRenames) await lockRenames(tx, projectId);
       const ledger = this.writer(tx, audit, touchedProjects, operation);
       return this.batches.run({ tx, ledger }, work);
     }, BATCH_TRANSACTION_OPTIONS);
@@ -229,7 +239,7 @@ export class AuditLedgerService {
     // rewrite the references that used the old name.
     const priorNames = new Map<string, string | null>();
     // Whether this transaction holds the project's rename lock.
-    let renameLocked = batch !== null;
+    let renameLocked = batch?.renameLocked ?? false;
     // The last entry recorded for each record, keyed "Model:id".
     const recordedEntries = new Map<string, string>();
 
@@ -596,7 +606,7 @@ export class AuditLedgerService {
         entry.operationId === entry.id ? entry.id : null,
         null,
       );
-      const kind = operationKind(entry);
+      const kind = operationKind(entry, group);
       for (const member of group) {
         assertUndoable(member);
         await assertNoLaterChange(tx, member, entry.id, {
@@ -883,10 +893,6 @@ async function assertNoLaterChange(
       throw new ConflictException(
         `This rename can't be undone: ${member.name ?? "a record it updated"} changed after the rename, so its links can't be put back safely. Undo that change first.`,
       );
-    case "batch":
-      throw new ConflictException(
-        `This batch can't be undone: ${member.name ?? "a record it changed"} changed after the batch. Undo that change first.`,
-      );
     case "other":
       throw new ConflictException(
         `This change can't be undone: ${member.name ?? "a record it changed"} changed after it. Undo that change first.`,
@@ -894,24 +900,32 @@ async function assertNoLaterChange(
   }
 }
 
-type OperationKind = "rename" | "batch" | "other";
+type OperationKind = "rename" | "other";
 
 /**
- * What opened an operation: an MCP write call, a rename (its reference rewrites
- * follow it), or another multi-record change such as moving an era.
+ * What an operation is, for its undo's conflict message: a rename and the
+ * reference rewrites that follow it, or another multi-record change such as
+ * an era move or an MCP write call. An MCP call whose only change is a
+ * rename (its other entries are the rewrites) counts as a rename.
  */
-function operationKind(opener: EntryRow): OperationKind {
-  if (opener.batch) return "batch";
-  const nameIn = (data: unknown) => {
-    const view = data as Record<string, unknown> | null;
-    const name = view?.name ?? view?.title;
-    return typeof name === "string" ? referenceKey(name) : null;
-  };
-  const renamed =
-    opener.operation === "UPDATE" &&
-    isRenameableModel(opener.targetModel) &&
-    nameIn(opener.beforeData) !== nameIn(opener.afterData);
-  return renamed ? "rename" : "other";
+function operationKind(opener: EntryRow, members: EntryRow[]): OperationKind {
+  const isRename = (entry: EntryRow) =>
+    entry.operation === "UPDATE" &&
+    isRenameableModel(entry.targetModel) &&
+    nameIn(entry.beforeData) !== nameIn(entry.afterData);
+  if (!isRename(opener)) return "other";
+  if (!opener.batch) return "rename";
+  // In an MCP call, every other entry must be a rewrite: an update that
+  // renames nothing.
+  return members.every((m) => m.operation === "UPDATE" && !isRename(m))
+    ? "rename"
+    : "other";
+}
+
+function nameIn(data: unknown): string | null {
+  const view = data as Record<string, unknown> | null;
+  const name = view?.name ?? view?.title;
+  return typeof name === "string" ? referenceKey(name) : null;
 }
 
 /** Reverses one entry: appends its UNDO entry, claims it, and restores. */

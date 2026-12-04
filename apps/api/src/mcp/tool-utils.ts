@@ -1,5 +1,9 @@
 import { HttpException, Logger } from "@nestjs/common";
-import type { McpServer, ToolAnnotations } from "@modelcontextprotocol/server";
+import type {
+  McpServer,
+  StandardSchemaWithJSON,
+  ToolAnnotations,
+} from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { McpAuthContext } from "../oauth/oauth.types";
 import type { ReferencesService } from "../references/references.service";
@@ -148,6 +152,27 @@ export interface ToolOptions<S extends z.ZodObject<z.ZodRawShape>> {
   references?: SourceModel;
   /** The tool reads a record of this kind; its result gets `linkedFrom`. */
   linkedFrom?: TargetModel;
+  /**
+   * The handler validates its own arguments, so it can report problems in
+   * its own error shape. The SDK then advertises the input schema but passes
+   * the arguments through unchecked, and the handler gets them raw.
+   */
+  checksInput?: boolean;
+}
+
+/**
+ * The schema's JSON Schema for tools/list, with a validator that accepts any
+ * arguments, for tools that validate in their handler (see checksInput).
+ */
+function advertiseOnly(schema: z.ZodType): StandardSchemaWithJSON {
+  return {
+    "~standard": {
+      version: 1,
+      vendor: "loreum",
+      validate: (value: unknown) => ({ value }),
+      jsonSchema: schema["~standard"].jsonSchema,
+    },
+  };
 }
 
 export interface OperationOptions<S extends z.ZodObject<z.ZodRawShape>> {
@@ -219,7 +244,7 @@ export class ToolRegistrar {
           opts.description +
           (opts.references ? REFERENCE_SYNTAX : "") +
           (opts.linkedFrom ? LINKED_FROM_NOTE : ""),
-        inputSchema: opts.input,
+        inputSchema: opts.checksInput ? advertiseOnly(opts.input) : opts.input,
         annotations,
       },
       (async (args: z.infer<S>) => {

@@ -1,4 +1,4 @@
-import { BadRequestException, Logger } from "@nestjs/common";
+import { Logger } from "@nestjs/common";
 import { z } from "zod";
 import { AuditLedgerService } from "../../audit/audit-ledger.service";
 import { auditContextFromMcp } from "../../audit/audit.types";
@@ -13,8 +13,38 @@ import {
   toolErrorMessage,
 } from "../tool-utils";
 
-/** The most items one list in a write tool call, or the delete tool, takes. */
+/** The most changes one write or delete call makes, across all its lists. */
 export const MAX_ITEMS = 100;
+
+/**
+ * Kinds of record a call can rename and then refer to again. A call that
+ * renames one refuses a later reference by the old slug or name, which would
+ * otherwise fail or, for lore categories, create a second category.
+ */
+type RenamedKind =
+  | "entity"
+  | "era"
+  | "work"
+  | "plotline"
+  | "lore_article"
+  | "lore_category"
+  | "tag"
+  | "entity_type";
+
+const RENAMED_LABEL: Record<RenamedKind, string> = {
+  entity: "Entity",
+  era: "Era",
+  work: "Work",
+  plotline: "Plotline",
+  lore_article: "Lore article",
+  lore_category: "Lore category",
+  tag: "Tag",
+  entity_type: "Entity type",
+};
+
+/** Lore categories match ignoring case; slugs and tag names match exactly. */
+const matchKey = (kind: RenamedKind, value: string) =>
+  kind === "lore_category" ? value.trim().toLowerCase() : value;
 
 /**
  * One property of a resource tool: a list of items for an operation, or, for
@@ -24,6 +54,20 @@ interface Step {
   key: string;
   operation: string;
   single?: boolean;
+  /**
+   * The item field that renames a record whose references are rewritten
+   * (Entity, LoreArticle, TimelineEvent, ItemType). A call with one takes
+   * the world's rename lock.
+   */
+  renameField?: string;
+  /** The item renames a record: its old slug or name, and the new one. */
+  renames?: {
+    kind: RenamedKind;
+    from: string;
+    to: { result: string } | { arg: string };
+  };
+  /** Item fields that refer to records of a kind (a string or a list). */
+  refers?: { kind: RenamedKind; fields: string[] }[];
 }
 
 interface ResourceTool {
@@ -35,11 +79,13 @@ interface ResourceTool {
   steps: Step[];
 }
 
+const SLUG_SOURCES =
+  "Take slugs and ids from list, search, and get results, or from the results of an earlier call; don't guess them.";
+
 /**
  * The write tools, one per kind of record people edit together. Each runs a
- * call's lists in the order given here, so a call can create a record and
- * then use it (an era before the events placed in it, a work before its
- * chapters).
+ * call's lists in the order given here, so a container comes before what it
+ * holds (an era before events, a work before its chapters).
  */
 export const RESOURCE_TOOLS: ResourceTool[] = [
   {
@@ -49,8 +95,20 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
       "Create and edit the characters, locations, organizations, and items of this world, including their other names, statuses over time, tags, custom field values, and organization memberships. Check with search_project before creating, to avoid duplicates. To remove an entity or a membership, use the delete tool.",
     steps: [
       { key: "create", operation: "create_entity" },
-      { key: "update", operation: "update_entity" },
-      { key: "add_members", operation: "add_org_member" },
+      {
+        key: "update",
+        operation: "update_entity",
+        renameField: "name",
+        renames: { kind: "entity", from: "entitySlug", to: { result: "slug" } },
+        refers: [{ kind: "entity", fields: ["entitySlug"] }],
+      },
+      {
+        key: "add_members",
+        operation: "add_org_member",
+        refers: [
+          { kind: "entity", fields: ["organizationSlug", "characterSlug"] },
+        ],
+      },
     ],
   },
   {
@@ -67,13 +125,31 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
     name: "timeline",
     title: "Create and edit timeline events and eras",
     description:
-      "Create and edit timeline events and the eras that group them, and move an era with its events. Eras run first, so one call can create an era and place events in it by its slug (the era's name in lowercase with hyphens, which create_eras returns). Read get_project's timeline.dateGuide for the date fields this world's calendar uses. To remove an event or era, use the delete tool.",
+      "Create and edit timeline events and the eras that group them, and move an era with its events. Read get_project's timeline.dateGuide for the date fields this world's calendar uses. To remove an event or era, use the delete tool.",
     steps: [
       { key: "create_eras", operation: "create_era" },
-      { key: "update_eras", operation: "update_era" },
-      { key: "shift_eras", operation: "shift_era" },
-      { key: "create_events", operation: "create_timeline_event" },
-      { key: "update_events", operation: "update_timeline_event" },
+      {
+        key: "update_eras",
+        operation: "update_era",
+        renames: { kind: "era", from: "eraSlug", to: { result: "slug" } },
+        refers: [{ kind: "era", fields: ["eraSlug"] }],
+      },
+      {
+        key: "shift_eras",
+        operation: "shift_era",
+        refers: [{ kind: "era", fields: ["eraSlug"] }],
+      },
+      {
+        key: "create_events",
+        operation: "create_timeline_event",
+        refers: [{ kind: "era", fields: ["eraSlug"] }],
+      },
+      {
+        key: "update_events",
+        operation: "update_timeline_event",
+        renameField: "name",
+        refers: [{ kind: "era", fields: ["eraSlug"] }],
+      },
     ],
   },
   {
@@ -83,36 +159,107 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
       "Create and edit lore articles and the categories that file them in the lore index. To remove an article or category, use the delete tool.",
     steps: [
       { key: "create_categories", operation: "create_lore_category" },
-      { key: "update_categories", operation: "update_lore_category" },
+      {
+        key: "update_categories",
+        operation: "update_lore_category",
+        renames: {
+          kind: "lore_category",
+          from: "category",
+          to: { arg: "name" },
+        },
+        refers: [{ kind: "lore_category", fields: ["category"] }],
+      },
       {
         key: "reorder_categories",
         operation: "reorder_lore_categories",
         single: true,
+        refers: [{ kind: "lore_category", fields: ["categories"] }],
       },
-      { key: "create_articles", operation: "create_lore_article" },
-      { key: "update_articles", operation: "update_lore_article" },
+      {
+        key: "create_articles",
+        operation: "create_lore_article",
+        refers: [
+          { kind: "lore_category", fields: ["category"] },
+          { kind: "lore_article", fields: ["parentArticleSlug"] },
+        ],
+      },
+      {
+        key: "update_articles",
+        operation: "update_lore_article",
+        renameField: "title",
+        renames: {
+          kind: "lore_article",
+          from: "articleSlug",
+          to: { result: "slug" },
+        },
+        refers: [
+          { kind: "lore_category", fields: ["category"] },
+          {
+            kind: "lore_article",
+            fields: ["articleSlug", "parentArticleSlug"],
+          },
+        ],
+      },
     ],
   },
   {
     name: "story",
     title: "Create and edit the storyboard",
     description:
-      "Create and edit the storyboard: plotlines and their plot points, and works with their chapters, scenes, and scene prose (the manuscript). Works and plotlines run before what they contain, so one call can create a work and its chapters by the work's slug (its title in lowercase with hyphens). Chapters and scenes need ids, so create a chapter before adding its scenes in a later call. To remove any of these, use the delete tool.",
+      "Create and edit the storyboard: plotlines and their plot points, and works with their chapters, scenes, and scene prose (the manuscript). Works and plotlines run before what they contain. Chapters and scenes are addressed by id, so add scenes to a new chapter in a later call, once you have its id. To remove any of these, use the delete tool.",
     steps: [
       { key: "create_plotlines", operation: "create_plotline" },
-      { key: "update_plotlines", operation: "update_plotline" },
+      {
+        key: "update_plotlines",
+        operation: "update_plotline",
+        renames: {
+          kind: "plotline",
+          from: "plotlineSlug",
+          to: { result: "slug" },
+        },
+        refers: [{ kind: "plotline", fields: ["plotlineSlug"] }],
+      },
       { key: "create_works", operation: "create_work" },
-      { key: "update_works", operation: "update_work" },
-      { key: "create_chapters", operation: "create_chapter" },
+      {
+        key: "update_works",
+        operation: "update_work",
+        renames: { kind: "work", from: "workSlug", to: { result: "slug" } },
+        refers: [{ kind: "work", fields: ["workSlug"] }],
+      },
+      {
+        key: "create_chapters",
+        operation: "create_chapter",
+        refers: [{ kind: "work", fields: ["workSlug"] }],
+      },
       { key: "update_chapters", operation: "update_chapter" },
-      { key: "reorder_chapters", operation: "reorder_chapters" },
-      { key: "create_scenes", operation: "create_scene" },
-      { key: "update_scenes", operation: "update_scene" },
+      {
+        key: "reorder_chapters",
+        operation: "reorder_chapters",
+        refers: [{ kind: "work", fields: ["workSlug"] }],
+      },
+      {
+        key: "create_scenes",
+        operation: "create_scene",
+        refers: [{ kind: "plotline", fields: ["plotlineSlug"] }],
+      },
+      {
+        key: "update_scenes",
+        operation: "update_scene",
+        refers: [{ kind: "plotline", fields: ["plotlineSlug"] }],
+      },
       { key: "reorder_scenes", operation: "reorder_scenes" },
       { key: "write_manuscripts", operation: "write_scene_manuscript" },
-      { key: "create_plot_points", operation: "create_plot_point" },
+      {
+        key: "create_plot_points",
+        operation: "create_plot_point",
+        refers: [{ kind: "plotline", fields: ["plotlineSlug"] }],
+      },
       { key: "update_plot_points", operation: "update_plot_point" },
-      { key: "reorder_plot_points", operation: "reorder_plot_points" },
+      {
+        key: "reorder_plot_points",
+        operation: "reorder_plot_points",
+        refers: [{ kind: "plotline", fields: ["plotlineSlug"] }],
+      },
     ],
   },
   {
@@ -122,7 +269,12 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
       "Create tags and rename or recolor them. Entities and lore articles also create missing tags when you name them in their tags field, so you only need this tool for a tag nothing has yet or to change one. To remove a tag, use the delete tool.",
     steps: [
       { key: "create", operation: "create_tag" },
-      { key: "update", operation: "update_tag" },
+      {
+        key: "update",
+        operation: "update_tag",
+        renames: { kind: "tag", from: "tag", to: { arg: "name" } },
+        refers: [{ kind: "tag", fields: ["tag"] }],
+      },
     ],
   },
   {
@@ -132,7 +284,13 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
       "Create and edit custom entity types (kinds of item, such as Weapons or Starships, with their own fields), and set the color and custom fields of the built-in CHARACTER, LOCATION, and ORGANIZATION types. To remove a custom type, use the delete tool.",
     steps: [
       { key: "create", operation: "create_entity_type" },
-      { key: "update", operation: "update_entity_type" },
+      {
+        key: "update",
+        operation: "update_entity_type",
+        renameField: "name",
+        renames: { kind: "entity_type", from: "slug", to: { result: "slug" } },
+        refers: [{ kind: "entity_type", fields: ["slug"] }],
+      },
       {
         key: "set_built_in_colors",
         operation: "update_built_in_type_color",
@@ -286,6 +444,11 @@ const ITEM_FIELDS: (keyof DeleteItem)[] = [
   "moveTo",
 ];
 
+const RUN_NOTE = `Everything in one call is one change: either all of it is saved or, when anything fails, none of it is, and it is one entry in the world's history, so undo_change with the returned historyEntryId undoes all of it. One call makes at most ${MAX_ITEMS} changes across all its lists.`;
+
+const ERROR_NOTE =
+  'A refused call returns {error, failed}: error reads "<list>[<index>] failed, so nothing was saved: <reason>", and failed is {list, index}; index starts at 0 and is left out for single objects and for problems with the call as a whole.';
+
 const DELETE_DESCRIPTION = `Delete records of any kind, 1 to ${MAX_ITEMS} in one call. Confirm with the user before deleting. Each item names its kind and the record:
 - entity (slug): also removes its relationships, tag links, gallery, other names, memberships, and links to events, lore, plot points, and scenes; child organizations become top-level.
 - entity_type (slug): a custom type. If it still holds entities, set entities to "move" with moveTo (another type's slug), or to "delete" to delete them too; check get_entity_type_deletion_impact first.
@@ -293,7 +456,7 @@ const DELETE_DESCRIPTION = `Delete records of any kind, 1 to ${MAX_ITEMS} in one
 - relationship (id).
 - org_member (slug of the organization, characterSlug): takes a character out of an organization; both entities are kept.
 - gallery_image (slug of the entity, id of the image): the first remaining image becomes the profile image if this was it.
-- timeline_event (id): linked scenes and plot points are kept but unlinked.
+- timeline_event (id): linked scenes and plot points are kept but unlinked; an entity's other name whose period starts or ends at it becomes open-ended at that end; status changes at it keep their date and are marked needsEvent until they get a new event.
 - era (slug): its events are kept with their dates.
 - lore_article (slug): sub-articles become top-level.
 - lore_category (name): its articles become uncategorized.
@@ -302,31 +465,68 @@ const DELETE_DESCRIPTION = `Delete records of any kind, 1 to ${MAX_ITEMS} in one
 - work (slug): with its chapters, scenes, and their prose.
 - chapter (id): with its scenes and their prose.
 - scene (id): with its prose.
-Either every item is deleted or, when one fails, nothing is; the error names the item's index (from 0). The call is one entry in the world's history, so undo_change with the returned historyEntryId restores everything it deleted, with its links. Returns {historyEntryId, results}.`;
+${SLUG_SOURCES} Either every item is deleted or, when one fails, nothing is. The call is one entry in the world's history, so undo_change with the returned historyEntryId restores everything it deleted, with its links. Returns {historyEntryId, results}. ${ERROR_NOTE}`;
 
-/** A failed item; the call's transaction rolls back when it's thrown. */
-class ItemFailed extends Error {
+/** Why a call was refused; nothing has been saved when it's thrown. */
+class CallRefused extends Error {
   constructor(
-    /** Where the item is, such as "update[2]" or "project". */
+    /** Where the problem is: "update[2]", "project", or the tool's name. */
     readonly at: string,
     readonly reason: string,
-    readonly position: { list: string; index?: number },
+    readonly position?: { list: string; index?: number },
   ) {
     super(reason);
   }
 }
 
-/** One list of a call; each item names the operation that runs it. */
+function refusedResult(err: CallRefused) {
+  return errorResult({
+    error: `${err.at} failed, so nothing was saved: ${err.reason}`,
+    ...(err.position && { failed: err.position }),
+  });
+}
+
+/** One item of a call: the operation that runs it and its arguments. */
+interface PlannedItem {
+  operation: Operation;
+  args: Record<string, unknown>;
+  step?: Step;
+}
+
+/** One list of a call. */
 interface Planned {
   list: string;
   single: boolean;
-  items: { operation: Operation; args: Record<string, unknown> }[];
+  items: PlannedItem[];
+}
+
+/** A refusal naming an item of a call's list. */
+function itemRefused(step: Planned, index: number, reason: string) {
+  return step.single
+    ? new CallRefused(step.list, reason, { list: step.list })
+    : new CallRefused(`${step.list}[${index}]`, reason, {
+        list: step.list,
+        index,
+      });
+}
+
+/** The values of an item's fields that refer to records of a kind. */
+function referencedValues(args: Record<string, unknown>, fields: string[]) {
+  return fields.flatMap((field) => {
+    const value = args[field];
+    if (typeof value === "string") return [value];
+    if (Array.isArray(value))
+      return value.filter((v): v is string => typeof v === "string");
+    return [];
+  });
 }
 
 /**
  * Runs a call's items in order as one ledger batch: one transaction, one
- * history operation that undo_change reverses whole, and the ledger's
- * limits on batches. Nothing is saved when an item fails.
+ * history operation that undo_change reverses whole, and the ledger's limits
+ * on batches. Nothing is saved when an item fails. The world's rename lock
+ * is taken only when an item may rename a record whose references are
+ * rewritten, so other writes to the world don't queue behind each other.
  */
 async function runPlan(
   plan: Planned[],
@@ -334,6 +534,16 @@ async function runPlan(
   ctx: McpAuthContext,
   logger: Logger,
 ) {
+  const lockRenames = plan.some((step) =>
+    step.items.some(
+      (item) =>
+        item.step?.renameField !== undefined &&
+        item.args[item.step.renameField] !== undefined,
+    ),
+  );
+  // Old slug or name to new, per kind, for renames made earlier in the call.
+  const renamed = new Map<string, string>();
+
   const { result: outputs, historyEntryId } = await ledger.batch(
     ctx.projectId,
     auditContextFromMcp(ctx),
@@ -342,16 +552,51 @@ async function runPlan(
       for (const step of plan) {
         const results: unknown[] = [];
         for (const [index, item] of step.items.entries()) {
+          for (const { kind, fields } of item.step?.refers ?? []) {
+            for (const value of referencedValues(item.args, fields)) {
+              const now = renamed.get(`${kind}:${matchKey(kind, value)}`);
+              if (now !== undefined) {
+                throw itemRefused(
+                  step,
+                  index,
+                  `${RENAMED_LABEL[kind]} "${value}" was renamed to "${now}" earlier in this call; use "${now}".`,
+                );
+              }
+            }
+          }
+          let output: unknown;
           try {
-            results.push(await item.operation.run(item.args));
+            output = await item.operation.run(item.args);
           } catch (err) {
-            throw failure(step, index, toolErrorMessage(err, logger));
+            throw itemRefused(step, index, toolErrorMessage(err, logger));
+          }
+          results.push(output);
+          const renames = item.step?.renames;
+          if (renames) {
+            const from = item.args[renames.from];
+            const to =
+              "result" in renames.to
+                ? (output as Record<string, unknown> | null)?.[
+                    renames.to.result
+                  ]
+                : item.args[renames.to.arg];
+            if (
+              typeof from === "string" &&
+              typeof to === "string" &&
+              matchKey(renames.kind, from) !== matchKey(renames.kind, to)
+            ) {
+              renamed.set(
+                `${renames.kind}:${matchKey(renames.kind, from)}`,
+                to,
+              );
+            }
           }
         }
         done.push(results);
       }
       return done;
     },
+    { lockRenames },
   );
 
   // Committed: add the reference report to each result that writes text.
@@ -367,20 +612,65 @@ async function runPlan(
   return { historyEntryId, results };
 }
 
-function failure(step: Planned, index: number, reason: string): ItemFailed {
-  return step.single
-    ? new ItemFailed(step.list, reason, { list: step.list })
-    : new ItemFailed(`${step.list}[${index}]`, reason, {
-        list: step.list,
-        index,
-      });
+/** Readable zod problems, with paths relative to the item. */
+function describeIssues(issues: z.core.$ZodIssue[], skip: number): string {
+  return issues
+    .map((issue) => {
+      const path = issue.path.slice(skip).join(".");
+      return path ? `${path}: ${issue.message}` : issue.message;
+    })
+    .join("; ");
 }
 
-function failedResult(err: ItemFailed) {
-  return errorResult({
-    error: `${err.at} failed, so nothing was saved: ${err.reason}`,
-    failed: err.position,
+/**
+ * Validates a call's arguments against the tool's schema and reports the
+ * first failing list item, or the problem with the call itself, in the
+ * tools' error shape.
+ */
+function parseCall<S extends z.ZodType>(
+  tool: string,
+  schema: S,
+  args: unknown,
+  single: (list: string) => boolean,
+): z.infer<S> {
+  const parsed = schema.safeParse(args ?? {});
+  if (parsed.success) return parsed.data;
+  const issues = parsed.error.issues;
+  const first = issues[0]!;
+  const [list, index] = first.path;
+  if (typeof list !== "string") {
+    throw new CallRefused(tool, describeIssues(issues, 0));
+  }
+  if (single(list) || typeof index !== "number") {
+    const own = issues.filter((i) => i.path[0] === list);
+    return refuse(list, { list }, describeIssues(own, 1));
+  }
+  const own = issues.filter((i) => i.path[0] === list && i.path[1] === index);
+  return refuse(`${list}[${index}]`, { list, index }, describeIssues(own, 2));
+}
+
+function refuse(
+  at: string,
+  position: { list: string; index?: number },
+  reason: string,
+): never {
+  throw new CallRefused(at, reason, position);
+}
+
+/** A strict object: an unknown key is refused, naming the known ones. */
+function strictWithKeys<T extends z.ZodRawShape>(shape: T, what: string) {
+  const known = Object.keys(shape).join(", ");
+  return z.strictObject(shape, {
+    error: (issue) =>
+      issue.code === "unrecognized_keys"
+        ? `unknown ${what} ${issue.keys.map((k) => `"${k}"`).join(", ")}; known: ${known}`
+        : undefined,
   });
+}
+
+/** An operation's input as a list item: unknown fields are refused too. */
+function strictItem(input: z.ZodObject<z.ZodRawShape>) {
+  return input.strict();
 }
 
 /**
@@ -406,52 +696,69 @@ export function registerWriteTools(
   }
 
   for (const tool of RESOURCE_TOOLS) {
-    const operations = tool.steps.map((step) => ({
-      ...step,
+    const steps = tool.steps.map((step) => ({
+      step,
       operation: reg.operationNamed(step.operation),
     }));
     const shape = Object.fromEntries(
-      operations.map(({ key, single, operation }) => [
-        key,
-        (single
-          ? operation.input
-          : z.array(operation.input).min(1).max(MAX_ITEMS)
+      steps.map(({ step, operation }) => [
+        step.key,
+        (step.single
+          ? strictItem(operation.input)
+          : z.array(strictItem(operation.input)).min(1).max(MAX_ITEMS)
         )
           .optional()
           .describe(operation.description),
       ]),
     );
-    const keys = operations.map((o) => o.key);
-    const writesText = operations.some((o) => o.operation.references);
+    const input = strictWithKeys(shape, "list");
+    const keys = steps.map(({ step }) => step.key);
+    const isSingle = (list: string) =>
+      steps.some(({ step }) => step.key === list && step.single);
+    const writesText = steps.some(({ operation }) => operation.references);
+    const renamesSomething = tool.steps.some((step) => step.renames);
 
     reg.tool(
       tool.name,
       {
         title: tool.title,
-        description: `${tool.description} Send only the lists you need. They run in this order: ${keys.join(", ")}. Everything in one call is one change: either all of it is saved or, when an item fails, none of it is, and it is one entry in the world's history, so undo_change with the returned historyEntryId undoes all of it. Returns {historyEntryId, results}, with results under the same keys and in the same order as your items. An error names the failing list and item index (from 0).${writesText ? REFERENCE_SYNTAX : ""}`,
+        description: `${tool.description} ${SLUG_SOURCES} Send only the lists you need. They run in this order: ${keys.join(", ")}.${renamesSomething ? " After a list renames a record, later items in the same call must use its new slug or name; the old one is refused." : ""} ${RUN_NOTE} Returns {historyEntryId, results}, with results under the same keys and in the same order as your items. ${ERROR_NOTE}${writesText ? REFERENCE_SYNTAX : ""}`,
         access: "write",
-        input: z.object(shape),
+        checksInput: true,
+        input,
       },
-      async (args) => {
-        const plan: Planned[] = operations
-          .filter(({ key }) => args[key] !== undefined)
-          .map(({ key, single, operation }) => ({
-            list: key,
-            single: Boolean(single),
-            items: (single
-              ? [args[key] as Record<string, unknown>]
-              : (args[key] as Record<string, unknown>[])
-            ).map((item) => ({ operation, args: item })),
-          }));
-        if (!plan.length) {
-          throw new BadRequestException(
-            `Send at least one of: ${keys.join(", ")}.`,
-          );
-        }
+      async (raw) => {
         try {
+          const args = parseCall(tool.name, input, raw, isSingle) as Record<
+            string,
+            unknown
+          >;
+          const plan: Planned[] = steps
+            .filter(({ step }) => args[step.key] !== undefined)
+            .map(({ step, operation }) => ({
+              list: step.key,
+              single: Boolean(step.single),
+              items: (step.single
+                ? [args[step.key] as Record<string, unknown>]
+                : (args[step.key] as Record<string, unknown>[])
+              ).map((item) => ({ operation, args: item, step })),
+            }));
+          if (!plan.length) {
+            throw new CallRefused(
+              tool.name,
+              `send at least one of: ${keys.join(", ")}`,
+            );
+          }
+          const total = plan.reduce((n, step) => n + step.items.length, 0);
+          if (total > MAX_ITEMS) {
+            throw new CallRefused(
+              tool.name,
+              `${total} changes is more than the ${MAX_ITEMS} one call can make; split them across calls`,
+            );
+          }
           return await runPlan(plan, ledger, ctx, logger);
         } catch (err) {
-          if (err instanceof ItemFailed) return failedResult(err);
+          if (err instanceof CallRefused) return refusedResult(err);
           throw err;
         }
       },
@@ -459,6 +766,55 @@ export function registerWriteTools(
   }
 
   const kinds = Object.keys(DELETE_KINDS) as [string, ...string[]];
+  const deleteItem = strictWithKeys(
+    {
+      kind: z.enum(kinds).describe("What kind of record to delete"),
+      slug: z
+        .string()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe(
+          "Slug, for entity, entity_type, era, lore_article, plotline, and work; the entity's slug for gallery_image and the organization's for org_member",
+        ),
+      id: z
+        .string()
+        .min(1)
+        .max(64)
+        .optional()
+        .describe(
+          "Id, for relationship, timeline_event, plot_point, chapter, and scene; the image's id for gallery_image",
+        ),
+      name: z
+        .string()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe("Name, for tag (exact) and lore_category"),
+      characterSlug: z
+        .string()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe("org_member only: the character's slug"),
+      entities: z
+        .enum(["move", "delete"])
+        .optional()
+        .describe("entity_type only: what happens to the entities it holds"),
+      moveTo: z
+        .string()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe("entity_type only: the type slug to move them to"),
+    },
+    "field",
+  );
+  const deleteInput = strictWithKeys(
+    { items: z.array(deleteItem).min(1).max(MAX_ITEMS) },
+    "property",
+  );
+
   reg.tool(
     "delete",
     {
@@ -466,58 +822,15 @@ export function registerWriteTools(
       description: DELETE_DESCRIPTION,
       access: "write",
       destructive: true,
-      input: z.object({
-        items: z
-          .array(
-            z.object({
-              kind: z.enum(kinds).describe("What kind of record to delete"),
-              slug: z
-                .string()
-                .min(1)
-                .max(200)
-                .optional()
-                .describe(
-                  "Slug, for entity, entity_type, era, lore_article, plotline, and work; the entity's slug for gallery_image and the organization's for org_member",
-                ),
-              id: z
-                .string()
-                .min(1)
-                .max(64)
-                .optional()
-                .describe(
-                  "Id, for relationship, timeline_event, plot_point, chapter, and scene; the image's id for gallery_image",
-                ),
-              name: z
-                .string()
-                .min(1)
-                .max(200)
-                .optional()
-                .describe("Name, for tag (exact) and lore_category"),
-              characterSlug: z
-                .string()
-                .min(1)
-                .max(200)
-                .optional()
-                .describe("org_member only: the character's slug"),
-              entities: z
-                .enum(["move", "delete"])
-                .optional()
-                .describe(
-                  "entity_type only: what happens to the entities it holds",
-                ),
-              moveTo: z
-                .string()
-                .optional()
-                .describe("entity_type only: the type slug to move them to"),
-            }),
-          )
-          .min(1)
-          .max(MAX_ITEMS),
-      }),
+      checksInput: true,
+      input: deleteInput,
     },
-    async ({ items }) => {
+    async (raw) => {
       try {
-        const planned = items.map((item, index) => {
+        const { items } = parseCall("delete", deleteInput, raw, () => false);
+        const planned = items.map((item, index): PlannedItem => {
+          const at = (reason: string) =>
+            refuse(`items[${index}]`, { list: "items", index }, reason);
           const kind = DELETE_KINDS[item.kind]!;
           const allowed = new Set([...kind.needs, ...(kind.accepts ?? [])]);
           const missing = kind.needs.filter((field) => !item[field]);
@@ -525,8 +838,7 @@ export function registerWriteTools(
             (field) => item[field] !== undefined && !allowed.has(field),
           );
           if (missing.length || extra.length) {
-            throw new ItemFailed(
-              `items[${index}]`,
+            at(
               [
                 `${item.kind} items take ${[...allowed].join(", ")}`,
                 ...(missing.length ? [`missing ${missing.join(", ")}`] : []),
@@ -534,13 +846,13 @@ export function registerWriteTools(
                   ? [`${item.kind} items don't take ${extra.join(", ")}`]
                   : []),
               ].join("; "),
-              { list: "items", index },
             );
           }
-          return {
-            operation: reg.operationNamed(kind.operation),
-            args: kind.args(item),
-          };
+          const operation = reg.operationNamed(kind.operation);
+          // The operation's own rules, such as tag name limits, apply too.
+          const args = operation.input.safeParse(kind.args(item));
+          if (!args.success) at(describeIssues(args.error.issues, 0));
+          return { operation, args: args.data as Record<string, unknown> };
         });
         const { historyEntryId, results } = await runPlan(
           [{ list: "items", single: false, items: planned }],
@@ -550,7 +862,7 @@ export function registerWriteTools(
         );
         return { historyEntryId, results: results.items };
       } catch (err) {
-        if (err instanceof ItemFailed) return failedResult(err);
+        if (err instanceof CallRefused) return refusedResult(err);
         throw err;
       }
     },
