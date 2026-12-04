@@ -2,9 +2,15 @@
 
 ## Unreleased
 
+## [0.7.0] - 2026-12-03
+
+AI clients can edit and delete everything they can create, review and undo recent changes, and make many changes in one all-or-nothing step.
+
 ### MCP
 
-- AI clients can edit and delete everything they can create, review and undo changes, and make several changes at once as one undoable step.
+- AI clients can edit and delete everything they can create.
+- AI clients can list recent changes and undo them.
+- AI clients can make many changes in one all-or-nothing step that one undo reverses.
 
 ## [0.6.0] - 2026-12-03
 

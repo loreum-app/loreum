@@ -206,6 +206,12 @@ const phases: RoadmapPhase[] = [
         status: "done",
       },
       {
+        title: "Full MCP write access",
+        description:
+          "AI clients can edit and delete everything they can create, list recent changes and undo them, and make many changes in one all-or-nothing step.",
+        status: "done",
+      },
+      {
         title: "Unsaved changes protection",
         description:
           "Editors save with Save and Cancel, leaving unsaved edits or closing a new-item dialog asks before discarding them, and unsaved edits survive a reload.",
