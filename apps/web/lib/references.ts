@@ -151,9 +151,15 @@ function flush(projectSlug: string) {
   for (const t of targets) qs.append("target", t);
   api<ReferenceResolutions>(`/projects/${projectSlug}/references/resolve?${qs}`)
     .then((result) => {
-      Object.assign(cache.resolved, result);
       const at = Date.now();
-      for (const t of targets) cache.fetched.set(t, { at, generation });
+      for (const t of targets) {
+        // An answer to an older request than the one already applied would
+        // bring back what it replaced.
+        const applied = cache.fetched.get(t);
+        if (applied && applied.generation > generation) continue;
+        if (t in result) cache.resolved[t] = result[t]!;
+        cache.fetched.set(t, { at, generation });
+      }
       if (!cache.expiry) {
         cache.expiry = setTimeout(() => {
           cache.expiry = null;
@@ -183,6 +189,17 @@ function revalidateAll() {
   for (const projectSlug of caches.keys()) revalidateReferences(projectSlug);
 }
 
+// Returning to a tab fires both visibilitychange and focus, in separate
+// tasks; one return should fetch once.
+const RETURN_WINDOW_MS = 1_000;
+let lastReturn = 0;
+function revalidateOnReturn() {
+  const now = Date.now();
+  if (now - lastReturn < RETURN_WINDOW_MS) return;
+  lastReturn = now;
+  revalidateAll();
+}
+
 /** Forgets every cached resolution and timer; for tests. */
 export function resetReferenceCaches() {
   for (const cache of caches.values()) {
@@ -190,14 +207,15 @@ export function resetReferenceCaches() {
     if (cache.expiry) clearTimeout(cache.expiry);
   }
   caches.clear();
+  lastReturn = 0;
 }
 
 // A write the app makes may rename what references point at.
 onWorldWrite(revalidateReferences);
 if (typeof window !== "undefined") {
-  window.addEventListener("focus", revalidateAll);
+  window.addEventListener("focus", revalidateOnReturn);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") revalidateAll();
+    if (document.visibilityState === "visible") revalidateOnReturn();
   });
 }
 

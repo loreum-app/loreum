@@ -1051,7 +1051,7 @@ How a write or delete call runs:
 - **History.** Every ledger entry a call writes shares one `operationId`. The first entry opens it and has `batch: true`; its id is `historyEntryId`. Undoing that entry undoes the whole call, newest change first (entries are ordered by `ledger_entries.sequence`), and is refused when any record the call changed was changed again afterwards.
 - **Annotations.** `delete` and `undo_change` are destructive (`destructiveHint: true`; undoing a create deletes the record). Every other tool sets `destructiveHint: false` explicitly, because MCP clients assume `true` when it is missing.
 
-History tools. `list_history` is offered to every connection, as `GET .../history` answers read-only API keys; `undo_change` and `batch` need a read-write credential:
+History tools. `list_history` is offered to every connection, as `GET .../history` answers read-only API keys; `undo_change` needs a read-write credential:
 
 | Tool           | Input                                                      | Returns                                                                                                                                                  |
 | -------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |

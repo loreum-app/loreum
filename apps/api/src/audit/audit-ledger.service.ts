@@ -306,14 +306,14 @@ export class AuditLedgerService {
   }
 
   /**
-   * Runs a unit of work, a whole transaction, and runs it again when the
-   * database rolled it back because of concurrent work: a deadlock (40P01)
-   * or a serialization failure (40001). Postgres expects such transactions
-   * to be retried. A lock timeout (55P03) goes straight to the caller (see
-   * shouldRerunTransaction). It tries up to
-   * CONFLICT_ATTEMPTS times, pausing briefly with jitter between attempts,
-   * outside any transaction; after the last attempt the error goes to the
-   * caller, which tells the client to try again (see isRetryableConflict).
+   * Runs a unit of work, a whole transaction, and runs it again when
+   * shouldRerunTransaction says the database rolled it back because of
+   * concurrent work: a deadlock (40P01) or a serialization failure (40001),
+   * which Postgres expects to be retried. A lock timeout (55P03) goes
+   * straight to the caller. It tries up to CONFLICT_ATTEMPTS times, pausing
+   * briefly with jitter between attempts, outside any transaction; after the
+   * last attempt the error goes to the caller, which tells the client to try
+   * again (see isRetryableConflict).
    */
   private async retryConflicts<T>(run: () => Promise<T>): Promise<T> {
     for (let attempt = 1; ; attempt++) {
