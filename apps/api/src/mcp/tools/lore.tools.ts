@@ -82,13 +82,11 @@ export function registerLoreTools(
     async () => categories.list(ctx.projectId),
   );
 
-  reg.tool(
+  reg.operation(
     "create_lore_category",
     {
-      title: "Create lore category",
       description:
-        "Create an empty lore category at the end of the lore index order. Names are unique ignoring case. Naming a new category in create_lore_article or update_lore_article also creates it.",
-      access: "write",
+        "Create an empty lore category at the end of the lore index order. Names are unique ignoring case. Naming a new category when creating or updating an article also creates it.",
       input: z.object({
         name: z.string().min(1).max(CATEGORY_NAME_MAX),
       }),
@@ -97,14 +95,11 @@ export function registerLoreTools(
       categories.create(ctx.projectId, name, auditContextFromMcp(ctx)),
   );
 
-  reg.tool(
+  reg.operation(
     "update_lore_category",
     {
-      title: "Rename lore category",
       description:
         "Rename a lore category. Every article filed in it moves with it.",
-      access: "write",
-      idempotent: true,
       input: z.object({
         category: z.string().min(1).describe("Current category name"),
         name: z.string().min(1).max(CATEGORY_NAME_MAX).describe("New name"),
@@ -121,15 +116,11 @@ export function registerLoreTools(
     },
   );
 
-  reg.tool(
+  reg.operation(
     "delete_lore_category",
     {
-      title: "Delete lore category",
       description:
         "Delete a lore category. Its articles are kept and become uncategorized. The delete is recorded in the world's history, and undo_change restores the category and files its articles in it again. Confirm with the user before deleting.",
-      access: "write",
-      destructive: true,
-      idempotent: true,
       input: z.object({
         category: z
           .string()
@@ -148,14 +139,11 @@ export function registerLoreTools(
     },
   );
 
-  reg.tool(
+  reg.operation(
     "reorder_lore_categories",
     {
-      title: "Reorder lore categories",
       description:
         "Set the order of lore categories in the lore index. Pass every category name exactly once, in the new order.",
-      access: "write",
-      idempotent: true,
       input: z.object({
         categories: z
           .array(z.string().min(1))
@@ -214,13 +202,11 @@ export function registerLoreTools(
       shapeArticle(await lore.findBySlug(ctx.projectId, articleSlug)),
   );
 
-  reg.tool(
+  reg.operation(
     "create_lore_article",
     {
-      title: "Create lore article",
       description:
         "Write a new lore article (markdown). Open with a lead paragraph, then use ## and ### headings for sections; the article page builds its contents list from them. Link it to the entities it discusses via entitySlugs so it appears on their pages. Set parentArticleSlug to make it a sub-article of a broader article.",
-      access: "write",
       references: "LoreArticle",
       input: z.object({
         title: referenceSafeName("title", 200),
@@ -253,15 +239,12 @@ export function registerLoreTools(
       ),
   );
 
-  reg.tool(
+  reg.operation(
     "update_lore_article",
     {
-      title: "Update lore article",
       description:
         "Partially update a lore article. Passing content replaces the whole body, so read it first with get_lore_article and send the complete new text. entitySlugs/tags replace the existing sets when provided.",
-      access: "write",
       references: "LoreArticle",
-      idempotent: true,
       input: z.object({
         articleSlug: slugArg("lore article"),
         title: z.string().min(1).max(200).optional(),
@@ -295,15 +278,11 @@ export function registerLoreTools(
       ),
   );
 
-  reg.tool(
+  reg.operation(
     "delete_lore_article",
     {
-      title: "Delete lore article",
       description:
         "Delete a lore article with its entity and tag links. Its sub-articles are kept and become top-level articles. The delete is recorded in the world's history, and undo_change restores the article with its links. Confirm with the user before deleting.",
-      access: "write",
-      destructive: true,
-      idempotent: true,
       input: z.object({ articleSlug: slugArg("lore article") }),
     },
     async ({ articleSlug }) => {

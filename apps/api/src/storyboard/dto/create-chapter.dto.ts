@@ -18,7 +18,7 @@ export class CreateChapterDto implements CreateChapterRequest {
 
   @ApiProperty({ example: 1 })
   @IsInt()
-  @Min(0)
+  @Min(1)
   sequenceNumber!: number;
 
   @ApiPropertyOptional()

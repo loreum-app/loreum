@@ -13,6 +13,24 @@ const RETRYABLE_SQLSTATES = new Set([
 ]);
 
 /**
+ * Whether a whole transaction should simply run again: Postgres rolled it
+ * back for a deadlock or a serialization failure. A lock timeout is not one:
+ * lock_timeout exists to cap a wait, so running the transaction again would
+ * multiply it; the client is told to try again instead (see
+ * isRetryableConflict).
+ */
+export function shouldRerunTransaction(err: unknown): boolean {
+  if (!(err instanceof PrismaClientKnownRequestError)) return false;
+  // P2034: "Transaction failed due to a write conflict or a deadlock".
+  if (err.code === "P2034") return true;
+  const code = field(
+    field(err.meta?.driverAdapterError, "cause"),
+    "originalCode",
+  );
+  return code === "40P01" || code === "40001";
+}
+
+/**
  * Whether a database error means the request collided with concurrent work
  * and was rolled back, so retrying it is safe and likely to succeed.
  */

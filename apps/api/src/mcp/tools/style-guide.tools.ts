@@ -24,14 +24,11 @@ export function registerStyleGuideTools(
     },
   );
 
-  reg.tool(
+  reg.operation(
     "update_style_guide",
     {
-      title: "Update style guide",
       description:
         "Set or update the project's writing style guide. Only the fields you provide are changed; omitted fields keep their current value, and null clears a field. Use this to establish the voice, tone, and conventions for all writing in this world.",
-      access: "write",
-      idempotent: true,
       input: z.object({
         pov: z
           .enum(["first", "second", "third-limited", "third-omniscient"])

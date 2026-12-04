@@ -41,7 +41,7 @@ export function registerHistoryTools(
     {
       title: "List change history",
       description:
-        "Recent changes to this world, newest first, from people in the web app and from AI connections alike: when (at), who (actor), what (operation, record, summary, and the field changes). Filter to one record with targetModel and targetId (e.g. Entity and an entity's id). Entries one action wrote share an operationId (a batch, a rename and the links it rewrote, or an era move); the entry whose id equals its operationId opens the action, and undo_change on it undoes the whole action. batch: true marks the entry that opens a batch. undoneByEntryId is set once an entry has been undone. Page with offset; total counts every matching entry.",
+        "Recent changes to this world, newest first, from people in the web app and from AI connections alike: when (at), who (actor), what (operation, record, summary, and the field changes). Filter to one record with targetModel and targetId (e.g. Entity and an entity's id). Entries one action wrote share an operationId (one write tool call, a rename and the links it rewrote, or an era move); the entry whose id equals its operationId opens the action, and undo_change on it undoes the whole action. batch: true marks the entry that opens a write tool call. undoneByEntryId is set once an entry has been undone. Page with offset; total counts every matching entry.",
       access: "read",
       input: z.object({
         targetModel: z
@@ -81,11 +81,9 @@ export function registerHistoryTools(
     {
       title: "Undo a change",
       description:
-        "Undo one entry of the world's history (an id from list_history, or the historyEntryId a batch returns), as the web app's history page does. Undoing a delete restores the record with its links; undoing a create deletes the record; undoing an update puts the earlier values back. Undoing the entry that opens an action (its id equals its operationId, such as a batch) undoes every change in it. The undo is refused when the record changed after the entry (undo the later change first), when it was already undone, or when the entry can't be undone. The undo is itself recorded in history and returned; it can't be undone in turn. Confirm with the user before undoing changes you didn't make in this conversation.",
+        "Undo one entry of the world's history (an id from list_history, or the historyEntryId a write tool returns), as the web app's history page does. Undoing a delete restores the record with its links; undoing a create deletes the record; undoing an update puts the earlier values back. Undoing the entry that opens an action (its id equals its operationId, such as a write tool call) undoes every change in it. The undo is refused when the record changed after the entry (undo the later change first), when it was already undone, or when the entry can't be undone. The undo is itself recorded in history and returned; it can't be undone in turn. Confirm with the user before undoing changes you didn't make in this conversation.",
       access: "write",
       destructive: true,
-      // The undo appends history entries and must not join a batch.
-      batchable: false,
       input: z.object({ entryId: idArg("history entry (from list_history)") }),
     },
     async ({ entryId }) => {

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Fixes
+
+- Changes that collide with other work in progress are retried automatically before you are asked to try again.
+- Links in an open page follow renames right after your own edits, when you return to the tab, and within a minute otherwise.
+
+### API
+
+- Chapters and scenes are numbered from 1; lower positions are refused.
+
+### MCP
+
+- AI clients make changes with one tool per kind of record, each taking lists of changes saved all or nothing.
+- AI clients delete any kind of record with one delete tool, which asks for confirmation.
+- Breaking: the per-action write tools and the batch tool are replaced; reconnect AI clients after upgrading.
+
 ## [0.7.1] - 2026-12-04
 
 Undo, renamed records' old addresses, and timeline ordering work more reliably.

@@ -125,16 +125,9 @@ export default function StoryboardDocsPage() {
             scene&apos;s prose a page at a time.
           </>,
           <>
-            <Code>create_plotline</Code>, <Code>create_plot_point</Code>,{" "}
-            <Code>update_plot_point</Code>, <Code>create_work</Code>,{" "}
-            <Code>create_chapter</Code>, <Code>create_scene</Code>, and{" "}
-            <Code>update_scene</Code> change it.
-          </>,
-          <>
-            <Code>write_scene_manuscript</Code> replaces a scene&apos;s prose or
-            appends to it, and <Code>reorder_chapters</Code>,{" "}
-            <Code>reorder_scenes</Code>, and <Code>reorder_plot_points</Code>{" "}
-            change the order.
+            <Code>story</Code> creates and updates plotlines, plot points,
+            works, chapters, and scenes, replaces or appends to a scene&apos;s
+            prose, and changes their order. <Code>delete</Code> removes them.
           </>,
         ]}
       />

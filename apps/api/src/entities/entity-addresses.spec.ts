@@ -483,11 +483,11 @@ describe("Entity addresses (integration)", () => {
       const message =
         'No entity has the slug "darth-vader" now; it leads to "anakin-skywalker". Use that slug to change it.';
 
-      const update = await mcp.call("update_entity", {
+      const update = await mcp.run("update_entity", {
         entitySlug: "darth-vader",
         summary: "Chosen One",
       });
-      const remove = await mcp.call("delete_entity", {
+      const remove = await mcp.run("delete_entity", {
         entitySlug: "darth-vader",
       });
 

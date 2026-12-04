@@ -19,7 +19,7 @@ export class UpdateChapterDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsInt()
-  @Min(0)
+  @Min(1)
   sequenceNumber?: number;
 
   @ApiPropertyOptional()

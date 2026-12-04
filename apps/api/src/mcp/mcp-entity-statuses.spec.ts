@@ -36,12 +36,12 @@ describe("Status changes over MCP (integration)", () => {
     });
     mcp = new TestMcpClient(app, `/v1/mcp/${project.slug}`, key.key);
 
-    const birth = await mcp.call<{ id: string }>("create_timeline_event", {
+    const birth = await mcp.run<{ id: string }>("create_timeline_event", {
       name: "Birth",
       date: "0001-01-01",
     });
     birthId = birth.data.id;
-    const endor = await mcp.call<{ id: string }>("create_timeline_event", {
+    const endor = await mcp.run<{ id: string }>("create_timeline_event", {
       name: "Battle of Endor",
       date: "0023-03-01",
     });
@@ -54,7 +54,7 @@ describe("Status changes over MCP (integration)", () => {
   });
 
   it("creates an entity with status changes and reads them back in timeline order with get_entity", async () => {
-    const created = await mcp.call<{ slug: string; statuses: unknown[] }>(
+    const created = await mcp.run<{ slug: string; statuses: unknown[] }>(
       "create_entity",
       {
         type: "CHARACTER",
@@ -88,14 +88,14 @@ describe("Status changes over MCP (integration)", () => {
     expect(created.ok).toBe(true);
     expect(created.data.statuses).toEqual(expected);
 
-    const read = await mcp.call<{ statuses: unknown[] }>("get_entity", {
+    const read = await mcp.run<{ statuses: unknown[] }>("get_entity", {
       entitySlug: created.data.slug,
     });
     expect(read.data.statuses).toEqual(expected);
   });
 
   it("lists the status changes at an event in get_timeline_event", async () => {
-    const event = await mcp.call<{ statusChanges: unknown[] }>(
+    const event = await mcp.run<{ statusChanges: unknown[] }>(
       "get_timeline_event",
       { eventId: endorId },
     );
@@ -115,8 +115,8 @@ describe("Status changes over MCP (integration)", () => {
   });
 
   it("flags a change whose event was deleted and keeps it when update_entity sends it back by id", async () => {
-    await mcp.call("delete_timeline_event", { eventId: endorId });
-    const read = await mcp.call<{ statuses: { id: string }[] }>("get_entity", {
+    await mcp.run("delete_timeline_event", { eventId: endorId });
+    const read = await mcp.run<{ statuses: { id: string }[] }>("get_entity", {
       entitySlug: "anakin-skywalker",
     });
     const orphan = {
@@ -128,7 +128,7 @@ describe("Status changes over MCP (integration)", () => {
     };
     expect(read.data.statuses[1]).toEqual(orphan);
 
-    const updated = await mcp.call<{ statuses: unknown[] }>("update_entity", {
+    const updated = await mcp.run<{ statuses: unknown[] }>("update_entity", {
       entitySlug: "anakin-skywalker",
       statuses: [
         { status: "Alive", eventId: birthId },
@@ -143,7 +143,7 @@ describe("Status changes over MCP (integration)", () => {
   });
 
   it("returns the rule a rejected change breaks so the caller can fix it", async () => {
-    const res = await mcp.call<{ error: string }>("update_entity", {
+    const res = await mcp.run<{ error: string }>("update_entity", {
       entitySlug: "anakin-skywalker",
       statuses: [{ status: "Missing" }],
     });
@@ -154,7 +154,7 @@ describe("Status changes over MCP (integration)", () => {
   });
 
   it("still writes the deprecated status field", async () => {
-    const updated = await mcp.call<{ character: { status: string } }>(
+    const updated = await mcp.run<{ character: { status: string } }>(
       "update_entity",
       { entitySlug: "anakin-skywalker", character: { status: "deceased" } },
     );

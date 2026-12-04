@@ -9,7 +9,6 @@ import { useProject } from "@/lib/project-context";
 import type { LoreArticle, LoreCategory } from "@loreum/types";
 import { Layers, Plus } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
-import { invalidateReferences } from "@/lib/references";
 import { extractArticleOutline } from "@/lib/article-outline";
 import { confirmNavigation } from "@/lib/unsaved-changes";
 import { Button } from "@loreum/ui/button";
@@ -124,7 +123,6 @@ export default function LoreArticlePage() {
       method: "PATCH",
       body: JSON.stringify(body),
     });
-    invalidateReferences(params.slug);
     setHistoryKey((k) => k + 1);
     if (updated.slug !== params.loreSlug) {
       router.replace(`${base}/lore/${updated.slug}`);
@@ -138,7 +136,6 @@ export default function LoreArticlePage() {
     if (!article) return;
     // Errors propagate to the confirmation dialog, which shows them.
     await api(`${base}/lore/${article.slug}`, { method: "DELETE" });
-    invalidateReferences(params.slug);
     router.push(`${base}/lore`);
   };
 

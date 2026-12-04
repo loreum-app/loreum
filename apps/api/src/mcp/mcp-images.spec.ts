@@ -126,7 +126,7 @@ describe("MCP image and gallery tools (integration)", () => {
   }
 
   async function uploadPng(): Promise<string> {
-    const res = await rw.call<{ id: string }>("upload_image", {
+    const res = await rw.run<{ id: string }>("upload_image", {
       data: PNG.toString("base64"),
     });
     expect(res.ok, res.text).toBe(true);
@@ -134,7 +134,7 @@ describe("MCP image and gallery tools (integration)", () => {
   }
 
   async function createCharacter(name: string): Promise<string> {
-    const res = await rw.call<{ slug: string }>("create_entity", {
+    const res = await rw.run<{ slug: string }>("create_entity", {
       type: "CHARACTER",
       name,
     });
@@ -144,7 +144,7 @@ describe("MCP image and gallery tools (integration)", () => {
 
   describe("upload_image", () => {
     it("stores base64 PNG bytes as a project image", async () => {
-      const res = await rw.call<{ id: string }>("upload_image", {
+      const res = await rw.run<{ id: string }>("upload_image", {
         data: PNG.toString("base64"),
       });
 
@@ -164,7 +164,7 @@ describe("MCP image and gallery tools (integration)", () => {
     });
 
     it("accepts a base64 data URL", async () => {
-      const res = await rw.call<{ contentType: string }>("upload_image", {
+      const res = await rw.run<{ contentType: string }>("upload_image", {
         data: `data:image/png;base64,${PNG.toString("base64")}`,
       });
 
@@ -186,7 +186,7 @@ describe("MCP image and gallery tools (integration)", () => {
         .toBuffer();
       expect(noise.byteLength).toBeGreaterThan(150 * 1024);
 
-      const res = await rw.call<{ byteSize: number; width: number }>(
+      const res = await rw.run<{ byteSize: number; width: number }>(
         "upload_image",
         { data: noise.toString("base64") },
       );
@@ -199,7 +199,7 @@ describe("MCP image and gallery tools (integration)", () => {
     });
 
     it("refuses data that is not base64", async () => {
-      const res = await rw.call<{ error: string }>("upload_image", {
+      const res = await rw.run<{ error: string }>("upload_image", {
         data: "this is not base64!",
       });
 
@@ -211,7 +211,7 @@ describe("MCP image and gallery tools (integration)", () => {
     });
 
     it("refuses base64 bytes that are not an image", async () => {
-      const res = await rw.call<{ error: string }>("upload_image", {
+      const res = await rw.run<{ error: string }>("upload_image", {
         data: Buffer.from("<svg onload=alert(1)>").toString("base64"),
       });
 
@@ -223,11 +223,11 @@ describe("MCP image and gallery tools (integration)", () => {
     });
 
     it("refuses a call with both url and data, and one with neither", async () => {
-      const both = await rw.call<{ error: string }>("upload_image", {
+      const both = await rw.run<{ error: string }>("upload_image", {
         url: "https://img.example/a.png",
         data: PNG.toString("base64"),
       });
-      const neither = await rw.call<{ error: string }>("upload_image", {});
+      const neither = await rw.run<{ error: string }>("upload_image", {});
 
       expect(both.data).toEqual({
         error: "Pass either url or data, not both.",
@@ -252,7 +252,7 @@ describe("MCP image and gallery tools (integration)", () => {
         },
       );
 
-      const res = await rw.call<{ id: string }>("upload_image", {
+      const res = await rw.run<{ id: string }>("upload_image", {
         url: "https://img.example/old.png",
       });
 
@@ -276,7 +276,7 @@ describe("MCP image and gallery tools (integration)", () => {
     it("refuses an http URL without connecting", async () => {
       const get = serve({ "img.example": [IMAGE_ADDRESS] }, {});
 
-      const res = await rw.call<{ error: string }>("upload_image", {
+      const res = await rw.run<{ error: string }>("upload_image", {
         url: "http://img.example/a.png",
       });
 
@@ -288,7 +288,7 @@ describe("MCP image and gallery tools (integration)", () => {
     it("refuses a host that resolves to a private address without connecting", async () => {
       const get = serve({ "intranet.example": ["10.0.0.5"] }, {});
 
-      const res = await rw.call<{ error: string }>("upload_image", {
+      const res = await rw.run<{ error: string }>("upload_image", {
         url: "https://intranet.example/a.png",
       });
 
@@ -303,7 +303,7 @@ describe("MCP image and gallery tools (integration)", () => {
     it("refuses a URL that names a loopback address", async () => {
       const get = serve({}, {});
 
-      const res = await rw.call<{ error: string }>("upload_image", {
+      const res = await rw.run<{ error: string }>("upload_image", {
         url: "https://[::ffff:127.0.0.1]/a.png",
       });
 
@@ -328,7 +328,7 @@ describe("MCP image and gallery tools (integration)", () => {
         },
       );
 
-      const res = await rw.call<{ error: string }>("upload_image", {
+      const res = await rw.run<{ error: string }>("upload_image", {
         url: "https://img.example/a.png",
       });
 
@@ -361,7 +361,7 @@ describe("MCP image and gallery tools (integration)", () => {
         },
       );
 
-      const res = await rw.call<{ error: string }>("upload_image", {
+      const res = await rw.run<{ error: string }>("upload_image", {
         url: "https://img.example/huge.png",
       });
 
@@ -381,7 +381,7 @@ describe("MCP image and gallery tools (integration)", () => {
         },
       );
 
-      const res = await rw.call<{ error: string }>("upload_image", {
+      const res = await rw.run<{ error: string }>("upload_image", {
         url: "https://img.example/a.png",
       });
 
@@ -398,10 +398,10 @@ describe("MCP image and gallery tools (integration)", () => {
       const [a, b] = [await uploadPng(), await uploadPng()];
 
       expect(
-        (await rw.call("add_gallery_image", { entitySlug: slug, imageId: a }))
+        (await rw.run("add_gallery_image", { entitySlug: slug, imageId: a }))
           .ok,
       ).toBe(true);
-      const added = await rw.call("add_gallery_image", {
+      const added = await rw.run("add_gallery_image", {
         entitySlug: slug,
         imageId: b,
         label: "Rebels",
@@ -410,7 +410,7 @@ describe("MCP image and gallery tools (integration)", () => {
       });
       expect(added.ok, added.text).toBe(true);
 
-      const updated = await rw.call("update_gallery_image", {
+      const updated = await rw.run("update_gallery_image", {
         entitySlug: slug,
         imageId: b,
         isProfile: true,
@@ -418,7 +418,7 @@ describe("MCP image and gallery tools (integration)", () => {
       });
       expect(updated.ok, updated.text).toBe(true);
 
-      const reordered = await rw.call("reorder_gallery", {
+      const reordered = await rw.run("reorder_gallery", {
         entitySlug: slug,
         imageIds: [b, a],
       });
@@ -466,7 +466,7 @@ describe("MCP image and gallery tools (integration)", () => {
         }),
       ]);
 
-      const removed = await rw.call("remove_gallery_image", {
+      const removed = await rw.run("remove_gallery_image", {
         entitySlug: slug,
         imageId: b,
       });
@@ -479,12 +479,12 @@ describe("MCP image and gallery tools (integration)", () => {
     it("records each gallery change in history as an edit by the API key", async () => {
       const slug = await createCharacter("Han");
       const id = await uploadPng();
-      await rw.call("add_gallery_image", {
+      await rw.run("add_gallery_image", {
         entitySlug: slug,
         imageId: id,
         label: "Bespin",
       });
-      await rw.call("update_gallery_image", {
+      await rw.run("update_gallery_image", {
         entitySlug: slug,
         imageId: id,
         crop: { x: 50, y: 15 },
@@ -540,14 +540,14 @@ describe("MCP image and gallery tools (integration)", () => {
     it("shows gallery ids, labels, captions, profile, and crop in get_entity", async () => {
       const slug = await createCharacter("Leia");
       const id = await uploadPng();
-      await rw.call("add_gallery_image", {
+      await rw.run("add_gallery_image", {
         entitySlug: slug,
         imageId: id,
         label: "Hoth",
         caption: "Echo Base",
       });
 
-      const res = await ro.call<{ imageUrl: string; gallery: unknown[] }>(
+      const res = await ro.run<{ imageUrl: string; gallery: unknown[] }>(
         "get_entity",
         { entitySlug: slug },
       );
@@ -575,7 +575,7 @@ describe("MCP image and gallery tools (integration)", () => {
       const slug = await createCharacter("Rex");
       const id = await uploadPng();
 
-      const res = await rw.call("add_gallery_image", {
+      const res = await rw.run("add_gallery_image", {
         entitySlug: slug,
         imageId: id,
         crop: { x: 120, y: 50 },
@@ -592,10 +592,10 @@ describe("MCP image and gallery tools (integration)", () => {
     it("refuses an order that leaves out an image", async () => {
       const slug = await createCharacter("Ezra");
       const [a, b] = [await uploadPng(), await uploadPng()];
-      await rw.call("add_gallery_image", { entitySlug: slug, imageId: a });
-      await rw.call("add_gallery_image", { entitySlug: slug, imageId: b });
+      await rw.run("add_gallery_image", { entitySlug: slug, imageId: a });
+      await rw.run("add_gallery_image", { entitySlug: slug, imageId: b });
 
-      const res = await rw.call("reorder_gallery", {
+      const res = await rw.run("reorder_gallery", {
         entitySlug: slug,
         imageIds: [b],
       });
@@ -672,7 +672,7 @@ describe("MCP image and gallery tools (integration)", () => {
     it("checks a valid key once per request, not again in the guard", async () => {
       const validate = vi.spyOn(module.get(ApiKeysService), "validate");
 
-      const res = await rw.call("get_project");
+      const res = await rw.run("get_project");
 
       expect(res.ok, res.text).toBe(true);
       expect(validate).toHaveBeenCalledTimes(1);
@@ -680,16 +680,9 @@ describe("MCP image and gallery tools (integration)", () => {
   });
 
   describe("read-only credentials", () => {
-    const IMAGE_WRITE_TOOLS = [
-      "upload_image",
-      "add_gallery_image",
-      "update_gallery_image",
-      "reorder_gallery",
-      "remove_gallery_image",
-      "update_timeline_config",
-    ];
+    const IMAGE_WRITE_TOOLS = ["upload_image", "gallery", "world"];
 
-    it("offers the image, gallery, and timeline calendar tools only to read-write credentials", async () => {
+    it("offers the image upload, gallery, and world settings tools only to read-write credentials", async () => {
       const readWrite = await rw.listTools();
       const readOnly = await ro.listTools();
 
@@ -698,7 +691,7 @@ describe("MCP image and gallery tools (integration)", () => {
     });
 
     it("refuses an upload from a read-only credential and stores nothing", async () => {
-      const res = await ro.call("upload_image", {
+      const res = await ro.run("upload_image", {
         data: PNG.toString("base64"),
       });
 
@@ -718,7 +711,7 @@ describe("MCP image and gallery tools (integration)", () => {
 
   describe("update_timeline_config", () => {
     it("switches to a custom calendar and get_project's date guide follows", async () => {
-      const res = await rw.call("update_timeline_config", {
+      const res = await rw.run("update_timeline_config", {
         mode: "custom",
         start: 35000,
         end: 36000,
@@ -738,19 +731,19 @@ describe("MCP image and gallery tools (integration)", () => {
         dateGuide,
       });
 
-      const project = await ro.call<{ timeline: unknown }>("get_project");
+      const project = await ro.run<{ timeline: unknown }>("get_project");
       expect(project.data.timeline).toEqual(res.data);
     });
 
     it("changes only the fields passed and clears a field set to null", async () => {
-      await rw.call("update_timeline_config", {
+      await rw.run("update_timeline_config", {
         mode: "custom",
         start: 0,
         end: 500,
         labelPrefix: "Year ",
       });
 
-      const res = await rw.call("update_timeline_config", {
+      const res = await rw.run("update_timeline_config", {
         end: 900,
         labelPrefix: null,
       });
@@ -766,27 +759,27 @@ describe("MCP image and gallery tools (integration)", () => {
     });
 
     it("refuses a start that is not before the end, counting the stored end", async () => {
-      await rw.call("update_timeline_config", { start: 2000, end: 2100 });
+      await rw.run("update_timeline_config", { start: 2000, end: 2100 });
 
-      const res = await rw.call("update_timeline_config", { start: 2100 });
+      const res = await rw.run("update_timeline_config", { start: 2100 });
 
       expect(res.data).toEqual({
         error: "The timeline start (2100) must be less than its end (2100).",
       });
-      const project = await ro.call<{ timeline: object }>("get_project");
+      const project = await ro.run<{ timeline: object }>("get_project");
       expect(project.data.timeline).toMatchObject({ start: 2000, end: 2100 });
     });
 
     it("refuses a mode that is not standard or custom", async () => {
-      const res = await rw.call("update_timeline_config", { mode: "lunar" });
+      const res = await rw.run("update_timeline_config", { mode: "lunar" });
 
       expect(res.ok).toBe(false);
-      const project = await ro.call<{ timeline: object }>("get_project");
+      const project = await ro.run<{ timeline: object }>("get_project");
       expect(project.data.timeline).toMatchObject({ mode: "standard" });
     });
 
     it("records the change in the world's history", async () => {
-      await rw.call("update_timeline_config", { mode: "custom" });
+      await rw.run("update_timeline_config", { mode: "custom" });
       const project = await prisma.project.findFirstOrThrow({
         where: { slug: projectSlug },
       });

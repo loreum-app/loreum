@@ -76,12 +76,9 @@ export function registerImageTools(
     {
       title: "Upload image",
       description:
-        "Store a PNG, JPEG, WebP, or GIF image (at most 8 MB) in this world and return its id, url, width, and height. Pass exactly one of url (a public https address, fetched by Loreum) or data (the bytes as base64). The type is detected from the bytes. Then add it to an entity with add_gallery_image, or show it in Markdown text as ![caption](image:<id>); an image that nothing uses is deleted after a day. Uploads count toward the owner's storage.",
+        "Store a PNG, JPEG, WebP, or GIF image (at most 8 MB) in this world and return its id, url, width, and height. Pass exactly one of url (a public https address, fetched by Loreum) or data (the bytes as base64). The type is detected from the bytes. Then add it to an entity with the gallery tool, or show it in Markdown text as ![caption](image:<id>); an image that nothing uses is deleted after a day. Uploads count toward the owner's storage.",
       access: "write",
       openWorld: true,
-      // Fetches a URL and stores the file outside the database, which a
-      // batch's rollback couldn't undo.
-      batchable: false,
       input: z.object({
         url: z
           .string()
@@ -116,14 +113,12 @@ export function registerImageTools(
     },
   );
 
-  reg.tool(
+  reg.operation(
     "add_gallery_image",
     {
-      title: "Add image to gallery",
       description:
         "Add an uploaded image (an id from upload_image) to the end of an entity's gallery. It becomes the profile image when the entity has none, unless isProfile is false; isProfile true replaces the current profile image." +
         GALLERY_RESULT,
-      access: "write",
       input: z.object({
         entitySlug: slugArg("entity"),
         imageId: idArg("uploaded image"),
@@ -139,15 +134,12 @@ export function registerImageTools(
       ),
   );
 
-  reg.tool(
+  reg.operation(
     "update_gallery_image",
     {
-      title: "Update gallery image",
       description:
         "Change a gallery image's label, caption, or crop, or make it the profile image. Only the fields you pass change. Image ids are in get_entity's gallery." +
         GALLERY_RESULT,
-      access: "write",
-      idempotent: true,
       input: z.object({
         entitySlug: slugArg("entity"),
         imageId: idArg("image in the gallery"),
@@ -164,15 +156,12 @@ export function registerImageTools(
       ),
   );
 
-  reg.tool(
+  reg.operation(
     "reorder_gallery",
     {
-      title: "Reorder gallery",
       description:
         "Put an entity's gallery in a new order. imageIds must list every image in the gallery exactly once." +
         GALLERY_RESULT,
-      access: "write",
-      idempotent: true,
       input: z.object({
         entitySlug: slugArg("entity"),
         imageIds: z
@@ -192,16 +181,12 @@ export function registerImageTools(
       ),
   );
 
-  reg.tool(
+  reg.operation(
     "remove_gallery_image",
     {
-      title: "Remove image from gallery",
       description:
         "Take an image out of an entity's gallery. When it was the profile image, the first remaining image becomes the profile image. The removal is recorded in the world's history, and undo_change puts the image back in its place; the image file is deleted only once nothing, including that history entry, refers to it. Confirm with the user before removing." +
         GALLERY_RESULT,
-      access: "write",
-      destructive: true,
-      idempotent: true,
       input: z.object({
         entitySlug: slugArg("entity"),
         imageId: idArg("image in the gallery"),

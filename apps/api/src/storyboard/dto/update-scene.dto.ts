@@ -5,6 +5,7 @@ import {
   IsArray,
   IsEnum,
   Matches,
+  Min,
 } from "class-validator";
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import {
@@ -16,6 +17,7 @@ export class UpdateSceneDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsInt()
+  @Min(1)
   sequenceNumber?: number;
 
   @ApiPropertyOptional()

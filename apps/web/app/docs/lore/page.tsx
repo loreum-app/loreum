@@ -65,14 +65,13 @@ export default function LoreDocsPage() {
             full.
           </>,
           <>
-            <Code>create_lore_article</Code>, <Code>update_lore_article</Code>,
-            and <Code>delete_lore_article</Code> change them, including their
-            category, parent article, and infobox.
+            <Code>lore</Code> creates and updates articles, including their
+            category, parent article, and infobox, and creates, renames, and
+            reorders categories. <Code>delete</Code> removes articles and
+            categories.
           </>,
           <>
-            <Code>list_lore_categories</Code> shows the categories in order,{" "}
-            <Code>update_lore_category</Code> renames one, and{" "}
-            <Code>reorder_lore_categories</Code> sets their order.
+            <Code>list_lore_categories</Code> shows the categories in order.
           </>,
         ]}
       />

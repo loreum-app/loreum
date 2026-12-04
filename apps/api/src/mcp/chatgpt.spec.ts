@@ -43,13 +43,13 @@ describe("ChatGPT connector tools (integration)", () => {
     ).key;
     rw = new TestMcpClient(app, `/v1/mcp/${projectSlug}`, key);
 
-    await rw.call("create_entity", {
+    await rw.run("create_entity", {
       type: "CHARACTER",
       name: "Aragorn",
       summary: "Heir of Isildur",
       backstory: "Raised in Rivendell under the name Estel.",
     });
-    const article = await rw.call<{ slug: string }>("create_lore_article", {
+    const article = await rw.run<{ slug: string }>("create_lore_article", {
       title: "The Dúnedain",
       content:
         "The Dúnedain are the descendants of Númenor, Aragorn among them.",
@@ -57,19 +57,19 @@ describe("ChatGPT connector tools (integration)", () => {
       entitySlugs: ["aragorn"],
     });
     loreSlug = article.data.slug;
-    await rw.call("create_timeline_event", {
+    await rw.run("create_timeline_event", {
       name: "Aragorn is crowned",
       date: "TA 3019",
       entitySlugs: ["aragorn"],
     });
-    const work = await rw.call<{ slug: string }>("create_work", {
+    const work = await rw.run<{ slug: string }>("create_work", {
       title: "Return of the King",
     });
-    const chapter = await rw.call<{ id: string }>("create_chapter", {
+    const chapter = await rw.run<{ id: string }>("create_chapter", {
       workSlug: work.data.slug,
       title: "The Steward and the King",
     });
-    await rw.call("create_scene", {
+    await rw.run("create_scene", {
       chapterId: chapter.data.id,
       title: "Coronation",
       content: "Aragorn took the crown from Frodo's hands.",
@@ -175,7 +175,7 @@ describe("ChatGPT connector tools (integration)", () => {
 
   it("rejects malformed and unknown ids as tool errors", async () => {
     for (const id of ["nope", "entity:does-not-exist", "scene:missing"]) {
-      const res = await rw.call<{ error: string }>("fetch", { id });
+      const res = await rw.run<{ error: string }>("fetch", { id });
       expect(res.ok, id).toBe(false);
       expect(res.data.error).toBeTruthy();
     }

@@ -106,14 +106,13 @@ export default function TimelineDocsPage() {
             <Code>list_eras</Code> read the timeline.
           </>,
           <>
-            <Code>create_timeline_event</Code>,{" "}
-            <Code>update_timeline_event</Code>,{" "}
-            <Code>delete_timeline_event</Code>, and <Code>create_era</Code>{" "}
-            change it.
+            <Code>timeline</Code> creates and updates events and eras, and{" "}
+            <Code>delete</Code> removes them.
           </>,
           <>
-            <Code>update_timeline_config</Code> sets the calendar mode, the
-            start and end, and the label prefixes and suffixes.
+            <Code>world</Code>&apos;s <Code>timeline_config</Code> sets the
+            calendar mode, the start and end, and the label prefixes and
+            suffixes.
           </>,
           <>
             <Code>get_project</Code> returns a date guide that tells the client

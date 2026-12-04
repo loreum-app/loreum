@@ -35,7 +35,7 @@ describe("Other names over MCP (integration)", () => {
     });
     mcp = new TestMcpClient(app, `/v1/mcp/${project.slug}`, key.key);
 
-    const fall = await mcp.call<{ id: string }>("create_timeline_event", {
+    const fall = await mcp.run<{ id: string }>("create_timeline_event", {
       name: "Fall of the Jedi",
       date: "0019-05-01",
     });
@@ -48,7 +48,7 @@ describe("Other names over MCP (integration)", () => {
   });
 
   it("creates an entity with other names and reads them back with get_entity", async () => {
-    const created = await mcp.call<{ slug: string; names: unknown[] }>(
+    const created = await mcp.run<{ slug: string; names: unknown[] }>(
       "create_entity",
       {
         type: "CHARACTER",
@@ -80,14 +80,14 @@ describe("Other names over MCP (integration)", () => {
     expect(created.ok).toBe(true);
     expect(created.data.names).toEqual(expected);
 
-    const read = await mcp.call<{ names: unknown[] }>("get_entity", {
+    const read = await mcp.run<{ names: unknown[] }>("get_entity", {
       entitySlug: created.data.slug,
     });
     expect(read.data.names).toEqual(expected);
   });
 
   it("replaces the other names with update_entity and finds the entity by them", async () => {
-    const updated = await mcp.call<{ names: unknown[] }>("update_entity", {
+    const updated = await mcp.run<{ names: unknown[] }>("update_entity", {
       entitySlug: "anakin-skywalker",
       names: [{ name: "Lord Vader" }],
     });
@@ -96,24 +96,24 @@ describe("Other names over MCP (integration)", () => {
       { id: expect.any(String), name: "Lord Vader", secret: false },
     ]);
 
-    const listed = await mcp.call<{ name: string }[]>("list_entities", {
+    const listed = await mcp.run<{ name: string }[]>("list_entities", {
       q: "lord vader",
     });
     expect(listed.data.map((e) => e.name)).toEqual(["Anakin Skywalker"]);
   });
 
   it("reports the name that applies at an event in get_timeline", async () => {
-    await mcp.call("update_entity", {
+    await mcp.run("update_entity", {
       entitySlug: "anakin-skywalker",
       names: [{ name: "Darth Vader", start: { eventId: fallId } }],
     });
-    await mcp.call("create_timeline_event", {
+    await mcp.run("create_timeline_event", {
       name: "Battle of Yavin",
       date: "0019-09-01",
       entitySlugs: ["anakin-skywalker"],
     });
 
-    const timeline = await mcp.call<
+    const timeline = await mcp.run<
       { name: string; entities: Record<string, unknown>[] }[]
     >("get_timeline", { entitySlug: "anakin-skywalker" });
     expect(timeline.data).toEqual([
@@ -133,7 +133,7 @@ describe("Other names over MCP (integration)", () => {
   });
 
   it("returns the rule a rejected name breaks so the caller can fix it", async () => {
-    const res = await mcp.call<{ error: string }>("update_entity", {
+    const res = await mcp.run<{ error: string }>("update_entity", {
       entitySlug: "anakin-skywalker",
       names: [{ name: "Anakin Skywalker" }],
     });

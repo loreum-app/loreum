@@ -113,6 +113,14 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 `prisma migrate deploy` applies every migration listed here. The other steps
 are manual.
 
+- **Unreleased (next release):** No migrations, environment variables, or
+  backfills. The MCP write tools changed: the per-action tools and `batch`
+  are replaced by one write tool per kind of record and a `delete` tool.
+  Connected MCP clients keep a cached tool list, so after deploying, tell
+  users to reconnect or refresh their Loreum connector (in claude.ai,
+  Claude Code, ChatGPT, and other clients); until they do, their calls to
+  the old tool names fail with "Tool <name> not found". The REST chapter
+  and scene routes now reject positions below 1.
 - **0.7.1:** Migration `20261212000000_name_slugs` adds an indexed `slug`
   column to `entity_names` and a `name` column to `entity_former_slugs`, and
   fills `name` for existing former slugs from the history. Migration

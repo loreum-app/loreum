@@ -1,4 +1,11 @@
-import { IsString, IsOptional, IsInt, IsArray, IsEnum } from "class-validator";
+import {
+  IsString,
+  IsOptional,
+  IsInt,
+  IsArray,
+  IsEnum,
+  Min,
+} from "class-validator";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import type { CreateSceneRequest } from "@loreum/types";
 import {
@@ -13,6 +20,7 @@ export class CreateSceneDto implements CreateSceneRequest {
 
   @ApiProperty({ example: 1 })
   @IsInt()
+  @Min(1)
   sequenceNumber!: number;
 
   @ApiPropertyOptional()

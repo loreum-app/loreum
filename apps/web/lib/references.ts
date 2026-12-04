@@ -6,7 +6,7 @@ import type {
   ReferenceSource,
   ReferenceTarget,
 } from "@loreum/types";
-import { api } from "@/lib/api";
+import { api, onWorldWrite } from "@/lib/api";
 
 const ENTITY_ROUTE: Record<string, string> = {
   CHARACTER: "characters",
@@ -86,15 +86,29 @@ export function appHrefForSource(
 
 /*
  * Resolutions are cached per project and requested in batches: every
- * reference rendered in the same tick shares one request.
+ * reference rendered in the same tick shares one request. A cached
+ * resolution is shown until a fresh one arrives, and it goes stale (is
+ * fetched again) after any successful write the app makes to its world,
+ * when the tab becomes visible or regains focus, and once it is
+ * REFERENCE_CACHE_LIFETIME_MS old, so renames made in another tab, by an AI
+ * client, or by another person show up without a reload.
  */
 type Listener = () => void;
 
+/** How long a cached resolution is used before it is fetched again. */
+export const REFERENCE_CACHE_LIFETIME_MS = 60_000;
+
 interface ProjectCache {
   resolved: ReferenceResolutions;
+  /** When each target was resolved, and in which generation. */
+  fetched: Map<string, { at: number; generation: number }>;
+  /** Raised to make every cached resolution stale at once. */
+  generation: number;
   pending: Set<string>;
   listeners: Set<Listener>;
   timer: ReturnType<typeof setTimeout> | null;
+  /** Fires when the oldest cached resolution outlives its lifetime. */
+  expiry: ReturnType<typeof setTimeout> | null;
 }
 
 const caches = new Map<string, ProjectCache>();
@@ -105,13 +119,25 @@ function cacheFor(projectSlug: string): ProjectCache {
   if (!cache) {
     cache = {
       resolved: {},
+      fetched: new Map(),
+      generation: 0,
       pending: new Set(),
       listeners: new Set(),
       timer: null,
+      expiry: null,
     };
     caches.set(projectSlug, cache);
   }
   return cache;
+}
+
+function isFresh(cache: ProjectCache, target: string): boolean {
+  const fetched = cache.fetched.get(target);
+  return (
+    fetched !== undefined &&
+    fetched.generation === cache.generation &&
+    Date.now() - fetched.at < REFERENCE_CACHE_LIFETIME_MS
+  );
 }
 
 function flush(projectSlug: string) {
@@ -120,11 +146,26 @@ function flush(projectSlug: string) {
   const targets = [...cache.pending].slice(0, BATCH_LIMIT);
   if (!targets.length) return;
   for (const t of targets) cache.pending.delete(t);
+  const generation = cache.generation;
   const qs = new URLSearchParams();
   for (const t of targets) qs.append("target", t);
   api<ReferenceResolutions>(`/projects/${projectSlug}/references/resolve?${qs}`)
     .then((result) => {
-      Object.assign(cache.resolved, result);
+      const at = Date.now();
+      for (const t of targets) {
+        // An answer to an older request than the one already applied would
+        // bring back what it replaced.
+        const applied = cache.fetched.get(t);
+        if (applied && applied.generation > generation) continue;
+        if (t in result) cache.resolved[t] = result[t]!;
+        cache.fetched.set(t, { at, generation });
+      }
+      if (!cache.expiry) {
+        cache.expiry = setTimeout(() => {
+          cache.expiry = null;
+          revalidateReferences(projectSlug);
+        }, REFERENCE_CACHE_LIFETIME_MS);
+      }
       cache.listeners.forEach((l) => l());
     })
     .catch(() => {
@@ -133,14 +174,52 @@ function flush(projectSlug: string) {
   if (cache.pending.size) cache.timer = setTimeout(() => flush(projectSlug), 0);
 }
 
-/** Forgets cached resolutions, e.g. after a save that may change what names exist. */
-export function invalidateReferences(projectSlug: string) {
-  const cache = cacheFor(projectSlug);
-  cache.resolved = {};
+/**
+ * Marks a world's cached resolutions stale, so the references on screen are
+ * fetched again; they keep showing the old ones until the new ones arrive.
+ */
+export function revalidateReferences(projectSlug: string) {
+  const cache = caches.get(projectSlug);
+  if (!cache) return;
+  cache.generation += 1;
   cache.listeners.forEach((l) => l());
 }
 
-/** Resolutions for the given targets, fetched once per project and target. */
+function revalidateAll() {
+  for (const projectSlug of caches.keys()) revalidateReferences(projectSlug);
+}
+
+// Returning to a tab fires both visibilitychange and focus, in separate
+// tasks; one return should fetch once.
+const RETURN_WINDOW_MS = 1_000;
+let lastReturn = 0;
+function revalidateOnReturn() {
+  const now = Date.now();
+  if (now - lastReturn < RETURN_WINDOW_MS) return;
+  lastReturn = now;
+  revalidateAll();
+}
+
+/** Forgets every cached resolution and timer; for tests. */
+export function resetReferenceCaches() {
+  for (const cache of caches.values()) {
+    if (cache.timer) clearTimeout(cache.timer);
+    if (cache.expiry) clearTimeout(cache.expiry);
+  }
+  caches.clear();
+  lastReturn = 0;
+}
+
+// A write the app makes may rename what references point at.
+onWorldWrite(revalidateReferences);
+if (typeof window !== "undefined") {
+  window.addEventListener("focus", revalidateOnReturn);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") revalidateOnReturn();
+  });
+}
+
+/** Resolutions for the given targets, kept fresh as described above. */
 export function useReferenceResolutions(
   projectSlug: string,
   targets: string[],
@@ -162,7 +241,7 @@ export function useReferenceResolutions(
     const cache = cacheFor(projectSlug);
     let queued = false;
     for (const t of key.split("\n")) {
-      if (!(t in cache.resolved)) {
+      if (!isFresh(cache, t)) {
         cache.pending.add(t);
         queued = true;
       }

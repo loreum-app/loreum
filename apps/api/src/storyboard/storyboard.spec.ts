@@ -168,6 +168,39 @@ describe("Storyboard (integration)", () => {
       expect(fullWork.body.chapters[0]._count.scenes).toBe(1);
     });
 
+    it("refuses chapter and scene numbers below 1", async () => {
+      const work = await request(app.getHttpServer())
+        .post(`${base()}/works`)
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ title: "Book Zero", chronologicalOrder: 1, releaseOrder: 1 });
+
+      await request(app.getHttpServer())
+        .post(`${base()}/works/${work.body.slug}/chapters`)
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ title: "Prologue", sequenceNumber: 0 })
+        .expect(400);
+      const chapter = await request(app.getHttpServer())
+        .post(`${base()}/works/${work.body.slug}/chapters`)
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ title: "Prologue", sequenceNumber: 1 })
+        .expect(201);
+      await request(app.getHttpServer())
+        .post(`${base()}/scenes`)
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ chapterId: chapter.body.id, sequenceNumber: 0, title: "Dawn" })
+        .expect(400);
+      await request(app.getHttpServer())
+        .patch(`${base()}/chapters/${chapter.body.id}`)
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ sequenceNumber: 0 })
+        .expect(400);
+    });
+
     describe("chapter limits, the same as the MCP chapter tools", () => {
       const send = (method: "post" | "patch", path: string, body: object) =>
         request(app.getHttpServer())
@@ -190,7 +223,7 @@ describe("Storyboard (integration)", () => {
         return { workSlug: work.body.slug as string, id: chapter.body.id };
       }
 
-      it("refuses a chapter title over 200 characters or a negative position when creating", async () => {
+      it("refuses a chapter title over 200 characters or a position below 1 when creating", async () => {
         const { workSlug } = await chapterInWork();
 
         const res = await send("post", `/works/${workSlug}/chapters`, {
@@ -200,12 +233,12 @@ describe("Storyboard (integration)", () => {
 
         expect(res.body.message).toEqual([
           "title must be shorter than or equal to 200 characters",
-          "sequenceNumber must not be less than 0",
+          "sequenceNumber must not be less than 1",
         ]);
         expect(await prisma.chapter.count()).toBe(1);
       });
 
-      it("refuses a chapter title over 200 characters or a negative position when updating", async () => {
+      it("refuses a chapter title over 200 characters or a position below 1 when updating", async () => {
         const { id } = await chapterInWork();
 
         const res = await send("patch", `/chapters/${id}`, {
@@ -215,7 +248,7 @@ describe("Storyboard (integration)", () => {
 
         expect(res.body.message).toEqual([
           "title must be shorter than or equal to 200 characters",
-          "sequenceNumber must not be less than 0",
+          "sequenceNumber must not be less than 1",
         ]);
         expect(
           await prisma.chapter.findUniqueOrThrow({
@@ -225,17 +258,17 @@ describe("Storyboard (integration)", () => {
         ).toEqual({ title: "Chapter 1", sequenceNumber: 1 });
       });
 
-      it("accepts a 200-character chapter title at position 0", async () => {
+      it("accepts a 200-character chapter title at position 1", async () => {
         const { workSlug, id } = await chapterInWork();
         const title = "x".repeat(200);
 
         await send("post", `/works/${workSlug}/chapters`, {
           title,
-          sequenceNumber: 0,
+          sequenceNumber: 1,
         }).expect(201);
         await send("patch", `/chapters/${id}`, {
           title,
-          sequenceNumber: 0,
+          sequenceNumber: 1,
         }).expect(200);
 
         expect(
@@ -243,8 +276,8 @@ describe("Storyboard (integration)", () => {
             select: { title: true, sequenceNumber: true },
           }),
         ).toEqual([
-          { title, sequenceNumber: 0 },
-          { title, sequenceNumber: 0 },
+          { title, sequenceNumber: 1 },
+          { title, sequenceNumber: 1 },
         ]);
       });
     });

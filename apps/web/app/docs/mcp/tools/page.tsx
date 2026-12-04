@@ -35,32 +35,15 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         summary: "Every tag in the world.",
       },
       {
-        name: "create_tag",
+        name: "tags",
         access: "write",
-        summary: "Create a tag with an optional colour.",
+        summary: "Create tags and rename or recolor them.",
       },
       {
-        name: "update_tag",
-        access: "write",
-        summary: "Rename a tag or change its colour.",
-      },
-      {
-        name: "delete_tag",
+        name: "world",
         access: "write",
         summary:
-          "Delete a tag. It is removed from every entity and article that has it. Marked destructive.",
-      },
-      {
-        name: "update_project",
-        access: "write",
-        summary:
-          "Change the world's name, description, or visibility. Clients are told to confirm before making a world public.",
-      },
-      {
-        name: "update_world_credit",
-        access: "write",
-        summary:
-          "Set who the world's public pages credit: nobody, the owner's profile, or a custom name and link. Clients are told to confirm first.",
+          "Change the world's name, description, or visibility, the style guide, the timeline calendar, and the credit on its public pages. Clients are told to confirm before making a world public or changing its credit.",
       },
     ],
   },
@@ -81,43 +64,16 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
           "One entity in full, including secrets and notes, relationships in both directions, timeline events, linked lore, tags, memberships, its field values with units, sections, and linked entities, and its gallery with each image's id, label, caption, profile flag, and crop.",
       },
       {
-        name: "create_entity",
-        access: "write",
-        summary: "Create a character, location, organization, or item.",
-      },
-      {
-        name: "update_entity",
-        access: "write",
-        summary:
-          "Change the fields you pass. Renaming can change the slug; the response includes the current one.",
-      },
-      {
-        name: "delete_entity",
-        access: "write",
-        summary:
-          "Delete an entity with its relationships, tag links, and timeline and lore links. Marked destructive.",
-      },
-      {
-        name: "add_org_member",
-        access: "write",
-        summary: "Add a character to an organization, with an optional role.",
-      },
-      {
-        name: "remove_org_member",
-        access: "write",
-        summary: "Take a character out of an organization. Marked destructive.",
-      },
-      {
         name: "get_entity_field_schema",
         access: "read",
         summary:
           "The custom fields defined for characters, locations, or organizations in this world.",
       },
       {
-        name: "update_entity_field_schema",
+        name: "entities",
         access: "write",
         summary:
-          "Create or replace the custom fields for characters, locations, or organizations.",
+          "Create and update entities, including other names, statuses, tags, and custom fields, and add organization members.",
       },
     ],
   },
@@ -132,27 +88,10 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
           "Store a PNG, JPEG, WebP, or GIF image of up to 8 MB, sent as base64 or fetched from a public https URL, and return its id. Loreum refuses URLs that lead to private or local network addresses.",
       },
       {
-        name: "add_gallery_image",
+        name: "gallery",
         access: "write",
         summary:
-          "Add an uploaded image to an entity's gallery with an optional label, caption, profile flag, and crop.",
-      },
-      {
-        name: "update_gallery_image",
-        access: "write",
-        summary:
-          "Change a gallery image's label, caption, or crop, or make it the profile image.",
-      },
-      {
-        name: "reorder_gallery",
-        access: "write",
-        summary: "Put an entity's gallery in a new order.",
-      },
-      {
-        name: "remove_gallery_image",
-        access: "write",
-        summary:
-          "Take an image out of a gallery. The first remaining image becomes the profile image if needed. Marked destructive.",
+          "Add uploaded images to entity galleries, change their label, caption, crop, or profile image, and reorder a gallery.",
       },
     ],
   },
@@ -172,34 +111,16 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
           "The built-in character, location, and organization types with the icon colour chosen for each.",
       },
       {
-        name: "create_entity_type",
-        access: "write",
-        summary:
-          "Define a new custom type, such as weapons or starships, optionally with typed fields grouped into sections.",
-      },
-      {
-        name: "update_entity_type",
-        access: "write",
-        summary:
-          "Rename a custom type or change its description, icon, colour, or fields.",
-      },
-      {
-        name: "update_built_in_type_color",
-        access: "write",
-        summary:
-          "Choose the icon colour of a built-in type, or restore its default look.",
-      },
-      {
         name: "get_entity_type_deletion_impact",
         access: "read",
         summary:
           "How much would be removed if a type were deleted along with its entities.",
       },
       {
-        name: "delete_entity_type",
+        name: "entity_types",
         access: "write",
         summary:
-          "Delete a custom type, moving its entities to another type or deleting them. Refused unless the client says which.",
+          "Create and update custom entity types, and set the color and custom fields of the built-in types.",
       },
     ],
   },
@@ -214,21 +135,9 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
           "Relationships in the world, optionally only those touching one entity.",
       },
       {
-        name: "create_relationship",
+        name: "relationships",
         access: "write",
-        summary:
-          "Connect two entities with a labelled relationship, one-way or two-way.",
-      },
-      {
-        name: "update_relationship",
-        access: "write",
-        summary: "Change a relationship's label, description, or direction.",
-      },
-      {
-        name: "delete_relationship",
-        access: "write",
-        summary:
-          "Remove a relationship; the entities are untouched. Marked destructive.",
+        summary: "Create and update relationships between entities.",
       },
     ],
   },
@@ -253,49 +162,10 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         summary: "The world's named periods with their start and end.",
       },
       {
-        name: "create_timeline_event",
-        access: "write",
-        summary: "Add an event to the timeline.",
-      },
-      {
-        name: "update_timeline_event",
-        access: "write",
-        summary: "Change the fields you pass on an event.",
-      },
-      {
-        name: "delete_timeline_event",
+        name: "timeline",
         access: "write",
         summary:
-          "Delete an event. Linked scenes and plot points are kept but unlinked. Marked destructive.",
-      },
-      {
-        name: "create_era",
-        access: "write",
-        summary: "Add a named period.",
-      },
-      {
-        name: "update_era",
-        access: "write",
-        summary:
-          "Change an era's name, description, colour, bounds, or order. Its events stay where they are.",
-      },
-      {
-        name: "shift_era",
-        access: "write",
-        summary:
-          "Move an era and every event in it by the same amount, as one undoable change.",
-      },
-      {
-        name: "delete_era",
-        access: "write",
-        summary:
-          "Delete an era. Its events are kept and no longer belong to an era. Marked destructive.",
-      },
-      {
-        name: "update_timeline_config",
-        access: "write",
-        summary:
-          "Set the calendar: standard or custom mode, the start and end, and the label prefix and suffix of custom dates.",
+          "Create and update timeline events and eras, and move an era with its events.",
       },
     ],
   },
@@ -322,42 +192,10 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
           "The lore categories in index order, with how many articles each holds.",
       },
       {
-        name: "create_lore_category",
-        access: "write",
-        summary: "Create an empty category at the end of the lore index.",
-      },
-      {
-        name: "create_lore_article",
+        name: "lore",
         access: "write",
         summary:
-          "Write a new article, file it in a category or under a parent article, and link the entities it discusses. An unknown category name creates the category.",
-      },
-      {
-        name: "update_lore_article",
-        access: "write",
-        summary:
-          "Change an article, including its category, parent, and infobox. Sending a body replaces the whole text, so clients read it first.",
-      },
-      {
-        name: "update_lore_category",
-        access: "write",
-        summary: "Rename a category. Its articles move with it.",
-      },
-      {
-        name: "reorder_lore_categories",
-        access: "write",
-        summary: "Set the order of categories in the lore index.",
-      },
-      {
-        name: "delete_lore_category",
-        access: "write",
-        summary:
-          "Delete a category. Its articles are kept and become uncategorized. Marked destructive.",
-      },
-      {
-        name: "delete_lore_article",
-        access: "write",
-        summary: "Delete an article. Marked destructive.",
+          "Create and update lore articles and categories, and reorder the categories.",
       },
     ],
   },
@@ -395,110 +233,10 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
           "One scene's prose, a page at a time, with the previous and next scene in the work.",
       },
       {
-        name: "create_plotline",
-        access: "write",
-        summary: "Create a plotline, optionally nested under another.",
-      },
-      {
-        name: "update_plotline",
+        name: "story",
         access: "write",
         summary:
-          "Change a plotline's name, description, or thematic statement.",
-      },
-      {
-        name: "delete_plotline",
-        access: "write",
-        summary:
-          "Delete a plotline with its plot points. Subplots become top-level plotlines. Marked destructive.",
-      },
-      {
-        name: "create_plot_point",
-        access: "write",
-        summary:
-          "Add a beat to a plotline, optionally linked to a scene, event, or entity.",
-      },
-      {
-        name: "update_plot_point",
-        access: "write",
-        summary: "Change the fields you pass on a plot point.",
-      },
-      {
-        name: "delete_plot_point",
-        access: "write",
-        summary: "Delete a plot point. Marked destructive.",
-      },
-      {
-        name: "create_work",
-        access: "write",
-        summary: "Create a book, screenplay, campaign, or other work.",
-      },
-      {
-        name: "update_work",
-        access: "write",
-        summary:
-          "Change a work's title, synopsis, or status, or publish its manuscript.",
-      },
-      {
-        name: "delete_work",
-        access: "write",
-        summary:
-          "Delete a work with its chapters and scenes. Marked destructive.",
-      },
-      {
-        name: "create_chapter",
-        access: "write",
-        summary: "Add a chapter to a work.",
-      },
-      {
-        name: "update_chapter",
-        access: "write",
-        summary: "Change a chapter's title, number, or notes.",
-      },
-      {
-        name: "delete_chapter",
-        access: "write",
-        summary: "Delete a chapter with its scenes. Marked destructive.",
-      },
-      {
-        name: "create_scene",
-        access: "write",
-        summary:
-          "Add a scene to a chapter, with optional prose, POV, location, plotline, and event.",
-      },
-      {
-        name: "update_scene",
-        access: "write",
-        summary:
-          "Change a scene's outline or draft status. Sending prose replaces the whole text, so clients read it first.",
-      },
-      {
-        name: "delete_scene",
-        access: "write",
-        summary: "Delete a scene with its prose. Marked destructive.",
-      },
-      {
-        name: "write_scene_manuscript",
-        access: "write",
-        summary:
-          "Replace a scene's prose or append to it. Each call is one undoable entry in the change history.",
-      },
-      {
-        name: "reorder_chapters",
-        access: "write",
-        summary:
-          "Put a work's chapters in a new order, as one undoable change.",
-      },
-      {
-        name: "reorder_scenes",
-        access: "write",
-        summary:
-          "Set a chapter's scene order, moving in scenes from other chapters of the same work.",
-      },
-      {
-        name: "reorder_plot_points",
-        access: "write",
-        summary:
-          "Put a plotline's plot points in a new order, as one undoable change.",
+          "Create and update plotlines, plot points, works, chapters, and scenes, reorder them, and write scene prose.",
       },
     ],
   },
@@ -511,16 +249,11 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         access: "read",
         summary: "The world's writing style guide.",
       },
-      {
-        name: "update_style_guide",
-        access: "write",
-        summary: "Change only the style guide fields you pass.",
-      },
     ],
   },
   {
     id: "history",
-    title: "History and batches",
+    title: "Deleting and undoing",
     tools: [
       {
         name: "list_history",
@@ -532,13 +265,13 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "undo_change",
         access: "write",
         summary:
-          "Undo one history entry, as the history page does, with the same rules: a change made to the record afterwards has to be undone first. Undoing a batch undoes all of it.",
+          "Undo one history entry, as the history page does, with the same rules: a change made to the record afterwards has to be undone first. Undoing a write tool call undoes all of it.",
       },
       {
-        name: "batch",
+        name: "delete",
         access: "write",
         summary:
-          "Run up to 100 write tool calls in order as one change. Either all of them are saved or none are, and one undo reverses the whole batch. A later call can use a slug or id that an earlier call returned.",
+          "Delete records of any kind, up to 100 in one call. Marked destructive, and clients are told to confirm with you first. One undo restores everything one call deleted.",
       },
     ],
   },
@@ -624,6 +357,14 @@ export default function McpToolsDocsPage() {
           </div>
         </section>
       ))}
+
+      <P>
+        Each write tool covers one kind of record and takes lists of changes,
+        such as <Code>{"{ create: [...], update: [...] }"}</Code>. Everything in
+        one call is saved together or not at all, is one entry in the change
+        history, and one undo reverses it. Only <Code>delete</Code> removes
+        records.
+      </P>
 
       <P>
         <Ui>Marked destructive</Ui> means the tool carries the MCP destructive

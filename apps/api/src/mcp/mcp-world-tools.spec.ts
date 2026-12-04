@@ -53,14 +53,14 @@ describe("MCP world editing tools (integration)", () => {
 
   /** Calls a tool that must succeed and returns its parsed result. */
   async function write<T>(name: string, args: object): Promise<T> {
-    const res = await rw.call<T>(name, args);
+    const res = await rw.run<T>(name, args);
     expect(res.ok, res.text).toBe(true);
     return res.data;
   }
 
   /** Calls a tool that must fail and returns its error message. */
   async function refused(name: string, args: object): Promise<string> {
-    const res = await rw.call<{ error?: string }>(name, args);
+    const res = await rw.run<{ error?: string }>(name, args);
     expect(res.ok).toBe(false);
     return res.data.error ?? res.text;
   }
@@ -151,7 +151,7 @@ describe("MCP world editing tools (integration)", () => {
         eraSlug: era.slug,
       });
 
-      const res = await rw.call("delete_era", { eraSlug: era.slug });
+      const res = await rw.run("delete_era", { eraSlug: era.slug });
       expect(res.text).toBe('Deleted era "reconstruction".');
       expect(await prisma.era.count()).toBe(0);
       expect(
@@ -240,7 +240,7 @@ describe("MCP world editing tools (integration)", () => {
         title: "The vault opens",
       });
 
-      const res = await rw.call("delete_plotline", {
+      const res = await rw.run("delete_plotline", {
         plotlineSlug: plotline.slug,
       });
       expect(res.text).toBe('Deleted plotline "the-heist".');
@@ -279,7 +279,7 @@ describe("MCP world editing tools (integration)", () => {
         label: "midpoint",
       });
 
-      const res = await rw.call("delete_plot_point", { plotPointId: point.id });
+      const res = await rw.run("delete_plot_point", { plotPointId: point.id });
       expect(res.text).toBe(`Deleted plot point ${point.id}.`);
       expect(await prisma.plotPoint.count()).toBe(0);
 
@@ -355,7 +355,7 @@ describe("MCP world editing tools (integration)", () => {
         sceneId: scene.id,
       });
 
-      const res = await rw.call("delete_work", { workSlug: work.slug });
+      const res = await rw.run("delete_work", { workSlug: work.slug });
       expect(res.text).toBe('Deleted work "the-first-book".');
       expect(await prisma.work.count()).toBe(0);
       expect(await prisma.chapter.count()).toBe(0);
@@ -424,7 +424,7 @@ describe("MCP world editing tools (integration)", () => {
       await recordedOnce("Chapter", chapter.id, "UPDATE");
     });
 
-    it("refuses a chapter title over 200 characters or a negative position, as the REST routes do", async () => {
+    it("refuses a chapter title over 200 characters or a position below 1, as the REST routes do", async () => {
       const work = await write<{ slug: string }>("create_work", {
         title: "Book",
       });
@@ -455,10 +455,10 @@ describe("MCP world editing tools (integration)", () => {
       ];
 
       expect(errors).toEqual([
-        "Input validation error: Invalid arguments for tool create_chapter: title: Too big: expected string to have <=200 characters",
-        "Input validation error: Invalid arguments for tool create_chapter: sequenceNumber: Too small: expected number to be >=0",
-        "Input validation error: Invalid arguments for tool update_chapter: title: Too big: expected string to have <=200 characters",
-        "Input validation error: Invalid arguments for tool update_chapter: sequenceNumber: Too small: expected number to be >=0",
+        "title: Too big: expected string to have <=200 characters",
+        "sequenceNumber: Too small: expected number to be >=1",
+        "title: Too big: expected string to have <=200 characters",
+        "sequenceNumber: Too small: expected number to be >=1",
       ]);
       expect(
         await prisma.chapter.findMany({
@@ -467,7 +467,7 @@ describe("MCP world editing tools (integration)", () => {
       ).toEqual([{ title: "Untitled", sequenceNumber: 1 }]);
     });
 
-    it("accepts a 200-character chapter title at position 0", async () => {
+    it("accepts a 200-character chapter title at position 1", async () => {
       const work = await write<{ slug: string }>("create_work", {
         title: "Book",
       });
@@ -476,25 +476,25 @@ describe("MCP world editing tools (integration)", () => {
       const created = await write<{ id: string }>("create_chapter", {
         workSlug: work.slug,
         title,
-        sequenceNumber: 0,
+        sequenceNumber: 1,
       });
       await write("update_chapter", {
         chapterId: created.id,
         title,
-        sequenceNumber: 0,
+        sequenceNumber: 1,
       });
 
       expect(
         await prisma.chapter.findMany({
           select: { title: true, sequenceNumber: true },
         }),
-      ).toEqual([{ title, sequenceNumber: 0 }]);
+      ).toEqual([{ title, sequenceNumber: 1 }]);
     });
 
     it("deletes a chapter with its scenes and undo restores them", async () => {
       const { chapter, scene } = await workWithScene();
 
-      const res = await rw.call("delete_chapter", { chapterId: chapter.id });
+      const res = await rw.run("delete_chapter", { chapterId: chapter.id });
       expect(res.text).toBe(`Deleted chapter ${chapter.id}.`);
       expect(await prisma.chapter.count()).toBe(0);
       expect(await prisma.scene.count()).toBe(0);
@@ -518,7 +518,7 @@ describe("MCP world editing tools (integration)", () => {
     it("deletes a scene and undo restores its manuscript", async () => {
       const { chapter, scene } = await workWithScene();
 
-      const res = await rw.call("delete_scene", { sceneId: scene.id });
+      const res = await rw.run("delete_scene", { sceneId: scene.id });
       expect(res.text).toBe(`Deleted scene ${scene.id}.`);
       expect(await prisma.scene.count()).toBe(0);
 
@@ -604,7 +604,7 @@ describe("MCP world editing tools (integration)", () => {
         select: { id: true },
       });
 
-      const res = await rw.call("delete_lore_category", {
+      const res = await rw.run("delete_lore_category", {
         category: "history",
       });
       expect(res.text).toBe('Deleted lore category "History".');
@@ -706,7 +706,7 @@ describe("MCP world editing tools (integration)", () => {
       });
       const tag = await prisma.tag.findFirstOrThrow({ select: { id: true } });
 
-      const res = await rw.call("delete_tag", { tag: "rebel" });
+      const res = await rw.run("delete_tag", { tag: "rebel" });
       expect(res.text).toBe('Deleted tag "rebel".');
       expect(await prisma.entityTag.count()).toBe(0);
       expect(await prisma.loreArticleTag.count()).toBe(0);

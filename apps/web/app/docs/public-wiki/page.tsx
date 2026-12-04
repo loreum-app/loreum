@@ -62,7 +62,7 @@ export default function PublicWikiDocsPage() {
 
       <H2 id="ai">From an AI client</H2>
       <P>
-        <Code>update_project</Code> can change visibility. Clients are asked to
+        The <Code>world</Code> tool can change visibility. Clients are asked to
         confirm with you before making a world public. See the{" "}
         <DocLink href="/docs/mcp/tools">tool reference</DocLink>.
       </P>

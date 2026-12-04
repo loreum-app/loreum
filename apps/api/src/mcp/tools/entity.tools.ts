@@ -388,13 +388,11 @@ export function registerEntityTools(
     },
   );
 
-  reg.tool(
+  reg.operation(
     "create_entity",
     {
-      title: "Create entity",
       description:
         "Create a character, location, organization, or item. Returns the new entity including its slug. Check with search_project first to avoid duplicates.",
-      access: "write",
       references: "Entity",
       input: z.object({
         type: z.enum(ENTITY_TYPES),
@@ -412,15 +410,12 @@ export function registerEntityTools(
     },
   );
 
-  reg.tool(
+  reg.operation(
     "update_entity",
     {
-      title: "Update entity",
       description:
         "Partially update an entity. Only the fields you pass change; renaming may change the slug (the response includes the current slug). Tags replace the existing tag set when provided.",
-      access: "write",
       references: "Entity",
-      idempotent: true,
       input: z.object({
         entitySlug: slugArg("entity"),
         name: z.string().min(1).max(100).optional(),
@@ -439,15 +434,11 @@ export function registerEntityTools(
     },
   );
 
-  reg.tool(
+  reg.operation(
     "delete_entity",
     {
-      title: "Delete entity",
       description:
         "Delete an entity together with its relationships, tag links, gallery, other names, organization memberships, and its links to timeline events, lore articles, plot points, and scenes (including point-of-view appearances). Scenes and plot points set at it as their location are kept but unlinked, and the child organizations of a deleted organization become top-level. The delete is recorded in the world's history, and undo_change restores the entity with all of those links. Confirm with the user before deleting.",
-      access: "write",
-      destructive: true,
-      idempotent: true,
       input: z.object({ entitySlug: slugArg("entity") }),
     },
     async ({ entitySlug }) => {
@@ -460,13 +451,11 @@ export function registerEntityTools(
     },
   );
 
-  reg.tool(
+  reg.operation(
     "add_org_member",
     {
-      title: "Add organization member",
       description:
         "Make a character a member of an organization, optionally with a role. Both are addressed by entity slug (list_entities with type ORGANIZATION or CHARACTER). Returns the organization's members.",
-      access: "write",
       input: z.object({
         organizationSlug: slugArg("organization"),
         characterSlug: slugArg("character"),
@@ -489,15 +478,11 @@ export function registerEntityTools(
       ),
   );
 
-  reg.tool(
+  reg.operation(
     "remove_org_member",
     {
-      title: "Remove organization member",
       description:
         "Take a character out of an organization. Both entities are kept. The change is recorded in the world's history, and undo_change restores the membership with its role. Confirm with the user before removing. Returns the organization's remaining members.",
-      access: "write",
-      destructive: true,
-      idempotent: true,
       input: z.object({
         organizationSlug: slugArg("organization"),
         characterSlug: slugArg("character"),
@@ -535,14 +520,11 @@ export function registerEntityTools(
       },
     );
 
-    reg.tool(
+    reg.operation(
       "update_entity_field_schema",
       {
-        title: "Update entity field schema",
         description:
           "Create or replace the custom field schema for a built-in entity type (CHARACTER, LOCATION, or ORGANIZATION). Each field definition has: key, label, type (text/textarea/number/boolean/select/multi_select/date/url/entity_ref), and optional options (for select/multi_select), required, description, section, and for number fields unit, min, max, and step.",
-        access: "write",
-        idempotent: true,
         input: z.object({
           entityType: z
             .enum(CONFIGURABLE_ENTITY_TYPES)
