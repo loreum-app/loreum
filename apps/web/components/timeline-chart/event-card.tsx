@@ -297,7 +297,7 @@ function toDateDraft(value: number, calendar: ChartCalendar): DateDraft {
     return { text: formatIsoDate(value), side: "after" };
   }
   if (hasBeforeZeroLabels(calendar)) {
-    const { magnitude, side } = toSidedValue(value);
+    const { magnitude, side } = toSidedValue(value, calendar);
     return { text: String(magnitude), side };
   }
   return { text: String(value), side: "after" };

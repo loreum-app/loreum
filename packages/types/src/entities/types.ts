@@ -120,4 +120,9 @@ export interface EntityHub extends Entity {
   tags: import("../tags").Tag[];
   /** Gallery images in display order. */
   gallery: import("../images").GalleryImage[];
+  /**
+   * Slugs the entity had before a rename that the public wiki still follows
+   * to it, in slug order. Only the world's owner receives this.
+   */
+  publicFormerSlugs: string[];
 }

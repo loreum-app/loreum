@@ -6,6 +6,7 @@ import { CreateTimelineEventDto } from "../../timeline/dto/create-timeline-event
 import { UpdateTimelineEventDto } from "../../timeline/dto/update-timeline-event.dto";
 import { CreateEraDto } from "../../timeline/dto/create-era.dto";
 import { UpdateEraDto } from "../../timeline/dto/update-era.dto";
+import { ZERO_SIDES } from "../../timeline/era-calendar";
 import {
   ProjectsService,
   timelineDateGuide,
@@ -313,7 +314,7 @@ export function registerTimelineTools(
     "update_timeline_config",
     {
       description:
-        'Set the world\'s calendar. mode "standard" uses real-world dates, and start and end are the calendar years the timeline shows. mode "custom" uses a numeric scale of your own, start and end bound it, and labelPrefix and labelSuffix turn a number into a date label (prefix "Year " and suffix " AE" show 35000 as "Year 35000 AE"). Set beforeZeroPrefix or beforeZeroSuffix to label values below zero by their absolute value instead (suffix " ABY" with beforeZeroSuffix " BBY" shows -19 as "19 BBY" and 4 as "4 ABY"); while both are null, -19 shows as "-19 ABY". Only the fields you pass change; null clears one. Changing the mode does not convert existing event dates. Returns the settings and the new dateGuide that get_project reports.',
+        'Set the world\'s calendar. mode "standard" uses real-world dates, and start and end are the calendar years the timeline shows. mode "custom" uses a numeric scale of your own, start and end bound it, and labelPrefix and labelSuffix turn a number into a date label (prefix "Year " and suffix " AE" show 35000 as "Year 35000 AE"). Set beforeZeroPrefix or beforeZeroSuffix to label values below zero by their absolute value instead (suffix " ABY" with beforeZeroSuffix " BBY" shows -19 as "19 BBY" and 4 as "4 ABY"); while both are null, -19 shows as "-19 ABY". zeroSide says which side 0 is labeled on when before-zero labels are set: "after" (the default) shows "0 ABY", and "before" shows "0 BBY". Only the fields you pass change; null clears one. Changing the mode does not convert existing event dates. Returns the settings and the new dateGuide that get_project reports.',
       input: z.object({
         mode: z.enum(TIMELINE_MODES).optional(),
         start: z
@@ -350,6 +351,12 @@ export function registerTimelineTools(
           .nullable()
           .optional()
           .describe('Text after the number for values below zero, e.g. " BBY"'),
+        zeroSide: z
+          .enum(ZERO_SIDES)
+          .optional()
+          .describe(
+            'Which side of zero 0 is labeled on: "after" ("0 ABY") or "before" ("0 BBY")',
+          ),
       }),
     },
     async ({
@@ -360,6 +367,7 @@ export function registerTimelineTools(
       labelSuffix,
       beforeZeroPrefix,
       beforeZeroSuffix,
+      zeroSide,
     }) => {
       const current = await deps.projects.findBySlug(
         await deps.projects.currentSlug(ctx.projectId),
@@ -383,6 +391,7 @@ export function registerTimelineTools(
           timelineLabelSuffix: labelSuffix,
           timelineBeforeZeroPrefix: beforeZeroPrefix,
           timelineBeforeZeroSuffix: beforeZeroSuffix,
+          timelineZeroSide: zeroSide,
         },
         auditContextFromMcp(ctx),
       );
@@ -394,6 +403,7 @@ export function registerTimelineTools(
         labelSuffix: saved.timelineLabelSuffix,
         beforeZeroPrefix: saved.timelineBeforeZeroPrefix,
         beforeZeroSuffix: saved.timelineBeforeZeroSuffix,
+        zeroSide: saved.timelineZeroSide,
         dateGuide: timelineDateGuide(saved),
       };
     },

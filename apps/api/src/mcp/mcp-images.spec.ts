@@ -728,11 +728,47 @@ describe("MCP image and gallery tools (integration)", () => {
         end: 36000,
         labelPrefix: "Year ",
         labelSuffix: " AE",
+        zeroSide: "after",
         dateGuide,
       });
 
       const project = await ro.run<{ timeline: unknown }>("get_project");
       expect(project.data.timeline).toEqual(res.data);
+    });
+
+    it("puts year 0 before zero and get_project's date guide labels it that way", async () => {
+      const res = await rw.run("update_timeline_config", {
+        mode: "custom",
+        start: -35,
+        end: 36,
+        labelSuffix: " ABY",
+        beforeZeroSuffix: " BBY",
+        zeroSide: "before",
+      });
+
+      expect(res.ok, res.text).toBe(true);
+      expect(res.data).toEqual({
+        mode: "custom",
+        start: -35,
+        end: 36,
+        labelSuffix: " ABY",
+        beforeZeroSuffix: " BBY",
+        zeroSide: "before",
+        dateGuide:
+          'Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number between -35 and 36; the gantt ignores the date string, so set date to the display label, e.g. "35 BBY". Eras: startDate and endDate are numbers on the same scale. Values below zero are labeled by their distance from zero (-19 is "19 BBY"), and 0 is labeled "0 BBY".',
+      });
+      const project = await ro.run<{ timeline: unknown }>("get_project");
+      expect(project.data.timeline).toEqual(res.data);
+    });
+
+    it("refuses a zero side other than before or after", async () => {
+      const res = await rw.run("update_timeline_config", {
+        zeroSide: "middle",
+      });
+
+      expect(res.ok).toBe(false);
+      const project = await ro.run<{ timeline: object }>("get_project");
+      expect(project.data.timeline).toMatchObject({ zeroSide: "after" });
     });
 
     it("changes only the fields passed and clears a field set to null", async () => {
@@ -753,6 +789,7 @@ describe("MCP image and gallery tools (integration)", () => {
         mode: "custom",
         start: 0,
         end: 900,
+        zeroSide: "after",
         dateGuide:
           'Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number between 0 and 900; the gantt ignores the date string, so set date to the display label, e.g. "0". Eras: startDate and endDate are numbers on the same scale.',
       });

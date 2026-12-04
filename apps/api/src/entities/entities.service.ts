@@ -50,7 +50,11 @@ import {
   withStatusViews,
   writeStatuses,
 } from "./entity-statuses";
-import { recordFormerSlug, resolveEntitySlug } from "./entity-slugs";
+import {
+  publicFormerSlugs,
+  recordFormerSlug,
+  resolveEntitySlug,
+} from "./entity-slugs";
 
 const listInclude = {
   character: true,
@@ -128,12 +132,19 @@ const hubInclude = {
 type HubRow = Prisma.EntityGetPayload<{ include: typeof hubInclude }>;
 
 /**
- * An entity as the record page reads it. Lore links carry the category name,
- * as they did before categories were records.
+ * An entity as the record page reads it, for the world's owner. Lore links
+ * carry the category name, as they did before categories were records.
+ * `publicFormerSlugs` lists the former slugs the public wiki still follows to
+ * the entity (see publicFormerSlugs).
  */
-function toHub(entity: HubRow, calendar: StatusCalendar) {
+function toHub(
+  entity: HubRow,
+  calendar: StatusCalendar,
+  formerSlugs: string[],
+) {
   return {
     ...withStatusViews(withNameViews(entity), calendar),
+    publicFormerSlugs: formerSlugs,
     loreArticleEntities: entity.loreArticleEntities.map((link) => ({
       ...link,
       loreArticle: {
@@ -175,6 +186,17 @@ export class EntitiesService {
       imageCrop: effectiveImageCrop(profile),
       gallery: entity.gallery.map((row) => galleryImageView(row, urlFor)),
     };
+  }
+
+  /** The record page's view of an entity (see toHub), read through `db`. */
+  private async hubView(db: Tx, entity: HubRow) {
+    return this.withGalleryView(
+      toHub(
+        entity,
+        await loadStatusCalendar(db, entity.projectId),
+        await publicFormerSlugs(db, entity),
+      ),
+    );
   }
 
   private async assertReferences(
@@ -542,9 +564,7 @@ export class EntitiesService {
       throw new NotFoundException("Entity not found");
     }
 
-    return this.withGalleryView(
-      toHub(entity, await loadStatusCalendar(this.prisma, projectId)),
-    );
+    return this.hubView(this.prisma, entity);
   }
 
   /**
@@ -791,14 +811,12 @@ export class EntitiesService {
         before,
       });
 
-      return this.withGalleryView(
-        toHub(
-          await tx.entity.findUniqueOrThrow({
-            where: { id: entity.id },
-            include: hubInclude,
-          }),
-          await loadStatusCalendar(tx, projectId),
-        ),
+      return this.hubView(
+        tx,
+        await tx.entity.findUniqueOrThrow({
+          where: { id: entity.id },
+          include: hubInclude,
+        }),
       );
     });
   }
@@ -899,14 +917,12 @@ export class EntitiesService {
         before,
       });
 
-      return this.withGalleryView(
-        toHub(
-          await tx.entity.findUniqueOrThrow({
-            where: { id: org.id },
-            include: hubInclude,
-          }),
-          await loadStatusCalendar(tx, projectId),
-        ),
+      return this.hubView(
+        tx,
+        await tx.entity.findUniqueOrThrow({
+          where: { id: org.id },
+          include: hubInclude,
+        }),
       );
     });
   }
@@ -957,14 +973,12 @@ export class EntitiesService {
         before,
       });
 
-      return this.withGalleryView(
-        toHub(
-          await tx.entity.findUniqueOrThrow({
-            where: { id: org.id },
-            include: hubInclude,
-          }),
-          await loadStatusCalendar(tx, projectId),
-        ),
+      return this.hubView(
+        tx,
+        await tx.entity.findUniqueOrThrow({
+          where: { id: org.id },
+          include: hubInclude,
+        }),
       );
     });
   }

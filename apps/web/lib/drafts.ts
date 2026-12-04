@@ -54,6 +54,34 @@ export function clearDraft(key: string): void {
   }
 }
 
+function isDraftKey(key: string | null): key is string {
+  return (
+    key !== null &&
+    (key.startsWith(STORAGE_PREFIX) || key.startsWith(SCENE_DRAFT_PREFIX))
+  );
+}
+
+/** The storage keys of every draft this browser keeps. */
+function draftStorageKeys(): string[] {
+  const storage = window.localStorage;
+  return Array.from({ length: storage.length }, (_, i) =>
+    storage.key(i),
+  ).filter(isDraftKey);
+}
+
+/**
+ * How many drafts this browser keeps: editor drafts and manuscript drafts.
+ * Editors store a draft only while it holds unsaved changes, so each one is
+ * a place with unsaved changes. Zero when storage is blocked.
+ */
+export function countDrafts(): number {
+  try {
+    return draftStorageKeys().length;
+  } catch {
+    return 0;
+  }
+}
+
 /**
  * Removes every draft this browser keeps: editor drafts and manuscript
  * drafts. Signing out calls it, so unsaved text (secret sections included)
@@ -61,17 +89,8 @@ export function clearDraft(key: string): void {
  */
 export function clearAllDrafts(): void {
   try {
-    const storage = window.localStorage;
-    const keys = Array.from({ length: storage.length }, (_, i) =>
-      storage.key(i),
-    );
-    for (const key of keys) {
-      if (
-        key?.startsWith(STORAGE_PREFIX) ||
-        key?.startsWith(SCENE_DRAFT_PREFIX)
-      ) {
-        storage.removeItem(key);
-      }
+    for (const key of draftStorageKeys()) {
+      window.localStorage.removeItem(key);
     }
   } catch {
     // Nothing to clear when storage is blocked.

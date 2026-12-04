@@ -13,11 +13,19 @@ import { RestoredDraftNote } from "@/components/restored-draft-note";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@loreum/ui/select";
 import { Settings } from "lucide-react";
 import {
   customDateLabel,
   timelineMode,
   type TimelineConfig,
+  type ZeroSide,
 } from "@/lib/timeline-dates";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 
@@ -30,6 +38,7 @@ interface ConfigFields {
   suffix: string;
   beforeZeroPrefix: string;
   beforeZeroSuffix: string;
+  zeroSide: ZeroSide;
 }
 
 function fieldsFrom(config: TimelineConfig): ConfigFields {
@@ -41,6 +50,7 @@ function fieldsFrom(config: TimelineConfig): ConfigFields {
     suffix: config.timelineLabelSuffix ?? "",
     beforeZeroPrefix: config.timelineBeforeZeroPrefix ?? "",
     beforeZeroSuffix: config.timelineBeforeZeroSuffix ?? "",
+    zeroSide: config.timelineZeroSide,
   };
 }
 
@@ -55,6 +65,7 @@ function configRequest(fields: ConfigFields) {
     timelineLabelSuffix: custom ? fields.suffix || null : null,
     timelineBeforeZeroPrefix: custom ? fields.beforeZeroPrefix || null : null,
     timelineBeforeZeroSuffix: custom ? fields.beforeZeroSuffix || null : null,
+    timelineZeroSide: custom ? fields.zeroSide : "after",
   };
 }
 
@@ -100,6 +111,7 @@ export function TimelineConfigPanel({
     suffix,
     beforeZeroPrefix,
     beforeZeroSuffix,
+    zeroSide,
   } = fields;
   const set = (patch: Partial<ConfigFields>) =>
     setFields((current) => ({ ...current, ...patch }));
@@ -125,6 +137,12 @@ export function TimelineConfigPanel({
     timelineLabelSuffix: suffix || null,
     timelineBeforeZeroPrefix: beforeZeroPrefix || null,
     timelineBeforeZeroSuffix: beforeZeroSuffix || null,
+    timelineZeroSide: zeroSide,
+  };
+  const hasBeforeZeroLabels = Boolean(beforeZeroPrefix || beforeZeroSuffix);
+  const zeroSides: Record<ZeroSide, string> = {
+    before: `Before zero (${customDateLabel(0, { ...draftLabels, timelineZeroSide: "before" }).trim()})`,
+    after: `After zero (${customDateLabel(0, { ...draftLabels, timelineZeroSide: "after" }).trim()})`,
   };
 
   const handleSave = async () => {
@@ -307,11 +325,38 @@ export function TimelineConfigPanel({
                 className="h-8 w-24 text-sm"
               />
             </div>
+            <div className="space-y-1">
+              <Label htmlFor="tl-zero-side" className="text-xs">
+                Year 0
+              </Label>
+              <Select
+                items={zeroSides}
+                value={zeroSide}
+                disabled={!hasBeforeZeroLabels}
+                onValueChange={(side) => {
+                  if (side === "before" || side === "after") {
+                    set({ zeroSide: side });
+                  }
+                }}
+              >
+                <SelectTrigger id="tl-zero-side" className="w-44 text-sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.entries(zeroSides).map(([side, text]) => (
+                    <SelectItem key={side} value={side}>
+                      {text}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
           <p className="text-xs text-muted-foreground">
             Define a numeric range for your world&apos;s timeline. Events use
             values within this range. Set a prefix or suffix before zero to
-            count earlier years down from zero, such as 19 BBY before 4 ABY.
+            count earlier years down from zero, such as 19 BBY before 4 ABY, and
+            choose which side year 0 is on.
             {start && !Number.isNaN(parseFloat(start))
               ? ` Dates display as "${customDateLabel(parseFloat(start), draftLabels)}"${
                   end && !Number.isNaN(parseFloat(end))

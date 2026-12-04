@@ -46,6 +46,7 @@ beforeEach(() => {
               timelineLabelSuffix: null,
               timelineBeforeZeroPrefix: null,
               timelineBeforeZeroSuffix: null,
+              timelineZeroSide: "after",
             }
           : [],
       ),
@@ -64,6 +65,7 @@ describe("NamesSection", () => {
       <NamesSection
         projectSlug="galaxy"
         names={[vader, ani]}
+        publicFormerSlugs={[]}
         draftKey="galaxy/anakin/names"
         onSave={async () => {}}
       />,
@@ -80,6 +82,7 @@ describe("NamesSection", () => {
       <NamesSection
         projectSlug="galaxy"
         names={[vader, ani]}
+        publicFormerSlugs={[]}
         draftKey="galaxy/anakin/names"
         onSave={onSave}
       />,
@@ -111,6 +114,7 @@ describe("NamesSection", () => {
       <NamesSection
         projectSlug="galaxy"
         names={[]}
+        publicFormerSlugs={[]}
         draftKey="galaxy/anakin/names"
         onSave={onSave}
       />,
@@ -124,5 +128,48 @@ describe("NamesSection", () => {
       "Enter each other name, or remove the empty row.",
     );
     expect(onSave).not.toHaveBeenCalled();
+  });
+  it("notes on a secret name each old address that still leads to the page", async () => {
+    const maskedKiller: EntityName = {
+      id: "n3",
+      name: "The Masked Killer",
+      secret: true,
+      start: null,
+      end: null,
+    };
+    render(
+      <NamesSection
+        projectSlug="galaxy"
+        names={[vader, maskedKiller]}
+        publicFormerSlugs={["masked-killer"]}
+        draftKey="galaxy/john-smith/names"
+        onSave={async () => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit other names" }));
+
+    const rows = await screen.findAllByRole("listitem");
+    expect(rows.map((row) => row.querySelectorAll("p").length)).toEqual([0, 1]);
+    expect(rows[1]!.querySelector("p")).toHaveTextContent(
+      "The old address /masked-killer still leads to this page.",
+    );
+  });
+
+  it("shows no old-address note when no old address leads to the page", async () => {
+    render(
+      <NamesSection
+        projectSlug="galaxy"
+        names={[ani]}
+        publicFormerSlugs={[]}
+        draftKey="galaxy/anakin/names"
+        onSave={async () => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit other names" }));
+
+    await screen.findByRole("listitem");
+    expect(screen.queryByText(/still leads to this page/)).toBeNull();
   });
 });

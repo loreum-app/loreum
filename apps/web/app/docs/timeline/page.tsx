@@ -95,7 +95,9 @@ export default function TimelineDocsPage() {
         suffix, so year 1182 can read as <Ui>Year 1182 AR</Ui>. To count earlier
         years down from zero, set a prefix or suffix before zero: with the
         suffix <Ui>ABY</Ui> and the suffix before zero <Ui>BBY</Ui>, -19 reads
-        as <Ui>19 BBY</Ui> and 4 as <Ui>4 ABY</Ui>.
+        as <Ui>19 BBY</Ui> and 4 as <Ui>4 ABY</Ui>. <Ui>Year 0</Ui> chooses
+        which side year 0 is on: after zero reads <Ui>0 ABY</Ui>, and before
+        zero reads <Ui>0 BBY</Ui>, as Star Wars canon writes it.
       </P>
 
       <H2 id="ai">From an AI client</H2>
@@ -111,8 +113,8 @@ export default function TimelineDocsPage() {
           </>,
           <>
             <Code>world</Code>&apos;s <Code>timeline_config</Code> sets the
-            calendar mode, the start and end, and the label prefixes and
-            suffixes.
+            calendar mode, the start and end, the label prefixes and suffixes,
+            and <Code>zeroSide</Code>, the side of zero year 0 is on.
           </>,
           <>
             <Code>get_project</Code> returns a date guide that tells the client

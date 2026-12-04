@@ -318,6 +318,28 @@ describe("Entity status changes (integration)", () => {
       ]);
     });
 
+    it("writes a status at year 0 on the side of zero the world chose", async () => {
+      await call("put", "/timeline-config", {
+        timelineMode: "custom",
+        timelineStart: -50,
+        timelineEnd: 40,
+        timelineLabelSuffix: " ABY",
+        timelineBeforeZeroSuffix: " BBY",
+        timelineZeroSide: "before",
+      }).expect(200);
+      const yavin = await createEvent("Battle of Yavin", "0 BBY", {
+        dateValue: 0,
+      });
+
+      const luke = await createEntity("Luke Skywalker", {
+        statuses: [{ status: "Rebel pilot", eventId: yavin.id }],
+      });
+
+      expect(luke.statuses).toEqual([
+        change("Rebel pilot", { ...yavin, date: "0 BBY" }),
+      ]);
+    });
+
     it("keeps accepting the deprecated status field", async () => {
       const anakin = await createEntity("Anakin Skywalker", {
         character: { status: "deceased" },

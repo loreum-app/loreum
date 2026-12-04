@@ -61,6 +61,8 @@ interface EntityHub {
   imageUrl: string | null;
   gallery: GalleryImage[];
   names: EntityName[];
+  /** Old slugs the public wiki still follows here; see NamesSection. */
+  publicFormerSlugs: string[];
   statuses: EntityStatusChange[];
   organization: {
     ideology: string | null;
@@ -335,6 +337,7 @@ export default function OrganizationDetailPage() {
             <NamesSection
               projectSlug={params.slug}
               names={entity.names}
+              publicFormerSlugs={entity.publicFormerSlugs}
               draftKey={draftKey("names")}
               onSave={(names) => patch({ names })}
             />

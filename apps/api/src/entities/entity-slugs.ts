@@ -67,6 +67,33 @@ export async function resolveEntitySlug(
   return owners.length === 1 ? owners[0]!.entityId : null;
 }
 
+/**
+ * The entity's former slugs that the public wiki still follows to it, in
+ * slug order. The owner's editor shows them beside the entity's secret names,
+ * because a former slug whose name differs from every secret name keeps
+ * leading to the page. Owner-only: public responses never carry it.
+ */
+export async function publicFormerSlugs(
+  db: Tx,
+  entity: { id: string; projectId: string },
+): Promise<string[]> {
+  const formers = await db.entityFormerSlug.findMany({
+    where: { entityId: entity.id },
+    orderBy: { slug: "asc" },
+    select: { slug: true },
+  });
+  // One lookup per former slug, run in turn: `db` may be a transaction,
+  // which runs one query at a time. Entities have few former slugs.
+  const followed: string[] = [];
+  for (const { slug } of formers) {
+    const target = await resolveEntitySlug(db, entity.projectId, slug, {
+      includeSecretNames: false,
+    });
+    if (target === entity.id) followed.push(slug);
+  }
+  return followed;
+}
+
 function formerSlugIsSecret(
   slug: string,
   former: { name: string | null; entity: { names: { name: string }[] } },

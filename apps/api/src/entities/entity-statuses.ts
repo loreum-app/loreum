@@ -85,6 +85,7 @@ const calendarSelect = {
   timelineLabelSuffix: true,
   timelineBeforeZeroPrefix: true,
   timelineBeforeZeroSuffix: true,
+  timelineZeroSide: true,
 } as const;
 
 export async function loadStatusCalendar(

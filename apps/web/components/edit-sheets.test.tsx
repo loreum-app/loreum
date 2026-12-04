@@ -20,6 +20,7 @@ const CONFIG: TimelineConfig = {
   timelineLabelSuffix: null,
   timelineBeforeZeroPrefix: null,
   timelineBeforeZeroSuffix: null,
+  timelineZeroSide: "after",
 };
 
 const AGE_OF_SALT: Era = {

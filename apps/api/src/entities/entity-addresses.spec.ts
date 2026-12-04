@@ -471,6 +471,54 @@ describe("Entity addresses (integration)", () => {
     });
   });
 
+  describe("old addresses the public wiki still follows, for the owner", () => {
+    it("lists an old slug whose name differs from the entity's secret name, and the public wiki still follows it", async () => {
+      const killer = await createCharacter("Masked Killer");
+      await rename("masked-killer", "John Smith", {
+        names: [{ name: "The Masked Killer", secret: true }],
+      });
+
+      const owner = await call("get", "/entities/john-smith").expect(200);
+
+      expect(owner.body.publicFormerSlugs).toEqual(["masked-killer"]);
+      const wiki = await publicGet("/entities/masked-killer").expect(200);
+      expect(wiki.body.id).toBe(killer.id);
+      expect(wiki.body).not.toHaveProperty("publicFormerSlugs");
+    });
+
+    it("leaves out an old slug whose name is now a secret other name", async () => {
+      await createCharacter("Darth Vader");
+      await rename("darth-vader", "Lord Vader");
+      await rename("lord-vader", "Anakin Skywalker");
+
+      const res = await call("patch", "/entities/anakin-skywalker", {
+        names: [{ name: "Lord Vader", secret: true }],
+      }).expect(200);
+
+      expect(res.body.publicFormerSlugs).toEqual(["darth-vader"]);
+    });
+
+    it("leaves out an old slug that another entity has now", async () => {
+      await createCharacter("Masked Killer");
+      await rename("masked-killer", "John Smith");
+      await createCharacter("Masked Killer");
+
+      const owner = await call("get", "/entities/john-smith").expect(200);
+
+      expect(owner.body.publicFormerSlugs).toEqual([]);
+    });
+
+    it("never appears in the public wiki's entity list", async () => {
+      await createCharacter("Masked Killer");
+      await rename("masked-killer", "John Smith");
+
+      const res = await publicGet("/entities").expect(200);
+
+      expect(res.body).toHaveLength(1);
+      expect(res.body[0]).not.toHaveProperty("publicFormerSlugs");
+    });
+  });
+
   describe("over MCP", () => {
     it("refuses to update or delete an entity by an old slug and names the current one", async () => {
       await createCharacter("Darth Vader");

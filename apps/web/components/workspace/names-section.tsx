@@ -130,12 +130,19 @@ function newRowId(): string {
 export function NamesSection({
   projectSlug,
   names,
+  publicFormerSlugs,
   draftKey,
   onSave,
   className,
 }: {
   projectSlug: string;
   names: EntityName[];
+  /**
+   * Old slugs the public wiki still follows to the entity. The editor notes
+   * them on each secret name, since such an address can lead a reader from
+   * the old name to the page the secret name belongs to.
+   */
+  publicFormerSlugs: string[];
   /** From sectionDraftKey. */
   draftKey: string;
   onSave: (names: EntityNameInput[]) => Promise<void>;
@@ -155,6 +162,7 @@ export function NamesSection({
         <SectionForm section={section} className="max-w-3xl">
           <NamesEditor
             projectSlug={projectSlug}
+            publicFormerSlugs={publicFormerSlugs}
             drafts={section.values}
             onChange={section.setValues}
             onModeLoaded={setMode}
@@ -200,11 +208,13 @@ export function NamesSection({
 
 function NamesEditor({
   projectSlug,
+  publicFormerSlugs,
   drafts,
   onChange,
   onModeLoaded,
 }: {
   projectSlug: string;
+  publicFormerSlugs: string[];
   drafts: NameDraft[];
   onChange: (drafts: NameDraft[]) => void;
   onModeLoaded: (mode: TimelineMode) => void;
@@ -265,6 +275,7 @@ function NamesEditor({
             count={drafts.length}
             events={events}
             mode={mode}
+            publicFormerSlugs={publicFormerSlugs}
             onChange={(patch) => update(index, patch)}
             onMove={(by) => move(index, by)}
             onRemove={() => onChange(drafts.filter((_, i) => i !== index))}
@@ -305,6 +316,7 @@ function NameRow({
   count,
   events,
   mode,
+  publicFormerSlugs,
   onChange,
   onMove,
   onRemove,
@@ -314,6 +326,7 @@ function NameRow({
   count: number;
   events: TimelineEvent[];
   mode: TimelineMode | null;
+  publicFormerSlugs: string[];
   onChange: (patch: Partial<NameDraft>) => void;
   onMove: (by: -1 | 1) => void;
   onRemove: () => void;
@@ -400,6 +413,12 @@ function NameRow({
           onChange={(end) => onChange({ end })}
         />
       </div>
+      {draft.secret &&
+        publicFormerSlugs.map((slug) => (
+          <p key={slug} className="text-xs text-muted-foreground">
+            The old address /{slug} still leads to this page.
+          </p>
+        ))}
     </li>
   );
 }

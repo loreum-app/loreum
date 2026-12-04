@@ -334,6 +334,10 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     timelineLabelSuffix: short("Date suffix"),
     timelineBeforeZeroPrefix: short("Date prefix before zero"),
     timelineBeforeZeroSuffix: short("Date suffix before zero"),
+    timelineZeroSide: short("Side of zero for year 0", {
+      before: "Before zero",
+      after: "After zero",
+    }),
     creditKind: short("Credit", CREDIT_KIND),
     creditName: short("Credit name"),
     creditUrl: short("Credit link"),

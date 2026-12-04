@@ -338,6 +338,7 @@ export async function prepareNames(
       timelineLabelSuffix: true,
       timelineBeforeZeroPrefix: true,
       timelineBeforeZeroSuffix: true,
+      timelineZeroSide: true,
     },
   });
   const mode = timelineMode(project.timelineMode);
