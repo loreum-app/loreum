@@ -344,15 +344,22 @@ export class TimelineService {
       // date, so the period stays where it was. The foreign keys are then
       // set to null by the delete; the snapshot's pointers relink them when
       // the delete is undone, and the copied dates are ignored again.
+      // Each bound also records the event it lost, so undoing the delete
+      // links it again only while the author has left it alone.
       await tx.entityName.updateMany({
         where: { startEventId: event.id },
-        data: { startDate: event.date, startDateValue: event.dateValue },
+        data: {
+          startDate: event.date,
+          startDateValue: event.dateValue,
+          startDetachedEventId: event.id,
+        },
       });
       await tx.entityName.updateMany({
         where: { endEventId: event.id },
         data: {
           endDate: event.endDate ?? event.date,
           endDateValue: event.endDateValue ?? event.dateValue,
+          endDetachedEventId: event.id,
         },
       });
 
@@ -360,7 +367,11 @@ export class TimelineService {
       // are marked as needing a new event until they get one.
       await tx.entityStatus.updateMany({
         where: { eventId: event.id },
-        data: { date: event.date, dateValue: event.dateValue },
+        data: {
+          date: event.date,
+          dateValue: event.dateValue,
+          detachedEventId: event.id,
+        },
       });
 
       await tx.timelineEvent.delete({ where: { id: event.id } });

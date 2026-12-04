@@ -323,6 +323,12 @@ model EntityName {
   endEventId     String?
   endDate        String?
   endDateValue   Float?
+  /// The event a bound was linked to until that event was deleted. Undoing
+  /// the delete links the bound again while it still has this marker; the
+  /// marker is cleared when the author moves the bound or links it to an
+  /// event. Not a foreign key: the event is gone while it is set.
+  startDetachedEventId String?
+  endDetachedEventId   String?
 
   entity     Entity         @relation(fields: [entityId], references: [id], onDelete: Cascade)
   startEvent TimelineEvent? @relation("EntityNameStart", fields: [startEventId], references: [id], onDelete: SetNull)
@@ -343,8 +349,8 @@ model EntityName {
 /// Every change is written with an event. Deleting the event copies its start
 /// date into `date` and `dateValue` (an ISO date, or a custom-calendar value
 /// with its label), so the change keeps its place and is marked as needing a
-/// new event; undoing the delete links the event again. While `eventId` is
-/// set, the date columns are ignored.
+/// new event; undoing the delete links the event again (see
+/// `detachedEventId`). While `eventId` is set, the date columns are ignored.
 ///
 /// Secret changes never appear on the public wiki.
 model EntityStatus {
@@ -359,6 +365,10 @@ model EntityStatus {
   eventId   String?
   date      String?
   dateValue Float?
+  /// The event this change was at until that event was deleted; undoing the
+  /// delete links it again while it is set. Cleared when the change gets an
+  /// event. Not a foreign key: the event is gone while it is set.
+  detachedEventId String?
 
   entity Entity         @relation(fields: [entityId], references: [id], onDelete: Cascade)
   event  TimelineEvent? @relation(fields: [eventId], references: [id], onDelete: SetNull)

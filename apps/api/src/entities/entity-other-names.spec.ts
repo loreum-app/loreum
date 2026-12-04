@@ -10,7 +10,7 @@ import {
   cleanDatabase,
 } from "../test/helpers";
 
-type Method = "get" | "post" | "patch" | "delete";
+type Method = "get" | "post" | "put" | "patch" | "delete";
 
 interface NameBound {
   eventId: string | null;
@@ -689,6 +689,92 @@ describe("Other names for entities (integration)", () => {
       await undoLatest("Entity", anakin.id);
 
       expect(await namesOf(anakin.slug)).toEqual(vaderFrom(fallBound(fall.id)));
+    });
+
+    /** A Fall event with a numeric position, and Vader starting at it. */
+    async function vaderFromPlacedFall(date: string) {
+      const fall = await call("post", "/timeline", {
+        name: "Fall of the Jedi",
+        date,
+        dateValue: 19,
+      }).expect(201);
+      const anakin = await createCharacter("Anakin Skywalker", {
+        names: [{ name: "Darth Vader", start: { eventId: fall.body.id } }],
+      });
+      return { anakin, fallId: fall.body.id as string };
+    }
+
+    async function namedStart(slug: string) {
+      return ((await namesOf(slug)) as { name: string; start: NameBound }[])
+        .filter((n) => n.name === "Darth Vader")
+        .map((n) => n.start);
+    }
+
+    it("links the event again after the names were saved with its value in a custom calendar", async () => {
+      await call("put", "/timeline-config", {
+        timelineMode: "custom",
+        timelineStart: -50,
+        timelineEnd: 40,
+        timelineLabelSuffix: " ABY",
+      }).expect(200);
+      const { anakin, fallId } = await vaderFromPlacedFall("The Fall");
+      await call("delete", `/timeline/${fallId}`).expect(204);
+      await call("patch", `/entities/${anakin.slug}`, {
+        names: [
+          { name: "Darth Vader", start: { dateValue: 19 } },
+          { name: "Lord Vader" },
+        ],
+      }).expect(200);
+
+      await undoLatest("TimelineEvent", fallId);
+
+      expect(await namedStart(anakin.slug)).toEqual([
+        {
+          eventId: fallId,
+          eventName: "Fall of the Jedi",
+          eventDate: "The Fall",
+          date: null,
+          dateValue: null,
+        },
+      ]);
+    });
+
+    it("links the event again after the names were saved with its date in a standard calendar", async () => {
+      const { anakin, fallId } = await vaderFromPlacedFall("0019-05-01");
+      await call("delete", `/timeline/${fallId}`).expect(204);
+      await call("patch", `/entities/${anakin.slug}`, {
+        names: [
+          { name: "Darth Vader", start: { date: "0019-05-01" } },
+          { name: "Lord Vader" },
+        ],
+      }).expect(200);
+
+      await undoLatest("TimelineEvent", fallId);
+
+      expect(await namedStart(anakin.slug)).toEqual([
+        eventBound(fallId, "Fall of the Jedi", "0019-05-01"),
+      ]);
+    });
+
+    it("keeps a name the author set to its event's date without the event when a later edit is undone", async () => {
+      const { anakin, fall } = await vaderFromFall();
+      await call("delete", `/timeline/${fall.id}`).expect(204);
+      await undoLatest("TimelineEvent", fall.id);
+      await call("patch", `/entities/${anakin.slug}`, {
+        names: [{ name: "Darth Vader", start: { date: "0019-05-01" } }],
+      }).expect(200);
+      await call("patch", `/entities/${anakin.slug}`, {
+        names: [
+          { name: "Darth Vader", start: { date: "0019-05-01" } },
+          { name: "Lord Vader" },
+        ],
+      }).expect(200);
+
+      await undoLatest("Entity", anakin.id);
+
+      expect(await namesOf(anakin.slug)).toEqual(
+        vaderFrom(dateBound("0019-05-01")),
+      );
     });
 
     it("keeps a start date typed after the event was deleted when the delete is undone", async () => {

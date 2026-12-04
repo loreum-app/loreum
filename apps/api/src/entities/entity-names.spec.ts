@@ -16,6 +16,8 @@ function row(name: string, ends: Partial<EntityNameRow> = {}): EntityNameRow {
     endEventId: null,
     endDate: null,
     endDateValue: null,
+    startDetachedEventId: null,
+    endDetachedEventId: null,
     startEvent: null,
     endEvent: null,
     ...ends,

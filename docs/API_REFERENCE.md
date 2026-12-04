@@ -321,7 +321,7 @@ Other names count everywhere a name is looked up: `q` on the entity list, `GET /
 
 Secret names (`secret: true`) work the same way for the owner, their API keys, and MCP. The public wiki never serves them: they are left out of entity articles, the search index, reference resolution and backlinks, and timeline display names.
 
-When an event that bounds a period is deleted, the period keeps the event's date as a date end. Undoing the delete links the event again. Changes to other names are recorded in the entity's history and undo with it.
+When an event that bounds a period is deleted, the period keeps the event's date as a date end. Undoing the delete links the event again, unless the author has since moved that end to another date, opened it, or linked it to an event; sending the same date back (in any form that names the same day or value) keeps it linkable. Changes to other names are recorded in the entity's history and undo with it.
 
 #### Status changes
 

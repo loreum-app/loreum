@@ -1435,25 +1435,35 @@ interface EventLink {
   field: string;
   date: string;
   dateValue: string;
+  /** The event the bound lost to a delete; see EntityStatus.detachedEventId. */
+  detached: string;
   /** The end of a name's period, which keeps an event's end date. */
   end: boolean;
 }
 
 const EVENT_LINKS: Partial<Record<Table, EventLink[]>> = {
   entityStatus: [
-    { field: "eventId", date: "date", dateValue: "dateValue", end: false },
+    {
+      field: "eventId",
+      date: "date",
+      dateValue: "dateValue",
+      detached: "detachedEventId",
+      end: false,
+    },
   ],
   entityName: [
     {
       field: "startEventId",
       date: "startDate",
       dateValue: "startDateValue",
+      detached: "startDetachedEventId",
       end: false,
     },
     {
       field: "endEventId",
       date: "endDate",
       dateValue: "endDateValue",
+      detached: "endDetachedEventId",
       end: true,
     },
   ],
@@ -1466,15 +1476,6 @@ function copiedDates(event: Row, link: EventLink): Row {
     [link.dateValue]:
       (link.end ? event.endDateValue : null) ?? event.dateValue ?? null,
   };
-}
-
-/** Whether a row's date columns still hold exactly what a delete copied. */
-function holdsCopiedDates(row: Row, event: Row, link: EventLink): boolean {
-  const copied = copiedDates(event, link);
-  return (
-    (row[link.date] ?? null) === copied[link.date] &&
-    (row[link.dateValue] ?? null) === copied[link.dateValue]
-  );
 }
 
 /**
@@ -1511,13 +1512,14 @@ async function removedEvent(
  * never block an undo:
  * - A row linked to an event that is gone keeps the event's date, taken from
  *   the history entry that removed the event (its delete, or the undo of its
- *   creation), and loses the link, as the event's delete does to rows that
- *   exist at the time. Without that history entry the row is left as it is,
- *   and the undo is refused as before.
- * - A row whose event was deleted while the row existed is linked to it
- *   again when the event exists again and the row's dates are still the ones
- *   the delete copied, as undoing the event's delete does to rows that exist
- *   at the time. A row the author gave another date stays where it is.
+ *   creation), loses the link, and records the event as detached, as the
+ *   event's delete does to rows that exist at the time. Without that history
+ *   entry the row is left as it is, and the undo is refused as before.
+ * - A row still marked as detached from an event that exists again is
+ *   linked to it, as undoing the event's delete does to rows that exist at
+ *   the time. A row the author moved or linked elsewhere has no marker and
+ *   stays where it is; so does a row from history recorded before markers
+ *   existed.
  * Returns new rows; the snapshot is not changed.
  */
 async function reconcileEventLinks(
@@ -1564,31 +1566,18 @@ async function reconcileEventLinks(
           if (await eventExists(eventId)) continue;
           const event = await removedEvent(tx, projectId, eventId);
           if (!event) continue;
-          Object.assign(row, { [link.field]: null }, copiedDates(event, link));
-        } else if (row[link.date] != null || row[link.dateValue] != null) {
-          const lost = await tx.ledgerEntry.findFirst({
-            where: {
-              projectId,
-              targetModel: "TimelineEvent",
-              operation: "DELETE",
-              restoreData: {
-                path: ["pointers"],
-                array_contains: [
-                  { table, field: link.field, keys: [String(row.id)] },
-                ],
-              },
-            },
-            orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
-            select: { targetId: true, beforeData: true },
-          });
-          const event = lost?.beforeData as Row | null | undefined;
-          if (
-            lost &&
-            event &&
-            holdsCopiedDates(row, event, link) &&
-            (await eventExists(lost.targetId))
-          ) {
-            row[link.field] = lost.targetId;
+          Object.assign(
+            row,
+            { [link.field]: null, [link.detached]: eventId },
+            copiedDates(event, link),
+          );
+        } else {
+          const detached = row[link.detached];
+          if (typeof detached === "string" && (await eventExists(detached))) {
+            Object.assign(row, {
+              [link.field]: detached,
+              [link.detached]: null,
+            });
           }
         }
       }
@@ -1633,9 +1622,9 @@ export async function restoreDeleted(
 
   // A pointer is put back only where the field still holds what the delete
   // left in it, so rows deleted since, or given another value by the author,
-  // stay as they are. A status change or other name also has to keep the
-  // date the event's delete copied into it: one the author gave another date
-  // (a typed start, say) keeps that date.
+  // stay as they are. A status change or other name is linked again only
+  // while it is still marked as detached from this event: the author clears
+  // the marker by moving the bound or linking it elsewhere.
   for (const pointer of snapshot.pointers) {
     const keyField = singleKey(pointer.table);
     const link = EVENT_LINKS[pointer.table]?.find(
@@ -1645,11 +1634,12 @@ export async function restoreDeleted(
       where: {
         [keyField]: { in: pointer.keys },
         [pointer.field]: pointer.expect,
-        ...(link && snapshot.model === "TimelineEvent"
-          ? copiedDates(mainRow, link)
-          : {}),
+        ...(link && { [link.detached]: pointer.value }),
       },
-      data: { [pointer.field]: pointer.value },
+      data: {
+        [pointer.field]: pointer.value,
+        ...(link && { [link.detached]: null }),
+      },
     });
   }
 }

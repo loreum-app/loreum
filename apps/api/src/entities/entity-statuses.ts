@@ -255,6 +255,8 @@ export interface StatusRowData {
   eventId: string | null;
   date: string | null;
   dateValue: number | null;
+  /** See EntityStatus.detachedEventId; kept only by a change left as it is. */
+  detachedEventId: string | null;
 }
 
 function invalid(message: string): never {
@@ -297,6 +299,7 @@ export async function prepareStatuses(
             eventId: true,
             date: true,
             dateValue: true,
+            detachedEventId: true,
           },
         })
       : Promise.resolve([]),
@@ -386,6 +389,7 @@ export async function prepareStatuses(
         eventId: null,
         date: existing.date,
         dateValue: existing.dateValue,
+        detachedEventId: existing.detachedEventId,
       };
     }
 
@@ -420,6 +424,7 @@ export async function prepareStatuses(
       eventId,
       date: null,
       dateValue: null,
+      detachedEventId: null,
     };
   });
 }

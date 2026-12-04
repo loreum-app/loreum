@@ -115,8 +115,11 @@ are manual.
 
 - **0.7.1:** Migration `20261212000000_name_slugs` adds an indexed `slug`
   column to `entity_names` and a `name` column to `entity_former_slugs`, and
-  fills `name` for existing former slugs from the history. It is additive
-  and takes moments at current sizes. Addresses made from existing other
+  fills `name` for existing former slugs from the history. Migration
+  `20261213000000_detached_event_ids` adds the event a status change or
+  name bound lost to an event delete, filled from the history for rows
+  still without their event. Both are additive and take moments at current
+  sizes. Addresses made from existing other
   names return 404 from the moment the new API runs until the backfill has
   run, so deploy in this order:
 

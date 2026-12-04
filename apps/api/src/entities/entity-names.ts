@@ -465,6 +465,12 @@ function checkBound(
  * ignoring case and spacing, updates that row and keeps its id, so the
  * history of an event delete can still find it; the other stored names are
  * deleted and the rest created.
+ *
+ * A bound an event delete left as a date keeps the event it lost (its
+ * detached event id) while the save leaves it at the same place: the same
+ * value in a custom calendar, the same day in a standard one, however the
+ * date is written. Moving it, opening it, or linking it to an event clears
+ * the marker, so undoing the event's delete leaves it alone.
  */
 export async function writeNames(
   db: Tx,
@@ -473,19 +479,93 @@ export async function writeNames(
 ): Promise<void> {
   const stored = await db.entityName.findMany({
     where: { entityId },
-    select: { id: true, name: true },
+    select: {
+      id: true,
+      name: true,
+      startDate: true,
+      startDateValue: true,
+      startDetachedEventId: true,
+      endDate: true,
+      endDateValue: true,
+      endDetachedEventId: true,
+    },
   });
-  const idByKey = new Map(
-    stored.map((row) => [referenceKey(row.name), row.id]),
+  const storedByKey = new Map(
+    stored.map((row) => [referenceKey(row.name), row]),
   );
+  const mode = stored.some(
+    (row) => row.startDetachedEventId || row.endDetachedEventId,
+  )
+    ? timelineMode(
+        (
+          await db.entity.findUniqueOrThrow({
+            where: { id: entityId },
+            select: { project: { select: { timelineMode: true } } },
+          })
+        ).project.timelineMode,
+      )
+    : "standard";
+
   await writeOwnedRows(
     db.entityName,
     entityId,
-    names.map((name) => ({
-      ...name,
-      id: idByKey.get(referenceKey(name.name)),
-    })),
+    names.map((name) => {
+      const before = storedByKey.get(referenceKey(name.name));
+      return {
+        ...name,
+        id: before?.id,
+        startDetachedEventId: keptDetachment(
+          mode,
+          before && {
+            marker: before.startDetachedEventId,
+            date: before.startDate,
+            dateValue: before.startDateValue,
+          },
+          {
+            eventId: name.startEventId,
+            date: name.startDate,
+            dateValue: name.startDateValue,
+          },
+        ),
+        endDetachedEventId: keptDetachment(
+          mode,
+          before && {
+            marker: before.endDetachedEventId,
+            date: before.endDate,
+            dateValue: before.endDateValue,
+          },
+          {
+            eventId: name.endEventId,
+            date: name.endDate,
+            dateValue: name.endDateValue,
+          },
+        ),
+      };
+    }),
   );
+}
+
+/** The detached event id a saved bound keeps (see writeNames), or null. */
+function keptDetachment(
+  mode: TimelineMode,
+  before:
+    | { marker: string | null; date: string | null; dateValue: number | null }
+    | undefined,
+  after: {
+    eventId: string | null;
+    date: string | null;
+    dateValue: number | null;
+  },
+): string | null {
+  if (!before?.marker || after.eventId !== null) return null;
+  if (mode === "custom") {
+    return before.dateValue !== null && before.dateValue === after.dateValue
+      ? before.marker
+      : null;
+  }
+  const was = before.date === null ? null : parseIsoDate(before.date);
+  const now = after.date === null ? null : parseIsoDate(after.date);
+  return was !== null && was === now ? before.marker : null;
 }
 
 /**
