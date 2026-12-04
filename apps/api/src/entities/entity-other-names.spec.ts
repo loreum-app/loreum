@@ -835,7 +835,7 @@ describe("Other names for entities (integration)", () => {
       ]);
     });
 
-    it("leaves a period end that was moved or opened in a custom calendar when the delete is undone", async () => {
+    it("leaves a period start that was moved or opened in a custom calendar when the delete is undone", async () => {
       await call("put", "/timeline-config", {
         timelineMode: "custom",
         timelineStart: -50,
@@ -869,6 +869,48 @@ describe("Other names for entities (integration)", () => {
           start: { ...noBound, date: "20 ABY", dateValue: 20 },
         },
         { name: "Lord Vader", start: null },
+      ]);
+    });
+
+    it("leaves a period end that was moved or opened in a custom calendar when the delete is undone", async () => {
+      await call("put", "/timeline-config", {
+        timelineMode: "custom",
+        timelineStart: -50,
+        timelineEnd: 40,
+        timelineLabelSuffix: " ABY",
+      }).expect(200);
+      const endor = await call("post", "/timeline", {
+        name: "Battle of Endor",
+        date: "Endor",
+        dateValue: 23,
+      }).expect(201);
+      const endorId = endor.body.id as string;
+      const anakin = await createCharacter("Anakin Skywalker", {
+        names: [
+          { name: "Darth Vader", end: { eventId: endorId } },
+          { name: "Lord Vader", end: { eventId: endorId } },
+        ],
+      });
+      await call("delete", `/timeline/${endorId}`).expect(204);
+      await call("patch", `/entities/${anakin.slug}`, {
+        names: [
+          { name: "Darth Vader", end: { dateValue: 24 } },
+          { name: "Lord Vader", end: null },
+        ],
+      }).expect(200);
+
+      await undoLatest("TimelineEvent", endorId);
+
+      const names = (await namesOf(anakin.slug)) as {
+        name: string;
+        end: NameBound | null;
+      }[];
+      expect(names.map(({ name, end }) => ({ name, end }))).toEqual([
+        {
+          name: "Darth Vader",
+          end: { ...noBound, date: "24 ABY", dateValue: 24 },
+        },
+        { name: "Lord Vader", end: null },
       ]);
     });
 
