@@ -54,9 +54,8 @@ export default function RelationshipsDocsPage() {
       <H2 id="ai">From an AI client</H2>
       <P>
         Use <Code>list_relationships</Code> to read the graph, optionally for
-        one entity, and <Code>create_relationship</Code>,{" "}
-        <Code>update_relationship</Code>, and <Code>delete_relationship</Code>{" "}
-        to change it. See the{" "}
+        one entity, <Code>relationships</Code> to create and update
+        relationships, and <Code>delete</Code> to remove them. See the{" "}
         <DocLink href="/docs/mcp/tools">tool reference</DocLink>.
       </P>
     </>

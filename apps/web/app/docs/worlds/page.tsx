@@ -114,11 +114,10 @@ export default function WorldsDocsPage() {
 
       <H2 id="ai">From an AI client</H2>
       <P>
-        The MCP tools <Code>create_entity</Code>, <Code>update_entity</Code>,{" "}
-        <Code>create_entity_type</Code>, and{" "}
-        <Code>update_entity_field_schema</Code> do the same work from Claude,
-        Cursor, or any other MCP client. <Code>upload_image</Code> and the
-        gallery tools add images to an entity and arrange them. See the{" "}
+        The MCP tools <Code>entities</Code> and <Code>entity_types</Code> do the
+        same work from Claude, Cursor, or any other MCP client.{" "}
+        <Code>upload_image</Code> and the <Code>gallery</Code> tool add images
+        to an entity and arrange them. See the{" "}
         <DocLink href="/docs/mcp/tools">tool reference</DocLink>.
       </P>
     </>

@@ -44,10 +44,10 @@ export default function StyleGuideDocsPage() {
 
       <H2 id="ai">From an AI client</H2>
       <P>
-        <Code>get_style_guide</Code> reads the guide and{" "}
-        <Code>update_style_guide</Code> changes only the fields it is given.
-        Character voice notes come back with <Code>get_entity</Code>, and scene
-        style notes with <Code>list_scenes</Code>. See the{" "}
+        <Code>get_style_guide</Code> reads the guide, and the <Code>world</Code>{" "}
+        tool&apos;s <Code>style_guide</Code> changes only the fields it is
+        given. Character voice notes come back with <Code>get_entity</Code>, and
+        scene style notes with <Code>list_scenes</Code>. See the{" "}
         <DocLink href="/docs/mcp/tools">tool reference</DocLink>.
       </P>
     </>

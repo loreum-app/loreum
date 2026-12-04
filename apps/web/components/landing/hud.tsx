@@ -416,7 +416,7 @@ const calls = [
   },
   { tool: "get_style_guide", arg: "", result: "close third, past tense" },
   {
-    tool: "update_scene",
+    tool: "story",
     arg: "a-price-in-salt",
     result: "1,240 words · recorded",
   },

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### MCP
+
+- AI clients make changes with one tool per kind of record, each taking lists of changes saved all or nothing.
+- AI clients delete any kind of record with one delete tool, which asks for confirmation.
+- Breaking: the per-action write tools and the batch tool are replaced; reconnect AI clients after upgrading.
+
 ## [0.7.0] - 2026-12-03
 
 AI clients can edit and delete everything they can create, review and undo recent changes, and make many changes in one all-or-nothing step.

@@ -136,7 +136,7 @@ T must be no earlier than the oldest retained event. The API rejects anything ea
 
 Events past the retention rule are deleted after each write to the project, and a nightly job on the maintenance queue (`apps/api/src/queue`) prunes projects that have not been written to. Records go with their events by cascade.
 
-Retention never splits an operation, the entries that one action wrote together (an MCP batch, a rename and the references it rewrote, an era move). When the cutoff falls inside one, its first entry is past the cutoff, so the whole operation is pruned. Keeping it instead could exceed the plan's cap, while pruning it only keeps fewer entries than the newest N. An operation is never left in part, so undoing it always reverses all of it.
+Retention never splits an operation, the entries that one action wrote together (one MCP write call, a rename and the references it rewrote, an era move). When the cutoff falls inside one, its first entry is past the cutoff, so the whole operation is pruned. Keeping it instead could exceed the plan's cap, while pruning it only keeps fewer entries than the newest N. An operation is never left in part, so undoing it always reverses all of it.
 
 ## API and MCP
 
