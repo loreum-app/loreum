@@ -4,6 +4,16 @@ import { SignalDot } from "@/components/signal-panel";
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.7.1",
+    date: "December 2026",
+    title: "Undo, old addresses, and timeline fixes",
+    highlights: [
+      "Undo relinks statuses and other names to their events, and no longer overwrites a later change",
+      "Old addresses of renamed records still redirect, and undoing a rename gives the old address back",
+      "Timeline events are listed in date order everywhere",
+    ],
+  },
+  {
     version: "0.7.0",
     date: "December 2026",
     title: "AI clients can edit, undo, and batch changes",
