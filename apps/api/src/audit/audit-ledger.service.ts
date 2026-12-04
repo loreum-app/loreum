@@ -897,7 +897,7 @@ async function assertNoLaterChange(
 type OperationKind = "rename" | "batch" | "other";
 
 /**
- * What opened an operation: an MCP batch, a rename (its reference rewrites
+ * What opened an operation: an MCP write call, a rename (its reference rewrites
  * follow it), or another multi-record change such as moving an era.
  */
 function operationKind(opener: EntryRow): OperationKind {

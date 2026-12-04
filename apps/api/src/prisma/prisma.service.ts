@@ -25,7 +25,7 @@ const RAW_QUERIES = new Set<string>([
  * shared transaction (see runInSharedTransaction): while the block runs,
  * every query made through this service, by any service, joins that
  * transaction, and $transaction calls run inside it instead of opening their
- * own. That lets the MCP batch tool run many service calls as one atomic
+ * own. That lets an MCP write tool run many service calls as one atomic
  * write without each service taking a transaction parameter, and lets reads
  * in later calls see rows written by earlier ones.
  */

@@ -466,7 +466,7 @@ describe("MCP OAuth authorization server (integration)", () => {
         token.body.access_token,
       );
       const tools = await mcp.listTools();
-      expect(tools).toContain("create_entity");
+      expect(tools).toContain("entities");
 
       // Same server, different project: audience mismatch.
       const wrong = new TestMcpClient(
@@ -517,7 +517,7 @@ describe("MCP OAuth authorization server (integration)", () => {
         `/v1/mcp/${encodeURIComponent("фортуна")}`,
         token.body.access_token,
       );
-      expect(await mcp.listTools()).toContain("create_entity");
+      expect(await mcp.listTools()).toContain("entities");
     });
 
     it("rejects a wrong PKCE verifier", async () => {
@@ -542,7 +542,7 @@ describe("MCP OAuth authorization server (integration)", () => {
       );
       const tools = await mcp.listTools();
       expect(tools).toContain("list_entities");
-      expect(tools).not.toContain("create_entity");
+      expect(tools).not.toContain("entities");
     });
 
     it("never grants more than the client requested", async () => {
