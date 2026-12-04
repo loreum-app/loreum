@@ -9,7 +9,7 @@ import { countWords } from "@loreum/references";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
-import { lockRecord, Tx } from "../audit/record-snapshot";
+import { lockRecord, Tx, lockRenamesShared } from "../audit/record-snapshot";
 import { generateUniqueSlug } from "../common/utils/slug";
 import {
   assertSceneInProject,
@@ -357,29 +357,27 @@ export class StoryboardService {
   }
 
   async deletePlotline(projectId: string, slug: string, audit?: AuditContext) {
-    await this.auditLedger.transactAcrossRecords(
-      projectId,
-      audit,
-      async (tx, ledger) => {
-        const plotline = await this.findPlotlineBySlug(projectId, slug, tx);
-        const before = await ledger.capture(
-          projectId,
-          "Plotline",
-          plotline.id,
-          "delete",
-        );
+    await this.auditLedger.transact(audit, async (tx, ledger) => {
+      // Changes several records a rename could rewrite; see lockRenamesShared.
+      await lockRenamesShared(tx, projectId);
+      const plotline = await this.findPlotlineBySlug(projectId, slug, tx);
+      const before = await ledger.capture(
+        projectId,
+        "Plotline",
+        plotline.id,
+        "delete",
+      );
 
-        await tx.plotline.delete({ where: { id: plotline.id } });
+      await tx.plotline.delete({ where: { id: plotline.id } });
 
-        await ledger.record({
-          projectId,
-          operation: "DELETE",
-          model: "Plotline",
-          targetId: plotline.id,
-          before,
-        });
-      },
-    );
+      await ledger.record({
+        projectId,
+        operation: "DELETE",
+        model: "Plotline",
+        targetId: plotline.id,
+        before,
+      });
+    });
   }
 
   // ── Plot Points ──
@@ -550,50 +548,48 @@ export class StoryboardService {
     plotPointIds: string[],
     audit?: AuditContext,
   ) {
-    await this.auditLedger.transactAcrossRecords(
-      projectId,
-      audit,
-      async (tx, ledger) => {
-        const plotline = await tx.plotline.findUnique({
-          where: { projectId_slug: { projectId, slug: plotlineSlug } },
-          select: { id: true },
-        });
-        if (!plotline) throw new NotFoundException("Plotline not found");
-        const before = await ledger.capture(
-          projectId,
-          "PlotlineOutline",
-          plotline.id,
-          "update",
-        );
-        const points = await tx.plotPoint.findMany({
-          where: { plotlineId: plotline.id },
-          select: { id: true, sequenceNumber: true },
-        });
-        const ids = new Set(points.map((p) => p.id));
-        assertCompleteOrder(plotPointIds, ids, ids, {
-          one: "plot point",
-          many: "plot points",
-          parent: "plotline",
-        });
+    await this.auditLedger.transact(audit, async (tx, ledger) => {
+      // Changes several records a rename could rewrite; see lockRenamesShared.
+      await lockRenamesShared(tx, projectId);
+      const plotline = await tx.plotline.findUnique({
+        where: { projectId_slug: { projectId, slug: plotlineSlug } },
+        select: { id: true },
+      });
+      if (!plotline) throw new NotFoundException("Plotline not found");
+      const before = await ledger.capture(
+        projectId,
+        "PlotlineOutline",
+        plotline.id,
+        "update",
+      );
+      const points = await tx.plotPoint.findMany({
+        where: { plotlineId: plotline.id },
+        select: { id: true, sequenceNumber: true },
+      });
+      const ids = new Set(points.map((p) => p.id));
+      assertCompleteOrder(plotPointIds, ids, ids, {
+        one: "plot point",
+        many: "plot points",
+        parent: "plotline",
+      });
 
-        const position = new Map(points.map((p) => [p.id, p.sequenceNumber]));
-        for (const [index, id] of plotPointIds.entries()) {
-          if (position.get(id) === index + 1) continue;
-          await tx.plotPoint.update({
-            where: { id },
-            data: { sequenceNumber: index + 1 },
-          });
-        }
-
-        await ledger.record({
-          projectId,
-          operation: "UPDATE",
-          model: "PlotlineOutline",
-          targetId: plotline.id,
-          before,
+      const position = new Map(points.map((p) => [p.id, p.sequenceNumber]));
+      for (const [index, id] of plotPointIds.entries()) {
+        if (position.get(id) === index + 1) continue;
+        await tx.plotPoint.update({
+          where: { id },
+          data: { sequenceNumber: index + 1 },
         });
-      },
-    );
+      }
+
+      await ledger.record({
+        projectId,
+        operation: "UPDATE",
+        model: "PlotlineOutline",
+        targetId: plotline.id,
+        before,
+      });
+    });
     return this.findPlotlineBySlug(projectId, plotlineSlug);
   }
 
@@ -750,29 +746,22 @@ export class StoryboardService {
   }
 
   async deleteWork(projectId: string, slug: string, audit?: AuditContext) {
-    await this.auditLedger.transactAcrossRecords(
-      projectId,
-      audit,
-      async (tx, ledger) => {
-        const work = await this.findWorkBySlug(projectId, slug, tx);
-        const before = await ledger.capture(
-          projectId,
-          "Work",
-          work.id,
-          "delete",
-        );
+    await this.auditLedger.transact(audit, async (tx, ledger) => {
+      // Changes several records a rename could rewrite; see lockRenamesShared.
+      await lockRenamesShared(tx, projectId);
+      const work = await this.findWorkBySlug(projectId, slug, tx);
+      const before = await ledger.capture(projectId, "Work", work.id, "delete");
 
-        await tx.work.delete({ where: { id: work.id } });
+      await tx.work.delete({ where: { id: work.id } });
 
-        await ledger.record({
-          projectId,
-          operation: "DELETE",
-          model: "Work",
-          targetId: work.id,
-          before,
-        });
-      },
-    );
+      await ledger.record({
+        projectId,
+        operation: "DELETE",
+        model: "Work",
+        targetId: work.id,
+        before,
+      });
+    });
   }
 
   // ── Chapters ──
@@ -854,25 +843,23 @@ export class StoryboardService {
   }
 
   async deleteChapter(projectId: string, id: string, audit?: AuditContext) {
-    await this.auditLedger.transactAcrossRecords(
-      projectId,
-      audit,
-      async (tx, ledger) => {
-        const chapter = await this.findChapter(tx, projectId, id);
-        const before = await ledger.capture(projectId, "Chapter", id, "delete");
-        await this.lockWorkOutline(tx, projectId, chapter.workId);
+    await this.auditLedger.transact(audit, async (tx, ledger) => {
+      // Changes several records a rename could rewrite; see lockRenamesShared.
+      await lockRenamesShared(tx, projectId);
+      const chapter = await this.findChapter(tx, projectId, id);
+      const before = await ledger.capture(projectId, "Chapter", id, "delete");
+      await this.lockWorkOutline(tx, projectId, chapter.workId);
 
-        await tx.chapter.delete({ where: { id } });
+      await tx.chapter.delete({ where: { id } });
 
-        await ledger.record({
-          projectId,
-          operation: "DELETE",
-          model: "Chapter",
-          targetId: id,
-          before,
-        });
-      },
-    );
+      await ledger.record({
+        projectId,
+        operation: "DELETE",
+        model: "Chapter",
+        targetId: id,
+        before,
+      });
+    });
   }
 
   /**
@@ -885,50 +872,48 @@ export class StoryboardService {
     chapterIds: string[],
     audit?: AuditContext,
   ) {
-    await this.auditLedger.transactAcrossRecords(
-      projectId,
-      audit,
-      async (tx, ledger) => {
-        const work = await tx.work.findUnique({
-          where: { projectId_slug: { projectId, slug: workSlug } },
-          select: { id: true },
-        });
-        if (!work) throw new NotFoundException("Work not found");
-        const before = await ledger.capture(
-          projectId,
-          "WorkOutline",
-          work.id,
-          "update",
-        );
-        const chapters = await tx.chapter.findMany({
-          where: { workId: work.id },
-          select: { id: true, sequenceNumber: true },
-        });
-        const ids = new Set(chapters.map((c) => c.id));
-        assertCompleteOrder(chapterIds, ids, ids, {
-          one: "chapter",
-          many: "chapters",
-          parent: "work",
-        });
+    await this.auditLedger.transact(audit, async (tx, ledger) => {
+      // Changes several records a rename could rewrite; see lockRenamesShared.
+      await lockRenamesShared(tx, projectId);
+      const work = await tx.work.findUnique({
+        where: { projectId_slug: { projectId, slug: workSlug } },
+        select: { id: true },
+      });
+      if (!work) throw new NotFoundException("Work not found");
+      const before = await ledger.capture(
+        projectId,
+        "WorkOutline",
+        work.id,
+        "update",
+      );
+      const chapters = await tx.chapter.findMany({
+        where: { workId: work.id },
+        select: { id: true, sequenceNumber: true },
+      });
+      const ids = new Set(chapters.map((c) => c.id));
+      assertCompleteOrder(chapterIds, ids, ids, {
+        one: "chapter",
+        many: "chapters",
+        parent: "work",
+      });
 
-        const position = new Map(chapters.map((c) => [c.id, c.sequenceNumber]));
-        for (const [index, id] of chapterIds.entries()) {
-          if (position.get(id) === index + 1) continue;
-          await tx.chapter.update({
-            where: { id },
-            data: { sequenceNumber: index + 1 },
-          });
-        }
-
-        await ledger.record({
-          projectId,
-          operation: "UPDATE",
-          model: "WorkOutline",
-          targetId: work.id,
-          before,
+      const position = new Map(chapters.map((c) => [c.id, c.sequenceNumber]));
+      for (const [index, id] of chapterIds.entries()) {
+        if (position.get(id) === index + 1) continue;
+        await tx.chapter.update({
+          where: { id },
+          data: { sequenceNumber: index + 1 },
         });
-      },
-    );
+      }
+
+      await ledger.record({
+        projectId,
+        operation: "UPDATE",
+        model: "WorkOutline",
+        targetId: work.id,
+        before,
+      });
+    });
     return this.findWorkBySlug(projectId, workSlug);
   }
 
@@ -944,74 +929,72 @@ export class StoryboardService {
     sceneIds: string[],
     audit?: AuditContext,
   ) {
-    await this.auditLedger.transactAcrossRecords(
-      projectId,
-      audit,
-      async (tx, ledger) => {
-        const chapter = await this.findChapter(tx, projectId, chapterId);
-        const before = await ledger.capture(
-          projectId,
-          "WorkOutline",
-          chapter.workId,
-          "update",
-        );
-        const scenes = await tx.scene.findMany({
-          where: { chapter: { workId: chapter.workId } },
-          select: { id: true, chapterId: true, sequenceNumber: true },
-          orderBy: [{ sequenceNumber: "asc" }, { id: "asc" }],
-        });
-        assertCompleteOrder(
-          sceneIds,
-          new Set(scenes.map((s) => s.id)),
-          new Set(
-            scenes.filter((s) => s.chapterId === chapterId).map((s) => s.id),
-          ),
-          { one: "scene", many: "scenes", parent: "chapter", scope: "work" },
-        );
+    await this.auditLedger.transact(audit, async (tx, ledger) => {
+      // Changes several records a rename could rewrite; see lockRenamesShared.
+      await lockRenamesShared(tx, projectId);
+      const chapter = await this.findChapter(tx, projectId, chapterId);
+      const before = await ledger.capture(
+        projectId,
+        "WorkOutline",
+        chapter.workId,
+        "update",
+      );
+      const scenes = await tx.scene.findMany({
+        where: { chapter: { workId: chapter.workId } },
+        select: { id: true, chapterId: true, sequenceNumber: true },
+        orderBy: [{ sequenceNumber: "asc" }, { id: "asc" }],
+      });
+      assertCompleteOrder(
+        sceneIds,
+        new Set(scenes.map((s) => s.id)),
+        new Set(
+          scenes.filter((s) => s.chapterId === chapterId).map((s) => s.id),
+        ),
+        { one: "scene", many: "scenes", parent: "chapter", scope: "work" },
+      );
 
-        const listed = new Set(sceneIds);
-        const target = new Map<string, { chapterId: string; seq: number }>();
-        sceneIds.forEach((id, index) =>
-          target.set(id, { chapterId, seq: index + 1 }),
-        );
-        // Chapters that lose scenes close the gaps, keeping their order.
-        const sources = new Set(
-          scenes
-            .filter((s) => listed.has(s.id) && s.chapterId !== chapterId)
-            .map((s) => s.chapterId),
-        );
-        for (const source of sources) {
-          scenes
-            .filter((s) => s.chapterId === source && !listed.has(s.id))
-            .forEach((s, index) =>
-              target.set(s.id, { chapterId: source, seq: index + 1 }),
-            );
+      const listed = new Set(sceneIds);
+      const target = new Map<string, { chapterId: string; seq: number }>();
+      sceneIds.forEach((id, index) =>
+        target.set(id, { chapterId, seq: index + 1 }),
+      );
+      // Chapters that lose scenes close the gaps, keeping their order.
+      const sources = new Set(
+        scenes
+          .filter((s) => listed.has(s.id) && s.chapterId !== chapterId)
+          .map((s) => s.chapterId),
+      );
+      for (const source of sources) {
+        scenes
+          .filter((s) => s.chapterId === source && !listed.has(s.id))
+          .forEach((s, index) =>
+            target.set(s.id, { chapterId: source, seq: index + 1 }),
+          );
+      }
+
+      for (const scene of scenes) {
+        const next = target.get(scene.id);
+        if (
+          !next ||
+          (next.chapterId === scene.chapterId &&
+            next.seq === scene.sequenceNumber)
+        ) {
+          continue;
         }
-
-        for (const scene of scenes) {
-          const next = target.get(scene.id);
-          if (
-            !next ||
-            (next.chapterId === scene.chapterId &&
-              next.seq === scene.sequenceNumber)
-          ) {
-            continue;
-          }
-          await tx.scene.update({
-            where: { id: scene.id },
-            data: { chapterId: next.chapterId, sequenceNumber: next.seq },
-          });
-        }
-
-        await ledger.record({
-          projectId,
-          operation: "UPDATE",
-          model: "WorkOutline",
-          targetId: chapter.workId,
-          before,
+        await tx.scene.update({
+          where: { id: scene.id },
+          data: { chapterId: next.chapterId, sequenceNumber: next.seq },
         });
-      },
-    );
+      }
+
+      await ledger.record({
+        projectId,
+        operation: "UPDATE",
+        model: "WorkOutline",
+        targetId: chapter.workId,
+        before,
+      });
+    });
     return this.findScenesByChapter(projectId, chapterId);
   }
 

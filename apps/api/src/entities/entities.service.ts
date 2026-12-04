@@ -7,7 +7,7 @@ import { EntityType, Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
-import { Tx } from "../audit/record-snapshot";
+import { Tx, lockRenamesShared } from "../audit/record-snapshot";
 import {
   DescribedField,
   describeFields,
@@ -794,29 +794,27 @@ export class EntitiesService {
   }
 
   async delete(projectId: string, slug: string, audit?: AuditContext) {
-    await this.auditLedger.transactAcrossRecords(
-      projectId,
-      audit,
-      async (tx, ledger) => {
-        const entity = await this.findBySlug(projectId, slug, tx);
-        const before = await ledger.capture(
-          projectId,
-          "Entity",
-          entity.id,
-          "delete",
-        );
+    await this.auditLedger.transact(audit, async (tx, ledger) => {
+      // Changes several records a rename could rewrite; see lockRenamesShared.
+      await lockRenamesShared(tx, projectId);
+      const entity = await this.findBySlug(projectId, slug, tx);
+      const before = await ledger.capture(
+        projectId,
+        "Entity",
+        entity.id,
+        "delete",
+      );
 
-        await tx.entity.delete({ where: { id: entity.id } });
+      await tx.entity.delete({ where: { id: entity.id } });
 
-        await ledger.record({
-          projectId,
-          operation: "DELETE",
-          model: "Entity",
-          targetId: entity.id,
-          before,
-        });
-      },
-    );
+      await ledger.record({
+        projectId,
+        operation: "DELETE",
+        model: "Entity",
+        targetId: entity.id,
+        before,
+      });
+    });
   }
 
   private async findMembership(

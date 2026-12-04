@@ -12,6 +12,7 @@ import {
   captureRecord,
   lockRecord,
   Tx,
+  lockRenamesShared,
 } from "../audit/record-snapshot";
 import { AuditContext } from "../audit/audit.types";
 import { CreateEntityTypeDto } from "./dto/create-entity-type.dto";
@@ -224,91 +225,89 @@ export class EntityTypesService {
     disposition?: { entities?: "move" | "delete"; to?: string },
     audit?: AuditContext,
   ) {
-    await this.auditLedger.transactAcrossRecords(
-      projectId,
-      audit,
-      async (tx, ledger) => {
-        const itemType = await this.findBySlug(projectId, slug, tx);
-        const before = await ledger.capture(
-          projectId,
-          "ItemType",
-          itemType.id,
-          "delete",
+    await this.auditLedger.transact(audit, async (tx, ledger) => {
+      // Changes several records a rename could rewrite; see lockRenamesShared.
+      await lockRenamesShared(tx, projectId);
+      const itemType = await this.findBySlug(projectId, slug, tx);
+      const before = await ledger.capture(
+        projectId,
+        "ItemType",
+        itemType.id,
+        "delete",
+      );
+      const count = itemType._count.items;
+      const mode = count === 0 ? undefined : disposition?.entities;
+
+      if (count > 0 && !mode) {
+        throw new ConflictException(
+          `"${itemType.name}" still has ${count} ${count === 1 ? "entity" : "entities"}. ` +
+            "Move them to another type or delete them along with it.",
         );
-        const count = itemType._count.items;
-        const mode = count === 0 ? undefined : disposition?.entities;
+      }
 
-        if (count > 0 && !mode) {
-          throw new ConflictException(
-            `"${itemType.name}" still has ${count} ${count === 1 ? "entity" : "entities"}. ` +
-              "Move them to another type or delete them along with it.",
+      if (mode === "move") {
+        if (!disposition?.to) {
+          throw new BadRequestException(
+            "A destination type slug is required to move the entities.",
           );
         }
-
-        if (mode === "move") {
-          if (!disposition?.to) {
-            throw new BadRequestException(
-              "A destination type slug is required to move the entities.",
-            );
-          }
-          if (disposition.to === slug) {
-            throw new BadRequestException(
-              "The entities cannot be moved to the type being deleted.",
-            );
-          }
-          const destination = await this.findBySlug(
-            projectId,
-            disposition.to,
-            tx,
+        if (disposition.to === slug) {
+          throw new BadRequestException(
+            "The entities cannot be moved to the type being deleted.",
           );
-          await tx.item.updateMany({
-            where: { itemTypeId: itemType.id },
-            data: { itemTypeId: destination.id },
-          });
-          // Undo moves the items back: they now point at the destination.
-          for (const pointer of before?.pointers ?? []) {
-            if (pointer.table === "item") pointer.expect = destination.id;
-          }
         }
-
-        if (mode === "delete") {
-          // Deleting the entities cascades to their relationships, timeline and
-          // lore links, tags, and scene appearances; the type goes with them.
-          const entityIds = (
-            await tx.item.findMany({
-              where: { itemTypeId: itemType.id },
-              select: { entityId: true },
-            })
-          ).map((i) => i.entityId);
-
-          if (before) {
-            before.pointers = before.pointers.filter((p) => p.table !== "item");
-          }
-          for (const entityId of entityIds) {
-            const ref = {
-              projectId,
-              model: "Entity" as const,
-              targetId: entityId,
-            };
-            await lockRecord(tx, ref);
-            if (!before) continue;
-            const entity = await captureRecord(tx, ref, { dependents: true });
-            if (entity) absorbCascade(before, entity);
-          }
-          await tx.entity.deleteMany({ where: { id: { in: entityIds } } });
-        }
-
-        await tx.itemType.delete({ where: { id: itemType.id } });
-
-        await ledger.record({
+        const destination = await this.findBySlug(
           projectId,
-          operation: "DELETE",
-          model: "ItemType",
-          targetId: itemType.id,
-          before,
+          disposition.to,
+          tx,
+        );
+        await tx.item.updateMany({
+          where: { itemTypeId: itemType.id },
+          data: { itemTypeId: destination.id },
         });
-      },
-    );
+        // Undo moves the items back: they now point at the destination.
+        for (const pointer of before?.pointers ?? []) {
+          if (pointer.table === "item") pointer.expect = destination.id;
+        }
+      }
+
+      if (mode === "delete") {
+        // Deleting the entities cascades to their relationships, timeline and
+        // lore links, tags, and scene appearances; the type goes with them.
+        const entityIds = (
+          await tx.item.findMany({
+            where: { itemTypeId: itemType.id },
+            select: { entityId: true },
+          })
+        ).map((i) => i.entityId);
+
+        if (before) {
+          before.pointers = before.pointers.filter((p) => p.table !== "item");
+        }
+        for (const entityId of entityIds) {
+          const ref = {
+            projectId,
+            model: "Entity" as const,
+            targetId: entityId,
+          };
+          await lockRecord(tx, ref);
+          if (!before) continue;
+          const entity = await captureRecord(tx, ref, { dependents: true });
+          if (entity) absorbCascade(before, entity);
+        }
+        await tx.entity.deleteMany({ where: { id: { in: entityIds } } });
+      }
+
+      await tx.itemType.delete({ where: { id: itemType.id } });
+
+      await ledger.record({
+        projectId,
+        operation: "DELETE",
+        model: "ItemType",
+        targetId: itemType.id,
+        before,
+      });
+    });
   }
 
   private async generateUniqueSlug(

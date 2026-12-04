@@ -10,7 +10,7 @@ import {
   LedgerWriter,
 } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
-import { lockRecord, Tx } from "../audit/record-snapshot";
+import { lockRecord, Tx, lockRenamesShared } from "../audit/record-snapshot";
 import { CATEGORY_NAME_MAX } from "./dto/lore-category.dto";
 
 const categorySelect = { id: true, name: true, sortOrder: true } as const;
@@ -135,29 +135,27 @@ export class LoreCategoriesService {
 
   /** Deletes a category; its articles stay and become uncategorized. */
   async delete(projectId: string, id: string, audit?: AuditContext) {
-    await this.auditLedger.transactAcrossRecords(
-      projectId,
-      audit,
-      async (tx, ledger) => {
-        await this.findOrThrow(tx, projectId, id);
-        const before = await ledger.capture(
-          projectId,
-          "LoreCategory",
-          id,
-          "delete",
-        );
-        // Removing a category changes the order a reorder undo would restore.
-        await lockCategoryOrder(tx, projectId);
-        await tx.loreCategory.delete({ where: { id } });
-        await ledger.record({
-          projectId,
-          operation: "DELETE",
-          model: "LoreCategory",
-          targetId: id,
-          before,
-        });
-      },
-    );
+    await this.auditLedger.transact(audit, async (tx, ledger) => {
+      // Changes several records a rename could rewrite; see lockRenamesShared.
+      await lockRenamesShared(tx, projectId);
+      await this.findOrThrow(tx, projectId, id);
+      const before = await ledger.capture(
+        projectId,
+        "LoreCategory",
+        id,
+        "delete",
+      );
+      // Removing a category changes the order a reorder undo would restore.
+      await lockCategoryOrder(tx, projectId);
+      await tx.loreCategory.delete({ where: { id } });
+      await ledger.record({
+        projectId,
+        operation: "DELETE",
+        model: "LoreCategory",
+        targetId: id,
+        before,
+      });
+    });
   }
 
   /**
