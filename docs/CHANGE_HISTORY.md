@@ -138,6 +138,8 @@ Events past the retention rule are deleted after each write to the project, and 
 
 Retention never splits an operation, the entries that one action wrote together (an MCP batch, a rename and the references it rewrote, an era move). When the cutoff falls inside one, its first entry is past the cutoff, so the whole operation is pruned. Keeping it instead could exceed the plan's cap, while pruning it only keeps fewer entries than the newest N. An operation is never left in part, so undoing it always reverses all of it.
 
+An operation with more entries than the cap would be pruned as soon as it is written. An MCP batch that would record more entries than the cap is therefore refused before it commits, with an error asking the client to split it. A rename whose reference rewrites exceed the cap on its own is still saved, because a rename can't be split; its history is pruned at once and it can't be undone.
+
 ## API and MCP
 
 - `GET /projects/:slug/history?before=&limit=&entity=&source=`: paginated events, filterable to one record or to AI-only changes.
@@ -145,9 +147,9 @@ Retention never splits an operation, the entries that one action wrote together 
 - `POST /projects/:slug/history/:eventId/revert/preview` and `.../revert`
 - `POST /projects/:slug/history/revert-to/preview` and `.../revert-to` (body `{ at }`)
 
-Only project owners can read history or revert. Snapshots include `secrets` and author notes, so history never appears on the public wiki and is never returned to a read-only credential.
+Only the project owner and the credentials the owner made for the project can read its history. Snapshots include `secrets` and author notes, so history never appears on the public wiki. Read-only credentials can read history, through `GET .../history` and the MCP `list_history` tool, but cannot undo: `POST .../history/:id/undo` refuses read-only API keys, and `undo_change` is offered to read-write MCP connections only.
 
-MCP write tools are unchanged: they keep applying directly. A read-only `list_changes` tool can come later. Revert stays in the web UI, with a person confirming.
+MCP write tools apply directly and are recorded like any other change. `list_history` lists the history, and `undo_change` undoes one entry with the same rules and conflict messages as the web app's undo. Its description asks the client to confirm with the user before undoing changes it didn't make in the conversation.
 
 ## UI
 

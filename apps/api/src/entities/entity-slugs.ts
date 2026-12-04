@@ -1,3 +1,4 @@
+import { referenceKey } from "@loreum/references";
 import type { Tx } from "../audit/record-snapshot";
 import { slugify } from "../common/utils/slug";
 
@@ -11,9 +12,13 @@ import { slugify } from "../common/utils/slug";
  *    has an other name with that slug form. A slug that several entities'
  *    names share leads nowhere, as an unknown slug does.
  *
- * Public reads leave secret names out of step 3, and skip a former slug that
- * is also the slug form of one of the entity's secret names: following it
- * would show which entity the secret name belongs to.
+ * Public reads leave secret names out of step 3, and skip a former slug
+ * whose name (the name the entity had while it had the slug) is now one of
+ * the entity's secret names, ignoring case and spacing: following it would
+ * show which entity the secret name belongs to. A former slug whose name is
+ * not kept as an other name at all, or is kept as a public one, still leads
+ * to the entity. For former slugs recorded without a name, a secret name
+ * whose slug form is the slug counts the same way.
  */
 
 /**
@@ -37,49 +42,68 @@ export async function resolveEntitySlug(
     where: { projectId_slug: { projectId, slug } },
     select: {
       entityId: true,
+      name: true,
       entity: {
-        select: { names: { where: { secret: true }, select: { name: true } } },
+        select: {
+          names: { where: { secret: true }, select: { name: true } },
+        },
       },
     },
   });
-  if (
-    former &&
-    (includeSecretNames ||
-      !former.entity.names.some((n) => slugify(n.name) === slug))
-  ) {
+  if (former && (includeSecretNames || !formerSlugIsSecret(slug, former))) {
     return former.entityId;
   }
 
-  // Slug forms are computed here, not in SQL, so they match slugify exactly.
-  // This runs only for slugs no entity has, so reading every name is cheap
-  // next to how rarely it happens.
-  const names = await db.entityName.findMany({
+  const owners = await db.entityName.findMany({
     where: {
+      slug,
       entity: { projectId },
       ...(includeSecretNames ? {} : { secret: false }),
     },
-    select: { name: true, entityId: true },
+    distinct: ["entityId"],
+    take: 2,
+    select: { entityId: true },
   });
-  const owners = new Set(
-    names.filter((n) => slugify(n.name) === slug).map((n) => n.entityId),
+  return owners.length === 1 ? owners[0]!.entityId : null;
+}
+
+function formerSlugIsSecret(
+  slug: string,
+  former: { name: string | null; entity: { names: { name: string }[] } },
+): boolean {
+  const secretKeys = new Set(
+    former.entity.names.map((n) => referenceKey(n.name)),
   );
-  return owners.size === 1 ? ([...owners][0] ?? null) : null;
+  if (former.name !== null && secretKeys.has(referenceKey(former.name))) {
+    return true;
+  }
+  return former.entity.names.some((n) => slugify(n.name) === slug);
 }
 
 /**
  * Records that an entity's slug changed from `from` to `to`, so `from` keeps
- * leading to it. A former slug that another entity left earlier now leads to
- * this one instead. Does nothing when the slug did not change.
+ * leading to it. `name` is the name the entity had while it had `from`. A
+ * former slug that another entity left earlier now leads to this one
+ * instead, unless `keepOtherEntity` is set: undoing a rename passes it, so a
+ * slug the rename took over goes back to the entity that gave it up. Does
+ * nothing when the slug did not change.
  */
 export async function recordFormerSlug(
   db: Tx,
-  change: { projectId: string; entityId: string; from: string; to: string },
+  change: {
+    projectId: string;
+    entityId: string;
+    from: string;
+    to: string;
+    name: string;
+    keepOtherEntity?: boolean;
+  },
 ): Promise<void> {
-  const { projectId, entityId, from, to } = change;
+  const { projectId, entityId, from, to, name } = change;
   if (from === to) return;
   await db.entityFormerSlug.upsert({
     where: { projectId_slug: { projectId, slug: from } },
-    create: { projectId, slug: from, entityId },
-    update: { entityId },
+    create: { projectId, slug: from, entityId, name },
+    update: change.keepOtherEntity ? {} : { entityId, name },
   });
 }

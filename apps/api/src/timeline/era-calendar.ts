@@ -203,6 +203,35 @@ export function eventExtent(
 }
 
 /**
+ * Sorts events into timeline order, the order the gantt chart and the list
+ * view show: by where each starts (see eventExtent), then by sortOrder among
+ * events that start at the same place. Events with no position in the mode
+ * come last, by sortOrder. Events tied on both keep their input order. A
+ * span starts at the earlier of its two ends. The web app's list view
+ * (compareEventsChronologically in apps/web/lib/timeline-dates.ts) and gantt
+ * (eventPlacement) use the same rule; the two apps keep separate copies
+ * because they place dates differently (UTC era years here, local
+ * milliseconds there).
+ */
+export function sortChronologically<
+  E extends EventDates & { sortOrder: number },
+>(events: E[], mode: TimelineMode): E[] {
+  const keyed = events.map((event) => ({
+    event,
+    start: eventExtent(event, mode)?.start ?? null,
+  }));
+  keyed.sort((a, b) => {
+    if (a.start !== null && b.start !== null && a.start !== b.start) {
+      return a.start - b.start;
+    }
+    if (a.start === null && b.start !== null) return 1;
+    if (a.start !== null && b.start === null) return -1;
+    return a.event.sortOrder - b.event.sortOrder;
+  });
+  return keyed.map(({ event }) => event);
+}
+
+/**
  * The era range after expanding it to contain an event, or null when it
  * already does.
  *

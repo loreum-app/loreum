@@ -3,8 +3,6 @@ import { Injectable, OnModuleInit, OnModuleDestroy } from "@nestjs/common";
 import { Prisma, PrismaClient } from "../../generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 
-const connectionString = process.env.DATABASE_URL;
-
 type Tx = Prisma.TransactionClient;
 
 /** Model delegate names on the client: "entity", "ledgerEntry", ... */
@@ -37,7 +35,17 @@ export class PrismaService
   private readonly shared = new AsyncLocalStorage<Tx>();
 
   constructor() {
-    const adapter = new PrismaPg({ connectionString });
+    const adapter = new PrismaPg({
+      connectionString: process.env.DATABASE_URL,
+      // Size it so every API process's pool fits in Postgres's
+      // max_connections. 10 is pg's own default.
+      max: positiveIntegerFromEnv("DATABASE_POOL_SIZE", 10),
+      // Every wait for a lock, advisory or row, gives up after this with a
+      // lock_not_available error that clients are told to retry. Without it a
+      // request queued behind a long batch would hold its pool connection for
+      // as long as the batch runs, and enough of them would starve the pool.
+      lock_timeout: positiveIntegerFromEnv("DATABASE_LOCK_TIMEOUT_MS", 10_000),
+    });
     // `sequence` is a BigInt only used for ordering; JSON can't encode it.
     super({ adapter, omit: { ledgerEntry: { sequence: true } } });
 
@@ -88,6 +96,16 @@ export class PrismaService
       options,
     );
   }
+}
+
+function positiveIntegerFromEnv(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1) {
+    throw new Error(`${name} must be a positive integer, got "${raw}".`);
+  }
+  return value;
 }
 
 /**

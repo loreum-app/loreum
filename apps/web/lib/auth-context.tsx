@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { api } from "./api";
+import { clearAllDrafts } from "./drafts";
 
 interface AuthUser {
   id: string;
@@ -42,6 +43,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await api("/auth/logout", { method: "POST" });
     } finally {
+      clearAllDrafts();
       setUser(null);
     }
   }, []);

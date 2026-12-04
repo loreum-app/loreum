@@ -20,6 +20,7 @@ import {
   EventDates,
   expandEraToContain,
   roundCustomValue,
+  sortChronologically,
   timelineMode,
 } from "./era-calendar";
 import { withDisplayNames } from "../entities/entity-names";
@@ -105,6 +106,16 @@ export class TimelineService {
         ? await this.resolveEraSlug(tx, projectId, dto.eraSlug)
         : undefined;
       const era = await this.lockEra(tx, ledger, projectId, eraId ?? null);
+      // Without a sortOrder the event follows every existing one among the
+      // events that share its date.
+      const sortOrder =
+        dto.sortOrder ??
+        ((
+          await tx.timelineEvent.aggregate({
+            where: { projectId },
+            _max: { sortOrder: true },
+          })
+        )._max.sortOrder ?? 0) + 1;
 
       const created = await tx.timelineEvent.create({
         data: {
@@ -115,7 +126,7 @@ export class TimelineService {
           dateValue: roundOptionalValue(dto.dateValue),
           endDate: dto.endDate,
           endDateValue: roundOptionalValue(dto.endDateValue),
-          sortOrder: dto.sortOrder,
+          sortOrder,
           periodStart: dto.periodStart,
           periodEnd: dto.periodEnd,
           significance: dto.significance ?? "moderate",
@@ -157,6 +168,7 @@ export class TimelineService {
     return shown!;
   }
 
+  /** The project's events in timeline order (see sortChronologically). */
   async findAllByProject(
     projectId: string,
     filters?: { entity?: string; significance?: string },
@@ -173,14 +185,24 @@ export class TimelineService {
       };
     }
 
-    const events = await this.prisma.timelineEvent.findMany({
-      where,
-      orderBy: { sortOrder: "asc" },
-      include: timelineEventInclude,
-    });
-    return withDisplayNames(this.prisma, projectId, events, {
-      includeSecret: true,
-    });
+    const [project, events] = await Promise.all([
+      this.prisma.project.findUniqueOrThrow({
+        where: { id: projectId },
+        select: { timelineMode: true },
+      }),
+      this.prisma.timelineEvent.findMany({
+        where,
+        // Events tied in timeline order keep this order.
+        orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+        include: timelineEventInclude,
+      }),
+    ]);
+    return withDisplayNames(
+      this.prisma,
+      projectId,
+      sortChronologically(events, timelineMode(project.timelineMode)),
+      { includeSecret: true },
+    );
   }
 
   async findById(projectId: string, id: string) {
@@ -319,18 +341,26 @@ export class TimelineService {
       );
 
       // Entity names whose period starts or ends at this event keep its
-      // date, so the period stays where it was. The foreign keys are then
-      // set to null by the delete; the snapshot's pointers relink them when
-      // the delete is undone, and the copied dates are ignored again.
+      // date, so the period stays where it was, and the delete then sets
+      // their foreign keys to null. Each bound also records the event it
+      // lost as its detached event id. Undoing the delete (relinkDetached in
+      // audit/record-snapshot.ts) links every bound still marked with this
+      // event again, and the copied dates are ignored once more; a bound the
+      // author moved or linked elsewhere has lost the marker and stays.
       await tx.entityName.updateMany({
         where: { startEventId: event.id },
-        data: { startDate: event.date, startDateValue: event.dateValue },
+        data: {
+          startDate: event.date,
+          startDateValue: event.dateValue,
+          startDetachedEventId: event.id,
+        },
       });
       await tx.entityName.updateMany({
         where: { endEventId: event.id },
         data: {
           endDate: event.endDate ?? event.date,
           endDateValue: event.endDateValue ?? event.dateValue,
+          endDetachedEventId: event.id,
         },
       });
 
@@ -338,7 +368,11 @@ export class TimelineService {
       // are marked as needing a new event until they get one.
       await tx.entityStatus.updateMany({
         where: { eventId: event.id },
-        data: { date: event.date, dateValue: event.dateValue },
+        data: {
+          date: event.date,
+          dateValue: event.dateValue,
+          detachedEventId: event.id,
+        },
       });
 
       await tx.timelineEvent.delete({ where: { id: event.id } });

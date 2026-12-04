@@ -492,6 +492,30 @@ describe("Public wiki (integration)", () => {
     });
   });
 
+  describe("GET /worlds/:slug/timeline", () => {
+    it("lists events by date, with undated events last", async () => {
+      const project = await seedWorld("PUBLIC");
+      await prisma.project.update({
+        where: { id: project.id },
+        data: { timelineMode: "custom" },
+      });
+      await prisma.timelineEvent.createMany({
+        data: [
+          { name: "The flood", date: "Year 900", dateValue: 900, sortOrder: 2 },
+          { name: "The founding", date: "Year 4", dateValue: 4, sortOrder: 3 },
+        ].map((event) => ({ ...event, projectId: project.id })),
+      });
+
+      const res = await get("/worlds/ashen-reach/timeline").expect(200);
+
+      expect(res.body.map((e: { name: string }) => e.name)).toEqual([
+        "The founding",
+        "The flood",
+        "Ilsa charts the coast",
+      ]);
+    });
+  });
+
   describe("GET /worlds/:slug", () => {
     it("reports the world's calendar so the wiki can label dates before zero", async () => {
       const project = await seedWorld("PUBLIC");

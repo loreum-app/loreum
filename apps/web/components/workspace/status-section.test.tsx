@@ -123,7 +123,7 @@ describe("StatusSection", () => {
 
     await waitFor(() =>
       expect(onSave).toHaveBeenCalledWith([
-        { status: "Alive", secret: false, eventId: "birth" },
+        { id: "s1", status: "Alive", secret: false, eventId: "birth" },
         { status: "Deceased", secret: false, eventId: "endor" },
       ]),
     );
@@ -140,8 +140,8 @@ describe("StatusSection", () => {
 
     await waitFor(() =>
       expect(onSave).toHaveBeenCalledWith([
-        { status: "Alive", secret: true, eventId: "birth" },
-        { status: "Deceased", secret: true, id: "s2" },
+        { id: "s1", status: "Alive", secret: true, eventId: "birth" },
+        { id: "s2", status: "Deceased", secret: true },
       ]),
     );
   });
@@ -217,9 +217,9 @@ describe("StatusSection", () => {
 
       await waitFor(() =>
         expect(onSave).toHaveBeenCalledWith([
-          { status: "Alive", secret: false, eventId: "birth" },
-          { status: "In Hiding", secret: false, eventId: "order66" },
-          { status: "Purged", secret: false, eventId: "order66" },
+          { id: "s1", status: "Alive", secret: false, eventId: "birth" },
+          { id: "h", status: "In Hiding", secret: false, eventId: "order66" },
+          { id: "p", status: "Purged", secret: false, eventId: "order66" },
         ]),
       );
     });

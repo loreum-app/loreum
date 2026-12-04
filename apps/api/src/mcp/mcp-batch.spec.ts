@@ -1,6 +1,15 @@
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
+import request from "supertest";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  beforeEach,
+  afterAll,
+  vi,
+} from "vitest";
 import {
   createTestApp,
   createAuthenticatedUser,
@@ -10,6 +19,10 @@ import { TestMcpClient } from "../test/mcp-client";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "../projects/projects.service";
 import { ApiKeysService } from "../api-keys/api-keys.service";
+import {
+  EntitlementsService,
+  PLAN_LIMITS,
+} from "../billing/entitlements.service";
 
 /**
  * The batch tool (several writes as one all-or-nothing change and one history
@@ -21,6 +34,9 @@ describe("MCP batch and history tools (integration)", () => {
   let module: TestingModule;
   let projectId: string;
   let keyId: string;
+  let projectSlug: string;
+  let rwKey: string;
+  let roKey: string;
   let rw: TestMcpClient;
   let ro: TestMcpClient;
 
@@ -29,6 +45,7 @@ describe("MCP batch and history tools (integration)", () => {
   });
 
   beforeEach(async () => {
+    vi.restoreAllMocks();
     await cleanDatabase(prisma);
     const { user } = await createAuthenticatedUser(prisma, module, {
       email: "mcp-batch@example.com",
@@ -43,11 +60,14 @@ describe("MCP batch and history tools (integration)", () => {
       permissions: "READ_WRITE",
     });
     keyId = key.id;
+    projectSlug = project.slug;
+    rwKey = key.key;
     rw = new TestMcpClient(app, `/v1/mcp/${project.slug}`, key.key);
     const readOnly = await keys.create(project.id, user.id, {
       name: "ro",
       permissions: "READ_ONLY",
     });
+    roKey = readOnly.key;
     ro = new TestMcpClient(app, `/v1/mcp/${project.slug}`, readOnly.key);
   });
 
@@ -273,6 +293,25 @@ describe("MCP batch and history tools (integration)", () => {
       expect(await prisma.entity.count({ where: { projectId } })).toBe(0);
     });
 
+    it("refuses a $ref path that names a built-in object property rather than a result field", async () => {
+      const error = await refused("batch", {
+        operations: [
+          { tool: "create_entity", args: { type: "CHARACTER", name: "Ilsa" } },
+          {
+            tool: "update_entity",
+            args: { entitySlug: { $ref: "0.constructor" }, summary: "A pilot" },
+          },
+        ],
+      });
+
+      expect(error).toEqual({
+        error:
+          'Operation 1 (update_entity) failed: $ref "0.constructor" doesn\'t match anything: the result at "0" has no "constructor". Nothing was saved.',
+        failedOperation: { index: 1, tool: "update_entity" },
+      });
+      expect(await prisma.entity.count({ where: { projectId } })).toBe(0);
+    });
+
     it("refuses read tools, unknown tools, upload_image, undo_change, and itself before writing anything", async () => {
       const cases: [string, string][] = [
         [
@@ -376,6 +415,77 @@ describe("MCP batch and history tools (integration)", () => {
         select: { content: true },
       });
       expect(article.content).toBe("Founded by [[Ilsa Marrow]].");
+    });
+  });
+
+  describe("the plan's history cap", () => {
+    // A plan that keeps 3 history entries, so a small batch can exceed it.
+    function capHistoryAt(maxHistoryEntries: number) {
+      vi.spyOn(module.get(EntitlementsService), "limits").mockResolvedValue({
+        ...PLAN_LIMITS.FREE,
+        maxHistoryEntries,
+      });
+    }
+
+    it("refuses a batch whose renames rewrite more links than the history keeps, saving nothing", async () => {
+      await write("create_entity", { type: "CHARACTER", name: "Ilsa Vane" });
+      for (const title of ["Tides", "Harbors", "Storms"]) {
+        await write("create_lore_article", {
+          title,
+          content: "Told by [[Ilsa Vane]].",
+        });
+      }
+      const entriesBefore = await prisma.ledgerEntry.count({
+        where: { projectId },
+      });
+      capHistoryAt(3);
+
+      const error = await refused("batch", {
+        operations: [
+          {
+            tool: "update_entity",
+            args: { entitySlug: "ilsa-vane", name: "Ilsa Marrow" },
+          },
+        ],
+      });
+
+      expect(error).toEqual({
+        error:
+          "This batch would add 4 entries to the world's history, more than the 3 its plan keeps, so it couldn't be undone. Split it into smaller batches. Nothing was saved.",
+      });
+      expect(
+        await prisma.entity.findMany({
+          where: { projectId },
+          select: { name: true },
+        }),
+      ).toEqual([{ name: "Ilsa Vane" }]);
+      expect(
+        await prisma.loreArticle.findMany({
+          where: { projectId },
+          select: { content: true },
+        }),
+      ).toEqual([
+        { content: "Told by [[Ilsa Vane]]." },
+        { content: "Told by [[Ilsa Vane]]." },
+        { content: "Told by [[Ilsa Vane]]." },
+      ]);
+      expect(await prisma.ledgerEntry.count({ where: { projectId } })).toBe(
+        entriesBefore,
+      );
+    });
+
+    it("saves a batch whose history fills the cap exactly, and undoes it", async () => {
+      capHistoryAt(3);
+
+      const out = await write<BatchResult>("batch", {
+        operations: ["Ilsa", "Oren", "Tamsin"].map((name) => ({
+          tool: "create_entity",
+          args: { type: "CHARACTER", name },
+        })),
+      });
+      await write("undo_change", { entryId: out.historyEntryId });
+
+      expect(await prisma.entity.count({ where: { projectId } })).toBe(0);
     });
   });
 
@@ -529,12 +639,115 @@ describe("MCP batch and history tools (integration)", () => {
       );
       expect(next.entries.map((e) => e.operation)).toEqual(["CREATE"]);
     });
+  });
 
-    it("is not offered to read-only connections, which can't see history", async () => {
+  describe("history access by credential", () => {
+    const rest = (method: "get" | "post", path: string, key: string) =>
+      request(app.getHttpServer())
+        [method](`/v1/projects/${projectSlug}/history${path}`)
+        .set("Authorization", `Bearer ${key}`);
+
+    async function entityWithEdit() {
+      const ilsa = await write<{ id: string }>("create_entity", {
+        type: "CHARACTER",
+        name: "Ilsa",
+      });
+      await write("update_entity", { entitySlug: "ilsa", summary: "A pilot" });
+      const edit = await prisma.ledgerEntry.findFirstOrThrow({
+        where: { projectId, operation: "UPDATE" },
+        select: { id: true },
+      });
+      return { entityId: ilsa.id, editId: edit.id };
+    }
+
+    it("lets a read-only connection list history but not undo or batch", async () => {
+      const { entityId } = await entityWithEdit();
+
       const tools = await ro.listTools();
-      expect(tools).not.toContain("list_history");
-      expect(tools).not.toContain("undo_change");
-      expect(tools).not.toContain("batch");
+      const page = await ro.call<{
+        entries: { operation: string; targetId: string }[];
+        total: number;
+      }>("list_history", { targetModel: "Entity", targetId: entityId });
+
+      expect({
+        listHistory: tools.includes("list_history"),
+        undoChange: tools.includes("undo_change"),
+        batch: tools.includes("batch"),
+      }).toEqual({
+        listHistory: true,
+        undoChange: false,
+        batch: false,
+      });
+      expect(page.ok).toBe(true);
+      expect({
+        total: page.data.total,
+        entries: page.data.entries.map((e) => [e.operation, e.targetId]),
+      }).toEqual({
+        total: 2,
+        entries: [
+          ["UPDATE", entityId],
+          ["CREATE", entityId],
+        ],
+      });
+    });
+
+    it("lets a read-only API key read history over REST but not undo", async () => {
+      const { entityId, editId } = await entityWithEdit();
+
+      const list = await rest(
+        "get",
+        `?targetModel=Entity&targetId=${entityId}`,
+        roKey,
+      ).expect(200);
+      const one = await rest("get", `/${editId}`, roKey).expect(200);
+      const undo = await rest("post", `/${editId}/undo`, roKey).expect(403);
+
+      expect({
+        listed: list.body.entries.map(
+          (e: { operation: string; id: string }) => e.operation,
+        ),
+        total: list.body.total,
+        one: one.body.id,
+        undo: undo.body.message,
+      }).toEqual({
+        listed: ["UPDATE", "CREATE"],
+        total: 2,
+        one: editId,
+        undo: "This API key is read-only",
+      });
+      expect(
+        await prisma.entity.findUniqueOrThrow({
+          where: { id: entityId },
+          select: { summary: true },
+        }),
+      ).toEqual({ summary: "A pilot" });
+      expect(
+        await prisma.ledgerEntry.count({
+          where: { projectId, operation: "UNDO" },
+        }),
+      ).toBe(0);
+    });
+
+    it("lets a read-write API key read history and undo over REST", async () => {
+      const { entityId, editId } = await entityWithEdit();
+
+      const list = await rest(
+        "get",
+        `?targetModel=Entity&targetId=${entityId}`,
+        rwKey,
+      ).expect(200);
+      const undo = await rest("post", `/${editId}/undo`, rwKey).expect(200);
+
+      expect({
+        total: list.body.total,
+        undo: [undo.body.operation, undo.body.undoOfEntryId],
+      }).toEqual({ total: 2, undo: ["UNDO", editId] });
+      expect(
+        await prisma.entity.findUniqueOrThrow({
+          where: { id: entityId },
+          select: { summary: true },
+        }),
+      ).toEqual({ summary: null });
     });
   });
 });

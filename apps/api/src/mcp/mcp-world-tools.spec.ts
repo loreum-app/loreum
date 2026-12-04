@@ -424,6 +424,73 @@ describe("MCP world editing tools (integration)", () => {
       await recordedOnce("Chapter", chapter.id, "UPDATE");
     });
 
+    it("refuses a chapter title over 200 characters or a negative position, as the REST routes do", async () => {
+      const work = await write<{ slug: string }>("create_work", {
+        title: "Book",
+      });
+      const chapter = await write<{ id: string }>("create_chapter", {
+        workSlug: work.slug,
+        title: "Untitled",
+      });
+      const tooLong = "x".repeat(201);
+
+      const errors = [
+        await refused("create_chapter", {
+          workSlug: work.slug,
+          title: tooLong,
+        }),
+        await refused("create_chapter", {
+          workSlug: work.slug,
+          title: "Prologue",
+          sequenceNumber: -1,
+        }),
+        await refused("update_chapter", {
+          chapterId: chapter.id,
+          title: tooLong,
+        }),
+        await refused("update_chapter", {
+          chapterId: chapter.id,
+          sequenceNumber: -1,
+        }),
+      ];
+
+      expect(errors).toEqual([
+        "Input validation error: Invalid arguments for tool create_chapter: title: Too big: expected string to have <=200 characters",
+        "Input validation error: Invalid arguments for tool create_chapter: sequenceNumber: Too small: expected number to be >=0",
+        "Input validation error: Invalid arguments for tool update_chapter: title: Too big: expected string to have <=200 characters",
+        "Input validation error: Invalid arguments for tool update_chapter: sequenceNumber: Too small: expected number to be >=0",
+      ]);
+      expect(
+        await prisma.chapter.findMany({
+          select: { title: true, sequenceNumber: true },
+        }),
+      ).toEqual([{ title: "Untitled", sequenceNumber: 1 }]);
+    });
+
+    it("accepts a 200-character chapter title at position 0", async () => {
+      const work = await write<{ slug: string }>("create_work", {
+        title: "Book",
+      });
+      const title = "x".repeat(200);
+
+      const created = await write<{ id: string }>("create_chapter", {
+        workSlug: work.slug,
+        title,
+        sequenceNumber: 0,
+      });
+      await write("update_chapter", {
+        chapterId: created.id,
+        title,
+        sequenceNumber: 0,
+      });
+
+      expect(
+        await prisma.chapter.findMany({
+          select: { title: true, sequenceNumber: true },
+        }),
+      ).toEqual([{ title, sequenceNumber: 0 }]);
+    });
+
     it("deletes a chapter with its scenes and undo restores them", async () => {
       const { chapter, scene } = await workWithScene();
 

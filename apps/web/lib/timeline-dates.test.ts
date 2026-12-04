@@ -104,6 +104,29 @@ describe("compareEventsChronologically", () => {
       events.sort(compareEventsChronologically("standard")).map((e) => e.id),
     ).toEqual(["winter", "spring", "unreadable"]);
   });
+
+  it("places a span entered end first at its earlier date, as the gantt does", () => {
+    const events = [
+      event("armistice", { date: "1919-06-28" }),
+      event("war years", { date: "1918-11-11", endDate: "1914-07-28" }),
+      event("crisis", { date: "1915-01-01" }),
+    ];
+
+    expect(
+      events.sort(compareEventsChronologically("standard")).map((e) => e.id),
+    ).toEqual(["war years", "crisis", "armistice"]);
+  });
+
+  it("places a reversed custom-calendar span at its earlier value", () => {
+    const events = [
+      event("coronation", { dateValue: 20 }),
+      event("long war", { dateValue: 30, endDateValue: 5 }),
+    ];
+
+    expect(
+      events.sort(compareEventsChronologically("custom")).map((e) => e.id),
+    ).toEqual(["long war", "coronation"]);
+  });
 });
 
 describe("formatEraRange", () => {

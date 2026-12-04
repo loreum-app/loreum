@@ -287,6 +287,7 @@ export function registerProjectWriteTools(
       description:
         "Delete a custom entity type. If it still holds entities you must say what happens to them: entities='move' with moveTo=<slug> reassigns them, entities='delete' deletes them along with their relationships, timeline links, lore mentions, scene appearances, and tags. Without it the call is refused, because an entity with no type cannot be reached in the web app. The delete is recorded in the world's history, and undo_change restores the type with its entities, whether they were moved or deleted, and the deleted entities' links. Confirm with the user before deleting, and check get_entity_type_deletion_impact before deleting entities.",
       access: "write",
+      destructive: true,
       input: z.object({
         slug: z.string().describe("Slug of the type to delete"),
         entities: z

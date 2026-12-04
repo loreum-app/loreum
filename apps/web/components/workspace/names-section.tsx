@@ -37,7 +37,10 @@ export type BoundDraft =
   | { kind: "date"; date: string; dateValue: string };
 
 export interface NameDraft {
-  /** Keys the row while it is edited; not sent. */
+  /**
+   * Keys the row while it is edited: the stored name's id, sent so a renamed
+   * name keeps its row, or `new-N` for a name added in this form.
+   */
   rowId: string;
   name: string;
   secret: boolean;
@@ -46,6 +49,8 @@ export interface NameDraft {
 }
 
 const OPEN: BoundDraft = { kind: "open" };
+
+const NEW_ROW_PREFIX = "new-";
 
 const BOUND_KINDS = { open: "Open", event: "Event", date: "Date" } as const;
 
@@ -96,6 +101,7 @@ export function nameInputs(
   mode: TimelineMode,
 ): EntityNameInput[] {
   return drafts.map((d) => ({
+    ...(!d.rowId.startsWith(NEW_ROW_PREFIX) && { id: d.rowId }),
     name: d.name.trim(),
     secret: d.secret,
     start: boundInput(d.start, mode),
@@ -113,7 +119,7 @@ function validateDrafts(drafts: NameDraft[]): string | null {
 let nextRowId = 0;
 function newRowId(): string {
   nextRowId += 1;
-  return `new-${nextRowId}`;
+  return `${NEW_ROW_PREFIX}${nextRowId}`;
 }
 
 /**

@@ -1,5 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { Prisma } from "../../generated/prisma/client";
+import { slugify } from "../common/utils/slug";
 
 /**
  * Row-level snapshots of the records the audit ledger tracks, and the
@@ -838,11 +839,28 @@ async function captureDependents(
 /**
  * Serialises renames within a project. A write that may rename a record, and
  * an undo of a rename, take it before locking any record, so two renames that
- * rewrite each other's references queue instead of deadlocking.
+ * rewrite each other's references queue instead of deadlocking. The wait is
+ * bounded by the connection's lock_timeout (see PrismaService).
  */
 export async function lockRenames(tx: Tx, projectId: string): Promise<void> {
-  const key = `rename:${projectId}`;
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${renameLockKey(projectId)}))`;
+}
+
+/**
+ * Takes the project's rename lock (see lockRenames) only if it is free right
+ * now, without waiting. Resolves to whether it was taken.
+ */
+export async function tryLockRenames(
+  tx: Tx,
+  projectId: string,
+): Promise<boolean> {
+  const [row] = await tx.$queryRaw<{ locked: boolean }[]>`
+    SELECT pg_try_advisory_xact_lock(hashtext(${renameLockKey(projectId)})) AS locked`;
+  return row?.locked === true;
+}
+
+function renameLockKey(projectId: string): string {
+  return `rename:${projectId}`;
 }
 
 export async function lockRecord(tx: Tx, ref: RecordRef): Promise<void> {
@@ -1340,13 +1358,22 @@ async function assertNamesAvailable(tx: Tx, toWrite: TableRows): Promise<void> {
   }
 }
 
+/**
+ * Other names in history recorded before their slug form was stored have no
+ * slug; they get the one a save would give them, so their address works.
+ */
+function withNameSlugs(table: Table, row: Row): Row {
+  if (table !== "entityName" || row.slug != null) return row;
+  return { ...row, slug: slugify(String(row.name)) };
+}
+
 async function insertRows(tx: Tx, rows: TableRows): Promise<void> {
   for (const table of INSERT_ORDER) {
     const list = rows[table];
     if (!list?.length) continue;
     try {
       await db(tx, table).createMany({
-        data: list.map((r) => writable(table, r)),
+        data: list.map((r) => writable(table, withNameSlugs(table, r))),
       });
     } catch (err) {
       if (
@@ -1403,9 +1430,172 @@ async function restorableFormerSlugs(tx: Tx, rows: Row[]): Promise<Row[]> {
   return restorable;
 }
 
+/** A status change's or other name's link to a timeline event. */
+interface EventLink {
+  field: string;
+  date: string;
+  dateValue: string;
+  /** The event the bound lost to a delete; see EntityStatus.detachedEventId. */
+  detached: string;
+  /** The end of a name's period, which keeps an event's end date. */
+  end: boolean;
+}
+
+const EVENT_LINKS: Partial<Record<Table, EventLink[]>> = {
+  entityStatus: [
+    {
+      field: "eventId",
+      date: "date",
+      dateValue: "dateValue",
+      detached: "detachedEventId",
+      end: false,
+    },
+  ],
+  entityName: [
+    {
+      field: "startEventId",
+      date: "startDate",
+      dateValue: "startDateValue",
+      detached: "startDetachedEventId",
+      end: false,
+    },
+    {
+      field: "endEventId",
+      date: "endDate",
+      dateValue: "endDateValue",
+      detached: "endDetachedEventId",
+      end: true,
+    },
+  ],
+};
+
+/** The date columns an event delete copies into a row linked by `link`. */
+function copiedDates(event: Row, link: EventLink): Row {
+  return {
+    [link.date]: (link.end ? event.endDate : null) ?? event.date ?? null,
+    [link.dateValue]:
+      (link.end ? event.endDateValue : null) ?? event.dateValue ?? null,
+  };
+}
+
+/**
+ * The event as it was when it was last removed, by a delete or by undoing
+ * its creation, from the history. Null when the history has no such entry.
+ */
+async function removedEvent(
+  tx: Tx,
+  projectId: string,
+  eventId: string,
+): Promise<Row | null> {
+  const removal = await tx.ledgerEntry.findFirst({
+    where: {
+      projectId,
+      targetModel: "TimelineEvent",
+      targetId: eventId,
+      OR: [
+        { operation: "DELETE" },
+        { operation: "UNDO", afterData: { equals: Prisma.JsonNull } },
+      ],
+    },
+    orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
+    select: { beforeData: true },
+  });
+  const event = removal?.beforeData;
+  return event && typeof event === "object" && !Array.isArray(event)
+    ? (event as Row)
+    : null;
+}
+
+/**
+ * Status changes and other names about to be restored, linked to timeline
+ * events the way an event delete and its undo leave them, so their events
+ * never block an undo:
+ * - A row linked to an event that is gone keeps the event's date, taken from
+ *   the history entry that removed the event (its delete, or the undo of its
+ *   creation), loses the link, and records the event as detached, as the
+ *   event's delete does to rows that exist at the time. Without that history
+ *   entry the row is left as it is, and the undo is refused as before.
+ * - A row still marked as detached from an event that exists again is
+ *   linked to it, as undoing the event's delete does to rows that exist at
+ *   the time. A row the author moved or linked elsewhere has no marker and
+ *   stays where it is; so does a row from history recorded before markers
+ *   existed.
+ * Returns new rows; the snapshot is not changed.
+ */
+async function reconcileEventLinks(
+  tx: Tx,
+  projectId: string,
+  rows: TableRows,
+): Promise<TableRows> {
+  const linked = new Set<string>();
+  for (const [table, list] of eachTable(rows)) {
+    for (const link of EVENT_LINKS[table] ?? []) {
+      for (const row of list) {
+        if (typeof row[link.field] === "string") {
+          linked.add(row[link.field] as string);
+        }
+      }
+    }
+  }
+  const restoring = new Set(
+    (rows.timelineEvent ?? []).map((row) => String(row.id)),
+  );
+  const present = new Set(
+    (
+      await tx.timelineEvent.findMany({
+        where: { id: { in: [...linked] } },
+        select: { id: true },
+      })
+    ).map((event) => event.id),
+  );
+  const eventExists = async (id: string) =>
+    restoring.has(id) ||
+    present.has(id) ||
+    (await tx.timelineEvent.count({ where: { id } })) > 0;
+
+  const out: TableRows = { ...rows };
+  for (const table of Object.keys(EVENT_LINKS) as Table[]) {
+    const list = rows[table];
+    if (!list?.length) continue;
+    out[table] = [];
+    for (const original of list) {
+      const row = { ...original };
+      for (const link of EVENT_LINKS[table]!) {
+        const eventId = row[link.field];
+        if (typeof eventId === "string") {
+          if (await eventExists(eventId)) {
+            // A marker left on a linked bound (by an older release) means
+            // nothing; it is dropped.
+            row[link.detached] = null;
+            continue;
+          }
+          const event = await removedEvent(tx, projectId, eventId);
+          if (!event) continue;
+          Object.assign(
+            row,
+            { [link.field]: null, [link.detached]: eventId },
+            copiedDates(event, link),
+          );
+        } else {
+          const detached = row[link.detached];
+          if (typeof detached === "string" && (await eventExists(detached))) {
+            Object.assign(row, {
+              [link.field]: detached,
+              [link.detached]: null,
+            });
+          }
+        }
+      }
+      out[table].push(row);
+    }
+  }
+  return out;
+}
+
 /** Reverses a DELETE: re-inserts the record and everything the delete removed. */
 export async function restoreDeleted(
   tx: Tx,
+  projectId: string,
   snapshot: RecordSnapshot,
 ): Promise<void> {
   const main = MAIN_TABLE[snapshot.model];
@@ -1419,7 +1609,11 @@ export async function restoreDeleted(
     );
   }
 
-  const toWrite = mergeRows(snapshot.rows, snapshot.cascade);
+  const toWrite = await reconcileEventLinks(
+    tx,
+    projectId,
+    mergeRows(snapshot.rows, snapshot.cascade),
+  );
   if (toWrite.entityFormerSlug) {
     toWrite.entityFormerSlug = await restorableFormerSlugs(
       tx,
@@ -1431,7 +1625,12 @@ export async function restoreDeleted(
   await assertNamesAvailable(tx, toWrite);
   await insertRows(tx, toWrite);
 
+  // A pointer is put back only where the field still holds what the delete
+  // left in it, so rows deleted since, or given another value by the author,
+  // stay as they are. Status changes and other names are relinked by their
+  // detached-event marker below instead.
   for (const pointer of snapshot.pointers) {
+    if (EVENT_LINKS[pointer.table]) continue;
     const keyField = singleKey(pointer.table);
     await db(tx, pointer.table).updateMany({
       where: {
@@ -1441,22 +1640,54 @@ export async function restoreDeleted(
       data: { [pointer.field]: pointer.value },
     });
   }
+  if (snapshot.model === "TimelineEvent") {
+    await relinkDetached(tx, projectId, snapshot.targetId);
+  }
+}
+
+/**
+ * Links every status change and other-name bound of the project that is
+ * still marked as detached from this event back to it, and clears the
+ * marker. This covers rows the event's delete detached and rows that were
+ * restored detached later (an entity deleted before the event, then
+ * restored), which the delete's pointers can't name. Rows the author moved
+ * or linked elsewhere have no marker and stay as they are.
+ */
+async function relinkDetached(
+  tx: Tx,
+  projectId: string,
+  eventId: string,
+): Promise<void> {
+  for (const [table, links] of Object.entries(EVENT_LINKS)) {
+    for (const link of links ?? []) {
+      await db(tx, table as Table).updateMany({
+        where: {
+          entity: { projectId },
+          [link.field]: null,
+          [link.detached]: eventId,
+        },
+        data: { [link.field]: eventId, [link.detached]: null },
+      });
+    }
+  }
 }
 
 /** Reverses an UPDATE: writes the earlier rows back over the current ones. */
 export async function restoreUpdated(
   tx: Tx,
+  projectId: string,
   snapshot: RecordSnapshot,
 ): Promise<void> {
   const main = MAIN_TABLE[snapshot.model];
   const sets = ownedSets(snapshot.model, snapshot.targetId);
+  const toWrite = await reconcileEventLinks(tx, projectId, snapshot.rows);
 
-  await assertDependencies(tx, snapshot.rows, snapshot.labels);
-  await assertNoCycles(tx, snapshot.rows, []);
-  await assertNamesAvailable(tx, snapshot.rows);
+  await assertDependencies(tx, toWrite, snapshot.labels);
+  await assertNoCycles(tx, toWrite, []);
+  await assertNamesAvailable(tx, toWrite);
 
   for (const table of INSERT_ORDER) {
-    const rows = snapshot.rows[table];
+    const rows = toWrite[table];
     if (!rows) continue;
 
     const scope = sets[table];
@@ -1597,6 +1828,31 @@ export async function deleteCreated(
  */
 export interface StoredRestore extends RecordSnapshot {
   fromView?: Partial<Record<Table, string[]>>;
+}
+
+/**
+ * The earlier state an UPDATE's undo writes back: the record's own rows, and
+ * only those owned sets (tags, names, status changes, and so on) the change
+ * altered. An undo then restores only what the change changed, so a set it
+ * did not touch can't block it, for example a status change whose event was
+ * deleted since.
+ */
+export function changedRowsOnly(
+  before: RecordSnapshot,
+  after: RecordSnapshot | null,
+): RecordSnapshot {
+  if (!after) return before;
+  const sets = ownedSets(before.model, before.targetId);
+  const rows: TableRows = {};
+  for (const [name, list] of Object.entries(before.rows)) {
+    const table = name as Table;
+    const unchanged =
+      table in sets &&
+      canonicalRows({ [table]: list }) ===
+        canonicalRows({ [table]: after.rows[table] ?? [] });
+    if (!unchanged) rows[table] = list;
+  }
+  return { ...before, rows };
 }
 
 export function compactForStorage(

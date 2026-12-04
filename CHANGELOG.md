@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+### Fixes
+
+- Undoing an event's delete links its statuses and other names again after the record was saved in between.
+- Undoing an edit or a deleted record is no longer blocked by a timeline event deleted since.
+- A restored record's statuses and other names link to their event again when it exists.
+- Old addresses of renamed records redirect without browsers remembering them for good.
+- Undoing a rename gives an old address back to the record that had it.
+- The public wiki no longer follows an old address whose name is now a secret other name.
+- Signing out removes unsaved drafts from the browser.
+- An open chapter or scene form on a work page stays open when the page reloads its data.
+- Changes that collide with other work in progress say to try again instead of failing with a generic error.
+- Busy worlds no longer slow down the rest of the app while AI batches wait their turn.
+- Undo no longer overwrites a later change made in the same instant.
+- Timeline events are listed in date order in the workspace, over MCP, and on the public wiki.
+
+### API
+
+- Changing a record by an old address fails with a message naming its current address.
+- The API applies the same chapter title and position limits as AI clients.
+- New timeline events no longer need a sort order.
+
+### MCP
+
+- Read-only AI connections can list a world's change history.
+- AI batches too large for the world's history are refused, so every saved batch can be undone.
+
 ## [0.7.0] - 2026-12-03
 
 AI clients can edit and delete everything they can create, review and undo recent changes, and make many changes in one all-or-nothing step.

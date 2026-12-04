@@ -17,8 +17,14 @@ const router = { replace: vi.fn(), push: vi.fn() };
 /** The page's address; renaming the work moves to a new one. */
 const route = { slug: "reach", workSlug: "the-drowned-bell" };
 
+/** The params object Next returns, new only when the address changes. */
+let params = { ...route };
+
 vi.mock("next/navigation", () => ({
-  useParams: () => route,
+  useParams: () => {
+    if (params.workSlug !== route.workSlug) params = { ...route };
+    return params;
+  },
   useRouter: () => router,
   usePathname: () => "/projects/reach/storyboard/works/the-drowned-bell",
 }));
@@ -326,6 +332,31 @@ describe("chapter form", () => {
     expect(
       screen.getByText("Restored unsaved changes from your last visit."),
     ).toBeInTheDocument();
+  });
+
+  it("leaves an open, unchanged chapter form open when the work loads again at its new address", async () => {
+    const view = await renderAt("The Drowned Bell");
+    await editChapter("Chapter 1: Low Water");
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit title" }));
+    const workTitle = screen.getByDisplayValue("The Drowned Bell");
+    fireEvent.change(workTitle, { target: { value: "The Sunken Bell" } });
+    await act(async () => {
+      fireEvent.keyDown(workTitle, { key: "s", ctrlKey: true });
+    });
+    // The same page loads the work again for the new address.
+    route.workSlug = "the-sunken-bell";
+    view.rerender(
+      <>
+        <WorkDetailPage />
+        <UnsavedChangesDialog />
+      </>,
+    );
+    await screen.findByRole("heading", { level: 1, name: "The Sunken Bell" });
+
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue(
+      "Low Water",
+    );
   });
 
   it("reopens an unsaved new scene after a reload", async () => {

@@ -42,6 +42,14 @@ export class EntityNameBoundDto implements EntityNameBoundInput {
 }
 
 export class EntityNameDto implements EntityNameInput {
+  @ApiPropertyOptional({
+    description:
+      "An existing name's id; the name is updated in place, even when renamed",
+  })
+  @IsOptional()
+  @IsString()
+  id?: string;
+
   @ApiProperty({ example: "Darth Vader" })
   @IsString()
   @MinLength(1)

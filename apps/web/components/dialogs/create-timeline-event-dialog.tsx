@@ -171,7 +171,6 @@ export function CreateTimelineEventDialog({
             endDateValue: numericEndDate,
             description: description.trim() || undefined,
             significance,
-            sortOrder: 0,
             eraSlug: eraSlug || undefined,
           }),
         },
