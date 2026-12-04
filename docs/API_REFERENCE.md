@@ -1036,7 +1036,7 @@ Write (`READ_WRITE` only), by record:
 
 Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; `create_entity` and `update_entity` accept `names` with the [other names](#other-names) rules and `statuses` with the [status changes](#status-changes) rules, and `update_entity` replaces each list; the `status` field of `character` and `organization` is deprecated; scenes accept `content` prose). Every write tool calls the same service as its REST route, so it is recorded in history and can be undone. Delete tools and `remove_gallery_image` are annotated destructive, and their descriptions ask the client to confirm with the user. `mcp-parity.spec.ts` maps every REST write route to its tool, or to the reason it has none: creating or deleting a world, the graph view's node positions, credentials, account settings, and the OAuth protocol.
 
-History tools. `list_history` is offered to every connection, as `GET .../history` answers read-only API keys; `undo_change` and the batch tools need a read-write credential:
+History tools. `list_history` is offered to every connection, as `GET .../history` answers read-only API keys; `undo_change` and `batch` need a read-write credential:
 
 | Tool           | Input                                                      | Returns                                                                                                                                                  |
 | -------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |

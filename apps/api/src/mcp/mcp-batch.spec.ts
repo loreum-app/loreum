@@ -673,12 +673,10 @@ describe("MCP batch and history tools (integration)", () => {
         listHistory: tools.includes("list_history"),
         undoChange: tools.includes("undo_change"),
         batch: tools.includes("batch"),
-        batchDelete: tools.includes("batch_delete"),
       }).toEqual({
         listHistory: true,
         undoChange: false,
         batch: false,
-        batchDelete: false,
       });
       expect(page.ok).toBe(true);
       expect({
