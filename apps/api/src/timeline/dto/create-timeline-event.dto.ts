@@ -27,9 +27,14 @@ export class CreateTimelineEventDto implements CreateTimelineEventRequest {
   @IsString()
   date!: string;
 
-  @ApiProperty({ example: 1 })
+  @ApiPropertyOptional({
+    example: 1,
+    description:
+      "Orders events that start at the same place, and undated events. Defaults to after every existing event.",
+  })
+  @IsOptional()
   @IsInt()
-  sortOrder!: number;
+  sortOrder?: number;
 
   @ApiPropertyOptional()
   @IsOptional()

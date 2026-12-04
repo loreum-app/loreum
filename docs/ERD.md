@@ -530,7 +530,7 @@ A point or span on the timeline. Can be linked to entities with roles.
 | `dateValue`    | Float?         | Numeric value for positioning on Gantt                 |
 | `endDate`      | String?        | End label (for duration events)                        |
 | `endDateValue` | Float?         | End numeric value                                      |
-| `sortOrder`    | Int            |                                                        |
+| `sortOrder`    | Int            | Orders events that start at the same place             |
 | `periodStart`  | String?        |                                                        |
 | `periodEnd`    | String?        |                                                        |
 | `significance` | String         | `"moderate"` default. minor, moderate, major, critical |

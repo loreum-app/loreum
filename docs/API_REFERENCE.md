@@ -563,7 +563,7 @@ Create a timeline event.
 | -------------- | -------- | -------- | -------------------------------------------------- |
 | `name`         | string   | yes      |                                                    |
 | `date`         | string   | yes      | Human-readable label, e.g. "19 BBY", "March 1945"  |
-| `sortOrder`    | number   | yes      | Integer for ordering                               |
+| `sortOrder`    | number   | no       | Breaks date ties; defaults to after all events     |
 | `description`  | string   | no       |                                                    |
 | `dateValue`    | number   | no       | Numeric value for Gantt positioning                |
 | `endDate`      | string   | no       | End date label (for duration events)               |
@@ -580,6 +580,8 @@ Create a timeline event.
 | -------------- | ------ | ---------------------------- |
 | `entity`       | string | Filter by entity slug        |
 | `significance` | string | Filter by significance level |
+
+Events are listed in timeline order: by where each starts (the ISO `date` in a standard calendar, `dateValue` in a custom one, or a span's earlier end), then by `sortOrder` among events that start at the same place. Events without a position on the timeline come last, by `sortOrder`.
 
 Timeline event responses (list, single event, create, update, and an era shift's `events`) include `statusChanges`: the status changes that take effect at the event, as `{ id, status, secret, entity: { id, name, slug, type } }`, ordered by entity name. The entity need not be linked to the event.
 
@@ -886,7 +888,7 @@ Get a public entity with relationships, timeline events, lore articles, `names` 
 
 #### `GET /worlds/:slug/timeline` - Built
 
-Timeline events with era and entity info. Each entity has `displayName`, worked out as in the workspace from non-secret names only. `statusChanges` lists the non-secret status changes at each event, without `secret`.
+Timeline events with era and entity info, in the workspace list's order. Each entity has `displayName`, worked out as in the workspace from non-secret names only. `statusChanges` lists the non-secret status changes at each event, without `secret`.
 
 #### `GET /worlds/:slug/search-index` - Built
 

@@ -63,7 +63,9 @@ const eventFields = {
     .number()
     .int()
     .optional()
-    .describe("Manual ordering key; lower comes first"),
+    .describe(
+      "Orders events that start at the same place, and events without a date position; lower comes first. Events are otherwise listed by date.",
+    ),
   significance: z.enum(SIGNIFICANCE).optional(),
   eraSlug: z
     .string()
@@ -94,7 +96,7 @@ export function registerTimelineTools(
     {
       title: "Get timeline",
       description:
-        "All timeline events in chronological order with their dates, significance, era, involved entities, and statusChanges (the entity status changes that take effect at the event; see update_entity statuses). An entity's displayName is the other name that applies at the event's date (see update_entity names), when it is not the main name. Filter to one entity's events or by significance.",
+        "All timeline events in chronological order (by start; events that share a start by sortOrder; events without a date position last) with their dates, significance, era, involved entities, and statusChanges (the entity status changes that take effect at the event; see update_entity statuses). An entity's displayName is the other name that applies at the event's date (see update_entity names), when it is not the main name. Filter to one entity's events or by significance.",
       access: "read",
       input: z.object({
         entitySlug: slugArg("entity")
@@ -142,7 +144,7 @@ export function registerTimelineTools(
     "create_timeline_event",
     {
       title: "Create timeline event",
-      description: `Add an event to the world's history. sortOrder defaults to the end of the timeline. Link the entities involved with entitySlugs. ${DATE_GUIDE_HINT}`,
+      description: `Add an event to the world's history. get_timeline lists events by date, so sortOrder only orders events that share a start; it defaults to after every existing event. Link the entities involved with entitySlugs. ${DATE_GUIDE_HINT}`,
       access: "write",
       references: "TimelineEvent",
       input: z.object({
@@ -152,15 +154,9 @@ export function registerTimelineTools(
       }),
     },
     async (input) => {
-      const existing = await deps.timeline.findAllByProject(ctx.projectId);
-      const sortOrder =
-        input.sortOrder ?? (existing.at(-1)?.sortOrder ?? 0) + 1;
       const { event } = await deps.timeline.create(
         ctx.projectId,
-        {
-          ...input,
-          sortOrder,
-        } as CreateTimelineEventDto,
+        input as CreateTimelineEventDto,
         auditContextFromMcp(ctx),
       );
       return shapeEvent(event);

@@ -5,6 +5,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { PublicWikiService } from "./public-wiki.service";
 import { EntityImageUrls } from "../images/entity-image-urls";
 import { withDisplayNames } from "../entities/entity-names";
+import { sortChronologically, timelineMode } from "../timeline/era-calendar";
 
 const entityRef = {
   id: true,
@@ -84,12 +85,13 @@ export class PublicWikiController {
   }
 
   @Get("timeline")
-  @ApiOperation({ summary: "List public timeline events" })
+  @ApiOperation({ summary: "List public timeline events in timeline order" })
   async listTimeline(@Param("slug") slug: string) {
     const project = await this.projectsService.findPublicBySlug(slug);
-    const events = await this.prisma.timelineEvent.findMany({
+    const rows = await this.prisma.timelineEvent.findMany({
       where: { projectId: project.id },
-      orderBy: { sortOrder: "asc" },
+      // Events tied in timeline order keep this order.
+      orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }, { id: "asc" }],
       select: {
         id: true,
         name: true,
@@ -119,6 +121,10 @@ export class PublicWikiController {
         },
       },
     });
+    const events = sortChronologically(
+      rows,
+      timelineMode(project.timelineMode),
+    );
     // Secret names are left out, so one never becomes a display name here.
     return this.imageUrls.resolve(
       await withDisplayNames(this.prisma, project.id, events, {
