@@ -50,6 +50,13 @@ export interface EntityNameBoundInput {
 }
 
 export interface EntityNameInput {
+  /**
+   * An existing name's id. The name is updated in place and keeps its id,
+   * even when renamed. Without one, a name updates the stored name with the
+   * same text, ignoring case and spacing, if there is one. An id that no
+   * longer exists is ignored.
+   */
+  id?: string;
   name: string;
   secret?: boolean;
   /** Omit or null for a period open at the start. */

@@ -589,6 +589,22 @@ describe("Entity status changes (integration)", () => {
       expect(await statusesOf(anakin.slug)).toEqual([orphanedDeceased]);
     });
 
+    it("links a change to its event again when the event's delete is undone after the entity's", async () => {
+      const death = await createEvent("Battle of Endor", "0023-03-01");
+      const anakin = await createEntity("Anakin Skywalker", {
+        statuses: [{ status: "Deceased", eventId: death.id }],
+      });
+      await call("delete", `/entities/${anakin.slug}`).expect(204);
+      await call("delete", `/timeline/${death.id}`).expect(204);
+      await undoLatest("Entity", anakin.id);
+
+      await undoLatest("TimelineEvent", death.id);
+
+      expect(await statusesOf(anakin.slug)).toEqual([
+        change("Deceased", death),
+      ]);
+    });
+
     it("restores a deleted entity's change as needing an event when its event's creation was undone", async () => {
       const death = await createEvent("Battle of Endor", "0023-03-01");
       const anakin = await createEntity("Anakin Skywalker", {

@@ -74,7 +74,7 @@ describe("NamesSection", () => {
     );
   });
 
-  it("saves the names in their new order with their periods", async () => {
+  it("saves the names in their new order with their ids and periods", async () => {
     const onSave = vi.fn(async () => {});
     render(
       <NamesSection
@@ -93,8 +93,9 @@ describe("NamesSection", () => {
 
     await waitFor(() =>
       expect(onSave).toHaveBeenCalledWith([
-        { name: "Ani", secret: true, start: null, end: null },
+        { id: "n2", name: "Ani", secret: true, start: null, end: null },
         {
+          id: "n1",
           name: "Darth Vader",
           secret: false,
           start: { eventId: "fall" },

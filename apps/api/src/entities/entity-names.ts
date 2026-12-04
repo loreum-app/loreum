@@ -290,6 +290,8 @@ export async function withDisplayNames<
 
 /** Row data for one name, without its entity. */
 export interface NameRowData {
+  /** The id the request sent; writeNames checks it belongs to the entity. */
+  requestedId?: string;
   name: string;
   /** The slug form of the name, for address lookups. */
   slug: string;
@@ -388,6 +390,7 @@ export async function prepareNames(
       invalid(`The period of "${name}" ends before it starts.`);
     }
     return {
+      ...(typeof input.id === "string" && { requestedId: input.id }),
       name,
       slug: slugify(name),
       position,
@@ -482,16 +485,34 @@ export async function writeNames(
     select: {
       id: true,
       name: true,
+      startEventId: true,
       startDate: true,
       startDateValue: true,
       startDetachedEventId: true,
+      endEventId: true,
       endDate: true,
       endDateValue: true,
       endDetachedEventId: true,
     },
   });
-  const storedByKey = new Map(
-    stored.map((row) => [referenceKey(row.name), row]),
+  // A name sent with the id of one of the entity's names updates that row,
+  // even when renamed; the others take over the unclaimed row with the same
+  // text. An id the entity doesn't have is ignored.
+  const storedById = new Map(stored.map((row) => [row.id, row]));
+  const claimed = new Set<string>();
+  const byId = names.map((name) => {
+    const row = name.requestedId ? storedById.get(name.requestedId) : undefined;
+    if (!row) return undefined;
+    if (claimed.has(row.id)) {
+      throw new BadRequestException(`"${name.name}" is listed twice.`);
+    }
+    claimed.add(row.id);
+    return row;
+  });
+  const unclaimedByKey = new Map(
+    stored
+      .filter((row) => !claimed.has(row.id))
+      .map((row) => [referenceKey(row.name), row]),
   );
   const mode = stored.some(
     (row) => row.startDetachedEventId || row.endDetachedEventId,
@@ -509,8 +530,11 @@ export async function writeNames(
   await writeOwnedRows(
     db.entityName,
     entityId,
-    names.map((name) => {
-      const before = storedByKey.get(referenceKey(name.name));
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- requestedId is matched above, not stored
+    names.map(({ requestedId, ...name }, index) => {
+      const key = referenceKey(name.name);
+      const before = byId[index] ?? unclaimedByKey.get(key);
+      if (!byId[index]) unclaimedByKey.delete(key);
       return {
         ...name,
         id: before?.id,
@@ -518,6 +542,7 @@ export async function writeNames(
           mode,
           before && {
             marker: before.startDetachedEventId,
+            eventId: before.startEventId,
             date: before.startDate,
             dateValue: before.startDateValue,
           },
@@ -531,6 +556,7 @@ export async function writeNames(
           mode,
           before && {
             marker: before.endDetachedEventId,
+            eventId: before.endEventId,
             date: before.endDate,
             dateValue: before.endDateValue,
           },
@@ -549,7 +575,12 @@ export async function writeNames(
 function keptDetachment(
   mode: TimelineMode,
   before:
-    | { marker: string | null; date: string | null; dateValue: number | null }
+    | {
+        marker: string | null;
+        eventId: string | null;
+        date: string | null;
+        dateValue: number | null;
+      }
     | undefined,
   after: {
     eventId: string | null;
@@ -557,7 +588,11 @@ function keptDetachment(
     dateValue: number | null;
   },
 ): string | null {
-  if (!before?.marker || after.eventId !== null) return null;
+  // A marker counts only on a bound that is still unlinked; one left on a
+  // linked bound (by an older release) is dropped here.
+  if (!before?.marker || before.eventId !== null || after.eventId !== null) {
+    return null;
+  }
   if (mode === "custom") {
     return before.dateValue !== null && before.dateValue === after.dateValue
       ? before.marker

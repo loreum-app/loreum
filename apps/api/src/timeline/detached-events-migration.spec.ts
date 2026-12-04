@@ -57,8 +57,10 @@ describe("detached event ids migration", () => {
       .sort();
     for (const name of earlier) await client.query(migrationSql(name));
 
-    // "fall" was deleted twice (undone in between); "endor" was deleted and
-    // its delete undone, which linked "deceased" again.
+    // "old-fall" was deleted, then "fall" twice (its first delete undone
+    // in between); "endor" was deleted and the undo linked "deceased" again.
+    // "yavin" and "hoth" were deleted in the same millisecond, so their
+    // sequence decides which delete is newer.
     await client.query(`
       INSERT INTO users (id, email, name, username, "updatedAt")
       VALUES ('u1', 'grace@example.com', 'Grace', 'grace', now());
@@ -73,15 +75,22 @@ describe("detached event ids migration", () => {
       INSERT INTO entity_statuses (id, "entityId", status, position, "eventId", date)
       VALUES ('sith', 'anakin', 'Sith Lord', 0, NULL, '0019-05-01'),
              ('deceased', 'anakin', 'Deceased', 1, 'endor', NULL);
-      INSERT INTO ledger_entries (id, "projectId", "createdAt", operation, "targetModel", "targetId", "restoreData", "actorType", "actorId")
+      INSERT INTO ledger_entries (id, "projectId", "createdAt", sequence, operation, "targetModel", "targetId", "restoreData", "undoneByEntryId", "actorType", "actorId")
       VALUES
-        ('l1', 'p1', '2026-12-01T10:00:00Z', 'DELETE', 'TimelineEvent', 'old-fall',
-         '{"pointers": [{"table": "entityStatus", "field": "eventId", "keys": ["sith"], "value": "old-fall", "expect": null}]}', 'user', 'u1'),
-        ('l2', 'p1', '2026-12-01T11:00:00Z', 'DELETE', 'TimelineEvent', 'fall',
-         '{"pointers": [{"table": "entityName", "field": "startEventId", "keys": ["vader"], "value": "fall", "expect": null}, {"table": "entityStatus", "field": "eventId", "keys": ["sith"], "value": "fall", "expect": null}]}', 'user', 'u1'),
-        ('l3', 'p1', '2026-12-01T12:00:00Z', 'DELETE', 'TimelineEvent', 'endor',
-         '{"pointers": [{"table": "entityStatus", "field": "eventId", "keys": ["deceased"], "value": "endor", "expect": null}]}', 'user', 'u1'),
-        ('l4', 'p1', '2026-12-01T13:00:00Z', 'UPDATE', 'Entity', 'anakin', NULL, 'user', 'u1');
+        ('l1', 'p1', '2026-12-01T09:00:00Z', 1, 'DELETE', 'TimelineEvent', 'old-fall',
+         '{"pointers": [{"table": "entityStatus", "field": "eventId", "keys": ["sith"], "value": "old-fall", "expect": null}]}', NULL, 'user', 'u1'),
+        ('l2', 'p1', '2026-12-01T10:00:00Z', 2, 'DELETE', 'TimelineEvent', 'fall',
+         '{"pointers": [{"table": "entityName", "field": "startEventId", "keys": ["vader"], "value": "fall", "expect": null}, {"table": "entityStatus", "field": "eventId", "keys": ["sith"], "value": "fall", "expect": null}]}', NULL, 'user', 'u1'),
+        ('l3', 'p1', '2026-12-01T11:00:00Z', 3, 'DELETE', 'TimelineEvent', 'fall',
+         '{"pointers": [{"table": "entityName", "field": "startEventId", "keys": ["vader"], "value": "fall", "expect": null}]}', NULL, 'user', 'u1'),
+        ('l4', 'p1', '2026-12-01T12:00:00Z', 4, 'DELETE', 'TimelineEvent', 'endor',
+         '{"pointers": [{"table": "entityStatus", "field": "eventId", "keys": ["deceased"], "value": "endor", "expect": null}]}', NULL, 'user', 'u1'),
+        ('l5', 'p1', '2026-12-01T13:00:00Z', 5, 'DELETE', 'TimelineEvent', 'hoth',
+         '{"pointers": [{"table": "entityName", "field": "endEventId", "keys": ["vader"], "value": "hoth", "expect": null}]}', NULL, 'user', 'u1'),
+        ('l6', 'p1', '2026-12-01T13:00:00Z', 6, 'DELETE', 'TimelineEvent', 'yavin',
+         '{"pointers": [{"table": "entityName", "field": "endEventId", "keys": ["vader"], "value": "yavin", "expect": null}]}', NULL, 'user', 'u1'),
+        ('l7', 'p1', '2026-12-01T10:30:00Z', 7, 'UNDO', 'TimelineEvent', 'fall', NULL, NULL, 'user', 'u1');
+      UPDATE ledger_entries SET "undoneByEntryId" = 'l7' WHERE id = 'l2';
     `);
 
     await client.query(migrationSql(MIGRATION));
@@ -97,7 +106,11 @@ describe("detached event ids migration", () => {
       `SELECT id, "startDetachedEventId", "endDetachedEventId" FROM entity_names`,
     );
     expect(names.rows).toEqual([
-      { id: "vader", startDetachedEventId: "fall", endDetachedEventId: null },
+      {
+        id: "vader",
+        startDetachedEventId: "fall",
+        endDetachedEventId: "yavin",
+      },
     ]);
   }, 120_000);
 });

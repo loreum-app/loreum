@@ -1563,7 +1563,12 @@ async function reconcileEventLinks(
       for (const link of EVENT_LINKS[table]!) {
         const eventId = row[link.field];
         if (typeof eventId === "string") {
-          if (await eventExists(eventId)) continue;
+          if (await eventExists(eventId)) {
+            // A marker left on a linked bound (by an older release) means
+            // nothing; it is dropped.
+            row[link.detached] = null;
+            continue;
+          }
           const event = await removedEvent(tx, projectId, eventId);
           if (!event) continue;
           Object.assign(
@@ -1622,25 +1627,48 @@ export async function restoreDeleted(
 
   // A pointer is put back only where the field still holds what the delete
   // left in it, so rows deleted since, or given another value by the author,
-  // stay as they are. A status change or other name is linked again only
-  // while it is still marked as detached from this event: the author clears
-  // the marker by moving the bound or linking it elsewhere.
+  // stay as they are. Status changes and other names are relinked by their
+  // detached-event marker below instead.
   for (const pointer of snapshot.pointers) {
+    if (EVENT_LINKS[pointer.table]) continue;
     const keyField = singleKey(pointer.table);
-    const link = EVENT_LINKS[pointer.table]?.find(
-      (l) => l.field === pointer.field,
-    );
     await db(tx, pointer.table).updateMany({
       where: {
         [keyField]: { in: pointer.keys },
         [pointer.field]: pointer.expect,
-        ...(link && { [link.detached]: pointer.value }),
       },
-      data: {
-        [pointer.field]: pointer.value,
-        ...(link && { [link.detached]: null }),
-      },
+      data: { [pointer.field]: pointer.value },
     });
+  }
+  if (snapshot.model === "TimelineEvent") {
+    await relinkDetached(tx, projectId, snapshot.targetId);
+  }
+}
+
+/**
+ * Links every status change and other-name bound of the project that is
+ * still marked as detached from this event back to it, and clears the
+ * marker. This covers rows the event's delete detached and rows that were
+ * restored detached later (an entity deleted before the event, then
+ * restored), which the delete's pointers can't name. Rows the author moved
+ * or linked elsewhere have no marker and stay as they are.
+ */
+async function relinkDetached(
+  tx: Tx,
+  projectId: string,
+  eventId: string,
+): Promise<void> {
+  for (const [table, links] of Object.entries(EVENT_LINKS)) {
+    for (const link of links ?? []) {
+      await db(tx, table as Table).updateMany({
+        where: {
+          entity: { projectId },
+          [link.field]: null,
+          [link.detached]: eventId,
+        },
+        data: { [link.field]: eventId, [link.detached]: null },
+      });
+    }
   }
 }
 

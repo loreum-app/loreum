@@ -178,6 +178,12 @@ const nameBound = (side: "start" | "end") =>
 const namesField = z
   .array(
     z.object({
+      id: z
+        .string()
+        .optional()
+        .describe(
+          "An existing name's id from get_entity names. Send it to update that name in place, even when renaming it",
+        ),
       name: referenceSafeName("name", MAX_NAME_LENGTH),
       secret: z
         .boolean()
@@ -190,7 +196,7 @@ const namesField = z
   .max(MAX_ENTITY_NAMES)
   .optional()
   .describe(
-    "Other names the entity is known by (aliases, titles, former names), in order. [[...]] references, search, and list_entities q find the entity by any of them. A name with a start or end holds for that period: timeline events report it as the entity's displayName when it applies at the event's date (the first applicable name in this order wins). Each name must differ from the main name and from the others, ignoring case; two entities may share a name, which makes [[that name]] ambiguous. On update this replaces the whole list; send [] to remove all, and send the current list back with your change to keep the rest.",
+    "Other names the entity is known by (aliases, titles, former names), in order. [[...]] references, search, and list_entities q find the entity by any of them. A name with a start or end holds for that period: timeline events report it as the entity's displayName when it applies at the event's date (the first applicable name in this order wins). Each name must differ from the main name and from the others, ignoring case; two entities may share a name, which makes [[that name]] ambiguous. On update this replaces the whole list; send [] to remove all, and send the current list back, each name with its id, together with your change to keep the rest.",
   );
 
 const statusesField = z
