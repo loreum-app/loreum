@@ -1076,8 +1076,10 @@ model LedgerEntry {
   operationId     String?
   // True on the first entry of an MCP batch, which opens its operation.
   batch           Boolean @default(false)
-  // Insertion order. Entries of one transaction share a createdAt, so undoing
-  // an operation reverses its entries by this, newest first.
+  // Insertion order. createdAt is set per insert with millisecond precision,
+  // so entries written in the same millisecond tie on it; history is ordered
+  // by (createdAt, sequence), and undoing an operation reverses its entries
+  // by this, newest first.
   sequence        BigInt  @default(autoincrement())
 
   undoneByEntry LedgerEntry?  @relation("UndoLink", fields: [undoneByEntryId], references: [id])

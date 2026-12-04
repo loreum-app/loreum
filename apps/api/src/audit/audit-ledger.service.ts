@@ -570,6 +570,7 @@ export class AuditLedgerService {
       }
       const entry = await tx.ledgerEntry.findFirstOrThrow({
         where: { id: entryId, projectId },
+        omit: { sequence: false },
       });
       assertUndoable(entry);
 
@@ -583,6 +584,7 @@ export class AuditLedgerService {
                 operation: { not: "UNDO" },
                 undoneByEntryId: null,
               },
+              omit: { sequence: false },
               // Newest first: a batch may create a record and then change
               // it, or create a chapter in a work it created.
               orderBy: { sequence: "desc" },
@@ -723,6 +725,19 @@ export class AuditLedgerService {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** Entries strictly after `entry` in (createdAt, sequence) order. */
+function newerThan(entry: {
+  createdAt: Date;
+  sequence: bigint;
+}): Prisma.LedgerEntryWhereInput {
+  return {
+    OR: [
+      { createdAt: { gt: entry.createdAt } },
+      { createdAt: entry.createdAt, sequence: { gt: entry.sequence } },
+    ],
+  };
+}
+
 /** Entries strictly before `entry` in (createdAt, sequence) order. */
 function olderThan(entry: {
   createdAt: Date;
@@ -853,11 +868,12 @@ function describe(entry: EntryRow): string | null {
 
 /**
  * Refuses the undo when the record changed after this entry, other than by
- * entries of the same operation.
+ * entries of the same operation. Entries written in the same millisecond
+ * share a createdAt, so the order is (createdAt, sequence).
  */
 async function assertNoLaterChange(
   tx: Tx,
-  entry: EntryRow,
+  entry: EntryRow & { sequence: bigint },
   operationId: string | null,
   member: { kind: OperationKind; name: string | null } | null,
 ): Promise<void> {
@@ -866,12 +882,21 @@ async function assertNoLaterChange(
       projectId: entry.projectId,
       targetModel: entry.targetModel,
       targetId: entry.targetId,
-      createdAt: { gt: entry.createdAt },
       operation: { not: "UNDO" },
       undoneByEntryId: null,
-      ...(operationId
-        ? { OR: [{ operationId: null }, { operationId: { not: operationId } }] }
-        : {}),
+      AND: [
+        newerThan(entry),
+        ...(operationId
+          ? [
+              {
+                OR: [
+                  { operationId: null },
+                  { operationId: { not: operationId } },
+                ],
+              },
+            ]
+          : []),
+      ],
     },
     select: { id: true },
   });

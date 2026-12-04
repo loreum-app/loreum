@@ -119,6 +119,50 @@ describe("Undo safety (integration)", () => {
         summary: "A traitor",
       });
     });
+
+    it("refuses to undo an edit when a later edit to the item was recorded in the same millisecond", async () => {
+      const mira = (
+        await call("post", "/entities", {
+          type: "CHARACTER",
+          name: "Mira",
+          summary: "A scout",
+        }).expect(201)
+      ).body;
+      await call("patch", `/entities/${mira.slug}`, {
+        summary: "A spy",
+      }).expect(200);
+      const earlier = await latestEntryId("Entity", mira.id);
+      await call("patch", `/entities/${mira.slug}`, {
+        summary: "A traitor",
+      }).expect(200);
+      // Entries carry millisecond timestamps, so two writes in quick
+      // succession can share one; only their sequence orders them.
+      const { createdAt } = await prisma.ledgerEntry.findUniqueOrThrow({
+        where: { id: earlier },
+        select: { createdAt: true },
+      });
+      await prisma.ledgerEntry.updateMany({
+        where: { targetId: mira.id, operation: "UPDATE" },
+        data: { createdAt },
+      });
+
+      const undone = await undo(earlier);
+
+      const stored = await prisma.entity.findUniqueOrThrow({
+        where: { id: mira.id },
+        select: { summary: true },
+      });
+      expect({
+        status: undone.status,
+        message: undone.body.message,
+        summary: stored.summary,
+      }).toEqual({
+        status: 409,
+        message:
+          "This item was changed after this entry; undo the later change first.",
+        summary: "A traitor",
+      });
+    });
   });
 
   describe("domain rules on restore", () => {
