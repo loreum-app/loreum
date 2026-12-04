@@ -147,6 +147,8 @@ const LONGEST_TRANSACTION_MS = Math.max(
 /** The operation a batch records into; its id is set by the first entry. */
 interface BatchOperation {
   id: string | undefined;
+  /** How many entries the batch has recorded so far. */
+  entries: number;
 }
 
 @Injectable()
@@ -195,6 +197,10 @@ export class AuditLedgerService {
    *
    * The batch takes the project's rename lock first, so a rename inside it
    * never waits for the lock while holding record locks.
+   *
+   * A batch that records more entries than the project's plan keeps is
+   * refused before it commits: retention would prune it whole right away, so
+   * it could never be undone (see retainedFilter).
    */
   async batch<T>(
     projectId: string,
@@ -205,14 +211,30 @@ export class AuditLedgerService {
       throw new Error("A batch can't run inside another batch.");
     }
     const touchedProjects = new Set<string>();
-    const operation: BatchOperation = { id: undefined };
+    const operation: BatchOperation = { id: undefined, entries: 0 };
     const result = await this.prisma.runInSharedTransaction(async (tx) => {
       await lockRenames(tx, projectId);
       const ledger = this.writer(tx, audit, touchedProjects, operation);
-      return this.batches.run({ tx, ledger }, work);
+      const done = await this.batches.run({ tx, ledger }, work);
+      await this.assertFitsHistory(tx, projectId, operation.entries);
+      return done;
     }, BATCH_TRANSACTION_OPTIONS);
     for (const touched of touchedProjects) this.schedulePrune(touched);
     return { result, historyEntryId: operation.id ?? null };
+  }
+
+  /** Refuses a batch that records more entries than the plan's history keeps. */
+  private async assertFitsHistory(tx: Tx, projectId: string, entries: number) {
+    const { ownerId } = await tx.project.findUniqueOrThrow({
+      where: { id: projectId },
+      select: { ownerId: true },
+    });
+    const { maxHistoryEntries } = await this.entitlements.limits(ownerId);
+    if (entries > maxHistoryEntries) {
+      throw new BadRequestException(
+        `This batch would add ${entries} entries to the world's history, more than the ${maxHistoryEntries.toLocaleString("en-US")} its plan keeps, so it couldn't be undone. Split it into smaller batches. Nothing was saved.`,
+      );
+    }
   }
 
   /**
@@ -291,6 +313,7 @@ export class AuditLedgerService {
           );
           recordedEntries.set(`${input.model}:${input.targetId}`, id);
           touchedProjects.add(input.projectId);
+          if (batch) batch.entries += 1;
           const opens = batch
             ? batch.id === undefined
             : (rename || input.opensOperation) && !operationId;

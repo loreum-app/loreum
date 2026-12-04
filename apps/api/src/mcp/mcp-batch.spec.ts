@@ -1,7 +1,15 @@
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
 import request from "supertest";
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  beforeEach,
+  afterAll,
+  vi,
+} from "vitest";
 import {
   createTestApp,
   createAuthenticatedUser,
@@ -11,6 +19,10 @@ import { TestMcpClient } from "../test/mcp-client";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "../projects/projects.service";
 import { ApiKeysService } from "../api-keys/api-keys.service";
+import {
+  EntitlementsService,
+  PLAN_LIMITS,
+} from "../billing/entitlements.service";
 
 /**
  * The batch tool (several writes as one all-or-nothing change and one history
@@ -33,6 +45,7 @@ describe("MCP batch and history tools (integration)", () => {
   });
 
   beforeEach(async () => {
+    vi.restoreAllMocks();
     await cleanDatabase(prisma);
     const { user } = await createAuthenticatedUser(prisma, module, {
       email: "mcp-batch@example.com",
@@ -402,6 +415,77 @@ describe("MCP batch and history tools (integration)", () => {
         select: { content: true },
       });
       expect(article.content).toBe("Founded by [[Ilsa Marrow]].");
+    });
+  });
+
+  describe("the plan's history cap", () => {
+    // A plan that keeps 3 history entries, so a small batch can exceed it.
+    function capHistoryAt(maxHistoryEntries: number) {
+      vi.spyOn(module.get(EntitlementsService), "limits").mockResolvedValue({
+        ...PLAN_LIMITS.FREE,
+        maxHistoryEntries,
+      });
+    }
+
+    it("refuses a batch whose renames rewrite more links than the history keeps, saving nothing", async () => {
+      await write("create_entity", { type: "CHARACTER", name: "Ilsa Vane" });
+      for (const title of ["Tides", "Harbors", "Storms"]) {
+        await write("create_lore_article", {
+          title,
+          content: "Told by [[Ilsa Vane]].",
+        });
+      }
+      const entriesBefore = await prisma.ledgerEntry.count({
+        where: { projectId },
+      });
+      capHistoryAt(3);
+
+      const error = await refused("batch", {
+        operations: [
+          {
+            tool: "update_entity",
+            args: { entitySlug: "ilsa-vane", name: "Ilsa Marrow" },
+          },
+        ],
+      });
+
+      expect(error).toEqual({
+        error:
+          "This batch would add 4 entries to the world's history, more than the 3 its plan keeps, so it couldn't be undone. Split it into smaller batches. Nothing was saved.",
+      });
+      expect(
+        await prisma.entity.findMany({
+          where: { projectId },
+          select: { name: true },
+        }),
+      ).toEqual([{ name: "Ilsa Vane" }]);
+      expect(
+        await prisma.loreArticle.findMany({
+          where: { projectId },
+          select: { content: true },
+        }),
+      ).toEqual([
+        { content: "Told by [[Ilsa Vane]]." },
+        { content: "Told by [[Ilsa Vane]]." },
+        { content: "Told by [[Ilsa Vane]]." },
+      ]);
+      expect(await prisma.ledgerEntry.count({ where: { projectId } })).toBe(
+        entriesBefore,
+      );
+    });
+
+    it("saves a batch whose history fills the cap exactly, and undoes it", async () => {
+      capHistoryAt(3);
+
+      const out = await write<BatchResult>("batch", {
+        operations: ["Ilsa", "Oren", "Tamsin"].map((name) => ({
+          tool: "create_entity",
+          args: { type: "CHARACTER", name },
+        })),
+      });
+      await write("undo_change", { entryId: out.historyEntryId });
+
+      expect(await prisma.entity.count({ where: { projectId } })).toBe(0);
     });
   });
 
