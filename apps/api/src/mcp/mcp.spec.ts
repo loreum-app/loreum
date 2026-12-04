@@ -263,6 +263,18 @@ describe("MCP endpoint (integration)", () => {
       expect(list.annotations?.readOnlyHint).toBe(true);
     });
 
+    it("annotates every tool that deletes or removes records as destructive", async () => {
+      const tools = await rw.listToolsFull();
+      const removers = tools.filter((t) => /^(delete|remove)_/.test(t.name));
+
+      expect(
+        removers
+          .filter((t) => t.annotations?.destructiveHint !== true)
+          .map((t) => t.name),
+      ).toEqual([]);
+      expect(removers.map((t) => t.name)).toContain("delete_entity_type");
+    });
+
     it("returns domain errors as tool errors without leaking internals", async () => {
       const res = await rw.call<{ error: string }>("get_entity", {
         entitySlug: "does-not-exist",

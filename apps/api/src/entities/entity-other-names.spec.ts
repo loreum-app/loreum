@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import request from "supertest";
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
+import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   createTestApp,
@@ -688,6 +689,70 @@ describe("Other names for entities (integration)", () => {
       await undoLatest("Entity", anakin.id);
 
       expect(await namesOf(anakin.slug)).toEqual(vaderFrom(fallBound(fall.id)));
+    });
+
+    it("keeps a start date typed after the event was deleted when the delete is undone", async () => {
+      const { anakin, fall } = await vaderFromFall();
+      await call("delete", `/timeline/${fall.id}`).expect(204);
+      await call("patch", `/entities/${anakin.slug}`, {
+        names: [{ name: "Darth Vader", start: { date: "0020-01-01" } }],
+      }).expect(200);
+
+      await undoLatest("TimelineEvent", fall.id);
+
+      expect(await namesOf(anakin.slug)).toEqual(
+        vaderFrom(dateBound("0020-01-01")),
+      );
+    });
+
+    it("keeps a name moved off its event when a later edit is undone", async () => {
+      const { anakin, fall } = await vaderFromFall();
+      await call("delete", `/timeline/${fall.id}`).expect(204);
+      await undoLatest("TimelineEvent", fall.id);
+      await call("patch", `/entities/${anakin.slug}`, {
+        names: [{ name: "Darth Vader", start: { date: "0020-01-01" } }],
+      }).expect(200);
+      await call("patch", `/entities/${anakin.slug}`, {
+        names: [
+          { name: "Darth Vader", start: { date: "0020-01-01" } },
+          { name: "Lord Vader" },
+        ],
+      }).expect(200);
+
+      await undoLatest("Entity", anakin.id);
+
+      expect(await namesOf(anakin.slug)).toEqual(
+        vaderFrom(dateBound("0020-01-01")),
+      );
+    });
+
+    it("gives a name restored from history recorded before slugs were stored its address again", async () => {
+      const { anakin } = await vaderFromFall();
+      await call("delete", `/entities/${anakin.slug}`).expect(204);
+      // History recorded before this release has no slug on name rows.
+      const entry = await prisma.ledgerEntry.findFirstOrThrow({
+        where: { targetId: anakin.id, operation: "DELETE" },
+      });
+      const restore = entry.restoreData as Prisma.JsonObject;
+      const rows = restore.rows as Prisma.JsonObject;
+      for (const row of rows.entityName as Prisma.JsonObject[]) {
+        delete row.slug;
+      }
+      await prisma.ledgerEntry.update({
+        where: { id: entry.id },
+        data: { restoreData: restore },
+      });
+
+      await undoLatest("Entity", anakin.id);
+
+      const res = await call("get", "/entities/darth-vader").expect(200);
+      expect(res.body.slug).toBe(anakin.slug);
+      expect(
+        await prisma.entityName.findMany({
+          where: { entityId: anakin.id },
+          select: { name: true, slug: true },
+        }),
+      ).toEqual([{ name: "Darth Vader", slug: "darth-vader" }]);
     });
   });
 

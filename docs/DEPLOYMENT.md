@@ -116,14 +116,27 @@ are manual.
 - **0.7.1:** Migration `20261212000000_name_slugs` adds an indexed `slug`
   column to `entity_names` and a `name` column to `entity_former_slugs`, and
   fills `name` for existing former slugs from the history. It is additive
-  and takes moments at current sizes. After migrating, run
-  `pnpm --filter api db:backfill-name-slugs --apply`; until then, addresses
-  made from existing other names return 404. Two optional environment
-  variables, `DATABASE_POOL_SIZE` and `DATABASE_LOCK_TIMEOUT_MS`, are
-  described under the API environment. The shared types changed, so build
-  `@loreum/types` before the API and web app, and run `prisma generate`
-  before building the API. The REST chapter routes now reject titles over
+  and takes moments at current sizes. Addresses made from existing other
+  names return 404 from the moment the new API runs until the backfill has
+  run, so deploy in this order:
+
+  ```sh
+  pnpm --filter api exec prisma migrate deploy
+  pnpm --filter api exec prisma generate
+  pnpm --filter api db:backfill-name-slugs --apply
+  pnpm build
+  # then restart the API and web app
+  ```
+
+  The running 0.7.0 API ignores the new columns, so it keeps serving while
+  the migration and backfill run. Other names it saves in that time have no
+  slug yet, so run the backfill once more after the restart; it only touches
+  names without one. Two optional environment variables,
+  `DATABASE_POOL_SIZE` and `DATABASE_LOCK_TIMEOUT_MS`, are described under
+  the API environment. The shared types changed, so build `@loreum/types`
+  before the API and web app. The REST chapter routes now reject titles over
   200 characters and negative positions.
+
 - **0.7.0:** Migration `20261211000000_ledger_batches` adds the `batch` and
   `sequence` columns to `ledger_entries` and is additive. Filling `sequence`
   for existing rows rewrites the table, which blocks writes to it while the

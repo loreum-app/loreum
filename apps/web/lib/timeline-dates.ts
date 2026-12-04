@@ -173,14 +173,23 @@ export function customDateLabel(
 
 /**
  * Where an event starts on the timeline: local epoch milliseconds in standard
- * mode, its value in custom mode. Null when it has no position in that mode.
+ * mode, its value in custom mode. A span starts at the earlier of its two
+ * ends, whichever order they were entered in, as the gantt places it and the
+ * API orders it (eventExtent in apps/api/src/timeline/era-calendar.ts). Null
+ * when the event has no position in that mode.
  */
 export function eventStart(
-  event: Pick<TimelineEvent, "date" | "dateValue">,
+  event: Pick<TimelineEvent, "date" | "dateValue" | "endDate" | "endDateValue">,
   mode: TimelineMode,
 ): number | null {
-  if (mode === "custom") return event.dateValue ?? null;
-  return parseIsoDate(event.date);
+  if (mode === "custom") {
+    if (event.dateValue == null) return null;
+    return Math.min(event.dateValue, event.endDateValue ?? event.dateValue);
+  }
+  const start = parseIsoDate(event.date);
+  if (start === null) return null;
+  const end = event.endDate ? (parseIsoDate(event.endDate) ?? start) : start;
+  return Math.min(start, end);
 }
 
 /**

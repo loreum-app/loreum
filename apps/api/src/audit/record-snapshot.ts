@@ -1,5 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { Prisma } from "../../generated/prisma/client";
+import { slugify } from "../common/utils/slug";
 
 /**
  * Row-level snapshots of the records the audit ledger tracks, and the
@@ -1357,13 +1358,22 @@ async function assertNamesAvailable(tx: Tx, toWrite: TableRows): Promise<void> {
   }
 }
 
+/**
+ * Other names in history recorded before their slug form was stored have no
+ * slug; they get the one a save would give them, so their address works.
+ */
+function withNameSlugs(table: Table, row: Row): Row {
+  if (table !== "entityName" || row.slug != null) return row;
+  return { ...row, slug: slugify(String(row.name)) };
+}
+
 async function insertRows(tx: Tx, rows: TableRows): Promise<void> {
   for (const table of INSERT_ORDER) {
     const list = rows[table];
     if (!list?.length) continue;
     try {
       await db(tx, table).createMany({
-        data: list.map((r) => writable(table, r)),
+        data: list.map((r) => writable(table, withNameSlugs(table, r))),
       });
     } catch (err) {
       if (
@@ -1449,17 +1459,65 @@ const EVENT_LINKS: Partial<Record<Table, EventLink[]>> = {
   ],
 };
 
+/** The date columns an event delete copies into a row linked by `link`. */
+function copiedDates(event: Row, link: EventLink): Row {
+  return {
+    [link.date]: (link.end ? event.endDate : null) ?? event.date ?? null,
+    [link.dateValue]:
+      (link.end ? event.endDateValue : null) ?? event.dateValue ?? null,
+  };
+}
+
+/** Whether a row's date columns still hold exactly what a delete copied. */
+function holdsCopiedDates(row: Row, event: Row, link: EventLink): boolean {
+  const copied = copiedDates(event, link);
+  return (
+    (row[link.date] ?? null) === copied[link.date] &&
+    (row[link.dateValue] ?? null) === copied[link.dateValue]
+  );
+}
+
+/**
+ * The event as it was when it was last removed, by a delete or by undoing
+ * its creation, from the history. Null when the history has no such entry.
+ */
+async function removedEvent(
+  tx: Tx,
+  projectId: string,
+  eventId: string,
+): Promise<Row | null> {
+  const removal = await tx.ledgerEntry.findFirst({
+    where: {
+      projectId,
+      targetModel: "TimelineEvent",
+      targetId: eventId,
+      OR: [
+        { operation: "DELETE" },
+        { operation: "UNDO", afterData: { equals: Prisma.JsonNull } },
+      ],
+    },
+    orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
+    select: { beforeData: true },
+  });
+  const event = removal?.beforeData;
+  return event && typeof event === "object" && !Array.isArray(event)
+    ? (event as Row)
+    : null;
+}
+
 /**
  * Status changes and other names about to be restored, linked to timeline
  * events the way an event delete and its undo leave them, so their events
  * never block an undo:
  * - A row linked to an event that is gone keeps the event's date, taken from
- *   the event's delete in the history, and loses the link, as the event's
- *   delete does to rows that exist at the time. Without that history entry
- *   the row is left as it is, and the undo is refused as before.
+ *   the history entry that removed the event (its delete, or the undo of its
+ *   creation), and loses the link, as the event's delete does to rows that
+ *   exist at the time. Without that history entry the row is left as it is,
+ *   and the undo is refused as before.
  * - A row whose event was deleted while the row existed is linked to it
- *   again when the event exists again, as undoing the event's delete does to
- *   rows that exist at the time.
+ *   again when the event exists again and the row's dates are still the ones
+ *   the delete copied, as undoing the event's delete does to rows that exist
+ *   at the time. A row the author gave another date stays where it is.
  * Returns new rows; the snapshot is not changed.
  */
 async function reconcileEventLinks(
@@ -1504,22 +1562,9 @@ async function reconcileEventLinks(
         const eventId = row[link.field];
         if (typeof eventId === "string") {
           if (await eventExists(eventId)) continue;
-          const deleted = await tx.ledgerEntry.findFirst({
-            where: {
-              projectId,
-              targetModel: "TimelineEvent",
-              targetId: eventId,
-              operation: "DELETE",
-            },
-            orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
-            select: { beforeData: true },
-          });
-          const event = deleted?.beforeData as Row | null | undefined;
+          const event = await removedEvent(tx, projectId, eventId);
           if (!event) continue;
-          row[link.field] = null;
-          row[link.date] = (link.end ? event.endDate : null) ?? event.date;
-          row[link.dateValue] =
-            (link.end ? event.endDateValue : null) ?? event.dateValue;
+          Object.assign(row, { [link.field]: null }, copiedDates(event, link));
         } else if (row[link.date] != null || row[link.dateValue] != null) {
           const lost = await tx.ledgerEntry.findFirst({
             where: {
@@ -1534,9 +1579,15 @@ async function reconcileEventLinks(
               },
             },
             orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
-            select: { targetId: true },
+            select: { targetId: true, beforeData: true },
           });
-          if (lost && (await eventExists(lost.targetId))) {
+          const event = lost?.beforeData as Row | null | undefined;
+          if (
+            lost &&
+            event &&
+            holdsCopiedDates(row, event, link) &&
+            (await eventExists(lost.targetId))
+          ) {
             row[link.field] = lost.targetId;
           }
         }
@@ -1580,15 +1631,23 @@ export async function restoreDeleted(
   await assertNamesAvailable(tx, toWrite);
   await insertRows(tx, toWrite);
 
-  // Rows that were deleted since, or given another value by the author, are
-  // left as they are: the pointer is put back only where the field still
-  // holds what the delete left in it.
+  // A pointer is put back only where the field still holds what the delete
+  // left in it, so rows deleted since, or given another value by the author,
+  // stay as they are. A status change or other name also has to keep the
+  // date the event's delete copied into it: one the author gave another date
+  // (a typed start, say) keeps that date.
   for (const pointer of snapshot.pointers) {
     const keyField = singleKey(pointer.table);
+    const link = EVENT_LINKS[pointer.table]?.find(
+      (l) => l.field === pointer.field,
+    );
     await db(tx, pointer.table).updateMany({
       where: {
         [keyField]: { in: pointer.keys },
         [pointer.field]: pointer.expect,
+        ...(link && snapshot.model === "TimelineEvent"
+          ? copiedDates(mainRow, link)
+          : {}),
       },
       data: { [pointer.field]: pointer.value },
     });
