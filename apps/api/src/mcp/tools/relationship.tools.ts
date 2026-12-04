@@ -28,13 +28,11 @@ export function registerRelationshipTools(
       relationships.findAllByProject(ctx.projectId, { entity: entitySlug }),
   );
 
-  reg.tool(
+  reg.operation(
     "create_relationship",
     {
-      title: "Create relationship",
       description:
         "Connect two existing entities with a labelled relationship (source → target). Set bidirectional=true for symmetric relations such as siblings or allies.",
-      access: "write",
       input: z.object({
         sourceEntitySlug: slugArg("source entity"),
         targetEntitySlug: slugArg("target entity"),
@@ -59,14 +57,11 @@ export function registerRelationshipTools(
       ),
   );
 
-  reg.tool(
+  reg.operation(
     "update_relationship",
     {
-      title: "Update relationship",
       description:
         "Change the label, description, direction flag, or metadata of an existing relationship.",
-      access: "write",
-      idempotent: true,
       input: z.object({
         relationshipId: idArg("relationship"),
         label: z.string().min(1).max(100).optional(),
@@ -84,15 +79,11 @@ export function registerRelationshipTools(
       ),
   );
 
-  reg.tool(
+  reg.operation(
     "delete_relationship",
     {
-      title: "Delete relationship",
       description:
         "Delete a relationship. The entities themselves are kept. The delete is recorded in the world's history, and undo_change restores the relationship. Confirm with the user before deleting.",
-      access: "write",
-      destructive: true,
-      idempotent: true,
       input: z.object({ relationshipId: idArg("relationship") }),
     },
     async ({ relationshipId }) => {

@@ -11,7 +11,7 @@ import {
   referenceSafeNameMessage,
 } from "../references/name-rules";
 
-const REFERENCE_SYNTAX =
+export const REFERENCE_SYNTAX =
   " Text fields can link to other records by name: [[Ilsa Vane]], [[Ilsa Vane|shown text]], or [[Location:Saltmere]] with a type prefix (Character, Location, Organization, Item, a custom type name, Lore, or Event) when a name is shared. The response's `references` lists links that resolved, that match nothing, and that match more than one record, so you can fix the text.";
 
 const LINKED_FROM_NOTE =
@@ -73,6 +73,15 @@ export function jsonResult(data: unknown): ToolResult {
 
 export function textResult(text: string): ToolResult {
   return brand({ content: [{ type: "text", text }] });
+}
+
+/**
+ * A result as the client sees it (JSON, without null fields), or its text for
+ * results that are text, such as deletes. For results returned together.
+ */
+export function referenceable(data: unknown): unknown {
+  if (isToolResult(data)) return data.content.map((c) => c.text).join("\n");
+  return JSON.parse(JSON.stringify(slim(data)) ?? "null");
 }
 
 /**
@@ -139,19 +148,28 @@ export interface ToolOptions<S extends z.ZodObject<z.ZodRawShape>> {
   references?: SourceModel;
   /** The tool reads a record of this kind; its result gets `linkedFrom`. */
   linkedFrom?: TargetModel;
-  /**
-   * Write tools can run inside `batch` unless this is false. Set it for a
-   * tool that does work outside the database (it couldn't be rolled back
-   * with the batch) or that manages history itself.
-   */
-  batchable?: boolean;
 }
 
-/** A write tool the batch tool can run (see ToolRegistrar.batchableTool). */
-export interface BatchableTool {
+export interface OperationOptions<S extends z.ZodObject<z.ZodRawShape>> {
+  /** What one item does; becomes the description of the operation's list. */
+  description: string;
+  /** One item's arguments. */
+  input: S;
+  /** The operation writes text of this kind; its result gets a `references` report. */
+  references?: SourceModel;
+}
+
+/**
+ * One change a write tool can make, such as creating an entity. Operations
+ * aren't tools: the resource tools in write.tools.ts expose them as lists and
+ * run them inside one ledger batch.
+ */
+export interface Operation {
+  description: string;
   input: z.ZodObject<z.ZodRawShape>;
+  references?: SourceModel;
   run: (args: Record<string, unknown>) => Promise<unknown>;
-  /** Adds the reference report the tool's own call would add. */
+  /** Adds the reference report to a committed result. */
   finish: (data: unknown) => Promise<unknown>;
 }
 
@@ -169,11 +187,7 @@ export class ToolRegistrar {
     private readonly references?: ReferencesService,
   ) {}
 
-  private readonly writeTools = new Map<
-    string,
-    BatchableTool & { batchable: boolean }
-  >();
-  private readonly readTools = new Set<string>();
+  private readonly operations = new Map<string, Operation>();
 
   get canWrite(): boolean {
     return this.ctx.permissions === "READ_WRITE";
@@ -185,17 +199,9 @@ export class ToolRegistrar {
     run: (args: z.infer<S>) => Promise<unknown>,
   ): void {
     if (opts.access === "write" && !this.canWrite) return;
-    if (opts.access === "write") {
-      this.writeTools.set(name, {
-        input: opts.input,
-        run: run as BatchableTool["run"],
-        finish: (data) => this.reportOrNote(opts, data, name),
-        batchable: opts.batchable !== false,
-      });
-    } else {
-      this.readTools.add(name);
-    }
 
+    // MCP clients treat a tool as destructive unless destructiveHint is
+    // false, so every tool sets it explicitly.
     const annotations: ToolAnnotations = {
       title: opts.title,
       readOnlyHint: opts.access === "read",
@@ -237,31 +243,39 @@ export class ToolRegistrar {
   }
 
   /**
-   * Looks up a registered write tool for the batch tool. Explains why when
-   * the name is unknown, a read tool, or a tool that can't run in a batch.
+   * Records an operation for the resource tools to expose. Only for
+   * read-write credentials; register every operation before the tools that
+   * use it.
    */
-  batchableTool(name: string): BatchableTool | { refusal: string } {
-    const tool = this.writeTools.get(name);
-    if (!tool) {
-      return {
-        refusal: this.readTools.has(name)
-          ? `${name} only reads; batch runs write tools. Call it on its own.`
-          : `There is no write tool called ${name}.`,
-      };
+  operation<S extends z.ZodObject<z.ZodRawShape>>(
+    name: string,
+    opts: OperationOptions<S>,
+    run: (args: z.infer<S>) => Promise<unknown>,
+  ): void {
+    if (!this.canWrite) return;
+    if (this.operations.has(name)) {
+      throw new Error(`Operation ${name} is registered twice.`);
     }
-    if (!tool.batchable) {
-      return {
-        refusal: `${name} can't run inside a batch. Call it on its own.`,
-      };
-    }
-    return tool;
+    this.operations.set(name, {
+      description: opts.description,
+      input: opts.input,
+      references: opts.references,
+      run: run as Operation["run"],
+      finish: (data) =>
+        this.reportOrNote({ references: opts.references }, data, name),
+    });
   }
 
-  /** Names of the write tools a batch can run, in registration order. */
-  get batchableToolNames(): string[] {
-    return [...this.writeTools]
-      .filter(([, tool]) => tool.batchable)
-      .map(([name]) => name);
+  /** A registered operation; throws on an unknown name (a wiring bug). */
+  operationNamed(name: string): Operation {
+    const operation = this.operations.get(name);
+    if (!operation) throw new Error(`There is no operation called ${name}.`);
+    return operation;
+  }
+
+  /** Names of every registered operation, in registration order. */
+  get operationNames(): string[] {
+    return [...this.operations.keys()];
   }
 
   /**
@@ -269,8 +283,8 @@ export class ToolRegistrar {
    * reference report must not turn it into an error: the client would retry
    * and create a duplicate. The result goes back with a note instead.
    */
-  private async reportOrNote<S extends z.ZodObject<z.ZodRawShape>>(
-    opts: ToolOptions<S>,
+  private async reportOrNote(
+    opts: Pick<ToolOptions<z.ZodObject>, "references" | "linkedFrom">,
     data: unknown,
     tool: string,
   ): Promise<unknown> {
@@ -292,8 +306,8 @@ export class ToolRegistrar {
   }
 
   /** Adds the reference report or backlinks a tool asked for, by the record's id. */
-  private async withReferences<S extends z.ZodObject<z.ZodRawShape>>(
-    opts: ToolOptions<S>,
+  private async withReferences(
+    opts: Pick<ToolOptions<z.ZodObject>, "references" | "linkedFrom">,
     data: unknown,
   ): Promise<unknown> {
     if (!this.references || (!opts.references && !opts.linkedFrom)) {

@@ -190,13 +190,11 @@ export function registerProjectWriteTools(
     tags: TagsService;
   },
 ) {
-  reg.tool(
+  reg.operation(
     "create_entity_type",
     {
-      title: "Create a custom entity type",
       description:
         "Define a new custom item type for this world (e.g. Weapons, Starships). Optionally give it typed fields, such as numbers with units and ranges grouped into sections for a game stat block. Returns the type, whose id is used as item.itemTypeId when creating ITEM entities.",
-      access: "write",
       input: z.object({
         name: typeName(50).describe("Display name, e.g. Weapons"),
         description: z
@@ -213,13 +211,11 @@ export function registerProjectWriteTools(
       deps.entityTypes.create(ctx.projectId, input, auditContextFromMcp(ctx)),
   );
 
-  reg.tool(
+  reg.operation(
     "update_entity_type",
     {
-      title: "Update a custom entity type",
       description:
         "Rename a custom entity type or change its description, icon, color, or field schema. Renaming changes the type's slug. Only the fields you pass are changed; fieldSchema replaces the whole schema, and values of removed fields stay on entities until cleared.",
-      access: "write",
       input: z.object({
         slug: z.string().describe("Current slug of the type to update"),
         name: z.string().min(1).max(50).optional(),
@@ -242,14 +238,11 @@ export function registerProjectWriteTools(
       ),
   );
 
-  reg.tool(
+  reg.operation(
     "update_built_in_type_color",
     {
-      title: "Set a built-in entity type's color",
       description:
         "Choose the icon color of the built-in CHARACTER, LOCATION, or ORGANIZATION type in this world, as custom types have. Pass null to restore the default look.",
-      access: "write",
-      idempotent: true,
       input: z.object({
         entityType: z
           .enum(BUILT_IN_ENTITY_TYPES)
@@ -271,7 +264,7 @@ export function registerProjectWriteTools(
     {
       title: "Check what deleting an entity type would remove",
       description:
-        "How many entities a custom type holds, and how many relationships, timeline links, lore mentions, scene appearances, and tags would be destroyed if those entities were deleted with it. Call this before delete_entity_type with entities='delete'.",
+        "How many entities a custom type holds, and how many relationships, timeline links, lore mentions, scene appearances, and tags would be destroyed if those entities were deleted with it. Call this before deleting the type with entities='delete'.",
       access: "read",
       input: z.object({
         slug: z.string().describe("Slug of the type to inspect"),
@@ -280,13 +273,11 @@ export function registerProjectWriteTools(
     async ({ slug }) => deps.entityTypes.deletionImpact(ctx.projectId, slug),
   );
 
-  reg.tool(
+  reg.operation(
     "delete_entity_type",
     {
-      title: "Delete a custom entity type",
       description:
         "Delete a custom entity type. If it still holds entities you must say what happens to them: entities='move' with moveTo=<slug> reassigns them, entities='delete' deletes them along with their relationships, timeline links, lore mentions, scene appearances, and tags. Without it the call is refused, because an entity with no type cannot be reached in the web app. The delete is recorded in the world's history, and undo_change restores the type with its entities, whether they were moved or deleted, and the deleted entities' links. Confirm with the user before deleting, and check get_entity_type_deletion_impact before deleting entities.",
-      access: "write",
       input: z.object({
         slug: z.string().describe("Slug of the type to delete"),
         entities: z
@@ -313,13 +304,11 @@ export function registerProjectWriteTools(
     },
   );
 
-  reg.tool(
+  reg.operation(
     "create_tag",
     {
-      title: "Create tag",
       description:
         "Create a tag. Tag names are unique and match exactly, including case. Entities and lore articles also create missing tags when you name them in their tags field.",
-      access: "write",
       input: z.object({
         name: tagName,
         color: tagColorArg.optional(),
@@ -329,14 +318,11 @@ export function registerProjectWriteTools(
       deps.tags.create(ctx.projectId, input, auditContextFromMcp(ctx)),
   );
 
-  reg.tool(
+  reg.operation(
     "update_tag",
     {
-      title: "Update tag",
       description:
         "Rename a tag or change its color. Entities and lore articles that have the tag keep it under the new name.",
-      access: "write",
-      idempotent: true,
       input: z.object({
         tag: z.string().min(1).describe("Current tag name, matched exactly"),
         name: tagName.optional().describe("New name"),
@@ -347,15 +333,11 @@ export function registerProjectWriteTools(
       deps.tags.update(ctx.projectId, tag, dto, auditContextFromMcp(ctx)),
   );
 
-  reg.tool(
+  reg.operation(
     "delete_tag",
     {
-      title: "Delete tag",
       description:
         "Delete a tag. It is removed from every entity and lore article that has it; those records are kept. The delete is recorded in the world's history, and undo_change restores the tag on all of them. Confirm with the user before deleting.",
-      access: "write",
-      destructive: true,
-      idempotent: true,
       input: z.object({
         tag: z.string().min(1).describe("Tag name, matched exactly"),
       }),
@@ -366,13 +348,11 @@ export function registerProjectWriteTools(
     },
   );
 
-  reg.tool(
+  reg.operation(
     "update_project",
     {
-      title: "Update world settings",
       description:
         "Change this world's name, description, or visibility. Renaming changes the project slug and therefore its URLs. Visibility PUBLIC publishes the world's wiki to anyone, UNLISTED shares it by direct link, PRIVATE keeps it to the owner — confirm with the user before making a world public.",
-      access: "write",
       input: z.object({
         name: z.string().min(1).max(100).optional(),
         description: z
@@ -392,13 +372,10 @@ export function registerProjectWriteTools(
       ),
   );
 
-  reg.tool(
+  reg.operation(
     "update_world_credit",
     {
-      title: "Set the world's credit",
       description: `Set who this world credits on its public pages. kind "PROFILE" credits the owner's public profile, shown only while that profile is published; "CUSTOM" credits the name you give, linked to url when you give one; "NONE" shows no credit. name and url are used only for CUSTOM and cleared otherwise. The credit is shown to everyone who can see the world, so confirm with the user before changing it.`,
-      access: "write",
-      idempotent: true,
       input: worldCreditInput,
     },
     async ({ kind, name, url }) =>

@@ -148,13 +148,11 @@ export function registerStoryboardTools(
 
   // ── Write ──
 
-  reg.tool(
+  reg.operation(
     "create_plotline",
     {
-      title: "Create plotline",
       description:
         "Create a plotline (story arc). Nest it under another with parentPlotlineSlug for subplots.",
-      access: "write",
       references: "Plotline",
       input: z.object({
         name: z.string().min(1).max(200),
@@ -174,15 +172,12 @@ export function registerStoryboardTools(
       ),
   );
 
-  reg.tool(
+  reg.operation(
     "update_plotline",
     {
-      title: "Update plotline",
       description:
         "Partially update a plotline's name, description, or thematic statement. Only the fields you pass change; renaming changes the plotline's slug (the response has the current one).",
-      access: "write",
       references: "Plotline",
-      idempotent: true,
       input: z.object({
         plotlineSlug: slugArg("plotline"),
         name: z.string().min(1).max(100).optional(),
@@ -202,15 +197,11 @@ export function registerStoryboardTools(
       ),
   );
 
-  reg.tool(
+  reg.operation(
     "delete_plotline",
     {
-      title: "Delete plotline",
       description:
         "Delete a plotline together with all of its plot points. Its subplots are kept and become top-level plotlines, and scenes assigned to it are kept but no longer belong to a plotline. The delete is recorded in the world's history, and undo_change restores the plotline, its plot points, and those links. Confirm with the user before deleting.",
-      access: "write",
-      destructive: true,
-      idempotent: true,
       input: z.object({ plotlineSlug: slugArg("plotline") }),
     },
     async ({ plotlineSlug }) => {
@@ -223,13 +214,11 @@ export function registerStoryboardTools(
     },
   );
 
-  reg.tool(
+  reg.operation(
     "create_plot_point",
     {
-      title: "Create plot point",
       description:
         "Add a beat to a plotline at a sequence position. Optionally link a scene, timeline event, or focal entity.",
-      access: "write",
       references: "PlotPoint",
       input: z.object({
         plotlineSlug: slugArg("plotline"),
@@ -266,15 +255,12 @@ export function registerStoryboardTools(
       ),
   );
 
-  reg.tool(
+  reg.operation(
     "update_plot_point",
     {
-      title: "Update plot point",
       description:
         "Partially update a plot point. Pass null for sceneId/timelineEventId to unlink.",
-      access: "write",
       references: "PlotPoint",
-      idempotent: true,
       input: z.object({
         plotPointId: idArg("plot point"),
         title: z.string().min(1).max(200).optional(),
@@ -299,15 +285,11 @@ export function registerStoryboardTools(
       ),
   );
 
-  reg.tool(
+  reg.operation(
     "delete_plot_point",
     {
-      title: "Delete plot point",
       description:
         "Delete one plot point from its plotline. The scene, timeline event, and entities it linked to are kept, and the other plot points keep their sequence numbers. The delete is recorded in the world's history, and undo_change restores the plot point with its links. Confirm with the user before deleting.",
-      access: "write",
-      destructive: true,
-      idempotent: true,
       input: z.object({ plotPointId: idArg("plot point (from get_plotline)") }),
     },
     async ({ plotPointId }) => {
@@ -320,13 +302,11 @@ export function registerStoryboardTools(
     },
   );
 
-  reg.tool(
+  reg.operation(
     "create_work",
     {
-      title: "Create work",
       description:
         "Create a work: a book, screenplay, campaign, or other container for chapters and scenes.",
-      access: "write",
       references: "Work",
       input: z.object({
         title: z.string().min(1).max(200),
@@ -361,15 +341,12 @@ export function registerStoryboardTools(
     },
   );
 
-  reg.tool(
+  reg.operation(
     "update_work",
     {
-      title: "Update work",
       description:
         "Partially update a work's title, synopsis, status, or manuscript publishing. Only the fields you pass change; renaming changes the work's slug (the response has the current one). publishManuscript true shows the prose of the work's scenes on the world's public wiki, so confirm with the user before turning it on.",
-      access: "write",
       references: "Work",
-      idempotent: true,
       input: z.object({
         workSlug: slugArg("work"),
         title: z.string().min(1).max(200).optional(),
@@ -390,15 +367,11 @@ export function registerStoryboardTools(
       ),
   );
 
-  reg.tool(
+  reg.operation(
     "delete_work",
     {
-      title: "Delete work",
       description:
         "Delete a work together with all of its chapters and scenes, including the scenes' manuscript text. Plot points linked to those scenes are kept but unlinked from them. The delete is recorded in the world's history, and undo_change restores the work, its chapters and scenes, and those links. Confirm with the user before deleting.",
-      access: "write",
-      destructive: true,
-      idempotent: true,
       input: z.object({ workSlug: slugArg("work") }),
     },
     async ({ workSlug }) => {
@@ -411,13 +384,11 @@ export function registerStoryboardTools(
     },
   );
 
-  reg.tool(
+  reg.operation(
     "create_chapter",
     {
-      title: "Create chapter",
       description:
         "Add a chapter to a work. sequenceNumber defaults to the end.",
-      access: "write",
       references: "Chapter",
       input: z.object({
         workSlug: slugArg("work"),
@@ -442,15 +413,12 @@ export function registerStoryboardTools(
     },
   );
 
-  reg.tool(
+  reg.operation(
     "update_chapter",
     {
-      title: "Update chapter",
       description:
         "Partially update a chapter's title, notes, or sequenceNumber. sequenceNumber changes only this chapter's position number; the other chapters keep theirs, so use reorder_chapters to put a whole work in a new order. Pass null for notes to clear them.",
-      access: "write",
       references: "Chapter",
-      idempotent: true,
       input: z.object({
         chapterId: idArg("chapter (from get_work)"),
         title: z.string().min(1).max(200).optional(),
@@ -467,15 +435,11 @@ export function registerStoryboardTools(
       ),
   );
 
-  reg.tool(
+  reg.operation(
     "delete_chapter",
     {
-      title: "Delete chapter",
       description:
         "Delete a chapter together with all of its scenes, including their manuscript text. Plot points linked to those scenes are kept but unlinked from them, and the other chapters keep their sequence numbers. The delete is recorded in the world's history, and undo_change restores the chapter, its scenes, and those links. Confirm with the user before deleting.",
-      access: "write",
-      destructive: true,
-      idempotent: true,
       input: z.object({ chapterId: idArg("chapter (from get_work)") }),
     },
     async ({ chapterId }) => {
@@ -488,13 +452,11 @@ export function registerStoryboardTools(
     },
   );
 
-  reg.tool(
+  reg.operation(
     "create_scene",
     {
-      title: "Create scene",
       description:
         "Add a scene to a chapter with optional narrative content, POV character, location, plotline, and timeline event. sequenceNumber defaults to the end of the chapter.",
-      access: "write",
       references: "Scene",
       input: z.object({
         chapterId: idArg("chapter (from get_work)"),
@@ -509,7 +471,7 @@ export function registerStoryboardTools(
           .max(MANUSCRIPT_WRITE_MAX)
           .optional()
           .describe(
-            "The scene's prose (Markdown). Add longer prose afterwards with write_scene_manuscript in append mode.",
+            "The scene's prose (Markdown). Add longer prose afterwards with write_manuscripts in append mode.",
           ),
         draftStatus: draftStatusArg.optional(),
         plotlineSlug: z.string().optional(),
@@ -539,15 +501,12 @@ export function registerStoryboardTools(
     },
   );
 
-  reg.tool(
+  reg.operation(
     "update_scene",
     {
-      title: "Update scene",
       description:
-        "Partially update a scene's outline and draft status. Passing content replaces the whole prose; prefer write_scene_manuscript for prose. Pass null to unlink plotline/POV/location/event.",
-      access: "write",
+        "Partially update a scene's outline and draft status. Passing content replaces the whole prose; prefer write_manuscripts for prose. Pass null to unlink plotline/POV/location/event.",
       references: "Scene",
-      idempotent: true,
       input: z.object({
         sceneId: idArg("scene"),
         title: z.string().max(200).nullable().optional(),
@@ -570,15 +529,11 @@ export function registerStoryboardTools(
       ),
   );
 
-  reg.tool(
+  reg.operation(
     "delete_scene",
     {
-      title: "Delete scene",
       description:
         "Delete a scene, including its manuscript text. Plot points linked to it are kept but unlinked from it, and the other scenes keep their sequence numbers. The delete is recorded in the world's history, and undo_change restores the scene with its text and links. Confirm with the user before deleting.",
-      access: "write",
-      destructive: true,
-      idempotent: true,
       input: z.object({ sceneId: idArg("scene (from list_scenes)") }),
     },
     async ({ sceneId }) => {
@@ -591,14 +546,11 @@ export function registerStoryboardTools(
     },
   );
 
-  reg.tool(
+  reg.operation(
     "write_scene_manuscript",
     {
-      title: "Write a scene's manuscript",
       description:
         'Write the prose of one scene (Markdown). Mode "replace" swaps the whole text, so read it first with get_scene_manuscript; mode "append" adds paragraphs to the end, for drafting a long scene in several calls. Each call is one undoable entry in the project history. Returns the new word count, not the text.',
-      access: "write",
-      destructive: true,
       references: "Scene",
       input: z.object({
         sceneId: idArg("scene"),
@@ -616,14 +568,11 @@ export function registerStoryboardTools(
       ),
   );
 
-  reg.tool(
+  reg.operation(
     "reorder_chapters",
     {
-      title: "Reorder chapters",
       description:
         "Put a work's chapters in a new order. Send every chapter id of the work (from get_work) in the order you want; the change is one undoable entry in the project history.",
-      access: "write",
-      idempotent: true,
       input: z.object({
         workSlug: slugArg("work"),
         chapterIds: z.array(z.string()).min(1).max(5000),
@@ -638,14 +587,11 @@ export function registerStoryboardTools(
       ),
   );
 
-  reg.tool(
+  reg.operation(
     "reorder_scenes",
     {
-      title: "Reorder or move scenes",
       description:
         "Set the complete scene order of one chapter. Include every scene already in the chapter; including a scene id from another chapter of the same work moves that scene here. One undoable entry in the project history.",
-      access: "write",
-      idempotent: true,
       input: z.object({
         chapterId: idArg("chapter (from get_work)"),
         sceneIds: z.array(z.string()).max(5000),
@@ -660,14 +606,11 @@ export function registerStoryboardTools(
       ),
   );
 
-  reg.tool(
+  reg.operation(
     "reorder_plot_points",
     {
-      title: "Reorder plot points",
       description:
         "Put a plotline's plot points in a new order. Send every plot point id of the plotline (from get_plotline) in the order you want; one undoable entry in the project history.",
-      access: "write",
-      idempotent: true,
       input: z.object({
         plotlineSlug: slugArg("plotline"),
         plotPointIds: z.array(z.string()).min(1).max(5000),

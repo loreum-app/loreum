@@ -53,14 +53,14 @@ describe("MCP world editing tools (integration)", () => {
 
   /** Calls a tool that must succeed and returns its parsed result. */
   async function write<T>(name: string, args: object): Promise<T> {
-    const res = await rw.call<T>(name, args);
+    const res = await rw.run<T>(name, args);
     expect(res.ok, res.text).toBe(true);
     return res.data;
   }
 
   /** Calls a tool that must fail and returns its error message. */
   async function refused(name: string, args: object): Promise<string> {
-    const res = await rw.call<{ error?: string }>(name, args);
+    const res = await rw.run<{ error?: string }>(name, args);
     expect(res.ok).toBe(false);
     return res.data.error ?? res.text;
   }
@@ -151,7 +151,7 @@ describe("MCP world editing tools (integration)", () => {
         eraSlug: era.slug,
       });
 
-      const res = await rw.call("delete_era", { eraSlug: era.slug });
+      const res = await rw.run("delete_era", { eraSlug: era.slug });
       expect(res.text).toBe('Deleted era "reconstruction".');
       expect(await prisma.era.count()).toBe(0);
       expect(
@@ -240,7 +240,7 @@ describe("MCP world editing tools (integration)", () => {
         title: "The vault opens",
       });
 
-      const res = await rw.call("delete_plotline", {
+      const res = await rw.run("delete_plotline", {
         plotlineSlug: plotline.slug,
       });
       expect(res.text).toBe('Deleted plotline "the-heist".');
@@ -279,7 +279,7 @@ describe("MCP world editing tools (integration)", () => {
         label: "midpoint",
       });
 
-      const res = await rw.call("delete_plot_point", { plotPointId: point.id });
+      const res = await rw.run("delete_plot_point", { plotPointId: point.id });
       expect(res.text).toBe(`Deleted plot point ${point.id}.`);
       expect(await prisma.plotPoint.count()).toBe(0);
 
@@ -355,7 +355,7 @@ describe("MCP world editing tools (integration)", () => {
         sceneId: scene.id,
       });
 
-      const res = await rw.call("delete_work", { workSlug: work.slug });
+      const res = await rw.run("delete_work", { workSlug: work.slug });
       expect(res.text).toBe('Deleted work "the-first-book".');
       expect(await prisma.work.count()).toBe(0);
       expect(await prisma.chapter.count()).toBe(0);
@@ -427,7 +427,7 @@ describe("MCP world editing tools (integration)", () => {
     it("deletes a chapter with its scenes and undo restores them", async () => {
       const { chapter, scene } = await workWithScene();
 
-      const res = await rw.call("delete_chapter", { chapterId: chapter.id });
+      const res = await rw.run("delete_chapter", { chapterId: chapter.id });
       expect(res.text).toBe(`Deleted chapter ${chapter.id}.`);
       expect(await prisma.chapter.count()).toBe(0);
       expect(await prisma.scene.count()).toBe(0);
@@ -451,7 +451,7 @@ describe("MCP world editing tools (integration)", () => {
     it("deletes a scene and undo restores its manuscript", async () => {
       const { chapter, scene } = await workWithScene();
 
-      const res = await rw.call("delete_scene", { sceneId: scene.id });
+      const res = await rw.run("delete_scene", { sceneId: scene.id });
       expect(res.text).toBe(`Deleted scene ${scene.id}.`);
       expect(await prisma.scene.count()).toBe(0);
 
@@ -537,7 +537,7 @@ describe("MCP world editing tools (integration)", () => {
         select: { id: true },
       });
 
-      const res = await rw.call("delete_lore_category", {
+      const res = await rw.run("delete_lore_category", {
         category: "history",
       });
       expect(res.text).toBe('Deleted lore category "History".');
@@ -639,7 +639,7 @@ describe("MCP world editing tools (integration)", () => {
       });
       const tag = await prisma.tag.findFirstOrThrow({ select: { id: true } });
 
-      const res = await rw.call("delete_tag", { tag: "rebel" });
+      const res = await rw.run("delete_tag", { tag: "rebel" });
       expect(res.text).toBe('Deleted tag "rebel".');
       expect(await prisma.entityTag.count()).toBe(0);
       expect(await prisma.loreArticleTag.count()).toBe(0);

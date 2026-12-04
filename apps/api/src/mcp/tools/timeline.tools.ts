@@ -94,7 +94,7 @@ export function registerTimelineTools(
     {
       title: "Get timeline",
       description:
-        "All timeline events in chronological order with their dates, significance, era, involved entities, and statusChanges (the entity status changes that take effect at the event; see update_entity statuses). An entity's displayName is the other name that applies at the event's date (see update_entity names), when it is not the main name. Filter to one entity's events or by significance.",
+        "All timeline events in chronological order with their dates, significance, era, involved entities, and statusChanges (the entity status changes that take effect at the event; see statuses in the entities tool's update). An entity's displayName is the other name that applies at the event's date (see names in the entities tool's update), when it is not the main name. Filter to one entity's events or by significance.",
       access: "read",
       input: z.object({
         entitySlug: slugArg("entity")
@@ -138,12 +138,10 @@ export function registerTimelineTools(
     async () => deps.eras.findAllByProject(ctx.projectId),
   );
 
-  reg.tool(
+  reg.operation(
     "create_timeline_event",
     {
-      title: "Create timeline event",
       description: `Add an event to the world's history. sortOrder defaults to the end of the timeline. Link the entities involved with entitySlugs. ${DATE_GUIDE_HINT}`,
-      access: "write",
       references: "TimelineEvent",
       input: z.object({
         ...eventFields,
@@ -167,15 +165,12 @@ export function registerTimelineTools(
     },
   );
 
-  reg.tool(
+  reg.operation(
     "update_timeline_event",
     {
-      title: "Update timeline event",
       description:
         "Partially update a timeline event. entitySlugs replaces the involved-entity set when provided.",
-      access: "write",
       references: "TimelineEvent",
-      idempotent: true,
       input: z.object({
         eventId: idArg("timeline event"),
         name: z.string().min(1).max(200).optional(),
@@ -193,15 +188,11 @@ export function registerTimelineTools(
     },
   );
 
-  reg.tool(
+  reg.operation(
     "delete_timeline_event",
     {
-      title: "Delete timeline event",
       description:
-        "Delete a timeline event. Scenes and plot points linked to it are kept but unlinked from it, an entity's other name whose period starts or ends at it becomes open at that end, and entity status changes at it keep its date and are marked needsEvent until update_entity gives them a new event. The delete is recorded in the world's history, and undo_change restores the event with its links. Confirm with the user before deleting.",
-      access: "write",
-      destructive: true,
-      idempotent: true,
+        "Delete a timeline event. Scenes and plot points linked to it are kept but unlinked from it, an entity's other name whose period starts or ends at it becomes open at that end, and entity status changes at it keep its date and are marked needsEvent until an update in the entities tool gives them a new event. The delete is recorded in the world's history, and undo_change restores the event with its links. Confirm with the user before deleting.",
       input: z.object({ eventId: idArg("timeline event") }),
     },
     async ({ eventId }) => {
@@ -214,12 +205,10 @@ export function registerTimelineTools(
     },
   );
 
-  reg.tool(
+  reg.operation(
     "create_era",
     {
-      title: "Create era",
       description: `Define a named period of history spanning startDate..endDate. ${DATE_GUIDE_HINT}`,
-      access: "write",
       input: z.object({
         name: z.string().min(1).max(100),
         description: z.string().optional(),
@@ -247,13 +236,10 @@ export function registerTimelineTools(
       ),
   );
 
-  reg.tool(
+  reg.operation(
     "update_era",
     {
-      title: "Update era",
-      description: `Partially update an era. Only the fields you pass change; renaming changes the era's slug (the response has the current one). An era can't end before it starts. Changing startDate or endDate does not move the era's events; use shift_era to move an era together with its events. ${DATE_GUIDE_HINT}`,
-      access: "write",
-      idempotent: true,
+      description: `Partially update an era. Only the fields you pass change; renaming changes the era's slug (the response has the current one). An era can't end before it starts. Changing startDate or endDate does not move the era's events; use shift_eras to move an era together with its events. ${DATE_GUIDE_HINT}`,
       input: z.object({
         eraSlug: slugArg("era"),
         name: z.string().min(1).max(100).optional(),
@@ -285,15 +271,11 @@ export function registerTimelineTools(
       ),
   );
 
-  reg.tool(
+  reg.operation(
     "delete_era",
     {
-      title: "Delete era",
       description:
         "Delete an era. Its events are kept with their dates and no longer belong to any era. The delete is recorded in the world's history, and undo_change restores the era and puts its events back in it. Confirm with the user before deleting.",
-      access: "write",
-      destructive: true,
-      idempotent: true,
       input: z.object({ eraSlug: slugArg("era") }),
     },
     async ({ eraSlug }) => {
@@ -302,12 +284,10 @@ export function registerTimelineTools(
     },
   );
 
-  reg.tool(
+  reg.operation(
     "shift_era",
     {
-      title: "Move era",
       description: `Move an era and every event in it by the same amount, as one change that a single undo reverts. Standard-calendar worlds move by whole years, months, or days (event dates keep their day of the month, clamped to shorter months); custom-calendar worlds move by a number on their own scale. ${DATE_GUIDE_HINT}`,
-      access: "write",
       input: z.object({
         eraSlug: slugArg("era"),
         amount: z
@@ -333,14 +313,11 @@ export function registerTimelineTools(
     },
   );
 
-  reg.tool(
+  reg.operation(
     "update_timeline_config",
     {
-      title: "Update timeline calendar",
       description:
         'Set the world\'s calendar. mode "standard" uses real-world dates, and start and end are the calendar years the timeline shows. mode "custom" uses a numeric scale of your own, start and end bound it, and labelPrefix and labelSuffix turn a number into a date label (prefix "Year " and suffix " AE" show 35000 as "Year 35000 AE"). Set beforeZeroPrefix or beforeZeroSuffix to label values below zero by their absolute value instead (suffix " ABY" with beforeZeroSuffix " BBY" shows -19 as "19 BBY" and 4 as "4 ABY"); while both are null, -19 shows as "-19 ABY". Only the fields you pass change; null clears one. Changing the mode does not convert existing event dates. Returns the settings and the new dateGuide that get_project reports.',
-      access: "write",
-      idempotent: true,
       input: z.object({
         mode: z.enum(TIMELINE_MODES).optional(),
         start: z

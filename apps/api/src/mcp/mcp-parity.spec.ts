@@ -14,78 +14,83 @@ import { ProjectsService } from "../projects/projects.service";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 
 /**
- * Every REST write that changes a world has an MCP tool, so an AI client can
- * edit and remove what it creates. A new write route fails this test until it
- * gets a tool here or a reason on the exclusion list.
+ * Every REST write that changes a world can be made over MCP, so an AI client
+ * can edit and remove what it creates. Each route maps to a tool, a list of a
+ * write tool ("entities.create"), or a kind of the delete tool
+ * ("delete.entity"). A new write route fails this test until it gets a place
+ * here or a reason on the exclusion list.
  */
 const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
   "PUT projects/:projectSlug/built-in-types/:entityType":
-    "update_built_in_type_color",
-  "POST projects/:projectSlug/entities": "create_entity",
-  "PATCH projects/:projectSlug/entities/:slug": "update_entity",
-  "DELETE projects/:projectSlug/entities/:slug": "delete_entity",
-  "POST projects/:projectSlug/entities/:slug/members": "add_org_member",
+    "entity_types.set_built_in_colors",
+  "POST projects/:projectSlug/entities": "entities.create",
+  "PATCH projects/:projectSlug/entities/:slug": "entities.update",
+  "DELETE projects/:projectSlug/entities/:slug": "delete.entity",
+  "POST projects/:projectSlug/entities/:slug/members": "entities.add_members",
   "DELETE projects/:projectSlug/entities/:slug/members/:characterSlug":
-    "remove_org_member",
+    "delete.org_member",
   "PUT projects/:projectSlug/entity-schemas/:entityType":
-    "update_entity_field_schema",
-  "POST projects/:projectSlug/entity-types": "create_entity_type",
-  "PATCH projects/:projectSlug/entity-types/:slug": "update_entity_type",
-  "DELETE projects/:projectSlug/entity-types/:slug": "delete_entity_type",
-  "POST projects/:projectSlug/entities/:slug/images": "add_gallery_image",
-  "PUT projects/:projectSlug/entities/:slug/images/order": "reorder_gallery",
+    "entity_types.set_built_in_fields",
+  "POST projects/:projectSlug/entity-types": "entity_types.create",
+  "PATCH projects/:projectSlug/entity-types/:slug": "entity_types.update",
+  "DELETE projects/:projectSlug/entity-types/:slug": "delete.entity_type",
+  "POST projects/:projectSlug/entities/:slug/images": "gallery.add",
+  "PUT projects/:projectSlug/entities/:slug/images/order": "gallery.reorder",
   "PATCH projects/:projectSlug/entities/:slug/images/:imageId":
-    "update_gallery_image",
+    "gallery.update",
   "DELETE projects/:projectSlug/entities/:slug/images/:imageId":
-    "remove_gallery_image",
+    "delete.gallery_image",
   "POST projects/:projectSlug/images": "upload_image",
-  "POST projects/:projectSlug/lore-categories": "create_lore_category",
-  "PUT projects/:projectSlug/lore-categories/order": "reorder_lore_categories",
-  "PATCH projects/:projectSlug/lore-categories/:id": "update_lore_category",
-  "DELETE projects/:projectSlug/lore-categories/:id": "delete_lore_category",
-  "POST projects/:projectSlug/lore": "create_lore_article",
-  "PATCH projects/:projectSlug/lore/:slug": "update_lore_article",
-  "DELETE projects/:projectSlug/lore/:slug": "delete_lore_article",
-  "PUT projects/:slug/timeline-config": "update_timeline_config",
-  "PUT projects/:slug/credit": "update_world_credit",
-  "PATCH projects/:slug": "update_project",
-  "POST projects/:projectSlug/relationships": "create_relationship",
-  "PATCH projects/:projectSlug/relationships/:id": "update_relationship",
-  "DELETE projects/:projectSlug/relationships/:id": "delete_relationship",
-  "POST projects/:projectSlug/storyboard/plotlines": "create_plotline",
-  "PATCH projects/:projectSlug/storyboard/plotlines/:slug": "update_plotline",
-  "DELETE projects/:projectSlug/storyboard/plotlines/:slug": "delete_plotline",
+  "POST projects/:projectSlug/lore-categories": "lore.create_categories",
+  "PUT projects/:projectSlug/lore-categories/order": "lore.reorder_categories",
+  "PATCH projects/:projectSlug/lore-categories/:id": "lore.update_categories",
+  "DELETE projects/:projectSlug/lore-categories/:id": "delete.lore_category",
+  "POST projects/:projectSlug/lore": "lore.create_articles",
+  "PATCH projects/:projectSlug/lore/:slug": "lore.update_articles",
+  "DELETE projects/:projectSlug/lore/:slug": "delete.lore_article",
+  "PUT projects/:slug/timeline-config": "world.timeline_config",
+  "PUT projects/:slug/credit": "world.credit",
+  "PATCH projects/:slug": "world.project",
+  "POST projects/:projectSlug/relationships": "relationships.create",
+  "PATCH projects/:projectSlug/relationships/:id": "relationships.update",
+  "DELETE projects/:projectSlug/relationships/:id": "delete.relationship",
+  "POST projects/:projectSlug/storyboard/plotlines": "story.create_plotlines",
+  "PATCH projects/:projectSlug/storyboard/plotlines/:slug":
+    "story.update_plotlines",
+  "DELETE projects/:projectSlug/storyboard/plotlines/:slug": "delete.plotline",
   "POST projects/:projectSlug/storyboard/plotlines/:plotlineSlug/points":
-    "create_plot_point",
+    "story.create_plot_points",
   "PUT projects/:projectSlug/storyboard/plotlines/:plotlineSlug/points/order":
-    "reorder_plot_points",
-  "PATCH projects/:projectSlug/storyboard/points/:id": "update_plot_point",
-  "DELETE projects/:projectSlug/storyboard/points/:id": "delete_plot_point",
-  "POST projects/:projectSlug/storyboard/works": "create_work",
+    "story.reorder_plot_points",
+  "PATCH projects/:projectSlug/storyboard/points/:id":
+    "story.update_plot_points",
+  "DELETE projects/:projectSlug/storyboard/points/:id": "delete.plot_point",
+  "POST projects/:projectSlug/storyboard/works": "story.create_works",
   "PUT projects/:projectSlug/storyboard/works/:slug/chapters/order":
-    "reorder_chapters",
-  "PATCH projects/:projectSlug/storyboard/works/:slug": "update_work",
-  "DELETE projects/:projectSlug/storyboard/works/:slug": "delete_work",
+    "story.reorder_chapters",
+  "PATCH projects/:projectSlug/storyboard/works/:slug": "story.update_works",
+  "DELETE projects/:projectSlug/storyboard/works/:slug": "delete.work",
   "POST projects/:projectSlug/storyboard/works/:workSlug/chapters":
-    "create_chapter",
-  "PATCH projects/:projectSlug/storyboard/chapters/:id": "update_chapter",
+    "story.create_chapters",
+  "PATCH projects/:projectSlug/storyboard/chapters/:id":
+    "story.update_chapters",
   "PUT projects/:projectSlug/storyboard/chapters/:id/scenes/order":
-    "reorder_scenes",
-  "DELETE projects/:projectSlug/storyboard/chapters/:id": "delete_chapter",
-  "POST projects/:projectSlug/storyboard/scenes": "create_scene",
-  "PATCH projects/:projectSlug/storyboard/scenes/:id": "update_scene",
-  "DELETE projects/:projectSlug/storyboard/scenes/:id": "delete_scene",
-  "PUT projects/:projectSlug/style-guide": "update_style_guide",
-  "POST projects/:projectSlug/tags": "create_tag",
-  "PATCH projects/:projectSlug/tags/:name": "update_tag",
-  "DELETE projects/:projectSlug/tags/:name": "delete_tag",
-  "POST projects/:projectSlug/timeline/eras": "create_era",
-  "PATCH projects/:projectSlug/timeline/eras/:slug": "update_era",
-  "POST projects/:projectSlug/timeline/eras/:slug/shift": "shift_era",
-  "DELETE projects/:projectSlug/timeline/eras/:slug": "delete_era",
-  "POST projects/:projectSlug/timeline": "create_timeline_event",
-  "PATCH projects/:projectSlug/timeline/:id": "update_timeline_event",
-  "DELETE projects/:projectSlug/timeline/:id": "delete_timeline_event",
+    "story.reorder_scenes",
+  "DELETE projects/:projectSlug/storyboard/chapters/:id": "delete.chapter",
+  "POST projects/:projectSlug/storyboard/scenes": "story.create_scenes",
+  "PATCH projects/:projectSlug/storyboard/scenes/:id": "story.update_scenes",
+  "DELETE projects/:projectSlug/storyboard/scenes/:id": "delete.scene",
+  "PUT projects/:projectSlug/style-guide": "world.style_guide",
+  "POST projects/:projectSlug/tags": "tags.create",
+  "PATCH projects/:projectSlug/tags/:name": "tags.update",
+  "DELETE projects/:projectSlug/tags/:name": "delete.tag",
+  "POST projects/:projectSlug/timeline/eras": "timeline.create_eras",
+  "PATCH projects/:projectSlug/timeline/eras/:slug": "timeline.update_eras",
+  "POST projects/:projectSlug/timeline/eras/:slug/shift": "timeline.shift_eras",
+  "DELETE projects/:projectSlug/timeline/eras/:slug": "delete.era",
+  "POST projects/:projectSlug/timeline": "timeline.create_events",
+  "PATCH projects/:projectSlug/timeline/:id": "timeline.update_events",
+  "DELETE projects/:projectSlug/timeline/:id": "delete.timeline_event",
   "POST projects/:projectSlug/history/:id/undo": "undo_change",
 };
 
@@ -141,7 +146,7 @@ describe("MCP covers every REST world write (integration)", () => {
   let prisma: PrismaService;
   let module: TestingModule;
   let writeRoutes: string[];
-  let tools: string[];
+  let offered: Set<string>;
 
   beforeAll(async () => {
     ({ app, prisma, module } = await createTestApp());
@@ -178,11 +183,25 @@ describe("MCP covers every REST world write (integration)", () => {
       name: "rw",
       permissions: "READ_WRITE",
     });
-    tools = await new TestMcpClient(
+    const tools = await new TestMcpClient(
       app,
       `/v1/mcp/${project.slug}`,
       key.key,
-    ).listTools();
+    ).listToolsFull();
+    offered = new Set(
+      tools.flatMap((tool) => {
+        const properties = (tool.inputSchema?.properties ?? {}) as Record<
+          string,
+          { items?: { properties?: { kind?: { enum?: string[] } } } }
+        >;
+        const kinds = properties.items?.items?.properties?.kind?.enum ?? [];
+        return [
+          tool.name,
+          ...Object.keys(properties).map((list) => `${tool.name}.${list}`),
+          ...kinds.map((kind) => `${tool.name}.${kind}`),
+        ];
+      }),
+    );
   });
 
   afterAll(async () => {
@@ -201,9 +220,9 @@ describe("MCP covers every REST world write (integration)", () => {
     expect(uncovered).toEqual([]);
   });
 
-  it("offers every tool the route map names", () => {
+  it("offers every tool, list, and delete kind the route map names", () => {
     const missing = Object.entries(MCP_TOOL_FOR_ROUTE)
-      .filter(([, tool]) => !tools.includes(tool))
+      .filter(([, tool]) => !offered.has(tool))
       .map(([route, tool]) => `${route} -> ${tool}`);
     expect(missing).toEqual([]);
   });

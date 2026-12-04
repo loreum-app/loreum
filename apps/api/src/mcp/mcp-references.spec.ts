@@ -38,9 +38,9 @@ describe("References over MCP (integration)", () => {
     rw = new TestMcpClient(app, `/v1/mcp/${project.slug}`, readWrite.key);
     ro = new TestMcpClient(app, `/v1/mcp/${project.slug}`, readOnly.key);
 
-    await rw.call("create_entity", { type: "CHARACTER", name: "Kael" });
-    await rw.call("create_entity", { type: "CHARACTER", name: "Rook" });
-    await rw.call("create_entity", { type: "LOCATION", name: "Rook" });
+    await rw.run("create_entity", { type: "CHARACTER", name: "Kael" });
+    await rw.run("create_entity", { type: "CHARACTER", name: "Rook" });
+    await rw.run("create_entity", { type: "LOCATION", name: "Rook" });
   });
 
   afterAll(async () => {
@@ -49,7 +49,7 @@ describe("References over MCP (integration)", () => {
   });
 
   it("reports which references resolved, which didn't, and which are ambiguous", async () => {
-    const res = await rw.call<{ references: unknown }>("create_entity", {
+    const res = await rw.run<{ references: unknown }>("create_entity", {
       type: "CHARACTER",
       name: "Ilsa Vane",
       description:
@@ -79,7 +79,7 @@ describe("References over MCP (integration)", () => {
   });
 
   it("omits the report when the text holds no references", async () => {
-    const res = await rw.call<Record<string, unknown>>("create_lore_article", {
+    const res = await rw.run<Record<string, unknown>>("create_lore_article", {
       title: "The Ember Rite",
       content: "Each dusk the choir feeds the caldera.",
     });
@@ -88,7 +88,7 @@ describe("References over MCP (integration)", () => {
   });
 
   it("lists what links to an entity in get_entity, for read-only credentials too", async () => {
-    const res = await ro.call<{ linkedFrom: unknown }>("get_entity", {
+    const res = await ro.run<{ linkedFrom: unknown }>("get_entity", {
       entitySlug: "kael",
     });
     expect(res.ok).toBe(true);
@@ -114,7 +114,7 @@ describe("References over MCP (integration)", () => {
       new Error("connection reset"),
     );
 
-    const res = await rw.call<Record<string, unknown>>("create_entity", {
+    const res = await rw.run<Record<string, unknown>>("create_entity", {
       type: "CHARACTER",
       name: "Sera",
       description: "Prays with [[Kael]].",
@@ -131,7 +131,7 @@ describe("References over MCP (integration)", () => {
   });
 
   it("rejects a colon in a custom type name", async () => {
-    const res = await rw.call("create_entity_type", { name: "Spell: Fire" });
+    const res = await rw.run("create_entity_type", { name: "Spell: Fire" });
     expect(res.ok).toBe(false);
     expect(JSON.stringify(res.data)).toContain(
       "name can't contain a colon, because custom type names are used as reference prefixes",
@@ -140,7 +140,7 @@ describe("References over MCP (integration)", () => {
 
   it("documents the syntax on tools that write text", async () => {
     const tools = await rw.listToolsFull();
-    const update = tools.find((t) => t.name === "update_scene");
-    expect(update?.description).toContain("[[Location:Saltmere]]");
+    const story = tools.find((t) => t.name === "story");
+    expect(story?.description).toContain("[[Location:Saltmere]]");
   });
 });
