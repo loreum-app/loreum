@@ -4,6 +4,16 @@ import { SignalDot } from "@/components/signal-panel";
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.8.0",
+    date: "December 2026",
+    title: "Simpler tools for AI clients",
+    highlights: [
+      "AI clients make changes with one tool per kind of record, saving each list of changes all or nothing, and delete any record with one delete tool",
+      "Changes that collide with other work in progress are retried automatically before you are asked to try again",
+      "Reconnect or refresh your Loreum connector in each AI client after this update, because the old tool names no longer work",
+    ],
+  },
+  {
     version: "0.7.1",
     date: "December 2026",
     title: "Undo, old addresses, and timeline fixes",
