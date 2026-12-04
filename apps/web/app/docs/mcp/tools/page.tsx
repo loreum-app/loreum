@@ -165,7 +165,7 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "timeline",
         access: "write",
         summary:
-          "Create and update timeline events and eras, and move an era with its events. Eras run first, so one call can create an era and place events in it.",
+          "Create and update timeline events and eras, and move an era with its events.",
       },
     ],
   },

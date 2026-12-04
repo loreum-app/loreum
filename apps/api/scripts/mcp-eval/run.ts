@@ -26,7 +26,10 @@ import {
 } from "./config";
 import { ResultsFile, summarize } from "./report";
 import { describeChange, diffSnapshots, takeSnapshot } from "./snapshot";
-import { PROMPT_SUFFIX, TASKS } from "./tasks";
+import { HARD_TASKS } from "./hard-tasks";
+import { PROMPT_SUFFIX, TASKS as BASIC_TASKS } from "./tasks";
+
+const TASKS = [...BASIC_TASKS, ...HARD_TASKS];
 import { createPrisma, resetDatabase, seedWorld } from "./world";
 
 const RESULTS_DIR = path.join(__dirname, "results");
@@ -104,6 +107,7 @@ async function main() {
       for (const task of tasks) {
         await resetDatabase(prisma, databaseUrl);
         const world = await seedWorld(prisma, apiUrl, jwtSecret);
+        const setup = (await task.setup?.(world)) ?? {};
         const before = await takeSnapshot(prisma, world.projectId);
 
         const agent = noAgent
@@ -130,7 +134,7 @@ async function main() {
                 `the agent run ended with ${agent.resultSubtype ?? `exit code ${agent.exitCode}`}`,
               ]
             : []),
-          ...task.check({ world, after, changes }),
+          ...task.check({ world, after, changes, setup }),
         ];
         results.runs.push({
           task: task.id,

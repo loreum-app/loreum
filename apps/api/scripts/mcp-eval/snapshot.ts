@@ -8,10 +8,14 @@ import { PrismaClient } from "../../generated/prisma/client";
 export type Row = Record<string, unknown>;
 
 export const SNAPSHOT_TABLES = [
+  "project",
+  "styleGuide",
+  "itemType",
   "entity",
   "entityName",
   "entityStatus",
   "entityTag",
+  "entityImage",
   "tag",
   "orgMember",
   "relationship",
@@ -19,6 +23,7 @@ export const SNAPSHOT_TABLES = [
   "timelineEvent",
   "timelineEventEntity",
   "loreArticle",
+  "loreArticleTag",
   "loreCategory",
   "work",
   "chapter",
@@ -30,7 +35,7 @@ export const SNAPSHOT_TABLES = [
 ] as const;
 export type SnapshotTable = (typeof SNAPSHOT_TABLES)[number];
 
-/** Table → row key → the row's compared fields. */
+/** Each table's rows by key. */
 export type Snapshot = Record<SnapshotTable, Map<string, Row>>;
 
 export interface Change {
@@ -41,8 +46,60 @@ export interface Change {
   after?: Row;
 }
 
-function keyed<T>(rows: T[], key: (row: T) => string, pick: (row: T) => Row) {
+/** Columns that change on every write or aren't world content. */
+const IGNORED = new Set([
+  "id",
+  "projectId",
+  "createdAt",
+  "updatedAt",
+  "searchVector",
+]);
+
+/** Every stored column of a row except the ignored ones. */
+function columns(row: object | null | undefined): Row {
+  if (!row) return {};
+  return Object.fromEntries(
+    Object.entries(row).filter(([field]) => !IGNORED.has(field)),
+  );
+}
+
+function keyed<T extends object>(
+  rows: T[],
+  key: (row: T) => string,
+  pick: (row: T) => Row = columns,
+) {
   return new Map(rows.map((row) => [key(row), pick(row)]));
+}
+
+/**
+ * An entity with its type-specific columns (character, location,
+ * organization, item) merged in. A column whose name the entity already has
+ * is prefixed with the type, such as characterStatus.
+ */
+function entityRow(e: {
+  character: object | null;
+  location: object | null;
+  organization: object | null;
+  item: object | null;
+}): Row {
+  const { character, location, organization, item, ...entity } = e;
+  const row = columns(entity);
+  for (const [type, details] of Object.entries({
+    character,
+    location,
+    organization,
+    item,
+  })) {
+    for (const [field, value] of Object.entries(columns(details))) {
+      if (field === "entityId") continue;
+      const name =
+        field in row
+          ? `${type}${field[0]!.toUpperCase()}${field.slice(1)}`
+          : field;
+      row[name] = value;
+    }
+  }
+  return row;
 }
 
 export async function takeSnapshot(
@@ -51,10 +108,14 @@ export async function takeSnapshot(
 ): Promise<Snapshot> {
   const inProject = { projectId };
   const [
+    project,
+    styleGuides,
+    itemTypes,
     entities,
     entityNames,
     entityStatuses,
     entityTags,
+    entityImages,
     tags,
     orgMembers,
     relationships,
@@ -62,6 +123,7 @@ export async function takeSnapshot(
     events,
     eventEntities,
     lore,
+    loreTags,
     loreCategories,
     works,
     chapters,
@@ -71,13 +133,22 @@ export async function takeSnapshot(
     plotPoints,
     plotPointEntities,
   ] = await Promise.all([
+    prisma.project.findMany({ where: { id: projectId } }),
+    prisma.styleGuide.findMany({ where: inProject }),
+    prisma.itemType.findMany({ where: inProject }),
     prisma.entity.findMany({
       where: inProject,
-      include: { character: true, location: true, organization: true },
+      include: {
+        character: true,
+        location: true,
+        organization: true,
+        item: true,
+      },
     }),
     prisma.entityName.findMany({ where: { entity: inProject } }),
     prisma.entityStatus.findMany({ where: { entity: inProject } }),
     prisma.entityTag.findMany({ where: { entity: inProject } }),
+    prisma.entityImage.findMany({ where: { entity: inProject } }),
     prisma.tag.findMany({ where: inProject }),
     prisma.orgMember.findMany({
       where: { organization: { entity: inProject } },
@@ -89,6 +160,7 @@ export async function takeSnapshot(
       where: { timelineEvent: inProject },
     }),
     prisma.loreArticle.findMany({ where: inProject }),
+    prisma.loreArticleTag.findMany({ where: { loreArticle: inProject } }),
     prisma.loreCategory.findMany({ where: inProject }),
     prisma.work.findMany({ where: inProject }),
     prisma.chapter.findMany({ where: { work: inProject } }),
@@ -104,180 +176,36 @@ export async function takeSnapshot(
   ]);
 
   return {
-    entity: keyed(
-      entities,
-      (e) => e.id,
-      (e) => ({
-        type: e.type,
-        name: e.name,
-        slug: e.slug,
-        summary: e.summary,
-        description: e.description,
-        backstory: e.backstory,
-        secrets: e.secrets,
-        notes: e.notes,
-        species: e.character?.species ?? null,
-        role: e.character?.role ?? null,
-        characterStatus: e.character?.status ?? null,
-        region: e.location?.region ?? null,
-        condition: e.location?.condition ?? null,
-        ideology: e.organization?.ideology ?? null,
-        territory: e.organization?.territory ?? null,
-      }),
-    ),
-    entityName: keyed(
-      entityNames,
-      (n) => n.id,
-      (n) => ({
-        entityId: n.entityId,
-        name: n.name,
-        position: n.position,
-        secret: n.secret,
-        startEventId: n.startEventId,
-        endEventId: n.endEventId,
-        startDateValue: n.startDateValue,
-        endDateValue: n.endDateValue,
-      }),
-    ),
-    entityStatus: keyed(
-      entityStatuses,
-      (s) => s.id,
-      (s) => ({
-        entityId: s.entityId,
-        status: s.status,
-        position: s.position,
-        secret: s.secret,
-        eventId: s.eventId,
-      }),
-    ),
-    entityTag: keyed(
-      entityTags,
-      (t) => `${t.entityId}:${t.tagId}`,
-      (t) => ({ entityId: t.entityId, tagId: t.tagId }),
-    ),
-    tag: keyed(
-      tags,
-      (t) => t.id,
-      (t) => ({ name: t.name, color: t.color }),
-    ),
-    orgMember: keyed(
-      orgMembers,
-      (m) => `${m.organizationId}:${m.characterId}`,
-      (m) => ({
-        organizationId: m.organizationId,
-        characterId: m.characterId,
-        role: m.role,
-      }),
-    ),
-    relationship: keyed(
-      relationships,
-      (r) => r.id,
-      (r) => ({
-        sourceEntityId: r.sourceEntityId,
-        targetEntityId: r.targetEntityId,
-        label: r.label,
-        description: r.description,
-        bidirectional: r.bidirectional,
-      }),
-    ),
-    era: keyed(
-      eras,
-      (e) => e.id,
-      (e) => ({
-        name: e.name,
-        startDate: e.startDate,
-        endDate: e.endDate,
-        description: e.description,
-      }),
-    ),
-    timelineEvent: keyed(
-      events,
-      (e) => e.id,
-      (e) => ({
-        name: e.name,
-        description: e.description,
-        date: e.date,
-        dateValue: e.dateValue,
-        endDateValue: e.endDateValue,
-        significance: e.significance,
-        eraId: e.eraId,
-      }),
-    ),
+    project: keyed(project, (p) => p.id),
+    styleGuide: keyed(styleGuides, (g) => g.projectId),
+    itemType: keyed(itemTypes, (t) => t.id),
+    entity: keyed(entities, (e) => e.id, entityRow),
+    entityName: keyed(entityNames, (n) => n.id),
+    entityStatus: keyed(entityStatuses, (s) => s.id),
+    entityTag: keyed(entityTags, (t) => `${t.entityId}:${t.tagId}`),
+    entityImage: keyed(entityImages, (i) => `${i.entityId}:${i.imageId}`),
+    tag: keyed(tags, (t) => t.id),
+    orgMember: keyed(orgMembers, (m) => `${m.organizationId}:${m.characterId}`),
+    relationship: keyed(relationships, (r) => r.id),
+    era: keyed(eras, (e) => e.id),
+    timelineEvent: keyed(events, (e) => e.id),
     timelineEventEntity: keyed(
       eventEntities,
       (l) => `${l.timelineEventId}:${l.entityId}`,
-      (l) => ({ eventId: l.timelineEventId, entityId: l.entityId }),
+      (l) => ({ ...columns(l), eventId: l.timelineEventId }),
     ),
-    loreArticle: keyed(
-      lore,
-      (a) => a.id,
-      (a) => ({
-        title: a.title,
-        content: a.content,
-        categoryId: a.categoryId,
-        parentArticleId: a.parentArticleId,
-      }),
-    ),
-    loreCategory: keyed(
-      loreCategories,
-      (c) => c.id,
-      (c) => ({ name: c.name }),
-    ),
-    work: keyed(
-      works,
-      (w) => w.id,
-      (w) => ({ title: w.title, synopsis: w.synopsis, status: w.status }),
-    ),
-    chapter: keyed(
-      chapters,
-      (c) => c.id,
-      (c) => ({
-        workId: c.workId,
-        title: c.title,
-        sequenceNumber: c.sequenceNumber,
-      }),
-    ),
-    scene: keyed(
-      scenes,
-      (s) => s.id,
-      (s) => ({
-        chapterId: s.chapterId,
-        title: s.title,
-        sequenceNumber: s.sequenceNumber,
-        description: s.description,
-        content: s.content,
-        locationId: s.locationId,
-        timelineEventId: s.timelineEventId,
-        plotlineId: s.plotlineId,
-      }),
-    ),
-    sceneCharacter: keyed(
-      sceneCharacters,
-      (c) => `${c.sceneId}:${c.entityId}`,
-      (c) => ({ sceneId: c.sceneId, entityId: c.entityId, isPov: c.isPov }),
-    ),
-    plotline: keyed(
-      plotlines,
-      (p) => p.id,
-      (p) => ({ name: p.name, description: p.description }),
-    ),
-    plotPoint: keyed(
-      plotPoints,
-      (p) => p.id,
-      (p) => ({
-        plotlineId: p.plotlineId,
-        title: p.title,
-        sequenceNumber: p.sequenceNumber,
-        description: p.description,
-        locationId: p.locationId,
-        sceneId: p.sceneId,
-        timelineEventId: p.timelineEventId,
-      }),
-    ),
+    loreArticle: keyed(lore, (a) => a.id),
+    loreArticleTag: keyed(loreTags, (t) => `${t.loreArticleId}:${t.tagId}`),
+    loreCategory: keyed(loreCategories, (c) => c.id),
+    work: keyed(works, (w) => w.id),
+    chapter: keyed(chapters, (c) => c.id),
+    scene: keyed(scenes, (s) => s.id),
+    sceneCharacter: keyed(sceneCharacters, (c) => `${c.sceneId}:${c.entityId}`),
+    plotline: keyed(plotlines, (p) => p.id),
+    plotPoint: keyed(plotPoints, (p) => p.id),
     plotPointEntity: keyed(
       plotPointEntities,
       (e) => `${e.plotPointId}:${e.entityId}`,
-      (e) => ({ plotPointId: e.plotPointId, entityId: e.entityId }),
     ),
   };
 }

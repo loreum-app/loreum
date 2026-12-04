@@ -43,6 +43,8 @@ export interface SeededWorld {
   chapters: Record<string, string>;
   plotlines: Record<string, string>;
   plotPoints: Record<string, string>;
+  /** Sends a REST request as the world's owner, for a task's setup. */
+  send: <T>(method: string, path: string, body?: unknown) => Promise<T>;
 }
 
 export function createPrisma(databaseUrl: string): PrismaClient {
@@ -501,5 +503,6 @@ export async function seedWorld(
     chapters,
     plotlines,
     plotPoints,
+    send: (method, path, body) => rest.send(method, `${p}${path}`, body),
   };
 }

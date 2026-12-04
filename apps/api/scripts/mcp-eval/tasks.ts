@@ -18,23 +18,31 @@ export interface CheckContext {
   world: SeededWorld;
   after: Snapshot;
   changes: Change[];
+  /** Ids of the records the task's setup made, by name. */
+  setup: Record<string, string>;
 }
 
 export interface Task {
   id: string;
   prompt: string;
+  /**
+   * Changes made through the REST API after seeding and before the agent
+   * runs, such as a mistake the prompt asks the agent to undo. They are part
+   * of the "before" snapshot. Returns the made records' ids by name.
+   */
+  setup?(world: SeededWorld): Promise<Record<string, string>>;
   /** Returns the reasons the run failed; empty means it passed. */
   check(ctx: CheckContext): string[];
 }
 
-const same = (a: unknown, b: string) =>
+export const same = (a: unknown, b: string) =>
   typeof a === "string" && a.trim().toLowerCase() === b.toLowerCase();
 
-const added = (changes: Change[], table: SnapshotTable) =>
+export const added = (changes: Change[], table: SnapshotTable) =>
   changes.filter((c) => c.table === table && c.kind === "added");
 
 /** Rows of a table in the final snapshot that match a filter. */
-const rows = (
+export const rows = (
   after: Snapshot,
   table: SnapshotTable,
   where: (row: Row) => boolean,
@@ -44,7 +52,7 @@ const rows = (
     .map(([key, row]) => ({ ...row, key }));
 
 /** A failure for every change the task did not ask for. */
-function unexpected(
+export function unexpected(
   changes: Change[],
   allowed: (change: Change) => boolean,
 ): string[] {
@@ -53,11 +61,11 @@ function unexpected(
     .map((c) => `unexpected change: ${describeChange(c)}`);
 }
 
-const onlyFields = (change: Change, fields: string[]) =>
+export const onlyFields = (change: Change, fields: string[]) =>
   change.kind === "changed" &&
   changedFields(change).every((f) => fields.includes(f));
 
-function expectSet(label: string, actual: string[], expected: string[]) {
+export function expectSet(label: string, actual: string[], expected: string[]) {
   const a = [...actual].sort();
   const e = [...expected].sort();
   return JSON.stringify(a) === JSON.stringify(e)
@@ -88,6 +96,22 @@ export const TASKS: Task[] = [
             "CHARACTER Ysolde Fenn",
           ],
         ),
+        // Each role from the prompt is recorded somewhere on the character.
+        ...Object.entries({
+          "Wren Halloway": "signal-runner",
+          "Garrick Moss": "quartermaster",
+          "Ysolde Fenn": "healer",
+        }).flatMap(([name, role]) => {
+          const row = newEntities.find((c) => same(c.after!.name, name))?.after;
+          if (!row) return [];
+          const text = Object.values(row)
+            .filter((v): v is string => typeof v === "string")
+            .join(" ")
+            .toLowerCase();
+          return text.includes(role)
+            ? []
+            : [`${name}'s ${role} role is not recorded`];
+        }),
         ...expectSet(
           "entities newly linked to the battle",
           added(changes, "timelineEventEntity")

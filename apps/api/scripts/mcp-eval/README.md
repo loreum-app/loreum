@@ -20,8 +20,16 @@ Each run empties an eval database, seeds a small fantasy world ("The Saltmarch")
 | `org-membership`                  | Add two members with roles to an organization and remove one (confirmed).                    |
 | `update-regions-and-significance` | Set three locations' region and two events' significance.                                    |
 | `add-relationships`               | Create three relationships, one of them two-way.                                             |
+| `events-with-statuses`            | Add two events and give two existing characters a status at each.                            |
+| `new-work-with-scenes`            | Start a work with two chapters of two scenes each, in order.                                 |
+| `records-described-loosely`       | Add a relationship and change a summary for characters named only by description.            |
+| `bulk-crew-from-table`            | Add 40 characters from a pasted table and tag them all.                                      |
+| `undo-a-mistake-and-redo`         | Undo three locations added by mistake (made in setup) and add them again as characters.      |
+| `record-a-death-without-deleting` | Record a death and rename a placeholder event, deleting nothing.                             |
+| `delete-three-kinds`              | Delete an era, a lore article, and a plot point in one request.                              |
+| `retry-after-a-refused-name`      | Add three items where one name is refused, then retry so each exists once.                   |
 
-The prompts and checks are in `tasks.ts`. The world uses a custom numeric calendar (900 to 1100 AT), so date tasks also test whether the agent follows `get_project`'s `timeline.dateGuide`.
+The prompts and checks are in `tasks.ts` and, for the last eight, `hard-tasks.ts`. A task can have a `setup` that changes the world through the REST API before the "before" snapshot, such as the mistake the undo task corrects. The snapshot covers every stored column of the world's records, including custom field values, type-specific fields, gallery images, lore tags, entity types, the project, and the style guide, so a change nobody asked for fails the run. The world uses a custom numeric calendar (900 to 1100 AT), so date tasks also test whether the agent follows `get_project`'s `timeline.dateGuide`.
 
 ## Requirements
 
