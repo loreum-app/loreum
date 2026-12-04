@@ -13,7 +13,10 @@ export interface LocalDraft {
   at: string;
 }
 
-const key = (sceneId: string) => `loreum:scene-draft:${sceneId}`;
+/** The prefix of every manuscript draft's storage key. */
+export const SCENE_DRAFT_PREFIX = "loreum:scene-draft:";
+
+const key = (sceneId: string) => `${SCENE_DRAFT_PREFIX}${sceneId}`;
 
 export function readDraft(sceneId: string): LocalDraft | null {
   try {

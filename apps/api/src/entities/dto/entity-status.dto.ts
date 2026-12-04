@@ -22,7 +22,7 @@ export class EntityStatusDto implements EntityStatusInput {
 
   @ApiPropertyOptional({
     description:
-      "The timeline event where the status takes effect. Required, except to keep a change whose event was deleted (send its id instead).",
+      "The timeline event where the status takes effect. Required for a new change; a change sent by id without one stays where it is.",
   })
   @IsOptional()
   @IsString()
@@ -35,7 +35,7 @@ export class EntityStatusDto implements EntityStatusInput {
 
   @ApiPropertyOptional({
     description:
-      "An existing change's id; needed only to keep a change whose event was deleted",
+      "An existing change's id; the change is updated in place and keeps its id. Required to keep a change whose event was deleted.",
   })
   @IsOptional()
   @IsString()

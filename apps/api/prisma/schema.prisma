@@ -310,6 +310,10 @@ model EntityName {
   id             String  @id @default(cuid())
   entityId       String
   name           String
+  /// The slug form of `name`, so an address can find the entity by index.
+  /// Written with every name; null only for names stored before it existed,
+  /// until `pnpm db:backfill-name-slugs --apply` fills them in.
+  slug           String?
   /// 0-based order among the entity's other names.
   position       Int
   secret         Boolean @default(false)
@@ -319,12 +323,19 @@ model EntityName {
   endEventId     String?
   endDate        String?
   endDateValue   Float?
+  /// The event a bound was linked to until that event was deleted. Undoing
+  /// the delete links the bound again while it still has this marker; the
+  /// marker is cleared when the author moves the bound or links it to an
+  /// event. Not a foreign key: the event is gone while it is set.
+  startDetachedEventId String?
+  endDetachedEventId   String?
 
   entity     Entity         @relation(fields: [entityId], references: [id], onDelete: Cascade)
   startEvent TimelineEvent? @relation("EntityNameStart", fields: [startEventId], references: [id], onDelete: SetNull)
   endEvent   TimelineEvent? @relation("EntityNameEnd", fields: [endEventId], references: [id], onDelete: SetNull)
 
   @@unique([entityId, position])
+  @@index([slug])
   @@index([startEventId])
   @@index([endEventId])
   @@map("entity_names")
@@ -338,8 +349,8 @@ model EntityName {
 /// Every change is written with an event. Deleting the event copies its start
 /// date into `date` and `dateValue` (an ISO date, or a custom-calendar value
 /// with its label), so the change keeps its place and is marked as needing a
-/// new event; undoing the delete links the event again. While `eventId` is
-/// set, the date columns are ignored.
+/// new event; undoing the delete links the event again (see
+/// `detachedEventId`). While `eventId` is set, the date columns are ignored.
 ///
 /// Secret changes never appear on the public wiki.
 model EntityStatus {
@@ -354,6 +365,10 @@ model EntityStatus {
   eventId   String?
   date      String?
   dateValue Float?
+  /// The event this change was at until that event was deleted; undoing the
+  /// delete links it again while it is set. Cleared when the change gets an
+  /// event. Not a foreign key: the event is gone while it is set.
+  detachedEventId String?
 
   entity Entity         @relation(fields: [entityId], references: [id], onDelete: Cascade)
   event  TimelineEvent? @relation(fields: [eventId], references: [id], onDelete: SetNull)
@@ -372,6 +387,11 @@ model EntityFormerSlug {
   projectId String
   slug      String
   entityId  String
+  /// The name the entity had while it had this slug. The public wiki does
+  /// not follow the slug while this name is one of the entity's secret other
+  /// names. Null for slugs recorded before names were kept, when the history
+  /// no longer showed it.
+  name      String?
   createdAt DateTime @default(now())
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
@@ -1066,8 +1086,10 @@ model LedgerEntry {
   operationId     String?
   // True on the first entry of an MCP batch, which opens its operation.
   batch           Boolean @default(false)
-  // Insertion order. Entries of one transaction share a createdAt, so undoing
-  // an operation reverses its entries by this, newest first.
+  // Insertion order. createdAt is set per insert with millisecond precision,
+  // so entries written in the same millisecond tie on it; history is ordered
+  // by (createdAt, sequence), and undoing an operation reverses its entries
+  // by this, newest first.
   sequence        BigInt  @default(autoincrement())
 
   undoneByEntry LedgerEntry?  @relation("UndoLink", fields: [undoneByEntryId], references: [id])

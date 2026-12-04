@@ -12,7 +12,6 @@ import {
   captureRecord,
   lockRecord,
   Tx,
-  lockRenamesShared,
 } from "../audit/record-snapshot";
 import { AuditContext } from "../audit/audit.types";
 import { CreateEntityTypeDto } from "./dto/create-entity-type.dto";
@@ -226,8 +225,6 @@ export class EntityTypesService {
     audit?: AuditContext,
   ) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
-      // Changes several records a rename could rewrite; see lockRenamesShared.
-      await lockRenamesShared(tx, projectId);
       const itemType = await this.findBySlug(projectId, slug, tx);
       const before = await ledger.capture(
         projectId,
@@ -279,7 +276,11 @@ export class EntityTypesService {
             where: { itemTypeId: itemType.id },
             select: { entityId: true },
           })
-        ).map((i) => i.entityId);
+        )
+          .map((i) => i.entityId)
+          // In id order, like other multi-record writes, so they rarely
+          // deadlock with each other.
+          .sort();
 
         if (before) {
           before.pointers = before.pointers.filter((p) => p.table !== "item");

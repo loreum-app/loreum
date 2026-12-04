@@ -1,0 +1,475 @@
+import { INestApplication } from "@nestjs/common";
+import { TestingModule } from "@nestjs/testing";
+import request from "supertest";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  beforeEach,
+  afterAll,
+  vi,
+} from "vitest";
+import {
+  createTestApp,
+  createAuthenticatedUser,
+  cleanDatabase,
+} from "../test/helpers";
+import { TestMcpClient } from "../test/mcp-client";
+import { PrismaService } from "../prisma/prisma.service";
+import { ProjectsService } from "../projects/projects.service";
+import { ApiKeysService } from "../api-keys/api-keys.service";
+import { AuditLedgerService } from "../audit/audit-ledger.service";
+import { lockRenames } from "../audit/record-snapshot";
+import { isRetryableConflict } from "../common/database-conflicts";
+import { PrismaClientKnownRequestError } from "../../generated/prisma/internal/prismaNamespace";
+import type { Prisma } from "../../generated/prisma/client";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const BUSY =
+  "Another change to this world is in progress. Try again in a moment.";
+
+/** A rollback Postgres reports when a transaction lost a race for a lock. */
+const writeConflict = () =>
+  new PrismaClientKnownRequestError(
+    "Transaction failed due to a write conflict or a deadlock",
+    { code: "P2034", clientVersion: "test" },
+  );
+
+/**
+ * Renames take the world's rename lock, so they run one at a time; other
+ * writes take no world-wide lock. Writes that lock records in different
+ * orders can deadlock, as Postgres expects: the transaction that loses is
+ * rolled back and the ledger runs it again, so both requests succeed.
+ */
+describe("Concurrent writes and renames (integration)", () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let module: TestingModule;
+  let ledger: AuditLedgerService;
+  let projectId: string;
+  let projectSlug: string;
+  let rwKey: string;
+  let rw: TestMcpClient;
+
+  beforeAll(async () => {
+    // Short enough that a test can outwait it.
+    process.env.DATABASE_LOCK_TIMEOUT_MS = "2000";
+    ({ app, prisma, module } = await createTestApp());
+    ledger = module.get(AuditLedgerService);
+  });
+
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    ledger.batchLockWaitMs = 10_000;
+    await cleanDatabase(prisma);
+    const { user } = await createAuthenticatedUser(prisma, module, {
+      email: "mcp-locks@example.com",
+    });
+    const project = await module
+      .get(ProjectsService)
+      .create(user.id, { name: "Busy World" });
+    projectId = project.id;
+    projectSlug = project.slug;
+    const key = await module.get(ApiKeysService).create(project.id, user.id, {
+      name: "rw",
+      permissions: "READ_WRITE",
+    });
+    rwKey = key.key;
+    rw = new TestMcpClient(app, `/v1/mcp/${project.slug}`, key.key);
+  });
+
+  afterAll(async () => {
+    delete process.env.DATABASE_LOCK_TIMEOUT_MS;
+    await cleanDatabase(prisma);
+    await app.close();
+  });
+
+  const rest = (method: "patch" | "post" | "delete", path: string) =>
+    request(app.getHttpServer())
+      [method](`/v1/projects/${projectSlug}${path}`)
+      .set("Authorization", `Bearer ${rwKey}`);
+
+  /** Locks a record as the ledger does before changing it. */
+  const lockRecord = (
+    tx: Prisma.TransactionClient,
+    model: string,
+    id: string,
+  ) => {
+    const key = `${model}:${projectId}:${id}`;
+    return tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+  };
+
+  /** Resolves once another session is waiting for a lock. */
+  async function someoneWaits() {
+    for (let i = 0; i < 200; i++) {
+      const [row] = await prisma.$queryRaw<{ waiting: bigint }[]>`
+        SELECT count(*) AS waiting FROM pg_locks WHERE NOT granted`;
+      if ((row?.waiting ?? 0n) > 0n) return;
+      await sleep(25);
+    }
+    throw new Error("No session started waiting for a lock.");
+  }
+
+  /**
+   * Plays a rename's part in a deadlock: `first` takes what the rename holds,
+   * then, once the other request waits for it, `then` asks for what the other
+   * request holds. Like every ledger transaction it is run again if Postgres
+   * picks it to roll back.
+   */
+  function racingRename(
+    first: (tx: Prisma.TransactionClient) => Promise<unknown>,
+    then: (tx: Prisma.TransactionClient) => Promise<unknown>,
+  ) {
+    let holds!: () => void;
+    const holding = new Promise<void>((r) => (holds = r));
+    let go!: () => void;
+    const goOn = new Promise<void>((r) => (go = r));
+    const done = (async () => {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await prisma.$transaction(
+            async (tx) => {
+              await first(tx);
+              holds();
+              await goOn;
+              await then(tx);
+            },
+            { timeout: 20_000 },
+          );
+        } catch (err) {
+          if (attempt >= 3 || !isRetryableConflict(err)) throw err;
+        }
+      }
+    })();
+    return { holding, go, done };
+  }
+
+  describe("deadlocks with a rename are retried until both requests succeed", () => {
+    it("a write call updating two entities, against a rename rewriting them in the other order", async () => {
+      const ilsa = await rw.run<{ id: string }>("create_entity", {
+        type: "CHARACTER",
+        name: "Ilsa",
+      });
+      const oren = await rw.run<{ id: string }>("create_entity", {
+        type: "CHARACTER",
+        name: "Oren",
+      });
+      const rename = racingRename(
+        (tx) => lockRecord(tx, "Entity", oren.data.id),
+        (tx) => lockRecord(tx, "Entity", ilsa.data.id),
+      );
+      await rename.holding;
+
+      const call = rw.call("entities", {
+        update: [
+          { entitySlug: "ilsa", summary: "A pilot" },
+          { entitySlug: "oren", summary: "A smuggler" },
+        ],
+      });
+      await someoneWaits();
+      rename.go();
+
+      await rename.done;
+      const res = await call;
+      expect(res.ok, res.text).toBe(true);
+      expect(
+        await prisma.entity.findMany({
+          where: { projectId },
+          orderBy: { name: "asc" },
+          select: { name: true, summary: true },
+        }),
+      ).toEqual([
+        { name: "Ilsa", summary: "A pilot" },
+        { name: "Oren", summary: "A smuggler" },
+      ]);
+    });
+
+    it("a scene delete, against a rename rewriting a plot point linked to the scene", async () => {
+      const { sceneId, pointId } = await sceneWithPlotPoint();
+      const rename = racingRename(
+        (tx) =>
+          tx.$executeRaw`UPDATE plot_points SET title = title WHERE id = ${pointId}`,
+        (tx) => lockRecord(tx, "Scene", sceneId),
+      );
+      await rename.holding;
+
+      const del = rest("delete", `/storyboard/scenes/${sceneId}`).then(
+        (r) => r,
+      );
+      await someoneWaits();
+      rename.go();
+
+      await rename.done;
+      expect((await del).status).toBe(204);
+      expect(await prisma.scene.count({ where: { id: sceneId } })).toBe(0);
+    });
+
+    it("a scene edit that sets its location, against a rename of that location", async () => {
+      const { sceneId, fortId } = await sceneWithPlotPoint();
+      // A rename changes the entity's slug, a key column, which conflicts
+      // with the scene's foreign key check; it puts it back before commit.
+      const rename = racingRename(
+        (tx) =>
+          tx.$executeRaw`UPDATE entities SET slug = 'fort-kestrel-renamed' WHERE id = ${fortId}`,
+        async (tx) => {
+          await lockRecord(tx, "Scene", sceneId);
+          await tx.$executeRaw`UPDATE entities SET slug = 'fort-kestrel' WHERE id = ${fortId}`;
+        },
+      );
+      await rename.holding;
+
+      const edit = rw.call("story", {
+        update_scenes: [{ sceneId, locationSlug: "fort-kestrel" }],
+      });
+      await someoneWaits();
+      rename.go();
+
+      await rename.done;
+      const res = await edit;
+      expect(res.ok, res.text).toBe(true);
+      expect(
+        await prisma.scene.findUniqueOrThrow({
+          where: { id: sceneId },
+          select: { locationId: true },
+        }),
+      ).toEqual({ locationId: fortId });
+    });
+
+    it("undoing an era's delete, against a rename of one of its events", async () => {
+      await rw.run("create_era", {
+        name: "Dawn",
+        startDate: 100,
+        endDate: 200,
+      });
+      const event = await rw.run<{ id: string }>("create_timeline_event", {
+        name: "Founding",
+        date: "150",
+        eraSlug: "dawn",
+      });
+      const deleted = await rw.call<{ historyEntryId: string }>("delete", {
+        items: [{ kind: "era", slug: "dawn" }],
+      });
+      const era = await prisma.ledgerEntry.findFirstOrThrow({
+        where: { projectId, operation: "DELETE", targetModel: "Era" },
+        select: { targetId: true },
+      });
+      const rename = racingRename(
+        (tx) =>
+          tx.$executeRaw`UPDATE timeline_events SET name = name WHERE id = ${event.data.id}`,
+        (tx) => lockRecord(tx, "Era", era.targetId),
+      );
+      await rename.holding;
+
+      const undo = rw.call("undo_change", {
+        entryId: deleted.data.historyEntryId,
+      });
+      await someoneWaits();
+      rename.go();
+
+      await rename.done;
+      const res = await undo;
+      expect(res.ok, res.text).toBe(true);
+      expect(
+        await prisma.timelineEvent.findUniqueOrThrow({
+          where: { id: event.data.id },
+          select: { era: { select: { slug: true } } },
+        }),
+      ).toEqual({ era: { slug: "dawn" } });
+    });
+
+    async function sceneWithPlotPoint() {
+      const fort = await rw.run<{ id: string }>("create_entity", {
+        type: "LOCATION",
+        name: "Fort Kestrel",
+      });
+      await rw.run("create_work", { title: "The Ebbing Crown" });
+      const chapter = await rw.run<{ id: string }>("create_chapter", {
+        workSlug: "the-ebbing-crown",
+        title: "Salt and Smoke",
+      });
+      const scene = await rw.run<{ id: string }>("create_scene", {
+        chapterId: chapter.data.id,
+        title: "Arrival",
+      });
+      await rw.run("create_plotline", { name: "The Watch" });
+      const point = await rw.run<{ id: string }>("create_plot_point", {
+        plotlineSlug: "the-watch",
+        title: "Iselde arrives",
+        sceneId: scene.data.id,
+      });
+      return {
+        sceneId: scene.data.id,
+        pointId: point.data.id,
+        fortId: fort.data.id,
+      };
+    }
+  });
+
+  it("lets two write calls that rename nothing run at once", async () => {
+    const append = ledger.appendEntry.bind(ledger);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    vi.spyOn(ledger, "appendEntry").mockImplementationOnce(async (...args) => {
+      await held;
+      return append(...args);
+    });
+
+    const slow = rw.call("tags", { create: [{ name: "slow" }] });
+    await sleep(200);
+    const fast = await rw.call("tags", { create: [{ name: "fast" }] });
+    release();
+
+    expect([fast.ok, (await slow).ok]).toEqual([true, true]);
+  });
+
+  it("doesn't make a web rename wait for a long write call that renames nothing", async () => {
+    await rw.run("create_entity", { type: "CHARACTER", name: "Ilsa" });
+    const append = ledger.appendEntry.bind(ledger);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    vi.spyOn(ledger, "appendEntry").mockImplementationOnce(async (...args) => {
+      await held;
+      return append(...args);
+    });
+
+    const long = rw.call("tags", { create: [{ name: "slow" }] });
+    await sleep(200);
+    const renamed = await rest("patch", "/entities/ilsa").send({
+      name: "Ilsa Marrow",
+    });
+    release();
+
+    expect(renamed.status).toBe(200);
+    expect((await long).ok).toBe(true);
+  });
+
+  it("runs two renames sent at once one after the other, saving both", async () => {
+    await rw.run("create_entity", { type: "CHARACTER", name: "Ilsa" });
+    await rw.run("create_entity", { type: "CHARACTER", name: "Oren" });
+    const append = ledger.appendEntry.bind(ledger);
+    vi.spyOn(ledger, "appendEntry").mockImplementationOnce(async (...args) => {
+      await sleep(500);
+      return append(...args);
+    });
+
+    const [first, second] = await Promise.all([
+      rw.call("entities", {
+        update: [{ entitySlug: "ilsa", name: "Ilsa Vane" }],
+      }),
+      sleep(100).then(() =>
+        rw.call("entities", {
+          update: [{ entitySlug: "oren", name: "Oren Tal" }],
+        }),
+      ),
+    ]);
+
+    expect([first.ok, second.ok]).toEqual([true, true]);
+    expect(
+      (
+        await prisma.entity.findMany({
+          where: { projectId },
+          orderBy: { name: "asc" },
+          select: { name: true },
+        })
+      ).map((e) => e.name),
+    ).toEqual(["Ilsa Vane", "Oren Tal"]);
+  });
+
+  it("tells a rename call to try again when another rename holds the world longer than it waits", async () => {
+    await rw.run("create_entity", { type: "CHARACTER", name: "Ilsa" });
+    ledger.batchLockWaitMs = 500;
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((r) => (locked = r));
+    const holder = prisma.$transaction(
+      async (tx) => {
+        await lockRenames(tx, projectId);
+        locked();
+        await released;
+      },
+      { timeout: 60_000 },
+    );
+    await isLocked;
+    try {
+      const res = await rw.call("entities", {
+        update: [{ entitySlug: "ilsa", name: "Ilsa Marrow" }],
+      });
+
+      expect({ ok: res.ok, data: res.data }).toEqual({
+        ok: false,
+        data: {
+          error:
+            "entities failed, so nothing was saved: another change to this world is in progress, so these changes couldn't start; try again in a moment",
+        },
+      });
+    } finally {
+      release();
+      await holder;
+    }
+    expect(
+      await prisma.entity.findMany({
+        where: { projectId },
+        select: { name: true },
+      }),
+    ).toEqual([{ name: "Ilsa" }]);
+  });
+
+  describe("retries", () => {
+    it("gives up after three attempts and tells an MCP client to try again, saving nothing", async () => {
+      const append = vi
+        .spyOn(ledger, "appendEntry")
+        .mockRejectedValue(writeConflict());
+
+      const res = await rw.call("tags", { create: [{ name: "pilot" }] });
+
+      expect({ ok: res.ok, data: res.data }).toEqual({
+        ok: false,
+        data: { error: `tags failed, so nothing was saved: ${BUSY}` },
+      });
+      expect(append).toHaveBeenCalledTimes(3);
+      expect(await prisma.tag.count({ where: { projectId } })).toBe(0);
+    });
+
+    it("gives up after three attempts and answers a web write with 409 and the try-again message", async () => {
+      const append = vi
+        .spyOn(ledger, "appendEntry")
+        .mockRejectedValue(writeConflict());
+
+      const res = await rest("post", "/tags").send({ name: "pilot" });
+
+      expect([res.status, res.body]).toEqual([
+        409,
+        { statusCode: 409, message: BUSY },
+      ]);
+      expect(append).toHaveBeenCalledTimes(3);
+      expect(await prisma.tag.count({ where: { projectId } })).toBe(0);
+    });
+
+    it("records a retried call as exactly one history group", async () => {
+      const append = ledger.appendEntry.bind(ledger);
+      vi.spyOn(ledger, "appendEntry")
+        .mockRejectedValueOnce(writeConflict())
+        .mockImplementation(append);
+
+      const res = await rw.call<{ historyEntryId: string }>("tags", {
+        create: [{ name: "pilot" }, { name: "smuggler" }],
+      });
+
+      expect(res.ok, res.text).toBe(true);
+      expect(
+        await prisma.ledgerEntry.findMany({
+          where: { projectId, targetModel: "Tag" },
+          orderBy: { sequence: "asc" },
+          select: { operationId: true, batch: true },
+        }),
+      ).toEqual([
+        { operationId: res.data.historyEntryId, batch: true },
+        { operationId: res.data.historyEntryId, batch: false },
+      ]);
+      expect(await prisma.tag.count({ where: { projectId } })).toBe(2);
+    });
+  });
+});

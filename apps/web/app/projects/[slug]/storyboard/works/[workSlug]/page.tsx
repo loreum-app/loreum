@@ -1,7 +1,7 @@
 "use client";
 
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
 import { useProject } from "@/lib/project-context";
@@ -335,12 +335,18 @@ export default function WorkDetailPage() {
     [replaceOutline],
   );
 
+  // The work whose kept forms were reopened. Forms are restored on the first
+  // load only: a later load (at a renamed work's new address, say) must not
+  // close or replace a form the writer has open.
+  const formsRestoredFor = useRef<string | null>(null);
   useEffect(() => {
     let stale = false;
     fetchWork()
       .then((data) => {
         if (stale) return;
         applyWork(data);
+        if (formsRestoredFor.current === data.loaded.id) return;
+        formsRestoredFor.current = data.loaded.id;
         const restored = restoreWorkForms(data.loaded, data.sceneList);
         if (restored.newChapterTitle !== undefined) {
           setAddingChapter(true);

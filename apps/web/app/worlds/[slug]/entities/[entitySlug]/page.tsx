@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound, permanentRedirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import type {
   WikiEntityArticle,
   WikiEntityRef,
@@ -117,9 +117,11 @@ export default async function EntityArticlePage({ params }: Props) {
   const [world, entity] = await load(slug, entitySlug);
   if (!world || !entity) notFound();
   // The API also finds an entity by a former slug or by the slug form of one
-  // of its other names; those addresses move to the current one.
+  // of its other names; those addresses move to the current one. The
+  // redirect is temporary because the address can later lead elsewhere (an
+  // undone rename gives a slug back), and browsers keep permanent redirects.
   if (entity.slug !== entitySlug) {
-    permanentRedirect(
+    redirect(
       `/worlds/${encodeURIComponent(slug)}/entities/${encodeURIComponent(entity.slug)}`,
     );
   }

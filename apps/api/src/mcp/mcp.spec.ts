@@ -48,6 +48,7 @@ const READ_TOOLS = [
   "get_work",
   "list_scenes",
   "get_scene_manuscript",
+  "list_history",
 ];
 
 describe("MCP endpoint (integration)", () => {
@@ -220,6 +221,21 @@ describe("MCP endpoint (integration)", () => {
       expect(del.annotations?.destructiveHint).toBe(true);
       const list = tools.find((t) => t.name === "list_entities")!;
       expect(list.annotations?.readOnlyHint).toBe(true);
+    });
+
+    it("annotates every tool that deletes or removes records as destructive", async () => {
+      const tools = await rw.listToolsFull();
+      const remover = tools.find((t) => t.name === "delete")!;
+      const kinds = (
+        remover.inputSchema as {
+          properties: {
+            items: { items: { properties: { kind: { enum: string[] } } } };
+          };
+        }
+      ).properties.items.items.properties.kind.enum;
+
+      expect(remover.annotations?.destructiveHint).toBe(true);
+      expect(kinds).toContain("entity_type");
     });
 
     it("returns domain errors as tool errors without leaking internals", async () => {

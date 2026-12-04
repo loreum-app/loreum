@@ -259,7 +259,7 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "list_history",
         access: "read",
         summary:
-          "Recent changes to the world, newest first: who made each one, when, and what changed. Filters to one record and pages. Only read-write connections see it, because history holds secrets and notes.",
+          "Recent changes to the world, newest first: who made each one, when, and what changed. Filters to one record and pages. Read-only connections can use it too.",
       },
       {
         name: "undo_change",
@@ -321,7 +321,7 @@ export default function McpToolsDocsPage() {
       <PageHeader
         eyebrow="AI & integrations"
         title="MCP tool reference"
-        lede={`The MCP server offers ${total} tools: ${total - writes} that read and ${writes} that write. Read-only connections never see the write tools or the change history.`}
+        lede={`The MCP server offers ${total} tools: ${total - writes} that read and ${writes} that write. Read-only connections never see the write tools, but they can list the change history.`}
       />
 
       <P>

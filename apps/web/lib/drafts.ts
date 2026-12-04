@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { SCENE_DRAFT_PREFIX } from "./manuscript-draft";
 
 /*
  * Unsaved editor values kept in this browser's localStorage, so they survive
@@ -48,6 +49,30 @@ export function writeDraft(key: string, values: unknown): void {
 export function clearDraft(key: string): void {
   try {
     window.localStorage.removeItem(STORAGE_PREFIX + key);
+  } catch {
+    // Nothing to clear when storage is blocked.
+  }
+}
+
+/**
+ * Removes every draft this browser keeps: editor drafts and manuscript
+ * drafts. Signing out calls it, so unsaved text (secret sections included)
+ * does not stay in the browser for the next person who uses it.
+ */
+export function clearAllDrafts(): void {
+  try {
+    const storage = window.localStorage;
+    const keys = Array.from({ length: storage.length }, (_, i) =>
+      storage.key(i),
+    );
+    for (const key of keys) {
+      if (
+        key?.startsWith(STORAGE_PREFIX) ||
+        key?.startsWith(SCENE_DRAFT_PREFIX)
+      ) {
+        storage.removeItem(key);
+      }
+    }
   } catch {
     // Nothing to clear when storage is blocked.
   }

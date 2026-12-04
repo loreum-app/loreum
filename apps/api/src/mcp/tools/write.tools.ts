@@ -1,7 +1,8 @@
-import { Logger } from "@nestjs/common";
+import { HttpException, Logger } from "@nestjs/common";
 import { z } from "zod";
 import { AuditLedgerService } from "../../audit/audit-ledger.service";
 import { auditContextFromMcp } from "../../audit/audit.types";
+import { isRetryableConflict } from "../../common/database-conflicts";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import {
   Operation,
@@ -526,14 +527,13 @@ function referencedValues(args: Record<string, unknown>, fields: string[]) {
  * history operation that undo_change reverses whole, and the ledger's limits
  * on batches. Nothing is saved when an item fails.
  *
- * The world's rename lock: exclusive when an item may rename a record whose
- * references are rewritten; shared when the call makes two or more changes,
- * so it can't lock records in an order that deadlocks with a rename's
- * rewrites, while other such calls don't wait for it; none for a single
- * change, whose service takes the shared lock itself when it changes several
- * records.
+ * A call that may rename a record whose references are rewritten takes the
+ * world's rename lock, so renames run one at a time; other calls take no
+ * lock. When the call collides with concurrent work, the ledger rolls it back
+ * and runs it again (see AuditLedgerService.batch).
  */
 async function runPlan(
+  tool: string,
   plan: Planned[],
   ledger: AuditLedgerService,
   ctx: McpAuthContext,
@@ -546,77 +546,93 @@ async function runPlan(
         item.args[item.step.renameField] !== undefined,
     ),
   );
-  const changes = plan.reduce((n, step) => n + step.items.length, 0);
-  const renameLock = renames ? "exclusive" : changes > 1 ? "shared" : "none";
-  // A slug or name a record had before an earlier item renamed it, mapped to
-  // that record's current one, per kind.
-  const renamed = new Map<string, string>();
-  const recordRename = (kind: RenamedKind, from: string, to: string) => {
-    const prefix = `${kind}:`;
-    // The new name belongs to this record now, even if it was another
-    // record's old name.
-    renamed.delete(prefix + matchKey(kind, to));
-    // Earlier names of this record now lead to its newest one.
-    for (const [key, current] of renamed) {
-      if (
-        key.startsWith(prefix) &&
-        matchKey(kind, current) === matchKey(kind, from)
-      ) {
-        renamed.set(key, to);
-      }
-    }
-    renamed.set(prefix + matchKey(kind, from), to);
-  };
 
-  const { result: outputs, historyEntryId } = await ledger.batch(
-    ctx.projectId,
-    auditContextFromMcp(ctx),
-    async () => {
-      const done: unknown[][] = [];
-      for (const step of plan) {
-        const results: unknown[] = [];
-        for (const [index, item] of step.items.entries()) {
-          for (const { kind, fields } of item.step?.refers ?? []) {
-            for (const value of referencedValues(item.args, fields)) {
-              const now = renamed.get(`${kind}:${matchKey(kind, value)}`);
-              if (now !== undefined) {
-                throw itemRefused(
-                  step,
-                  index,
-                  `${RENAMED_LABEL[kind]} "${value}" was renamed to "${now}" earlier in this call; use "${now}".`,
-                );
+  const { result: outputs, historyEntryId } = await ledger
+    .batch(
+      ctx.projectId,
+      auditContextFromMcp(ctx),
+      // The ledger runs this again when the database rolls it back because
+      // of concurrent work, so everything it changes starts here.
+      async () => {
+        // A slug or name a record had before an earlier item renamed it,
+        // mapped to that record's current one, per kind.
+        const renamed = new Map<string, string>();
+        const recordRename = (kind: RenamedKind, from: string, to: string) => {
+          const prefix = `${kind}:`;
+          // The new name belongs to this record now, even if it was another
+          // record's old name.
+          renamed.delete(prefix + matchKey(kind, to));
+          // Earlier names of this record now lead to its newest one.
+          for (const [key, current] of renamed) {
+            if (
+              key.startsWith(prefix) &&
+              matchKey(kind, current) === matchKey(kind, from)
+            ) {
+              renamed.set(key, to);
+            }
+          }
+          renamed.set(prefix + matchKey(kind, from), to);
+        };
+
+        const done: unknown[][] = [];
+        for (const step of plan) {
+          const results: unknown[] = [];
+          for (const [index, item] of step.items.entries()) {
+            for (const { kind, fields } of item.step?.refers ?? []) {
+              for (const value of referencedValues(item.args, fields)) {
+                const now = renamed.get(`${kind}:${matchKey(kind, value)}`);
+                if (now !== undefined) {
+                  throw itemRefused(
+                    step,
+                    index,
+                    `${RENAMED_LABEL[kind]} "${value}" was renamed to "${now}" earlier in this call; use "${now}".`,
+                  );
+                }
+              }
+            }
+            let output: unknown;
+            try {
+              output = await item.operation.run(item.args);
+            } catch (err) {
+              // A collision with concurrent work rolls the whole call back;
+              // the ledger runs it again rather than blaming this item.
+              if (isRetryableConflict(err)) throw err;
+              throw itemRefused(step, index, toolErrorMessage(err, logger));
+            }
+            results.push(output);
+            const rename = item.step?.renames;
+            if (rename) {
+              const from = item.args[rename.from];
+              const to =
+                "result" in rename.to
+                  ? (output as Record<string, unknown> | null)?.[
+                      rename.to.result
+                    ]
+                  : item.args[rename.to.arg];
+              if (
+                typeof from === "string" &&
+                typeof to === "string" &&
+                matchKey(rename.kind, from) !== matchKey(rename.kind, to)
+              ) {
+                recordRename(rename.kind, from, to);
               }
             }
           }
-          let output: unknown;
-          try {
-            output = await item.operation.run(item.args);
-          } catch (err) {
-            throw itemRefused(step, index, toolErrorMessage(err, logger));
-          }
-          results.push(output);
-          const rename = item.step?.renames;
-          if (rename) {
-            const from = item.args[rename.from];
-            const to =
-              "result" in rename.to
-                ? (output as Record<string, unknown> | null)?.[rename.to.result]
-                : item.args[rename.to.arg];
-            if (
-              typeof from === "string" &&
-              typeof to === "string" &&
-              matchKey(rename.kind, from) !== matchKey(rename.kind, to)
-            ) {
-              recordRename(rename.kind, from, to);
-            }
-          }
+          done.push(results);
         }
-        done.push(results);
+        return done;
+      },
+      { lockRenames: renames },
+    )
+    .catch((err: unknown) => {
+      // The ledger refused the call as a whole: a world busy with a rename for
+      // too long, more history than the plan keeps, or collisions with
+      // concurrent work that outlasted its retries.
+      if (err instanceof HttpException || isRetryableConflict(err)) {
+        throw new CallRefused(tool, toolErrorMessage(err, logger));
       }
-      return done;
-    },
-    { renameLock },
-  );
+      throw err;
+    });
 
   // Committed: add the reference report to each result that writes text.
   const results: Record<string, unknown> = {};
@@ -840,7 +856,7 @@ export function registerWriteTools(
               `${total} changes is more than the ${MAX_ITEMS} one call can make; split them across calls`,
             );
           }
-          return await runPlan(plan, ledger, ctx, logger);
+          return await runPlan(tool.name, plan, ledger, ctx, logger);
         } catch (err) {
           if (err instanceof CallRefused) return refusedResult(err);
           throw err;
@@ -939,6 +955,7 @@ export function registerWriteTools(
           return { operation, args: args.data as Record<string, unknown> };
         });
         const { historyEntryId, results } = await runPlan(
+          "delete",
           [{ list: "items", single: false, items: planned }],
           ledger,
           ctx,

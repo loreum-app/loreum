@@ -84,13 +84,14 @@ Skipped for Bearer auth and OAuth callback routes.
 
 ### Prisma Exception Mapping
 
-| Prisma Code | HTTP Status               | Meaning                        |
-| ----------- | ------------------------- | ------------------------------ |
-| P2002       | 409 Conflict              | Unique constraint violation    |
-| P2025       | 404 Not Found             | Record not found               |
-| P2003       | 400 Bad Request           | Foreign key constraint failure |
-| P2018       | 400 Bad Request           | Required relation not found    |
-| Other       | 500 Internal Server Error | Unexpected database error      |
+| Prisma Code         | HTTP Status               | Meaning                                                                                                      |
+| ------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| P2002               | 409 Conflict              | Unique constraint violation                                                                                  |
+| P2025               | 404 Not Found             | Record not found                                                                                             |
+| P2003               | 400 Bad Request           | Foreign key constraint failure                                                                               |
+| P2018               | 400 Bad Request           | Required relation not found                                                                                  |
+| P2034, lock timeout | 409 Conflict              | Deadlock with concurrent work, or a lock wait over `DATABASE_LOCK_TIMEOUT_MS`; the message says to try again |
+| Other               | 500 Internal Server Error | Unexpected database error                                                                                    |
 
 ### Validation
 
@@ -320,7 +321,9 @@ Other names count everywhere a name is looked up: `q` on the entity list, `GET /
 
 Secret names (`secret: true`) work the same way for the owner, their API keys, and MCP. The public wiki never serves them: they are left out of entity articles, the search index, reference resolution and backlinks, and timeline display names.
 
-When an event that bounds a period is deleted, the period keeps the event's date as a date end. Undoing the delete links the event again. Changes to other names are recorded in the entity's history and undo with it.
+Requests may send a name's `id` (from the entity's `names`) to update that name in place and keep its id, even when it is renamed. A name sent without an `id` updates the stored name with the same text, ignoring case and spacing; an `id` the entity doesn't have is ignored.
+
+When an event that bounds a period is deleted, the period keeps the event's date as a date end. Undoing the delete links the event again, unless the author has since moved that end to another date, opened it, or linked it to an event; sending the same date back (in any form that names the same day or value), also with a new name, keeps it linkable. Changes to other names are recorded in the entity's history and undo with it.
 
 #### Status changes
 
@@ -340,13 +343,13 @@ An entity of any type has a list of status changes. Each status takes effect at 
 
 `eventDate` is the event's start date as the world writes dates: an ISO date in a standard-calendar world, or a label made from the value and the world's current prefix and suffix in a custom-calendar world. Moving an event moves its status changes with it.
 
-Requests send `{ status, eventId, secret? }` per change, at most 100. Rules, each rejected with 400 and a message naming the status:
+Requests send `{ status, eventId, secret?, id? }` per change, at most 100. A change sent with the `id` of one of the entity's changes updates that change and keeps its id; one sent without an `id` updates the stored change with the same status at the same event, if there is one. Rules, each rejected with 400 and a message naming the status:
 
 - A status is 1 to 60 characters after trimming, with repeated spaces collapsed. It is free text. A status that matches one the world already uses, or one of the defaults (Alive, Deceased, Missing, Imprisoned, Founded, and Dissolved), ignoring case and repeated spaces, is stored with that spelling.
 - `eventId` is an event of the same world with a date on its timeline. There are no free dates.
 - One entity can't take the same status twice at the same event.
 
-When an event with status changes is deleted, each change keeps the event's date as `eventDate`, gets `eventId: null`, `eventName: null`, and `needsEvent: true`, and stays in place. To keep such a change in an update, send it as `{ id, status, secret? }` without `eventId`; to fix it, send it with a new `eventId`. Undoing the delete links the event again. Changes to the status list are recorded in the entity's history and undo with it.
+When an event with status changes is deleted, each change keeps the event's date as `eventDate`, gets `eventId: null`, `eventName: null`, and `needsEvent: true`, and stays in place. To keep such a change in an update, send it as `{ id, status, secret? }` without `eventId`; to fix it, send it with a new `eventId`. A change sent by `id` without `eventId` always stays where it is, at its event or its kept date. An `id` that no longer exists is rejected unless the change has an `eventId`. Undoing the delete links the event again, also after the entity was saved in between. Changes to the status list are recorded in the entity's history and undo with it.
 
 Secret changes (`secret: true`) are returned to the owner, their API keys, and MCP. The public wiki never serves them.
 
@@ -359,12 +362,12 @@ The `status` field of `character` and `organization` is deprecated. It is still 
 Renaming an entity can change its slug. Reads by slug accept these addresses, and the first match wins:
 
 1. The slug an entity has now.
-2. A slug an entity had before a rename. Each old slug leads to the entity that gave it up most recently. History starts with release 0.5.2; renames before it left no record.
+2. A slug an entity had before a rename. Each old slug leads to the entity that gave it up most recently; undoing a rename that took over another entity's old slug gives it back to that entity. History starts with release 0.5.2; renames before it left no record.
 3. The slug form of an other name, when exactly one entity in the world has an other name with that slug form. A shared other name matches nothing.
 
-Otherwise the read returns 404. Deleting an entity removes its old slugs, and undoing the delete puts back those that no other entity has taken since. `GET /projects/:projectSlug/entities/:slug`, `GET /worlds/:slug/entities/:entitySlug`, and MCP `get_entity` use these rules, and their responses carry the current `slug`; the web app redirects to it. Writes (`PATCH`, `DELETE`, members, gallery) take the current slug only.
+Otherwise the read returns 404. Deleting an entity removes its old slugs, and undoing the delete puts back those that no other entity has taken since. `GET /projects/:projectSlug/entities/:slug`, `GET /worlds/:slug/entities/:entitySlug`, and MCP `get_entity` use these rules, and their responses carry the current `slug`; the web app redirects to it with a temporary redirect, because an address can later lead elsewhere. Writes (`PATCH`, `DELETE`, members, gallery) take the current slug only; for another address of an entity they return 404 with a message naming the current slug.
 
-The public wiki leaves secret names out of step 3 and does not follow an old slug that is the slug form of one of the entity's secret names.
+The public wiki leaves secret names out of step 3. It does not follow an old slug while the name the entity had with that slug is one of its secret other names (ignoring case and spacing), or while the old slug is the slug form of a secret other name. An old slug whose name is not kept as an other name, or is kept as a public one, still leads to the entity. Old slugs recorded before release 0.7.1 take their name from the entity's history where it still shows it.
 
 #### `DELETE /projects/:projectSlug/entities/:slug` - Built
 
@@ -562,7 +565,7 @@ Create a timeline event.
 | -------------- | -------- | -------- | -------------------------------------------------- |
 | `name`         | string   | yes      |                                                    |
 | `date`         | string   | yes      | Human-readable label, e.g. "19 BBY", "March 1945"  |
-| `sortOrder`    | number   | yes      | Integer for ordering                               |
+| `sortOrder`    | number   | no       | Breaks date ties; defaults to after all events     |
 | `description`  | string   | no       |                                                    |
 | `dateValue`    | number   | no       | Numeric value for Gantt positioning                |
 | `endDate`      | string   | no       | End date label (for duration events)               |
@@ -579,6 +582,8 @@ Create a timeline event.
 | -------------- | ------ | ---------------------------- |
 | `entity`       | string | Filter by entity slug        |
 | `significance` | string | Filter by significance level |
+
+Events are listed in timeline order: by where each starts (the ISO `date` in a standard calendar, `dateValue` in a custom one, or a span's earlier end), then by `sortOrder` among events that start at the same place. Events without a position on the timeline come last, by `sortOrder`.
 
 Timeline event responses (list, single event, create, update, and an era shift's `events`) include `statusChanges`: the status changes that take effect at the event, as `{ id, status, secret, entity: { id, name, slug, type } }`, ordered by entity name. The entity need not be linked to the event.
 
@@ -805,13 +810,15 @@ Returns work with chapters array.
 
 ##### `POST /projects/:projectSlug/storyboard/works/:workSlug/chapters` - Built
 
-| Field            | Type   | Required | Notes             |
-| ---------------- | ------ | -------- | ----------------- |
-| `title`          | string | yes      | Min 1 char        |
-| `sequenceNumber` | number | yes      | Order within work |
-| `notes`          | string | no       | Author notes      |
+| Field            | Type   | Required | Notes                              |
+| ---------------- | ------ | -------- | ---------------------------------- |
+| `title`          | string | yes      | 1 to 200 chars                     |
+| `sequenceNumber` | number | yes      | Order within work; an integer >= 0 |
+| `notes`          | string | no       | Author notes                       |
 
 ##### `PATCH /projects/:projectSlug/storyboard/chapters/:id` - Built
+
+The same fields, all optional, with the same limits. `notes: null` clears the notes.
 
 ##### `DELETE /projects/:projectSlug/storyboard/chapters/:id` - Built
 
@@ -883,7 +890,7 @@ Get a public entity with relationships, timeline events, lore articles, `names` 
 
 #### `GET /worlds/:slug/timeline` - Built
 
-Timeline events with era and entity info. Each entity has `displayName`, worked out as in the workspace from non-secret names only. `statusChanges` lists the non-secret status changes at each event, without `secret`.
+Timeline events with era and entity info, in the workspace list's order. Each entity has `displayName`, worked out as in the workspace from non-secret names only. `statusChanges` lists the non-secret status changes at each event, without `secret`.
 
 #### `GET /worlds/:slug/search-index` - Built
 
@@ -1036,14 +1043,15 @@ Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are
 
 How a write or delete call runs:
 
-- **One transaction.** All items run in order in one database transaction, through `AuditLedgerService.batch`. `PrismaService.runInSharedTransaction` makes every query made through the services during the call join it, including reads, so a later item sees what an earlier one wrote, and each service's own transaction runs inside it. An empty list is skipped. A call makes at most 100 changes across all its lists and must finish within two minutes. A call that may rename a record whose references are rewritten (an entity, entity type, or event `name`, or a lore article `title`) takes the world's rename lock exclusively, so it and other renames run one at a time. A call with two or more changes takes the lock in shared mode: such calls don't wait for each other, but they can't interleave with a rename, which locks the records it rewrites in its own order. Web writes that change several such records at once (moving or deleting an era, deleting an entity, entity type, event, lore article, lore category, work, chapter, or plotline, and reordering chapters, scenes, or plot points) take the shared lock too.
+- **One transaction.** All items run in order in one database transaction, through `AuditLedgerService.batch`. `PrismaService.runInSharedTransaction` makes every query made through the services during the call join it, including reads, so a later item sees what an earlier one wrote, and each service's own transaction runs inside it. An empty list is skipped. A call makes at most 100 changes across all its lists and must finish within two minutes. A call that may rename a record whose references are rewritten (an entity, entity type, or event `name`, or a lore article `title`) takes the world's rename lock first, so renames run one at a time; while another rename holds it, the call waits up to 10 seconds without holding a database connection and is then refused with a message to try again. Other calls take no world-wide lock. Writes that lock the same records in different orders can still deadlock; Postgres rolls one back, and the ledger runs that transaction again, up to three times with a short random pause. Every write goes through `AuditLedgerService.transact` or `batch`, so this covers REST, MCP, and undo alike. Only when the attempts run out does the client get the try-again error (409 over REST).
 - **Validation.** The tool checks its own arguments before writing anything. An unknown list, an unknown field in an item or a delete item, or an invalid value is refused, and so is a later reference by the old slug or name to a record that an earlier list in the same call renamed (for lore categories this stops a second category being created). Slugs and ids come from list, search, and get results; tool descriptions tell clients not to guess them.
 - **Failures.** Every refusal has one shape: `{ error: "<where> failed, so nothing was saved: <reason>", failed }`. For one item, `<where>` is `update[1]` and `failed` is `{ list, index }`. For a whole list, such as one with more than 100 items, or for a `world` object, `<where>` is the list's name (`create`, `project`, or `items` for `delete`) and `failed` is `{ list }`. For a problem with the call as a whole, `<where>` is the tool's name and there is no `failed`, as in `timeline failed, so nothing was saved: unknown list "update_event"; known: create_eras, ...`. Validation problems use the same shape, with the field path in the reason: `create[1] failed, so nothing was saved: type: Invalid option: ...`; an unknown field at any depth, such as `names.0: unknown field "nickname"`, is refused too. An empty `world` object is refused with "send at least one field". If an item fails while running, the transaction rolls back.
+- **History cap.** A call that would record more history entries than the world's plan keeps (its changes plus any links its renames rewrite) is refused before anything is saved, since retention would prune it whole and it could never be undone.
 - **Results.** `{ historyEntryId, results }`. A write tool's `results` has the lists that were sent, in run order, each with one result per item in input order (`world` keys hold one result). `delete` returns `results` as an array in item order.
 - **History.** Every ledger entry a call writes shares one `operationId`. The first entry opens it and has `batch: true`; its id is `historyEntryId`. Undoing that entry undoes the whole call, newest change first (entries are ordered by `ledger_entries.sequence`), and is refused when any record the call changed was changed again afterwards.
 - **Annotations.** `delete` and `undo_change` are destructive (`destructiveHint: true`; undoing a create deletes the record). Every other tool sets `destructiveHint: false` explicitly, because MCP clients assume `true` when it is missing.
 
-History tools, offered to read-write credentials only because history snapshots include secrets and notes:
+History tools. `list_history` is offered to every connection, as `GET .../history` answers read-only API keys; `undo_change` and `batch` need a read-write credential:
 
 | Tool           | Input                                                      | Returns                                                                                                                                                  |
 | -------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1101,6 +1109,8 @@ Requests are rate limited per credential (hash of the bearer token) rather than 
 | `OAUTH_ALLOWED_REDIRECT_URIS`     | -                        | Extra redirect URIs accepted for any client (comma separated)                                 |
 | `BILLING_ENABLED`                 | `false`                  | Enforce plan features/limits. Off = every account has everything                              |
 | `R2_KEY_PREFIX`                   | (empty)                  | Folder for new image objects, e.g. `dev/` to keep development uploads apart                   |
+| `DATABASE_POOL_SIZE`              | `10`                     | Postgres connections per API process; all processes together must fit `max_connections`       |
+| `DATABASE_LOCK_TIMEOUT_MS`        | `10000`                  | How long a request waits for a lock held by other work before it gets a retryable 409         |
 
 ---
 

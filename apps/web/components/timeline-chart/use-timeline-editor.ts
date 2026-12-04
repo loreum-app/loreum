@@ -235,12 +235,11 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
     (placement: Placement, eraId: string | null) =>
       new Promise<TimelineEvent | null>((resolve) => {
         enqueue(async () => {
-          const { projectSlug, calendar, events, eras } = latest.current;
+          const { projectSlug, calendar, eras } = latest.current;
           const era = eras.find((e) => e.id === eraId);
           const fields = {
             name: NEW_EVENT_NAME,
             significance: "moderate",
-            sortOrder: Math.max(0, ...events.map((e) => e.sortOrder)) + 1,
             ...(era && { eraSlug: era.slug }),
             ...placementPatch(placement, calendar),
           };

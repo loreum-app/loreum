@@ -3,6 +3,8 @@
   "ui": "tui",
   "globalEnv": [
     "DATABASE_URL",
+    "DATABASE_POOL_SIZE",
+    "DATABASE_LOCK_TIMEOUT_MS",
     "REDIS_URL",
     "JWT_SECRET",
     "THROTTLE_DISABLED",

@@ -1,11 +1,5 @@
-import {
-  IsString,
-  IsOptional,
-  IsNumber,
-  MinLength,
-  MaxLength,
-} from "class-validator";
-import { ApiPropertyOptional } from "@nestjs/swagger";
+import { IsString, IsOptional, IsNumber, MinLength, MaxLength } from 'class-validator';
+import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class UpdateEraDto {
   @ApiPropertyOptional()

@@ -8,6 +8,7 @@ import {
 } from "@nestjs/common";
 import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { isRetryableConflict } from "../common/database-conflicts";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { AuditContext } from "./audit.types";
 import type { FieldDefinition } from "@loreum/types";
@@ -42,6 +43,7 @@ import {
 } from "../references/reference-rewrite";
 import {
   captureRecord,
+  changedRowsOnly,
   compactForStorage,
   deleteCreated,
   expandStored,
@@ -50,13 +52,13 @@ import {
   LedgerModel,
   lockRecord,
   lockRenames,
-  lockRenamesShared,
   RecordSnapshot,
   restoreDeleted,
   restoreOutline,
   restoreUpdated,
   StoredRestore,
   Table,
+  tryLockRenames,
   Tx,
   viewOf,
 } from "./record-snapshot";
@@ -144,11 +146,28 @@ const LONGEST_TRANSACTION_MS = Math.max(
   BATCH_TRANSACTION_OPTIONS.timeout,
 );
 
+/** How long a batch waits for a world another batch or rename holds. */
+export const BATCH_LOCK_WAIT_MS = 10_000;
+// The longest pause between a waiting batch's attempts at the lock.
+const BATCH_LOCK_RETRY_MAX_MS = 1_000;
+
+/** Thrown inside a batch's transaction when the rename lock is taken. */
+class RenameLockBusy extends Error {}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** How many times a unit of work runs before a conflict reaches the caller. */
+export const CONFLICT_ATTEMPTS = 3;
+// The base pause before running a unit of work again after a conflict.
+const CONFLICT_RETRY_MS = 50;
+
 /** The operation a batch records into; its id is set by the first entry. */
 interface BatchOperation {
   id: string | undefined;
   /** The batch took the project's rename lock before any write. */
   renameLocked: boolean;
+  /** How many entries the batch has recorded so far. */
+  entries: number;
 }
 
 @Injectable()
@@ -160,6 +179,11 @@ export class AuditLedgerService {
     ledger: LedgerWriter;
   }>();
 
+  /** How long a batch waits for a busy world; tests shorten it. */
+  batchLockWaitMs = BATCH_LOCK_WAIT_MS;
+  /** How many times a unit of work runs (see retryConflicts); tests change it. */
+  conflictAttempts = CONFLICT_ATTEMPTS;
+
   constructor(
     private prisma: PrismaService,
     private entitlements: EntitlementsService,
@@ -170,6 +194,13 @@ export class AuditLedgerService {
    * is never committed without its history entry or vice versa. Retention
    * pruning runs after commit. Inside a batch (see batch) the write joins the
    * batch's transaction and ledger instead of opening its own.
+   *
+   * When the database rolls the transaction back because of concurrent work
+   * (a deadlock, serialization failure, or lock timeout), `work` runs again
+   * in a new transaction, a bounded number of times (see retryConflicts). So
+   * `work` must be safe to run again: database writes only, nothing done
+   * outside the transaction, and no changes to state the caller keeps.
+   * Values it generates, such as ids, are simply generated again.
    */
   async transact<T>(
     audit: AuditContext | undefined,
@@ -178,13 +209,15 @@ export class AuditLedgerService {
     const batch = this.batches.getStore();
     if (batch) return work(batch.tx, batch.ledger);
 
-    const touchedProjects = new Set<string>();
-    const result = await this.prisma.$transaction(
-      (tx) => work(tx, this.writer(tx, audit, touchedProjects, null)),
-      TRANSACTION_OPTIONS,
-    );
-    for (const projectId of touchedProjects) this.schedulePrune(projectId);
-    return result;
+    return this.retryConflicts(async () => {
+      const touchedProjects = new Set<string>();
+      const result = await this.prisma.$transaction(
+        (tx) => work(tx, this.writer(tx, audit, touchedProjects, null)),
+        TRANSACTION_OPTIONS,
+      );
+      for (const projectId of touchedProjects) this.schedulePrune(projectId);
+      return result;
+    });
   }
 
   /**
@@ -195,40 +228,118 @@ export class AuditLedgerService {
    * nothing is saved. Resolves to work's result and the batch's history entry
    * (null when the batch changed nothing).
    *
-   * renameLock says how the batch takes the project's rename lock before any
-   * write. "exclusive" is for work that may rename a record whose references
-   * are rewritten, so the rename never waits for the lock while holding
-   * record locks. "shared" is for work that changes several records: it
-   * doesn't wait for other shared holders, but it can't interleave with a
-   * rename that locks the same records in another order. "none" suits a
-   * single change; a service that changes several records takes the shared
-   * lock itself (see lockRenamesShared), and an unforeseen rename takes the lock when
-   * it happens, as a single write does.
+   * With lockRenames, for work that may rename a record whose references
+   * are rewritten, the batch takes the project's rename lock first, so the
+   * rename never waits for the lock while holding record locks, and renames
+   * in one project run one at a time. While another holds it, the batch rolls
+   * back and tries again after a pause, holding no database connection
+   * meanwhile, for up to batchLockWaitMs; then it is refused with an error
+   * asking the client to try again. Nothing has run by then, so starting
+   * over is safe. Other batches take no lock.
+   *
+   * Like transact, a batch that collides with concurrent work (a deadlock,
+   * serialization failure, or lock timeout) is rolled back and run again
+   * from the start, a bounded number of times (see retryConflicts). `work`
+   * must be safe to run again: database writes only, with no effects
+   * outside the transaction and no changes to state the caller keeps.
+   *
+   * A batch that records more entries than the project's plan keeps is
+   * refused before it commits: retention would prune it whole right away, so
+   * it could never be undone (see retainedFilter).
    */
   async batch<T>(
     projectId: string,
     audit: AuditContext,
     work: () => Promise<T>,
-    options: { renameLock: "exclusive" | "shared" | "none" },
+    options: { lockRenames: boolean },
   ): Promise<{ result: T; historyEntryId: string | null }> {
     if (this.batches.getStore()) {
       throw new Error("A batch can't run inside another batch.");
     }
-    const touchedProjects = new Set<string>();
-    const operation: BatchOperation = {
-      id: undefined,
-      renameLocked: options.renameLock === "exclusive",
-    };
-    const result = await this.prisma.runInSharedTransaction(async (tx) => {
-      if (options.renameLock === "exclusive") await lockRenames(tx, projectId);
-      if (options.renameLock === "shared") {
-        await lockRenamesShared(tx, projectId);
+    return this.retryConflicts(() =>
+      this.batchAttempt(projectId, audit, work, options.lockRenames),
+    );
+  }
+
+  /** One run of a batch; see batch. */
+  private async batchAttempt<T>(
+    projectId: string,
+    audit: AuditContext,
+    work: () => Promise<T>,
+    lockRenames: boolean,
+  ): Promise<{ result: T; historyEntryId: string | null }> {
+    const deadline = Date.now() + this.batchLockWaitMs;
+    for (let attempt = 0; ; attempt++) {
+      const touchedProjects = new Set<string>();
+      const operation: BatchOperation = {
+        id: undefined,
+        renameLocked: lockRenames,
+        entries: 0,
+      };
+      try {
+        const result = await this.prisma.runInSharedTransaction(async (tx) => {
+          if (lockRenames && !(await tryLockRenames(tx, projectId))) {
+            throw new RenameLockBusy();
+          }
+          const ledger = this.writer(tx, audit, touchedProjects, operation);
+          const done = await this.batches.run({ tx, ledger }, work);
+          await this.assertFitsHistory(tx, projectId, operation.entries);
+          return done;
+        }, BATCH_TRANSACTION_OPTIONS);
+        for (const touched of touchedProjects) this.schedulePrune(touched);
+        return { result, historyEntryId: operation.id ?? null };
+      } catch (err) {
+        if (!(err instanceof RenameLockBusy)) throw err;
+        const left = deadline - Date.now();
+        if (left <= 0) {
+          throw new ConflictException(
+            "another change to this world is in progress, so these changes couldn't start; try again in a moment",
+          );
+        }
+        // Exponential with jitter, so batches queued together spread out.
+        const pause = Math.min(BATCH_LOCK_RETRY_MAX_MS, 50 * 2 ** attempt);
+        await sleep(Math.min(left, pause * (0.5 + Math.random() / 2)));
       }
-      const ledger = this.writer(tx, audit, touchedProjects, operation);
-      return this.batches.run({ tx, ledger }, work);
-    }, BATCH_TRANSACTION_OPTIONS);
-    for (const touched of touchedProjects) this.schedulePrune(touched);
-    return { result, historyEntryId: operation.id ?? null };
+    }
+  }
+
+  /**
+   * Runs a unit of work, a whole transaction, and runs it again when the
+   * database rolled it back because of concurrent work: a deadlock (40P01),
+   * a serialization failure (40001), or a lock timeout (55P03). Postgres
+   * expects such transactions to be retried. It tries up to
+   * CONFLICT_ATTEMPTS times, pausing briefly with jitter between attempts,
+   * outside any transaction; after the last attempt the error goes to the
+   * caller, which tells the client to try again (see isRetryableConflict).
+   */
+  private async retryConflicts<T>(run: () => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await run();
+      } catch (err) {
+        if (attempt >= this.conflictAttempts || !isRetryableConflict(err)) {
+          throw err;
+        }
+        this.logger.warn(
+          `Transaction rolled back by a concurrent change; attempt ${attempt + 1} of ${this.conflictAttempts}`,
+        );
+        await sleep(CONFLICT_RETRY_MS * attempt * (0.5 + Math.random()));
+      }
+    }
+  }
+
+  /** Refuses a batch that records more entries than the plan's history keeps. */
+  private async assertFitsHistory(tx: Tx, projectId: string, entries: number) {
+    const { ownerId } = await tx.project.findUniqueOrThrow({
+      where: { id: projectId },
+      select: { ownerId: true },
+    });
+    const { maxHistoryEntries } = await this.entitlements.limits(ownerId);
+    if (entries > maxHistoryEntries) {
+      throw new BadRequestException(
+        `these changes would add ${entries} entries to the world's history, more than the ${maxHistoryEntries.toLocaleString("en-US")} its plan keeps, so they couldn't be undone; split them across smaller calls`,
+      );
+    }
   }
 
   /**
@@ -307,6 +418,7 @@ export class AuditLedgerService {
           );
           recordedEntries.set(`${input.model}:${input.targetId}`, id);
           touchedProjects.add(input.projectId);
+          if (batch) batch.entries += 1;
           const opens = batch
             ? batch.id === undefined
             : (rename || input.opensOperation) && !operationId;
@@ -586,6 +698,7 @@ export class AuditLedgerService {
       }
       const entry = await tx.ledgerEntry.findFirstOrThrow({
         where: { id: entryId, projectId },
+        omit: { sequence: false },
       });
       assertUndoable(entry);
 
@@ -599,6 +712,7 @@ export class AuditLedgerService {
                 operation: { not: "UNDO" },
                 undoneByEntryId: null,
               },
+              omit: { sequence: false },
               // Newest first: a batch may create a record and then change
               // it, or create a chapter in a work it created.
               orderBy: { sequence: "desc" },
@@ -660,10 +774,18 @@ export class AuditLedgerService {
       );
     };
 
-    for (const source of await this.planReferenceRewrites(tx, rename)) {
+    // Locked and updated in one order, by model and id, so two writes that
+    // touch the same records rarely deadlock (and are retried when they do).
+    const byId = <R extends { model: string; id: string }>(rows: R[]) =>
+      [...rows].sort((a, b) =>
+        a.model === b.model
+          ? a.id.localeCompare(b.id)
+          : a.model.localeCompare(b.model),
+      );
+    for (const source of byId(await this.planReferenceRewrites(tx, rename))) {
       await lock(source);
     }
-    const plans = await planRenameRewrites(tx, rename);
+    const plans = byId(await planRenameRewrites(tx, rename));
     for (const plan of plans) await lock(plan);
 
     for (const plan of plans) {
@@ -739,6 +861,19 @@ export class AuditLedgerService {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** Entries strictly after `entry` in (createdAt, sequence) order. */
+function newerThan(entry: {
+  createdAt: Date;
+  sequence: bigint;
+}): Prisma.LedgerEntryWhereInput {
+  return {
+    OR: [
+      { createdAt: { gt: entry.createdAt } },
+      { createdAt: entry.createdAt, sequence: { gt: entry.sequence } },
+    ],
+  };
+}
+
 /** Entries strictly before `entry` in (createdAt, sequence) order. */
 function olderThan(entry: {
   createdAt: Date;
@@ -771,8 +906,10 @@ function restoreDataFor(
       expectedRows: after?.rows ?? {},
     } as unknown as Prisma.InputJsonValue;
   }
+  const restore =
+    operation === "UPDATE" ? changedRowsOnly(before, after) : before;
   return compactForStorage(
-    before,
+    restore,
     beforeView,
   ) as unknown as Prisma.InputJsonValue;
 }
@@ -867,11 +1004,12 @@ function describe(entry: EntryRow): string | null {
 
 /**
  * Refuses the undo when the record changed after this entry, other than by
- * entries of the same operation.
+ * entries of the same operation. Entries written in the same millisecond
+ * share a createdAt, so the order is (createdAt, sequence).
  */
 async function assertNoLaterChange(
   tx: Tx,
-  entry: EntryRow,
+  entry: EntryRow & { sequence: bigint },
   operationId: string | null,
   member: { kind: OperationKind; name: string | null } | null,
 ): Promise<void> {
@@ -880,12 +1018,21 @@ async function assertNoLaterChange(
       projectId: entry.projectId,
       targetModel: entry.targetModel,
       targetId: entry.targetId,
-      createdAt: { gt: entry.createdAt },
       operation: { not: "UNDO" },
       undoneByEntryId: null,
-      ...(operationId
-        ? { OR: [{ operationId: null }, { operationId: { not: operationId } }] }
-        : {}),
+      AND: [
+        newerThan(entry),
+        ...(operationId
+          ? [
+              {
+                OR: [
+                  { operationId: null },
+                  { operationId: { not: operationId } },
+                ],
+              },
+            ]
+          : []),
+      ],
     },
     select: { id: true },
   });
@@ -978,12 +1125,12 @@ async function reverseEntry(tx: Tx, entry: EntryRow, actor: AuditContext) {
       if (isOutlineModel(entry.targetModel)) {
         await restoreOutline(tx, ref, restore!);
       } else {
-        await restoreUpdated(tx, restore!);
+        await restoreUpdated(tx, entry.projectId, restore!);
         await recordUndoneRename(tx, entry, current);
       }
       break;
     case "DELETE":
-      await restoreDeleted(tx, restore!);
+      await restoreDeleted(tx, entry.projectId, restore!);
       break;
   }
   // An outline restore moves records without changing their text.
@@ -1005,7 +1152,9 @@ async function reverseEntry(tx: Tx, entry: EntryRow, actor: AuditContext) {
 /**
  * Undoing an entity's rename gives it its earlier slug back. The slug it
  * leaves is recorded as a former slug, as a rename records it, so links made
- * to that address in the meantime keep working.
+ * to that address in the meantime keep working, unless it is already another
+ * entity's former slug: the rename took it over from that entity, and the
+ * undo gives it back.
  */
 async function recordUndoneRename(
   tx: Tx,
@@ -1013,8 +1162,9 @@ async function recordUndoneRename(
   current: RecordSnapshot | null,
 ) {
   if (entry.targetModel !== "Entity") return;
-  const from = current?.rows.entity?.[0]?.slug;
-  if (typeof from !== "string") return;
+  const left = current?.rows.entity?.[0];
+  const from = left?.slug;
+  if (typeof from !== "string" || typeof left?.name !== "string") return;
   const restored = await tx.entity.findUnique({
     where: { id: entry.targetId },
     select: { slug: true },
@@ -1025,6 +1175,8 @@ async function recordUndoneRename(
     entityId: entry.targetId,
     from,
     to: restored.slug,
+    name: left.name,
+    keepOtherEntity: true,
   });
 }
 

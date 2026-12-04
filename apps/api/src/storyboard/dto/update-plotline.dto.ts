@@ -1,5 +1,5 @@
-import { IsString, IsOptional, MinLength, MaxLength } from "class-validator";
-import { ApiPropertyOptional } from "@nestjs/swagger";
+import { IsString, IsOptional, MinLength, MaxLength } from 'class-validator';
+import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class UpdatePlotlineDto {
   @ApiPropertyOptional()

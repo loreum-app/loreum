@@ -5,7 +5,7 @@ import {
 } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
-import { Tx, lockRenamesShared } from "../audit/record-snapshot";
+import { Tx } from "../audit/record-snapshot";
 import { resolveEntitySlugs } from "../common/utils/resolve-slugs";
 import { AuditContext } from "../audit/audit.types";
 import { CreateLoreArticleDto } from "./dto/create-lore-article.dto";
@@ -340,8 +340,6 @@ export class LoreService {
 
   async delete(projectId: string, slug: string, audit?: AuditContext) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
-      // Changes several records a rename could rewrite; see lockRenamesShared.
-      await lockRenamesShared(tx, projectId);
       const article = await this.findRow(projectId, slug, tx);
       const before = await ledger.capture(
         projectId,

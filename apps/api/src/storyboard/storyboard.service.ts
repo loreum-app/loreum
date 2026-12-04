@@ -9,7 +9,7 @@ import { countWords } from "@loreum/references";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
-import { lockRecord, Tx, lockRenamesShared } from "../audit/record-snapshot";
+import { lockRecord, Tx } from "../audit/record-snapshot";
 import { generateUniqueSlug } from "../common/utils/slug";
 import {
   assertSceneInProject,
@@ -358,8 +358,6 @@ export class StoryboardService {
 
   async deletePlotline(projectId: string, slug: string, audit?: AuditContext) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
-      // Changes several records a rename could rewrite; see lockRenamesShared.
-      await lockRenamesShared(tx, projectId);
       const plotline = await this.findPlotlineBySlug(projectId, slug, tx);
       const before = await ledger.capture(
         projectId,
@@ -549,8 +547,6 @@ export class StoryboardService {
     audit?: AuditContext,
   ) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
-      // Changes several records a rename could rewrite; see lockRenamesShared.
-      await lockRenamesShared(tx, projectId);
       const plotline = await tx.plotline.findUnique({
         where: { projectId_slug: { projectId, slug: plotlineSlug } },
         select: { id: true },
@@ -747,8 +743,6 @@ export class StoryboardService {
 
   async deleteWork(projectId: string, slug: string, audit?: AuditContext) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
-      // Changes several records a rename could rewrite; see lockRenamesShared.
-      await lockRenamesShared(tx, projectId);
       const work = await this.findWorkBySlug(projectId, slug, tx);
       const before = await ledger.capture(projectId, "Work", work.id, "delete");
 
@@ -844,8 +838,6 @@ export class StoryboardService {
 
   async deleteChapter(projectId: string, id: string, audit?: AuditContext) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
-      // Changes several records a rename could rewrite; see lockRenamesShared.
-      await lockRenamesShared(tx, projectId);
       const chapter = await this.findChapter(tx, projectId, id);
       const before = await ledger.capture(projectId, "Chapter", id, "delete");
       await this.lockWorkOutline(tx, projectId, chapter.workId);
@@ -873,8 +865,6 @@ export class StoryboardService {
     audit?: AuditContext,
   ) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
-      // Changes several records a rename could rewrite; see lockRenamesShared.
-      await lockRenamesShared(tx, projectId);
       const work = await tx.work.findUnique({
         where: { projectId_slug: { projectId, slug: workSlug } },
         select: { id: true },
@@ -930,8 +920,6 @@ export class StoryboardService {
     audit?: AuditContext,
   ) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
-      // Changes several records a rename could rewrite; see lockRenamesShared.
-      await lockRenamesShared(tx, projectId);
       const chapter = await this.findChapter(tx, projectId, chapterId);
       const before = await ledger.capture(
         projectId,

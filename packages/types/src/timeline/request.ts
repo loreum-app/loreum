@@ -1,10 +1,11 @@
-import { Significance } from './types';
+import { Significance } from "./types";
 
 export interface CreateTimelineEventRequest {
   name: string;
   description?: string;
   date: string;
-  sortOrder: number;
+  /** Orders events that start at the same place, and undated events. Defaults to after every existing event. */
+  sortOrder?: number;
   periodStart?: string;
   periodEnd?: string;
   significance?: Significance;

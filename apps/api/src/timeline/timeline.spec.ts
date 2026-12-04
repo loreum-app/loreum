@@ -89,6 +89,77 @@ describe("Timeline (integration)", () => {
     expect(res.body).toHaveLength(2);
   });
 
+  it("lists custom-calendar events by date, with same-date events in sort order and undated events last", async () => {
+    await call("put", "/timeline-config")
+      .send({ timelineMode: "custom", timelineStart: 0, timelineEnd: 1200 })
+      .expect(200);
+    const created = [
+      { name: "Coronation", date: "Year 900", dateValue: 900, sortOrder: 1 },
+      { name: "Founding", date: "Year 10", dateValue: 10, sortOrder: 2 },
+      { name: "Before the count", date: "Long ago", sortOrder: 3 },
+      { name: "The long war", date: "Year 400", dateValue: 400, sortOrder: 4 },
+      { name: "First harvest", date: "Year 10", dateValue: 10, sortOrder: 5 },
+      { name: "Undated legend", date: "Unknown", sortOrder: 0 },
+    ];
+    for (const body of created) {
+      await call("post", "/timeline").send(body).expect(201);
+    }
+
+    const res = await call("get", "/timeline").expect(200);
+
+    expect(res.body.map((e: { name: string }) => e.name)).toEqual([
+      "Founding",
+      "First harvest",
+      "The long war",
+      "Coronation",
+      "Undated legend",
+      "Before the count",
+    ]);
+  });
+
+  it("lists standard-calendar events by date, placing a span at its earlier end", async () => {
+    const created = [
+      { name: "Moon landing", date: "1969-07-20", sortOrder: 1 },
+      { name: "Year without a date", date: "Sometime", sortOrder: 2 },
+      {
+        name: "The war years",
+        date: "1945-09-02",
+        endDate: "1939-09-01",
+        sortOrder: 3,
+      },
+      { name: "Armistice", date: "1918-11-11", sortOrder: 4 },
+    ];
+    for (const body of created) {
+      await call("post", "/timeline").send(body).expect(201);
+    }
+
+    const res = await call("get", "/timeline").expect(200);
+
+    expect(res.body.map((e: { name: string }) => e.name)).toEqual([
+      "Armistice",
+      "The war years",
+      "Moon landing",
+      "Year without a date",
+    ]);
+  });
+
+  it("places an event created without a sort order after the events already on its date", async () => {
+    await call("post", "/timeline")
+      .send({ name: "Treaty signed", date: "2040-01-01", sortOrder: 7 })
+      .expect(201);
+
+    const created = await call("post", "/timeline")
+      .send({ name: "Feast held", date: "2040-01-01" })
+      .expect(201);
+    expect(created.body.sortOrder).toBe(8);
+
+    const res = await call("get", "/timeline").expect(200);
+    expect(res.body.map((e: { name: string }) => e.name)).toEqual([
+      "Treaty signed",
+      "Feast held",
+    ]);
+  });
+
   it("deletes a timeline event", async () => {
     const created = await request(app.getHttpServer())
       .post(eventsBase())

@@ -7,7 +7,7 @@ import { EntityType, Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
-import { Tx, lockRenamesShared } from "../audit/record-snapshot";
+import { Tx } from "../audit/record-snapshot";
 import {
   DescribedField,
   describeFields,
@@ -38,9 +38,9 @@ import {
 import {
   assertMainNameNotAnOtherName,
   entityNamesInclude,
-  NameRowData,
   prepareNames,
   withNameViews,
+  writeNames,
 } from "./entity-names";
 import {
   entityStatusesInclude,
@@ -397,7 +397,7 @@ export class EntitiesService {
           skipDuplicates: true,
         });
       }
-      await this.writeNames(tx, entity.id, names);
+      await writeNames(tx, entity.id, names);
       await writeStatuses(tx, entity.id, statuses);
 
       await ledger.record({
@@ -420,16 +420,6 @@ export class EntitiesService {
         tx,
       );
     });
-  }
-
-  /** Replaces an entity's other names with these rows, in order. */
-  private async writeNames(db: Tx, entityId: string, names: NameRowData[]) {
-    await db.entityName.deleteMany({ where: { entityId } });
-    if (names.length) {
-      await db.entityName.createMany({
-        data: names.map((name) => ({ entityId, ...name })),
-      });
-    }
   }
 
   /** Resolve tag names to ids, creating tags that do not exist yet. */
@@ -499,6 +489,12 @@ export class EntitiesService {
     );
   }
 
+  /**
+   * The entity that has this slug now. Writes address an entity by its
+   * current slug only, so a change never lands on an entity the caller did
+   * not mean; when the slug is another address of an entity (see
+   * resolveEntitySlug), the error names the current slug to use.
+   */
   async findBySlug(projectId: string, slug: string, db: Tx = this.prisma) {
     const entity = await db.entity.findUnique({
       where: { projectId_slug: { projectId, slug } },
@@ -506,7 +502,20 @@ export class EntitiesService {
     });
 
     if (!entity) {
-      throw new NotFoundException("Entity not found");
+      const otherId = await resolveEntitySlug(db, projectId, slug, {
+        includeSecretNames: true,
+      });
+      const other =
+        otherId &&
+        (await db.entity.findUnique({
+          where: { id: otherId },
+          select: { slug: true },
+        }));
+      throw new NotFoundException(
+        other
+          ? `No entity has the slug "${slug}" now; it leads to "${other.slug}". Use that slug to change it.`
+          : "Entity not found",
+      );
     }
 
     return entity;
@@ -686,9 +695,10 @@ export class EntitiesService {
           entityId: entity.id,
           from: entity.slug,
           to: data.slug,
+          name: entity.name,
         });
       }
-      if (names !== undefined) await this.writeNames(tx, entity.id, names);
+      if (names !== undefined) await writeNames(tx, entity.id, names);
       if (statuses !== undefined) {
         await writeStatuses(tx, entity.id, statuses);
       }
@@ -795,8 +805,6 @@ export class EntitiesService {
 
   async delete(projectId: string, slug: string, audit?: AuditContext) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
-      // Changes several records a rename could rewrite; see lockRenamesShared.
-      await lockRenamesShared(tx, projectId);
       const entity = await this.findBySlug(projectId, slug, tx);
       const before = await ledger.capture(
         projectId,

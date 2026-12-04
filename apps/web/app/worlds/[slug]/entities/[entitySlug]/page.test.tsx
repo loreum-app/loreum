@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { permanentRedirect } from "next/navigation";
+import { permanentRedirect, redirect } from "next/navigation";
 import { wikiGet } from "@/lib/wiki-api";
 import EntityArticlePage from "./page";
 
@@ -7,8 +7,13 @@ vi.mock("next/navigation", () => ({
   notFound: vi.fn(() => {
     throw new Error("not found");
   }),
-  permanentRedirect: vi.fn((url: string) => {
+  // A temporary redirect: undoing a rename can swap which entity a slug
+  // leads to, and browsers keep permanent redirects.
+  redirect: vi.fn((url: string) => {
     throw new Error(`redirected to ${url}`);
+  }),
+  permanentRedirect: vi.fn((url: string) => {
+    throw new Error(`permanently redirected to ${url}`);
   }),
 }));
 
@@ -18,7 +23,7 @@ vi.mock("@/lib/wiki-api", async (importOriginal) => ({
 }));
 
 describe("Wiki entity article", () => {
-  it("permanently redirects another address of an entity to its current one", async () => {
+  it("redirects another address of an entity to its current one temporarily, since the address can lead elsewhere later", async () => {
     // The API answers for an old slug with the entity, which has a new slug.
     vi.mocked(wikiGet).mockImplementation(async (path: string) => {
       if (path === "/worlds/star-wars") return { name: "Star Wars", types: [] };
@@ -36,13 +41,14 @@ describe("Wiki entity article", () => {
         }),
       }),
     ).rejects.toThrow(
-      "redirected to /worlds/star-wars/entities/anakin-skywalker",
+      /^redirected to \/worlds\/star-wars\/entities\/anakin-skywalker$/,
     );
-    expect(permanentRedirect).toHaveBeenCalledTimes(1);
+    expect(redirect).toHaveBeenCalledTimes(1);
+    expect(permanentRedirect).not.toHaveBeenCalled();
   });
 
   it("percent-encodes a slug in another script when it redirects", async () => {
-    vi.mocked(permanentRedirect).mockClear();
+    vi.mocked(redirect).mockClear();
     vi.mocked(wikiGet).mockImplementation(async (path: string) => {
       if (path === "/worlds/star-wars") return { name: "Star Wars", types: [] };
       if (path === "/worlds/star-wars/entities/fortuna") {

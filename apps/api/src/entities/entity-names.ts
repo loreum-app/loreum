@@ -9,6 +9,8 @@ import type {
 } from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
+import { slugify } from "../common/utils/slug";
+import { writeOwnedRows } from "./entity-statuses";
 import {
   isReferenceSafeName,
   referenceSafeNameMessage,
@@ -288,7 +290,11 @@ export async function withDisplayNames<
 
 /** Row data for one name, without its entity. */
 export interface NameRowData {
+  /** The id the request sent; writeNames checks it belongs to the entity. */
+  requestedId?: string;
   name: string;
+  /** The slug form of the name, for address lookups. */
+  slug: string;
   position: number;
   secret: boolean;
   startEventId: string | null;
@@ -384,7 +390,9 @@ export async function prepareNames(
       invalid(`The period of "${name}" ends before it starts.`);
     }
     return {
+      ...(typeof input.id === "string" && { requestedId: input.id }),
       name,
+      slug: slugify(name),
       position,
       secret: input.secret === true,
       startEventId: start?.eventId ?? null,
@@ -453,6 +461,146 @@ function checkBound(
     );
   }
   return { eventId: null, date, dateValue: null, position: msToEraYear(ms) };
+}
+
+/**
+ * Makes these rows an entity's other names. A name that matches a stored one,
+ * ignoring case and spacing, updates that row and keeps its id, so the
+ * history of an event delete can still find it; the other stored names are
+ * deleted and the rest created.
+ *
+ * A bound an event delete left as a date keeps the event it lost (its
+ * detached event id) while the save leaves it at the same place: the same
+ * value in a custom calendar, the same day in a standard one, however the
+ * date is written. Moving it, opening it, or linking it to an event clears
+ * the marker, so undoing the event's delete leaves it alone.
+ */
+export async function writeNames(
+  db: Tx,
+  entityId: string,
+  names: readonly NameRowData[],
+): Promise<void> {
+  const stored = await db.entityName.findMany({
+    where: { entityId },
+    select: {
+      id: true,
+      name: true,
+      startEventId: true,
+      startDate: true,
+      startDateValue: true,
+      startDetachedEventId: true,
+      endEventId: true,
+      endDate: true,
+      endDateValue: true,
+      endDetachedEventId: true,
+    },
+  });
+  // A name sent with the id of one of the entity's names updates that row,
+  // even when renamed; the others take over the unclaimed row with the same
+  // text. An id the entity doesn't have is ignored.
+  const storedById = new Map(stored.map((row) => [row.id, row]));
+  const claimed = new Set<string>();
+  const byId = names.map((name) => {
+    const row = name.requestedId ? storedById.get(name.requestedId) : undefined;
+    if (!row) return undefined;
+    if (claimed.has(row.id)) {
+      throw new BadRequestException(`Two names share the id of "${row.name}".`);
+    }
+    claimed.add(row.id);
+    return row;
+  });
+  const unclaimedByKey = new Map(
+    stored
+      .filter((row) => !claimed.has(row.id))
+      .map((row) => [referenceKey(row.name), row]),
+  );
+  const mode = stored.some(
+    (row) => row.startDetachedEventId || row.endDetachedEventId,
+  )
+    ? timelineMode(
+        (
+          await db.entity.findUniqueOrThrow({
+            where: { id: entityId },
+            select: { project: { select: { timelineMode: true } } },
+          })
+        ).project.timelineMode,
+      )
+    : "standard";
+
+  await writeOwnedRows(
+    db.entityName,
+    entityId,
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- requestedId is matched above, not stored
+    names.map(({ requestedId, ...name }, index) => {
+      const key = referenceKey(name.name);
+      const before = byId[index] ?? unclaimedByKey.get(key);
+      if (!byId[index]) unclaimedByKey.delete(key);
+      return {
+        ...name,
+        id: before?.id,
+        startDetachedEventId: keptDetachment(
+          mode,
+          before && {
+            marker: before.startDetachedEventId,
+            eventId: before.startEventId,
+            date: before.startDate,
+            dateValue: before.startDateValue,
+          },
+          {
+            eventId: name.startEventId,
+            date: name.startDate,
+            dateValue: name.startDateValue,
+          },
+        ),
+        endDetachedEventId: keptDetachment(
+          mode,
+          before && {
+            marker: before.endDetachedEventId,
+            eventId: before.endEventId,
+            date: before.endDate,
+            dateValue: before.endDateValue,
+          },
+          {
+            eventId: name.endEventId,
+            date: name.endDate,
+            dateValue: name.endDateValue,
+          },
+        ),
+      };
+    }),
+  );
+}
+
+/** The detached event id a saved bound keeps (see writeNames), or null. */
+function keptDetachment(
+  mode: TimelineMode,
+  before:
+    | {
+        marker: string | null;
+        eventId: string | null;
+        date: string | null;
+        dateValue: number | null;
+      }
+    | undefined,
+  after: {
+    eventId: string | null;
+    date: string | null;
+    dateValue: number | null;
+  },
+): string | null {
+  // A marker counts only on a bound that is still unlinked; one left on a
+  // linked bound (by an older release) is dropped here.
+  if (!before?.marker || before.eventId !== null || after.eventId !== null) {
+    return null;
+  }
+  if (mode === "custom") {
+    return before.dateValue !== null && before.dateValue === after.dateValue
+      ? before.marker
+      : null;
+  }
+  const was = before.date === null ? null : parseIsoDate(before.date);
+  const now = after.date === null ? null : parseIsoDate(after.date);
+  return was !== null && was === now ? before.marker : null;
 }
 
 /**

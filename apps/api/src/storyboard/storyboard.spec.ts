@@ -200,6 +200,87 @@ describe("Storyboard (integration)", () => {
         .send({ sequenceNumber: 0 })
         .expect(400);
     });
+
+    describe("chapter limits, the same as the MCP chapter tools", () => {
+      const send = (method: "post" | "patch", path: string, body: object) =>
+        request(app.getHttpServer())
+          [method](`${base()}${path}`)
+          .set("Cookie", authCookie)
+          .set("x-csrf-token", csrfToken)
+          .send(body);
+
+      async function chapterInWork() {
+        const work = await send("post", "/works", {
+          title: "Book One",
+          chronologicalOrder: 1,
+          releaseOrder: 1,
+        }).expect(201);
+        const chapter = await send(
+          "post",
+          `/works/${work.body.slug}/chapters`,
+          { title: "Chapter 1", sequenceNumber: 1 },
+        ).expect(201);
+        return { workSlug: work.body.slug as string, id: chapter.body.id };
+      }
+
+      it("refuses a chapter title over 200 characters or a position below 1 when creating", async () => {
+        const { workSlug } = await chapterInWork();
+
+        const res = await send("post", `/works/${workSlug}/chapters`, {
+          title: "x".repeat(201),
+          sequenceNumber: -1,
+        }).expect(400);
+
+        expect(res.body.message).toEqual([
+          "title must be shorter than or equal to 200 characters",
+          "sequenceNumber must not be less than 1",
+        ]);
+        expect(await prisma.chapter.count()).toBe(1);
+      });
+
+      it("refuses a chapter title over 200 characters or a position below 1 when updating", async () => {
+        const { id } = await chapterInWork();
+
+        const res = await send("patch", `/chapters/${id}`, {
+          title: "x".repeat(201),
+          sequenceNumber: -1,
+        }).expect(400);
+
+        expect(res.body.message).toEqual([
+          "title must be shorter than or equal to 200 characters",
+          "sequenceNumber must not be less than 1",
+        ]);
+        expect(
+          await prisma.chapter.findUniqueOrThrow({
+            where: { id },
+            select: { title: true, sequenceNumber: true },
+          }),
+        ).toEqual({ title: "Chapter 1", sequenceNumber: 1 });
+      });
+
+      it("accepts a 200-character chapter title at position 1", async () => {
+        const { workSlug, id } = await chapterInWork();
+        const title = "x".repeat(200);
+
+        await send("post", `/works/${workSlug}/chapters`, {
+          title,
+          sequenceNumber: 1,
+        }).expect(201);
+        await send("patch", `/chapters/${id}`, {
+          title,
+          sequenceNumber: 1,
+        }).expect(200);
+
+        expect(
+          await prisma.chapter.findMany({
+            select: { title: true, sequenceNumber: true },
+          }),
+        ).toEqual([
+          { title, sequenceNumber: 1 },
+          { title, sequenceNumber: 1 },
+        ]);
+      });
+    });
   });
 
   // -------------------------------------------------------------------------

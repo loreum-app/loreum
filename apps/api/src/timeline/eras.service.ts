@@ -9,12 +9,7 @@ import {
   AuditLedgerService,
   compareLockOrder,
 } from "../audit/audit-ledger.service";
-import {
-  lockRecord,
-  RecordSnapshot,
-  Tx,
-  lockRenamesShared,
-} from "../audit/record-snapshot";
+import { lockRecord, RecordSnapshot, Tx } from "../audit/record-snapshot";
 import { AuditContext } from "../audit/audit.types";
 import { CreateEraDto } from "./dto/create-era.dto";
 import { UpdateEraDto } from "./dto/update-era.dto";
@@ -136,8 +131,6 @@ export class ErasService {
 
   async delete(projectId: string, slug: string, audit?: AuditContext) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
-      // Changes several records a rename could rewrite; see lockRenamesShared.
-      await lockRenamesShared(tx, projectId);
       const era = await this.findBySlug(projectId, slug, tx);
       // The delete clears these events' era, so lock them first, before the
       // era (see compareLockOrder). An event that joins the era meanwhile
@@ -182,8 +175,6 @@ export class ErasService {
     audit?: AuditContext,
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      // Changes several records a rename could rewrite; see lockRenamesShared.
-      await lockRenamesShared(tx, projectId);
       const project = await tx.project.findUniqueOrThrow({
         where: { id: projectId },
         select: {

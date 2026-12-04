@@ -77,11 +77,11 @@ export default function ChangeHistoryDocsPage() {
       <Callout title="AI clients and history">
         Every write an AI client makes over{" "}
         <DocLink href="/docs/mcp">MCP</DocLink> is recorded the same way as
-        yours. A client with read-write access can also list the history and
-        undo an entry with the same rules as this page, and the changes one tool
-        call makes are one entry that one undo reverses. If you would rather an
-        assistant didn&apos;t edit your canon at all, connect it with read-only
-        access.
+        yours. Any client can list the history, and a client with read-write
+        access can undo an entry with the same rules as this page. The changes
+        one tool call makes are one entry that one undo reverses. If you would
+        rather an assistant didn&apos;t edit your canon at all, connect it with
+        read-only access.
       </Callout>
     </>
   );
