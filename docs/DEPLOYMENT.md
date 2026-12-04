@@ -102,6 +102,13 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 `prisma migrate deploy` applies every migration listed here. The other steps
 are manual.
 
+- **0.7.0:** Migration `20261211000000_ledger_batches` adds the `batch` and
+  `sequence` columns to `ledger_entries` and is additive. Filling `sequence`
+  for existing rows rewrites the table, which blocks writes to it while the
+  migration runs; at current sizes that takes moments. The shared types
+  changed, so build `@loreum/types` before the API and web app, and run
+  `prisma generate` before building the API. No new environment variables
+  or backfills.
 - **0.6.0:** Migration `20261210000000_entity_statuses` adds
   the `entity_statuses` table and is additive; the old `status` columns of
   `characters` and `organizations` stay. The shared types changed, so build

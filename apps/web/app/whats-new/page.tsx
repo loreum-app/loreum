@@ -4,6 +4,16 @@ import { SignalDot } from "@/components/signal-panel";
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.7.0",
+    date: "December 2026",
+    title: "AI clients can edit, undo, and batch changes",
+    highlights: [
+      "AI clients can edit and delete everything they can create, including eras, plotlines, works, chapters, scenes, lore categories, and tags",
+      "AI clients can list recent changes and undo them, with the same rules as the history page",
+      "AI clients can make many changes in one all-or-nothing step that one undo reverses",
+    ],
+  },
+  {
     version: "0.6.0",
     date: "December 2026",
     title: "Status changes on the timeline",
