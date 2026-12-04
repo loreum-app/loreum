@@ -50,6 +50,7 @@ import {
   LedgerModel,
   lockRecord,
   lockRenames,
+  lockRenamesShared,
   RecordSnapshot,
   restoreDeleted,
   restoreOutline,
@@ -173,17 +174,44 @@ export class AuditLedgerService {
   async transact<T>(
     audit: AuditContext | undefined,
     work: (tx: Tx, ledger: LedgerWriter) => Promise<T>,
+    options?: {
+      /**
+       * Take this project's rename lock in shared mode first. For writes that
+       * change several records a rename's reference rewrites could also
+       * change (see lockRenamesShared).
+       */
+      sharedRenameLock?: string;
+    },
   ): Promise<T> {
+    const shared = options?.sharedRenameLock;
     const batch = this.batches.getStore();
-    if (batch) return work(batch.tx, batch.ledger);
+    if (batch) {
+      if (shared) await lockRenamesShared(batch.tx, shared);
+      return work(batch.tx, batch.ledger);
+    }
 
     const touchedProjects = new Set<string>();
-    const result = await this.prisma.$transaction(
-      (tx) => work(tx, this.writer(tx, audit, touchedProjects, null)),
-      TRANSACTION_OPTIONS,
-    );
+    const result = await this.prisma.$transaction(async (tx) => {
+      if (shared) await lockRenamesShared(tx, shared);
+      return work(tx, this.writer(tx, audit, touchedProjects, null));
+    }, TRANSACTION_OPTIONS);
     for (const projectId of touchedProjects) this.schedulePrune(projectId);
     return result;
+  }
+
+  /**
+   * transact for a write that locks or updates several records a rename's
+   * reference rewrites could also change, such as moving an era with its
+   * events or deleting a work with its scenes. It takes the project's rename
+   * lock in shared mode first, so it never interleaves with a rename (see
+   * lockRenamesShared).
+   */
+  transactAcrossRecords<T>(
+    projectId: string,
+    audit: AuditContext | undefined,
+    work: (tx: Tx, ledger: LedgerWriter) => Promise<T>,
+  ): Promise<T> {
+    return this.transact(audit, work, { sharedRenameLock: projectId });
   }
 
   /**
@@ -194,18 +222,21 @@ export class AuditLedgerService {
    * nothing is saved. Resolves to work's result and the batch's history entry
    * (null when the batch changed nothing).
    *
-   * With lockRenames, the batch takes the project's rename lock first, so a
-   * rename inside it never waits for the lock while holding record locks.
-   * Callers set it when the work may rename a record whose references are
-   * rewritten; without it, batches and renames in a project don't queue
-   * behind each other, and a rename the caller didn't foresee takes the lock
-   * when it happens, as a single write does.
+   * renameLock says how the batch takes the project's rename lock before any
+   * write. "exclusive" is for work that may rename a record whose references
+   * are rewritten, so the rename never waits for the lock while holding
+   * record locks. "shared" is for work that changes several records: it
+   * doesn't wait for other shared holders, but it can't interleave with a
+   * rename that locks the same records in another order. "none" suits a
+   * single change; a service that changes several records takes the shared
+   * lock itself (see transact), and an unforeseen rename takes the lock when
+   * it happens, as a single write does.
    */
   async batch<T>(
     projectId: string,
     audit: AuditContext,
     work: () => Promise<T>,
-    options: { lockRenames: boolean },
+    options: { renameLock: "exclusive" | "shared" | "none" },
   ): Promise<{ result: T; historyEntryId: string | null }> {
     if (this.batches.getStore()) {
       throw new Error("A batch can't run inside another batch.");
@@ -213,10 +244,13 @@ export class AuditLedgerService {
     const touchedProjects = new Set<string>();
     const operation: BatchOperation = {
       id: undefined,
-      renameLocked: options.lockRenames,
+      renameLocked: options.renameLock === "exclusive",
     };
     const result = await this.prisma.runInSharedTransaction(async (tx) => {
-      if (options.lockRenames) await lockRenames(tx, projectId);
+      if (options.renameLock === "exclusive") await lockRenames(tx, projectId);
+      if (options.renameLock === "shared") {
+        await lockRenamesShared(tx, projectId);
+      }
       const ledger = this.writer(tx, audit, touchedProjects, operation);
       return this.batches.run({ tx, ledger }, work);
     }, BATCH_TRANSACTION_OPTIONS);

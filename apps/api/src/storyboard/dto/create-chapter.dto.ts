@@ -1,4 +1,4 @@
-import { IsString, IsOptional, IsInt, MinLength } from "class-validator";
+import { IsString, IsOptional, IsInt, MinLength, Min } from "class-validator";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import type { CreateChapterRequest } from "@loreum/types";
 
@@ -10,6 +10,7 @@ export class CreateChapterDto implements CreateChapterRequest {
 
   @ApiProperty({ example: 1 })
   @IsInt()
+  @Min(1)
   sequenceNumber!: number;
 
   @ApiPropertyOptional()

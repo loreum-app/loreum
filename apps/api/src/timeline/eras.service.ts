@@ -130,35 +130,39 @@ export class ErasService {
   }
 
   async delete(projectId: string, slug: string, audit?: AuditContext) {
-    await this.auditLedger.transact(audit, async (tx, ledger) => {
-      const era = await this.findBySlug(projectId, slug, tx);
-      // The delete clears these events' era, so lock them first, before the
-      // era (see compareLockOrder). An event that joins the era meanwhile
-      // waits on the era's lock and then finds the era gone.
-      for (const event of [...era.timelineEvents].sort((a, b) =>
-        compareLockOrder(
-          { targetModel: "TimelineEvent", targetId: a.id },
-          { targetModel: "TimelineEvent", targetId: b.id },
-        ),
-      )) {
-        await lockRecord(tx, {
+    await this.auditLedger.transactAcrossRecords(
+      projectId,
+      audit,
+      async (tx, ledger) => {
+        const era = await this.findBySlug(projectId, slug, tx);
+        // The delete clears these events' era, so lock them first, before the
+        // era (see compareLockOrder). An event that joins the era meanwhile
+        // waits on the era's lock and then finds the era gone.
+        for (const event of [...era.timelineEvents].sort((a, b) =>
+          compareLockOrder(
+            { targetModel: "TimelineEvent", targetId: a.id },
+            { targetModel: "TimelineEvent", targetId: b.id },
+          ),
+        )) {
+          await lockRecord(tx, {
+            projectId,
+            model: "TimelineEvent",
+            targetId: event.id,
+          });
+        }
+        const before = await ledger.capture(projectId, "Era", era.id, "delete");
+
+        await tx.era.delete({ where: { id: era.id } });
+
+        await ledger.record({
           projectId,
-          model: "TimelineEvent",
-          targetId: event.id,
+          operation: "DELETE",
+          model: "Era",
+          targetId: era.id,
+          before,
         });
-      }
-      const before = await ledger.capture(projectId, "Era", era.id, "delete");
-
-      await tx.era.delete({ where: { id: era.id } });
-
-      await ledger.record({
-        projectId,
-        operation: "DELETE",
-        model: "Era",
-        targetId: era.id,
-        before,
-      });
-    });
+      },
+    );
   }
 
   /**
@@ -174,116 +178,123 @@ export class ErasService {
     dto: ShiftEraDto,
     audit?: AuditContext,
   ) {
-    return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const project = await tx.project.findUniqueOrThrow({
-        where: { id: projectId },
-        select: {
-          timelineMode: true,
-          timelineLabelPrefix: true,
-          timelineLabelSuffix: true,
-          timelineBeforeZeroPrefix: true,
-          timelineBeforeZeroSuffix: true,
-        },
-      });
-      const mode = timelineMode(project.timelineMode);
-      assertShiftUnit(mode, dto);
-
-      const era = await this.findBySlug(projectId, slug, tx);
-      // Events are locked before their era (see compareLockOrder).
-      const eventsBefore = new Map<string, RecordSnapshot | null>();
-      const eventIds = era.timelineEvents
-        .map((e) => ({ targetModel: "TimelineEvent", targetId: e.id }))
-        .sort(compareLockOrder)
-        .map((ref) => ref.targetId);
-      for (const id of eventIds) {
-        eventsBefore.set(
-          id,
-          await ledger.capture(projectId, "TimelineEvent", id, "update"),
-        );
-      }
-      const eraBefore = await ledger.capture(
-        projectId,
-        "Era",
-        era.id,
-        "update",
-      );
-
-      const [current, events] = await Promise.all([
-        tx.era.findUniqueOrThrow({ where: { id: era.id } }),
-        tx.timelineEvent.findMany({
-          where: { eraId: era.id },
+    return this.auditLedger.transactAcrossRecords(
+      projectId,
+      audit,
+      async (tx, ledger) => {
+        const project = await tx.project.findUniqueOrThrow({
+          where: { id: projectId },
           select: {
-            id: true,
-            date: true,
-            endDate: true,
-            dateValue: true,
-            endDateValue: true,
+            timelineMode: true,
+            timelineLabelPrefix: true,
+            timelineLabelSuffix: true,
+            timelineBeforeZeroPrefix: true,
+            timelineBeforeZeroSuffix: true,
           },
-        }),
-      ]);
-      if (
-        events.length !== eventsBefore.size ||
-        events.some((event) => !eventsBefore.has(event.id))
-      ) {
-        throw new ConflictException(
-          "Events joined or left this era while it was being moved. Try again.",
-        );
-      }
+        });
+        const mode = timelineMode(project.timelineMode);
+        assertShiftUnit(mode, dto);
 
-      const shiftBound = (value: number) =>
-        dto.unit === "value"
-          ? roundCustomValue(value + dto.amount)
-          : shiftEraYear(value, dto.amount, dto.unit);
-      const moved = await tx.era.update({
-        where: { id: era.id },
-        data: {
-          startDate: shiftBound(current.startDate),
-          endDate: shiftBound(current.endDate),
-        },
-      });
-      const operationId = await ledger.record({
-        projectId,
-        operation: "UPDATE",
-        model: "Era",
-        targetId: era.id,
-        before: eraBefore,
-        opensOperation: true,
-      });
-
-      for (const event of events) {
-        const dates = shiftEventDates(
-          event,
-          dto.amount,
-          dto.unit,
-          calendarLabels(project),
+        const era = await this.findBySlug(projectId, slug, tx);
+        // Events are locked before their era (see compareLockOrder).
+        const eventsBefore = new Map<string, RecordSnapshot | null>();
+        const eventIds = era.timelineEvents
+          .map((e) => ({ targetModel: "TimelineEvent", targetId: e.id }))
+          .sort(compareLockOrder)
+          .map((ref) => ref.targetId);
+        for (const id of eventIds) {
+          eventsBefore.set(
+            id,
+            await ledger.capture(projectId, "TimelineEvent", id, "update"),
+          );
+        }
+        const eraBefore = await ledger.capture(
+          projectId,
+          "Era",
+          era.id,
+          "update",
         );
-        if (!dates) continue;
-        await tx.timelineEvent.update({ where: { id: event.id }, data: dates });
-        await ledger.record({
+
+        const [current, events] = await Promise.all([
+          tx.era.findUniqueOrThrow({ where: { id: era.id } }),
+          tx.timelineEvent.findMany({
+            where: { eraId: era.id },
+            select: {
+              id: true,
+              date: true,
+              endDate: true,
+              dateValue: true,
+              endDateValue: true,
+            },
+          }),
+        ]);
+        if (
+          events.length !== eventsBefore.size ||
+          events.some((event) => !eventsBefore.has(event.id))
+        ) {
+          throw new ConflictException(
+            "Events joined or left this era while it was being moved. Try again.",
+          );
+        }
+
+        const shiftBound = (value: number) =>
+          dto.unit === "value"
+            ? roundCustomValue(value + dto.amount)
+            : shiftEraYear(value, dto.amount, dto.unit);
+        const moved = await tx.era.update({
+          where: { id: era.id },
+          data: {
+            startDate: shiftBound(current.startDate),
+            endDate: shiftBound(current.endDate),
+          },
+        });
+        const operationId = await ledger.record({
           projectId,
           operation: "UPDATE",
-          model: "TimelineEvent",
-          targetId: event.id,
-          before: eventsBefore.get(event.id),
-          operationId,
+          model: "Era",
+          targetId: era.id,
+          before: eraBefore,
+          opensOperation: true,
         });
-      }
 
-      return {
-        era: moved,
-        events: await withDisplayNames(
-          tx,
-          projectId,
-          await tx.timelineEvent.findMany({
-            where: { eraId: era.id },
-            orderBy: { sortOrder: "asc" },
-            include: timelineEventInclude,
-          }),
-          { includeSecret: true },
-        ),
-        historyEntryId: ledger.entryIdFor("Era", era.id) ?? null,
-      };
-    });
+        for (const event of events) {
+          const dates = shiftEventDates(
+            event,
+            dto.amount,
+            dto.unit,
+            calendarLabels(project),
+          );
+          if (!dates) continue;
+          await tx.timelineEvent.update({
+            where: { id: event.id },
+            data: dates,
+          });
+          await ledger.record({
+            projectId,
+            operation: "UPDATE",
+            model: "TimelineEvent",
+            targetId: event.id,
+            before: eventsBefore.get(event.id),
+            operationId,
+          });
+        }
+
+        return {
+          era: moved,
+          events: await withDisplayNames(
+            tx,
+            projectId,
+            await tx.timelineEvent.findMany({
+              where: { eraId: era.id },
+              orderBy: { sortOrder: "asc" },
+              include: timelineEventInclude,
+            }),
+            { includeSecret: true },
+          ),
+          historyEntryId: ledger.entryIdFor("Era", era.id) ?? null,
+        };
+      },
+    );
   }
 }
 

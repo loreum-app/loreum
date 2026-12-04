@@ -1,4 +1,4 @@
-import { IsString, IsOptional, IsInt, MinLength } from "class-validator";
+import { IsString, IsOptional, IsInt, MinLength, Min } from "class-validator";
 import { ApiPropertyOptional } from "@nestjs/swagger";
 
 export class UpdateChapterDto {
@@ -11,6 +11,7 @@ export class UpdateChapterDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsInt()
+  @Min(1)
   sequenceNumber?: number;
 
   @ApiPropertyOptional()

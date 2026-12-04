@@ -309,49 +309,53 @@ export class TimelineService {
     id: string,
     audit?: AuditContext,
   ): Promise<{ historyEntryId: string | null }> {
-    return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const event = await this.findRow(projectId, id, tx);
-      const before = await ledger.capture(
-        projectId,
-        "TimelineEvent",
-        event.id,
-        "delete",
-      );
+    return this.auditLedger.transactAcrossRecords(
+      projectId,
+      audit,
+      async (tx, ledger) => {
+        const event = await this.findRow(projectId, id, tx);
+        const before = await ledger.capture(
+          projectId,
+          "TimelineEvent",
+          event.id,
+          "delete",
+        );
 
-      // Entity names whose period starts or ends at this event keep its
-      // date, so the period stays where it was. The foreign keys are then
-      // set to null by the delete; the snapshot's pointers relink them when
-      // the delete is undone, and the copied dates are ignored again.
-      await tx.entityName.updateMany({
-        where: { startEventId: event.id },
-        data: { startDate: event.date, startDateValue: event.dateValue },
-      });
-      await tx.entityName.updateMany({
-        where: { endEventId: event.id },
-        data: {
-          endDate: event.endDate ?? event.date,
-          endDateValue: event.endDateValue ?? event.dateValue,
-        },
-      });
+        // Entity names whose period starts or ends at this event keep its
+        // date, so the period stays where it was. The foreign keys are then
+        // set to null by the delete; the snapshot's pointers relink them when
+        // the delete is undone, and the copied dates are ignored again.
+        await tx.entityName.updateMany({
+          where: { startEventId: event.id },
+          data: { startDate: event.date, startDateValue: event.dateValue },
+        });
+        await tx.entityName.updateMany({
+          where: { endEventId: event.id },
+          data: {
+            endDate: event.endDate ?? event.date,
+            endDateValue: event.endDateValue ?? event.dateValue,
+          },
+        });
 
-      // Status changes at this event keep its start date in the same way and
-      // are marked as needing a new event until they get one.
-      await tx.entityStatus.updateMany({
-        where: { eventId: event.id },
-        data: { date: event.date, dateValue: event.dateValue },
-      });
+        // Status changes at this event keep its start date in the same way and
+        // are marked as needing a new event until they get one.
+        await tx.entityStatus.updateMany({
+          where: { eventId: event.id },
+          data: { date: event.date, dateValue: event.dateValue },
+        });
 
-      await tx.timelineEvent.delete({ where: { id: event.id } });
+        await tx.timelineEvent.delete({ where: { id: event.id } });
 
-      await ledger.record({
-        projectId,
-        operation: "DELETE",
-        model: "TimelineEvent",
-        targetId: event.id,
-        before,
-      });
-      return { historyEntryId: historyEntryId(ledger, event.id) };
-    });
+        await ledger.record({
+          projectId,
+          operation: "DELETE",
+          model: "TimelineEvent",
+          targetId: event.id,
+          before,
+        });
+        return { historyEntryId: historyEntryId(ledger, event.id) };
+      },
+    );
   }
 
   /**

@@ -167,6 +167,39 @@ describe("Storyboard (integration)", () => {
       expect(fullWork.body.chapters).toHaveLength(1);
       expect(fullWork.body.chapters[0]._count.scenes).toBe(1);
     });
+
+    it("refuses chapter and scene numbers below 1", async () => {
+      const work = await request(app.getHttpServer())
+        .post(`${base()}/works`)
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ title: "Book Zero", chronologicalOrder: 1, releaseOrder: 1 });
+
+      await request(app.getHttpServer())
+        .post(`${base()}/works/${work.body.slug}/chapters`)
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ title: "Prologue", sequenceNumber: 0 })
+        .expect(400);
+      const chapter = await request(app.getHttpServer())
+        .post(`${base()}/works/${work.body.slug}/chapters`)
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ title: "Prologue", sequenceNumber: 1 })
+        .expect(201);
+      await request(app.getHttpServer())
+        .post(`${base()}/scenes`)
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ chapterId: chapter.body.id, sequenceNumber: 0, title: "Dawn" })
+        .expect(400);
+      await request(app.getHttpServer())
+        .patch(`${base()}/chapters/${chapter.body.id}`)
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ sequenceNumber: 0 })
+        .expect(400);
+    });
   });
 
   // -------------------------------------------------------------------------

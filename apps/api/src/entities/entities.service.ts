@@ -794,25 +794,29 @@ export class EntitiesService {
   }
 
   async delete(projectId: string, slug: string, audit?: AuditContext) {
-    await this.auditLedger.transact(audit, async (tx, ledger) => {
-      const entity = await this.findBySlug(projectId, slug, tx);
-      const before = await ledger.capture(
-        projectId,
-        "Entity",
-        entity.id,
-        "delete",
-      );
+    await this.auditLedger.transactAcrossRecords(
+      projectId,
+      audit,
+      async (tx, ledger) => {
+        const entity = await this.findBySlug(projectId, slug, tx);
+        const before = await ledger.capture(
+          projectId,
+          "Entity",
+          entity.id,
+          "delete",
+        );
 
-      await tx.entity.delete({ where: { id: entity.id } });
+        await tx.entity.delete({ where: { id: entity.id } });
 
-      await ledger.record({
-        projectId,
-        operation: "DELETE",
-        model: "Entity",
-        targetId: entity.id,
-        before,
-      });
-    });
+        await ledger.record({
+          projectId,
+          operation: "DELETE",
+          model: "Entity",
+          targetId: entity.id,
+          before,
+        });
+      },
+    );
   }
 
   private async findMembership(

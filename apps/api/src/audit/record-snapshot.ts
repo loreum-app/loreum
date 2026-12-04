@@ -845,6 +845,21 @@ export async function lockRenames(tx: Tx, projectId: string): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
 }
 
+/**
+ * The rename lock in shared mode, for writes that lock or update several
+ * records that can hold [[links]] (or rows a rename's rewrites update).
+ * Shared holders never wait for each other, but they don't interleave with a
+ * rename, which locks the records it rewrites in its own order. Take it
+ * before locking any record.
+ */
+export async function lockRenamesShared(
+  tx: Tx,
+  projectId: string,
+): Promise<void> {
+  const key = `rename:${projectId}`;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${key}))`;
+}
+
 export async function lockRecord(tx: Tx, ref: RecordRef): Promise<void> {
   const key = `${ref.model}:${ref.projectId}:${ref.targetId}`;
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;

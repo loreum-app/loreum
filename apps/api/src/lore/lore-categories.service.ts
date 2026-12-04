@@ -135,25 +135,29 @@ export class LoreCategoriesService {
 
   /** Deletes a category; its articles stay and become uncategorized. */
   async delete(projectId: string, id: string, audit?: AuditContext) {
-    await this.auditLedger.transact(audit, async (tx, ledger) => {
-      await this.findOrThrow(tx, projectId, id);
-      const before = await ledger.capture(
-        projectId,
-        "LoreCategory",
-        id,
-        "delete",
-      );
-      // Removing a category changes the order a reorder undo would restore.
-      await lockCategoryOrder(tx, projectId);
-      await tx.loreCategory.delete({ where: { id } });
-      await ledger.record({
-        projectId,
-        operation: "DELETE",
-        model: "LoreCategory",
-        targetId: id,
-        before,
-      });
-    });
+    await this.auditLedger.transactAcrossRecords(
+      projectId,
+      audit,
+      async (tx, ledger) => {
+        await this.findOrThrow(tx, projectId, id);
+        const before = await ledger.capture(
+          projectId,
+          "LoreCategory",
+          id,
+          "delete",
+        );
+        // Removing a category changes the order a reorder undo would restore.
+        await lockCategoryOrder(tx, projectId);
+        await tx.loreCategory.delete({ where: { id } });
+        await ledger.record({
+          projectId,
+          operation: "DELETE",
+          model: "LoreCategory",
+          targetId: id,
+          before,
+        });
+      },
+    );
   }
 
   /**

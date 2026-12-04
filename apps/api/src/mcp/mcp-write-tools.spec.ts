@@ -8,6 +8,7 @@ import {
 } from "../test/helpers";
 import { FORMER_WRITE_TOOLS, TestMcpClient } from "../test/mcp-client";
 import { PrismaService } from "../prisma/prisma.service";
+import type { Prisma } from "../../generated/prisma/client";
 import { ProjectsService } from "../projects/projects.service";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 
@@ -522,6 +523,67 @@ describe("MCP write, delete, and history tools (integration)", () => {
       });
     });
 
+    it("names the whole list, without an index, when the list itself is invalid", async () => {
+      const error = await refused("tags", {
+        create: Array.from({ length: 101 }, (_, i) => ({ name: `tag-${i}` })),
+      });
+
+      expect(error).toEqual({
+        error:
+          "create failed, so nothing was saved: Too big: expected array to have <=100 items",
+        failed: { list: "create" },
+      });
+    });
+
+    it("refuses an unknown field inside a nested object of an item", async () => {
+      const error = await refused("entities", {
+        create: [
+          {
+            type: "CHARACTER",
+            name: "Ilsa",
+            names: [{ name: "The Pilot", nickname: true }],
+          },
+        ],
+      });
+
+      expect(error).toEqual({
+        error:
+          'create[0] failed, so nothing was saved: names.0: unknown field "nickname"',
+        failed: { list: "create", index: 0 },
+      });
+      expect(await entities()).toEqual([]);
+    });
+
+    it("refuses an empty world setting instead of recording a change of nothing", async () => {
+      const before = await historyEntries();
+
+      expect(await refused("world", { project: {} })).toEqual({
+        error: "project failed, so nothing was saved: send at least one field",
+        failed: { list: "project" },
+      });
+      expect(await historyEntries()).toEqual(before);
+    });
+
+    it("numbers chapters and scenes from 1", async () => {
+      await rw.run("create_work", { title: "The Drowned Road" });
+
+      const error = await refused("story", {
+        create_chapters: [
+          {
+            workSlug: "the-drowned-road",
+            title: "Low Tide",
+            sequenceNumber: 0,
+          },
+        ],
+      });
+
+      expect(error).toEqual({
+        error:
+          "create_chapters[0] failed, so nothing was saved: sequenceNumber: Too small: expected number to be >=1",
+        failed: { list: "create_chapters", index: 0 },
+      });
+    });
+
     it("refuses more than 100 changes across all lists of one call", async () => {
       const error = await refused("tags", {
         create: Array.from({ length: 100 }, (_, i) => ({ name: `tag-${i}` })),
@@ -604,6 +666,78 @@ describe("MCP write, delete, and history tools (integration)", () => {
         );
       });
 
+      it("accepts a name that a later item gives to another record", async () => {
+        await rw.run("create_tag", { name: "a" });
+        await rw.run("create_tag", { name: "b" });
+
+        await write("tags", {
+          update: [
+            { tag: "a", name: "tmp" },
+            { tag: "b", name: "a" },
+            { tag: "a", color: "#ff0000" },
+          ],
+        });
+
+        expect(
+          await prisma.tag.findMany({
+            where: { projectId },
+            orderBy: { name: "asc" },
+            select: { name: true, color: true },
+          }),
+        ).toEqual([
+          { name: "a", color: "#ff0000" },
+          { name: "tmp", color: null },
+        ]);
+      });
+
+      it("edits the record that holds a slug now, after two renames swap it", async () => {
+        const han = await rw.run<{ id: string }>("create_entity", {
+          type: "CHARACTER",
+          name: "Han",
+        });
+        const leia = await rw.run<{ id: string }>("create_entity", {
+          type: "CHARACTER",
+          name: "Leia",
+        });
+
+        await write("entities", {
+          update: [
+            { entitySlug: "han", name: "Solo" },
+            { entitySlug: "leia", name: "Han" },
+            { entitySlug: "han", summary: "Once Leia" },
+          ],
+        });
+
+        expect(
+          await prisma.entity.findMany({
+            where: { projectId },
+            orderBy: { name: "asc" },
+            select: { id: true, name: true, summary: true },
+          }),
+        ).toEqual([
+          { id: leia.data.id, name: "Han", summary: "Once Leia" },
+          { id: han.data.id, name: "Solo", summary: null },
+        ]);
+      });
+
+      it("names the latest name after a chain of renames", async () => {
+        await rw.run("create_tag", { name: "a" });
+
+        const error = await refused("tags", {
+          update: [
+            { tag: "a", name: "b" },
+            { tag: "b", name: "c" },
+            { tag: "a", color: "#ff0000" },
+          ],
+        });
+
+        expect(error).toEqual({
+          error:
+            'update[2] failed, so nothing was saved: Tag "a" was renamed to "c" earlier in this call; use "c".',
+          failed: { list: "update", index: 2 },
+        });
+      });
+
       it("accepts the new slug of a record the call renamed", async () => {
         await rw.run("create_era", {
           name: "Dawn",
@@ -671,8 +805,15 @@ describe("MCP write, delete, and history tools (integration)", () => {
     });
 
     describe("the world's rename lock", () => {
-      /** Holds the world's rename lock until release() is called. */
-      async function holdRenameLock() {
+      /**
+       * Holds the world's rename lock until release() is called: exclusive,
+       * as a rename takes it, or shared, as other multi-record writes do.
+       * then() runs inside the holding transaction before it waits.
+       */
+      async function holdRenameLock(
+        mode: "exclusive" | "shared" = "exclusive",
+        then?: (tx: Prisma.TransactionClient) => Promise<void>,
+      ) {
         let release!: () => void;
         const released = new Promise<void>((r) => (release = r));
         let locked!: () => void;
@@ -680,7 +821,12 @@ describe("MCP write, delete, and history tools (integration)", () => {
         const holder = prisma.$transaction(
           async (tx) => {
             const key = `rename:${projectId}`;
-            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+            if (mode === "exclusive") {
+              await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+            } else {
+              await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${key}))`;
+            }
+            await then?.(tx);
             locked();
             await released;
           },
@@ -690,7 +836,117 @@ describe("MCP write, delete, and history tools (integration)", () => {
         return { release, holder };
       }
 
-      it("lets writes that rename nothing run while a rename holds the lock", async () => {
+      /** Locks a record as the ledger does before changing it. */
+      const lockEntity = (tx: Prisma.TransactionClient, id: string) => {
+        const key = `Entity:${projectId}:${id}`;
+        return tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+      };
+
+      /** Resolves once another session is waiting for a lock. */
+      async function someoneWaits() {
+        for (let i = 0; i < 200; i++) {
+          const [row] = await prisma.$queryRaw<{ waiting: bigint }[]>`
+            SELECT count(*) AS waiting FROM pg_locks
+            WHERE locktype = 'advisory' AND NOT granted`;
+          if ((row?.waiting ?? 0n) > 0n) return;
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        throw new Error("No session started waiting for a lock.");
+      }
+
+      it("doesn't deadlock a call that renames nothing against a rename rewriting the same records", async () => {
+        const ilsa = await rw.run<{ id: string }>("create_entity", {
+          type: "CHARACTER",
+          name: "Ilsa",
+        });
+        const oren = await rw.run<{ id: string }>("create_entity", {
+          type: "CHARACTER",
+          name: "Oren",
+        });
+        let goOn!: () => void;
+        const callIsWaiting = new Promise<void>((r) => (goOn = r));
+        let orenLocked!: () => void;
+        const renameStarted = new Promise<void>((r) => (orenLocked = r));
+        // A rename: it holds the rename lock, locks Oren to rewrite his text,
+        // and then locks Ilsa, as rewriting references in her text would.
+        const rename = prisma.$transaction(
+          async (tx) => {
+            const key = `rename:${projectId}`;
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+            await lockEntity(tx, oren.data.id);
+            orenLocked();
+            await callIsWaiting;
+            await lockEntity(tx, ilsa.data.id);
+          },
+          { timeout: 20_000 },
+        );
+        await renameStarted;
+
+        const call = rw.call("entities", {
+          update: [
+            { entitySlug: "ilsa", summary: "A pilot" },
+            { entitySlug: "oren", summary: "A smuggler" },
+          ],
+        });
+        await someoneWaits();
+        goOn();
+
+        await expect(rename).resolves.toBeUndefined();
+        const res = await call;
+        expect(res.ok, res.text).toBe(true);
+        expect((await entities()).map((e) => [e.name, e.summary])).toEqual([
+          ["Ilsa", "A pilot"],
+          ["Oren", "A smuggler"],
+        ]);
+      });
+
+      it("lets two calls that rename nothing run at once", async () => {
+        await rw.run("create_entity", { type: "CHARACTER", name: "Ilsa" });
+        await rw.run("create_entity", { type: "CHARACTER", name: "Oren" });
+        // Another multi-record write holds the lock in shared mode.
+        const other = await holdRenameLock("shared");
+        try {
+          await write("entities", {
+            update: [
+              { entitySlug: "ilsa", summary: "A pilot" },
+              { entitySlug: "oren", summary: "A smuggler" },
+            ],
+          });
+        } finally {
+          other.release();
+          await other.holder;
+        }
+      });
+
+      it("makes an era shift wait while a rename holds the lock", async () => {
+        await rw.run("create_era", {
+          name: "Dawn",
+          startDate: 100,
+          endDate: 200,
+        });
+        await rw.run("create_timeline_event", {
+          name: "Founding",
+          date: "150",
+          eraSlug: "dawn",
+        });
+        const lock = await holdRenameLock();
+        let done = false;
+        const shift = rw
+          .call("timeline", {
+            shift_eras: [{ eraSlug: "dawn", amount: 10, unit: "year" }],
+          })
+          .then((res) => {
+            done = true;
+            return res;
+          });
+        await someoneWaits();
+        expect(done).toBe(false);
+        lock.release();
+        await lock.holder;
+        expect((await shift).ok).toBe(true);
+      });
+
+      it("lets single writes that rename nothing run while a rename holds the lock", async () => {
         await rw.run("create_entity", { type: "CHARACTER", name: "Ilsa" });
         const lock = await holdRenameLock();
         try {

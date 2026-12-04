@@ -218,7 +218,7 @@ export function registerStoryboardTools(
     "create_plot_point",
     {
       description:
-        "Add a beat to a plotline at a sequence position. Optionally link a scene, timeline event, or focal entity.",
+        "Add a beat to a plotline at a sequence position. Plot points are numbered from 1; leave sequenceNumber out to add the beat at the end. Optionally link a scene, timeline event, or focal entity.",
       references: "PlotPoint",
       input: z.object({
         plotlineSlug: slugArg("plotline"),
@@ -259,7 +259,7 @@ export function registerStoryboardTools(
     "update_plot_point",
     {
       description:
-        "Partially update a plot point. Pass null for sceneId/timelineEventId to unlink.",
+        "Partially update a plot point. Plot points are numbered from 1; sequenceNumber changes only this point's number, so use reorder_plot_points to put a whole plotline in a new order. Pass null for sceneId/timelineEventId to unlink.",
       references: "PlotPoint",
       input: z.object({
         plotPointId: idArg("plot point"),
@@ -393,7 +393,7 @@ export function registerStoryboardTools(
       input: z.object({
         workSlug: slugArg("work"),
         title: z.string().min(1).max(200),
-        sequenceNumber: z.number().int().min(0).optional(),
+        sequenceNumber: z.number().int().min(1).optional(),
         notes: z.string().optional(),
       }),
     },
@@ -417,12 +417,12 @@ export function registerStoryboardTools(
     "update_chapter",
     {
       description:
-        "Partially update a chapter's title, notes, or sequenceNumber. sequenceNumber changes only this chapter's position number; the other chapters keep theirs, so use reorder_chapters to put a whole work in a new order. Pass null for notes to clear them.",
+        "Partially update a chapter's title, notes, or sequenceNumber. Chapters are numbered from 1. sequenceNumber changes only this chapter's position number; the other chapters keep theirs, so use reorder_chapters to put a whole work in a new order. Pass null for notes to clear them.",
       references: "Chapter",
       input: z.object({
         chapterId: idArg("chapter (from get_work)"),
         title: z.string().min(1).max(200).optional(),
-        sequenceNumber: z.number().int().min(0).optional(),
+        sequenceNumber: z.number().int().min(1).optional(),
         notes: z.string().nullable().optional(),
       }),
     },
@@ -461,7 +461,7 @@ export function registerStoryboardTools(
       input: z.object({
         chapterId: idArg("chapter (from get_work)"),
         title: z.string().max(200).optional(),
-        sequenceNumber: z.number().int().min(0).optional(),
+        sequenceNumber: z.number().int().min(1).optional(),
         description: z
           .string()
           .optional()
@@ -505,12 +505,12 @@ export function registerStoryboardTools(
     "update_scene",
     {
       description:
-        "Partially update a scene's outline and draft status. Passing content replaces the whole prose; prefer write_manuscripts for prose. Pass null to unlink plotline/POV/location/event.",
+        "Partially update a scene's outline and draft status. Scenes are numbered from 1. Passing content replaces the whole prose; prefer write_manuscripts for prose. Pass null to unlink plotline/POV/location/event.",
       references: "Scene",
       input: z.object({
         sceneId: idArg("scene"),
         title: z.string().max(200).nullable().optional(),
-        sequenceNumber: z.number().int().min(0).optional(),
+        sequenceNumber: z.number().int().min(1).optional(),
         description: z.string().nullable().optional(),
         content: z.string().max(MANUSCRIPT_WRITE_MAX).nullable().optional(),
         draftStatus: draftStatusArg.optional(),

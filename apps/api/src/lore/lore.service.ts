@@ -339,25 +339,29 @@ export class LoreService {
   }
 
   async delete(projectId: string, slug: string, audit?: AuditContext) {
-    await this.auditLedger.transact(audit, async (tx, ledger) => {
-      const article = await this.findRow(projectId, slug, tx);
-      const before = await ledger.capture(
-        projectId,
-        "LoreArticle",
-        article.id,
-        "delete",
-      );
+    await this.auditLedger.transactAcrossRecords(
+      projectId,
+      audit,
+      async (tx, ledger) => {
+        const article = await this.findRow(projectId, slug, tx);
+        const before = await ledger.capture(
+          projectId,
+          "LoreArticle",
+          article.id,
+          "delete",
+        );
 
-      await tx.loreArticle.delete({ where: { id: article.id } });
+        await tx.loreArticle.delete({ where: { id: article.id } });
 
-      await ledger.record({
-        projectId,
-        operation: "DELETE",
-        model: "LoreArticle",
-        targetId: article.id,
-        before,
-      });
-    });
+        await ledger.record({
+          projectId,
+          operation: "DELETE",
+          model: "LoreArticle",
+          targetId: article.id,
+          before,
+        });
+      },
+    );
   }
 
   /** Resolve tag names to ids, creating tags that do not exist yet. */

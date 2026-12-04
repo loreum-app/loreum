@@ -447,7 +447,7 @@ const ITEM_FIELDS: (keyof DeleteItem)[] = [
 const RUN_NOTE = `Everything in one call is one change: either all of it is saved or, when anything fails, none of it is, and it is one entry in the world's history, so undo_change with the returned historyEntryId undoes all of it. One call makes at most ${MAX_ITEMS} changes across all its lists.`;
 
 const ERROR_NOTE =
-  'A refused call returns {error, failed}: error reads "<list>[<index>] failed, so nothing was saved: <reason>", and failed is {list, index}; index starts at 0 and is left out for single objects and for problems with the call as a whole.';
+  'A refused call returns {error, failed}. error reads "<where> failed, so nothing was saved: <reason>". For one item, <where> is "<list>[<index>]" and failed is {list, index}, with index from 0. For a whole list (such as one with too many items) or a single object, <where> is the list\'s name and failed is {list}. For the call as a whole, <where> is the tool\'s name and failed is left out.';
 
 const DELETE_DESCRIPTION = `Delete records of any kind, 1 to ${MAX_ITEMS} in one call. Confirm with the user before deleting. Each item names its kind and the record:
 - entity (slug): also removes its relationships, tag links, gallery, other names, memberships, and links to events, lore, plot points, and scenes; child organizations become top-level.
@@ -524,9 +524,14 @@ function referencedValues(args: Record<string, unknown>, fields: string[]) {
 /**
  * Runs a call's items in order as one ledger batch: one transaction, one
  * history operation that undo_change reverses whole, and the ledger's limits
- * on batches. Nothing is saved when an item fails. The world's rename lock
- * is taken only when an item may rename a record whose references are
- * rewritten, so other writes to the world don't queue behind each other.
+ * on batches. Nothing is saved when an item fails.
+ *
+ * The world's rename lock: exclusive when an item may rename a record whose
+ * references are rewritten; shared when the call makes two or more changes,
+ * so it can't lock records in an order that deadlocks with a rename's
+ * rewrites, while other such calls don't wait for it; none for a single
+ * change, whose service takes the shared lock itself when it changes several
+ * records.
  */
 async function runPlan(
   plan: Planned[],
@@ -534,15 +539,34 @@ async function runPlan(
   ctx: McpAuthContext,
   logger: Logger,
 ) {
-  const lockRenames = plan.some((step) =>
+  const renames = plan.some((step) =>
     step.items.some(
       (item) =>
         item.step?.renameField !== undefined &&
         item.args[item.step.renameField] !== undefined,
     ),
   );
-  // Old slug or name to new, per kind, for renames made earlier in the call.
+  const changes = plan.reduce((n, step) => n + step.items.length, 0);
+  const renameLock = renames ? "exclusive" : changes > 1 ? "shared" : "none";
+  // A slug or name a record had before an earlier item renamed it, mapped to
+  // that record's current one, per kind.
   const renamed = new Map<string, string>();
+  const recordRename = (kind: RenamedKind, from: string, to: string) => {
+    const prefix = `${kind}:`;
+    // The new name belongs to this record now, even if it was another
+    // record's old name.
+    renamed.delete(prefix + matchKey(kind, to));
+    // Earlier names of this record now lead to its newest one.
+    for (const [key, current] of renamed) {
+      if (
+        key.startsWith(prefix) &&
+        matchKey(kind, current) === matchKey(kind, from)
+      ) {
+        renamed.set(key, to);
+      }
+    }
+    renamed.set(prefix + matchKey(kind, from), to);
+  };
 
   const { result: outputs, historyEntryId } = await ledger.batch(
     ctx.projectId,
@@ -571,24 +595,19 @@ async function runPlan(
             throw itemRefused(step, index, toolErrorMessage(err, logger));
           }
           results.push(output);
-          const renames = item.step?.renames;
-          if (renames) {
-            const from = item.args[renames.from];
+          const rename = item.step?.renames;
+          if (rename) {
+            const from = item.args[rename.from];
             const to =
-              "result" in renames.to
-                ? (output as Record<string, unknown> | null)?.[
-                    renames.to.result
-                  ]
-                : item.args[renames.to.arg];
+              "result" in rename.to
+                ? (output as Record<string, unknown> | null)?.[rename.to.result]
+                : item.args[rename.to.arg];
             if (
               typeof from === "string" &&
               typeof to === "string" &&
-              matchKey(renames.kind, from) !== matchKey(renames.kind, to)
+              matchKey(rename.kind, from) !== matchKey(rename.kind, to)
             ) {
-              renamed.set(
-                `${renames.kind}:${matchKey(renames.kind, from)}`,
-                to,
-              );
+              recordRename(rename.kind, from, to);
             }
           }
         }
@@ -596,7 +615,7 @@ async function runPlan(
       }
       return done;
     },
-    { lockRenames },
+    { renameLock },
   );
 
   // Committed: add the reference report to each result that writes text.
@@ -633,8 +652,27 @@ function parseCall<S extends z.ZodType>(
   args: unknown,
   single: (list: string) => boolean,
 ): z.infer<S> {
-  const parsed = schema.safeParse(args ?? {});
-  if (parsed.success) return parsed.data;
+  const raw = args ?? {};
+  const parsed = schema.safeParse(raw);
+  if (parsed.success) {
+    // zod drops unknown keys of nested objects, such as an entry of an
+    // entity's names; refuse them too rather than lose them silently.
+    const dropped = droppedKey(raw, parsed.data, []);
+    if (dropped) {
+      const { path, key } = dropped;
+      const problem = (skip: number) => {
+        const at = path.slice(skip).join(".");
+        return `${at ? `${at}: ` : ""}unknown field "${key}"`;
+      };
+      const [list, index] = path;
+      if (typeof list !== "string") throw new CallRefused(tool, problem(0));
+      if (single(list) || typeof index !== "number") {
+        return refuse(list, { list }, problem(1));
+      }
+      return refuse(`${list}[${index}]`, { list, index }, problem(2));
+    }
+    return parsed.data;
+  }
   const issues = parsed.error.issues;
   const first = issues[0]!;
   const [list, index] = first.path;
@@ -647,6 +685,36 @@ function parseCall<S extends z.ZodType>(
   }
   const own = issues.filter((i) => i.path[0] === list && i.path[1] === index);
   return refuse(`${list}[${index}]`, { list, index }, describeIssues(own, 2));
+}
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * The first key that the raw arguments have and the parsed ones lost, with
+ * the path to the object that held it. Schemas here don't transform values,
+ * so a key missing after parsing is one the schema didn't know.
+ */
+function droppedKey(
+  raw: unknown,
+  parsed: unknown,
+  path: (string | number)[],
+): { path: (string | number)[]; key: string } | null {
+  if (Array.isArray(raw) && Array.isArray(parsed)) {
+    for (const [index, item] of raw.entries()) {
+      const found = droppedKey(item, parsed[index], [...path, index]);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (!isPlainObject(raw) || !isPlainObject(parsed)) return null;
+  for (const [key, value] of Object.entries(raw)) {
+    if (value === undefined) continue;
+    if (!(key in parsed)) return { path, key };
+    const found = droppedKey(value, parsed[key], [...path, key]);
+    if (found) return found;
+  }
+  return null;
 }
 
 function refuse(
@@ -749,6 +817,16 @@ export function registerWriteTools(
                 : (args[step.key] as Record<string, unknown>[])
               ).map((item) => ({ operation, args: item, step })),
             }));
+          const empty = plan.find(
+            (step) =>
+              step.single &&
+              Object.values(step.items[0]!.args).every((v) => v === undefined),
+          );
+          if (empty) {
+            throw new CallRefused(empty.list, "send at least one field", {
+              list: empty.list,
+            });
+          }
           if (!plan.length) {
             throw new CallRefused(
               tool.name,
