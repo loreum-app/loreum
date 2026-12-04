@@ -89,7 +89,7 @@ export function registerRelationshipTools(
     {
       title: "Delete relationship",
       description:
-        "Remove a relationship. The entities themselves are untouched.",
+        "Delete a relationship. The entities themselves are kept. The delete is recorded in the world's history, and undo_change restores the relationship. Confirm with the user before deleting.",
       access: "write",
       destructive: true,
       idempotent: true,

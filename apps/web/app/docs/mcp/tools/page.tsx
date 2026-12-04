@@ -35,10 +35,32 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         summary: "Every tag in the world.",
       },
       {
+        name: "create_tag",
+        access: "write",
+        summary: "Create a tag with an optional colour.",
+      },
+      {
+        name: "update_tag",
+        access: "write",
+        summary: "Rename a tag or change its colour.",
+      },
+      {
+        name: "delete_tag",
+        access: "write",
+        summary:
+          "Delete a tag. It is removed from every entity and article that has it. Marked destructive.",
+      },
+      {
         name: "update_project",
         access: "write",
         summary:
           "Change the world's name, description, or visibility. Clients are told to confirm before making a world public.",
+      },
+      {
+        name: "update_world_credit",
+        access: "write",
+        summary:
+          "Set who the world's public pages credit: nobody, the owner's profile, or a custom name and link. Clients are told to confirm first.",
       },
     ],
   },
@@ -74,6 +96,16 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         access: "write",
         summary:
           "Delete an entity with its relationships, tag links, and timeline and lore links. Marked destructive.",
+      },
+      {
+        name: "add_org_member",
+        access: "write",
+        summary: "Add a character to an organization, with an optional role.",
+      },
+      {
+        name: "remove_org_member",
+        access: "write",
+        summary: "Take a character out of an organization. Marked destructive.",
       },
       {
         name: "get_entity_field_schema",
@@ -134,6 +166,12 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         summary: "Custom item types and their field schemas.",
       },
       {
+        name: "get_built_in_types",
+        access: "read",
+        summary:
+          "The built-in character, location, and organization types with the icon colour chosen for each.",
+      },
+      {
         name: "create_entity_type",
         access: "write",
         summary:
@@ -144,6 +182,12 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         access: "write",
         summary:
           "Rename a custom type or change its description, icon, colour, or fields.",
+      },
+      {
+        name: "update_built_in_type_color",
+        access: "write",
+        summary:
+          "Choose the icon colour of a built-in type, or restore its default look.",
       },
       {
         name: "get_entity_type_deletion_impact",
@@ -230,6 +274,24 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         summary: "Add a named period.",
       },
       {
+        name: "update_era",
+        access: "write",
+        summary:
+          "Change an era's name, description, colour, bounds, or order. Its events stay where they are.",
+      },
+      {
+        name: "shift_era",
+        access: "write",
+        summary:
+          "Move an era and every event in it by the same amount, as one undoable change.",
+      },
+      {
+        name: "delete_era",
+        access: "write",
+        summary:
+          "Delete an era. Its events are kept and no longer belong to an era. Marked destructive.",
+      },
+      {
         name: "update_timeline_config",
         access: "write",
         summary:
@@ -260,6 +322,11 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
           "The lore categories in index order, with how many articles each holds.",
       },
       {
+        name: "create_lore_category",
+        access: "write",
+        summary: "Create an empty category at the end of the lore index.",
+      },
+      {
         name: "create_lore_article",
         access: "write",
         summary:
@@ -280,6 +347,12 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "reorder_lore_categories",
         access: "write",
         summary: "Set the order of categories in the lore index.",
+      },
+      {
+        name: "delete_lore_category",
+        access: "write",
+        summary:
+          "Delete a category. Its articles are kept and become uncategorized. Marked destructive.",
       },
       {
         name: "delete_lore_article",
@@ -327,6 +400,18 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         summary: "Create a plotline, optionally nested under another.",
       },
       {
+        name: "update_plotline",
+        access: "write",
+        summary:
+          "Change a plotline's name, description, or thematic statement.",
+      },
+      {
+        name: "delete_plotline",
+        access: "write",
+        summary:
+          "Delete a plotline with its plot points. Subplots become top-level plotlines. Marked destructive.",
+      },
+      {
         name: "create_plot_point",
         access: "write",
         summary:
@@ -338,14 +423,41 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         summary: "Change the fields you pass on a plot point.",
       },
       {
+        name: "delete_plot_point",
+        access: "write",
+        summary: "Delete a plot point. Marked destructive.",
+      },
+      {
         name: "create_work",
         access: "write",
         summary: "Create a book, screenplay, campaign, or other work.",
       },
       {
+        name: "update_work",
+        access: "write",
+        summary:
+          "Change a work's title, synopsis, or status, or publish its manuscript.",
+      },
+      {
+        name: "delete_work",
+        access: "write",
+        summary:
+          "Delete a work with its chapters and scenes. Marked destructive.",
+      },
+      {
         name: "create_chapter",
         access: "write",
         summary: "Add a chapter to a work.",
+      },
+      {
+        name: "update_chapter",
+        access: "write",
+        summary: "Change a chapter's title, number, or notes.",
+      },
+      {
+        name: "delete_chapter",
+        access: "write",
+        summary: "Delete a chapter with its scenes. Marked destructive.",
       },
       {
         name: "create_scene",
@@ -358,6 +470,11 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         access: "write",
         summary:
           "Change a scene's outline or draft status. Sending prose replaces the whole text, so clients read it first.",
+      },
+      {
+        name: "delete_scene",
+        access: "write",
+        summary: "Delete a scene with its prose. Marked destructive.",
       },
       {
         name: "write_scene_manuscript",
@@ -398,6 +515,30 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "update_style_guide",
         access: "write",
         summary: "Change only the style guide fields you pass.",
+      },
+    ],
+  },
+  {
+    id: "history",
+    title: "History and batches",
+    tools: [
+      {
+        name: "list_history",
+        access: "read",
+        summary:
+          "Recent changes to the world, newest first: who made each one, when, and what changed. Filters to one record and pages. Only read-write connections see it, because history holds secrets and notes.",
+      },
+      {
+        name: "undo_change",
+        access: "write",
+        summary:
+          "Undo one history entry, as the history page does, with the same rules: a change made to the record afterwards has to be undone first. Undoing a batch undoes all of it.",
+      },
+      {
+        name: "batch",
+        access: "write",
+        summary:
+          "Run up to 100 write tool calls in order as one change. Either all of them are saved or none are, and one undo reverses the whole batch. A later call can use a slug or id that an earlier call returned.",
       },
     ],
   },
@@ -447,7 +588,7 @@ export default function McpToolsDocsPage() {
       <PageHeader
         eyebrow="AI & integrations"
         title="MCP tool reference"
-        lede={`The MCP server offers ${total} tools: ${total - writes} that read and ${writes} that write. Read-only connections never see the write tools.`}
+        lede={`The MCP server offers ${total} tools: ${total - writes} that read and ${writes} that write. Read-only connections never see the write tools or the change history.`}
       />
 
       <P>

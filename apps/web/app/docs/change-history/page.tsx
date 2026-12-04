@@ -1,6 +1,7 @@
 import { PageHeader } from "@/components/page-header";
 import {
   Callout,
+  Code,
   DefinitionTable,
   DocLink,
   H2,
@@ -77,8 +78,11 @@ export default function ChangeHistoryDocsPage() {
       <Callout title="AI clients and history">
         Every write an AI client makes over{" "}
         <DocLink href="/docs/mcp">MCP</DocLink> is recorded the same way as
-        yours. If you would rather an assistant didn&apos;t edit your canon at
-        all, connect it with read-only access.
+        yours. A client with read-write access can also list the history and
+        undo an entry with the same rules as this page, and a set of changes it
+        makes with the <Code>batch</Code> tool is one entry that one undo
+        reverses. If you would rather an assistant didn&apos;t edit your canon
+        at all, connect it with read-only access.
       </Callout>
     </>
   );

@@ -12,7 +12,13 @@ import { fieldDefinitionSchema } from "./entity.tools";
 import { TagsService } from "../../tags/tags.service";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import { auditContextFromMcp } from "../../audit/audit.types";
-import { ToolRegistrar, limitArg, typeName } from "../tool-utils";
+import { isURL } from "class-validator";
+import {
+  CREDIT_NAME_MAX,
+  HTTP_URL,
+  URL_MAX,
+} from "../../profiles/profile-rules";
+import { ToolRegistrar, limitArg, textResult, typeName } from "../tool-utils";
 
 export function registerProjectTools(
   reg: ToolRegistrar,
@@ -120,6 +126,56 @@ const typeFieldSchemaArg = z
     "The type's fields, in display order. Replaces the whole schema when given.",
   );
 
+const tagName = z.string().min(1).max(50);
+
+const tagColorArg = z.string().max(20).describe("Hex color, e.g. #3b82f6");
+
+/** A credit string as UpdateWorldCreditDto stores it: trimmed, blank as null. */
+const trimToNull = (value: string | null | undefined) => value?.trim() || null;
+
+/** Mirrors UpdateWorldCreditDto's rules. */
+const worldCreditInput = z
+  .object({
+    kind: z.enum(["NONE", "PROFILE", "CUSTOM"]),
+    name: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        `The credited name, required for CUSTOM (at most ${CREDIT_NAME_MAX} characters)`,
+      ),
+    url: z
+      .string()
+      .nullable()
+      .optional()
+      .describe("Optional http or https link for a CUSTOM credit"),
+  })
+  .superRefine((credit, issues) => {
+    if (credit.kind !== "CUSTOM") return;
+    const name = trimToNull(credit.name);
+    const url = trimToNull(credit.url);
+    if (!name) {
+      issues.addIssue({
+        code: "custom",
+        path: ["name"],
+        message: "A custom credit needs a name",
+      });
+    } else if (name.length > CREDIT_NAME_MAX) {
+      issues.addIssue({
+        code: "custom",
+        path: ["name"],
+        message: `A credit name can be at most ${CREDIT_NAME_MAX} characters`,
+      });
+    }
+    if (url && (url.length > URL_MAX || !isURL(url, HTTP_URL))) {
+      issues.addIssue({
+        code: "custom",
+        path: ["url"],
+        message: "The credit link must be an http or https URL",
+      });
+    }
+  });
+
 /**
  * World-settings writes. Registered after the ChatGPT connector tools so that
  * `search`/`fetch` keep their place right behind the orientation tools.
@@ -131,6 +187,7 @@ export function registerProjectWriteTools(
     projects: ProjectsService;
     entityTypes: EntityTypesService;
     builtInTypes: BuiltInTypesService;
+    tags: TagsService;
   },
 ) {
   reg.tool(
@@ -228,7 +285,7 @@ export function registerProjectWriteTools(
     {
       title: "Delete a custom entity type",
       description:
-        "Delete a custom entity type. If it still holds entities you must say what happens to them: entities='move' with moveTo=<slug> reassigns them, entities='delete' deletes them permanently along with their relationships, timeline links, lore mentions, scene appearances, and tags. Without it the call is refused, because an entity with no type cannot be reached in the web app. Irreversible: confirm with the user first, and prefer checking get_entity_type_deletion_impact before deleting entities.",
+        "Delete a custom entity type. If it still holds entities you must say what happens to them: entities='move' with moveTo=<slug> reassigns them, entities='delete' deletes them along with their relationships, timeline links, lore mentions, scene appearances, and tags. Without it the call is refused, because an entity with no type cannot be reached in the web app. The delete is recorded in the world's history, and undo_change restores the type with its entities, whether they were moved or deleted, and the deleted entities' links. Confirm with the user before deleting, and check get_entity_type_deletion_impact before deleting entities.",
       access: "write",
       input: z.object({
         slug: z.string().describe("Slug of the type to delete"),
@@ -257,6 +314,59 @@ export function registerProjectWriteTools(
   );
 
   reg.tool(
+    "create_tag",
+    {
+      title: "Create tag",
+      description:
+        "Create a tag. Tag names are unique and match exactly, including case. Entities and lore articles also create missing tags when you name them in their tags field.",
+      access: "write",
+      input: z.object({
+        name: tagName,
+        color: tagColorArg.optional(),
+      }),
+    },
+    async (input) =>
+      deps.tags.create(ctx.projectId, input, auditContextFromMcp(ctx)),
+  );
+
+  reg.tool(
+    "update_tag",
+    {
+      title: "Update tag",
+      description:
+        "Rename a tag or change its color. Entities and lore articles that have the tag keep it under the new name.",
+      access: "write",
+      idempotent: true,
+      input: z.object({
+        tag: z.string().min(1).describe("Current tag name, matched exactly"),
+        name: tagName.optional().describe("New name"),
+        color: tagColorArg.optional(),
+      }),
+    },
+    async ({ tag, ...dto }) =>
+      deps.tags.update(ctx.projectId, tag, dto, auditContextFromMcp(ctx)),
+  );
+
+  reg.tool(
+    "delete_tag",
+    {
+      title: "Delete tag",
+      description:
+        "Delete a tag. It is removed from every entity and lore article that has it; those records are kept. The delete is recorded in the world's history, and undo_change restores the tag on all of them. Confirm with the user before deleting.",
+      access: "write",
+      destructive: true,
+      idempotent: true,
+      input: z.object({
+        tag: z.string().min(1).describe("Tag name, matched exactly"),
+      }),
+    },
+    async ({ tag }) => {
+      await deps.tags.delete(ctx.projectId, tag, auditContextFromMcp(ctx));
+      return textResult(`Deleted tag "${tag}".`);
+    },
+  );
+
+  reg.tool(
     "update_project",
     {
       title: "Update world settings",
@@ -275,9 +385,27 @@ export function registerProjectWriteTools(
     },
     async (input) =>
       deps.projects.update(
-        ctx.projectSlug,
+        await deps.projects.currentSlug(ctx.projectId),
         ctx.ownerId,
         input,
+        auditContextFromMcp(ctx),
+      ),
+  );
+
+  reg.tool(
+    "update_world_credit",
+    {
+      title: "Set the world's credit",
+      description: `Set who this world credits on its public pages. kind "PROFILE" credits the owner's public profile, shown only while that profile is published; "CUSTOM" credits the name you give, linked to url when you give one; "NONE" shows no credit. name and url are used only for CUSTOM and cleared otherwise. The credit is shown to everyone who can see the world, so confirm with the user before changing it.`,
+      access: "write",
+      idempotent: true,
+      input: worldCreditInput,
+    },
+    async ({ kind, name, url }) =>
+      deps.projects.saveCredit(
+        await deps.projects.currentSlug(ctx.projectId),
+        ctx.ownerId,
+        { kind, name: trimToNull(name), url: trimToNull(url) },
         auditContextFromMcp(ctx),
       ),
   );

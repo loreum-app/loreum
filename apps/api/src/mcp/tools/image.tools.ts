@@ -79,6 +79,9 @@ export function registerImageTools(
         "Store a PNG, JPEG, WebP, or GIF image (at most 8 MB) in this world and return its id, url, width, and height. Pass exactly one of url (a public https address, fetched by Loreum) or data (the bytes as base64). The type is detected from the bytes. Then add it to an entity with add_gallery_image, or show it in Markdown text as ![caption](image:<id>); an image that nothing uses is deleted after a day. Uploads count toward the owner's storage.",
       access: "write",
       openWorld: true,
+      // Fetches a URL and stores the file outside the database, which a
+      // batch's rollback couldn't undo.
+      batchable: false,
       input: z.object({
         url: z
           .string()
@@ -194,7 +197,7 @@ export function registerImageTools(
     {
       title: "Remove image from gallery",
       description:
-        "Take an image out of an entity's gallery. When it was the profile image, the first remaining image becomes the profile image. The owner can undo this from the world's history in the web app; otherwise the image file is deleted once nothing uses it. Confirm with the user before calling." +
+        "Take an image out of an entity's gallery. When it was the profile image, the first remaining image becomes the profile image. The removal is recorded in the world's history, and undo_change puts the image back in its place; the image file is deleted only once nothing, including that history entry, refers to it. Confirm with the user before removing." +
         GALLERY_RESULT,
       access: "write",
       destructive: true,

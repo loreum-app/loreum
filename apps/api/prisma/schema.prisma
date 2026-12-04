@@ -183,11 +183,11 @@ model Project {
   ownerId           String
   graphLayout       Json?
 
-  timelineMode        String  @default("standard")
-  timelineStart       Float?
-  timelineEnd         Float?
-  timelineLabelPrefix String?
-  timelineLabelSuffix String?
+  timelineMode             String  @default("standard")
+  timelineStart            Float?
+  timelineEnd              Float?
+  timelineLabelPrefix      String?
+  timelineLabelSuffix      String?
   /// Custom calendars only. When either is set, values below zero are shown
   /// by their absolute value with these instead, e.g. "19 BBY" for -19.
   timelineBeforeZeroPrefix String?
@@ -1064,6 +1064,11 @@ model LedgerEntry {
   // Entries written by one user action share this id, e.g. a rename and the
   // reference rewrites it caused; undoing the action undoes all of them.
   operationId     String?
+  // True on the first entry of an MCP batch, which opens its operation.
+  batch           Boolean @default(false)
+  // Insertion order. Entries of one transaction share a createdAt, so undoing
+  // an operation reverses its entries by this, newest first.
+  sequence        BigInt  @default(autoincrement())
 
   undoneByEntry LedgerEntry?  @relation("UndoLink", fields: [undoneByEntryId], references: [id])
   undoTargets   LedgerEntry[] @relation("UndoLink")

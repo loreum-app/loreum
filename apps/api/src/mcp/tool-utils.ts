@@ -93,6 +93,19 @@ export function structuredResult(data: Record<string, unknown>): ToolResult {
  * internals never leak to the client.
  */
 export function toToolError(err: unknown, logger: Logger): ToolResult {
+  return errorResult({ error: toolErrorMessage(err, logger) });
+}
+
+/** A tool error result carrying `data` as its JSON payload. */
+export function errorResult(data: Record<string, unknown>): ToolResult {
+  return brand({
+    content: [{ type: "text", text: JSON.stringify(data) }],
+    isError: true,
+  });
+}
+
+/** The message a client sees for a thrown error (see toToolError). */
+export function toolErrorMessage(err: unknown, logger: Logger): string {
   let message = "Something went wrong while processing this request.";
   if (err instanceof HttpException) {
     const response = err.getResponse();
@@ -108,10 +121,7 @@ export function toToolError(err: unknown, logger: Logger): ToolResult {
       err instanceof Error ? err.stack : String(err),
     );
   }
-  return brand({
-    content: [{ type: "text", text: JSON.stringify({ error: message }) }],
-    isError: true,
-  });
+  return message;
 }
 
 export interface ToolOptions<S extends z.ZodObject<z.ZodRawShape>> {
@@ -129,6 +139,20 @@ export interface ToolOptions<S extends z.ZodObject<z.ZodRawShape>> {
   references?: SourceModel;
   /** The tool reads a record of this kind; its result gets `linkedFrom`. */
   linkedFrom?: TargetModel;
+  /**
+   * Write tools can run inside `batch` unless this is false. Set it for a
+   * tool that does work outside the database (it couldn't be rolled back
+   * with the batch) or that manages history itself.
+   */
+  batchable?: boolean;
+}
+
+/** A write tool the batch tool can run (see ToolRegistrar.batchableTool). */
+export interface BatchableTool {
+  input: z.ZodObject<z.ZodRawShape>;
+  run: (args: Record<string, unknown>) => Promise<unknown>;
+  /** Adds the reference report the tool's own call would add. */
+  finish: (data: unknown) => Promise<unknown>;
 }
 
 /**
@@ -145,6 +169,12 @@ export class ToolRegistrar {
     private readonly references?: ReferencesService,
   ) {}
 
+  private readonly writeTools = new Map<
+    string,
+    BatchableTool & { batchable: boolean }
+  >();
+  private readonly readTools = new Set<string>();
+
   get canWrite(): boolean {
     return this.ctx.permissions === "READ_WRITE";
   }
@@ -155,6 +185,16 @@ export class ToolRegistrar {
     run: (args: z.infer<S>) => Promise<unknown>,
   ): void {
     if (opts.access === "write" && !this.canWrite) return;
+    if (opts.access === "write") {
+      this.writeTools.set(name, {
+        input: opts.input,
+        run: run as BatchableTool["run"],
+        finish: (data) => this.reportOrNote(opts, data, name),
+        batchable: opts.batchable !== false,
+      });
+    } else {
+      this.readTools.add(name);
+    }
 
     const annotations: ToolAnnotations = {
       title: opts.title,
@@ -194,6 +234,34 @@ export class ToolRegistrar {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- SDK generic bridging
       }) as any,
     );
+  }
+
+  /**
+   * Looks up a registered write tool for the batch tool. Explains why when
+   * the name is unknown, a read tool, or a tool that can't run in a batch.
+   */
+  batchableTool(name: string): BatchableTool | { refusal: string } {
+    const tool = this.writeTools.get(name);
+    if (!tool) {
+      return {
+        refusal: this.readTools.has(name)
+          ? `${name} only reads; batch runs write tools. Call it on its own.`
+          : `There is no write tool called ${name}.`,
+      };
+    }
+    if (!tool.batchable) {
+      return {
+        refusal: `${name} can't run inside a batch. Call it on its own.`,
+      };
+    }
+    return tool;
+  }
+
+  /** Names of the write tools a batch can run, in registration order. */
+  get batchableToolNames(): string[] {
+    return [...this.writeTools]
+      .filter(([, tool]) => tool.batchable)
+      .map(([name]) => name);
   }
 
   /**

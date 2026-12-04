@@ -175,6 +175,19 @@ export class ProjectsService {
     });
   }
 
+  /**
+   * A project's current slug. Renaming a project changes it, so an MCP tool
+   * that addresses its world by slug reads it here instead of trusting the
+   * slug its credential was issued for (a batch can rename and then edit).
+   */
+  async currentSlug(projectId: string): Promise<string> {
+    const project = await this.prisma.project.findUniqueOrThrow({
+      where: { id: projectId },
+      select: { slug: true },
+    });
+    return project.slug;
+  }
+
   async findBySlug(slug: string, userId: string) {
     const project = await this.prisma.project.findUnique({
       where: { slug },

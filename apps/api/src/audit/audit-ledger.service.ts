@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   BadRequestException,
   ConflictException,
@@ -134,10 +135,27 @@ interface FindOptions {
 
 // Snapshots of large records (a work with many scenes) take several queries.
 const TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 30_000 };
+// A batch runs up to 100 writes in one transaction.
+const BATCH_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 120_000 };
+// No transaction that writes ledger entries runs longer than this.
+const LONGEST_TRANSACTION_MS = Math.max(
+  TRANSACTION_OPTIONS.timeout,
+  BATCH_TRANSACTION_OPTIONS.timeout,
+);
+
+/** The operation a batch records into; its id is set by the first entry. */
+interface BatchOperation {
+  id: string | undefined;
+}
 
 @Injectable()
 export class AuditLedgerService {
   private readonly logger = new Logger(AuditLedgerService.name);
+  /** The batch the current call runs in, if any (see batch). */
+  private readonly batches = new AsyncLocalStorage<{
+    tx: Tx;
+    ledger: LedgerWriter;
+  }>();
 
   constructor(
     private prisma: PrismaService,
@@ -147,114 +165,155 @@ export class AuditLedgerService {
   /**
    * Runs a domain write and its ledger entry in one transaction, so a change
    * is never committed without its history entry or vice versa. Retention
-   * pruning runs after commit.
+   * pruning runs after commit. Inside a batch (see batch) the write joins the
+   * batch's transaction and ledger instead of opening its own.
    */
   async transact<T>(
     audit: AuditContext | undefined,
     work: (tx: Tx, ledger: LedgerWriter) => Promise<T>,
   ): Promise<T> {
+    const batch = this.batches.getStore();
+    if (batch) return work(batch.tx, batch.ledger);
+
     const touchedProjects = new Set<string>();
-    const result = await this.prisma.$transaction(async (tx) => {
-      // Names of records locked for update, so a write that renames one can
-      // rewrite the references that used the old name.
-      const priorNames = new Map<string, string | null>();
-      // Whether this transaction holds the project's rename lock.
-      let renameLocked = false;
-      // The last entry recorded for each record, keyed "Model:id".
-      const recordedEntries = new Map<string, string>();
-
-      const ledger: LedgerWriter = {
-        enabled: audit !== undefined,
-        capture: async (projectId, model, targetId, purpose, options) => {
-          const ref = { projectId, model, targetId };
-          const newName = isRenameableModel(model)
-            ? options?.newName
-            : undefined;
-          // Decided from an unlocked read, so plain edits that resend the
-          // same name never queue behind renames; checked again below.
-          if (newName !== undefined && !renameLocked) {
-            const current = await nameOf(
-              tx,
-              model as RenameableModel,
-              targetId,
-            );
-            if (
-              current === null ||
-              referenceKey(current) !== referenceKey(newName)
-            ) {
-              await lockRenames(tx, projectId);
-              renameLocked = true;
-            }
-          }
-          await lockRecord(tx, ref);
-          if (purpose === "update" && isRenameableModel(model)) {
-            const stored = await nameOf(tx, model, targetId);
-            priorNames.set(`${model}:${targetId}`, stored);
-            if (
-              newName !== undefined &&
-              stored !== null &&
-              newName !== stored
-            ) {
-              assertNameRules(model, newName);
-              if (
-                !renameLocked &&
-                referenceKey(newName) !== referenceKey(stored)
-              ) {
-                // Someone renamed it between the unlocked read and the lock.
-                throw new ConflictException(
-                  "This item was renamed by someone else just now. Reload it and try again.",
-                );
-              }
-            }
-          }
-          if (!audit) return null;
-          return captureRecord(tx, ref, {
-            dependents: purpose === "delete",
-          });
-        },
-        record: async (input) => {
-          const rename = await renameOf(tx, input, priorNames);
-          if (rename && !renameLocked) {
-            // A write renamed a record without declaring newName; renaming
-            // without the project lock could deadlock, so refuse it.
-            throw new ConflictException(
-              "This change renames an item and couldn't be applied safely. Try again.",
-            );
-          }
-          let operationId = input.operationId;
-          if (audit) {
-            const id = await this.appendEntry(tx, input, audit);
-            recordedEntries.set(`${input.model}:${input.targetId}`, id);
-            touchedProjects.add(input.projectId);
-            if ((rename || input.opensOperation) && !operationId) {
-              operationId = id;
-              await tx.ledgerEntry.update({
-                where: { id },
-                data: { operationId },
-              });
-            }
-          }
-          if (input.operation !== "DELETE" && isSourceModel(input.model)) {
-            await reindexSource(
-              tx,
-              input.projectId,
-              input.model,
-              input.targetId,
-            );
-          }
-          if (rename) {
-            await this.rewriteReferences(tx, ledger, rename, operationId);
-          }
-          return operationId;
-        },
-        entryIdFor: (model, targetId) =>
-          recordedEntries.get(`${model}:${targetId}`),
-      };
-      return work(tx, ledger);
-    }, TRANSACTION_OPTIONS);
-
+    const result = await this.prisma.$transaction(
+      (tx) => work(tx, this.writer(tx, audit, touchedProjects, null)),
+      TRANSACTION_OPTIONS,
+    );
     for (const projectId of touchedProjects) this.schedulePrune(projectId);
     return result;
+  }
+
+  /**
+   * Runs several writes as one: in one database transaction that every query
+   * joins (see PrismaService.runInSharedTransaction), recorded as one
+   * operation whose first entry is marked as a batch. Undoing that entry
+   * undoes every change the batch made, newest first. When `work` throws,
+   * nothing is saved. Resolves to work's result and the batch's history entry
+   * (null when the batch changed nothing).
+   *
+   * The batch takes the project's rename lock first, so a rename inside it
+   * never waits for the lock while holding record locks.
+   */
+  async batch<T>(
+    projectId: string,
+    audit: AuditContext,
+    work: () => Promise<T>,
+  ): Promise<{ result: T; historyEntryId: string | null }> {
+    if (this.batches.getStore()) {
+      throw new Error("A batch can't run inside another batch.");
+    }
+    const touchedProjects = new Set<string>();
+    const operation: BatchOperation = { id: undefined };
+    const result = await this.prisma.runInSharedTransaction(async (tx) => {
+      await lockRenames(tx, projectId);
+      const ledger = this.writer(tx, audit, touchedProjects, operation);
+      return this.batches.run({ tx, ledger }, work);
+    }, BATCH_TRANSACTION_OPTIONS);
+    for (const touched of touchedProjects) this.schedulePrune(touched);
+    return { result, historyEntryId: operation.id ?? null };
+  }
+
+  /**
+   * A ledger writer bound to one transaction. With `batch`, every entry joins
+   * the batch's operation, the first one opening it, and the transaction
+   * already holds the rename lock.
+   */
+  private writer(
+    tx: Tx,
+    audit: AuditContext | undefined,
+    touchedProjects: Set<string>,
+    batch: BatchOperation | null,
+  ): LedgerWriter {
+    // Names of records locked for update, so a write that renames one can
+    // rewrite the references that used the old name.
+    const priorNames = new Map<string, string | null>();
+    // Whether this transaction holds the project's rename lock.
+    let renameLocked = batch !== null;
+    // The last entry recorded for each record, keyed "Model:id".
+    const recordedEntries = new Map<string, string>();
+
+    const ledger: LedgerWriter = {
+      enabled: audit !== undefined,
+      capture: async (projectId, model, targetId, purpose, options) => {
+        const ref = { projectId, model, targetId };
+        const newName = isRenameableModel(model) ? options?.newName : undefined;
+        // Decided from an unlocked read, so plain edits that resend the
+        // same name never queue behind renames; checked again below.
+        if (newName !== undefined && !renameLocked) {
+          const current = await nameOf(tx, model as RenameableModel, targetId);
+          if (
+            current === null ||
+            referenceKey(current) !== referenceKey(newName)
+          ) {
+            await lockRenames(tx, projectId);
+            renameLocked = true;
+          }
+        }
+        await lockRecord(tx, ref);
+        if (purpose === "update" && isRenameableModel(model)) {
+          const stored = await nameOf(tx, model, targetId);
+          priorNames.set(`${model}:${targetId}`, stored);
+          if (newName !== undefined && stored !== null && newName !== stored) {
+            assertNameRules(model, newName);
+            if (
+              !renameLocked &&
+              referenceKey(newName) !== referenceKey(stored)
+            ) {
+              // Someone renamed it between the unlocked read and the lock.
+              throw new ConflictException(
+                "This item was renamed by someone else just now. Reload it and try again.",
+              );
+            }
+          }
+        }
+        if (!audit) return null;
+        return captureRecord(tx, ref, {
+          dependents: purpose === "delete",
+        });
+      },
+      record: async (input) => {
+        const rename = await renameOf(tx, input, priorNames);
+        if (rename && !renameLocked) {
+          // A write renamed a record without declaring newName; renaming
+          // without the project lock could deadlock, so refuse it.
+          throw new ConflictException(
+            "This change renames an item and couldn't be applied safely. Try again.",
+          );
+        }
+        let operationId = batch ? batch.id : input.operationId;
+        if (audit) {
+          const id = await this.appendEntry(
+            tx,
+            { ...input, operationId },
+            audit,
+          );
+          recordedEntries.set(`${input.model}:${input.targetId}`, id);
+          touchedProjects.add(input.projectId);
+          const opens = batch
+            ? batch.id === undefined
+            : (rename || input.opensOperation) && !operationId;
+          if (opens) {
+            operationId = id;
+            if (batch) batch.id = id;
+            await tx.ledgerEntry.update({
+              where: { id },
+              data: { operationId, batch: batch !== null },
+            });
+          }
+        }
+        if (input.operation !== "DELETE" && isSourceModel(input.model)) {
+          await reindexSource(tx, input.projectId, input.model, input.targetId);
+        }
+        if (rename) {
+          await this.rewriteReferences(tx, ledger, rename, operationId);
+        }
+        return operationId;
+      },
+      entryIdFor: (model, targetId) =>
+        recordedEntries.get(`${model}:${targetId}`),
+    };
+    return ledger;
   }
 
   /** Writes one ledger entry inside the caller's transaction. */
@@ -305,9 +364,15 @@ export class AuditLedgerService {
 
   /**
    * Which of a project's entries its plan keeps: the newest
-   * `min(max, max(floor, entries inside the time window))`. That is always a
-   * run of the newest entries, so it is expressed as "at or after the oldest
-   * kept entry" in (createdAt, id) order, the order history is listed in.
+   * `min(max, max(floor, entries inside the time window))`, as "at or after
+   * the oldest kept entry" in (createdAt, sequence) order. An operation's
+   * entries (a batch, a rename and its rewrites, an era move) are written in
+   * one transaction, so its first entry, which opens it, comes first in that
+   * order. When the cutoff falls inside an operation, its first entry is cut
+   * and the whole operation goes with it: an operation is as old as the change
+   * that started it, it is never undone in part, and the plan's cap is never
+   * exceeded. The project then keeps fewer than the newest N entries by the
+   * operation's remaining entries.
    * Entries outside it are hidden and cannot be undone even before the prune
    * that deletes them has run, so the rule is exact. Returns null when every
    * entry is kept.
@@ -333,9 +398,9 @@ export class AuditLedgerService {
     );
     const oldestKept = await this.prisma.ledgerEntry.findFirst({
       where: { projectId },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
       skip: keep - 1,
-      select: { createdAt: true, id: true },
+      select: { createdAt: true, sequence: true },
     });
     if (!oldestKept) return null;
     const anyOlder = await this.prisma.ledgerEntry.findFirst({
@@ -343,10 +408,45 @@ export class AuditLedgerService {
       select: { id: true },
     });
     if (!anyOlder) return null;
-    return {
+    const newest: Prisma.LedgerEntryWhereInput = {
       OR: [
         { createdAt: { gt: oldestKept.createdAt } },
-        { createdAt: oldestKept.createdAt, id: { gte: oldestKept.id } },
+        {
+          createdAt: oldestKept.createdAt,
+          sequence: { gte: oldestKept.sequence },
+        },
+      ],
+    };
+
+    // Operations the cutoff splits. Their kept entries were written in the
+    // same transaction as their cut first entry, so within the longest a
+    // transaction can run of the cutoff.
+    const nearCutoff = await this.prisma.ledgerEntry.findMany({
+      where: {
+        projectId,
+        AND: [newest],
+        operationId: { not: null },
+        createdAt: {
+          lte: new Date(
+            oldestKept.createdAt.getTime() + LONGEST_TRANSACTION_MS,
+          ),
+        },
+      },
+      distinct: ["operationId"],
+      select: { operationId: true },
+    });
+    const operationIds = nearCutoff.map((e) => e.operationId!);
+    const keptOpeners = await this.prisma.ledgerEntry.findMany({
+      where: { projectId, id: { in: operationIds }, AND: [newest] },
+      select: { id: true },
+    });
+    const kept = new Set(keptOpeners.map((e) => e.id));
+    const split = operationIds.filter((id) => !kept.has(id));
+    if (!split.length) return newest;
+    return {
+      AND: [
+        newest,
+        { OR: [{ operationId: null }, { operationId: { notIn: split } }] },
       ],
     };
   }
@@ -364,7 +464,7 @@ export class AuditLedgerService {
       this.prisma.ledgerEntry.findMany({
         where,
         omit: { restoreData: true },
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
         take: options?.limit ?? 50,
         skip: options?.offset ?? 0,
       }),
@@ -482,14 +582,27 @@ export class AuditLedgerService {
                 operation: { not: "UNDO" },
                 undoneByEntryId: null,
               },
-              orderBy: { targetId: "asc" },
+              // Newest first: a batch may create a record and then change
+              // it, or create a chapter in a work it created.
+              orderBy: { sequence: "desc" },
             })
           : [];
 
-      await assertNoLaterChange(tx, entry, entry.operationId, null);
+      // A lone member of an operation counts the operation's later entries
+      // too: a batch can change the same record twice.
+      await assertNoLaterChange(
+        tx,
+        entry,
+        entry.operationId === entry.id ? entry.id : null,
+        null,
+      );
+      const kind = operationKind(entry);
       for (const member of group) {
         assertUndoable(member);
-        await assertNoLaterChange(tx, member, entry.id, describe(member));
+        await assertNoLaterChange(tx, member, entry.id, {
+          kind,
+          name: describe(member),
+        });
       }
 
       for (const member of group) await reverseEntry(tx, member, actor);
@@ -609,15 +722,15 @@ export class AuditLedgerService {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Entries strictly before `entry` in (createdAt, id) order. */
+/** Entries strictly before `entry` in (createdAt, sequence) order. */
 function olderThan(entry: {
   createdAt: Date;
-  id: string;
+  sequence: bigint;
 }): Prisma.LedgerEntryWhereInput {
   return {
     OR: [
       { createdAt: { lt: entry.createdAt } },
-      { createdAt: entry.createdAt, id: { lt: entry.id } },
+      { createdAt: entry.createdAt, sequence: { lt: entry.sequence } },
     ],
   };
 }
@@ -726,13 +839,13 @@ function assertUndoable(entry: EntryRow): void {
 }
 
 /** What a member of an operation changed, for conflict messages. */
-function describe(entry: EntryRow): string {
+function describe(entry: EntryRow): string | null {
   const view = (entry.afterData ?? entry.beforeData) as Record<
     string,
     unknown
   > | null;
   const name = view?.name ?? view?.title;
-  return typeof name === "string" && name ? `"${name}"` : "a record it updated";
+  return typeof name === "string" && name ? `"${name}"` : null;
 }
 
 /**
@@ -743,7 +856,7 @@ async function assertNoLaterChange(
   tx: Tx,
   entry: EntryRow,
   operationId: string | null,
-  member: string | null,
+  member: { kind: OperationKind; name: string | null } | null,
 ): Promise<void> {
   const later = await tx.ledgerEntry.findFirst({
     where: {
@@ -760,11 +873,45 @@ async function assertNoLaterChange(
     select: { id: true },
   });
   if (!later) return;
-  throw new ConflictException(
-    member
-      ? `This rename can't be undone: ${member} changed after the rename, so its links can't be put back safely. Undo that change first.`
-      : "This item was changed after this entry; undo the later change first.",
-  );
+  if (!member) {
+    throw new ConflictException(
+      "This item was changed after this entry; undo the later change first.",
+    );
+  }
+  switch (member.kind) {
+    case "rename":
+      throw new ConflictException(
+        `This rename can't be undone: ${member.name ?? "a record it updated"} changed after the rename, so its links can't be put back safely. Undo that change first.`,
+      );
+    case "batch":
+      throw new ConflictException(
+        `This batch can't be undone: ${member.name ?? "a record it changed"} changed after the batch. Undo that change first.`,
+      );
+    case "other":
+      throw new ConflictException(
+        `This change can't be undone: ${member.name ?? "a record it changed"} changed after it. Undo that change first.`,
+      );
+  }
+}
+
+type OperationKind = "rename" | "batch" | "other";
+
+/**
+ * What opened an operation: an MCP batch, a rename (its reference rewrites
+ * follow it), or another multi-record change such as moving an era.
+ */
+function operationKind(opener: EntryRow): OperationKind {
+  if (opener.batch) return "batch";
+  const nameIn = (data: unknown) => {
+    const view = data as Record<string, unknown> | null;
+    const name = view?.name ?? view?.title;
+    return typeof name === "string" ? referenceKey(name) : null;
+  };
+  const renamed =
+    opener.operation === "UPDATE" &&
+    isRenameableModel(opener.targetModel) &&
+    nameIn(opener.beforeData) !== nameIn(opener.afterData);
+  return renamed ? "rename" : "other";
 }
 
 /** Reverses one entry: appends its UNDO entry, claims it, and restores. */

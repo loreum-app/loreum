@@ -180,4 +180,59 @@ describe("Change history retention on the Free plan (integration)", () => {
     // Ungated accounts get Team: the newest 5,000 are always kept.
     expect(total).toBe(150);
   });
+
+  it("prunes a whole batch when the cutoff falls inside it, so it is never undone in part", async () => {
+    await seed(150, 30, "old");
+    // A batch of three changes written just older than old-97, so the newest
+    // 100 entries (old-0 to old-97 and the batch's last two changes) end
+    // inside it: its first entry, which opens it, ranks 101st.
+    const after = (
+      await prisma.ledgerEntry.findFirstOrThrow({
+        where: { projectId, targetId: "old-97" },
+        select: { createdAt: true },
+      })
+    ).createdAt.getTime();
+    const batchEntry = (targetId: string, msBeforeOld97: number) => ({
+      projectId,
+      createdAt: new Date(after - msBeforeOld97),
+      operation: "CREATE" as const,
+      targetModel: "Tag",
+      targetId,
+      actorType: "api_key",
+      actorId: "key-1",
+    });
+    const opener = await prisma.ledgerEntry.create({
+      data: { ...batchEntry("tag-a", 500), batch: true },
+      select: { id: true },
+    });
+    await prisma.ledgerEntry.update({
+      where: { id: opener.id },
+      data: { operationId: opener.id },
+    });
+    await prisma.ledgerEntry.createMany({
+      data: [
+        { ...batchEntry("tag-b", 400), operationId: opener.id },
+        { ...batchEntry("tag-c", 300), operationId: opener.id },
+      ],
+    });
+
+    const { entries, total } = await ledger.findByProject(projectId, {
+      limit: 200,
+    });
+    const pruned = await ledger.pruneForProject(projectId);
+
+    expect(entries.filter((e) => e.targetModel === "Tag")).toEqual([]);
+    expect(total).toBe(98);
+    expect(pruned).toBe(55);
+    expect(
+      await prisma.ledgerEntry.count({
+        where: { projectId, targetModel: "Tag" },
+      }),
+    ).toBe(0);
+    expect(
+      await prisma.ledgerEntry.count({
+        where: { projectId, targetId: { startsWith: "old" } },
+      }),
+    ).toBe(98);
+  });
 });

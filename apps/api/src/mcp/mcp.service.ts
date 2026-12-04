@@ -43,6 +43,9 @@ import { registerTimelineTools } from "./tools/timeline.tools";
 import { registerStoryboardTools } from "./tools/storyboard.tools";
 import { registerStyleGuideTools } from "./tools/style-guide.tools";
 import { registerChatGptTools } from "./tools/chatgpt.tools";
+import { registerHistoryTools } from "./tools/history.tools";
+import { registerBatchTool } from "./tools/batch.tools";
+import { AuditLedgerService } from "../audit/audit-ledger.service";
 
 export const MCP_SERVER_NAME = "loreum";
 export const MCP_SERVER_VERSION = "0.2.0";
@@ -82,6 +85,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private imagesService: ImagesService,
     private galleryService: GalleryService,
     private remoteImageFetcher: RemoteImageFetcher,
+    private auditLedger: AuditLedgerService,
     private config: AppConfig,
   ) {}
 
@@ -129,7 +133,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
           "Entities (characters, locations, organizations, items) are addressed by slug; timeline events, scenes, chapters, plot points, and relationships by id.",
           "Timeline date fields differ by calendar mode; get_project → timeline.dateGuide says exactly which fields to fill and in what format.",
           ctx.permissions === "READ_WRITE"
-            ? "Before creating something, search for it to avoid duplicates. Delete tools are irreversible: confirm with the user first."
+            ? "Before creating something, search for it to avoid duplicates. Every change is recorded in the world's history: list_history shows it, and undo_change reverses an entry, including a delete. Still confirm with the user before deleting. Use batch to make several related changes at once, all or nothing, as one history entry."
             : "This connection cannot modify the world; ask the user for a read-write connection if changes are needed.",
         ].join(" "),
       },
@@ -165,6 +169,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       projects: this.projectsService,
       entityTypes: this.entityTypesService,
       builtInTypes: this.builtInTypesService,
+      tags: this.tagsService,
     });
     registerStyleGuideTools(reg, ctx, this.styleGuideService);
     registerEntityTools(
@@ -186,6 +191,9 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       projects: this.projectsService,
     });
     registerStoryboardTools(reg, ctx, this.storyboardService);
+    registerHistoryTools(reg, ctx, this.auditLedger);
+    // Last: batch runs the write tools registered before it.
+    registerBatchTool(reg, ctx, this.auditLedger, this.logger);
 
     server.registerResource(
       "project_overview",

@@ -83,6 +83,21 @@ export function registerLoreTools(
   );
 
   reg.tool(
+    "create_lore_category",
+    {
+      title: "Create lore category",
+      description:
+        "Create an empty lore category at the end of the lore index order. Names are unique ignoring case. Naming a new category in create_lore_article or update_lore_article also creates it.",
+      access: "write",
+      input: z.object({
+        name: z.string().min(1).max(CATEGORY_NAME_MAX),
+      }),
+    },
+    async ({ name }) =>
+      categories.create(ctx.projectId, name, auditContextFromMcp(ctx)),
+  );
+
+  reg.tool(
     "update_lore_category",
     {
       title: "Rename lore category",
@@ -103,6 +118,33 @@ export function registerLoreTools(
         name,
         auditContextFromMcp(ctx),
       );
+    },
+  );
+
+  reg.tool(
+    "delete_lore_category",
+    {
+      title: "Delete lore category",
+      description:
+        "Delete a lore category. Its articles are kept and become uncategorized. The delete is recorded in the world's history, and undo_change restores the category and files its articles in it again. Confirm with the user before deleting.",
+      access: "write",
+      destructive: true,
+      idempotent: true,
+      input: z.object({
+        category: z
+          .string()
+          .min(1)
+          .describe("Category name, matched ignoring case"),
+      }),
+    },
+    async ({ category }) => {
+      const { found } = await categoryIdByName(category);
+      await categories.delete(
+        ctx.projectId,
+        found.id,
+        auditContextFromMcp(ctx),
+      );
+      return textResult(`Deleted lore category "${found.name}".`);
     },
   );
 
@@ -258,7 +300,7 @@ export function registerLoreTools(
     {
       title: "Delete lore article",
       description:
-        "Permanently delete a lore article. Irreversible; confirm with the user first.",
+        "Delete a lore article with its entity and tag links. Its sub-articles are kept and become top-level articles. The delete is recorded in the world's history, and undo_change restores the article with its links. Confirm with the user before deleting.",
       access: "write",
       destructive: true,
       idempotent: true,
