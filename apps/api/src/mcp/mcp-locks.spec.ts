@@ -20,6 +20,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "../projects/projects.service";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
+import { ReferencesService } from "../references/references.service";
 import { lockRenames } from "../audit/record-snapshot";
 import { isRetryableConflict } from "../common/database-conflicts";
 import { PrismaClientKnownRequestError } from "../../generated/prisma/internal/prismaNamespace";
@@ -506,6 +507,54 @@ describe("Concurrent writes and renames (integration)", () => {
         article.content,
         article.references?.unresolved.map((r) => r.target),
       ]).toEqual(["Told by [[Ilsa Vane]].", ["Ilsa Vane"]]);
+    });
+
+    it("builds the write's references report after the write commits, so a rename committed before then shows", async () => {
+      await rw.run("create_entity", { type: "CHARACTER", name: "Ilsa Vane" });
+      const events: string[] = [];
+      const references = module.get(ReferencesService);
+      const report = references.reportForSource.bind(references);
+      vi.spyOn(references, "reportForSource").mockImplementation(
+        async (...args) => {
+          events.push("report built");
+          return report(...args);
+        },
+      );
+      const open = holdNextCallOpen();
+
+      // The write has made every change and waits, uncommitted.
+      const call = rw.call<{
+        results: {
+          create_articles: {
+            references?: { unresolved: { target: string }[] };
+          }[];
+        };
+      }>("lore", {
+        create_articles: [
+          { title: "Tides", content: "Told by [[Ilsa Vane]]." },
+        ],
+      });
+      await open.open;
+      events.push("write held before commit");
+      // The rename commits while the write is still open.
+      const renamed = await rest("patch", "/entities/ilsa-vane").send({
+        name: "Ilsa Marrow",
+      });
+      events.push("rename committed");
+      open.release();
+      const res = await call;
+
+      expect(renamed.status).toBe(200);
+      expect(events).toEqual([
+        "write held before commit",
+        "rename committed",
+        "report built",
+      ]);
+      expect(
+        res.data.results.create_articles[0]!.references?.unresolved.map(
+          (r) => r.target,
+        ),
+      ).toEqual(["Ilsa Vane"]);
     });
   });
 
