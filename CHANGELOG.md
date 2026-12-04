@@ -17,6 +17,7 @@
 - Undo no longer overwrites a later change made in the same instant.
 - Timeline events are listed in date order in the workspace, over MCP, and on the public wiki.
 - Changes that collide with other work in progress are retried automatically before you are asked to try again.
+- Links in an open page follow renames right after your own edits, when you return to the tab, and within a minute otherwise.
 
 ### API
 

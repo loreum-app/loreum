@@ -56,6 +56,29 @@ export async function apiWithHistoryEntry<T>(
   return { data, historyEntryId };
 }
 
+type WorldWriteListener = (projectSlug: string) => void;
+const worldWriteListeners = new Set<WorldWriteListener>();
+
+/**
+ * Calls `listener` with the world's slug after every successful request that
+ * may change a world (any method but GET or HEAD on /projects/<slug>/...).
+ * Returns a function that stops it.
+ */
+export function onWorldWrite(listener: WorldWriteListener): () => void {
+  worldWriteListeners.add(listener);
+  return () => {
+    worldWriteListeners.delete(listener);
+  };
+}
+
+function announceWorldWrite(path: string, method = "GET") {
+  if (method === "GET" || method === "HEAD") return;
+  const match = /^\/projects\/([^/?#]+)/.exec(path);
+  if (!match) return;
+  const projectSlug = decodeURIComponent(match[1]!);
+  worldWriteListeners.forEach((listener) => listener(projectSlug));
+}
+
 /** Sends a request with the session's CSRF token; throws ApiError unless it succeeds. */
 async function request(path: string, options?: RequestInit): Promise<Response> {
   const csrfToken = getCsrfToken();
@@ -91,5 +114,6 @@ async function request(path: string, options?: RequestInit): Promise<Response> {
     }
     throw new ApiError(res.status, body, message);
   }
+  announceWorldWrite(path, options?.method?.toUpperCase());
   return res;
 }
