@@ -119,7 +119,8 @@ are manual.
   `20261213000000_detached_event_ids` adds the event a status change or
   name bound lost to an event delete, filled from the history for rows
   still without their event. Both are additive and take moments at current
-  sizes. Deploy in this order:
+  sizes. The shared types changed, so build `@loreum/types` before the API
+  and web app. Deploy in this order:
 
   ```sh
   # Nothing here touches the database; 0.7.0 keeps serving.
@@ -131,20 +132,36 @@ are manual.
   # Back to back, so the window is seconds.
   pnpm --filter api exec prisma migrate deploy
   pnpm --filter api db:backfill-name-slugs --apply
-  # restart the API and web app
+  # Restart the API and web processes with the host's process manager.
   pnpm --filter api db:backfill-name-slugs --apply
+  ```
+
+  Where `pnpm build` (turbo) can't run, build the packages one by one in
+  this order instead:
+
+  ```sh
+  pnpm --filter @loreum/types build
+  pnpm --filter @loreum/references build
+  pnpm --filter api exec prisma generate
+  pnpm --filter api exec nest build
+  pnpm --filter web exec next build
   ```
 
   Everything that doesn't touch the database runs first because the 0.7.0
   API keeps writing while the migrations and backfill run, and in that time
   its event deletes leave rows without the new marker and its saves leave
   other names without a slug. `prisma generate` reads only the schema and
-  `pnpm build` reaches no database, so both are safe before migrating. The
+  the builds reach no database, so both are safe before migrating. The
   second backfill fills names saved in the remaining seconds; it only
   touches names without a slug. Two optional environment variables,
   `DATABASE_POOL_SIZE` and `DATABASE_LOCK_TIMEOUT_MS`, are described under
   the API environment. The REST chapter routes now reject titles over 200
   characters and negative positions.
+
+  Known limitation: when an event and then an entity linked to it were
+  deleted before the upgrade and both are restored after it, the entity's
+  other names and status changes come back with the event's dates but are
+  not linked to the event again. The author can link them again by hand.
 
 - **0.7.0:** Migration `20261211000000_ledger_batches` adds the `batch` and
   `sequence` columns to `ledger_entries` and is additive. Filling `sequence`

@@ -341,11 +341,12 @@ export class TimelineService {
       );
 
       // Entity names whose period starts or ends at this event keep its
-      // date, so the period stays where it was. The foreign keys are then
-      // set to null by the delete; the snapshot's pointers relink them when
-      // the delete is undone, and the copied dates are ignored again.
-      // Each bound also records the event it lost, so undoing the delete
-      // links it again only while the author has left it alone.
+      // date, so the period stays where it was, and the delete then sets
+      // their foreign keys to null. Each bound also records the event it
+      // lost as its detached event id. Undoing the delete (relinkDetached in
+      // audit/record-snapshot.ts) links every bound still marked with this
+      // event again, and the copied dates are ignored once more; a bound the
+      // author moved or linked elsewhere has lost the marker and stays.
       await tx.entityName.updateMany({
         where: { startEventId: event.id },
         data: {

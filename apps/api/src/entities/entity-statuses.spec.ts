@@ -521,6 +521,22 @@ describe("Entity status changes (integration)", () => {
       ]);
     });
 
+    it("rejects two changes sent with the same id, naming the change that id belongs to", async () => {
+      const { anakin, birth, death } = await anakinWithDeath();
+      const [alive] = (await statusesOf(anakin.slug)) as { id: string }[];
+
+      const res = await call("patch", `/entities/${anakin.slug}`, {
+        statuses: [
+          { id: alive!.id, status: "Born", eventId: birth.id },
+          { id: alive!.id, status: "Deceased", eventId: death.id },
+        ],
+      }).expect(400);
+
+      expect(res.body.message).toBe(
+        'Two status changes share the id of "Alive".',
+      );
+    });
+
     it("rejects a change sent by an id that no longer exists, saying it was removed", async () => {
       const { anakin, birth } = await anakinWithDeath();
 

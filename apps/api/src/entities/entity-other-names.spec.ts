@@ -914,6 +914,22 @@ describe("Other names for entities (integration)", () => {
       ]);
     });
 
+    it("rejects two names sent with the same id, naming the name that id belongs to", async () => {
+      const anakin = await createCharacter("Anakin Skywalker", {
+        names: [{ name: "Darth Vader" }],
+      });
+      const [vader] = (await namesOf(anakin.slug)) as { id: string }[];
+
+      const res = await call("patch", `/entities/${anakin.slug}`, {
+        names: [
+          { id: vader!.id, name: "Lord Vader" },
+          { id: vader!.id, name: "Ani" },
+        ],
+      }).expect(400);
+
+      expect(res.body.message).toBe('Two names share the id of "Darth Vader".');
+    });
+
     it("clears a marker left on a linked bound when the name is next saved", async () => {
       const { anakin, fall } = await vaderFromFall();
       await call("delete", `/timeline/${fall.id}`).expect(204);

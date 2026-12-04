@@ -338,7 +338,7 @@ export async function prepareStatuses(
     }
     if (existing) {
       if (claimed.has(existing.id)) {
-        invalid(`The status change "${status}" is listed twice.`);
+        invalid(`Two status changes share the id of "${existing.status}".`);
       }
       claimed.add(existing.id);
     }

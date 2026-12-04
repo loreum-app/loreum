@@ -504,7 +504,7 @@ export async function writeNames(
     const row = name.requestedId ? storedById.get(name.requestedId) : undefined;
     if (!row) return undefined;
     if (claimed.has(row.id)) {
-      throw new BadRequestException(`"${name.name}" is listed twice.`);
+      throw new BadRequestException(`Two names share the id of "${row.name}".`);
     }
     claimed.add(row.id);
     return row;
