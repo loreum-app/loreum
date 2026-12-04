@@ -8,7 +8,7 @@ import {
 } from "@nestjs/common";
 import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
-import { isRetryableConflict } from "../common/database-conflicts";
+import { shouldRerunTransaction } from "../common/database-conflicts";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { AuditContext } from "./audit.types";
 import type { FieldDefinition } from "@loreum/types";
@@ -196,11 +196,13 @@ export class AuditLedgerService {
    * batch's transaction and ledger instead of opening its own.
    *
    * When the database rolls the transaction back because of concurrent work
-   * (a deadlock, serialization failure, or lock timeout), `work` runs again
+   * (a deadlock or a serialization failure), `work` runs again
    * in a new transaction, a bounded number of times (see retryConflicts). So
    * `work` must be safe to run again: database writes only, nothing done
    * outside the transaction, and no changes to state the caller keeps.
-   * Values it generates, such as ids, are simply generated again.
+   * Values it generates, such as ids, are simply generated again. A lock
+   * wait that reaches lock_timeout is not run again: the client is told to
+   * try again at once, so the timeout still caps how long a request waits.
    */
   async transact<T>(
     audit: AuditContext | undefined,
@@ -237,8 +239,8 @@ export class AuditLedgerService {
    * asking the client to try again. Nothing has run by then, so starting
    * over is safe. Other batches take no lock.
    *
-   * Like transact, a batch that collides with concurrent work (a deadlock,
-   * serialization failure, or lock timeout) is rolled back and run again
+   * Like transact, a batch that collides with concurrent work (a deadlock or
+   * a serialization failure) is rolled back and run again
    * from the start, a bounded number of times (see retryConflicts). `work`
    * must be safe to run again: database writes only, with no effects
    * outside the transaction and no changes to state the caller keeps.
@@ -305,9 +307,10 @@ export class AuditLedgerService {
 
   /**
    * Runs a unit of work, a whole transaction, and runs it again when the
-   * database rolled it back because of concurrent work: a deadlock (40P01),
-   * a serialization failure (40001), or a lock timeout (55P03). Postgres
-   * expects such transactions to be retried. It tries up to
+   * database rolled it back because of concurrent work: a deadlock (40P01)
+   * or a serialization failure (40001). Postgres expects such transactions
+   * to be retried. A lock timeout (55P03) goes straight to the caller (see
+   * shouldRerunTransaction). It tries up to
    * CONFLICT_ATTEMPTS times, pausing briefly with jitter between attempts,
    * outside any transaction; after the last attempt the error goes to the
    * caller, which tells the client to try again (see isRetryableConflict).
@@ -317,7 +320,7 @@ export class AuditLedgerService {
       try {
         return await run();
       } catch (err) {
-        if (attempt >= this.conflictAttempts || !isRetryableConflict(err)) {
+        if (attempt >= this.conflictAttempts || !shouldRerunTransaction(err)) {
           throw err;
         }
         this.logger.warn(
@@ -774,13 +777,18 @@ export class AuditLedgerService {
       );
     };
 
-    // Locked and updated in one order, by model and id, so two writes that
-    // touch the same records rarely deadlock (and are retried when they do).
+    // Locked and updated in the order every multi-record write uses (see
+    // compareLockOrder), so writes touching the same records rarely
+    // deadlock, and are run again when they do. The records the reference
+    // index names are locked first; reading the locked text can then find
+    // more, which are locked in a second pass in the same order. Locking
+    // them all in one pass would mean planning from text not yet locked.
     const byId = <R extends { model: string; id: string }>(rows: R[]) =>
       [...rows].sort((a, b) =>
-        a.model === b.model
-          ? a.id.localeCompare(b.id)
-          : a.model.localeCompare(b.model),
+        compareLockOrder(
+          { targetModel: a.model, targetId: a.id },
+          { targetModel: b.model, targetId: b.id },
+        ),
       );
     for (const source of byId(await this.planReferenceRewrites(tx, rename))) {
       await lock(source);

@@ -13,7 +13,7 @@
 - Signing out removes unsaved drafts from the browser.
 - An open chapter or scene form on a work page stays open when the page reloads its data.
 - Changes that collide with other work in progress say to try again instead of failing with a generic error.
-- Busy worlds no longer slow down the rest of the app while AI batches wait their turn.
+- Busy worlds no longer slow down the rest of the app while renames wait their turn.
 - Undo no longer overwrites a later change made in the same instant.
 - Timeline events are listed in date order in the workspace, over MCP, and on the public wiki.
 - Changes that collide with other work in progress are retried automatically before you are asked to try again.
@@ -28,7 +28,7 @@
 ### MCP
 
 - Read-only AI connections can list a world's change history.
-- AI batches too large for the world's history are refused, so every saved batch can be undone.
+- AI changes too large for the world's history are refused, so every saved change can be undone.
 - AI clients make changes with one tool per kind of record, each taking lists of changes saved all or nothing.
 - AI clients delete any kind of record with one delete tool, which asks for confirmation.
 - Breaking: the per-action write tools and the batch tool are replaced; reconnect AI clients after upgrading.

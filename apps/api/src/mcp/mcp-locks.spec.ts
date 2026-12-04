@@ -112,6 +112,41 @@ describe("Concurrent writes and renames (integration)", () => {
     throw new Error("No session started waiting for a lock.");
   }
 
+  /** The ledger's log lines about running a unit of work again. */
+  function reruns() {
+    const warn = vi.spyOn(
+      (ledger as unknown as { logger: { warn: (m: string) => void } }).logger,
+      "warn",
+    );
+    return () =>
+      warn.mock.calls
+        .map(([message]) => String(message))
+        .filter((message) => message.includes("attempt"))
+        .map((message) => message.replace(/^.*; /, ""));
+  }
+
+  /**
+   * Holds the next write call open after its writes, just before it
+   * commits, so a rename can commit in the meantime.
+   */
+  function holdNextCallOpen() {
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let reached!: () => void;
+    const open = new Promise<void>((r) => (reached = r));
+    type Ledger = { assertFitsHistory: (...args: unknown[]) => Promise<void> };
+    const check = (ledger as unknown as Ledger).assertFitsHistory.bind(ledger);
+    vi.spyOn(
+      ledger as unknown as Ledger,
+      "assertFitsHistory",
+    ).mockImplementationOnce(async (...args) => {
+      reached();
+      await released;
+      return check(...args);
+    });
+    return { open, release };
+  }
+
   /**
    * Plays a rename's part in a deadlock: `first` takes what the rename holds,
    * then, once the other request waits for it, `then` asks for what the other
@@ -125,6 +160,8 @@ describe("Concurrent writes and renames (integration)", () => {
     let holds!: () => void;
     const holding = new Promise<void>((r) => (holds = r));
     let go!: () => void;
+    // Times Postgres picked this side to roll back.
+    let rolledBack = 0;
     const goOn = new Promise<void>((r) => (go = r));
     const done = (async () => {
       for (let attempt = 1; ; attempt++) {
@@ -140,10 +177,11 @@ describe("Concurrent writes and renames (integration)", () => {
           );
         } catch (err) {
           if (attempt >= 3 || !isRetryableConflict(err)) throw err;
+          rolledBack += 1;
         }
       }
     })();
-    return { holding, go, done };
+    return { holding, go, done, rolledBack: () => rolledBack };
   }
 
   describe("deadlocks with a rename are retried until both requests succeed", () => {
@@ -160,6 +198,7 @@ describe("Concurrent writes and renames (integration)", () => {
         (tx) => lockRecord(tx, "Entity", oren.data.id),
         (tx) => lockRecord(tx, "Entity", ilsa.data.id),
       );
+      const attempts = reruns();
       await rename.holding;
 
       const call = rw.call("entities", {
@@ -174,6 +213,9 @@ describe("Concurrent writes and renames (integration)", () => {
       await rename.done;
       const res = await call;
       expect(res.ok, res.text).toBe(true);
+      // One deadlock, resolved by running one side again: whichever side
+      // Postgres rolled back.
+      expect(attempts().length + rename.rolledBack()).toBe(1);
       expect(
         await prisma.entity.findMany({
           where: { projectId },
@@ -193,6 +235,7 @@ describe("Concurrent writes and renames (integration)", () => {
           tx.$executeRaw`UPDATE plot_points SET title = title WHERE id = ${pointId}`,
         (tx) => lockRecord(tx, "Scene", sceneId),
       );
+      const attempts = reruns();
       await rename.holding;
 
       const del = rest("delete", `/storyboard/scenes/${sceneId}`).then(
@@ -203,6 +246,9 @@ describe("Concurrent writes and renames (integration)", () => {
 
       await rename.done;
       expect((await del).status).toBe(204);
+      // One deadlock, resolved by running one side again: whichever side
+      // Postgres rolled back.
+      expect(attempts().length + rename.rolledBack()).toBe(1);
       expect(await prisma.scene.count({ where: { id: sceneId } })).toBe(0);
     });
 
@@ -218,6 +264,7 @@ describe("Concurrent writes and renames (integration)", () => {
           await tx.$executeRaw`UPDATE entities SET slug = 'fort-kestrel' WHERE id = ${fortId}`;
         },
       );
+      const attempts = reruns();
       await rename.holding;
 
       const edit = rw.call("story", {
@@ -229,6 +276,9 @@ describe("Concurrent writes and renames (integration)", () => {
       await rename.done;
       const res = await edit;
       expect(res.ok, res.text).toBe(true);
+      // One deadlock, resolved by running one side again: whichever side
+      // Postgres rolled back.
+      expect(attempts().length + rename.rolledBack()).toBe(1);
       expect(
         await prisma.scene.findUniqueOrThrow({
           where: { id: sceneId },
@@ -260,6 +310,7 @@ describe("Concurrent writes and renames (integration)", () => {
           tx.$executeRaw`UPDATE timeline_events SET name = name WHERE id = ${event.data.id}`,
         (tx) => lockRecord(tx, "Era", era.targetId),
       );
+      const attempts = reruns();
       await rename.holding;
 
       const undo = rw.call("undo_change", {
@@ -271,6 +322,9 @@ describe("Concurrent writes and renames (integration)", () => {
       await rename.done;
       const res = await undo;
       expect(res.ok, res.text).toBe(true);
+      // One deadlock, resolved by running one side again: whichever side
+      // Postgres rolled back.
+      expect(attempts().length + rename.rolledBack()).toBe(1);
       expect(
         await prisma.timelineEvent.findUniqueOrThrow({
           where: { id: event.data.id },
@@ -415,6 +469,79 @@ describe("Concurrent writes and renames (integration)", () => {
         select: { name: true },
       }),
     ).toEqual([{ name: "Ilsa" }]);
+  });
+
+  describe("a rename that commits while a write is open", () => {
+    // Links resolve by name when they are read, so a new link to the old
+    // name is unresolved, as if the rename had come first, and the report
+    // says so. The rename doesn't wait for the write and doesn't rewrite
+    // text it couldn't see yet.
+    it("leaves a link a write call adds to the old name unresolved, and reports it", async () => {
+      await rw.run("create_entity", { type: "CHARACTER", name: "Ilsa Vane" });
+      const open = holdNextCallOpen();
+
+      const call = rw.call<{
+        results: {
+          create_articles: {
+            content: string;
+            references?: { unresolved: { target: string }[] };
+          }[];
+        };
+      }>("lore", {
+        create_articles: [
+          { title: "Tides", content: "Told by [[Ilsa Vane]]." },
+        ],
+      });
+      await open.open;
+      const renamed = await rest("patch", "/entities/ilsa-vane").send({
+        name: "Ilsa Marrow",
+      });
+      open.release();
+      const res = await call;
+
+      expect(renamed.status).toBe(200);
+      expect(res.ok, res.text).toBe(true);
+      const article = res.data.results.create_articles[0]!;
+      expect([
+        article.content,
+        article.references?.unresolved.map((r) => r.target),
+      ]).toEqual(["Told by [[Ilsa Vane]].", ["Ilsa Vane"]]);
+    });
+  });
+
+  it("tells a web rename to try again as soon as the lock timeout passes, without retrying", async () => {
+    await rw.run("create_entity", { type: "CHARACTER", name: "Ilsa Vane" });
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((r) => (locked = r));
+    const holder = prisma.$transaction(
+      async (tx) => {
+        await lockRenames(tx, projectId);
+        locked();
+        await released;
+      },
+      { timeout: 60_000 },
+    );
+    await isLocked;
+    const attempts = reruns();
+    const started = Date.now();
+    try {
+      const res = await rest("patch", "/entities/ilsa-vane").send({
+        name: "Ilsa Marrow",
+      });
+
+      expect([res.status, res.body]).toEqual([
+        409,
+        { statusCode: 409, message: BUSY },
+      ]);
+      // One 2-second lock timeout, not one per attempt.
+      expect(Date.now() - started).toBeLessThan(4_000);
+      expect(attempts()).toEqual([]);
+    } finally {
+      release();
+      await holder;
+    }
   });
 
   describe("retries", () => {

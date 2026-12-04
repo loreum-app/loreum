@@ -6,7 +6,10 @@ import {
 } from "@nestjs/common";
 import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
-import { AuditLedgerService } from "../audit/audit-ledger.service";
+import {
+  AuditLedgerService,
+  compareLockOrder,
+} from "../audit/audit-ledger.service";
 import {
   absorbCascade,
   captureRecord,
@@ -278,9 +281,14 @@ export class EntityTypesService {
           })
         )
           .map((i) => i.entityId)
-          // In id order, like other multi-record writes, so they rarely
-          // deadlock with each other.
-          .sort();
+          // In the order every multi-record write locks records, so they
+          // rarely deadlock with each other.
+          .sort((a, b) =>
+            compareLockOrder(
+              { targetModel: "Entity", targetId: a },
+              { targetModel: "Entity", targetId: b },
+            ),
+          );
 
         if (before) {
           before.pointers = before.pointers.filter((p) => p.table !== "item");
