@@ -7,6 +7,7 @@ function row(name: string, ends: Partial<EntityNameRow> = {}): EntityNameRow {
     id: name,
     entityId: "anakin",
     name,
+    slug: null,
     position: 0,
     secret: false,
     startEventId: null,

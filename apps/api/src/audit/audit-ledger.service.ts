@@ -42,6 +42,7 @@ import {
 } from "../references/reference-rewrite";
 import {
   captureRecord,
+  changedRowsOnly,
   compactForStorage,
   deleteCreated,
   expandStored,
@@ -754,8 +755,10 @@ function restoreDataFor(
       expectedRows: after?.rows ?? {},
     } as unknown as Prisma.InputJsonValue;
   }
+  const restore =
+    operation === "UPDATE" ? changedRowsOnly(before, after) : before;
   return compactForStorage(
-    before,
+    restore,
     beforeView,
   ) as unknown as Prisma.InputJsonValue;
 }
@@ -957,12 +960,12 @@ async function reverseEntry(tx: Tx, entry: EntryRow, actor: AuditContext) {
       if (isOutlineModel(entry.targetModel)) {
         await restoreOutline(tx, ref, restore!);
       } else {
-        await restoreUpdated(tx, restore!);
+        await restoreUpdated(tx, entry.projectId, restore!);
         await recordUndoneRename(tx, entry, current);
       }
       break;
     case "DELETE":
-      await restoreDeleted(tx, restore!);
+      await restoreDeleted(tx, entry.projectId, restore!);
       break;
   }
   // An outline restore moves records without changing their text.
@@ -984,7 +987,9 @@ async function reverseEntry(tx: Tx, entry: EntryRow, actor: AuditContext) {
 /**
  * Undoing an entity's rename gives it its earlier slug back. The slug it
  * leaves is recorded as a former slug, as a rename records it, so links made
- * to that address in the meantime keep working.
+ * to that address in the meantime keep working, unless it is already another
+ * entity's former slug: the rename took it over from that entity, and the
+ * undo gives it back.
  */
 async function recordUndoneRename(
   tx: Tx,
@@ -992,8 +997,9 @@ async function recordUndoneRename(
   current: RecordSnapshot | null,
 ) {
   if (entry.targetModel !== "Entity") return;
-  const from = current?.rows.entity?.[0]?.slug;
-  if (typeof from !== "string") return;
+  const left = current?.rows.entity?.[0];
+  const from = left?.slug;
+  if (typeof from !== "string" || typeof left?.name !== "string") return;
   const restored = await tx.entity.findUnique({
     where: { id: entry.targetId },
     select: { slug: true },
@@ -1004,6 +1010,8 @@ async function recordUndoneRename(
     entityId: entry.targetId,
     from,
     to: restored.slug,
+    name: left.name,
+    keepOtherEntity: true,
   });
 }
 

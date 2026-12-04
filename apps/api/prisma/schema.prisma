@@ -310,6 +310,10 @@ model EntityName {
   id             String  @id @default(cuid())
   entityId       String
   name           String
+  /// The slug form of `name`, so an address can find the entity by index.
+  /// Written with every name; null only for names stored before it existed,
+  /// until `pnpm db:backfill-name-slugs --apply` fills them in.
+  slug           String?
   /// 0-based order among the entity's other names.
   position       Int
   secret         Boolean @default(false)
@@ -325,6 +329,7 @@ model EntityName {
   endEvent   TimelineEvent? @relation("EntityNameEnd", fields: [endEventId], references: [id], onDelete: SetNull)
 
   @@unique([entityId, position])
+  @@index([slug])
   @@index([startEventId])
   @@index([endEventId])
   @@map("entity_names")
@@ -372,6 +377,11 @@ model EntityFormerSlug {
   projectId String
   slug      String
   entityId  String
+  /// The name the entity had while it had this slug. The public wiki does
+  /// not follow the slug while this name is one of the entity's secret other
+  /// names. Null for slugs recorded before names were kept, when the history
+  /// no longer showed it.
+  name      String?
   createdAt DateTime @default(now())
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)

@@ -9,6 +9,8 @@ import type {
 } from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
+import { slugify } from "../common/utils/slug";
+import { writeOwnedRows } from "./entity-statuses";
 import {
   isReferenceSafeName,
   referenceSafeNameMessage,
@@ -289,6 +291,8 @@ export async function withDisplayNames<
 /** Row data for one name, without its entity. */
 export interface NameRowData {
   name: string;
+  /** The slug form of the name, for address lookups. */
+  slug: string;
   position: number;
   secret: boolean;
   startEventId: string | null;
@@ -385,6 +389,7 @@ export async function prepareNames(
     }
     return {
       name,
+      slug: slugify(name),
       position,
       secret: input.secret === true,
       startEventId: start?.eventId ?? null,
@@ -453,6 +458,34 @@ function checkBound(
     );
   }
   return { eventId: null, date, dateValue: null, position: msToEraYear(ms) };
+}
+
+/**
+ * Makes these rows an entity's other names. A name that matches a stored one,
+ * ignoring case and spacing, updates that row and keeps its id, so the
+ * history of an event delete can still find it; the other stored names are
+ * deleted and the rest created.
+ */
+export async function writeNames(
+  db: Tx,
+  entityId: string,
+  names: readonly NameRowData[],
+): Promise<void> {
+  const stored = await db.entityName.findMany({
+    where: { entityId },
+    select: { id: true, name: true },
+  });
+  const idByKey = new Map(
+    stored.map((row) => [referenceKey(row.name), row.id]),
+  );
+  await writeOwnedRows(
+    db.entityName,
+    entityId,
+    names.map((name) => ({
+      ...name,
+      id: idByKey.get(referenceKey(name.name)),
+    })),
+  );
 }
 
 /**

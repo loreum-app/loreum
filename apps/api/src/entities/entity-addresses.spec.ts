@@ -191,6 +191,51 @@ describe("Entity addresses (integration)", () => {
       });
     });
 
+    it("gives an old slug back to the entity that gave it up when the rename that took it is undone", async () => {
+      const anakin = await createCharacter("Darth Vader");
+      await rename("darth-vader", "Anakin Skywalker");
+      const clone = await createCharacter("Vader Clone");
+      await rename("vader-clone", "Darth Vader");
+
+      await undoLatest(clone.id);
+
+      const res = await call("get", "/entities/darth-vader").expect(200);
+      expect(found(res.body)).toEqual({
+        id: anakin.id,
+        name: "Anakin Skywalker",
+        slug: "anakin-skywalker",
+      });
+    });
+
+    it("refuses to change an entity by an old slug and names the current one", async () => {
+      await createCharacter("Darth Vader");
+      await rename("darth-vader", "Anakin Skywalker");
+
+      const res = await call("patch", "/entities/darth-vader", {
+        summary: "Chosen One",
+      }).expect(404);
+
+      expect(res.body.message).toBe(
+        'No entity has the slug "darth-vader" now; it leads to "anakin-skywalker". Use that slug to change it.',
+      );
+    });
+
+    it("stores each other name's slug form for address lookups", async () => {
+      const palpatine = await createCharacter("Emperor Palpatine", {
+        names: [{ name: "Darth Sidious" }, { name: "Padmé's Senator" }],
+      });
+
+      const rows = await prisma.entityName.findMany({
+        where: { entityId: palpatine.id },
+        orderBy: { position: "asc" },
+        select: { name: true, slug: true },
+      });
+      expect(rows).toEqual([
+        { name: "Darth Sidious", slug: "darth-sidious" },
+        { name: "Padmé's Senator", slug: "padmes-senator" },
+      ]);
+    });
+
     it("finds an entity by the slug form of an other name, secret ones included", async () => {
       const palpatine = await createCharacter("Emperor Palpatine", {
         names: [
@@ -363,6 +408,42 @@ describe("Entity addresses (integration)", () => {
       });
     });
 
+    it("does not follow an old slug whose name is now a secret other name, though the slug had a number added", async () => {
+      await call("post", "/entities", {
+        type: "LOCATION",
+        name: "Masked Killer",
+      }).expect(201);
+      const killer = await createCharacter("Masked Killer");
+      expect(killer.slug).toBe("masked-killer-1");
+      await rename("masked-killer-1", "John Smith", {
+        names: [{ name: "masked  killer", secret: true }],
+      });
+
+      await publicGet("/entities/masked-killer-1").expect(404);
+      const owner = await call("get", "/entities/masked-killer-1").expect(200);
+      expect(found(owner.body)).toEqual({
+        id: killer.id,
+        name: "John Smith",
+        slug: "john-smith",
+      });
+    });
+
+    it("stops following an old slug once its name is made a secret other name", async () => {
+      await call("post", "/entities", {
+        type: "LOCATION",
+        name: "Masked Killer",
+      }).expect(201);
+      await createCharacter("Masked Killer");
+      await rename("masked-killer-1", "John Smith");
+      await publicGet("/entities/masked-killer-1").expect(200);
+
+      await call("patch", "/entities/john-smith", {
+        names: [{ name: "Masked Killer", secret: true }],
+      }).expect(200);
+
+      await publicGet("/entities/masked-killer-1").expect(404);
+    });
+
     it("lists each entity's public other names in order", async () => {
       await createCharacter("Anakin Skywalker", {
         names: [
@@ -391,6 +472,30 @@ describe("Entity addresses (integration)", () => {
   });
 
   describe("over MCP", () => {
+    it("refuses to update or delete an entity by an old slug and names the current one", async () => {
+      await createCharacter("Darth Vader");
+      await rename("darth-vader", "Anakin Skywalker");
+      const key = await module.get(ApiKeysService).create(projectId, userId, {
+        name: "write",
+        permissions: "READ_WRITE",
+      });
+      const mcp = new TestMcpClient(app, `/v1/mcp/${projectSlug}`, key.key);
+      const message =
+        'No entity has the slug "darth-vader" now; it leads to "anakin-skywalker". Use that slug to change it.';
+
+      const update = await mcp.call("update_entity", {
+        entitySlug: "darth-vader",
+        summary: "Chosen One",
+      });
+      const remove = await mcp.call("delete_entity", {
+        entitySlug: "darth-vader",
+      });
+
+      expect([update.ok, update.data]).toEqual([false, { error: message }]);
+      expect([remove.ok, remove.data]).toEqual([false, { error: message }]);
+      await call("get", "/entities/anakin-skywalker").expect(200);
+    });
+
     it("reads an entity by its old slug and returns the current slug", async () => {
       const vader = await createCharacter("Darth Vader");
       await rename("darth-vader", "Anakin Skywalker");
