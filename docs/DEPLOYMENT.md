@@ -48,7 +48,16 @@ R2_ENDPOINT=
 RESEND_API_KEY=
 STRIPE_SECRET_KEY=
 STRIPE_WEBHOOK_SECRET=
+# Optional, positive integers. Postgres connections per API process, and how
+# long a request waits for a lock before it gets a retryable 409.
+DATABASE_POOL_SIZE=10
+DATABASE_LOCK_TIMEOUT_MS=10000
 ```
+
+`DATABASE_POOL_SIZE` times the number of API processes, plus room for
+migrations and scripts, must stay below Postgres `max_connections`. The API
+refuses to start if either variable is set to something other than a positive
+integer.
 
 ### Web (`apps/web/.env`)
 
@@ -73,6 +82,7 @@ pnpm --filter api db:backfill-references
 pnpm --filter api db:backfill-word-counts
 pnpm --filter api images:backfill-variants
 pnpm --filter api db:backfill-slugs --apply
+pnpm --filter api db:backfill-name-slugs --apply
 
 # Start production
 pnpm --filter api start
@@ -85,12 +95,13 @@ Some releases add an index over existing content and ask for a one-off backfill
 after migrating. Each backfill is idempotent, so running it twice, or on a
 fresh database, is harmless.
 
-| Release                           | Command                                       | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| --------------------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| References (`content_references`) | `pnpm --filter api db:backfill-references`    | Indexes `[[...]]` references in existing entities, lore, events, and storyboard text so backlinks and rename rewriting cover content written before the release.                                                                                                                                                                                                                                                                                                       |
-| Manuscripts (`scene_manuscript`)  | `pnpm --filter api db:backfill-word-counts`   | Stores the word count of scene prose written before the release, so scene, chapter, and work totals include it.                                                                                                                                                                                                                                                                                                                                                        |
-| Image sizes (`image_variants`)    | `pnpm --filter api images:backfill-variants`  | Generates the 160, 640, and 1600 pixel WebP copies of images uploaded before the release. Reads and writes R2, so it needs the R2 variables; until an image is processed, every size request gets its original. Exits non-zero and names any image it could not process; run it again to retry them.                                                                                                                                                                   |
-| Native-script slugs               | `pnpm --filter api db:backfill-slugs --apply` | Gives records whose slug is empty or starts with "-" (names the old slug rules emptied, such as "Фортуна") a slug from the current rules, and moves their saved graph positions. Without `--apply` it prints the changes and writes nothing. `--include-accented` also re-slugs names with accented Latin letters whose slug lost the letter ("padm-amidala" becomes "padme-amidala"); old addresses of re-slugged records stop working. It writes no history entries. |
+| Release                           | Command                                            | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| --------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| References (`content_references`) | `pnpm --filter api db:backfill-references`         | Indexes `[[...]]` references in existing entities, lore, events, and storyboard text so backlinks and rename rewriting cover content written before the release.                                                                                                                                                                                                                                                                                                       |
+| Manuscripts (`scene_manuscript`)  | `pnpm --filter api db:backfill-word-counts`        | Stores the word count of scene prose written before the release, so scene, chapter, and work totals include it.                                                                                                                                                                                                                                                                                                                                                        |
+| Image sizes (`image_variants`)    | `pnpm --filter api images:backfill-variants`       | Generates the 160, 640, and 1600 pixel WebP copies of images uploaded before the release. Reads and writes R2, so it needs the R2 variables; until an image is processed, every size request gets its original. Exits non-zero and names any image it could not process; run it again to retry them.                                                                                                                                                                   |
+| Native-script slugs               | `pnpm --filter api db:backfill-slugs --apply`      | Gives records whose slug is empty or starts with "-" (names the old slug rules emptied, such as "Фортуна") a slug from the current rules, and moves their saved graph positions. Without `--apply` it prints the changes and writes nothing. `--include-accented` also re-slugs names with accented Latin letters whose slug lost the letter ("padm-amidala" becomes "padme-amidala"); old addresses of re-slugged records stop working. It writes no history entries. |
+| Other-name slugs (`name_slugs`)   | `pnpm --filter api db:backfill-name-slugs --apply` | Stores the slug form of other names saved before the release, so their addresses lead to their entities again. Until it runs, an address made from an older other name returns 404. Without `--apply` it prints the changes and writes nothing.                                                                                                                                                                                                                        |
 
 The references migration also creates `ledger_entries_operationId_idx` with a
 plain `CREATE INDEX`, which blocks writes to `ledger_entries` while it builds.
@@ -102,6 +113,17 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 `prisma migrate deploy` applies every migration listed here. The other steps
 are manual.
 
+- **0.7.1:** Migration `20261212000000_name_slugs` adds an indexed `slug`
+  column to `entity_names` and a `name` column to `entity_former_slugs`, and
+  fills `name` for existing former slugs from the history. It is additive
+  and takes moments at current sizes. After migrating, run
+  `pnpm --filter api db:backfill-name-slugs --apply`; until then, addresses
+  made from existing other names return 404. Two optional environment
+  variables, `DATABASE_POOL_SIZE` and `DATABASE_LOCK_TIMEOUT_MS`, are
+  described under the API environment. The shared types changed, so build
+  `@loreum/types` before the API and web app, and run `prisma generate`
+  before building the API. The REST chapter routes now reject titles over
+  200 characters and negative positions.
 - **0.7.0:** Migration `20261211000000_ledger_batches` adds the `batch` and
   `sequence` columns to `ledger_entries` and is additive. Filling `sequence`
   for existing rows rewrites the table, which blocks writes to it while the
