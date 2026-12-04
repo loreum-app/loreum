@@ -2,6 +2,10 @@ import { HttpException, Logger } from "@nestjs/common";
 import type { McpServer, ToolAnnotations } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { McpAuthContext } from "../oauth/oauth.types";
+import {
+  isRetryableConflict,
+  WORLD_BUSY_MESSAGE,
+} from "../common/database-conflicts";
 import type { ReferencesService } from "../references/references.service";
 import type { SourceModel, TargetModel } from "../references/reference-index";
 import {
@@ -89,8 +93,9 @@ export function structuredResult(data: Record<string, unknown>): ToolResult {
 /**
  * Map a thrown error to a clean tool error. Domain errors (Nest HttpException:
  * not found, forbidden, validation) surface their message so the model can
- * self-correct; anything else is logged and replaced with a generic message so
- * internals never leak to the client.
+ * self-correct, and a lock timeout or deadlock says to try again; anything
+ * else is logged and replaced with a generic message so internals never leak
+ * to the client.
  */
 export function toToolError(err: unknown, logger: Logger): ToolResult {
   return errorResult({ error: toolErrorMessage(err, logger) });
@@ -115,6 +120,9 @@ export function toolErrorMessage(err: unknown, logger: Logger): string {
         : ((response as { message?: string | string[] })?.message ??
           err.message);
     message = Array.isArray(raw) ? raw.join("; ") : raw;
+  } else if (isRetryableConflict(err)) {
+    logger.warn("MCP tool rolled back by a concurrent change");
+    message = WORLD_BUSY_MESSAGE;
   } else {
     logger.error(
       "Unhandled MCP tool error",

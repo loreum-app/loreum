@@ -84,13 +84,14 @@ Skipped for Bearer auth and OAuth callback routes.
 
 ### Prisma Exception Mapping
 
-| Prisma Code | HTTP Status               | Meaning                        |
-| ----------- | ------------------------- | ------------------------------ |
-| P2002       | 409 Conflict              | Unique constraint violation    |
-| P2025       | 404 Not Found             | Record not found               |
-| P2003       | 400 Bad Request           | Foreign key constraint failure |
-| P2018       | 400 Bad Request           | Required relation not found    |
-| Other       | 500 Internal Server Error | Unexpected database error      |
+| Prisma Code         | HTTP Status               | Meaning                                                                                                      |
+| ------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| P2002               | 409 Conflict              | Unique constraint violation                                                                                  |
+| P2025               | 404 Not Found             | Record not found                                                                                             |
+| P2003               | 400 Bad Request           | Foreign key constraint failure                                                                               |
+| P2018               | 400 Bad Request           | Required relation not found                                                                                  |
+| P2034, lock timeout | 409 Conflict              | Deadlock with concurrent work, or a lock wait over `DATABASE_LOCK_TIMEOUT_MS`; the message says to try again |
+| Other               | 500 Internal Server Error | Unexpected database error                                                                                    |
 
 ### Validation
 
@@ -1047,7 +1048,7 @@ History tools. `list_history` is offered to every connection, as `GET .../histor
 
 `batch` runs write tools in order as one change:
 
-- **One transaction.** The operations run in one database transaction. `PrismaService.runInSharedTransaction` makes every query made through the service during the batch join it, including reads, so a later operation sees what an earlier one wrote, and each service's own transaction runs inside it. If an operation fails, the transaction rolls back and the error names the operation: `{ error: "Operation 2 (create_relationship) failed: Entity not found. Nothing was saved.", failedOperation: { index: 2, tool } }`. A batch must finish within two minutes. It takes the world's rename lock first, so batches and renames in one world run one at a time.
+- **One transaction.** The operations run in one database transaction. `PrismaService.runInSharedTransaction` makes every query made through the service during the batch join it, including reads, so a later operation sees what an earlier one wrote, and each service's own transaction runs inside it. If an operation fails, the transaction rolls back and the error names the operation: `{ error: "Operation 2 (create_relationship) failed: Entity not found. Nothing was saved.", failedOperation: { index: 2, tool } }`. A batch must finish within two minutes. It takes the world's rename lock first, so batches and renames in one world run one at a time. A batch that finds the lock taken rolls back and tries again after a pause, holding no database connection meanwhile, and gives up after 10 seconds with `Another change to this world is in progress, so the batch couldn't start. Try again in a moment. Nothing was saved.` A rename, or any other write, that waits longer than `DATABASE_LOCK_TIMEOUT_MS` for a lock gets `Another change to this world is in progress. Try again in a moment.` (409 over REST).
 - **References.** An argument value `{ "$ref": "<index>.<path>" }` is replaced by the value at that path in an earlier operation's result, for example `{ "$ref": "0.slug" }` or `{ "$ref": "1.chapters.0.id" }`. Only earlier operations can be referenced, and a path that matches nothing fails the operation. Arguments are validated against the tool's schema after references are resolved.
 - **History.** Every ledger entry the batch writes shares one `operationId`. The first entry opens it and has `batch: true`; its id is the returned `historyEntryId`. Undoing that entry undoes the whole batch, newest change first (entries are ordered by `ledger_entries.sequence`), and is refused when any record the batch changed was changed again afterwards.
 - **History cap.** A batch that would record more history entries than the world's plan keeps (the batch's changes plus any links its renames rewrite) is refused before anything is saved, since retention would prune it whole and it could never be undone. The error asks the client to split it.
@@ -1109,6 +1110,8 @@ Requests are rate limited per credential (hash of the bearer token) rather than 
 | `OAUTH_ALLOWED_REDIRECT_URIS`     | -                        | Extra redirect URIs accepted for any client (comma separated)                                 |
 | `BILLING_ENABLED`                 | `false`                  | Enforce plan features/limits. Off = every account has everything                              |
 | `R2_KEY_PREFIX`                   | (empty)                  | Folder for new image objects, e.g. `dev/` to keep development uploads apart                   |
+| `DATABASE_POOL_SIZE`              | `10`                     | Postgres connections per API process; all processes together must fit `max_connections`       |
+| `DATABASE_LOCK_TIMEOUT_MS`        | `10000`                  | How long a request waits for a lock held by other work before it gets a retryable 409         |
 
 ---
 

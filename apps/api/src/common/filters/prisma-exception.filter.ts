@@ -10,6 +10,7 @@ import {
   PrismaClientValidationError,
 } from "../../../generated/prisma/internal/prismaNamespace";
 import { Response } from "express";
+import { isRetryableConflict, WORLD_BUSY_MESSAGE } from "../database-conflicts";
 
 /**
  * Global exception filter that catches Prisma errors and maps them
@@ -44,6 +45,19 @@ export class PrismaExceptionFilter implements ExceptionFilter {
     exception: PrismaClientKnownRequestError,
     response: Response,
   ) {
+    // A lock timeout or deadlock with concurrent work; the request can be
+    // sent again as it is.
+    if (isRetryableConflict(exception)) {
+      this.logger.warn(
+        `Request rolled back by a concurrent change [${exception.code}]`,
+      );
+      response.status(HttpStatus.CONFLICT).json({
+        statusCode: HttpStatus.CONFLICT,
+        message: WORLD_BUSY_MESSAGE,
+      });
+      return;
+    }
+
     switch (exception.code) {
       // Unique constraint violation
       case "P2002": {

@@ -57,6 +57,7 @@ import {
   restoreUpdated,
   StoredRestore,
   Table,
+  tryLockRenames,
   Tx,
   viewOf,
 } from "./record-snapshot";
@@ -144,6 +145,16 @@ const LONGEST_TRANSACTION_MS = Math.max(
   BATCH_TRANSACTION_OPTIONS.timeout,
 );
 
+/** How long a batch waits for a world another batch or rename holds. */
+export const BATCH_LOCK_WAIT_MS = 10_000;
+// The longest pause between a waiting batch's attempts at the lock.
+const BATCH_LOCK_RETRY_MAX_MS = 1_000;
+
+/** Thrown inside a batch's transaction when the rename lock is taken. */
+class RenameLockBusy extends Error {}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 /** The operation a batch records into; its id is set by the first entry. */
 interface BatchOperation {
   id: string | undefined;
@@ -159,6 +170,9 @@ export class AuditLedgerService {
     tx: Tx;
     ledger: LedgerWriter;
   }>();
+
+  /** How long a batch waits for a busy world; tests shorten it. */
+  batchLockWaitMs = BATCH_LOCK_WAIT_MS;
 
   constructor(
     private prisma: PrismaService,
@@ -196,7 +210,12 @@ export class AuditLedgerService {
    * (null when the batch changed nothing).
    *
    * The batch takes the project's rename lock first, so a rename inside it
-   * never waits for the lock while holding record locks.
+   * never waits for the lock while holding record locks, and batches and
+   * renames in one project run one at a time. While another holds it, the
+   * batch rolls back and tries again after a pause, holding no database
+   * connection meanwhile, for up to batchLockWaitMs; then it is refused with
+   * an error asking the client to try again. Nothing has run by then, so
+   * starting over is safe.
    *
    * A batch that records more entries than the project's plan keeps is
    * refused before it commits: retention would prune it whole right away, so
@@ -210,17 +229,35 @@ export class AuditLedgerService {
     if (this.batches.getStore()) {
       throw new Error("A batch can't run inside another batch.");
     }
-    const touchedProjects = new Set<string>();
-    const operation: BatchOperation = { id: undefined, entries: 0 };
-    const result = await this.prisma.runInSharedTransaction(async (tx) => {
-      await lockRenames(tx, projectId);
-      const ledger = this.writer(tx, audit, touchedProjects, operation);
-      const done = await this.batches.run({ tx, ledger }, work);
-      await this.assertFitsHistory(tx, projectId, operation.entries);
-      return done;
-    }, BATCH_TRANSACTION_OPTIONS);
-    for (const touched of touchedProjects) this.schedulePrune(touched);
-    return { result, historyEntryId: operation.id ?? null };
+    const deadline = Date.now() + this.batchLockWaitMs;
+    for (let attempt = 0; ; attempt++) {
+      const touchedProjects = new Set<string>();
+      const operation: BatchOperation = { id: undefined, entries: 0 };
+      try {
+        const result = await this.prisma.runInSharedTransaction(async (tx) => {
+          if (!(await tryLockRenames(tx, projectId))) {
+            throw new RenameLockBusy();
+          }
+          const ledger = this.writer(tx, audit, touchedProjects, operation);
+          const done = await this.batches.run({ tx, ledger }, work);
+          await this.assertFitsHistory(tx, projectId, operation.entries);
+          return done;
+        }, BATCH_TRANSACTION_OPTIONS);
+        for (const touched of touchedProjects) this.schedulePrune(touched);
+        return { result, historyEntryId: operation.id ?? null };
+      } catch (err) {
+        if (!(err instanceof RenameLockBusy)) throw err;
+        const left = deadline - Date.now();
+        if (left <= 0) {
+          throw new ConflictException(
+            "Another change to this world is in progress, so the batch couldn't start. Try again in a moment. Nothing was saved.",
+          );
+        }
+        // Exponential with jitter, so batches queued together spread out.
+        const pause = Math.min(BATCH_LOCK_RETRY_MAX_MS, 50 * 2 ** attempt);
+        await sleep(Math.min(left, pause * (0.5 + Math.random() / 2)));
+      }
+    }
   }
 
   /** Refuses a batch that records more entries than the plan's history keeps. */

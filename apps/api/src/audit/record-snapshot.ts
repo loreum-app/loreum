@@ -838,11 +838,28 @@ async function captureDependents(
 /**
  * Serialises renames within a project. A write that may rename a record, and
  * an undo of a rename, take it before locking any record, so two renames that
- * rewrite each other's references queue instead of deadlocking.
+ * rewrite each other's references queue instead of deadlocking. The wait is
+ * bounded by the connection's lock_timeout (see PrismaService).
  */
 export async function lockRenames(tx: Tx, projectId: string): Promise<void> {
-  const key = `rename:${projectId}`;
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${renameLockKey(projectId)}))`;
+}
+
+/**
+ * Takes the project's rename lock (see lockRenames) only if it is free right
+ * now, without waiting. Resolves to whether it was taken.
+ */
+export async function tryLockRenames(
+  tx: Tx,
+  projectId: string,
+): Promise<boolean> {
+  const [row] = await tx.$queryRaw<{ locked: boolean }[]>`
+    SELECT pg_try_advisory_xact_lock(hashtext(${renameLockKey(projectId)})) AS locked`;
+  return row?.locked === true;
+}
+
+function renameLockKey(projectId: string): string {
+  return `rename:${projectId}`;
 }
 
 export async function lockRecord(tx: Tx, ref: RecordRef): Promise<void> {
