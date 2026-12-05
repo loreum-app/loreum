@@ -89,6 +89,48 @@ describe("signing out", () => {
     ]);
   });
 
+  /** The session and every draft are as they were before signing out. */
+  function expectStillSignedInWithDrafts() {
+    expect(screen.getByText("Signed in as a@b.c")).toBeInTheDocument();
+    expect(logoutRequests()).toEqual([]);
+    expect(Object.keys({ ...window.localStorage }).sort()).toEqual([
+      "loreum-theme",
+      "loreum:scene-draft:scene-1",
+      "loreum:section-draft:entity-1/secrets",
+    ]);
+  }
+
+  it("keeps the drafts and the session when Escape closes the question", async () => {
+    storeDrafts();
+    await renderSignedIn();
+    fireEvent.click(screen.getByRole("button", { name: "Sign out of Loreum" }));
+
+    fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Escape" });
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expectStillSignedInWithDrafts();
+  });
+
+  it("keeps the drafts and the session when a click outside closes the question", async () => {
+    storeDrafts();
+    await renderSignedIn();
+    fireEvent.click(screen.getByRole("button", { name: "Sign out of Loreum" }));
+    await screen.findByRole("dialog");
+
+    // The modal's backdrop covers the page, so a click outside lands on it.
+    const outside = document.querySelector<HTMLElement>(
+      '[data-slot="dialog-overlay"]',
+    )!;
+    fireEvent.pointerDown(outside);
+    fireEvent.mouseDown(outside);
+    fireEvent.pointerUp(outside);
+    fireEvent.mouseUp(outside);
+    fireEvent.click(outside);
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expectStillSignedInWithDrafts();
+  });
+
   it("removes the drafts and signs out once confirmed, and leaves other settings", async () => {
     storeDrafts();
     await renderSignedIn();
