@@ -10,7 +10,11 @@ import type {
 import { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
 import { slugify } from "../common/utils/slug";
-import { writeOwnedRows } from "./entity-statuses";
+import {
+  dateLabel,
+  type StatusCalendar,
+  writeOwnedRows,
+} from "./entity-statuses";
 import {
   isReferenceSafeName,
   referenceSafeNameMessage,
@@ -79,7 +83,11 @@ export type EntityNameRow = Prisma.EntityNameGetPayload<{
 
 type Side = "start" | "end";
 
-function boundView(row: EntityNameRow, side: Side): EntityNameBound | null {
+function boundView(
+  row: EntityNameRow,
+  side: Side,
+  calendar: StatusCalendar,
+): EntityNameBound | null {
   const event = side === "start" ? row.startEvent : row.endEvent;
   if (event) {
     return {
@@ -93,17 +101,30 @@ function boundView(row: EntityNameRow, side: Side): EntityNameBound | null {
   const date = side === "start" ? row.startDate : row.endDate;
   const dateValue = side === "start" ? row.startDateValue : row.endDateValue;
   if (date === null && dateValue === null) return null;
-  return { eventId: null, eventName: null, eventDate: null, date, dateValue };
+  return {
+    eventId: null,
+    eventName: null,
+    eventDate: null,
+    date: dateLabel(date, dateValue, calendar),
+    dateValue,
+  };
 }
 
-/** The API's shape of a stored name. */
-export function entityNameView(row: EntityNameRow): EntityName {
+/**
+ * The API's shape of a stored name. A period date in a custom calendar is
+ * labelled with the world's current labels, as status changes are, so
+ * changing the labels or the side of year 0 relabels it.
+ */
+export function entityNameView(
+  row: EntityNameRow,
+  calendar: StatusCalendar,
+): EntityName {
   return {
     id: row.id,
     name: row.name,
     secret: row.secret,
-    start: boundView(row, "start"),
-    end: boundView(row, "end"),
+    start: boundView(row, "start", calendar),
+    end: boundView(row, "end", calendar),
   };
 }
 
@@ -111,16 +132,23 @@ export function entityNameView(row: EntityNameRow): EntityName {
  * The public wiki's shape of a name, without the secret flag. Callers select
  * rows with publicEntityNamesInclude, so secret names never reach here.
  */
-export function publicEntityNameView(row: EntityNameRow): WikiEntityName {
-  const { id, name, start, end } = entityNameView(row);
+export function publicEntityNameView(
+  row: EntityNameRow,
+  calendar: StatusCalendar,
+): WikiEntityName {
+  const { id, name, start, end } = entityNameView(row, calendar);
   return { id, name, start, end };
 }
 
 /** An entity with its `names` rows replaced by their API shape. */
 export function withNameViews<T extends { names: EntityNameRow[] }>(
   entity: T,
+  calendar: StatusCalendar,
 ): Omit<T, "names"> & { names: EntityName[] } {
-  return { ...entity, names: entity.names.map(entityNameView) };
+  return {
+    ...entity,
+    names: entity.names.map((row) => entityNameView(row, calendar)),
+  };
 }
 
 // ── Positions on the timeline ──────────────────────────────────────────────

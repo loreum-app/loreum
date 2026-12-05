@@ -412,3 +412,167 @@ describe("chapter form", () => {
     ).not.toBeInTheDocument();
   });
 });
+
+describe("deleting", () => {
+  const twoChapters = {
+    ...work,
+    chapters: [
+      ...work.chapters,
+      { id: "chapter-2", title: "High Tide", sequenceNumber: 2, notes: null },
+    ],
+  };
+  const outlineScene = (id: string, chapterId: string, title: string) => ({
+    id,
+    chapterId,
+    title,
+    sequenceNumber: 1,
+    description: null,
+    styleNotes: null,
+    wordCount: 0,
+    draftStatus: "DRAFT",
+    plotline: null,
+    characters: [],
+    location: null,
+    timelineEvent: null,
+  });
+
+  beforeEach(() => {
+    vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) => {
+      if (url === WORK_URL && !init?.method) {
+        return Promise.resolve(twoChapters);
+      }
+      if (url.includes("/scenes?workId=")) {
+        return Promise.resolve([
+          outlineScene("scene-1", "chapter-1", "The Bell"),
+          outlineScene("scene-2", "chapter-2", "The Flood"),
+        ]);
+      }
+      return serve(url, init);
+    }) as typeof api);
+  });
+
+  /** Unsaved manuscript text of these scenes, as the writing view keeps it. */
+  function keepManuscripts(...sceneIds: string[]) {
+    for (const sceneId of sceneIds) {
+      window.localStorage.setItem(
+        `loreum:scene-draft:${sceneId}`,
+        JSON.stringify({
+          text: "Unsaved",
+          baseHash: "h",
+          at: "2026-01-01T00:00:00.000Z",
+          projectId: "project-1",
+        }),
+      );
+    }
+  }
+
+  const storedKeys = () => Object.keys({ ...window.localStorage }).sort();
+
+  async function confirm(label: string) {
+    const dialog = await screen.findByRole("dialog");
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: label }));
+    });
+  }
+
+  it("removes a deleted scene's kept manuscript text", async () => {
+    keepManuscripts("scene-1", "scene-2");
+    await renderPage();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Actions for scene The Bell" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Delete scene" }),
+    );
+    await confirm("Delete scene");
+
+    expect(storedKeys()).toEqual(["loreum:scene-draft:scene-2"]);
+  });
+
+  it("removes the draft of an open outline form for a scene of a deleted chapter", async () => {
+    await renderPage();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Actions for scene The Bell" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Edit outline" }),
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
+      target: { value: "The Bell Tolls" },
+    });
+    expect(storedKeys()).toEqual([
+      "loreum:section-draft:project-1/work-1/scene-form",
+    ]);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Actions for Chapter 1: Low Water" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Delete chapter" }),
+    );
+    await confirm("Delete chapter");
+
+    expect(storedKeys()).toEqual([]);
+    expect(
+      screen.queryByRole("textbox", { name: "Title" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("removes the kept text of a deleted chapter's scenes and the draft of a scene being added to it", async () => {
+    keepManuscripts("scene-1", "scene-2");
+    await renderPage();
+    // The first chapter's button.
+    fireEvent.click(screen.getAllByRole("button", { name: "Add scene" })[0]!);
+    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
+      target: { value: "The bell under the bay" },
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Actions for Chapter 1: Low Water" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Delete chapter" }),
+    );
+    await confirm("Delete chapter");
+
+    expect(storedKeys()).toEqual(["loreum:scene-draft:scene-2"]);
+  });
+
+  it("removes every draft of a deleted work and its scenes", async () => {
+    keepManuscripts("scene-1", "scene-2");
+    window.localStorage.setItem(
+      "loreum:section-draft:project-1/work-1/synopsis",
+      JSON.stringify({ values: "Unsaved synopsis" }),
+    );
+    window.localStorage.setItem(
+      "loreum:section-draft:project-1/work-2/synopsis",
+      JSON.stringify({ values: "Another work's synopsis" }),
+    );
+    await renderPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await confirm("Delete work");
+
+    expect(router.push.mock.calls).toEqual([
+      ["/projects/reach/storyboard/works"],
+    ]);
+    expect(storedKeys()).toEqual([
+      "loreum:section-draft:project-1/work-2/synopsis",
+    ]);
+  });
+
+  it("reopens a new chapter title kept by an earlier version under the project's key", async () => {
+    window.localStorage.setItem(
+      "loreum:section-draft:work-1/new-chapter",
+      JSON.stringify({ values: "Slack Water" }),
+    );
+
+    await renderPage();
+
+    expect(screen.getByDisplayValue("Slack Water")).toBeInTheDocument();
+    expect(storedKeys()).toEqual([
+      "loreum:section-draft:project-1/work-1/new-chapter",
+    ]);
+  });
+});

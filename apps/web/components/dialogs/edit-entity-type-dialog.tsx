@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useDialogUnsavedChanges } from "@/lib/unsaved-changes";
 import { api, ApiError } from "@/lib/api";
+import { clearRecordDrafts } from "@/lib/drafts";
 import { Button } from "@loreum/ui/button";
 import {
   Select,
@@ -337,10 +338,19 @@ function DeleteEntityTypeConfirm({
           : mode === "move"
             ? `?entities=move&to=${encodeURIComponent(destination)}`
             : "?entities=delete";
+      // The entities a cascade deletes, read first so their drafts can be
+      // removed once they are gone.
+      const deletedEntities =
+        query === "?entities=delete"
+          ? await api<{ id: string }[]>(
+              `/projects/${projectSlug}/entities?type=ITEM&itemType=${encodeURIComponent(entityType.slug)}`,
+            )
+          : [];
       await api<void>(
         `/projects/${projectSlug}/entity-types/${entityType.slug}${query}`,
         { method: "DELETE" },
       );
+      clearRecordDrafts(deletedEntities.map((entity) => entity.id));
       onDeleted();
     } catch (err) {
       setError(

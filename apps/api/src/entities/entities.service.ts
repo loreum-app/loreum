@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import type { FormerSlug } from "@loreum/types";
 import { EntityType, Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
@@ -51,7 +52,7 @@ import {
   writeStatuses,
 } from "./entity-statuses";
 import {
-  publicFormerSlugs,
+  ownerFormerSlugs,
   recordFormerSlug,
   resolveEntitySlug,
 } from "./entity-slugs";
@@ -134,17 +135,17 @@ type HubRow = Prisma.EntityGetPayload<{ include: typeof hubInclude }>;
 /**
  * An entity as the record page reads it, for the world's owner. Lore links
  * carry the category name, as they did before categories were records.
- * `publicFormerSlugs` lists the former slugs the public wiki still follows to
- * the entity (see publicFormerSlugs).
+ * `formerSlugs` lists the former slugs that still lead to the entity (see
+ * ownerFormerSlugs).
  */
 function toHub(
   entity: HubRow,
   calendar: StatusCalendar,
-  formerSlugs: string[],
+  formerSlugs: FormerSlug[],
 ) {
   return {
-    ...withStatusViews(withNameViews(entity), calendar),
-    publicFormerSlugs: formerSlugs,
+    ...withStatusViews(withNameViews(entity, calendar), calendar),
+    formerSlugs,
     loreArticleEntities: entity.loreArticleEntities.map((link) => ({
       ...link,
       loreArticle: {
@@ -194,7 +195,7 @@ export class EntitiesService {
       toHub(
         entity,
         await loadStatusCalendar(db, entity.projectId),
-        await publicFormerSlugs(db, entity),
+        await ownerFormerSlugs(db, entity),
       ),
     );
   }
@@ -429,6 +430,7 @@ export class EntitiesService {
         targetId: entity.id,
       });
 
+      const calendar = await loadStatusCalendar(tx, projectId);
       return this.imageUrls.resolve(
         withStatusViews(
           withNameViews(
@@ -436,8 +438,9 @@ export class EntitiesService {
               where: { id: entity.id },
               include: listInclude,
             }),
+            calendar,
           ),
-          await loadStatusCalendar(tx, projectId),
+          calendar,
         ),
         tx,
       );
@@ -507,7 +510,9 @@ export class EntitiesService {
       loadStatusCalendar(this.prisma, projectId),
     ]);
     return this.imageUrls.resolve(
-      rows.map((row) => withStatusViews(withNameViews(row), calendar)),
+      rows.map((row) =>
+        withStatusViews(withNameViews(row, calendar), calendar),
+      ),
     );
   }
 

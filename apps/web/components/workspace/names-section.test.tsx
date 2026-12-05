@@ -65,7 +65,7 @@ describe("NamesSection", () => {
       <NamesSection
         projectSlug="galaxy"
         names={[vader, ani]}
-        publicFormerSlugs={[]}
+        formerSlugs={[]}
         draftKey="galaxy/anakin/names"
         onSave={async () => {}}
       />,
@@ -82,7 +82,7 @@ describe("NamesSection", () => {
       <NamesSection
         projectSlug="galaxy"
         names={[vader, ani]}
-        publicFormerSlugs={[]}
+        formerSlugs={[]}
         draftKey="galaxy/anakin/names"
         onSave={onSave}
       />,
@@ -114,7 +114,7 @@ describe("NamesSection", () => {
       <NamesSection
         projectSlug="galaxy"
         names={[]}
-        publicFormerSlugs={[]}
+        formerSlugs={[]}
         draftKey="galaxy/anakin/names"
         onSave={onSave}
       />,
@@ -141,7 +141,9 @@ describe("NamesSection", () => {
       <NamesSection
         projectSlug="galaxy"
         names={[vader, maskedKiller]}
-        publicFormerSlugs={["masked-killer"]}
+        formerSlugs={[
+          { slug: "masked-killer", name: "Masked Killer", public: true },
+        ]}
         draftKey="galaxy/john-smith/names"
         onSave={async () => {}}
       />,
@@ -156,12 +158,102 @@ describe("NamesSection", () => {
     );
   });
 
+  it("stops noting an old address once its old name is marked secret in the editor", async () => {
+    const maskedKiller: EntityName = {
+      id: "n3",
+      name: "masked  killer",
+      secret: false,
+      start: null,
+      end: null,
+    };
+    render(
+      <NamesSection
+        projectSlug="galaxy"
+        names={[ani, maskedKiller]}
+        formerSlugs={[
+          { slug: "masked-killer", name: "Masked Killer", public: true },
+        ]}
+        draftKey="galaxy/john-smith/names"
+        onSave={async () => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit other names" }));
+    expect(
+      await screen.findByText(
+        "The old address /masked-killer still leads to this page.",
+      ),
+    ).toBeInTheDocument();
+
+    const [, killerSecret] = screen.getAllByRole("checkbox", {
+      name: "Secret",
+    });
+    fireEvent.click(killerSecret!);
+
+    expect(screen.queryByText(/still leads to this page/)).toBeNull();
+  });
+
+  it("notes an old address once its old name is no longer secret in the editor", async () => {
+    const lordVader: EntityName = {
+      id: "n4",
+      name: "Lord Vader",
+      secret: true,
+      start: null,
+      end: null,
+    };
+    render(
+      <NamesSection
+        projectSlug="galaxy"
+        names={[ani, lordVader]}
+        formerSlugs={[
+          { slug: "lord-vader", name: "Lord Vader", public: false },
+        ]}
+        draftKey="galaxy/anakin/names"
+        onSave={async () => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit other names" }));
+    const rows = await screen.findAllByRole("listitem");
+    expect(screen.queryByText(/still leads to this page/)).toBeNull();
+
+    const [, vaderSecret] = screen.getAllByRole("checkbox", {
+      name: "Secret",
+    });
+    fireEvent.click(vaderSecret!);
+
+    expect(rows.map((row) => row.querySelectorAll("p").length)).toEqual([1, 0]);
+    expect(rows[0]!.querySelector("p")).toHaveTextContent(
+      "The old address /lord-vader still leads to this page.",
+    );
+  });
+
+  it("keeps the saved answer for an old address the edited names do not affect", async () => {
+    render(
+      <NamesSection
+        projectSlug="galaxy"
+        names={[ani]}
+        formerSlugs={[
+          { slug: "darth-vader", name: null, public: false },
+          { slug: "skywalker", name: "Skywalker", public: true },
+        ]}
+        draftKey="galaxy/anakin/names"
+        onSave={async () => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit other names" }));
+
+    await screen.findByRole("listitem");
+    expect(
+      screen.getAllByText(/still leads to this page/).map((p) => p.textContent),
+    ).toEqual(["The old address /skywalker still leads to this page."]);
+  });
+
   it("shows no old-address note when no old address leads to the page", async () => {
     render(
       <NamesSection
         projectSlug="galaxy"
         names={[ani]}
-        publicFormerSlugs={[]}
+        formerSlugs={[]}
         draftKey="galaxy/anakin/names"
         onSave={async () => {}}
       />,

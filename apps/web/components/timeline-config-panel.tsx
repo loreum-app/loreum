@@ -6,6 +6,7 @@ import {
   clearDraft,
   draftKey,
   restoreDraft,
+  sameValues,
   useRestoredDraft,
   useStoredDraft,
 } from "@/lib/drafts";
@@ -69,6 +70,10 @@ function configRequest(fields: ConfigFields) {
   };
 }
 
+function sameConfig(fields: ConfigFields, saved: ConfigFields): boolean {
+  return sameValues(configRequest(fields), configRequest(saved));
+}
+
 interface TimelineConfigPanelProps {
   /** Keys the draft of unsaved settings, which a rename does not change. */
   projectId: string;
@@ -91,7 +96,7 @@ export function TimelineConfigPanel({
   // Unsaved settings are kept as a draft, which reopens the form.
   const storageKey = draftKey(projectId, "timeline-config");
   const [restored] = useState(() => {
-    const draft = restoreDraft(storageKey, fieldsFrom(config));
+    const draft = restoreDraft(storageKey, fieldsFrom(config), sameConfig);
     return draft && (draft.mode === "standard" || draft.mode === "custom")
       ? draft
       : undefined;
@@ -116,9 +121,7 @@ export function TimelineConfigPanel({
   const set = (patch: Partial<ConfigFields>) =>
     setFields((current) => ({ ...current, ...patch }));
 
-  const dirty =
-    JSON.stringify(configRequest(fields)) !==
-    JSON.stringify(configRequest(fieldsFrom(config)));
+  const dirty = !sameConfig(fields, fieldsFrom(config));
   /** Puts the fields back to the saved settings. */
   const reset = () => {
     clearDraft(storageKey);

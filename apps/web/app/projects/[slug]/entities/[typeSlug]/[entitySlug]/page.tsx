@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
 import { useProject } from "@/lib/project-context";
 import { api, ApiError } from "@/lib/api";
+import { clearRecordDrafts } from "@/lib/drafts";
 import {
   RelationshipsSection,
   TimelineSection,
@@ -32,6 +33,7 @@ import { ItemDetailsPanel } from "../../_components/item-details-panel";
 import type {
   EntityName,
   EntityStatusChange,
+  FormerSlug,
   GalleryImage,
 } from "@loreum/types";
 
@@ -55,8 +57,8 @@ interface EntityHub {
   imageUrl: string | null;
   gallery: GalleryImage[];
   names: EntityName[];
-  /** Old slugs the public wiki still follows here; see NamesSection. */
-  publicFormerSlugs: string[];
+  /** Old slugs that still lead here; see NamesSection. */
+  formerSlugs: FormerSlug[];
   statuses: EntityStatusChange[];
   item: {
     itemTypeId: string | null;
@@ -181,6 +183,7 @@ export default function ItemDetailPage() {
     await api(`/projects/${params.slug}/entities/${entity.slug}`, {
       method: "DELETE",
     });
+    clearRecordDrafts([entity.id]);
     router.push(`/projects/${params.slug}/entities/${params.typeSlug}`);
   };
 
@@ -254,7 +257,7 @@ export default function ItemDetailPage() {
             <NamesSection
               projectSlug={params.slug}
               names={entity.names}
-              publicFormerSlugs={entity.publicFormerSlugs}
+              formerSlugs={entity.formerSlugs}
               draftKey={draftKey("names")}
               onSave={(names) => patch({ names })}
             />

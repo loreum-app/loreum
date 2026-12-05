@@ -1,4 +1,5 @@
-import { referenceKey } from "@loreum/references";
+import { formerNameIsSecret } from "@loreum/references";
+import type { FormerSlug } from "@loreum/types";
 import type { Tx } from "../audit/record-snapshot";
 import { slugify } from "../common/utils/slug";
 
@@ -68,43 +69,40 @@ export async function resolveEntitySlug(
 }
 
 /**
- * The entity's former slugs that the public wiki still follows to it, in
- * slug order. The owner's editor shows them beside the entity's secret names,
- * because a former slug whose name differs from every secret name keeps
- * leading to the page. Owner-only: public responses never carry it.
+ * The entity's former slugs that still lead to it for its owner, in slug
+ * order, with the name the entity had at each and whether the public wiki
+ * follows it now. The owner's editor uses them to note, on the entity's
+ * secret names, the old addresses that still lead to the page. Owner-only:
+ * public responses never carry it.
  */
-export async function publicFormerSlugs(
+export async function ownerFormerSlugs(
   db: Tx,
   entity: { id: string; projectId: string },
-): Promise<string[]> {
+): Promise<FormerSlug[]> {
   const formers = await db.entityFormerSlug.findMany({
     where: { entityId: entity.id },
     orderBy: { slug: "asc" },
-    select: { slug: true },
+    select: { slug: true, name: true },
   });
-  // One lookup per former slug, run in turn: `db` may be a transaction,
-  // which runs one query at a time. Entities have few former slugs.
-  const followed: string[] = [];
-  for (const { slug } of formers) {
-    const target = await resolveEntitySlug(db, entity.projectId, slug, {
-      includeSecretNames: false,
-    });
-    if (target === entity.id) followed.push(slug);
+  // Lookups run in turn: `db` may be a transaction, which runs one query at
+  // a time. Entities have few former slugs.
+  const leading: FormerSlug[] = [];
+  for (const { slug, name } of formers) {
+    const resolve = (includeSecretNames: boolean) =>
+      resolveEntitySlug(db, entity.projectId, slug, { includeSecretNames });
+    if ((await resolve(true)) !== entity.id) continue;
+    leading.push({ slug, name, public: (await resolve(false)) === entity.id });
   }
-  return followed;
+  return leading;
 }
 
 function formerSlugIsSecret(
   slug: string,
   former: { name: string | null; entity: { names: { name: string }[] } },
 ): boolean {
-  const secretKeys = new Set(
-    former.entity.names.map((n) => referenceKey(n.name)),
-  );
-  if (former.name !== null && secretKeys.has(referenceKey(former.name))) {
-    return true;
-  }
-  return former.entity.names.some((n) => slugify(n.name) === slug);
+  const secretNames = former.entity.names.map((n) => n.name);
+  if (formerNameIsSecret(former.name, secretNames)) return true;
+  return secretNames.some((name) => slugify(name) === slug);
 }
 
 /**

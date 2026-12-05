@@ -274,7 +274,7 @@ List entities with optional filters.
 
 #### `GET /projects/:projectSlug/entities/:slug` - Built
 
-Get entity with all connected data: relationships, timeline events, lore articles, scene appearances, `names`, and `statuses`. `publicFormerSlugs` lists, in slug order, the slugs the entity had before a rename that the public wiki still follows to it (see [Entity addresses](#entity-addresses)). The workspace notes them on the entity's secret names. `PATCH` returns the same shape. Public responses never include this field.
+Get entity with all connected data: relationships, timeline events, lore articles, scene appearances, `names`, and `statuses`. `formerSlugs` lists, in slug order, the slugs the entity had before a rename that still lead to it, each as `{ slug, name, public }`: `name` is the name the entity had then (null for slugs recorded before names were kept), and `public` is true when the public wiki follows the slug too (see [Entity addresses](#entity-addresses)). The workspace notes the public ones on the entity's secret names. `PATCH` returns the same shape. Public responses never include this field.
 
 `:slug` may also be another address of the entity; see [Entity addresses](#entity-addresses). The response's `slug` is always the current one.
 

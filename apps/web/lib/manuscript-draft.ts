@@ -11,6 +11,11 @@ export interface LocalDraft {
   baseHash: string;
   /** ISO time of the last change. */
   at: string;
+  /**
+   * The scene's project, so deleting the project removes the draft. Drafts
+   * stored before 0.8.1 have none.
+   */
+  projectId?: string;
 }
 
 /** The prefix of every manuscript draft's storage key. */
@@ -30,10 +35,27 @@ export function readDraft(sceneId: string): LocalDraft | null {
     ) {
       return null;
     }
-    return { text: parsed.text, baseHash: parsed.baseHash, at: parsed.at };
+    return {
+      text: parsed.text,
+      baseHash: parsed.baseHash,
+      at: parsed.at,
+      ...(typeof parsed.projectId === "string" && {
+        projectId: parsed.projectId,
+      }),
+    };
   } catch {
     return null;
   }
+}
+
+/**
+ * The ids of the records the manuscript draft stored under `storageKey`
+ * belongs to: its scene, and its project when the draft records one.
+ */
+export function manuscriptDraftRecords(storageKey: string): string[] {
+  const sceneId = storageKey.slice(SCENE_DRAFT_PREFIX.length);
+  const projectId = readDraft(sceneId)?.projectId;
+  return projectId ? [sceneId, projectId] : [sceneId];
 }
 
 export function writeDraft(sceneId: string, draft: LocalDraft): void {

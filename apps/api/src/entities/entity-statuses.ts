@@ -104,10 +104,10 @@ export async function loadStatusCalendar(
 
 /**
  * A date as the world writes it: custom-calendar values are labelled with the
- * world's current prefix and suffix, so a relabelled calendar shows the new
- * labels; standard-calendar dates show as stored.
+ * world's current labels and side of year 0, so a relabelled calendar shows
+ * the new labels; standard-calendar dates show as stored.
  */
-function dateLabel(
+export function dateLabel(
   date: string | null,
   dateValue: number | null,
   calendar: StatusCalendar,

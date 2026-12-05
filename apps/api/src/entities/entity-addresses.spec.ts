@@ -471,8 +471,8 @@ describe("Entity addresses (integration)", () => {
     });
   });
 
-  describe("old addresses the public wiki still follows, for the owner", () => {
-    it("lists an old slug whose name differs from the entity's secret name, and the public wiki still follows it", async () => {
+  describe("old addresses, for the owner", () => {
+    it("lists an old slug whose name differs from the entity's secret name as one the public wiki follows", async () => {
       const killer = await createCharacter("Masked Killer");
       await rename("masked-killer", "John Smith", {
         names: [{ name: "The Masked Killer", secret: true }],
@@ -480,13 +480,15 @@ describe("Entity addresses (integration)", () => {
 
       const owner = await call("get", "/entities/john-smith").expect(200);
 
-      expect(owner.body.publicFormerSlugs).toEqual(["masked-killer"]);
+      expect(owner.body.formerSlugs).toEqual([
+        { slug: "masked-killer", name: "Masked Killer", public: true },
+      ]);
       const wiki = await publicGet("/entities/masked-killer").expect(200);
       expect(wiki.body.id).toBe(killer.id);
-      expect(wiki.body).not.toHaveProperty("publicFormerSlugs");
+      expect(wiki.body).not.toHaveProperty("formerSlugs");
     });
 
-    it("leaves out an old slug whose name is now a secret other name", async () => {
+    it("lists an old slug whose name is now a secret other name as one the public wiki does not follow", async () => {
       await createCharacter("Darth Vader");
       await rename("darth-vader", "Lord Vader");
       await rename("lord-vader", "Anakin Skywalker");
@@ -495,7 +497,10 @@ describe("Entity addresses (integration)", () => {
         names: [{ name: "Lord Vader", secret: true }],
       }).expect(200);
 
-      expect(res.body.publicFormerSlugs).toEqual(["darth-vader"]);
+      expect(res.body.formerSlugs).toEqual([
+        { slug: "darth-vader", name: "Darth Vader", public: true },
+        { slug: "lord-vader", name: "Lord Vader", public: false },
+      ]);
     });
 
     it("leaves out an old slug that another entity has now", async () => {
@@ -505,7 +510,7 @@ describe("Entity addresses (integration)", () => {
 
       const owner = await call("get", "/entities/john-smith").expect(200);
 
-      expect(owner.body.publicFormerSlugs).toEqual([]);
+      expect(owner.body.formerSlugs).toEqual([]);
     });
 
     it("never appears in the public wiki's entity list", async () => {
@@ -515,7 +520,7 @@ describe("Entity addresses (integration)", () => {
       const res = await publicGet("/entities").expect(200);
 
       expect(res.body).toHaveLength(1);
-      expect(res.body[0]).not.toHaveProperty("publicFormerSlugs");
+      expect(res.body[0]).not.toHaveProperty("formerSlugs");
     });
   });
 
