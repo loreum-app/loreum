@@ -208,6 +208,22 @@ export function referenceKey(name: string): string {
     .normalize("NFC");
 }
 
+/**
+ * Whether an entity's old address is hidden from the public wiki because the
+ * name the entity had at that address is now one of its secret names,
+ * compared as references are (case and spacing ignored). `formerName` is null
+ * for addresses recorded before names were kept. The API applies this when
+ * resolving a slug, and the editor applies it to names as they are edited.
+ */
+export function formerNameIsSecret(
+  formerName: string | null,
+  secretNames: readonly string[],
+): boolean {
+  if (formerName === null) return false;
+  const key = referenceKey(formerName);
+  return secretNames.some((name) => referenceKey(name) === key);
+}
+
 /** Writes a reference back out. */
 export function formatReference(target: string, label: string | null): string {
   return label ? `[[${target}|${label}]]` : `[[${target}]]`;

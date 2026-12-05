@@ -2,11 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { ArrowDown, ArrowUp, Lock, Plus, Trash2 } from "lucide-react";
+import { formerNameIsSecret } from "@loreum/references";
 import type {
   EntityName,
   EntityNameBound,
   EntityNameInput,
   EntityNameBoundInput,
+  FormerSlug,
   TimelineEvent,
 } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
@@ -116,6 +118,31 @@ function validateDrafts(drafts: NameDraft[]): string | null {
   return null;
 }
 
+/**
+ * The old addresses the public wiki would follow to the page with the names
+ * as edited, in the order given. The API answers for the saved names (each
+ * slug's `public`); an address whose old name the edits make secret, or stop
+ * being secret, flips that answer, by the rule the API applies
+ * (formerNameIsSecret). Other addresses keep the API's answer.
+ */
+function publicOldAddresses(
+  formerSlugs: readonly FormerSlug[],
+  savedNames: readonly EntityName[],
+  drafts: readonly NameDraft[],
+): string[] {
+  const secretNames = (names: readonly { name: string; secret: boolean }[]) =>
+    names.filter((n) => n.secret).map((n) => n.name);
+  const savedSecret = secretNames(savedNames);
+  const editedSecret = secretNames(drafts);
+  return formerSlugs
+    .filter((former) => {
+      const hiddenNow = formerNameIsSecret(former.name, savedSecret);
+      const hiddenAfter = formerNameIsSecret(former.name, editedSecret);
+      return hiddenNow === hiddenAfter ? former.public : !hiddenAfter;
+    })
+    .map((former) => former.slug);
+}
+
 let nextRowId = 0;
 function newRowId(): string {
   nextRowId += 1;
@@ -130,12 +157,19 @@ function newRowId(): string {
 export function NamesSection({
   projectSlug,
   names,
+  formerSlugs,
   draftKey,
   onSave,
   className,
 }: {
   projectSlug: string;
   names: EntityName[];
+  /**
+   * Old slugs that still lead to the entity. The editor notes those the
+   * public wiki follows on each secret name, since such an address can lead
+   * a reader from the old name to the page the secret name belongs to.
+   */
+  formerSlugs: FormerSlug[];
   /** From sectionDraftKey. */
   draftKey: string;
   onSave: (names: EntityNameInput[]) => Promise<void>;
@@ -155,6 +189,11 @@ export function NamesSection({
         <SectionForm section={section} className="max-w-3xl">
           <NamesEditor
             projectSlug={projectSlug}
+            oldAddresses={publicOldAddresses(
+              formerSlugs,
+              names,
+              section.values,
+            )}
             drafts={section.values}
             onChange={section.setValues}
             onModeLoaded={setMode}
@@ -200,11 +239,14 @@ export function NamesSection({
 
 function NamesEditor({
   projectSlug,
+  oldAddresses,
   drafts,
   onChange,
   onModeLoaded,
 }: {
   projectSlug: string;
+  /** Old slugs the public wiki follows with the names as edited. */
+  oldAddresses: string[];
   drafts: NameDraft[];
   onChange: (drafts: NameDraft[]) => void;
   onModeLoaded: (mode: TimelineMode) => void;
@@ -265,6 +307,7 @@ function NamesEditor({
             count={drafts.length}
             events={events}
             mode={mode}
+            oldAddresses={oldAddresses}
             onChange={(patch) => update(index, patch)}
             onMove={(by) => move(index, by)}
             onRemove={() => onChange(drafts.filter((_, i) => i !== index))}
@@ -305,6 +348,7 @@ function NameRow({
   count,
   events,
   mode,
+  oldAddresses,
   onChange,
   onMove,
   onRemove,
@@ -314,6 +358,7 @@ function NameRow({
   count: number;
   events: TimelineEvent[];
   mode: TimelineMode | null;
+  oldAddresses: string[];
   onChange: (patch: Partial<NameDraft>) => void;
   onMove: (by: -1 | 1) => void;
   onRemove: () => void;
@@ -400,6 +445,12 @@ function NameRow({
           onChange={(end) => onChange({ end })}
         />
       </div>
+      {draft.secret &&
+        oldAddresses.map((slug) => (
+          <p key={slug} className="text-xs text-muted-foreground">
+            The old address /{slug} still leads to this page.
+          </p>
+        ))}
     </li>
   );
 }

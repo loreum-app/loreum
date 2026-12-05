@@ -25,6 +25,7 @@ import { api, ApiError } from "@/lib/api";
 import { DRAFT_STATUSES, formatWords } from "@/lib/storyboard";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { clearDraft, readDraft, writeDraft } from "@/lib/manuscript-draft";
+import { useProject } from "@/lib/project-context";
 import { LoadFailure } from "@/components/load-failure";
 import { InlineReferences } from "@/components/references/inline-references";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
@@ -69,6 +70,7 @@ export default function WriteScenePage() {
     sceneId: string;
   }>();
   const router = useRouter();
+  const { project } = useProject();
   const base = `/projects/${params.slug}/storyboard`;
 
   const [scene, setScene] = useState<SceneDetail | null>(null);
@@ -152,20 +154,31 @@ export default function WriteScenePage() {
     };
   }, [base, params.sceneId, attempt]);
 
-  // Keep unsaved text in this browser, a moment after typing stops.
+  // Keep unsaved text in this browser, a moment after typing stops, and
+  // forget it once the text matches the saved text again. `kept` is the
+  // scene whose draft this editor wrote: a draft found on load stays until
+  // the writer restores or discards it.
+  const kept = useRef<string | null>(null);
   useEffect(() => {
-    if (!scene || !dirty) return;
-    const timer = window.setTimeout(
-      () =>
-        writeDraft(scene.id, {
-          text,
-          baseHash,
-          at: new Date().toISOString(),
-        }),
-      400,
-    );
+    if (!scene) return;
+    if (!dirty) {
+      if (kept.current === scene.id) {
+        clearDraft(scene.id);
+        kept.current = null;
+      }
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      writeDraft(scene.id, {
+        text,
+        baseHash,
+        at: new Date().toISOString(),
+        projectId: project.id,
+      });
+      kept.current = scene.id;
+    }, 400);
     return () => window.clearTimeout(timer);
-  }, [scene, dirty, text, baseHash]);
+  }, [scene, dirty, text, baseHash, project.id]);
 
   // Leaving the page asks first; Discard drops the text kept in this browser.
   useUnsavedChangesGuard(dirty, () => {
@@ -376,6 +389,9 @@ export default function WriteScenePage() {
             <Button
               size="sm"
               onClick={() => {
+                // The restored text is this editor's draft now, so editing
+                // it back to the saved text forgets it.
+                kept.current = scene.id;
                 setText(recovered.text);
                 setRecovered(null);
               }}

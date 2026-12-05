@@ -429,7 +429,7 @@ export class PublicWikiService {
     const calendar = await loadStatusCalendar(this.prisma, project.id);
     return this.imageUrls.resolve({
       ...rest,
-      names: names.map(publicEntityNameView),
+      names: names.map((row) => publicEntityNameView(row, calendar)),
       statuses: publicStatusChangeViews(statuses, calendar),
       gallery: gallery.map(({ image, cropX, cropY, ...entry }) => ({
         ...entry,

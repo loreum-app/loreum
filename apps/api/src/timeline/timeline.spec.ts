@@ -406,6 +406,7 @@ describe("Timeline (integration)", () => {
       timelineLabelSuffix: " ABY",
       timelineBeforeZeroPrefix: null,
       timelineBeforeZeroSuffix: " BBY",
+      timelineZeroSide: "after",
     });
     const era = await createEra({
       name: "Rebellion",
@@ -430,6 +431,69 @@ describe("Timeline (integration)", () => {
       dateValue: -19,
       endDate: "15 BBY",
       endDateValue: -15,
+    });
+  });
+
+  it("labels year 0 before zero once the world puts zero on that side", async () => {
+    await call("put", "/timeline-config")
+      .send({
+        timelineMode: "custom",
+        timelineStart: -35,
+        timelineEnd: 36,
+        timelineLabelSuffix: " ABY",
+        timelineBeforeZeroSuffix: " BBY",
+        timelineZeroSide: "before",
+      })
+      .expect(200);
+    const read = await call("get", "/timeline-config").expect(200);
+    expect(read.body).toEqual({
+      timelineMode: "custom",
+      timelineStart: -35,
+      timelineEnd: 36,
+      timelineLabelPrefix: null,
+      timelineLabelSuffix: " ABY",
+      timelineBeforeZeroPrefix: null,
+      timelineBeforeZeroSuffix: " BBY",
+      timelineZeroSide: "before",
+    });
+    const era = await createEra({
+      name: "Rebellion",
+      startDate: -4,
+      endDate: 4,
+    });
+    const event = await createEvent({
+      name: "Battle of Yavin",
+      date: "1 ABY",
+      dateValue: 1,
+      endDate: "5 ABY",
+      endDateValue: 5,
+      eraSlug: era.slug,
+    });
+
+    await call("post", `/timeline/eras/${era.slug}/shift`)
+      .send({ amount: -1, unit: "value" })
+      .expect(200);
+
+    expect(await eventDates(event.id)).toEqual({
+      date: "0 BBY",
+      dateValue: 0,
+      endDate: "4 ABY",
+      endDateValue: 4,
+    });
+  });
+
+  it("refuses a zero side other than before or after and keeps the stored one", async () => {
+    const res = await call("put", "/timeline-config")
+      .send({ timelineMode: "custom", timelineZeroSide: "middle" })
+      .expect(400);
+
+    expect(res.body.message).toBe(
+      'timelineZeroSide must be "before" or "after".',
+    );
+    const read = await call("get", "/timeline-config").expect(200);
+    expect(read.body).toMatchObject({
+      timelineMode: "standard",
+      timelineZeroSide: "after",
     });
   });
 

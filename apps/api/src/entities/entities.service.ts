@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import type { FormerSlug } from "@loreum/types";
 import { EntityType, Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
@@ -50,7 +51,11 @@ import {
   withStatusViews,
   writeStatuses,
 } from "./entity-statuses";
-import { recordFormerSlug, resolveEntitySlug } from "./entity-slugs";
+import {
+  ownerFormerSlugs,
+  recordFormerSlug,
+  resolveEntitySlug,
+} from "./entity-slugs";
 
 const listInclude = {
   character: true,
@@ -128,12 +133,19 @@ const hubInclude = {
 type HubRow = Prisma.EntityGetPayload<{ include: typeof hubInclude }>;
 
 /**
- * An entity as the record page reads it. Lore links carry the category name,
- * as they did before categories were records.
+ * An entity as the record page reads it, for the world's owner. Lore links
+ * carry the category name, as they did before categories were records.
+ * `formerSlugs` lists the former slugs that still lead to the entity (see
+ * ownerFormerSlugs).
  */
-function toHub(entity: HubRow, calendar: StatusCalendar) {
+function toHub(
+  entity: HubRow,
+  calendar: StatusCalendar,
+  formerSlugs: FormerSlug[],
+) {
   return {
-    ...withStatusViews(withNameViews(entity), calendar),
+    ...withStatusViews(withNameViews(entity, calendar), calendar),
+    formerSlugs,
     loreArticleEntities: entity.loreArticleEntities.map((link) => ({
       ...link,
       loreArticle: {
@@ -175,6 +187,17 @@ export class EntitiesService {
       imageCrop: effectiveImageCrop(profile),
       gallery: entity.gallery.map((row) => galleryImageView(row, urlFor)),
     };
+  }
+
+  /** The record page's view of an entity (see toHub), read through `db`. */
+  private async hubView(db: Tx, entity: HubRow) {
+    return this.withGalleryView(
+      toHub(
+        entity,
+        await loadStatusCalendar(db, entity.projectId),
+        await ownerFormerSlugs(db, entity),
+      ),
+    );
   }
 
   private async assertReferences(
@@ -407,6 +430,7 @@ export class EntitiesService {
         targetId: entity.id,
       });
 
+      const calendar = await loadStatusCalendar(tx, projectId);
       return this.imageUrls.resolve(
         withStatusViews(
           withNameViews(
@@ -414,8 +438,9 @@ export class EntitiesService {
               where: { id: entity.id },
               include: listInclude,
             }),
+            calendar,
           ),
-          await loadStatusCalendar(tx, projectId),
+          calendar,
         ),
         tx,
       );
@@ -485,7 +510,9 @@ export class EntitiesService {
       loadStatusCalendar(this.prisma, projectId),
     ]);
     return this.imageUrls.resolve(
-      rows.map((row) => withStatusViews(withNameViews(row), calendar)),
+      rows.map((row) =>
+        withStatusViews(withNameViews(row, calendar), calendar),
+      ),
     );
   }
 
@@ -542,9 +569,7 @@ export class EntitiesService {
       throw new NotFoundException("Entity not found");
     }
 
-    return this.withGalleryView(
-      toHub(entity, await loadStatusCalendar(this.prisma, projectId)),
-    );
+    return this.hubView(this.prisma, entity);
   }
 
   /**
@@ -791,14 +816,12 @@ export class EntitiesService {
         before,
       });
 
-      return this.withGalleryView(
-        toHub(
-          await tx.entity.findUniqueOrThrow({
-            where: { id: entity.id },
-            include: hubInclude,
-          }),
-          await loadStatusCalendar(tx, projectId),
-        ),
+      return this.hubView(
+        tx,
+        await tx.entity.findUniqueOrThrow({
+          where: { id: entity.id },
+          include: hubInclude,
+        }),
       );
     });
   }
@@ -899,14 +922,12 @@ export class EntitiesService {
         before,
       });
 
-      return this.withGalleryView(
-        toHub(
-          await tx.entity.findUniqueOrThrow({
-            where: { id: org.id },
-            include: hubInclude,
-          }),
-          await loadStatusCalendar(tx, projectId),
-        ),
+      return this.hubView(
+        tx,
+        await tx.entity.findUniqueOrThrow({
+          where: { id: org.id },
+          include: hubInclude,
+        }),
       );
     });
   }
@@ -957,14 +978,12 @@ export class EntitiesService {
         before,
       });
 
-      return this.withGalleryView(
-        toHub(
-          await tx.entity.findUniqueOrThrow({
-            where: { id: org.id },
-            include: hubInclude,
-          }),
-          await loadStatusCalendar(tx, projectId),
-        ),
+      return this.hubView(
+        tx,
+        await tx.entity.findUniqueOrThrow({
+          where: { id: org.id },
+          include: hubInclude,
+        }),
       );
     });
   }

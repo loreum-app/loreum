@@ -25,6 +25,7 @@ const starWarsConfig: TimelineConfig = {
   timelineLabelSuffix: " ABY",
   timelineBeforeZeroPrefix: null,
   timelineBeforeZeroSuffix: " BBY",
+  timelineZeroSide: "after",
 };
 const starWars = chartCalendar(starWarsConfig);
 const standard = chartCalendar({
@@ -35,6 +36,7 @@ const standard = chartCalendar({
   timelineLabelSuffix: null,
   timelineBeforeZeroPrefix: null,
   timelineBeforeZeroSuffix: null,
+  timelineZeroSide: "after",
 });
 
 /** Local midnight of a day, as the chart stores standard dates. */
@@ -278,10 +280,22 @@ describe("stretchedEraRange", () => {
 
 describe("sided values", () => {
   it("splits values into a distance from zero and a side, with zero after it", () => {
-    expect([-22, -0.5, 0, 4].map(toSidedValue)).toEqual([
+    expect([-22, -0.5, 0, 4].map((v) => toSidedValue(v, starWars))).toEqual([
       { magnitude: 22, side: "before" },
       { magnitude: 0.5, side: "before" },
       { magnitude: 0, side: "after" },
+      { magnitude: 4, side: "after" },
+    ]);
+  });
+
+  it("puts zero before it when the world counts year 0 before zero", () => {
+    const zeroBefore = chartCalendar({
+      ...starWarsConfig,
+      timelineZeroSide: "before",
+    });
+    expect([-22, 0, 4].map((v) => toSidedValue(v, zeroBefore))).toEqual([
+      { magnitude: 22, side: "before" },
+      { magnitude: 0, side: "before" },
       { magnitude: 4, side: "after" },
     ]);
   });

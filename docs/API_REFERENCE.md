@@ -223,15 +223,15 @@ Update graph layout positions.
 
 Get timeline configuration for a project.
 
-**Response:** `{ timelineMode, timelineStart, timelineEnd, timelineLabelPrefix, timelineLabelSuffix, timelineBeforeZeroPrefix, timelineBeforeZeroSuffix }`
+**Response:** `{ timelineMode, timelineStart, timelineEnd, timelineLabelPrefix, timelineLabelSuffix, timelineBeforeZeroPrefix, timelineBeforeZeroSuffix, timelineZeroSide }`
 
 #### `PUT /projects/:slug/timeline-config` - Built
 
 Save timeline configuration.
 
-**Body:** `{ timelineMode?, timelineStart?, timelineEnd?, timelineLabelPrefix?, timelineLabelSuffix?, timelineBeforeZeroPrefix?, timelineBeforeZeroSuffix? }`
+**Body:** `{ timelineMode?, timelineStart?, timelineEnd?, timelineLabelPrefix?, timelineLabelSuffix?, timelineBeforeZeroPrefix?, timelineBeforeZeroSuffix?, timelineZeroSide? }`
 
-In a custom calendar, a value is labeled `prefix + value + suffix`, with whole values as they are and others to one decimal place. When `timelineBeforeZeroPrefix` or `timelineBeforeZeroSuffix` is set, a value below zero is labeled by its absolute value with those instead: with the suffix `" ABY"` and the before-zero suffix `" BBY"`, -19 is `19 BBY` and 4 is `4 ABY`. While both are null, -19 is `-19 ABY`. The API writes these labels when it moves an era's events. Event `dateValue` and `endDateValue`, and the values an era move computes, are stored rounded to six decimal places, so floating-point noise such as `4.699999999999999` is stored as `4.7`.
+In a custom calendar, a value is labeled `prefix + value + suffix`, with whole values as they are and others to one decimal place. When `timelineBeforeZeroPrefix` or `timelineBeforeZeroSuffix` is set, a value below zero is labeled by its absolute value with those instead: with the suffix `" ABY"` and the before-zero suffix `" BBY"`, -19 is `19 BBY` and 4 is `4 ABY`. While both are null, -19 is `-19 ABY`. `timelineZeroSide` says which side of zero the value 0 is labeled on while before-zero labels are set: `"after"` (the default) writes `0 ABY`, and `"before"` writes `0 BBY`. Any other value is refused with 400. Without before-zero labels, 0 always takes the regular labels. The API writes these labels when it moves an era's events. Event `dateValue` and `endDateValue`, and the values an era move computes, are stored rounded to six decimal places, so floating-point noise such as `4.699999999999999` is stored as `4.7`.
 
 ---
 
@@ -274,7 +274,7 @@ List entities with optional filters.
 
 #### `GET /projects/:projectSlug/entities/:slug` - Built
 
-Get entity with all connected data: relationships, timeline events, lore articles, scene appearances, `names`, and `statuses`.
+Get entity with all connected data: relationships, timeline events, lore articles, scene appearances, `names`, and `statuses`. `formerSlugs` lists, in slug order, the slugs the entity had before a rename that still lead to it, each as `{ slug, name, public }`: `name` is the name the entity had then (null for slugs recorded before names were kept), and `public` is true when the public wiki follows the slug too (see [Entity addresses](#entity-addresses)). The workspace notes the public ones on the entity's secret names. `PATCH` returns the same shape. Public responses never include this field.
 
 `:slug` may also be another address of the entity; see [Entity addresses](#entity-addresses). The response's `slug` is always the current one.
 

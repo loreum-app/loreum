@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Era, Significance, TimelineEvent } from "@loreum/types";
 import { api, apiWithHistoryEntry, ApiError } from "@/lib/api";
+import { clearRecordDrafts } from "@/lib/drafts";
 import {
   EMPTY_STACKS,
   dropLatestDone,
@@ -300,6 +301,7 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
             `/projects/${latest.current.projectSlug}/timeline/${eventId}`,
             { method: "DELETE" },
           );
+          clearRecordDrafts([eventId]);
           if (historyEntryId) {
             setStacks((s) =>
               recordChange(s, { kind: "delete", eventId, historyEntryId }),
@@ -414,6 +416,7 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
             `${base}/${change.eventId}`,
             { method: "DELETE" },
           );
+          clearRecordDrafts([change.eventId]);
           latest.current.onDeleted(change.eventId);
           return { ...change, historyEntryId: historyEntryId ?? "" };
         }

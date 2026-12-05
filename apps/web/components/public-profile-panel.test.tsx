@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MyProfile } from "@loreum/types";
 import { api } from "@/lib/api";
+import { countDrafts, writeDraft } from "@/lib/drafts";
 import { PublicProfilePanel } from "./public-profile-panel";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
@@ -79,5 +80,24 @@ describe("PublicProfilePanel", () => {
     renderPanel({ ...PROFILE, displayName: "Mara Tidewright" });
 
     expect(displayName()).toHaveValue("Mara Tidewright");
+  });
+
+  it("drops kept edits that save as the profile already is", () => {
+    writeDraft("user-1/public-profile", {
+      handle: "mara",
+      displayName: "Mara  ",
+      bio: "",
+      links: [{ label: "", url: "" }],
+      avatarStyle: "NONE",
+      avatarImageId: null,
+      avatarImageUrl: null,
+      published: false,
+    });
+
+    renderPanel();
+
+    expect(countDrafts()).toBe(0);
+    expect(displayName()).toHaveValue("Mara");
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
   });
 });

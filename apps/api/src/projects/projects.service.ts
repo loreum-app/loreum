@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Injectable,
   NotFoundException,
   ForbiddenException,
@@ -15,7 +16,11 @@ import {
   ImagesService,
   lockProjectImageObjectKeys,
 } from "../images/images.service";
-import { calendarLabels, customDateLabel } from "../timeline/era-calendar";
+import {
+  calendarLabels,
+  customDateLabel,
+  isZeroSide,
+} from "../timeline/era-calendar";
 
 /** The project columns the timeline-config endpoint reads and writes. */
 export const TIMELINE_CONFIG_SELECT = {
@@ -26,6 +31,7 @@ export const TIMELINE_CONFIG_SELECT = {
   timelineLabelSuffix: true,
   timelineBeforeZeroPrefix: true,
   timelineBeforeZeroSuffix: true,
+  timelineZeroSide: true,
 } as const;
 
 /**
@@ -41,20 +47,24 @@ export function timelineDateGuide(project: {
   timelineLabelSuffix: string | null;
   timelineBeforeZeroPrefix: string | null;
   timelineBeforeZeroSuffix: string | null;
+  timelineZeroSide: string;
 }): string {
   if (project.timelineMode === "custom") {
     const range =
       project.timelineStart != null && project.timelineEnd != null
         ? ` between ${project.timelineStart} and ${project.timelineEnd}`
         : "";
-    const example = customDateLabel(
-      project.timelineStart ?? 1000,
-      calendarLabels(project),
-    );
+    const labels = calendarLabels(project);
+    const example = customDateLabel(project.timelineStart ?? 1000, labels);
+    const zero =
+      labels.beforeZeroPrefix !== null || labels.beforeZeroSuffix !== null
+        ? ` Values below zero are labeled by their distance from zero (-19 is "${customDateLabel(-19, labels)}"), and 0 is labeled "${customDateLabel(0, labels)}".`
+        : "";
     return (
       `Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number${range}; ` +
       `the gantt ignores the date string, so set date to the display label, e.g. "${example}". ` +
-      "Eras: startDate and endDate are numbers on the same scale."
+      "Eras: startDate and endDate are numbers on the same scale." +
+      zero
     );
   }
   const range =
@@ -153,6 +163,7 @@ export class ProjectsService {
         labelSuffix: project.timelineLabelSuffix,
         beforeZeroPrefix: project.timelineBeforeZeroPrefix,
         beforeZeroSuffix: project.timelineBeforeZeroSuffix,
+        zeroSide: project.timelineZeroSide,
         dateGuide: timelineDateGuide(project),
       },
       counts: {
@@ -288,9 +299,19 @@ export class ProjectsService {
       timelineLabelSuffix?: string | null;
       timelineBeforeZeroPrefix?: string | null;
       timelineBeforeZeroSuffix?: string | null;
+      /** "before" or "after"; anything else is refused. */
+      timelineZeroSide?: string;
     },
     audit?: AuditContext,
   ) {
+    if (
+      config.timelineZeroSide !== undefined &&
+      !isZeroSide(config.timelineZeroSide)
+    ) {
+      throw new BadRequestException(
+        'timelineZeroSide must be "before" or "after".',
+      );
+    }
     const project = await this.findBySlug(slug, userId);
 
     return this.auditLedger.transact(audit, async (tx, ledger) => {
@@ -312,6 +333,7 @@ export class ProjectsService {
           timelineLabelSuffix: config.timelineLabelSuffix,
           timelineBeforeZeroPrefix: config.timelineBeforeZeroPrefix,
           timelineBeforeZeroSuffix: config.timelineBeforeZeroSuffix,
+          timelineZeroSide: config.timelineZeroSide,
         },
         select: TIMELINE_CONFIG_SELECT,
       });
