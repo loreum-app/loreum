@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+### Relationships
+
+- Each relationship has a label for each side, so it reads correctly from both entities.
+- Relationships can start and end at timeline events or dates.
+- Organization membership is a kind of relationship, with periods, history, and undo.
+- Wiki entries chart when each relationship held.
+- Relationships show an entity's age at their start when its birth or founding is on the timeline.
+
+### Characters
+
+- Characters have a gender, which suggests the matching relationship labels.
+- Worlds can turn on pronouns for characters.
+- Changing a character's gender offers to update the gendered labels in one change.
+
+### Editing
+
+- Dates for relationship periods and other names are entered in the world's calendar.
+
+### Fixes
+
+- The relationship delete confirmation says the delete can be undone from History.
+
+### API
+
+- Breaking: organization member lists are replaced by membership relationships.
+- The two-way flag on relationships is deprecated.
+- Creating or updating an entity with another type's fields is refused.
+
+### MCP
+
+- Breaking: organization roles from AI clients have the same length limit as relationship labels.
+
 ## [0.8.1] - 2026-12-06
 
 Custom calendars can count year 0 on the before side, and editing warns about secret names and unsaved changes.

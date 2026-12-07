@@ -195,11 +195,14 @@ Get a project by slug.
 
 Update a project.
 
-| Field         | Type   | Required | Validation                      |
-| ------------- | ------ | -------- | ------------------------------- |
-| `name`        | string | no       | 1-100 chars                     |
-| `description` | string | no       | max 2000 chars                  |
-| `visibility`  | enum   | no       | `PRIVATE`, `PUBLIC`, `UNLISTED` |
+| Field         | Type    | Required | Validation                      |
+| ------------- | ------- | -------- | ------------------------------- |
+| `name`        | string  | no       | 1-100 chars                     |
+| `description` | string  | no       | max 2000 chars                  |
+| `visibility`  | enum    | no       | `PRIVATE`, `PUBLIC`, `UNLISTED` |
+| `usePronouns` | boolean | no       | The "Use pronouns" setting      |
+
+Project responses include `usePronouns`, which is false by default. While it is off, characters' `pronouns` read as null everywhere (REST, the public wiki, and MCP, which leaves the key out), and a create or update that sends `pronouns`, even null, is refused with 400. Turning it off keeps saved pronouns, and turning it on shows them again. The setting is saved without a history entry, so it can't be undone from History.
 
 #### `DELETE /projects/:slug` - Built
 
@@ -243,25 +246,29 @@ In a custom calendar, a value is labeled `prefix + value + suffix`, with whole v
 
 Create an entity.
 
-| Field          | Type     | Required | Notes                                                            |
-| -------------- | -------- | -------- | ---------------------------------------------------------------- |
-| `type`         | enum     | yes      | `CHARACTER`, `LOCATION`, `ORGANIZATION`, `ITEM`                  |
-| `name`         | string   | yes      | 1-100 chars. Slug auto-generated                                 |
-| `summary`      | string   | no       | Short description                                                |
-| `description`  | string   | no       | Full description                                                 |
-| `backstory`    | string   | no       | History/origin                                                   |
-| `secrets`      | string   | no       | Never shown in public wiki                                       |
-| `notes`        | string   | no       | Author's private notes                                           |
-| `imageUrl`     | string   | no       | External image URL; replaces the profile image                   |
-| `tags`         | string[] | no       | Tag names (created if they don't exist)                          |
-| `names`        | object[] | no       | Other names in order; see [Other names](#other-names)            |
-| `statuses`     | object[] | no       | Status changes; see [Status changes](#status-changes)            |
-| `character`    | object   | no       | `{ status?, species?, age?, role? }`; `status` is deprecated     |
-| `location`     | object   | no       | `{ region?, condition?, mapId? }`                                |
-| `organization` | object   | no       | `{ ideology?, territory?, status?, parentOrgId? }`; `status` too |
-| `item`         | object   | no       | `{ itemTypeId?, fields? }`                                       |
+| Field          | Type     | Required | Notes                                                                            |
+| -------------- | -------- | -------- | -------------------------------------------------------------------------------- |
+| `type`         | enum     | yes      | `CHARACTER`, `LOCATION`, `ORGANIZATION`, `ITEM`                                  |
+| `name`         | string   | yes      | 1-100 chars. Slug auto-generated                                                 |
+| `summary`      | string   | no       | Short description                                                                |
+| `description`  | string   | no       | Full description                                                                 |
+| `backstory`    | string   | no       | History/origin                                                                   |
+| `secrets`      | string   | no       | Never shown in public wiki                                                       |
+| `notes`        | string   | no       | Author's private notes                                                           |
+| `imageUrl`     | string   | no       | External image URL; replaces the profile image                                   |
+| `tags`         | string[] | no       | Tag names (created if they don't exist)                                          |
+| `names`        | object[] | no       | Other names in order; see [Other names](#other-names)                            |
+| `statuses`     | object[] | no       | Status changes; see [Status changes](#status-changes)                            |
+| `character`    | object   | no       | `{ status?, species?, age?, gender?, pronouns?, role? }`; `status` is deprecated |
+| `location`     | object   | no       | `{ region?, condition?, mapId? }`                                                |
+| `organization` | object   | no       | `{ ideology?, territory?, status?, parentOrgId? }`; `status` too                 |
+| `item`         | object   | no       | `{ itemTypeId?, fields? }`                                                       |
 
 **Response:** 201, entity object.
+
+Only the block of the entity's own type is accepted: sending `character` fields for a location, for example, is refused with 400 ("A location can't have character fields."), on create and on update.
+
+A character's `gender` and `pronouns` are free text of up to 60 characters, and `null` or an empty string clears them. `pronouns` follows the world's "Use pronouns" setting (see [`PATCH /projects/:slug`](#patch-projectsslug---built)).
 
 #### `GET /projects/:projectSlug/entities` - Built
 
@@ -278,9 +285,29 @@ Get entity with all connected data: relationships, timeline events, lore article
 
 `:slug` may also be another address of the entity; see [Entity addresses](#entity-addresses). The response's `slug` is always the current one.
 
+`sourceRelationships` lists the relationships where the entity is the source, each with `targetEntity`, and `targetRelationships` those where it is the target, each with `sourceEntity`. Both other entities are `{ id, name, slug, type }`. Each item has the [relationship](#relationships) fields except `sourceEntity` and `targetEntity` on its own side, and keeps `projectId`, `sourceEntityId`, `targetEntityId`, `metadata`, and `createdAt`. A character's memberships are among its `sourceRelationships`, and an organization's members among its `targetRelationships`, with `kind: "membership"`.
+
 #### `PATCH /projects/:projectSlug/entities/:slug` - Built
 
 Update an entity. Same body shape as create, all fields optional. `names` and `statuses` each replace their whole list; `[]` removes every entry, and leaving the field out keeps them.
+
+#### Relabels with a gender change
+
+A character's `gender` falls into one of three groups: male, female, or neutral (no gender, or any other text). When an update moves a character to another group, it can also change the gendered labels on the character's side of its relationships, such as "Son of" to "Daughter of", saved with the gender as one history entry that one undo reverses. The workspace lists the labels and the author confirms which ones change.
+
+| Field                | Type           | Notes                                                                                |
+| -------------------- | -------------- | ------------------------------------------------------------------------------------ |
+| `relabels`           | object[]       | Up to 100 `{ relationshipId, side, from, to }`; omitted or null means none           |
+| `relabelsFromGender` | string or null | The stored gender the list was built from, null for none; ignored without `relabels` |
+
+`side` is `source` or `target`, the side of the relationship the character is on. `from` is the label as the author saw it, and `to` is the new label, 1 to 100 characters. The whole update, gender included, is refused and nothing is saved when:
+
+- `relabels` is sent without a `character.gender` that moves to another group (400).
+- A `from` isn't a word for the old gender in the label table, or a side is listed twice (400).
+- `relabelsFromGender` is sent and the stored gender differs, because the gender was changed elsewhere after the list was loaded (409).
+- A relationship was deleted, no longer has the character on that side, or its label there is no longer `from` (409).
+
+The messages say what changed and to reload the list. An empty `relabels` list is a plain update.
 
 #### Other names
 
@@ -370,6 +397,25 @@ Otherwise the read returns 404. Deleting an entity removes its old slugs, and un
 The public wiki leaves secret names out of step 3. It does not follow an old slug while the name the entity had with that slug is one of its secret other names (ignoring case and spacing), or while the old slug is the slug form of a secret other name. An old slug whose name is not kept as an other name, or is kept as a public one, still leads to the entity. Old slugs recorded before release 0.7.1 take their name from the entity's history where it still shows it.
 
 #### `DELETE /projects/:projectSlug/entities/:slug` - Built
+
+**Response:** 204 No Content
+
+#### `POST /projects/:projectSlug/entities/:slug/members` - Built
+
+Make a character a member of the organization `:slug`. This creates a membership [relationship](#relationships) from the character to the organization: its `label` is the role as typed, or "Member of" without one, and its `targetLabel` is "Has member".
+
+| Field           | Type           | Required | Notes                                            |
+| --------------- | -------------- | -------- | ------------------------------------------------ |
+| `characterSlug` | string         | yes      |                                                  |
+| `role`          | string         | no       | Up to 100 characters after trimming              |
+| `start`         | object or null | no       | Where the membership starts, as on relationships |
+| `end`           | object or null | no       | Where it ends                                    |
+
+**Response:** 201, the membership relationship. A character can have several memberships in one organization, as long as their periods don't overlap (see [Relationship rules](#relationship-rules)).
+
+#### `DELETE /projects/:projectSlug/entities/:slug/members/:characterSlug` - Built
+
+Delete the character's membership in the organization `:slug`. Both entities stay. When the pair has more than one membership, the request is refused with 400 and a message listing their relationship ids; delete one with `DELETE /projects/:projectSlug/relationships/:id` instead.
 
 **Response:** 204 No Content
 
@@ -492,18 +538,83 @@ List all entity types for a project.
 
 **Prefix:** `/projects/:projectSlug/relationships`
 
+A relationship links a source entity to a target entity. It has a label for each side, read from that side: `label` from the source ("Father of") and `targetLabel` from the target ("Son of"). A relationship without a `targetLabel` is one-way. Each relationship has a `kind`, `general` or `membership`, and an optional period.
+
+Every route returns relationships in this shape:
+
+```json
+{
+  "id": "cm...",
+  "kind": "general",
+  "label": "Father of",
+  "targetLabel": "Son of",
+  "bidirectional": false,
+  "description": null,
+  "start": {
+    "eventId": "cm...",
+    "eventName": "Birth of Luke",
+    "eventDate": "19 BBY",
+    "date": null,
+    "dateValue": null,
+    "needsEvent": false
+  },
+  "end": null,
+  "period": { "start": -19, "end": null },
+  "sourceAge": {
+    "kind": "character",
+    "years": 22,
+    "ended": false,
+    "endDate": null
+  },
+  "targetAge": {
+    "kind": "character",
+    "years": 0,
+    "ended": false,
+    "endDate": null
+  },
+  "projectId": "cm...",
+  "sourceEntityId": "cm...",
+  "targetEntityId": "cm...",
+  "metadata": null,
+  "createdAt": "2026-12-07T12:00:00.000Z",
+  "sourceEntity": {
+    "id": "cm...",
+    "name": "Anakin Skywalker",
+    "slug": "anakin-skywalker",
+    "type": "CHARACTER"
+  },
+  "targetEntity": {
+    "id": "cm...",
+    "name": "Luke Skywalker",
+    "slug": "luke-skywalker",
+    "type": "CHARACTER"
+  }
+}
+```
+
+- `start` and `end` have the shape of an [other name's](#other-names) period ends, plus `needsEvent`, which is true when the end's event was deleted and `date` or `dateValue` holds the date it kept. Null means open on that side, and a relationship with neither end holds throughout the story.
+- `period` gives each end as a position on the world's timeline: era years in a standard calendar, the world's own values in a custom one. An open end, or one that can't be placed in the calendar, is null.
+- `sourceAge` and `targetAge` are each entity's age at the start of the period, or null. An age needs the entity's life start (a status change such as Born or Founded; see [Status changes](#status-changes)) and a start at or after it, and only characters and organizations have one. `kind` is `character` or `organization`, `years` counts whole years, and `ended` is true when the start is after the entity's life end (Died, Dissolved, and similar), in which case `years` stops at that end and `endDate` is its date as the world writes dates. The public wiki counts only non-secret status changes.
+- `bidirectional` is deprecated and derived: it is true when both labels match, ignoring case.
+
 #### `POST /projects/:projectSlug/relationships` - Built
 
 Create a relationship between two entities.
 
-| Field              | Type    | Required | Notes                               |
-| ------------------ | ------- | -------- | ----------------------------------- |
-| `sourceEntitySlug` | string  | yes      |                                     |
-| `targetEntitySlug` | string  | yes      |                                     |
-| `label`            | string  | yes      | e.g. "Mentor", "Ally", "Located in" |
-| `description`      | string  | no       |                                     |
-| `metadata`         | object  | no       | Arbitrary JSON                      |
-| `bidirectional`    | boolean | no       | Default false                       |
+| Field              | Type           | Required | Notes                                                                         |
+| ------------------ | -------------- | -------- | ----------------------------------------------------------------------------- |
+| `sourceEntitySlug` | string         | yes      |                                                                               |
+| `targetEntitySlug` | string         | yes      |                                                                               |
+| `label`            | string         | yes      | The source side's label, 1-100 chars after trimming, e.g. "Mentor of"         |
+| `targetLabel`      | string or null | no       | The target side's label, 1-100 chars; empty or null makes it one-way          |
+| `kind`             | enum           | no       | `general` (default) or `membership`                                           |
+| `description`      | string or null | no       |                                                                               |
+| `metadata`         | object         | no       | Arbitrary JSON                                                                |
+| `start`            | object or null | no       | `{ eventId }`, `{ date }`, or `{ dateValue, date? }`; null or omitted is open |
+| `end`              | object or null | no       | Same as `start`                                                               |
+| `bidirectional`    | boolean        | no       | Deprecated; see below                                                         |
+
+**Response:** 201, the relationship.
 
 #### `GET /projects/:projectSlug/relationships` - Built
 
@@ -515,16 +626,25 @@ Create a relationship between two entities.
 
 #### `PATCH /projects/:projectSlug/relationships/:id` - Built
 
-| Field           | Type           | Notes |
-| --------------- | -------------- | ----- |
-| `label`         | string         |       |
-| `description`   | string or null |       |
-| `metadata`      | object         |       |
-| `bidirectional` | boolean        |       |
+Takes the create fields except the entity slugs, all optional. A field left out keeps its value, and `null` for `start` or `end` opens that side.
+
+**Response:** the relationship.
 
 #### `DELETE /projects/:projectSlug/relationships/:id` - Built
 
-**Response:** 204 No Content
+**Response:** 204 No Content. The delete is recorded in the world's history, and undoing it restores the relationship.
+
+#### Relationship rules
+
+A write that breaks one of these rules is rejected with 400 and a message, unless noted:
+
+- A label the write changes is trimmed and must be 1 to 100 characters. A label sent exactly as stored is kept, even when it is longer: organization roles copied by the 0.9.0 migration keep their full length until they are changed.
+- `start` and `end` follow the period rules of [other names](#other-names): each is an event of the same world or a date that fits the world's calendar, not both, and the period can't end before it starts. When an event that bounds a period is deleted, the end keeps the event's date and `needsEvent` becomes true, and undoing the delete links the event again.
+- A `membership` runs from a character to an organization.
+- Two memberships of the same character and organization can't overlap in time. Ends that touch don't overlap, so a character can leave and rejoin at the same event. An end that can't be placed on the timeline counts as open. An undo that would write back an overlapping membership is refused with 409. Moving an event can still make two memberships overlap, and the workspace flags such pairs.
+- A write with `bidirectional: true` and no `targetLabel` sets `targetLabel` to the label. `bidirectional: false` is ignored, so it never clears a stored `targetLabel`.
+
+Every write is recorded in the world's history, and undo restores the labels, kind, and period.
 
 ---
 
@@ -876,7 +996,7 @@ Response: `{ worlds, nextOffset }`. Each world has `id`, `name`, `slug`, `descri
 
 #### `GET /worlds/:slug` - Built
 
-Get public project overview: `{ id, name, slug, description }`.
+Get the public world overview: `{ id, name, slug, description, visibility, updatedAt, credit, types, counts, calendar }`. `calendar` says how the world writes dates: `mode`, `prefix`, `suffix`, `beforeZeroPrefix`, `beforeZeroSuffix`, and `zeroSide`, as in the [timeline config](#get-projectsslugtimeline-config---built), plus `start` and `end`, the world's timeline range as positions (era years in a standard calendar, the world's own values in a custom one), each null when the author hasn't set it.
 
 #### `GET /worlds/:slug/entities` - Built
 
@@ -886,7 +1006,11 @@ List public entities. Optional `?type=` filter. Each entity has `names`: its non
 
 Get a public entity with relationships, timeline events, lore articles, `names` (its non-secret other names in order), and `statuses` (its non-secret status changes in timeline order). Both use the shapes above without `secret`. `:entitySlug` may be another address of the entity, as in [Entity addresses](#entity-addresses), and `slug` in the response is the current one.
 
+`sourceRelationships` (each with `targetEntity`) and `targetRelationships` (each with `sourceEntity`) carry the [relationship](#relationships) fields `id`, `kind`, `label`, `targetLabel`, `bidirectional`, `description`, `start`, `end`, `period`, `sourceAge`, and `targetAge`. Ages count only non-secret status changes. Memberships are relationships with `kind: "membership"`; the article has no separate member lists. A character's `gender` is always returned, and its `pronouns` are null while the world doesn't use pronouns.
+
 #### `GET /worlds/:slug/relationships` - Built
+
+Every relationship of the world, each with the fields above and with `sourceEntity` and `targetEntity`.
 
 #### `GET /worlds/:slug/timeline` - Built
 
@@ -997,30 +1121,30 @@ Cursor and other JSON-configured clients (OAuth is discovered from the URL):
 
 ### Tools
 
-All tools are scoped to the credential's project; there is no `projectSlug` parameter. Every tool has a `title`, `readOnlyHint`, and `destructiveHint`. Results are JSON text with internal fields (`projectId`, timestamps) stripped; domain errors come back as tool errors with a plain message.
+All tools are scoped to the credential's project; there is no `projectSlug` parameter. Every tool has a `title`, `readOnlyHint`, and `destructiveHint`. Results are JSON text with internal fields (`projectId`, timestamps) stripped and keys whose value is null left out, so an absent key means no value; domain errors come back as tool errors with a plain message.
 
 Read (all credentials):
 
-| Tool                 | Input                            | Returns                                                                                                               |
-| -------------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `get_project`        | —                                | Name, description, timeline settings, content counts                                                                  |
-| `search_project`     | `query`, `types?`, `limit?`      | Entities, lore, timeline events, scenes with excerpts                                                                 |
-| `list_entities`      | `type?`, `q?`                    | Entities with type fields, tags, other names, and status changes; `q` matches any name                                |
-| `get_entity`         | `entitySlug`                     | Entity hub: other names, status changes, relationships, events, lore, tags, membership, field values, gallery         |
-| `get_entity_types`   | —                                | Custom item types and field schemas                                                                                   |
-| `list_tags`          | —                                | Tags                                                                                                                  |
-| `search`             | `query`                          | ChatGPT connector contract: `{ results: [{ id, title, url }] }` as structuredContent + text                           |
-| `fetch`              | `id`                             | ChatGPT connector contract: `{ id, title, text, url, metadata }` for `entity:` / `lore:` / `timeline:` / `scene:` ids |
-| `list_relationships` | `entitySlug?`                    | Graph edges                                                                                                           |
-| `list_lore_articles` | `q?`, `category?`, `entitySlug?` | Article summaries                                                                                                     |
-| `get_lore_article`   | `articleSlug`                    | Full article                                                                                                          |
-| `get_timeline`       | `entitySlug?`, `significance?`   | Events in order with `statusChanges`; each entity has `displayName` when an other name applies                        |
-| `get_timeline_event` | `eventId`                        | One event, with `statusChanges` and `displayName` per entity                                                          |
-| `list_eras`          | —                                | Eras                                                                                                                  |
-| `get_storyboard`     | —                                | Plotlines + works with chapters                                                                                       |
-| `get_plotline`       | `plotlineSlug`                   | Plotline with plot points                                                                                             |
-| `get_work`           | `workSlug`                       | Work with chapters                                                                                                    |
-| `list_scenes`        | `chapterId`                      | Scenes with prose, POV, location, plotline                                                                            |
+| Tool                 | Input                            | Returns                                                                                                                                                     |
+| -------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_project`        | —                                | Name, description, timeline settings, content counts                                                                                                        |
+| `search_project`     | `query`, `types?`, `limit?`      | Entities, lore, timeline events, scenes with excerpts                                                                                                       |
+| `list_entities`      | `type?`, `q?`                    | Entities with type fields, tags, other names, and status changes; `q` matches any name                                                                      |
+| `get_entity`         | `entitySlug`                     | Entity hub: other names, status changes, relationships read from its side with periods and its age at each start, events, lore, tags, field values, gallery |
+| `get_entity_types`   | —                                | Custom item types and field schemas                                                                                                                         |
+| `list_tags`          | —                                | Tags                                                                                                                                                        |
+| `search`             | `query`                          | ChatGPT connector contract: `{ results: [{ id, title, url }] }` as structuredContent + text                                                                 |
+| `fetch`              | `id`                             | ChatGPT connector contract: `{ id, title, text, url, metadata }` for `entity:` / `lore:` / `timeline:` / `scene:` ids                                       |
+| `list_relationships` | `entitySlug?`                    | Graph edges with both labels, kind, period, and each side's age at the start                                                                                |
+| `list_lore_articles` | `q?`, `category?`, `entitySlug?` | Article summaries                                                                                                                                           |
+| `get_lore_article`   | `articleSlug`                    | Full article                                                                                                                                                |
+| `get_timeline`       | `entitySlug?`, `significance?`   | Events in order with `statusChanges`; each entity has `displayName` when an other name applies                                                              |
+| `get_timeline_event` | `eventId`                        | One event, with `statusChanges` and `displayName` per entity                                                                                                |
+| `list_eras`          | —                                | Eras                                                                                                                                                        |
+| `get_storyboard`     | —                                | Plotlines + works with chapters                                                                                                                             |
+| `get_plotline`       | `plotlineSlug`                   | Plotline with plot points                                                                                                                                   |
+| `get_work`           | `workSlug`                       | Work with chapters                                                                                                                                          |
+| `list_scenes`        | `chapterId`                      | Scenes with prose, POV, location, plotline                                                                                                                  |
 
 Write (`READ_WRITE` only). There is one write tool per kind of record, plus `delete`. Each write tool's input is an object of optional lists, one per operation, and each list item takes the same fields as the REST DTO of that operation. `world` takes single objects, since a world has one of each setting.
 
@@ -1037,9 +1161,9 @@ Write (`READ_WRITE` only). There is one write tool per kind of record, plus `del
 | `world`         | `project`, `style_guide`, `timeline_config`, `credit` (one object each)                                                                                                                                                                                                      |
 | `delete`        | `items`: 1 to 100 `{ kind, slug?, id?, name?, characterSlug?, entities?, moveTo? }`                                                                                                                                                                                          |
 
-Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; entity `create` and `update` accept `names` with the [other names](#other-names) rules and `statuses` with the [status changes](#status-changes) rules, and `update` replaces each list; the `status` field of `character` and `organization` is deprecated; scenes accept `content` prose). Every operation calls the same service as its REST route, so it is recorded in history and can be undone. `mcp-parity.spec.ts` maps every REST write route to a tool, a list of a write tool, or a kind of `delete`, or to the reason it has none: creating or deleting a world, the graph view's node positions, credentials, account settings, and the OAuth protocol.
+Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; entity `create` and `update` accept `names` with the [other names](#other-names) rules and `statuses` with the [status changes](#status-changes) rules, and `update` replaces each list; the `status` field of `character` and `organization` is deprecated; scenes accept `content` prose). A character's `gender` and `pronouns` follow the REST rules, including the "Use pronouns" setting, which `world`'s `project` object sets as `usePronouns`. MCP doesn't relabel: when an entity `update` moves a character's gender to another group, its result adds `relabelSuggestions`, the labels on the character's side that could change, which the client applies with `relationships` `update` after asking the author. `relationships` `create` and `update` take `label`, `targetLabel`, `kind`, `start`, and `end` with the [relationship rules](#relationship-rules), and the deprecated `bidirectional`. `entities` `add_members` takes `organizationSlug`, `characterSlug`, `role` (up to 100 characters), `start`, and `end`, and returns the membership relationship. Every operation calls the same service as its REST route, so it is recorded in history and can be undone. `mcp-parity.spec.ts` maps every REST write route to a tool, a list of a write tool, or a kind of `delete`, or to the reason it has none: creating or deleting a world, the graph view's node positions, credentials, account settings, and the OAuth protocol.
 
-`delete` takes items of these kinds: `entity`, `entity_type`, `era`, `lore_article`, `plotline`, and `work` by `slug`; `relationship`, `timeline_event`, `plot_point`, `chapter`, and `scene` by `id`; `tag` and `lore_category` by `name`; `gallery_image` by the entity's `slug` and the image's `id`; and `org_member` by the organization's `slug` and `characterSlug`. `entity_type` items also take `entities` (`move` or `delete`) and `moveTo`, as `DELETE .../entity-types/:slug` does. An item with a field its kind doesn't use is refused. Removing an organization member is a `delete` kind because it discards the membership and its role, so every removal goes through the one destructive tool. A call covers one kind of record (or, for `delete`, any kinds), so a change that spans tools, such as new entities and the events that link them, takes one call per tool, each undone on its own; values from one call's results go into the next call.
+`delete` takes items of these kinds: `entity`, `entity_type`, `era`, `lore_article`, `plotline`, and `work` by `slug`; `relationship`, `timeline_event`, `plot_point`, `chapter`, and `scene` by `id`; `tag` and `lore_category` by `name`; `gallery_image` by the entity's `slug` and the image's `id`; and `org_member` by the organization's `slug` and `characterSlug`, which deletes the character's membership relationship and is refused, listing the relationship ids, when the pair has more than one. `entity_type` items also take `entities` (`move` or `delete`) and `moveTo`, as `DELETE .../entity-types/:slug` does. An item with a field its kind doesn't use is refused. Removing an organization member is a `delete` kind because it discards the membership, so every removal goes through the one destructive tool. A call covers one kind of record (or, for `delete`, any kinds), so a change that spans tools, such as new entities and the events that link them, takes one call per tool, each undone on its own; values from one call's results go into the next call.
 
 How a write or delete call runs:
 

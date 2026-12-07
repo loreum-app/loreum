@@ -30,6 +30,16 @@ export default function WorldsDocsPage() {
         <Ui>Settings</Ui> in the project sidebar.
       </P>
 
+      <H3 id="pronouns">Use pronouns</H3>
+      <P>
+        Turn on <Ui>Use pronouns</Ui> in the project settings to give characters
+        a pronouns field. Their pronouns then show in the workspace, on the
+        public wiki, and to AI clients. The setting is off by default. While it
+        is off, the field is hidden and pronouns can&apos;t be saved, and
+        turning it off keeps pronouns already saved, so they show again when you
+        turn it back on. Changing the setting isn&apos;t recorded in History.
+      </P>
+
       <H2 id="entity-types">Entity types</H2>
       <P>
         Three types are built in, each with a few type-specific fields. Anything
@@ -38,11 +48,14 @@ export default function WorldsDocsPage() {
       <DefinitionTable
         head={["Type", "Built-in fields"]}
         rows={[
-          ["Character", "Status, species, age, role, and voice notes"],
+          [
+            "Character",
+            "Status, species, age, gender, pronouns when the world uses them, role, and voice notes",
+          ],
           ["Location", "Region and condition"],
           [
             "Organization",
-            "Ideology, territory, status, a parent organization, and members with roles",
+            "Ideology, territory, status, a parent organization, and members, which are membership relationships",
           ],
           [
             "Custom types",

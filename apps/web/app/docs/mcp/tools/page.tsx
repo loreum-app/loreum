@@ -43,7 +43,7 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "world",
         access: "write",
         summary:
-          "Change the world's name, description, or visibility, the style guide, the timeline calendar (including which side of zero year 0 is on), and the credit on its public pages. Clients are told to confirm before making a world public or changing its credit.",
+          "Change the world's name, description, visibility, or Use pronouns setting, the style guide, the timeline calendar (including which side of zero year 0 is on), and the credit on its public pages. Clients are told to confirm before making a world public or changing its credit.",
       },
     ],
   },
@@ -61,7 +61,7 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "get_entity",
         access: "read",
         summary:
-          "One entity in full, including secrets and notes, relationships in both directions, timeline events, linked lore, tags, memberships, its field values with units, sections, and linked entities, and its gallery with each image's id, label, caption, profile flag, and crop.",
+          "One entity in full, including secrets and notes, relationships in both directions read from its side with their periods and its age at each start, timeline events, linked lore, tags, its field values with units, sections, and linked entities, and its gallery with each image's id, label, caption, profile flag, and crop.",
       },
       {
         name: "get_entity_field_schema",
@@ -73,7 +73,7 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "entities",
         access: "write",
         summary:
-          "Create and update entities, including other names, statuses, tags, and custom fields, and add organization members.",
+          "Create and update entities, including other names, statuses, a character's gender and pronouns, tags, and custom fields, and add organization members as membership relationships. A gender change returns the relationship labels that could change, for the client to ask you about.",
       },
     ],
   },
@@ -132,12 +132,13 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "list_relationships",
         access: "read",
         summary:
-          "Relationships in the world, optionally only those touching one entity.",
+          "Relationships in the world with both labels, kind, and period, optionally only those touching one entity.",
       },
       {
         name: "relationships",
         access: "write",
-        summary: "Create and update relationships between entities.",
+        summary:
+          "Create and update relationships between entities: the label for each side, whether it is a membership, the start and end, and the description.",
       },
     ],
   },

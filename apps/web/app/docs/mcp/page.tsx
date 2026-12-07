@@ -128,7 +128,9 @@ export default function McpDocsPage() {
       />
       <P>
         The full list is in the{" "}
-        <DocLink href="/docs/mcp/tools">tool reference</DocLink>.
+        <DocLink href="/docs/mcp/tools">tool reference</DocLink>. Clients keep a
+        copy of the tool list, so when a Loreum release changes the tools,
+        reconnect or refresh the connector to load the new ones.
       </P>
 
       <Callout title="Every write is recorded">
@@ -145,6 +147,7 @@ export default function McpDocsPage() {
           "“Who are the main characters in my world, and how are they connected?”",
           "“Summarise everything that happened during the Flood.”",
           "“Create a location called Saltmere in the Southern Shoals, tagged port.”",
+          "“Make Ilsa a member of the Ember Choir from the Flood until her exile.”",
           "“Write a lore article on the Ember Rite and link it to the Ember Choir.”",
           "“Draft the opening scene of chapter one from Ilsa’s point of view, following the style guide.”",
         ]}
