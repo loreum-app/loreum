@@ -387,8 +387,9 @@ describe("creating a relationship", () => {
     expect(
       await screen.findByRole("switch", { name: "Membership" }),
     ).toBeChecked();
+    // The switch renders checked at once; the ends swap once entities load.
     expect(
-      screen.getByText("How Leia relates to Rebel Alliance."),
+      await screen.findByText("How Leia relates to Rebel Alliance."),
     ).toBeInTheDocument();
     expect(labelValue("Label")).toBe("Member of");
     expect(labelValue("Other side's label")).toBe("Has member");
