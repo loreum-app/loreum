@@ -93,7 +93,7 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
     name: "entities",
     title: "Create and edit entities",
     description:
-      "Create and edit the characters, locations, organizations, and items of this world, including their other names, statuses over time, tags, custom field values, and organization memberships (add_members creates membership relationships). Check with search_project before creating, to avoid duplicates. To remove an entity or a membership, use the delete tool.",
+      "Create and edit the characters, locations, organizations, and items of this world, including their other names, statuses over time, a character's gender and pronouns (pronouns need the world setting Use pronouns, and a gender change returns relationships you may want to relabel), tags, custom field values, and organization memberships (add_members creates membership relationships). Check with search_project before creating, to avoid duplicates. To remove an entity or a membership, use the delete tool.",
     steps: [
       { key: "create", operation: "create_entity" },
       {
@@ -317,7 +317,7 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
     name: "world",
     title: "Edit world settings",
     description:
-      "Change this world's settings: its name, description, and visibility, the writing style guide, the timeline calendar, and the credit on its public pages. Each is one object, not a list.",
+      "Change this world's settings: its name, description, visibility, and whether characters use pronouns, the writing style guide, the timeline calendar, and the credit on its public pages. Each is one object, not a list.",
     steps: [
       { key: "project", operation: "update_project", single: true },
       { key: "style_guide", operation: "update_style_guide", single: true },

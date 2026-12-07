@@ -1,3 +1,4 @@
+import { visiblePronouns } from "../entities/pronouns";
 import { Injectable, NotFoundException } from "@nestjs/common";
 import type { EntityType } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -109,6 +110,8 @@ const entityArticleSelect = {
     select: {
       species: true,
       age: true,
+      gender: true,
+      pronouns: true,
       role: true,
       customFields: true,
     },
@@ -444,6 +447,10 @@ export class PublicWikiService {
       })),
       character: entity.character && {
         ...entity.character,
+        pronouns: visiblePronouns(
+          project.usePronouns,
+          entity.character.pronouns,
+        ),
         customFields: jsonObject(entity.character.customFields),
       },
       location: entity.location && {

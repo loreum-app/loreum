@@ -1,6 +1,7 @@
 import {
   IsString,
   IsOptional,
+  IsBoolean,
   IsEnum,
   MinLength,
   MaxLength,
@@ -28,4 +29,12 @@ export class UpdateProjectDto implements UpdateProjectRequest {
   @IsOptional()
   @IsEnum(VISIBILITY)
   visibility?: "PRIVATE" | "PUBLIC" | "UNLISTED";
+
+  @ApiPropertyOptional({
+    description:
+      "Whether characters show pronouns. A plain setting: no history entry, no undo.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  usePronouns?: boolean;
 }

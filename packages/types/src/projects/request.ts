@@ -10,4 +10,6 @@ export interface UpdateProjectRequest {
   name?: string;
   description?: string;
   visibility?: ProjectVisibility;
+  /** A plain setting: no history entry, no undo. */
+  usePronouns?: boolean;
 }

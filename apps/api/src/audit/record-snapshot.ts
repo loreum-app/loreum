@@ -1,6 +1,7 @@
 import { ConflictException } from "@nestjs/common";
 import { Prisma } from "../../generated/prisma/client";
 import { slugify } from "../common/utils/slug";
+import { PLAIN_PROJECT_SETTINGS } from "../projects/plain-settings";
 
 /**
  * Row-level snapshots of the records the audit ledger tracks, and the
@@ -571,9 +572,13 @@ async function captureOwnRows(
       });
     case "Project": {
       const rows = await single("project", { id });
-      // The graph layout is unlogged view state; restoring an old project row
-      // must not move the user's nodes back.
-      if (rows) delete rows.project?.[0]?.graphLayout;
+      // The graph layout and the plain settings are unlogged; restoring an
+      // old project row must not move the user's nodes or settings back.
+      const row = rows?.project?.[0];
+      if (row) {
+        delete row.graphLayout;
+        for (const key of PLAIN_PROJECT_SETTINGS) delete row[key];
+      }
       return rows;
     }
     case "WorkOutline":

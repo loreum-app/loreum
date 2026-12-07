@@ -5,6 +5,10 @@ export interface CharacterFields {
   status?: string;
   species?: string;
   age?: string;
+  /** Free text; null clears it. */
+  gender?: string | null;
+  /** Refused while the world has "Use pronouns" off. */
+  pronouns?: string | null;
   role?: string;
   voiceNotes?: string;
   customFields?: Record<string, unknown>;

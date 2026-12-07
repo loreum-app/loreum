@@ -352,7 +352,7 @@ export function registerProjectWriteTools(
     "update_project",
     {
       description:
-        "Change this world's name, description, or visibility. Renaming changes the project slug and therefore its URLs. Visibility PUBLIC publishes the world's wiki to anyone, UNLISTED shares it by direct link, PRIVATE keeps it to the owner — confirm with the user before making a world public.",
+        "Change this world's name, description, visibility, or whether characters use pronouns. Renaming changes the project slug and therefore its URLs. Visibility PUBLIC publishes the world's wiki to anyone, UNLISTED shares it by direct link, PRIVATE keeps it to the owner — confirm with the user before making a world public.",
       input: z.object({
         name: z.string().min(1).max(100).optional(),
         description: z
@@ -361,6 +361,12 @@ export function registerProjectWriteTools(
           .optional()
           .describe("Pass an empty string to clear it"),
         visibility: z.enum(["PRIVATE", "PUBLIC", "UNLISTED"]).optional(),
+        usePronouns: z
+          .boolean()
+          .optional()
+          .describe(
+            "Whether characters have pronouns. Off by default; while off, pronouns can't be written or read. Turning it off keeps saved pronouns. It's a plain setting with no history entry.",
+          ),
       }),
     },
     async (input) =>

@@ -5,6 +5,7 @@ import {
   IsArray,
   IsEnum,
   IsObject,
+  ValidateIf,
   ValidateNested,
   MinLength,
   MaxLength,
@@ -31,6 +32,18 @@ class CharacterFieldsDto {
   status?: string;
   @IsOptional() @IsString() species?: string;
   @IsOptional() @IsString() age?: string;
+  /** Free text; null or empty clears it. */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(60)
+  gender?: string | null;
+  /** Refused while the world has "Use pronouns" off. */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(60)
+  pronouns?: string | null;
   @IsOptional() @IsString() role?: string;
   @IsOptional() @IsObject() customFields?: Record<string, unknown>;
 }

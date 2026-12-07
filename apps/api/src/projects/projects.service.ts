@@ -10,6 +10,7 @@ import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import { CreateProjectDto } from "./dto/create-project.dto";
 import { UpdateProjectDto } from "./dto/update-project.dto";
+import { PLAIN_PROJECT_SETTINGS } from "./plain-settings";
 import { UpdateWorldCreditDto } from "./dto/update-world-credit.dto";
 import { generateUniqueProjectSlug } from "../common/utils/slug";
 import {
@@ -246,6 +247,18 @@ export class ProjectsService {
       );
     }
 
+    const plain: Record<string, unknown> = {};
+    for (const key of PLAIN_PROJECT_SETTINGS) {
+      if (dto[key] !== undefined) plain[key] = dto[key];
+    }
+    // A plain setting alone writes no history entry.
+    if (Object.keys(plain).length > 0 && Object.keys(data).length === 0) {
+      return this.prisma.project.update({
+        where: { id: project.id },
+        data: plain,
+      });
+    }
+
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const before = await ledger.capture(
         project.id,
@@ -255,7 +268,7 @@ export class ProjectsService {
       );
       const updated = await tx.project.update({
         where: { id: project.id },
-        data,
+        data: { ...data, ...plain },
       });
 
       await ledger.record({

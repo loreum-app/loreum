@@ -4,6 +4,9 @@ export interface Character {
   status: string | null;
   species: string | null;
   age: string | null;
+  gender: string | null;
+  /** Always null while the world has "Use pronouns" off. */
+  pronouns: string | null;
   role: string | null;
   customFields?: Record<string, unknown>;
 }

@@ -138,6 +138,9 @@ export interface WikiEntityArticle extends Omit<
   character: {
     species: string | null;
     age: string | null;
+    gender: string | null;
+    /** Null while the world doesn't use pronouns. */
+    pronouns: string | null;
     role: string | null;
     customFields: Record<string, unknown>;
   } | null;

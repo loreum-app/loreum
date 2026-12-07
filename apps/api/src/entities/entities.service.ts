@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -20,6 +21,8 @@ import {
 import { CreateEntityDto } from "./dto/create-entity.dto";
 import { UpdateEntityDto } from "./dto/update-entity.dto";
 import { generateUniqueSlug } from "../common/utils/slug";
+import { relabelCandidates } from "@loreum/references";
+import { assertPronounsAllowed, visiblePronouns } from "./pronouns";
 import {
   EntityImageUrls,
   effectiveImageCrop,
@@ -147,6 +150,29 @@ function toHub(
   };
 }
 
+/**
+ * The entity with its character's pronouns hidden unless the world uses them.
+ * The stored pronouns are untouched.
+ */
+function withPronounsView<
+  T extends { character?: { pronouns: string | null } | null },
+>(entity: T, usePronouns: boolean): T {
+  if (usePronouns || !entity.character) return entity;
+  return {
+    ...entity,
+    character: {
+      ...entity.character,
+      pronouns: visiblePronouns(usePronouns, entity.character.pronouns),
+    },
+  };
+}
+
+/** "A location", "An item": the entity type to start an error message. */
+function typePhrase(type: EntityType): string {
+  const word = type.toLowerCase();
+  return `${/^[aeiou]/.test(word) ? "An" : "A"} ${word}`;
+}
+
 type ExtensionKey = "character" | "location" | "organization";
 
 const EXTENSION_TYPE: Record<ExtensionKey, EntityType> = {
@@ -183,11 +209,63 @@ export class EntitiesService {
   /** The record page's view of an entity (see toHub), read through `db`. */
   private async hubView(db: Tx, entity: HubRow) {
     return this.withGalleryView(
-      toHub(
-        entity,
-        await loadStatusCalendar(db, entity.projectId),
-        await ownerFormerSlugs(db, entity),
+      withPronounsView(
+        toHub(
+          entity,
+          await loadStatusCalendar(db, entity.projectId),
+          await ownerFormerSlugs(db, entity),
+        ),
+        await this.usesPronouns(entity.projectId, db),
       ),
+    );
+  }
+
+  /** Whether the world shows pronouns (its "Use pronouns" setting). */
+  async usesPronouns(projectId: string, db: Tx | PrismaService = this.prisma) {
+    const { usePronouns } = await db.project.findUniqueOrThrow({
+      where: { id: projectId },
+      select: { usePronouns: true },
+    });
+    return usePronouns;
+  }
+
+  /**
+   * The relabels to offer when a character's gender moves to another column,
+   * for MCP callers (see relabelCandidates). Nothing is relabeled here.
+   */
+  async relabelSuggestions(
+    projectId: string,
+    entityId: string,
+    oldGender: string | null,
+    newGender: string | null,
+  ) {
+    const relationships = await this.prisma.relationship.findMany({
+      where: {
+        projectId,
+        OR: [{ sourceEntityId: entityId }, { targetEntityId: entityId }],
+      },
+      select: {
+        id: true,
+        sourceEntityId: true,
+        targetEntityId: true,
+        label: true,
+        targetLabel: true,
+        sourceEntity: { select: { name: true, slug: true } },
+        targetEntity: { select: { name: true, slug: true } },
+      },
+      orderBy: { createdAt: "asc" },
+    });
+    const others = new Map(
+      relationships.map((r) => [
+        r.sourceEntityId === entityId ? r.targetEntityId : r.sourceEntityId,
+        r.sourceEntityId === entityId ? r.targetEntity : r.sourceEntity,
+      ]),
+    );
+    return relabelCandidates(entityId, oldGender, newGender, relationships).map(
+      ({ otherEntityId, ...candidate }) => ({
+        ...candidate,
+        other: others.get(otherEntityId)!,
+      }),
     );
   }
 
@@ -203,6 +281,23 @@ export class EntitiesService {
       projectId,
       dto.organization?.parentOrgId,
     );
+  }
+
+  /** Refuses type-specific fields that belong to another entity type. */
+  private assertFieldsMatchType(type: EntityType, dto: UpdateEntityDto) {
+    const keys: [keyof UpdateEntityDto, EntityType][] = [
+      ["character", "CHARACTER"],
+      ["location", "LOCATION"],
+      ["organization", "ORGANIZATION"],
+      ["item", "ITEM"],
+    ];
+    for (const [key, owner] of keys) {
+      if (dto[key] !== undefined && owner !== type) {
+        throw new BadRequestException(
+          `${typePhrase(type)} can't have ${key} fields.`,
+        );
+      }
+    }
   }
 
   /**
@@ -266,6 +361,37 @@ export class EntitiesService {
       customFields,
     );
     return { ...rest, customFields: merged };
+  }
+
+  /**
+   * Character fields for a create or update: pronouns are refused while the
+   * world doesn't use them, and empty gender or pronoun text is stored as null.
+   */
+  private async characterData(
+    db: Tx,
+    projectId: string,
+    fields: NonNullable<UpdateEntityDto["character"]>,
+    currentCustomFields: unknown,
+  ) {
+    if (fields.pronouns !== undefined) {
+      assertPronounsAllowed(
+        await this.usesPronouns(projectId, db),
+        fields.pronouns,
+      );
+    }
+    const { gender, pronouns, ...rest } = fields;
+    const data = await this.extensionData(
+      db,
+      projectId,
+      "character",
+      rest,
+      currentCustomFields,
+    );
+    return {
+      ...data,
+      ...(gender !== undefined && { gender: gender?.trim() || null }),
+      ...(pronouns !== undefined && { pronouns: pronouns?.trim() || null }),
+    };
   }
 
   /**
@@ -349,10 +475,9 @@ export class EntitiesService {
           await tx.character.create({
             data: {
               entityId: entity.id,
-              ...(await this.extensionData(
+              ...(await this.characterData(
                 tx,
                 projectId,
-                "character",
                 dto.character ?? {},
                 {},
               )),
@@ -423,15 +548,18 @@ export class EntitiesService {
 
       const calendar = await loadStatusCalendar(tx, projectId);
       return this.imageUrls.resolve(
-        withStatusViews(
-          withNameViews(
-            await tx.entity.findUniqueOrThrow({
-              where: { id: entity.id },
-              include: listInclude,
-            }),
+        withPronounsView(
+          withStatusViews(
+            withNameViews(
+              await tx.entity.findUniqueOrThrow({
+                where: { id: entity.id },
+                include: listInclude,
+              }),
+              calendar,
+            ),
             calendar,
           ),
-          calendar,
+          await this.usesPronouns(projectId, tx),
         ),
         tx,
       );
@@ -492,17 +620,21 @@ export class EntitiesService {
       where.OR = [{ name: contains }, { names: { some: { name: contains } } }];
     }
 
-    const [rows, calendar] = await Promise.all([
+    const [rows, calendar, usePronouns] = await Promise.all([
       this.prisma.entity.findMany({
         where,
         orderBy: { name: "asc" },
         include: listInclude,
       }),
       loadStatusCalendar(this.prisma, projectId),
+      this.usesPronouns(projectId),
     ]);
     return this.imageUrls.resolve(
       rows.map((row) =>
-        withStatusViews(withNameViews(row, calendar), calendar),
+        withPronounsView(
+          withStatusViews(withNameViews(row, calendar), calendar),
+          usePronouns,
+        ),
       ),
     );
   }
@@ -629,6 +761,7 @@ export class EntitiesService {
         include: listInclude,
       });
       await this.assertReferences(tx, projectId, dto);
+      this.assertFieldsMatchType(entity.type, dto);
 
       const data: Record<string, unknown> = {};
       if (dto.summary !== undefined) data.summary = dto.summary;
@@ -731,10 +864,9 @@ export class EntitiesService {
       }
 
       if (dto.character) {
-        const charData = await this.extensionData(
+        const charData = await this.characterData(
           tx,
           projectId,
-          "character",
           dto.character,
           entity.character?.customFields,
         );

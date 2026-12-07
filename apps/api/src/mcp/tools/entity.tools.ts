@@ -92,6 +92,22 @@ const characterFields = z
       ),
     species: z.string().optional(),
     age: z.string().optional(),
+    gender: z
+      .string()
+      .max(60)
+      .nullable()
+      .optional()
+      .describe(
+        'Free text, e.g. "Male", "Female", "Nonbinary", or anything the world needs. Null or empty clears it. Changing it to another of male, female, or neutral lists the relationships whose labels could change (update_entity returns relabelSuggestions); apply them with the relationships tool.',
+      ),
+    pronouns: z
+      .string()
+      .max(60)
+      .nullable()
+      .optional()
+      .describe(
+        'Free text, e.g. "she/her", "he/him", "they/them". Refused while the world has "Use pronouns" off; turn it on with the world tool (project.usePronouns). Null or empty clears it.',
+      ),
     role: z
       .string()
       .optional()
@@ -245,6 +261,18 @@ const contentFields = {
   item: itemFields,
 };
 
+/**
+ * Leaves the character's pronouns key out entirely while the world doesn't
+ * use pronouns, so a client can't mistake their absence for "none set".
+ */
+function withoutHiddenPronouns<
+  T extends { character?: { pronouns?: string | null } | null },
+>(entity: T, usePronouns: boolean): T {
+  if (usePronouns || !entity.character) return entity;
+  const { pronouns: _hidden, ...character } = entity.character;
+  return { ...entity, character };
+}
+
 /** Flatten join tables so the model sees tags as names, not nested rows. */
 function shapeEntity<T extends { entityTags?: { tag: { name: string } }[] }>(
   e: T,
@@ -285,7 +313,10 @@ export function registerEntityTools(
     },
     async ({ type, q }) => {
       const rows = await entities.findAllByProject(ctx.projectId, { type, q });
-      return rows.map(shapeEntity);
+      const usePronouns = await entities.usesPronouns(ctx.projectId);
+      return rows.map((row) =>
+        withoutHiddenPronouns(shapeEntity(row), usePronouns),
+      );
     },
   );
 
@@ -310,34 +341,37 @@ export function registerEntityTools(
         entityTags,
         ...rest
       } = e;
-      return {
-        ...rest,
-        tags: entityTags.map((t) => t.tag.name),
-        relationships: [
-          ...sourceRelationships.map((r) => ({
-            id: r.id,
-            direction: "outgoing",
-            label: r.label,
-            description: r.description,
-            bidirectional: isTwoWay(r.label, r.targetLabel),
-            other: r.targetEntity,
+      return withoutHiddenPronouns(
+        {
+          ...rest,
+          tags: entityTags.map((t) => t.tag.name),
+          relationships: [
+            ...sourceRelationships.map((r) => ({
+              id: r.id,
+              direction: "outgoing",
+              label: r.label,
+              description: r.description,
+              bidirectional: isTwoWay(r.label, r.targetLabel),
+              other: r.targetEntity,
+            })),
+            ...targetRelationships.map((r) => ({
+              id: r.id,
+              direction: "incoming",
+              label: r.label,
+              description: r.description,
+              bidirectional: isTwoWay(r.label, r.targetLabel),
+              other: r.sourceEntity,
+            })),
+          ],
+          timelineEvents: timelineEventEntities.map((t) => ({
+            ...t.timelineEvent,
+            role: t.role,
           })),
-          ...targetRelationships.map((r) => ({
-            id: r.id,
-            direction: "incoming",
-            label: r.label,
-            description: r.description,
-            bidirectional: isTwoWay(r.label, r.targetLabel),
-            other: r.sourceEntity,
-          })),
-        ],
-        timelineEvents: timelineEventEntities.map((t) => ({
-          ...t.timelineEvent,
-          role: t.role,
-        })),
-        loreArticles: loreArticleEntities.map((l) => l.loreArticle),
-        fieldValues,
-      };
+          loreArticles: loreArticleEntities.map((l) => l.loreArticle),
+          fieldValues,
+        },
+        await entities.usesPronouns(ctx.projectId),
+      );
     },
   );
 
@@ -359,7 +393,10 @@ export function registerEntityTools(
         input as CreateEntityDto,
         auditContextFromMcp(ctx),
       );
-      return shapeEntity(created);
+      return withoutHiddenPronouns(
+        shapeEntity(created),
+        await entities.usesPronouns(ctx.projectId),
+      );
     },
   );
 
@@ -376,6 +413,10 @@ export function registerEntityTools(
       }),
     },
     async ({ entitySlug, ...updates }) => {
+      const before =
+        updates.character?.gender !== undefined
+          ? await entities.findBySlug(ctx.projectId, entitySlug)
+          : null;
       const updated = await entities.update(
         ctx.projectId,
         entitySlug,
@@ -383,7 +424,20 @@ export function registerEntityTools(
         auditContextFromMcp(ctx),
       );
       const { entityTags, ...rest } = updated;
-      return { ...rest, tags: entityTags.map((t) => t.tag.name) };
+      const result = withoutHiddenPronouns(
+        { ...rest, tags: entityTags.map((t) => t.tag.name) },
+        await entities.usesPronouns(ctx.projectId),
+      );
+      if (!before) return result;
+      const relabelSuggestions = await entities.relabelSuggestions(
+        ctx.projectId,
+        updated.id,
+        before.character?.gender ?? null,
+        updated.character?.gender ?? null,
+      );
+      return relabelSuggestions.length > 0
+        ? { ...result, relabelSuggestions }
+        : result;
     },
   );
 

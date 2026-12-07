@@ -191,6 +191,8 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     ),
     species: short("Species", CHARACTER_SPECIES),
     age: short("Age"),
+    gender: short("Gender"),
+    pronouns: short("Pronouns"),
     role: short("Narrative Role", CHARACTER_ROLE),
     region: short("Region"),
     condition: short("Condition", LOCATION_CONDITION),
