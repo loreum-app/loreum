@@ -905,19 +905,4 @@ describe("GET /worlds/:slug/galaxy", () => {
       description: null,
     });
   });
-
-  it("answers 429 to a burst of more than 5 requests in a second", async () => {
-    // Tests run with throttling off (src/test/setup.ts); the guard reads the
-    // flag on every request.
-    process.env.THROTTLE_DISABLED = "false";
-    try {
-      const responses = await Promise.all(
-        Array.from({ length: 6 }, () => wikiGalaxy()),
-      );
-      const statuses = responses.map((res) => res.status).sort();
-      expect(statuses).toEqual([200, 200, 200, 200, 200, 429]);
-    } finally {
-      process.env.THROTTLE_DISABLED = "true";
-    }
-  });
 });

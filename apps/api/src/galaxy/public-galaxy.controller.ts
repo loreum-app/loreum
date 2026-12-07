@@ -1,6 +1,5 @@
 import { Controller, Get, Param } from "@nestjs/common";
 import { ApiTags, ApiOperation } from "@nestjs/swagger";
-import { Throttle } from "@nestjs/throttler";
 import type { GalaxyPayload } from "@loreum/types";
 import { ProjectsService } from "../projects/projects.service";
 import { GalaxyService } from "./galaxy.service";
@@ -19,16 +18,7 @@ export class PublicGalaxyController {
   ) {}
 
   @Get()
-  // The costliest public read: four queries over a whole world. Half the API
-  // default is plenty for one reader, since the wiki page fetches it once per
-  // render. The wiki server renders for every reader from one address, so this
-  // bucket also caps map pages rendered per minute across all worlds; page
-  // caching keeps that to one render per world per minute.
-  @Throttle({
-    short: { limit: 5, ttl: 1000 },
-    medium: { limit: 20, ttl: 10_000 },
-    long: { limit: 60, ttl: 60_000 },
-  })
+  // Only the global throttle applies: the wiki server fetches this route for every reader from one IP, so a tighter per-IP limit would throttle readers across all worlds. The wiki's page cache renders each world about once a minute.
   @ApiOperation({
     summary:
       "Everything the relationship map shows for a public world, without secret names or secret status changes",
