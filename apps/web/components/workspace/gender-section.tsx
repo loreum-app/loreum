@@ -11,6 +11,7 @@ import {
 } from "@loreum/references";
 import type { RelabelInput } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
+import { Checkbox } from "@loreum/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -56,6 +57,8 @@ export type GenderSaveBody = {
   /** `pronouns` is sent only while the world uses pronouns. */
   character: { gender: string | null; pronouns?: string | null };
   relabels?: RelabelInput[];
+  /** The stored gender the relabels were built from; sent with relabels. */
+  relabelsFromGender?: string | null;
 };
 
 interface GenderDraft {
@@ -100,9 +103,61 @@ function relabelRows(
   }));
 }
 
+/** The label a relationship has now on the side a row would relabel. */
+function storedLabel(
+  entity: GenderSectionEntity,
+  row: RelabelRow,
+): string | null | undefined {
+  const rel = [
+    ...entity.sourceRelationships,
+    ...entity.targetRelationships,
+  ].find((r) => r.id === row.relationshipId);
+  if (!rel) return undefined;
+  return row.side === "source" ? rel.label : rel.targetLabel;
+}
+
+const listFormat = new Intl.ListFormat("en", {
+  style: "long",
+  type: "conjunction",
+});
+
+/**
+ * The dialog's note after the API refused the list as out of date and the
+ * dialog loaded the character again: what changed, then what the reloaded
+ * list holds.
+ */
+function staleListMessage(
+  rows: readonly RelabelRow[],
+  fromGender: string | null,
+  fresh: GenderSectionEntity,
+  freshRows: readonly RelabelRow[],
+): string {
+  const freshGender = fresh.character?.gender ?? null;
+  let what: string;
+  if (freshGender !== fromGender) {
+    what =
+      freshGender === null
+        ? `${fresh.name}'s gender was cleared since this list was made.`
+        : `${fresh.name}'s gender changed to "${freshGender}" since this list was made.`;
+  } else {
+    const changed = rows
+      .filter((row) => storedLabel(fresh, row) !== row.from)
+      .map((row) => `"${row.from} ${row.otherName}"`);
+    what =
+      changed.length > 0
+        ? `${listFormat.format(changed)} changed since this list was made.`
+        : "A relationship in this list changed since it was made.";
+  }
+  return freshRows.length > 0
+    ? `${what} The list below has been updated.`
+    : `${what} No labels need to change now. Save keeps the gender change.`;
+}
+
 /** The confirmation open over the form, and the save that waits on it. */
 interface Confirmation {
   draft: GenderDraft;
+  /** The stored gender the rows were built from. */
+  fromGender: string | null;
   rows: RelabelRow[];
   checked: Set<string>;
   error: string | null;
@@ -140,12 +195,13 @@ export function GenderSection({
   const bodyFor = (
     draft: GenderDraft,
     relabels: RelabelInput[],
+    fromGender: string | null,
   ): GenderSaveBody => ({
     character: {
       gender: draft.gender.trim() || null,
       ...(usePronouns && { pronouns: draft.pronouns.trim() || null }),
     },
-    ...(relabels.length > 0 && { relabels }),
+    ...(relabels.length > 0 && { relabels, relabelsFromGender: fromGender }),
   });
 
   const section = useSectionEdit<GenderDraft>({
@@ -161,12 +217,13 @@ export function GenderSection({
           ? []
           : relabelRows(entity, newGender);
       if (rows.length === 0) {
-        await onSave(bodyFor(draft, []));
+        await onSave(bodyFor(draft, [], null));
         return;
       }
       return new Promise<false | void>((resolve) => {
         setConfirmation({
           draft,
+          fromGender: entity.character?.gender ?? null,
           rows,
           checked: new Set(rows.map((row) => row.key)),
           error: null,
@@ -194,7 +251,7 @@ export function GenderSection({
 
   const confirm = async () => {
     if (!confirmation || confirmation.submitting) return;
-    const { draft, rows, checked, settle } = confirmation;
+    const { draft, fromGender, rows, checked, settle } = confirmation;
     setConfirmation({ ...confirmation, submitting: true, error: null });
     const relabels = rows
       .filter((row) => checked.has(row.key))
@@ -205,7 +262,7 @@ export function GenderSection({
         to,
       }));
     try {
-      await onSave(bodyFor(draft, relabels));
+      await onSave(bodyFor(draft, relabels, fromGender));
       settle(true);
       setConfirmation(null);
     } catch (err) {
@@ -217,19 +274,26 @@ export function GenderSection({
         );
         return;
       }
-      // A relationship changed since the list was built: list it again from
-      // the stored labels, all checked, under the API's message.
+      // The gender or a relationship changed since the list was built:
+      // list it again from what is stored now, all checked, under a note
+      // naming the change.
       try {
         const fresh = await reload();
-        const freshRows = relabelRows(fresh, draft.gender.trim() || null);
+        const freshGender = fresh.character?.gender ?? null;
+        const newGender = draft.gender.trim() || null;
+        const freshRows =
+          genderColumn(freshGender) === genderColumn(newGender)
+            ? []
+            : relabelRows(fresh, newGender);
         setConfirmation(
           (c) =>
             c && {
               ...c,
+              fromGender: freshGender,
               rows: freshRows,
               checked: new Set(freshRows.map((row) => row.key)),
               submitting: false,
-              error: message,
+              error: staleListMessage(rows, fromGender, fresh, freshRows),
             },
         );
       } catch (reloadErr) {
@@ -372,20 +436,16 @@ export function GenderSection({
               {confirmation.error}
             </p>
           )}
-          {confirmation && confirmation.rows.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              No labels need to change now. Save keeps the gender change.
-            </p>
-          ) : (
+          {/* An empty list follows only a reload, whose note says so. */}
+          {confirmation && confirmation.rows.length > 0 && (
             <ul className="space-y-2">
-              {confirmation?.rows.map((relabel) => (
+              {confirmation.rows.map((relabel) => (
                 <li key={relabel.key}>
                   <label className="flex items-start gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      className="mt-0.5 h-4 w-4 accent-primary"
+                    <Checkbox
+                      className="mt-0.5"
                       checked={confirmation.checked.has(relabel.key)}
-                      onChange={(e) => toggle(relabel.key, e.target.checked)}
+                      onCheckedChange={(on) => toggle(relabel.key, on)}
                     />
                     <span>
                       {relabel.from} {relabel.otherName} → {relabel.to}{" "}

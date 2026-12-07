@@ -190,4 +190,16 @@ export class UpdateEntityDto implements UpdateEntityRequest {
   @ValidateNested({ each: true })
   @Type(() => RelabelDto)
   relabels?: RelabelDto[] | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description:
+      "The character's stored gender the relabels were built from. When sent with relabels and the stored gender differs, nothing is saved and the response is 409. Ignored without relabels.",
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(60)
+  relabelsFromGender?: string | null;
 }

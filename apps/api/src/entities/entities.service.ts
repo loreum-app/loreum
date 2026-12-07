@@ -234,7 +234,16 @@ function typePhrase(type: EntityType): string {
 }
 
 /** An update's changes to the entity itself, without relabels. */
-type EntityChanges = Omit<UpdateEntityDto, "relabels">;
+type EntityChanges = Omit<UpdateEntityDto, "relabels" | "relabelsFromGender">;
+
+/** The author's list was built from a gender that is no longer stored. */
+function genderChangedSinceList(name: string, stored: string | null) {
+  return new ConflictException(
+    stored === null
+      ? `${name}'s gender was cleared after the list was loaded. Reload the list and try again.`
+      : `${name}'s gender changed to "${stored}" after the list was loaded. Reload the list and try again.`,
+  );
+}
 
 function relabelsWithoutGenderChange() {
   return new BadRequestException(
@@ -852,16 +861,20 @@ export class EntitiesService {
    * which one undo reverses whole. The entity is locked first, then each
    * relationship in id order, the order undo locks them in. Nothing is saved
    * when the gender doesn't move to another column (male, female, or
-   * neutral), a label isn't the old gender's word, or a relationship changed
-   * after the author's list was loaded (see relabelSide).
+   * neutral), a label isn't the old gender's word, or the gender the list
+   * was built from (`relabelsFromGender`, when sent) or a relationship
+   * changed after the author's list was loaded (see relabelSide).
    */
   async updateWithRelabels(
     projectId: string,
     slug: string,
-    dto: EntityChanges & { relabels: RelabelInput[] },
+    dto: EntityChanges & {
+      relabels: RelabelInput[];
+      relabelsFromGender?: string | null;
+    },
     audit: AuditContext,
   ): ReturnType<EntitiesService["update"]> {
-    const { relabels, ...changes } = dto;
+    const { relabels, relabelsFromGender, ...changes } = dto;
     if (relabels.length === 0) {
       return this.update(projectId, slug, changes, audit);
     }
@@ -893,6 +906,14 @@ export class EntitiesService {
             changes,
           );
           const oldGender = previous.character?.gender ?? null;
+          // Checked first: a list built from another gender would otherwise
+          // be refused as a bad request the author can't act on.
+          if (
+            relabelsFromGender !== undefined &&
+            (relabelsFromGender?.trim() || null) !== oldGender
+          ) {
+            throw genderChangedSinceList(previous.name, oldGender);
+          }
           const stored = newGender?.trim() || null;
           // Only a character gets this far: applyUpdate refuses character
           // fields on any other type.

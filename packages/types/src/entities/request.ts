@@ -133,6 +133,12 @@ export interface UpdateEntityRequest {
    * Omitted or null: none.
    */
   relabels?: RelabelInput[] | null;
+  /**
+   * The character's stored gender the relabels were built from, null for
+   * none. When sent with relabels and the stored gender differs, the save is
+   * refused with a 409. Ignored without relabels.
+   */
+  relabelsFromGender?: string | null;
 }
 
 /**

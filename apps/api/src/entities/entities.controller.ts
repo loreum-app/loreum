@@ -83,7 +83,7 @@ export class EntitiesController {
     @Body() dto: UpdateEntityDto,
   ) {
     const project = await this.projectsService.findBySlug(projectSlug, user.id);
-    const { relabels, ...changes } = dto;
+    const { relabels, relabelsFromGender, ...changes } = dto;
     const audit = auditContextFromUser(user);
     // Null, like an omitted list, means no relabels: a plain update.
     return relabels == null
@@ -91,7 +91,7 @@ export class EntitiesController {
       : this.entitiesService.updateWithRelabels(
           project.id,
           slug,
-          { ...changes, relabels },
+          { ...changes, relabels, relabelsFromGender },
           audit,
         );
   }

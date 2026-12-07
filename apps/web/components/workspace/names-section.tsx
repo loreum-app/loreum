@@ -10,6 +10,7 @@ import type {
   TimelineEvent,
 } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
+import { Checkbox } from "@loreum/ui/checkbox";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { namePeriod } from "@/lib/entity-names";
@@ -310,16 +311,11 @@ function NameRow({
             placeholder="Alias, title, or former name"
           />
         </div>
-        <label
-          htmlFor={id("secret")}
-          className="flex h-9 items-center gap-2 text-sm"
-        >
-          <input
+        <label className="flex h-9 items-center gap-2 text-sm">
+          <Checkbox
             id={id("secret")}
-            type="checkbox"
-            className="h-4 w-4 accent-primary"
             checked={draft.secret}
-            onChange={(e) => onChange({ secret: e.target.checked })}
+            onCheckedChange={(secret) => onChange({ secret })}
           />
           <Lock aria-hidden className="size-3.5 text-muted-foreground" />
           Secret

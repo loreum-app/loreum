@@ -254,6 +254,82 @@ describe("Saving a gender change together with its relabels (integration)", () =
     expect(await history()).toEqual(before);
   });
 
+  it("refuses the whole save when the gender the list was built from changed elsewhere", async () => {
+    // Another tab made Luke female; this tab's list was built while he was male.
+    await call("patch", "/entities/luke-skywalker", {
+      character: { gender: "Woman" },
+    }).expect(200);
+    const before = await history();
+
+    const res = await call("patch", "/entities/luke-skywalker", {
+      character: { gender: "Nonbinary" },
+      relabelsFromGender: "Male",
+      relabels: [
+        {
+          relationshipId: fatherId,
+          side: "target",
+          from: "Son of",
+          to: "Child of",
+        },
+      ],
+    }).expect(409);
+
+    expect(res.body.message).toBe(
+      `Luke Skywalker's gender changed to "Woman" after the list was loaded. Reload the list and try again.`,
+    );
+    expect(await lukeGender()).toBe("Woman");
+    expect(await labels(fatherId)).toEqual({
+      label: "Father of",
+      targetLabel: "Son of",
+    });
+    expect(await history()).toEqual(before);
+  });
+
+  it("names a cleared gender when the list was built from an earlier one", async () => {
+    await call("patch", "/entities/luke-skywalker", {
+      character: { gender: null },
+    }).expect(200);
+
+    const res = await call("patch", "/entities/luke-skywalker", {
+      character: { gender: "Female" },
+      relabelsFromGender: "Male",
+      relabels: [
+        {
+          relationshipId: fatherId,
+          side: "target",
+          from: "Son of",
+          to: "Daughter of",
+        },
+      ],
+    }).expect(409);
+
+    expect(res.body.message).toBe(
+      "Luke Skywalker's gender was cleared after the list was loaded. Reload the list and try again.",
+    );
+    expect(await lukeGender()).toBeNull();
+  });
+
+  it("saves when the gender the list was built from is still stored", async () => {
+    await call("patch", "/entities/luke-skywalker", {
+      character: { gender: "Female" },
+      relabelsFromGender: "Male",
+      relabels: [
+        {
+          relationshipId: fatherId,
+          side: "target",
+          from: "Son of",
+          to: "Daughter of",
+        },
+      ],
+    }).expect(200);
+
+    expect(await lukeGender()).toBe("Female");
+    expect(await labels(fatherId)).toEqual({
+      label: "Father of",
+      targetLabel: "Daughter of",
+    });
+  });
+
   it("undo of the combined entry is refused when a relabeled relationship changed later", async () => {
     await becomeFemale().expect(200);
     const [, , opener] = await history();

@@ -78,6 +78,17 @@ function choose(field: string, option: string) {
   );
 }
 
+const ANAKIN_ROW = "Son of Anakin Skywalker → Daughter of Anakin Skywalker";
+const LEIA_ROW = "Brother of Leia Organa → Sister of Leia Organa";
+
+/** Opens the form, changes Luke's gender to Female, and saves. */
+async function openRelabelDialog() {
+  fireEvent.click(screen.getByRole("button", { name: "Edit gender" }));
+  choose("Gender", "Female");
+  await clickSave();
+  return screen.getByRole("dialog", { name: "Change relationship labels?" });
+}
+
 async function clickSave() {
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -140,26 +151,20 @@ describe("GenderSection", () => {
   it("changing Luke to female asks to relabel Son of and Brother of, and saves the checked ones with the gender", async () => {
     const { onSave } = renderSection();
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit gender" }));
-    choose("Gender", "Female");
-    await clickSave();
-
+    const dialog = await openRelabelDialog();
     expect(onSave).not.toHaveBeenCalled();
-    const dialog = screen.getByRole("dialog", {
-      name: "Change relationship labels?",
-    });
-    const boxes = within(dialog).getAllByRole("checkbox");
-    expect(
-      boxes.map((box) => [
-        box.closest("label")?.textContent,
-        (box as HTMLInputElement).checked,
-      ]),
-    ).toEqual([
-      ["Son of Anakin Skywalker → Daughter of Anakin Skywalker", true],
-      ["Brother of Leia Organa → Sister of Leia Organa", true],
+    expect(within(dialog).getAllByRole("checkbox")).toEqual([
+      within(dialog).getByRole("checkbox", { name: ANAKIN_ROW }),
+      within(dialog).getByRole("checkbox", { name: LEIA_ROW }),
     ]);
+    expect(
+      within(dialog).getByRole("checkbox", { name: ANAKIN_ROW }),
+    ).toBeChecked();
+    expect(
+      within(dialog).getByRole("checkbox", { name: LEIA_ROW }),
+    ).toBeChecked();
 
-    fireEvent.click(boxes[1]!);
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: LEIA_ROW }));
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     });
@@ -176,6 +181,7 @@ describe("GenderSection", () => {
               to: "Daughter of",
             },
           ],
+          relabelsFromGender: "Male",
         },
       ],
     ]);
@@ -183,6 +189,21 @@ describe("GenderSection", () => {
     expect(
       screen.getByRole("button", { name: "Edit gender" }),
     ).toBeInTheDocument();
+  });
+
+  it("saves the gender alone when the author unchecks every relabel", async () => {
+    const { onSave } = renderSection();
+
+    const dialog = await openRelabelDialog();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: ANAKIN_ROW }));
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: LEIA_ROW }));
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    });
+
+    expect(vi.mocked(onSave).mock.calls).toEqual([
+      [{ character: { gender: "Female" } }],
+    ]);
   });
 
   it("goes back to the form without saving when the author chooses Back", async () => {
@@ -203,12 +224,16 @@ describe("GenderSection", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("a relationship changed elsewhere shows the API's message and the reloaded list", async () => {
-    const message =
-      'The relationship "Brother of Leia Organa" changed after the list was loaded. Reload the list and try again.';
+  it("a relationship changed elsewhere shows which one and the reloaded list", async () => {
     const onSave = vi
       .fn<(body: SaveBody) => Promise<void>>()
-      .mockRejectedValueOnce(new ApiError(409, {}, message))
+      .mockRejectedValueOnce(
+        new ApiError(
+          409,
+          {},
+          'The relationship "Brother of Leia Organa" changed after the list was loaded. Reload the list and try again.',
+        ),
+      )
       .mockResolvedValueOnce(undefined);
     // Since the list loaded, the author relabeled Leia's side as "Sibling of".
     const reloaded: GenderSectionEntity = {
@@ -221,41 +246,90 @@ describe("GenderSection", () => {
     const reload = vi.fn(async () => reloaded);
     renderSection({ onSave, reload });
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit gender" }));
-    choose("Gender", "Female");
-    await clickSave();
-    const dialog = screen.getByRole("dialog", {
-      name: "Change relationship labels?",
-    });
+    const dialog = await openRelabelDialog();
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     });
 
     expect(reload).toHaveBeenCalledTimes(1);
-    expect(within(dialog).getByRole("alert")).toHaveTextContent(message);
-    expect(
-      within(dialog)
-        .getAllByRole("checkbox")
-        .map((box) => box.closest("label")?.textContent),
-    ).toEqual(["Son of Anakin Skywalker → Daughter of Anakin Skywalker"]);
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      '"Brother of Leia Organa" changed since this list was made. The list below has been updated.',
+    );
+    expect(within(dialog).getAllByRole("checkbox")).toEqual([
+      within(dialog).getByRole("checkbox", { name: ANAKIN_ROW }),
+    ]);
 
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     });
 
-    expect(onSave.mock.calls[1]).toEqual([
-      {
-        character: { gender: "Female" },
-        relabels: [
-          {
-            relationshipId: "r1",
-            side: "target",
-            from: "Son of",
-            to: "Daughter of",
-          },
-        ],
-      },
+    const sonToDaughter = {
+      relationshipId: "r1",
+      side: "target",
+      from: "Son of",
+      to: "Daughter of",
+    };
+    expect(onSave.mock.calls).toEqual([
+      [
+        {
+          character: { gender: "Female" },
+          relabels: [
+            sonToDaughter,
+            {
+              relationshipId: "r2",
+              side: "target",
+              from: "Brother of",
+              to: "Sister of",
+            },
+          ],
+          relabelsFromGender: "Male",
+        },
+      ],
+      [
+        {
+          character: { gender: "Female" },
+          relabels: [sonToDaughter],
+          relabelsFromGender: "Male",
+        },
+      ],
     ]);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("a gender changed elsewhere names the new gender and saves without relabels when none apply", async () => {
+    const onSave = vi
+      .fn<(body: SaveBody) => Promise<void>>()
+      .mockRejectedValueOnce(
+        new ApiError(
+          409,
+          {},
+          `Luke Skywalker's gender changed to "Woman" after the list was loaded. Reload the list and try again.`,
+        ),
+      )
+      .mockResolvedValueOnce(undefined);
+    // Another tab made Luke a woman; his labels were left as they were.
+    const reload = vi.fn(async () => ({
+      ...luke,
+      character: { gender: "Woman", pronouns: null },
+    }));
+    renderSection({ onSave, reload });
+
+    const dialog = await openRelabelDialog();
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    });
+
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      `Luke Skywalker's gender changed to "Woman" since this list was made. No labels need to change now. Save keeps the gender change.`,
+    );
+    expect(within(dialog).queryAllByRole("checkbox")).toEqual([]);
+
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    });
+
+    expect(onSave.mock.calls[1]).toEqual([{ character: { gender: "Female" } }]);
+    expect(onSave).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
