@@ -527,3 +527,354 @@ describe("Galaxy payload (integration)", () => {
     expect(res.body.message).toBe("You do not own this project");
   });
 });
+
+/**
+ * The wiki galaxy: the same payload for a public world, with the wiki's
+ * secrecy rules. Anakin's death and one of his names are secret, his death
+ * is at an event linked only to Luke, and Luke has pronouns while the world's
+ * Use pronouns setting is off.
+ */
+describe("GET /worlds/:slug/galaxy", () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let module: TestingModule;
+  let owner: Auth;
+  let slug: string;
+
+  let anakinBirth: Created;
+  let lukeBirth: Created;
+  let endor: Created;
+  let thrawn: Created;
+  let anakin: Created;
+  let luke: Created;
+  let father: Created;
+  let mourns: Created;
+
+  beforeAll(async () => {
+    ({ app, prisma, module } = await createTestApp());
+  });
+
+  afterAll(async () => {
+    await cleanDatabase(prisma);
+    await app.close();
+  });
+
+  beforeEach(async () => {
+    await cleanDatabase(prisma);
+    owner = await createAuthenticatedUser(prisma, module);
+    const res = await request(app.getHttpServer())
+      .post("/v1/projects")
+      .set("Cookie", owner.cookie)
+      .set("x-csrf-token", owner.csrfToken)
+      .send({ name: "Wiki Galaxy" })
+      .expect(201);
+    slug = res.body.slug as string;
+
+    await call("patch", "", { visibility: "PUBLIC" }).expect(200);
+    await call("put", "/timeline-config", {
+      timelineMode: "custom",
+      timelineLabelSuffix: " ABY",
+      timelineBeforeZeroSuffix: " BBY",
+      timelineZeroSide: "before",
+    }).expect(200);
+
+    anakin = await create("/entities", {
+      type: "CHARACTER",
+      name: "Anakin Skywalker",
+      names: [{ name: "Ani" }, { name: "Lord Vader", secret: true }],
+      secrets: "hidden plan",
+      notes: "draft",
+      character: { status: "legacy" },
+    });
+    // Pronouns can be set only while Use pronouns is on; turning it off
+    // keeps them stored and hidden.
+    await call("patch", "", { usePronouns: true }).expect(200);
+    luke = await create("/entities", {
+      type: "CHARACTER",
+      name: "Luke Skywalker",
+      character: { gender: "Male", pronouns: "he/him" },
+    });
+    await call("patch", "", { usePronouns: false }).expect(200);
+    anakinBirth = await create("/timeline", {
+      name: "Birth of Anakin",
+      date: "41 BBY",
+      dateValue: -41,
+    });
+    lukeBirth = await create("/timeline", {
+      name: "Birth of Luke",
+      date: "19 BBY",
+      dateValue: -19,
+      entitySlugs: ["luke-skywalker"],
+    });
+    endor = await create("/timeline", {
+      name: "Battle of Endor",
+      date: "4 ABY",
+      dateValue: 4,
+      entitySlugs: ["luke-skywalker"],
+    });
+    thrawn = await create("/timeline", {
+      name: "Thrawn campaign",
+      date: "10 ABY",
+      dateValue: 10,
+    });
+    await call("patch", "/entities/luke-skywalker", {
+      statuses: [{ status: "Born", eventId: lukeBirth.id }],
+    }).expect(200);
+    await call("patch", "/entities/anakin-skywalker", {
+      statuses: [
+        { status: "Born", eventId: anakinBirth.id },
+        { status: "Deceased", eventId: endor.id, secret: true },
+      ],
+    }).expect(200);
+    father = await create("/relationships", {
+      sourceEntitySlug: "anakin-skywalker",
+      targetEntitySlug: "luke-skywalker",
+      label: "Father of",
+      targetLabel: "Son of",
+      start: { eventId: lukeBirth.id },
+    });
+    // Starts after the secret death, so Anakin's age here shows whether the
+    // death was counted.
+    mourns = await create("/relationships", {
+      sourceEntitySlug: "luke-skywalker",
+      targetEntitySlug: "anakin-skywalker",
+      label: "Mourns",
+      start: { eventId: thrawn.id },
+    });
+  });
+
+  function call(method: Method, path: string, body?: object) {
+    const req = request(app.getHttpServer())
+      [method](`/v1/projects/${slug}${path}`)
+      .set("Cookie", owner.cookie)
+      .set("x-csrf-token", owner.csrfToken);
+    return body ? req.send(body) : req;
+  }
+
+  async function create(path: string, body: object): Promise<Created> {
+    const res = await call("post", path, body).expect(201);
+    return { id: res.body.id as string };
+  }
+
+  const wikiGalaxy = () =>
+    request(app.getHttpServer()).get(`/v1/worlds/${slug}/galaxy`);
+
+  it("leaves secret names and secret status changes out of the public galaxy", async () => {
+    const res = await wikiGalaxy().expect(200);
+
+    expect(res.body).toEqual({
+      world: { name: "Wiki Galaxy", slug, description: null },
+      calendar: {
+        timelineMode: "custom",
+        timelineStart: null,
+        timelineEnd: null,
+        timelineLabelPrefix: null,
+        timelineLabelSuffix: " ABY",
+        timelineBeforeZeroPrefix: null,
+        timelineBeforeZeroSuffix: " BBY",
+        timelineZeroSide: "before",
+      },
+      range: { start: -41, end: 10 },
+      entities: [
+        {
+          id: anakin.id,
+          slug: "anakin-skywalker",
+          name: "Anakin Skywalker",
+          type: "CHARACTER",
+          itemType: null,
+          summary: null,
+          imageUrl: null,
+          imageCrop: null,
+          tags: [],
+          otherNames: ["Ani"],
+          gender: null,
+          pronouns: null,
+          life: { start: -41, end: null, endDate: null },
+          statuses: [{ status: "Born", position: -41 }],
+        },
+        {
+          id: luke.id,
+          slug: "luke-skywalker",
+          name: "Luke Skywalker",
+          type: "CHARACTER",
+          itemType: null,
+          summary: null,
+          imageUrl: null,
+          imageCrop: null,
+          tags: [],
+          otherNames: [],
+          gender: "Male",
+          pronouns: null,
+          life: { start: -19, end: null, endDate: null },
+          statuses: [{ status: "Born", position: -19 }],
+        },
+      ],
+      relationships: [
+        {
+          id: mourns.id,
+          sourceEntityId: luke.id,
+          targetEntityId: anakin.id,
+          kind: "general",
+          label: "Mourns",
+          targetLabel: null,
+          bidirectional: false,
+          description: null,
+          start: {
+            eventId: thrawn.id,
+            eventName: "Thrawn campaign",
+            eventDate: "10 ABY",
+            date: null,
+            dateValue: null,
+            needsEvent: false,
+          },
+          end: null,
+          period: { start: 10, end: null },
+          sourceAge: {
+            kind: "character",
+            years: 29,
+            ended: false,
+            endDate: null,
+          },
+          // The wiki doesn't know Anakin died, so he is 10 - (-41).
+          targetAge: {
+            kind: "character",
+            years: 51,
+            ended: false,
+            endDate: null,
+          },
+        },
+        {
+          id: father.id,
+          sourceEntityId: anakin.id,
+          targetEntityId: luke.id,
+          kind: "general",
+          label: "Father of",
+          targetLabel: "Son of",
+          bidirectional: false,
+          description: null,
+          start: {
+            eventId: lukeBirth.id,
+            eventName: "Birth of Luke",
+            eventDate: "19 BBY",
+            date: null,
+            dateValue: null,
+            needsEvent: false,
+          },
+          end: null,
+          period: { start: -19, end: null },
+          sourceAge: {
+            kind: "character",
+            years: 22,
+            ended: false,
+            endDate: null,
+          },
+          targetAge: {
+            kind: "character",
+            years: 0,
+            ended: false,
+            endDate: null,
+          },
+        },
+      ],
+      events: [
+        {
+          id: anakinBirth.id,
+          name: "Birth of Anakin",
+          start: -41,
+          end: -41,
+          significance: "moderate",
+          eraId: null,
+          entityIds: [anakin.id],
+        },
+        {
+          id: lukeBirth.id,
+          name: "Birth of Luke",
+          start: -19,
+          end: -19,
+          significance: "moderate",
+          eraId: null,
+          entityIds: [luke.id],
+        },
+        {
+          id: endor.id,
+          name: "Battle of Endor",
+          start: 4,
+          end: 4,
+          significance: "moderate",
+          eraId: null,
+          entityIds: [luke.id],
+        },
+        {
+          id: thrawn.id,
+          name: "Thrawn campaign",
+          start: 10,
+          end: 10,
+          significance: "moderate",
+          eraId: null,
+          entityIds: [],
+        },
+      ],
+      eras: [],
+    });
+  });
+
+  it("never returns secret names, secret status changes, entity secrets, notes, legacy status fields, or hidden pronouns", async () => {
+    const res = await wikiGalaxy().expect(200);
+
+    const payload = JSON.stringify(res.body);
+    const leaked = [
+      "Lord Vader",
+      "Deceased",
+      "4 ABY",
+      "hidden plan",
+      "draft",
+      "legacy",
+      "he/him",
+    ].filter((secret) => payload.includes(secret));
+    expect(leaked).toEqual([]);
+  });
+
+  it("uses secret status changes and secret names in the workspace galaxy", async () => {
+    const res = await call("get", "/galaxy").expect(200);
+
+    const body = res.body as {
+      entities: { id: string }[];
+      events: { id: string; entityIds: string[] }[];
+      relationships: { id: string; targetAge: unknown }[];
+    };
+    expect(body.entities.find((e) => e.id === anakin.id)).toEqual({
+      id: anakin.id,
+      slug: "anakin-skywalker",
+      name: "Anakin Skywalker",
+      type: "CHARACTER",
+      itemType: null,
+      summary: null,
+      imageUrl: null,
+      imageCrop: null,
+      tags: [],
+      otherNames: ["Ani", "Lord Vader"],
+      gender: null,
+      pronouns: null,
+      life: { start: -41, end: 4, endDate: "4 ABY" },
+      statuses: [
+        { status: "Born", position: -41 },
+        { status: "Deceased", position: 4 },
+      ],
+    });
+    expect(body.events.find((e) => e.id === endor.id)?.entityIds).toEqual([
+      luke.id,
+      anakin.id,
+    ]);
+    expect(
+      body.relationships.find((r) => r.id === mourns.id)?.targetAge,
+    ).toEqual({ kind: "character", years: 45, ended: true, endDate: "4 ABY" });
+  });
+
+  it("answers 404 for a private world", async () => {
+    await call("patch", "", { visibility: "PRIVATE" }).expect(200);
+
+    const res = await wikiGalaxy().expect(404);
+
+    expect(res.body.message).toBe("Project not found");
+  });
+});

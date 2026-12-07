@@ -1,0 +1,29 @@
+import { Controller, Get, Param } from "@nestjs/common";
+import { ApiTags, ApiOperation } from "@nestjs/swagger";
+import type { GalaxyPayload } from "@loreum/types";
+import { ProjectsService } from "../projects/projects.service";
+import { GalaxyService } from "./galaxy.service";
+
+/**
+ * The wiki's relationship map. It is registered in GalaxyModule because
+ * GalaxyModule imports ProjectsModule, where PublicWikiController is
+ * registered, so the route can't join that controller without a module cycle.
+ */
+@ApiTags("Public Wiki")
+@Controller("worlds/:slug/galaxy")
+export class PublicGalaxyController {
+  constructor(
+    private galaxyService: GalaxyService,
+    private projectsService: ProjectsService,
+  ) {}
+
+  @Get()
+  @ApiOperation({
+    summary:
+      "Everything the relationship map shows for a public world, without secret names or secret status changes",
+  })
+  async get(@Param("slug") slug: string): Promise<GalaxyPayload> {
+    const project = await this.projectsService.findPublicBySlug(slug);
+    return this.galaxyService.build(project, "public");
+  }
+}
