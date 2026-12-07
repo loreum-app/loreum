@@ -1,6 +1,8 @@
 import { BadRequestException } from "@nestjs/common";
-import type { EntityNameBoundInput } from "@loreum/types";
-import type { Tx } from "../audit/record-snapshot";
+import { periodsOverlap, type Period } from "@loreum/references";
+import type { EntityNameBoundInput, RelationshipKind } from "@loreum/types";
+import type { EntityType } from "../../generated/prisma/client";
+import { lockRecord, type Tx } from "../audit/record-snapshot";
 import { loadStatusCalendar } from "../entities/entity-statuses";
 import {
   assertPeriodOrder,
@@ -11,7 +13,11 @@ import {
   loadBoundEvents,
   type BoundSide,
 } from "../timeline/period-bounds";
-import type { RelationshipRow } from "./relationship-view";
+import {
+  relationshipInclude,
+  relationshipPeriod,
+  type RelationshipRow,
+} from "./relationship-view";
 
 const MAX_LABEL_LENGTH = 100;
 
@@ -223,4 +229,70 @@ export async function prepareBounds(
     },
     period: { start: start.position, end: end.position },
   };
+}
+
+/**
+ * Refuses a kind its two entities can't have: a membership runs from a
+ * character to an organization. Keeping that direction fixed lets the overlap
+ * rule key memberships on the ordered (source, target) pair.
+ */
+export function assertKindFits(
+  kind: RelationshipKind,
+  source: { type: EntityType },
+  target: { type: EntityType },
+): void {
+  if (
+    kind === "membership" &&
+    (source.type !== "CHARACTER" || target.type !== "ORGANIZATION")
+  ) {
+    throw new BadRequestException(
+      "A membership runs from a character to an organization.",
+    );
+  }
+}
+
+/**
+ * Refuses a membership whose period overlaps another membership of the same
+ * character and organization. Touching ends don't overlap, and a stored end
+ * that can't be placed counts as open. `exceptId` is the membership being
+ * updated. Takes the pair's lock first, so two concurrent writes for one pair
+ * can't both pass the check; call it inside the write's transaction.
+ */
+export async function assertNoMembershipOverlap(
+  db: Tx,
+  projectId: string,
+  sourceId: string,
+  targetId: string,
+  period: Period,
+  exceptId: string | null,
+  names: { character: string; organization: string },
+): Promise<void> {
+  await lockRecord(db, {
+    projectId,
+    model: "Relationship",
+    targetId: `pair:${sourceId}:${targetId}`,
+  });
+  const [others, calendar] = await Promise.all([
+    db.relationship.findMany({
+      where: {
+        projectId,
+        kind: "membership",
+        sourceEntityId: sourceId,
+        targetEntityId: targetId,
+        ...(exceptId && { id: { not: exceptId } }),
+      },
+      include: relationshipInclude,
+    }),
+    loadStatusCalendar(db, projectId),
+  ]);
+  const overlapping = others
+    .sort((a, b) => (a.id < b.id ? -1 : 1))
+    .find((other) =>
+      periodsOverlap(period, relationshipPeriod(other, calendar.mode)),
+    );
+  if (overlapping) {
+    throw new BadRequestException(
+      `This membership of ${names.character} in ${names.organization} overlaps another one (relationship ${overlapping.id}). Memberships of the same pair can't overlap; end one before the other starts.`,
+    );
+  }
 }

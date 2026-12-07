@@ -170,7 +170,7 @@ describe("Undo from the change history (integration)", () => {
         targetEntitySlug: kael.slug,
         label: "mentor of",
       }).expect(201);
-      await call("post", `/entities/${guild.slug}/members`, {
+      const membership = await call("post", `/entities/${guild.slug}/members`, {
         characterSlug: mira.slug,
         role: "scout",
       }).expect(201);
@@ -191,8 +191,7 @@ describe("Undo from the change history (integration)", () => {
         where: { id: mira.id },
         include: {
           entityTags: { include: { tag: true } },
-          sourceRelationships: true,
-          character: { include: { orgMemberships: true } },
+          sourceRelationships: { orderBy: { label: "asc" } },
           sceneCharacters: true,
         },
       });
@@ -201,21 +200,28 @@ describe("Undo from the change history (integration)", () => {
         tags: restored.entityTags.map((t) => t.tag.name),
         relationships: restored.sourceRelationships.map((r) => ({
           id: r.id,
+          kind: r.kind,
           targetEntityId: r.targetEntityId,
           label: r.label,
-        })),
-        memberships: restored.character?.orgMemberships.map((m) => ({
-          organizationId: m.organizationId,
-          role: m.role,
         })),
         scenes: restored.sceneCharacters.map((s) => s.sceneId),
       }).toEqual({
         name: "Mira",
         tags: ["rebel"],
         relationships: [
-          { id: rel.body.id, targetEntityId: kael.id, label: "mentor of" },
+          {
+            id: rel.body.id,
+            kind: "general",
+            targetEntityId: kael.id,
+            label: "mentor of",
+          },
+          {
+            id: membership.body.id,
+            kind: "membership",
+            targetEntityId: guild.id,
+            label: "scout",
+          },
         ],
-        memberships: [{ organizationId: guild.id, role: "scout" }],
         scenes: [sceneId],
       });
     });
@@ -283,19 +289,21 @@ describe("Undo from the change history (integration)", () => {
       expect(await prisma.entity.count({ where: { id: mira.id } })).toBe(1);
     });
 
-    it("restores organization membership when adding a member is undone", async () => {
+    it("deletes the membership when adding a member is undone", async () => {
       const mira = await createCharacter("Mira");
       const guild = await createEntity("ORGANIZATION", "Guild");
-      await call("post", `/entities/${guild.slug}/members`, {
+      const membership = await call("post", `/entities/${guild.slug}/members`, {
         characterSlug: mira.slug,
         role: "scout",
       }).expect(201);
 
-      const entry = await latestEntry("Entity", guild.id);
+      const entry = await latestEntry("Relationship", membership.body.id);
       await undo(entry.id).expect(200);
 
       expect(
-        await prisma.orgMember.count({ where: { organizationId: guild.id } }),
+        await prisma.relationship.count({
+          where: { targetEntityId: guild.id },
+        }),
       ).toBe(0);
     });
   });

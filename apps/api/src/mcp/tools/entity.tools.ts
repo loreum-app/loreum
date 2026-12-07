@@ -15,6 +15,7 @@ import { auditContextFromMcp } from "../../audit/audit.types";
 import { isTwoWay } from "../../relationships/relationship-view";
 import {
   ToolRegistrar,
+  periodBound,
   slugArg,
   textResult,
   referenceSafeName,
@@ -148,33 +149,7 @@ const itemFields = z
   .describe("Item-only fields (type ITEM)");
 
 const nameBound = (side: "start" | "end") =>
-  z
-    .object({
-      eventId: z
-        .string()
-        .optional()
-        .describe(
-          `A timeline event id (get_timeline); the period ${side === "start" ? "starts where the event starts" : "ends where the event ends"}`,
-        ),
-      date: z
-        .string()
-        .max(100)
-        .optional()
-        .describe(
-          "ISO YYYY-MM-DD in standard-calendar worlds; an optional label in custom-calendar worlds (see get_project → timeline.dateGuide)",
-        ),
-      dateValue: z
-        .number()
-        .optional()
-        .describe(
-          "Numeric position; custom-calendar worlds only, required there",
-        ),
-    })
-    .nullable()
-    .optional()
-    .describe(
-      `${side === "start" ? "Start" : "End"} of the period the name holds for: an eventId or a date, not both. Omit or null for a period open at the ${side}.`,
-    );
+  periodBound(side, "the name holds for");
 
 const namesField = z
   .array(
@@ -276,29 +251,6 @@ function shapeEntity<T extends { entityTags?: { tag: { name: string } }[] }>(
 ) {
   const { entityTags, ...rest } = e;
   return { ...rest, tags: entityTags?.map((t) => t.tag.name) ?? [] };
-}
-
-/** An organization and its members by name, for the membership tools. */
-function shapeMembers(org: {
-  slug: string;
-  name: string;
-  organization: {
-    members: {
-      role: string | null;
-      character: { entity: { slug: string; name: string } };
-    }[];
-  } | null;
-}) {
-  return {
-    organization: { slug: org.slug, name: org.name },
-    members: (org.organization?.members ?? [])
-      .map((m) => ({
-        slug: m.character.entity.slug,
-        name: m.character.entity.name,
-        role: m.role,
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name)),
-  };
 }
 
 const CONFIGURABLE_ENTITY_TYPES = [
@@ -450,54 +402,6 @@ export function registerEntityTools(
       );
       return textResult(`Deleted entity "${entitySlug}".`);
     },
-  );
-
-  reg.operation(
-    "add_org_member",
-    {
-      description:
-        "Make a character a member of an organization, optionally with a role. Both are addressed by entity slug (list_entities with type ORGANIZATION or CHARACTER). Returns the organization's members.",
-      input: z.object({
-        organizationSlug: slugArg("organization"),
-        characterSlug: slugArg("character"),
-        role: z
-          .string()
-          .max(200)
-          .optional()
-          .describe("Role within the organization, e.g. founder, spy"),
-      }),
-    },
-    async ({ organizationSlug, characterSlug, role }) =>
-      shapeMembers(
-        await entities.addOrgMember(
-          ctx.projectId,
-          organizationSlug,
-          characterSlug,
-          role,
-          auditContextFromMcp(ctx),
-        ),
-      ),
-  );
-
-  reg.operation(
-    "remove_org_member",
-    {
-      description:
-        "Take a character out of an organization. Both entities are kept. The change is recorded in the world's history, and undo_change restores the membership with its role. Confirm with the user before removing. Returns the organization's remaining members.",
-      input: z.object({
-        organizationSlug: slugArg("organization"),
-        characterSlug: slugArg("character"),
-      }),
-    },
-    async ({ organizationSlug, characterSlug }) =>
-      shapeMembers(
-        await entities.removeOrgMember(
-          ctx.projectId,
-          organizationSlug,
-          characterSlug,
-          auditContextFromMcp(ctx),
-        ),
-      ),
   );
 
   // ── Entity field schema tools ──

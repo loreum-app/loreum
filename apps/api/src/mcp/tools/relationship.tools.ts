@@ -4,7 +4,32 @@ import { CreateRelationshipDto } from "../../relationships/dto/create-relationsh
 import { UpdateRelationshipDto } from "../../relationships/dto/update-relationship.dto";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import { auditContextFromMcp } from "../../audit/audit.types";
-import { ToolRegistrar, idArg, slugArg, textResult } from "../tool-utils";
+import {
+  ToolRegistrar,
+  idArg,
+  periodBound,
+  slugArg,
+  textResult,
+} from "../tool-utils";
+
+const RELATIONSHIP_PERIOD = "the relationship holds for";
+
+const kindArg = z
+  .enum(["general", "membership"])
+  .describe(
+    "membership for a character's membership in an organization (source the character, target the organization); general, the default, for everything else",
+  );
+
+const targetLabelArg = z
+  .string()
+  .max(100)
+  .nullable()
+  .describe(
+    "The label read from the target side, e.g. 'Child of' for 'Parent of'. Null or empty makes the relationship one-way",
+  );
+
+const MEMBERSHIP_OVERLAP_RULE =
+  "Two memberships of the same character and organization can't overlap in time; touching ends are allowed, so a character can leave and rejoin at the same event.";
 
 export function registerRelationshipTools(
   reg: ToolRegistrar,
@@ -16,7 +41,7 @@ export function registerRelationshipTools(
     {
       title: "List relationships",
       description:
-        "Relationships between entities (the knowledge graph edges), optionally only those touching one entity. Each has a label like 'Mentor', 'Enemy of', 'Located in', an optional description, and a bidirectional flag.",
+        "Relationships between entities (the knowledge graph edges), optionally only those touching one entity. Each has a label read from the source side ('Parent of'), a targetLabel read from the target side ('Child of', or null for a one-way relationship), a kind (general, or membership for a character in an organization), an optional description, and a period: start and end as an event or a date, null when open, with period giving both as timeline positions. bidirectional is deprecated and true when both labels match.",
       access: "read",
       input: z.object({
         entitySlug: slugArg("entity")
@@ -31,8 +56,7 @@ export function registerRelationshipTools(
   reg.operation(
     "create_relationship",
     {
-      description:
-        "Connect two existing entities with a labelled relationship (source → target). Set bidirectional=true for symmetric relations such as siblings or allies.",
+      description: `Connect two existing entities with a labelled relationship (source → target). label is read from the source side and targetLabel from the target side ('Parent of' and 'Child of'); leave targetLabel out for a one-way relationship. start and end give the period the relationship holds for; leave them out for one that holds throughout the story. ${MEMBERSHIP_OVERLAP_RULE} bidirectional is deprecated: true without a targetLabel gives both sides the same label.`,
       input: z.object({
         sourceEntitySlug: slugArg("source entity"),
         targetEntitySlug: slugArg("target entity"),
@@ -40,9 +64,18 @@ export function registerRelationshipTools(
           .string()
           .min(1)
           .max(100)
-          .describe("Short label, e.g. 'Mentor', 'Rules', 'Member of'"),
+          .describe(
+            "The label read from the source side, e.g. 'Mentor of', 'Rules', 'Member of'",
+          ),
+        targetLabel: targetLabelArg.optional(),
+        kind: kindArg.optional(),
         description: z.string().optional(),
-        bidirectional: z.boolean().optional(),
+        start: periodBound("start", RELATIONSHIP_PERIOD),
+        end: periodBound("end", RELATIONSHIP_PERIOD),
+        bidirectional: z
+          .boolean()
+          .optional()
+          .describe("Deprecated; send targetLabel instead"),
         metadata: z
           .record(z.string(), z.unknown())
           .optional()
@@ -60,13 +93,24 @@ export function registerRelationshipTools(
   reg.operation(
     "update_relationship",
     {
-      description:
-        "Change the label, description, direction flag, or metadata of an existing relationship.",
+      description: `Change the labels, kind, period, description, or metadata of an existing relationship. Fields you leave out keep their values; null for start or end opens that end. ${MEMBERSHIP_OVERLAP_RULE}`,
       input: z.object({
         relationshipId: idArg("relationship"),
-        label: z.string().min(1).max(100).optional(),
+        label: z
+          .string()
+          .min(1)
+          .max(100)
+          .optional()
+          .describe("The label read from the source side"),
+        targetLabel: targetLabelArg.optional(),
+        kind: kindArg.optional(),
         description: z.string().nullable().optional(),
-        bidirectional: z.boolean().optional(),
+        start: periodBound("start", RELATIONSHIP_PERIOD),
+        end: periodBound("end", RELATIONSHIP_PERIOD),
+        bidirectional: z
+          .boolean()
+          .optional()
+          .describe("Deprecated; send targetLabel instead"),
         metadata: z.record(z.string(), z.unknown()).optional(),
       }),
     },
@@ -93,6 +137,55 @@ export function registerRelationshipTools(
         auditContextFromMcp(ctx),
       );
       return textResult(`Deleted relationship ${relationshipId}.`);
+    },
+  );
+
+  reg.operation(
+    "add_org_member",
+    {
+      description: `Make a character a member of an organization. This creates a membership relationship from the character to the organization, labelled with the role as typed ('Member of' without one) and 'Has member' on the organization's side, with an optional start and end. Both are addressed by entity slug (list_entities with type ORGANIZATION or CHARACTER). A character can have several memberships in one organization, and the only refusal is one that would overlap another membership of the same pair in time; touching ends are allowed. Returns the membership relationship.`,
+      input: z.object({
+        organizationSlug: slugArg("organization"),
+        characterSlug: slugArg("character"),
+        role: z
+          .string()
+          .max(100)
+          .optional()
+          .describe(
+            "The membership's label on the character's side, e.g. 'Leader of', 'Spy in'",
+          ),
+        start: periodBound("start", "the membership holds for"),
+        end: periodBound("end", "the membership holds for"),
+      }),
+    },
+    async (input) =>
+      relationships.addMembership(
+        ctx.projectId,
+        input,
+        auditContextFromMcp(ctx),
+      ),
+  );
+
+  reg.operation(
+    "remove_org_member",
+    {
+      description:
+        "Delete a character's membership in an organization. Both entities are kept. Refused when the pair has more than one membership: the error lists their relationship ids, and you delete one by its relationship id instead. The delete is recorded in the world's history, and undo_change restores the membership. Confirm with the user before deleting.",
+      input: z.object({
+        organizationSlug: slugArg("organization"),
+        characterSlug: slugArg("character"),
+      }),
+    },
+    async ({ organizationSlug, characterSlug }) => {
+      await relationships.removeMembership(
+        ctx.projectId,
+        organizationSlug,
+        characterSlug,
+        auditContextFromMcp(ctx),
+      );
+      return textResult(
+        `Deleted the membership of "${characterSlug}" in "${organizationSlug}".`,
+      );
     },
   );
 }

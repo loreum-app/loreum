@@ -1,4 +1,4 @@
-import { sameLabel } from "@loreum/references";
+import { sameLabel, type Period } from "@loreum/references";
 import type { Relationship } from "@loreum/types";
 import type { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
@@ -61,6 +61,20 @@ function endView(
 }
 
 /**
+ * Where a stored relationship starts and ends on the timeline. An end that is
+ * open, or that can't be placed in the world's calendar, is null.
+ */
+export function relationshipPeriod(
+  row: RelationshipRow,
+  mode: StatusCalendar["mode"],
+): Period {
+  return {
+    start: boundPosition(storedBound(row, "start"), "start", mode) ?? null,
+    end: boundPosition(storedBound(row, "end"), "end", mode) ?? null,
+  };
+}
+
+/**
  * Whether a relationship reads the same from both sides: the deprecated
  * `bidirectional` flag, derived from its labels.
  */
@@ -98,12 +112,7 @@ export function relationshipView(
     bidirectional: isTwoWay(row.label, row.targetLabel),
     start: endView(row, "start", calendar),
     end: endView(row, "end", calendar),
-    period: {
-      start:
-        boundPosition(storedBound(row, "start"), "start", calendar.mode) ??
-        null,
-      end: boundPosition(storedBound(row, "end"), "end", calendar.mode) ?? null,
-    },
+    period: relationshipPeriod(row, calendar.mode),
     sourceAge: null,
     targetAge: null,
     sourceEntity: row.sourceEntity,

@@ -971,10 +971,87 @@ describe("MCP write, delete, and history tools (integration)", () => {
       });
       expect(await prisma.tag.count({ where: { projectId } })).toBe(1);
     });
+  });
+
+  describe("memberships", () => {
+    async function guildWithIlsa() {
+      const ilsa = await rw.run<{ id: string }>("create_entity", {
+        type: "CHARACTER",
+        name: "Ilsa",
+      });
+      const guild = await rw.run<{ id: string }>("create_entity", {
+        type: "ORGANIZATION",
+        name: "Guild",
+      });
+      return { ilsaId: ilsa.data.id, guildId: guild.data.id };
+    }
+
+    const ilsaRef = (id: string) => ({
+      id,
+      name: "Ilsa",
+      slug: "ilsa",
+      type: "CHARACTER",
+    });
+    const guildRef = (id: string) => ({
+      id,
+      name: "Guild",
+      slug: "guild",
+      type: "ORGANIZATION",
+    });
+    // Tool results leave out null fields, createdAt, and projectId.
+    const year10 = { date: "0010-01-01", needsEvent: false };
+
+    it("adds a member as a membership relationship with the role as its label", async () => {
+      const { ilsaId, guildId } = await guildWithIlsa();
+
+      const out = await write<Change<{ add_members: unknown[] }>>("entities", {
+        add_members: [
+          {
+            organizationSlug: "guild",
+            characterSlug: "ilsa",
+            role: "Captain",
+            start: { date: "0010-01-01" },
+          },
+        ],
+      });
+
+      expect(out.results.add_members).toEqual([
+        {
+          id: expect.any(String),
+          sourceEntityId: ilsaId,
+          targetEntityId: guildId,
+          kind: "membership",
+          label: "Captain",
+          targetLabel: "Has member",
+          bidirectional: false,
+          start: year10,
+          period: { start: 10 },
+          sourceEntity: ilsaRef(ilsaId),
+          targetEntity: guildRef(guildId),
+        },
+      ]);
+    });
+
+    it("refuses a second open membership of the same pair", async () => {
+      await guildWithIlsa();
+      const first = await rw.run<{ id: string }>("add_org_member", {
+        organizationSlug: "guild",
+        characterSlug: "ilsa",
+      });
+
+      const error = await refused("entities", {
+        add_members: [{ organizationSlug: "guild", characterSlug: "ilsa" }],
+      });
+
+      expect(error).toEqual({
+        error: `add_members[0] failed, so nothing was saved: This membership of Ilsa in Guild overlaps another one (relationship ${first.data.id}). Memberships of the same pair can't overlap; end one before the other starts.`,
+        failed: { list: "add_members", index: 0 },
+      });
+      expect(await prisma.relationship.count({ where: { projectId } })).toBe(1);
+    });
 
     it("takes a character out of an organization and keeps both entities", async () => {
-      await rw.run("create_entity", { type: "CHARACTER", name: "Ilsa" });
-      await rw.run("create_entity", { type: "ORGANIZATION", name: "Guild" });
+      await guildWithIlsa();
       await rw.run("add_org_member", {
         organizationSlug: "guild",
         characterSlug: "ilsa",
@@ -986,9 +1063,98 @@ describe("MCP write, delete, and history tools (integration)", () => {
       });
 
       expect(out.results).toEqual([
-        { organization: { slug: "guild", name: "Guild" }, members: [] },
+        'Deleted the membership of "ilsa" in "guild".',
       ]);
+      expect(await prisma.relationship.count({ where: { projectId } })).toBe(0);
       expect((await entities()).map((e) => e.slug)).toEqual(["guild", "ilsa"]);
+    });
+
+    it("refuses to take out a character with two memberships, naming both relationship ids", async () => {
+      await guildWithIlsa();
+      const left = await rw.run<{ id: string }>("add_org_member", {
+        organizationSlug: "guild",
+        characterSlug: "ilsa",
+        end: { date: "0010-01-01" },
+      });
+      const rejoined = await rw.run<{ id: string }>("add_org_member", {
+        organizationSlug: "guild",
+        characterSlug: "ilsa",
+        start: { date: "0010-01-01" },
+      });
+      const [firstId, secondId] = [left.data.id, rejoined.data.id].sort();
+
+      const error = await refused("delete", {
+        items: [{ kind: "org_member", slug: "guild", characterSlug: "ilsa" }],
+      });
+
+      expect(error).toEqual({
+        error: `items[0] failed, so nothing was saved: Ilsa has 2 memberships in Guild (relationships ${firstId}, ${secondId}). Delete one by its relationship id instead.`,
+        failed: { list: "items", index: 0 },
+      });
+      expect(await prisma.relationship.count({ where: { projectId } })).toBe(2);
+    });
+
+    it("creates a relationship with a kind, an other-side label, and a start, and reads them back", async () => {
+      const { ilsaId, guildId } = await guildWithIlsa();
+
+      const created = await rw.run<{ id: string }>("create_relationship", {
+        sourceEntitySlug: "ilsa",
+        targetEntitySlug: "guild",
+        kind: "membership",
+        label: "Founder of",
+        targetLabel: "Founded by",
+        start: { date: "0010-01-01" },
+      });
+      const listed = await rw.call<unknown[]>("list_relationships", {});
+
+      expect(listed.data).toEqual([
+        {
+          id: created.data.id,
+          sourceEntityId: ilsaId,
+          targetEntityId: guildId,
+          kind: "membership",
+          label: "Founder of",
+          targetLabel: "Founded by",
+          bidirectional: false,
+          start: year10,
+          period: { start: 10 },
+          sourceEntity: ilsaRef(ilsaId),
+          targetEntity: guildRef(guildId),
+        },
+      ]);
+    });
+
+    it("updates a relationship's kind, other-side label, and end", async () => {
+      await guildWithIlsa();
+      const created = await rw.run<{ id: string }>("create_relationship", {
+        sourceEntitySlug: "ilsa",
+        targetEntitySlug: "guild",
+        label: "Member of",
+      });
+
+      const updated = await rw.run<Record<string, unknown>>(
+        "update_relationship",
+        {
+          relationshipId: created.data.id,
+          kind: "membership",
+          targetLabel: "Has member",
+          end: { date: "0010-01-01" },
+        },
+      );
+
+      expect({
+        kind: updated.data.kind,
+        label: updated.data.label,
+        targetLabel: updated.data.targetLabel,
+        start: updated.data.start,
+        end: updated.data.end,
+      }).toEqual({
+        kind: "membership",
+        label: "Member of",
+        targetLabel: "Has member",
+        start: undefined,
+        end: year10,
+      });
     });
   });
 

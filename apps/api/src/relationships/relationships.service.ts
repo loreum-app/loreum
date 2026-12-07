@@ -1,8 +1,16 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
+import type { EntityNameBoundInput, Relationship } from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { Tx } from "../audit/record-snapshot";
-import { AuditLedgerService } from "../audit/audit-ledger.service";
+import {
+  AuditLedgerService,
+  type LedgerWriter,
+} from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import { EntitiesService } from "../entities/entities.service";
 import { CreateRelationshipDto } from "./dto/create-relationship.dto";
@@ -12,8 +20,17 @@ import {
   loadRelationships,
   relationshipInclude,
   relationshipView,
+  type RelationshipRow,
 } from "./relationship-view";
-import { prepareBounds, prepareLabels } from "./relationship-writes";
+import {
+  assertKindFits,
+  assertNoMembershipOverlap,
+  prepareBounds,
+  prepareLabels,
+} from "./relationship-writes";
+
+const MEMBER_LABEL = "Member of";
+const ORGANIZATION_SIDE_LABEL = "Has member";
 
 @Injectable()
 export class RelationshipsService {
@@ -40,15 +57,28 @@ export class RelationshipsService {
         tx,
       );
 
+      const kind = dto.kind ?? "general";
+      assertKindFits(kind, source, target);
       const { label, targetLabel } = prepareLabels(dto);
       const bounds = await prepareBounds(tx, projectId, label, dto, null);
+      if (kind === "membership") {
+        await assertNoMembershipOverlap(
+          tx,
+          projectId,
+          source.id,
+          target.id,
+          bounds.period,
+          null,
+          { character: source.name, organization: target.name },
+        );
+      }
 
       const created = await tx.relationship.create({
         data: {
           projectId,
           sourceEntityId: source.id,
           targetEntityId: target.id,
-          kind: dto.kind ?? "general",
+          kind,
           label,
           targetLabel,
           description: dto.description,
@@ -101,13 +131,16 @@ export class RelationshipsService {
     audit?: AuditContext,
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const relationship = await this.findRowById(projectId, id, tx);
+      const found = await this.findRowById(projectId, id, tx);
       const before = await ledger.capture(
         projectId,
         "Relationship",
-        relationship.id,
+        found.id,
         "update",
       );
+      // Read again under the record's lock, so the fields the request leaves
+      // out, and the overlap check, start from the latest committed row.
+      const relationship = await this.findRowById(projectId, id, tx);
 
       const labels = prepareLabels(dto, relationship);
       const bounds = await prepareBounds(
@@ -117,6 +150,30 @@ export class RelationshipsService {
         dto,
         relationship,
       );
+      const kind = dto.kind ?? relationship.kind;
+      const membershipChanged =
+        dto.kind !== undefined ||
+        dto.start !== undefined ||
+        dto.end !== undefined;
+      if (kind === "membership" && membershipChanged) {
+        assertKindFits(
+          kind,
+          relationship.sourceEntity,
+          relationship.targetEntity,
+        );
+        await assertNoMembershipOverlap(
+          tx,
+          projectId,
+          relationship.sourceEntityId,
+          relationship.targetEntityId,
+          bounds.period,
+          relationship.id,
+          {
+            character: relationship.sourceEntity.name,
+            organization: relationship.targetEntity.name,
+          },
+        );
+      }
       const data: Prisma.RelationshipUncheckedUpdateInput = {
         ...labels,
         ...bounds.columns,
@@ -147,22 +204,115 @@ export class RelationshipsService {
   async delete(projectId: string, id: string, audit?: AuditContext) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
       const relationship = await this.findRowById(projectId, id, tx);
-      const before = await ledger.capture(
+      await this.deleteRow(tx, ledger, projectId, relationship);
+    });
+  }
+
+  private async deleteRow(
+    tx: Tx,
+    ledger: LedgerWriter,
+    projectId: string,
+    relationship: RelationshipRow,
+  ) {
+    const before = await ledger.capture(
+      projectId,
+      "Relationship",
+      relationship.id,
+      "delete",
+    );
+
+    await tx.relationship.delete({ where: { id: relationship.id } });
+
+    await ledger.record({
+      projectId,
+      operation: "DELETE",
+      model: "Relationship",
+      targetId: relationship.id,
+      before,
+    });
+  }
+
+  /**
+   * Makes a character a member of an organization: a membership relationship
+   * labelled with the role as typed ("Member of" without one) and "Has
+   * member" on the organization's side. Refused when it would overlap
+   * another membership of the same pair.
+   */
+  async addMembership(
+    projectId: string,
+    input: {
+      organizationSlug: string;
+      characterSlug: string;
+      role?: string;
+      start?: EntityNameBoundInput | null;
+      end?: EntityNameBoundInput | null;
+    },
+    audit?: AuditContext,
+  ): Promise<Relationship> {
+    return this.create(
+      projectId,
+      {
+        sourceEntitySlug: input.characterSlug,
+        targetEntitySlug: input.organizationSlug,
+        kind: "membership",
+        label: input.role?.trim() || MEMBER_LABEL,
+        targetLabel: ORGANIZATION_SIDE_LABEL,
+        start: input.start,
+        end: input.end,
+      },
+      audit,
+    );
+  }
+
+  /**
+   * Deletes a character's membership in an organization. Refused when the
+   * pair has more than one membership, because the slugs can't say which;
+   * the client deletes one by its relationship id instead.
+   */
+  async removeMembership(
+    projectId: string,
+    organizationSlug: string,
+    characterSlug: string,
+    audit?: AuditContext,
+  ): Promise<void> {
+    await this.auditLedger.transact(audit, async (tx, ledger) => {
+      const organization = await this.entitiesService.findBySlug(
         projectId,
-        "Relationship",
-        relationship.id,
-        "delete",
+        organizationSlug,
+        tx,
       );
-
-      await tx.relationship.delete({ where: { id: relationship.id } });
-
-      await ledger.record({
+      const character = await this.entitiesService.findBySlug(
         projectId,
-        operation: "DELETE",
-        model: "Relationship",
-        targetId: relationship.id,
-        before,
+        characterSlug,
+        tx,
+      );
+      assertKindFits("membership", character, organization);
+
+      const memberships = await tx.relationship.findMany({
+        where: {
+          projectId,
+          kind: "membership",
+          sourceEntityId: character.id,
+          targetEntityId: organization.id,
+        },
+        include: relationshipInclude,
       });
+      const [membership] = memberships;
+      if (!membership) {
+        throw new NotFoundException(
+          `${character.name} is not a member of ${organization.name}.`,
+        );
+      }
+      if (memberships.length > 1) {
+        const ids = memberships
+          .map((m) => m.id)
+          .sort()
+          .join(", ");
+        throw new BadRequestException(
+          `${character.name} has ${memberships.length} memberships in ${organization.name} (relationships ${ids}). Delete one by its relationship id instead.`,
+        );
+      }
+      await this.deleteRow(tx, ledger, projectId, membership);
     });
   }
 }

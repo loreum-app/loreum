@@ -93,7 +93,7 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
     name: "entities",
     title: "Create and edit entities",
     description:
-      "Create and edit the characters, locations, organizations, and items of this world, including their other names, statuses over time, tags, custom field values, and organization memberships. Check with search_project before creating, to avoid duplicates. To remove an entity or a membership, use the delete tool.",
+      "Create and edit the characters, locations, organizations, and items of this world, including their other names, statuses over time, tags, custom field values, and organization memberships (add_members creates membership relationships). Check with search_project before creating, to avoid duplicates. To remove an entity or a membership, use the delete tool.",
     steps: [
       { key: "create", operation: "create_entity" },
       {
@@ -350,7 +350,7 @@ interface DeleteKind {
 
 /**
  * Everything the delete tool removes. Taking a character out of an
- * organization is here too: it discards the membership and its role, and
+ * organization is here too: it deletes a membership relationship, and
  * keeping every removal in this one destructive tool means a client that
  * confirms destructive calls confirms all of them.
  */
@@ -455,7 +455,7 @@ const DELETE_DESCRIPTION = `Delete records of any kind, 1 to ${MAX_ITEMS} in one
 - entity_type (slug): a custom type. If it still holds entities, set entities to "move" with moveTo (another type's slug), or to "delete" to delete them too; check get_entity_type_deletion_impact first.
 - tag (name): removed from every entity and article that has it.
 - relationship (id).
-- org_member (slug of the organization, characterSlug): takes a character out of an organization; both entities are kept.
+- org_member (slug of the organization, characterSlug): deletes the character's membership in the organization; both entities are kept. Refused when the pair has more than one membership: the error lists their relationship ids, and you delete one as a relationship (id) instead.
 - gallery_image (slug of the entity, id of the image): the first remaining image becomes the profile image if this was it.
 - timeline_event (id): linked scenes and plot points are kept but unlinked; an entity's other name whose period starts or ends at it becomes open-ended at that end; status changes at it keep their date and are marked needsEvent until they get a new event.
 - era (slug): its events are kept with their dates.
