@@ -243,6 +243,8 @@ export function RelationshipFields({
           onCreate={(label) => commitLabel(label, false)}
           createLabel="Use"
           createNeedsQuery
+          createOnEnter
+          aria-describedby={between ? `${id}-label-hint` : undefined}
           searchFromValue
           maxLength={MAX_LABEL_LENGTH}
           placeholder="Father of, Mentor of, Allied with..."
@@ -250,7 +252,11 @@ export function RelationshipFields({
           emptyMessage="No suggestion matches."
           clearLabel="Clear label"
         />
-        {between && <p className="text-xs text-muted-foreground">{between}</p>}
+        {between && (
+          <p id={`${id}-label-hint`} className="text-xs text-muted-foreground">
+            {between}
+          </p>
+        )}
       </div>
       <div className="space-y-2">
         <Label htmlFor={`${id}-target-label`}>Other side&apos;s label</Label>
@@ -262,6 +268,8 @@ export function RelationshipFields({
           onCreate={commitTargetLabel}
           createLabel="Use"
           createNeedsQuery
+          createOnEnter
+          aria-describedby={`${id}-target-label-hint`}
           searchFromValue
           maxLength={MAX_LABEL_LENGTH}
           placeholder="Son of, Mentored by, Allied with..."
@@ -269,7 +277,10 @@ export function RelationshipFields({
           emptyMessage="No suggestion matches."
           clearLabel="Clear label"
         />
-        <p className="text-xs text-muted-foreground">
+        <p
+          id={`${id}-target-label-hint`}
+          className="text-xs text-muted-foreground"
+        >
           {mirror && targetFollows
             ? "This label follows the label above until you edit it."
             : `${back}Leave it empty for a one-way relationship.`}

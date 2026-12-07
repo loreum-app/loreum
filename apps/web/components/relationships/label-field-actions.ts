@@ -53,3 +53,18 @@ export function typeLabel(name: string, text: string): void {
   search(popup, text);
   fireEvent.click(popup.getByRole("button", { name: `Use “${text}”` }));
 }
+
+/** Opens the field and types the text into its search box without using it. */
+export function searchLabel(name: string, text: string): void {
+  search(openLabelField(name), text);
+}
+
+/** Opens the field, types the text into its search box, and presses Enter. */
+export function enterLabel(name: string, text: string): void {
+  const popup = openLabelField(name);
+  search(popup, text);
+  fireEvent.keyDown(
+    popup.getByRole("textbox", { name: "Search or type a label..." }),
+    { key: "Enter" },
+  );
+}

@@ -2,7 +2,13 @@ import { useState } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ChartCalendar } from "@/lib/timeline-chart/calendar";
-import { labelValue, pickLabel, typeLabel } from "./label-field-actions";
+import {
+  enterLabel,
+  labelField,
+  labelValue,
+  pickLabel,
+  typeLabel,
+} from "./label-field-actions";
 import {
   RelationshipFields,
   relationshipBody,
@@ -134,13 +140,35 @@ describe("RelationshipFields", () => {
     expect(labelValue("Other side's label")).toBe("Ward of");
   });
 
-  it("a pair word the author picked for the other side is kept when the source label changes", () => {
+  it("a pre-fill the author picked again on the other side is kept when the source label changes", () => {
     render(<Fields source={VADER} target={LEIA} />);
+    pickLabel("Label", "Father of");
+    expect(labelValue("Other side's label")).toBe("Daughter of");
     pickLabel("Other side's label", "Daughter of");
 
     pickLabel("Label", "Mentor of");
 
     expect(labelValue("Other side's label")).toBe("Daughter of");
+  });
+
+  it("uses typed text on Enter in the label search", () => {
+    render(<Fields source={LEIA} target={VADER} />);
+
+    enterLabel("Label", "father of");
+
+    expect(labelValue("Label")).toBe("father of");
+    expect(labelValue("Other side's label")).toBe("Son of");
+  });
+
+  it("describes each label field with its hint", () => {
+    render(<Fields source={VADER} target={LEIA} />);
+
+    expect(labelField("Label")).toHaveAccessibleDescription(
+      "How Anakin Skywalker relates to Leia Organa.",
+    );
+    expect(labelField("Other side's label")).toHaveAccessibleDescription(
+      "How Leia Organa relates to Anakin Skywalker. Leave it empty for a one-way relationship.",
+    );
   });
 
   it("an untouched pre-fill follows a new pair", () => {

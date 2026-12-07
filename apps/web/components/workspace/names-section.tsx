@@ -21,6 +21,7 @@ import {
   boundDraft,
   boundInput,
   OPEN,
+  boundsProblem,
   usePeriodTimeline,
   type BoundDraft,
 } from "./period-bound-field";
@@ -67,7 +68,7 @@ function validateDrafts(drafts: NameDraft[]): string | null {
   if (drafts.some((d) => !d.name.trim())) {
     return "Enter each other name, or remove the empty row.";
   }
-  return null;
+  return boundsProblem(drafts.flatMap((d) => [d.start, d.end]));
 }
 
 /**

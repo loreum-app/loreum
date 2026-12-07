@@ -166,4 +166,30 @@ describe("Combobox", () => {
       popup.getByRole("textbox", { name: "Search locations..." }),
     ).toHaveAttribute("maxLength", "100");
   });
+
+  it("creates with the trimmed search text on Enter when asked to", () => {
+    const onCreate = vi.fn();
+    renderCombobox({ onCreate, createLabel: "Use", createOnEnter: true });
+    const popup = openPopup("Link a location...");
+    const search = popup.getByRole("textbox", { name: "Search locations..." });
+
+    fireEvent.change(search, { target: { value: "  Sunken Crown " } });
+    fireEvent.keyDown(search, { key: "Enter" });
+
+    expect(onCreate.mock.calls).toEqual([["Sunken Crown"]]);
+  });
+
+  it("does nothing on Enter in the search field by default", () => {
+    const onCreate = vi.fn();
+    const { onValueChange } = renderCombobox({ onCreate, createLabel: "Use" });
+    const popup = openPopup("Link a location...");
+    const search = popup.getByRole("textbox", { name: "Search locations..." });
+
+    fireEvent.change(search, { target: { value: "Sunken Crown" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+
+    expect(onCreate).not.toHaveBeenCalled();
+    expect(onValueChange).not.toHaveBeenCalled();
+    expect(search).toBeInTheDocument();
+  });
 });

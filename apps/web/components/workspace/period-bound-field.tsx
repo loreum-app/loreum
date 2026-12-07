@@ -20,6 +20,7 @@ import { api, ApiError } from "@/lib/api";
 import {
   chartCalendar,
   hasBeforeZeroLabels,
+  zeroSideLabel,
   type ChartCalendar,
 } from "@/lib/timeline-chart/calendar";
 import type { TimelineConfig, TimelineMode } from "@/lib/timeline-dates";
@@ -40,7 +41,13 @@ import { EventPicker } from "./event-picker";
 export type BoundDraft =
   | { kind: "open" }
   | { kind: "event"; eventId: string }
-  | { kind: "date"; date: string; dateValue: string };
+  | {
+      kind: "date";
+      date: string;
+      dateValue: string;
+      /** Set while the typed text isn't a date; the form can't be saved. */
+      problem?: string;
+    };
 
 export const OPEN: BoundDraft = { kind: "open" };
 
@@ -82,6 +89,14 @@ export function boundInput(
       }
       return bound.date.trim() ? { date: bound.date.trim() } : null;
   }
+}
+
+/** The first problem among the bounds, such as a date that isn't one; null when none. */
+export function boundsProblem(bounds: readonly BoundDraft[]): string | null {
+  for (const bound of bounds) {
+    if (bound.kind === "date" && bound.problem) return bound.problem;
+  }
+  return null;
 }
 
 /**
@@ -206,6 +221,11 @@ export function BoundField({
             />
           ))}
       </div>
+      {bound.kind === "date" && bound.problem && (
+        <p role="alert" className="text-xs text-destructive">
+          {bound.problem}
+        </p>
+      )}
     </div>
   );
 }
@@ -240,11 +260,23 @@ function BoundDate({
       return;
     }
     const value = dateDraftValue(next, calendar);
+    const text = next.text.trim();
+    if (value === null && text !== "") {
+      // Kept as typed, with the problem that keeps the form from saving: a
+      // number below zero can't be sent as typed, since the side select, not
+      // the sign, says which side of zero it is on.
+      onChange({
+        kind: "date",
+        date: bound.date,
+        dateValue: text,
+        problem: dateProblem(calendar),
+      });
+      return;
+    }
     onChange({
-      ...bound,
-      // A number that isn't a date yet is kept as typed; saving sends it and
-      // the API refuses it with its message.
-      dateValue: value === null ? next.text.trim() : String(value),
+      kind: "date",
+      date: bound.date,
+      dateValue: value === null ? "" : String(value),
     });
   };
   return (
@@ -261,13 +293,24 @@ function BoundDate({
   );
 }
 
+function dateProblem(calendar: ChartCalendar): string {
+  if (!hasBeforeZeroLabels(calendar)) return "Enter the date as a number.";
+  const before = zeroSideLabel("before", calendar);
+  const after = zeroSideLabel("after", calendar);
+  return `Enter the years without a minus sign, and choose ${before} or ${after}.`;
+}
+
 function boundDateDraft(
   bound: Extract<BoundDraft, { kind: "date" }>,
   calendar: ChartCalendar,
 ): DateDraft {
   if (calendar.mode === "standard") return { text: bound.date, side: "after" };
   const value = Number(bound.dateValue);
-  if (bound.dateValue.trim() === "" || !Number.isFinite(value)) {
+  if (
+    bound.problem ||
+    bound.dateValue.trim() === "" ||
+    !Number.isFinite(value)
+  ) {
     return { text: bound.dateValue, side: "after" };
   }
   return dateDraftOf(value, calendar);

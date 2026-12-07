@@ -6,6 +6,7 @@ import type { TimelineConfig } from "@/lib/timeline-dates";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import {
   labelValue,
+  searchLabel,
   typeLabel,
 } from "@/components/relationships/label-field-actions";
 import { EditRelationshipDialog } from "./edit-relationship-dialog";
@@ -246,6 +247,31 @@ describe("EditRelationshipDialog", () => {
     expect(patchBodies()).toEqual([
       { label: "Sworn to", targetLabel: "Sworn to" },
     ]);
+  });
+
+  it("a pair word typed in the label search but not used sends nothing on save", async () => {
+    const { onOpenChange } = renderDialog();
+
+    searchLabel("Label", "Mentor of");
+    await save();
+
+    expect(patchBodies()).toEqual([]);
+    expect(labelValue("Other side's label")).toBe("");
+    expect(onOpenChange.mock.calls).toEqual([[false]]);
+  });
+
+  it("a date below zero typed with a minus sign shows the problem and can't be saved", async () => {
+    renderDialog(MEMBERSHIP);
+    const from = await screen.findByRole("spinbutton", { name: "From date" });
+
+    fireEvent.change(from, { target: { value: "-5" } });
+    await save();
+
+    expect(within(editDialog()).getByRole("alert")).toHaveTextContent(
+      "Enter the years without a minus sign, and choose BBY or ABY.",
+    );
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(patchBodies()).toEqual([]);
   });
 
   it("renaming a one-way relationship sends only the label", async () => {

@@ -45,6 +45,7 @@ import {
 } from "@/components/relationships/relationship-fields";
 import {
   OPEN,
+  boundsProblem,
   usePeriodTimeline,
 } from "@/components/workspace/period-bound-field";
 
@@ -275,7 +276,9 @@ function CreateRelationshipForm({
     targetSlug !== "" &&
     draft.label.trim() !== "" &&
     !submitting &&
-    (mode !== null || !hasDate);
+    (mode !== null || !hasDate) &&
+    // A date that isn't one shows its problem beside it and blocks creating.
+    boundsProblem([draft.start, draft.end]) === null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

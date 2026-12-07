@@ -31,6 +31,7 @@ import {
 } from "@/components/relationships/relationship-fields";
 import {
   boundDraft,
+  boundsProblem,
   usePeriodTimeline,
 } from "@/components/workspace/period-bound-field";
 
@@ -166,8 +167,12 @@ function RelationshipForm({
     (field) =>
       (field === "start" || field === "end") && draft[field].kind === "date",
   );
+  // A date that isn't one shows its problem beside it and blocks saving.
   const canSave =
-    draft.label.trim() !== "" && !submitting && (mode !== null || !needsMode);
+    draft.label.trim() !== "" &&
+    !submitting &&
+    (mode !== null || !needsMode) &&
+    boundsProblem([draft.start, draft.end]) === null;
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
