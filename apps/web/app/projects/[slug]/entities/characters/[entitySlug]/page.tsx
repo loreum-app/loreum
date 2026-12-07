@@ -25,6 +25,7 @@ import { GallerySection } from "@/components/workspace/gallery-section";
 import { TagsSection } from "@/components/workspace/tags-section";
 import { NamesSection } from "@/components/workspace/names-section";
 import { StatusSection } from "@/components/workspace/status-section";
+import { GenderSection } from "@/components/workspace/gender-section";
 import { sectionDraftKey } from "@/components/workspace/section-edit";
 import type {
   EntityName,
@@ -63,6 +64,9 @@ interface EntityHub {
     status: string | null;
     species: string | null;
     age: string | null;
+    gender: string | null;
+    /** Null while the world doesn't use pronouns. */
+    pronouns: string | null;
     role: string | null;
     voiceNotes: string | null;
     customFields?: Record<string, unknown>;
@@ -167,6 +171,13 @@ export default function CharacterDetailPage() {
       );
     }
   };
+  const reload = async () => {
+    const data = await api<EntityHub>(
+      `/projects/${params.slug}/entities/${params.entitySlug}`,
+    );
+    setEntity(data);
+    return data;
+  };
   const saveCharacter = (fields: Record<string, unknown>) =>
     patch({ character: fields });
 
@@ -262,6 +273,13 @@ export default function CharacterDetailPage() {
             )}
             draftKey={draftKey("statuses")}
             onSave={(statuses) => patch({ statuses })}
+          />
+          <GenderSection
+            entity={entity}
+            usePronouns={project.usePronouns}
+            draftKey={draftKey("gender")}
+            onSave={patch}
+            reload={reload}
           />
           <FactsPanel
             label="Dossier"

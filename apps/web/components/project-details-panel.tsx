@@ -32,6 +32,7 @@ import {
 } from "@loreum/ui/dialog";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
+import { Switch } from "@loreum/ui/switch";
 import { Textarea } from "@loreum/ui/textarea";
 
 interface DetailsFields {
@@ -77,6 +78,9 @@ export function ProjectDetailsPanel() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [pronounsSaving, setPronounsSaving] = useState(false);
+  const [pronounsError, setPronounsError] = useState<string | null>(null);
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [confirmName, setConfirmName] = useState("");
@@ -124,6 +128,27 @@ export function ProjectDetailsPanel() {
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  // A plain setting, saved as soon as it is switched. Turning it off hides
+  // pronouns and keeps the stored ones.
+  const handleUsePronouns = async (usePronouns: boolean) => {
+    if (pronounsSaving) return;
+    setPronounsSaving(true);
+    setPronounsError(null);
+    try {
+      const updated = await api<Project>(`/projects/${project.slug}`, {
+        method: "PATCH",
+        body: JSON.stringify({ usePronouns }),
+      });
+      setProject(updated);
+    } catch (err) {
+      setPronounsError(
+        err instanceof ApiError ? err.message : "Couldn't save the setting.",
+      );
+    } finally {
+      setPronounsSaving(false);
     }
   };
 
@@ -221,6 +246,35 @@ export function ProjectDetailsPanel() {
           )}
         </div>
       </form>
+
+      <div className="flex items-start gap-3">
+        <Switch
+          id="project-use-pronouns"
+          aria-labelledby="project-use-pronouns-label"
+          aria-describedby="project-use-pronouns-hint"
+          className="mt-0.5"
+          checked={project.usePronouns}
+          disabled={pronounsSaving}
+          onCheckedChange={(checked) => void handleUsePronouns(checked)}
+        />
+        <div className="space-y-0.5">
+          <Label id="project-use-pronouns-label" htmlFor="project-use-pronouns">
+            Use pronouns
+          </Label>
+          <p
+            id="project-use-pronouns-hint"
+            className="text-xs text-muted-foreground"
+          >
+            Show a pronouns field on characters, on the public wiki, and to AI
+            clients.
+          </p>
+          {pronounsError && (
+            <p role="alert" className="text-sm text-destructive">
+              {pronounsError}
+            </p>
+          )}
+        </div>
+      </div>
 
       <div className="rounded-lg border border-destructive/40 p-4">
         <h3 className="font-medium">Delete project</h3>
