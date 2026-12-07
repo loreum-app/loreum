@@ -173,6 +173,14 @@ enum WorldCreditKind {
   CUSTOM
 }
 
+/// The look a world takes in the workspace and the public wiki.
+enum ProjectTheme {
+  loreum
+  flat
+  fantasy
+  console
+}
+
 model Project {
   id                String             @id @default(cuid())
   contentReferences ContentReference[]
@@ -180,6 +188,8 @@ model Project {
   slug              String             @unique
   description       String?            @db.Text
   visibility        Visibility         @default(PRIVATE)
+  /// The world's look in the workspace and the public wiki. A plain setting: not recorded in history.
+  theme             ProjectTheme       @default(loreum)
   ownerId           String
   graphLayout       Json?
   /// Whether the world shows pronouns on characters.

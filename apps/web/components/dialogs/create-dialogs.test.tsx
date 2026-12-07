@@ -46,6 +46,7 @@ const REACH: Project = {
   visibility: "PRIVATE",
   ownerId: "user-1",
   usePronouns: false,
+  theme: "loreum",
   creditKind: "CUSTOM",
   creditName: "Ash",
   creditUrl: null,

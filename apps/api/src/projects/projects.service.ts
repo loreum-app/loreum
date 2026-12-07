@@ -110,6 +110,7 @@ export class ProjectsService {
           slug,
           description: dto.description?.trim() || null,
           visibility: dto.visibility,
+          theme: dto.theme,
           ownerId: userId,
         },
       });

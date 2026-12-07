@@ -520,6 +520,16 @@ describe("Public wiki (integration)", () => {
   });
 
   describe("GET /worlds/:slug", () => {
+    it("reports the world's theme so the wiki renders in it", async () => {
+      const project = await seedWorld("PUBLIC");
+      await prisma.project.update({
+        where: { id: project.id },
+        data: { theme: "console" },
+      });
+      const res = await get("/worlds/ashen-reach").expect(200);
+      expect(res.body.theme).toBe("console");
+    });
+
     it("reports the world's calendar so the wiki can label dates before zero", async () => {
       const project = await seedWorld("PUBLIC");
       await prisma.project.update({

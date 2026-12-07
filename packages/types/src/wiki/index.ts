@@ -1,6 +1,7 @@
 import type { EntityType, FieldDefinition } from "../entity-types";
 import type { GalleryImage, ImageCrop } from "../images";
 import type { WorldCredit } from "../profiles";
+import type { ProjectTheme } from "../projects";
 import type { RelationshipCore } from "../relationships";
 
 /*
@@ -55,6 +56,8 @@ export interface WikiOverview {
   slug: string;
   description: string | null;
   visibility: WikiVisibility;
+  /** The world's theme; the wiki renders in it. */
+  theme: ProjectTheme;
   updatedAt: string;
   credit: WorldCredit;
   types: WikiTypeNav[];

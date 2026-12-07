@@ -341,6 +341,7 @@ export class PublicWikiService {
       slug: project.slug,
       description: project.description,
       visibility: project.visibility,
+      theme: project.theme,
       updatedAt: project.updatedAt,
       credit: worldCredit(creditSource, (id) => this.imageUrls.urlFor(id)),
       types,

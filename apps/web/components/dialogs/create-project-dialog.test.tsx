@@ -58,6 +58,7 @@ describe("CreateProjectDialog", () => {
       visibility: "PRIVATE",
       ownerId: "u1",
       usePronouns: false,
+      theme: "loreum",
       creditKind: "NONE",
       creditName: null,
       creditUrl: null,
