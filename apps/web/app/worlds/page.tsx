@@ -16,7 +16,7 @@ export default function WorldsPage() {
 
       <section className="mt-14">
         <p className="eyebrow text-muted-foreground">
-          <span className="mr-3 text-signal">01</span>Featured
+          <span className="mr-3 text-signal-text">01</span>Featured
         </p>
         <Link href="/worlds/star-wars" className="group mt-5 block">
           <SignalPanel label="Demo world" meta="loreum.app/worlds/star-wars">

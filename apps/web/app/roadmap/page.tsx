@@ -462,7 +462,9 @@ export default function RoadmapPage() {
               <div className="lg:col-span-4">
                 <div className="lg:sticky lg:top-24">
                   <p className="eyebrow text-muted-foreground">
-                    <span className="mr-3 text-signal">{phase.version}</span>
+                    <span className="mr-3 text-signal-text">
+                      {phase.version}
+                    </span>
                     {shipped ? "Shipped" : "In progress or planned"}
                   </p>
                   <h2 className="mt-3 text-2xl tracking-[-0.03em]">

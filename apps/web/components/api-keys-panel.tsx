@@ -87,14 +87,14 @@ export function ApiKeysPanel({ projectSlug }: ApiKeysPanelProps) {
       </div>
 
       {revealedKey && (
-        <div className="mb-4 space-y-4 rounded-lg border border-amber-500/30 bg-amber-500/5 p-4">
+        <div className="mb-4 space-y-4 rounded-lg border border-warning/30 bg-warning/5 p-4">
           <div>
             <p className="mb-2 text-sm font-medium">
               Copy your API key now — it won&apos;t be shown again.
             </p>
             <CopyField value={revealedKey} />
           </div>
-          <div className="space-y-3 border-t border-amber-500/20 pt-4">
+          <div className="space-y-3 border-t border-warning/20 pt-4">
             <p className="text-sm font-medium">Use it with an MCP client</p>
             <p className="text-xs text-muted-foreground">
               Claude Code — run this in your terminal:
@@ -131,7 +131,7 @@ export function ApiKeysPanel({ projectSlug }: ApiKeysPanelProps) {
               .
             </p>
           </div>
-          <div className="flex justify-end border-t border-amber-500/20 pt-4">
+          <div className="flex justify-end border-t border-warning/20 pt-4">
             <Button onClick={() => setRevealedKey(null)}>
               I&apos;ve copied the key
             </Button>

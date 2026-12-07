@@ -178,7 +178,7 @@ export function StatusSection({
                   </p>
                   <p className="text-xs text-muted-foreground">
                     {change.needsEvent ? (
-                      <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
+                      <span className="inline-flex items-center gap-1 text-warning">
                         <CircleAlert aria-hidden className="size-3" />
                         {change.eventDate
                           ? `${change.eventDate}. Its event was deleted; choose a new one.`
@@ -326,7 +326,7 @@ function StatusEditor({
                   onValueChange={(eventId) => update(index, { eventId })}
                 />
                 {!draft.eventId && draft.keepId && (
-                  <p className="text-xs text-amber-600 dark:text-amber-400">
+                  <p className="text-xs text-warning">
                     Its event was deleted
                     {draft.keptDate ? ` (it was at ${draft.keptDate})` : ""}.
                     Choose a new one.

@@ -214,7 +214,7 @@ export default function WhatsNewPage() {
               }
             />
             <div className="lg:col-span-3">
-              <p className="font-mono text-sm text-signal">
+              <p className="font-mono text-sm text-signal-text">
                 v{release.version}
               </p>
               <p className="mt-1 text-sm text-muted-foreground">

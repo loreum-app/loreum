@@ -22,7 +22,7 @@ export function RelationshipFlags({ flags }: { flags: readonly string[] }) {
       {flags.map((flag) => (
         <span
           key={flag}
-          className="flex items-center gap-1.5 text-xs text-signal"
+          className="flex items-center gap-1.5 text-xs text-signal-text"
         >
           {" "}
           <TriangleAlert aria-hidden className="size-3 shrink-0" />

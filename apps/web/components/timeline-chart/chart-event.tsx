@@ -48,7 +48,7 @@ export function ChartEventItem({
       <span
         className={cn(
           "relative text-[12.5px] font-medium text-foreground group-hover/event:underline group-hover/event:underline-offset-3",
-          selected && "text-signal",
+          selected && "text-signal-text",
         )}
       >
         {event.name}

@@ -15,9 +15,12 @@
  * never paired: the darkest surface is graphite, not black, and text on it is
  * off-white; the lightest surface (cards) may be white, and text on it is ink,
  * not black. --signal is the amber accent. Primary buttons use the same bright
- * amber in both modes with ink text on top. Amber is not dark enough for small
- * text on the light background, so small labels stay ink and use amber only
- * for dots, rules and numerals.
+ * amber in both modes with ink text on top. That amber is too light for text
+ * on the light background, so --link (links) and --signal-text (small amber
+ * labels and numerals) keep the hues of --primary and --signal at a lower
+ * lightness that meets 4.5:1 there, with chroma reduced to stay in sRGB.
+ * Dots, rules, glows, and large text keep --primary and --signal. In every
+ * other theme and mode the text tokens equal --primary and --signal.
  *
  * --input is the border that identifies a control, so it meets 3:1 on every
  * surface an input is drawn on. --input-fill is the control fill (dark-mode
@@ -48,6 +51,8 @@
   --input-fill: oklch(0.87 0 0);
   --ring: oklch(0.66 0.16 54);
   --signal: oklch(0.66 0.16 54);
+  --signal-text: oklch(0.565 0.141 54);
+  --link: oklch(0.56 0.134 58);
   --warning: oklch(0.52 0.12 60);
   --chart-1: oklch(0.66 0.16 54);
   --chart-2: oklch(0.55 0.1 205);
@@ -100,6 +105,8 @@
   --input-fill: oklch(0.92 0 0 / 14%);
   --ring: oklch(0.76 0.15 58);
   --signal: oklch(0.76 0.15 58);
+  --signal-text: oklch(0.76 0.15 58);
+  --link: oklch(0.76 0.15 58);
   --warning: oklch(0.82 0.15 80);
   --chart-1: oklch(0.76 0.15 58);
   --chart-2: oklch(0.75 0.11 205);
@@ -139,6 +146,8 @@
   --input-fill: #c4cad3;
   --ring: #2e60ee;
   --signal: #2e60ee;
+  --signal-text: #2e60ee;
+  --link: #14181f;
   --warning: #8a5a00;
   --chart-1: #2e60ee;
   --chart-2: #0f9d76;
@@ -188,6 +197,8 @@
   --input-fill: #46505e;
   --ring: #6f95ff;
   --signal: #6f95ff;
+  --signal-text: #6f95ff;
+  --link: #eef0f3;
   --warning: #f5b83d;
   --chart-1: #6f95ff;
   --chart-2: #2fc79a;
@@ -228,6 +239,8 @@
   --input-fill: rgb(46 34 22 / 55%);
   --ring: #8e1b1b;
   --signal: #8e1b1b;
+  --signal-text: #8e1b1b;
+  --link: #8e1b1b;
   --warning: #7a4a0c;
   --chart-1: #8e1b1b;
   --chart-2: #3f6b3a;
@@ -278,6 +291,8 @@
   --input-fill: rgb(89 240 200 / 42%);
   --ring: #59f0c8;
   --signal: #59f0c8;
+  --signal-text: #59f0c8;
+  --link: #59f0c8;
   --warning: #ffc94a;
   --chart-1: #59f0c8;
   --chart-2: #7aa7ff;
@@ -316,4 +331,85 @@ html[data-project-theme-pending] body {
    locks the mode it is hidden before first paint, not only after hydration. */
 html[data-mode-lock] [data-mode-switch] {
   display: none;
+}
+
+/*
+ * Theme touches: styling a theme adds beyond its tokens. Every rule is keyed
+ * on the theme attribute, so components carry no theme names. These rules
+ * are unlayered, so they override Tailwind utilities on the same element.
+ * Loreum has none: its brackets and glow come from its token values.
+ */
+
+/* Flat */
+[data-project-theme="flat"] [data-slot="signal-corner"] {
+  display: none;
+}
+
+[data-project-theme="flat"] .eyebrow {
+  text-transform: none;
+  letter-spacing: 0.02em;
+  font: 600 0.75rem var(--font-sans);
+}
+
+/* Fantasy */
+[data-project-theme="fantasy"] [data-slot="signal-corner"] {
+  display: none;
+}
+
+/* A drop cap on the first paragraph of an article. */
+[data-project-theme="fantasy"] .wiki-prose > p:first-of-type::first-letter {
+  float: left;
+  font: 700 2.6em/0.8 var(--font-heading);
+  margin: 4px 6px 0 0;
+  color: var(--primary);
+}
+
+/* Ink rules. The .wiki-prose selector outranks wiki-prose.css, which sets the
+   rule's color and loads after this file. */
+[data-project-theme="fantasy"] hr,
+[data-project-theme="fantasy"] .wiki-prose hr {
+  border-top: 3px double var(--input);
+}
+
+[data-project-theme="fantasy"] .wiki-article h2 {
+  border-bottom: 3px double var(--input);
+}
+
+[data-project-theme="fantasy"] .eyebrow {
+  font-family: var(--font-heading);
+  text-transform: none;
+  letter-spacing: 0.1em;
+  color: var(--primary);
+}
+
+[data-project-theme="fantasy"] :is(h1, h2, h3, h4, h5, h6) {
+  letter-spacing: 0.02em;
+}
+
+/* Console */
+/* Each corner draws its two sides at --signal-corner-width (signal-panel.tsx). */
+[data-project-theme="console"] [data-slot="signal-corner"] {
+  --signal-corner-width: 3px;
+  width: 18px;
+  height: 18px;
+  border-color: var(--primary);
+}
+
+/* Striped headers. */
+[data-project-theme="console"] [data-slot="signal-panel-header"],
+[data-project-theme="console"] [data-slot="card-header"] {
+  background: repeating-linear-gradient(
+    90deg,
+    rgb(89 240 200 / 7%) 0 2px,
+    transparent 2px 8px
+  );
+}
+
+[data-project-theme="console"] .eyebrow {
+  color: var(--primary);
+}
+
+[data-project-theme="console"] :is(h1, h2) {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
 }

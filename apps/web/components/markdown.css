@@ -77,7 +77,7 @@
 
 /* Links */
 .markdown-content a {
-  @apply text-primary underline underline-offset-4 hover:text-primary/80;
+  @apply text-link underline underline-offset-4 hover:text-link/80;
 }
 
 /* Tables */

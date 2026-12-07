@@ -50,6 +50,8 @@ const THEME_TOKENS = [
   "sidebar-ring",
   // theme
   "signal",
+  "signal-text",
+  "link",
   "warning",
   "scrim",
   "scrim-foreground",
@@ -172,56 +174,18 @@ function smallTextPairs(mode: Mode): [string, string][] {
     ["warning", "background"],
     ["warning", "card"],
     ["warning", "popover"],
-    // Small labels and numerals (text-xs text-signal).
-    ["signal", "background"],
-    ["signal", "card"],
-    // Links in rendered Markdown (markdown.css).
-    ["primary", "background"],
-    ["primary", "card"],
+    // Small amber labels and numerals (text-xs text-signal-text).
+    ["signal-text", "background"],
+    ["signal-text", "card"],
+    // Links in rendered Markdown (markdown.css) and link buttons.
+    ["link", "background"],
+    ["link", "card"],
     ["scrim-foreground", "scrim"],
   ];
 }
 
-/**
- * Pairs that fail today and stay unchanged in this release, each with its
- * measured ratio. The test asserts the failure itself, so a value change
- * that fixes or worsens one shows up here.
- */
-const KNOWN_CONTRAST_EXCEPTIONS: Record<string, number> = {
-  // Known pre-existing issue: Loreum's bright amber brand primary is too light
-  // for link text on the light surfaces. Kept as the brand color for 0.9.0.
-  "loreum light: primary on background": 2.11,
-  "loreum light: primary on card": 2.21,
-  // Known pre-existing issue: Loreum's light amber signal, used for small
-  // eyebrow labels and numerals, has the same brand-color limitation.
-  "loreum light: signal on background": 3.09,
-  "loreum light: signal on card": 3.25,
-};
-
-const exceptionKey = (theme: string, mode: Mode, fg: string, bg: string) =>
-  `${theme} ${mode}: ${fg} on ${bg}`;
-
-const smallTextCases = themeModes
-  .flatMap(([theme, mode]) =>
-    smallTextPairs(mode).map(([fg, bg]) => [fg, bg, theme, mode] as const),
-  )
-  .filter(
-    ([fg, bg, theme, mode]) =>
-      !(exceptionKey(theme, mode, fg, bg) in KNOWN_CONTRAST_EXCEPTIONS),
-  );
-
-const exceptionCases = Object.entries(KNOWN_CONTRAST_EXCEPTIONS).map(
-  ([key, ratio]) => {
-    const [, theme, mode, fg, bg] =
-      /^(\w+) (light|dark): (\S+) on (\S+)$/.exec(key) ?? [];
-    return [fg, bg, theme, mode, ratio] as [
-      string,
-      string,
-      ProjectTheme,
-      Mode,
-      number,
-    ];
-  },
+const smallTextCases = themeModes.flatMap(([theme, mode]) =>
+  smallTextPairs(mode).map(([fg, bg]) => [fg, bg, theme, mode] as const),
 );
 
 // The ring check stands for the opaque border-ring on a focused control; the
@@ -264,15 +228,6 @@ describe("project theme tokens", () => {
       expect(
         checkPairs(tokensFor(rules, theme, mode), [[fg, bg]], 4.5),
       ).toEqual([]);
-    },
-  );
-
-  it.each(exceptionCases)(
-    "still measures %s on %s in %s %s mode at its recorded ratio, a known exception",
-    (fg, bg, theme, mode, ratio) => {
-      expect(
-        checkPairs(tokensFor(rules, theme, mode), [[fg, bg]], 4.5),
-      ).toEqual([{ pair: `${fg} on ${bg}`, ratio, needed: 4.5 }]);
     },
   );
 

@@ -80,12 +80,12 @@ export default function TemplatesPage() {
 
       <section className="mt-16">
         <p className="eyebrow text-muted-foreground">
-          <span className="mr-3 text-signal">01</span>How it will work
+          <span className="mr-3 text-signal-text">01</span>How it will work
         </p>
         <ol className="mt-6 grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-4">
           {steps.map((step, i) => (
             <li key={step.title} className="bg-card p-6">
-              <span className="font-mono text-sm text-signal">
+              <span className="font-mono text-sm text-signal-text">
                 {String(i + 1).padStart(2, "0")}
               </span>
               <h2 className="mt-3 text-lg tracking-[-0.02em]">{step.title}</h2>
@@ -99,7 +99,7 @@ export default function TemplatesPage() {
 
       <section className="mt-20">
         <p className="eyebrow text-muted-foreground">
-          <span className="mr-3 text-signal">02</span>Planned templates
+          <span className="mr-3 text-signal-text">02</span>Planned templates
         </p>
         <ul className="mt-6 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {templates.map((t) => (

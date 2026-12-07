@@ -240,7 +240,7 @@ export default function PricingPage() {
 
       <section className="mt-24 sm:mt-32">
         <p className="eyebrow text-muted-foreground">
-          <span className="mr-3 text-signal">01</span>Compare plans
+          <span className="mr-3 text-signal-text">01</span>Compare plans
         </p>
         <h2 className="mt-4 text-[clamp(1.75rem,3vw,2.5rem)] leading-[1.1] tracking-[-0.03em]">
           Plan by plan
@@ -287,7 +287,7 @@ export default function PricingPage() {
       <section className="mt-24 grid gap-12 sm:mt-32 lg:grid-cols-12">
         <div className="lg:col-span-4">
           <p className="eyebrow text-muted-foreground">
-            <span className="mr-3 text-signal">02</span>Questions
+            <span className="mr-3 text-signal-text">02</span>Questions
           </p>
           <h2 className="mt-4 text-[clamp(1.75rem,3vw,2.5rem)] leading-[1.1] tracking-[-0.03em]">
             Frequently asked

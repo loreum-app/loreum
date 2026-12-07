@@ -123,7 +123,7 @@ export function GalleryLightbox({
     >
       <DialogContent
         showCloseButton={false}
-        className="inset-0 top-0 left-0 flex h-dvh w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none bg-neutral-950 p-0 text-neutral-100 ring-0 sm:max-w-none"
+        className="inset-0 top-0 left-0 flex h-dvh w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none bg-scrim p-0 text-scrim-foreground ring-0 sm:max-w-none"
         onKeyDown={(event) => {
           const offset = arrowStep(event.key);
           if (offset === null || count < 2) return;
@@ -137,7 +137,7 @@ export function GalleryLightbox({
               {title}
             </DialogTitle>
             {count > 1 && (
-              <p className="mt-1 text-xs text-neutral-400 tabular-nums">
+              <p className="mt-1 text-xs text-scrim-foreground/70 tabular-nums">
                 {index + 1} / {count}
               </p>
             )}
@@ -146,7 +146,7 @@ export function GalleryLightbox({
             variant="ghost"
             size="icon"
             aria-label={zoomed ? "Zoom out" : "Zoom in"}
-            className="text-neutral-100 hover:bg-white/10 hover:text-white dark:hover:bg-white/10"
+            className="text-scrim-foreground hover:bg-scrim-foreground/10 hover:text-scrim-foreground dark:hover:bg-scrim-foreground/10"
             onClick={() =>
               setView(zoomed ? FIT : { scale: CLICK_ZOOM, x: 0, y: 0 })
             }
@@ -159,7 +159,7 @@ export function GalleryLightbox({
                 variant="ghost"
                 size="icon"
                 aria-label="Close"
-                className="text-neutral-100 hover:bg-white/10 hover:text-white dark:hover:bg-white/10"
+                className="text-scrim-foreground hover:bg-scrim-foreground/10 hover:text-scrim-foreground dark:hover:bg-scrim-foreground/10"
               />
             }
           >
@@ -185,7 +185,7 @@ export function GalleryLightbox({
         </div>
 
         {shown.caption ? (
-          <DialogDescription className="mx-auto w-full max-w-3xl px-4 py-3 text-center text-sm text-neutral-300">
+          <DialogDescription className="mx-auto w-full max-w-3xl px-4 py-3 text-center text-sm text-scrim-foreground/85">
             {shown.caption}
           </DialogDescription>
         ) : (
@@ -210,7 +210,7 @@ function LightboxArrow({
       aria-label={side === "left" ? "Previous image" : "Next image"}
       onClick={onClick}
       className={cn(
-        "absolute top-1/2 flex size-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white transition-colors outline-none hover:bg-black/75 focus-visible:ring-3 focus-visible:ring-white/60",
+        "absolute top-1/2 flex size-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-scrim/55 text-scrim-foreground transition-colors outline-none hover:bg-scrim/75 focus-visible:ring-3 focus-visible:ring-scrim-foreground/60",
         side === "left" ? "left-3" : "right-3",
       )}
     >

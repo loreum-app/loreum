@@ -82,7 +82,7 @@ export default async function CreatorPage({ params }: Params) {
 
       <section className="mt-16">
         <p className="eyebrow text-muted-foreground">
-          <span className="mr-3 text-signal">01</span>Worlds
+          <span className="mr-3 text-signal-text">01</span>Worlds
         </p>
         {profile.worlds.length === 0 ? (
           <div className="mt-6 flex flex-col items-center justify-center rounded-xl border border-dashed py-16 text-center">
