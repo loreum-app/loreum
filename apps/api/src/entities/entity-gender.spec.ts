@@ -11,7 +11,7 @@ import {
 import { TestMcpClient } from "../test/mcp-client";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 
-type Method = "get" | "post" | "patch";
+type Method = "get" | "post" | "put" | "patch";
 
 const PRONOUNS_OFF_MESSAGE =
   'Pronouns are turned off for this world. Turn on "Use pronouns" in world settings first.';
@@ -510,6 +510,37 @@ describe("Gender, pronouns, and the Use pronouns setting (integration)", () => {
           (await call("get", "/entities").expect(200)).body[0].slug,
         ),
       ).toEqual(hubShape({ pronouns: "she/her" }));
+    });
+
+    it("keeps a custom field called pronouns in REST history while only the built-in field is hidden", async () => {
+      await call("put", "/entity-schemas/CHARACTER", {
+        fieldSchema: [
+          { key: "pronouns", label: "Pronouns note", type: "text" },
+        ],
+      }).expect(200);
+      await setUsePronouns(true).expect(200);
+      const { id, slug } = await createEntity("CHARACTER", "Xe Example");
+      await call("patch", `/entities/${slug}`, {
+        character: {
+          pronouns: "xe/xem",
+          customFields: { pronouns: "ask first" },
+        },
+      }).expect(200);
+      await setUsePronouns(false).expect(200);
+
+      const listed = await call(
+        "get",
+        `/history?targetModel=Entity&targetId=${id}`,
+      ).expect(200);
+      const update = (
+        listed.body.entries as {
+          operation: string;
+          afterData: Record<string, unknown>;
+        }[]
+      ).find((e) => e.operation === "UPDATE")!;
+
+      expect(update.afterData.customFields).toEqual({ pronouns: "ask first" });
+      expect(update.afterData).not.toHaveProperty("pronouns");
     });
 
     it("still returns the pronouns snapshot while the setting is on", async () => {

@@ -629,22 +629,26 @@ export class AuditLedgerService {
 
   /**
    * Entries as the REST API returns them: while the world has "Use pronouns"
-   * off, no `pronouns` key appears in the raw snapshots, at any depth. The
+   * off, an entity entry's raw snapshots have no top-level `pronouns` key. The
    * stored snapshots are untouched, so undo still restores them.
    */
   async withoutHiddenPronouns<
-    T extends { beforeData: unknown; afterData: unknown },
+    T extends { targetModel: string; beforeData: unknown; afterData: unknown },
   >(projectId: string, entries: T[]): Promise<T[]> {
     const { usePronouns } = await this.prisma.project.findUniqueOrThrow({
       where: { id: projectId },
       select: { usePronouns: true },
     });
     if (usePronouns) return entries;
-    return entries.map((entry) => ({
-      ...entry,
-      beforeData: withoutKey(entry.beforeData, "pronouns"),
-      afterData: withoutKey(entry.afterData, "pronouns"),
-    }));
+    return entries.map((entry) =>
+      entry.targetModel === "Entity"
+        ? {
+            ...entry,
+            beforeData: withoutPronouns(entry.beforeData),
+            afterData: withoutPronouns(entry.afterData),
+          }
+        : entry,
+    );
   }
 
   /** Adds each entry's record, summary, and field changes (see describeEntry). */
@@ -932,21 +936,22 @@ function olderThan(entry: {
 }
 
 /**
+ * A snapshot without its top-level `pronouns` key, the character's built-in
+ * field in an entity's flat view. Nested values (a custom field that happens
+ * to be called "pronouns") are kept.
+ */
+function withoutPronouns(snapshot: unknown): unknown {
+  if (snapshot === null || typeof snapshot !== "object") return snapshot;
+  if (Array.isArray(snapshot)) return snapshot;
+  const { pronouns: _hidden, ...rest } = snapshot as Record<string, unknown>;
+  return rest;
+}
+
+/**
  * What an undo needs: nothing for a CREATE (it deletes the current record),
  * the record's own rows for an UPDATE, and everything the delete removed for a
  * DELETE.
  */
-/** A copy of a JSON value with every property called `key` removed. */
-function withoutKey(value: unknown, key: string): unknown {
-  if (Array.isArray(value)) return value.map((item) => withoutKey(item, key));
-  if (value === null || typeof value !== "object") return value;
-  return Object.fromEntries(
-    Object.entries(value)
-      .filter(([name]) => name !== key)
-      .map(([name, item]) => [name, withoutKey(item, key)]),
-  );
-}
-
 function restoreDataFor(
   operation: LedgerChange,
   before: RecordSnapshot | null,
