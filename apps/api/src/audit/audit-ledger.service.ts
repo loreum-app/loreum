@@ -50,6 +50,7 @@ import {
   isOutlineModel,
   isReversible,
   LedgerModel,
+  legacyMembershipSet,
   lockRecord,
   lockRenames,
   RecordSnapshot,
@@ -1091,7 +1092,11 @@ function nameIn(data: unknown): string | null {
 }
 
 /** Reverses one entry: appends its UNDO entry, claims it, and restores. */
-async function reverseEntry(tx: Tx, entry: EntryRow, actor: AuditContext) {
+async function reverseEntry(
+  tx: Tx,
+  entry: EntryRow & { sequence: bigint },
+  actor: AuditContext,
+) {
   const ref = refOf(entry.projectId, entry);
   const current = await captureRecord(tx, ref, {
     dependents: entry.operation === "CREATE",
@@ -1133,6 +1138,9 @@ async function reverseEntry(tx: Tx, entry: EntryRow, actor: AuditContext) {
       if (isOutlineModel(entry.targetModel)) {
         await restoreOutline(tx, ref, restore!);
       } else {
+        if (entry.targetModel === "Entity" && restore!.rows.relationship) {
+          await assertLegacyMembershipsUnchanged(tx, entry, restore!);
+        }
         await restoreUpdated(tx, entry.projectId, restore!);
         await recordUndoneRename(tx, entry, current);
       }
@@ -1155,6 +1163,58 @@ async function reverseEntry(tx: Tx, entry: EntryRow, actor: AuditContext) {
     },
     omit: { restoreData: true },
   });
+}
+
+/**
+ * An organization edit recorded before memberships were relationships puts
+ * back the organization's migrated memberships as a set (see
+ * legacyMembershipSet), which the organization's own later entries don't
+ * cover: since the upgrade, each membership has its own history. The undo is
+ * refused when any membership it would delete or put back was changed after
+ * the entry, so it never overwrites that change.
+ */
+async function assertLegacyMembershipsUnchanged(
+  tx: Tx,
+  entry: EntryRow & { sequence: bigint },
+  restore: RecordSnapshot,
+): Promise<void> {
+  const current = await tx.relationship.findMany({
+    where: {
+      projectId: entry.projectId,
+      ...legacyMembershipSet(entry.targetId),
+    },
+    select: { id: true },
+  });
+  const ids = [
+    ...new Set([
+      ...current.map((r) => r.id),
+      ...(restore.rows.relationship ?? []).map((r) => String(r.id)),
+    ]),
+  ].sort();
+  // Waits for membership writes in flight, so the check sees their entries.
+  for (const id of ids) {
+    await lockRecord(tx, {
+      projectId: entry.projectId,
+      model: "Relationship",
+      targetId: id,
+    });
+  }
+  const later = await tx.ledgerEntry.findFirst({
+    where: {
+      projectId: entry.projectId,
+      targetModel: "Relationship",
+      targetId: { in: ids },
+      operation: { not: "UNDO" },
+      undoneByEntryId: null,
+      AND: [newerThan(entry)],
+    },
+    select: { id: true },
+  });
+  if (later) {
+    throw new ConflictException(
+      "This change can't be undone: a membership it changed was edited after it. Undo that change first.",
+    );
+  }
 }
 
 /**

@@ -425,8 +425,7 @@ model Character {
   pronouns     String?
   customFields Json    @default("{}")
 
-  entity         Entity      @relation(fields: [entityId], references: [id], onDelete: Cascade)
-  orgMemberships OrgMember[]
+  entity Entity @relation(fields: [entityId], references: [id], onDelete: Cascade)
 
   @@map("characters")
 }
@@ -460,21 +459,8 @@ model Organization {
   entity    Entity         @relation(fields: [entityId], references: [id], onDelete: Cascade)
   parentOrg Organization?  @relation("OrgHierarchy", fields: [parentOrgId], references: [entityId], onDelete: SetNull)
   childOrgs Organization[] @relation("OrgHierarchy")
-  members   OrgMember[]
 
   @@map("organizations")
-}
-
-model OrgMember {
-  characterId    String
-  organizationId String
-  role           String?
-
-  character    Character    @relation(fields: [characterId], references: [entityId], onDelete: Cascade)
-  organization Organization @relation(fields: [organizationId], references: [entityId], onDelete: Cascade)
-
-  @@id([characterId, organizationId])
-  @@map("org_members")
 }
 
 model Item {

@@ -111,12 +111,6 @@ const entityArticleSelect = {
       age: true,
       role: true,
       customFields: true,
-      orgMemberships: {
-        select: {
-          role: true,
-          organization: { select: { entity: { select: entityRef } } },
-        },
-      },
     },
   },
   location: {
@@ -129,12 +123,6 @@ const entityArticleSelect = {
       customFields: true,
       parentOrg: { select: { entity: { select: entityRef } } },
       childOrgs: { select: { entity: { select: entityRef } } },
-      members: {
-        select: {
-          role: true,
-          character: { select: { entity: { select: entityRef } } },
-        },
-      },
     },
   },
   item: {

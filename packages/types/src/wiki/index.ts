@@ -140,10 +140,6 @@ export interface WikiEntityArticle extends Omit<
     age: string | null;
     role: string | null;
     customFields: Record<string, unknown>;
-    orgMemberships: {
-      role: string | null;
-      organization: { entity: WikiEntityRef };
-    }[];
   } | null;
   location: {
     region: string | null;
@@ -156,7 +152,6 @@ export interface WikiEntityArticle extends Omit<
     customFields: Record<string, unknown>;
     parentOrg: { entity: WikiEntityRef } | null;
     childOrgs: { entity: WikiEntityRef }[];
-    members: { role: string | null; character: { entity: WikiEntityRef } }[];
   } | null;
   item: {
     fields: Record<string, unknown>;

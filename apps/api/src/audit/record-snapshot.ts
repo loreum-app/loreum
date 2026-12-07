@@ -72,7 +72,6 @@ export type Table =
   | "item"
   | "image"
   | "entityImage"
-  | "orgMember"
   | "relationship"
   | "entityTag"
   | "timelineEvent"
@@ -140,7 +139,6 @@ const INSERT_ORDER: Table[] = [
   "location",
   "organization",
   "item",
-  "orgMember",
   "relationship",
   "entityTag",
   "entityImage",
@@ -178,7 +176,6 @@ const TABLE_KEY: Record<Table, string[]> = {
   item: ["entityId"],
   image: ["id"],
   entityImage: ["entityId", "imageId"],
-  orgMember: ["characterId", "organizationId"],
   relationship: ["id"],
   entityTag: ["entityId", "tagId"],
   timelineEvent: ["id"],
@@ -213,10 +210,6 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
   item: [
     ["entityId", "entity", "id"],
     ["itemTypeId", "itemType", "id"],
-  ],
-  orgMember: [
-    ["characterId", "character", "entityId"],
-    ["organizationId", "organization", "entityId"],
   ],
   relationship: [
     ["sourceEntityId", "entity", "id"],
@@ -308,7 +301,6 @@ const NOUN: Record<Table, [string, string]> = {
   item: ["item", "items"],
   image: ["uploaded image", "uploaded images"],
   entityImage: ["gallery image", "gallery images"],
-  orgMember: ["organization membership", "organization memberships"],
   relationship: ["relationship", "relationships"],
   entityTag: ["tag link", "tag links"],
   timelineEvent: ["timeline event", "timeline events"],
@@ -352,6 +344,25 @@ const MAIN_TABLE: Record<LedgerModel, Table> = {
   LoreCategoryOrder: "project",
 };
 
+/**
+ * An organization's memberships that the members migration created, which
+ * carry its `orgm_` id prefix. History recorded before memberships were
+ * relationships stores an organization's member edits as this set (the
+ * history migration rewrote them), so undoing such an entry replaces these
+ * memberships with the recorded ones, as the entry's undo did before the
+ * upgrade. Memberships created since are left alone. Entries recorded since
+ * never capture an organization's relationships, so they never hold this set.
+ */
+export function legacyMembershipSet(
+  organizationId: string,
+): Prisma.RelationshipWhereInput {
+  return {
+    targetEntityId: organizationId,
+    kind: "membership",
+    id: { startsWith: "orgm_" },
+  };
+}
+
 /** Join rows a record owns: an UPDATE reversal replaces the whole set. */
 function ownedSets(
   model: LedgerModel,
@@ -364,7 +375,9 @@ function ownedSets(
         entityImage: { entityId: targetId },
         entityName: { entityId: targetId },
         entityStatus: { entityId: targetId },
-        orgMember: { organizationId: targetId },
+        // History recorded before memberships were relationships stores an
+        // organization's members as this set; see legacyMembershipSet.
+        relationship: legacyMembershipSet(targetId),
       };
     case "LoreArticle":
       return {
@@ -500,11 +513,6 @@ async function captureOwnRows(
       const extension = EXTENSION_TABLE[String(entity.type)];
       if (extension) {
         rows[extension] = await rowsWhere(tx, extension, { entityId: id });
-      }
-      if (entity.type === "ORGANIZATION") {
-        rows.orgMember = await rowsWhere(tx, "orgMember", {
-          organizationId: id,
-        });
       }
       return rows;
     }
@@ -724,11 +732,6 @@ async function captureDependents(
           entityId: id,
         }),
       };
-      if (type === "CHARACTER") {
-        cascade.orgMember = await rowsWhere(tx, "orgMember", {
-          characterId: id,
-        });
-      }
       return {
         cascade,
         pointers: [
@@ -999,8 +1002,12 @@ function setView(
       return ["names", nameEntryView(snapshot, row)];
     case "entityStatus":
       return ["statuses", statusEntryView(snapshot, row)];
-    case "orgMember":
-      return ["members", withRole(labelOf(snapshot, row.characterId))];
+    case "relationship":
+      // Only a legacy membership set (see legacyMembershipSet) reaches here.
+      return [
+        "members",
+        `${labelOf(snapshot, row.sourceEntityId)} (${String(row.label)})`,
+      ];
     case "loreArticleEntity":
       return ["entities", labelOf(snapshot, row.entityId)];
     case "timelineEventEntity":

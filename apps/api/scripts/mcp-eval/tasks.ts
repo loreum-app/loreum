@@ -565,9 +565,11 @@ export const TASKS: Task[] = [
         String(after.entity.get(String(id))?.name);
       const failures = expectSet(
         "Lantern Guild members",
-        rows(after, "orgMember", (m) => m.organizationId === guild).map(
-          (m) => `${nameOf(m.characterId)} (${String(m.role)})`,
-        ),
+        rows(
+          after,
+          "relationship",
+          (r) => r.kind === "membership" && r.targetEntityId === guild,
+        ).map((r) => `${nameOf(r.sourceEntityId)} (${String(r.label)})`),
         [
           "Maelis Thorne (Archivist)",
           "Iselde Varn (Captain of the Watch)",
@@ -579,8 +581,9 @@ export const TASKS: Task[] = [
         ...unexpected(
           changes,
           (c) =>
-            c.table === "orgMember" &&
-            (c.after ?? c.before)!.organizationId === guild,
+            c.table === "relationship" &&
+            (c.after ?? c.before)!.kind === "membership" &&
+            (c.after ?? c.before)!.targetEntityId === guild,
         ),
       ];
     },

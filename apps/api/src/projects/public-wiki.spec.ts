@@ -84,11 +84,14 @@ describe("Public wiki (integration)", () => {
         organization: { create: { ideology: "Knowledge in trust" } },
       },
     });
-    await prisma.orgMember.create({
+    await prisma.relationship.create({
       data: {
-        characterId: ilsa.id,
-        organizationId: guild.id,
-        role: "Apprentice",
+        projectId: p,
+        sourceEntityId: ilsa.id,
+        targetEntityId: guild.id,
+        kind: "membership",
+        label: "Apprentice",
+        targetLabel: "Has member",
       },
     });
     const saltmere = await prisma.entity.create({
@@ -573,7 +576,8 @@ describe("Public wiki (integration)", () => {
           lore: 1,
           events: 1,
           eras: 0,
-          relationships: 1,
+          // Ilsa's membership in the guild and her general relationship to it.
+          relationships: 2,
           plotlines: 1,
           works: 1,
         },
@@ -724,21 +728,18 @@ describe("Public wiki (integration)", () => {
       expect(res.body.character).toMatchObject({
         role: "Protagonist",
         customFields: { rank: "Journeyman" },
-        orgMemberships: [
-          {
-            role: "Apprentice",
-            organization: {
-              entity: expect.objectContaining({ slug: "cartographers-guild" }),
-            },
-          },
-        ],
       });
       expect(
-        res.body.sourceRelationships.map(
-          (r: { label: string; targetEntity: { slug: string } }) =>
-            `${r.label}:${r.targetEntity.slug}`,
-        ),
-      ).toEqual(["member of:cartographers-guild"]);
+        res.body.sourceRelationships
+          .map(
+            (r: { label: string; targetEntity: { slug: string } }) =>
+              `${r.label}:${r.targetEntity.slug}`,
+          )
+          .sort(),
+      ).toEqual([
+        "Apprentice:cartographers-guild",
+        "member of:cartographers-guild",
+      ]);
       expect(res.body.loreArticleEntities).toEqual([
         {
           loreArticle: {

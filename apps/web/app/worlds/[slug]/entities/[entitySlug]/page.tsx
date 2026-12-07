@@ -220,8 +220,6 @@ export default async function EntityArticlePage({ params }: Props) {
     );
   }
 
-  const memberships = entity.character?.orgMemberships ?? [];
-  const members = entity.organization?.members ?? [];
   const childOrgs = entity.organization?.childOrgs ?? [];
   const appearances = [
     ...entity.sceneCharacters.map((link) => ({
@@ -335,33 +333,9 @@ export default async function EntityArticlePage({ params }: Props) {
           </WikiSection>
         )}
 
-        {memberships.length > 0 && (
-          <WikiSection id="memberships" title="Memberships">
-            <ul className="divide-y">
-              {memberships.map((m) => (
-                <RefRow
-                  key={m.organization.entity.id}
-                  entity={m.organization.entity}
-                >
-                  {m.role && (
-                    <p className="text-xs text-muted-foreground">{m.role}</p>
-                  )}
-                </RefRow>
-              ))}
-            </ul>
-          </WikiSection>
-        )}
-
-        {(members.length > 0 || childOrgs.length > 0) && (
+        {childOrgs.length > 0 && (
           <WikiSection id="members" title="Members">
             <ul className="divide-y">
-              {members.map((m) => (
-                <RefRow key={m.character.entity.id} entity={m.character.entity}>
-                  {m.role && (
-                    <p className="text-xs text-muted-foreground">{m.role}</p>
-                  )}
-                </RefRow>
-              ))}
               {childOrgs.map((child) => (
                 <RefRow key={child.entity.id} entity={child.entity}>
                   <p className="text-xs text-muted-foreground">
