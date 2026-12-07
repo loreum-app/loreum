@@ -819,6 +819,22 @@ describe("GET /worlds/:slug/galaxy", () => {
   });
 
   it("never returns secret names, secret status changes, entity secrets, notes, legacy status fields, or hidden pronouns", async () => {
+    // The search below proves nothing unless the values are stored. Secret
+    // names and status changes are shown stored by the workspace galaxy test.
+    const stored = await call("get", "/entities/anakin-skywalker").expect(200);
+    expect(stored.body).toMatchObject({
+      secrets: "hidden plan",
+      notes: "draft",
+      character: { status: "legacy" },
+    });
+    // The workspace view also hides pronouns while Use pronouns is off.
+    expect(
+      await prisma.character.findUniqueOrThrow({
+        where: { entityId: luke.id },
+        select: { pronouns: true },
+      }),
+    ).toEqual({ pronouns: "he/him" });
+
     const res = await wikiGalaxy().expect(200);
 
     const payload = JSON.stringify(res.body);
@@ -876,5 +892,32 @@ describe("GET /worlds/:slug/galaxy", () => {
     const res = await wikiGalaxy().expect(404);
 
     expect(res.body.message).toBe("Project not found");
+  });
+
+  it("serves an unlisted world, like the other wiki endpoints", async () => {
+    await call("patch", "", { visibility: "UNLISTED" }).expect(200);
+
+    const res = await wikiGalaxy().expect(200);
+
+    expect(res.body.world).toEqual({
+      name: "Wiki Galaxy",
+      slug,
+      description: null,
+    });
+  });
+
+  it("answers 429 to a burst of more than 5 requests in a second", async () => {
+    // Tests run with throttling off (src/test/setup.ts); the guard reads the
+    // flag on every request.
+    process.env.THROTTLE_DISABLED = "false";
+    try {
+      const responses = await Promise.all(
+        Array.from({ length: 6 }, () => wikiGalaxy()),
+      );
+      const statuses = responses.map((res) => res.status).sort();
+      expect(statuses).toEqual([200, 200, 200, 200, 200, 429]);
+    } finally {
+      process.env.THROTTLE_DISABLED = "true";
+    }
   });
 });
