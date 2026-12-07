@@ -50,8 +50,9 @@ const FLATTEN = 0.08;
 // pull, so separate groups of entities do not drift apart.
 const GRAVITY = 0.02;
 const BELT_GAP = 80;
-// Keeps neighbours on the belt apart in a world with many unconnected entities.
-const MIN_BELT_SPACING = 40;
+// The least horizontal distance between unconnected entities on the belts.
+const BELT_SPACING = 40;
+const BELT_STEP = 60;
 
 /** The prototype's seeded generator (mulberry32): a uniform number in [0, 1). */
 function seededRandom(seed: number): () => number {
@@ -260,28 +261,42 @@ function anchorTo(nodes: LayoutNode[], warmStart: Map<string, Vec3>): void {
   }
 }
 
+/** How many entities fit on a belt of this radius at least BELT_SPACING apart. */
+function beltCapacity(radius: number): number {
+  // The chord between neighbours is 2·r·sin(π/m); solving chord >= spacing for m.
+  return Math.max(
+    1,
+    Math.floor(Math.PI / Math.asin(BELT_SPACING / 2 / radius)),
+  );
+}
+
 /**
- * Unconnected entities go on a ring outside every connected one, so they
- * stay findable without tangling the web.
+ * Unconnected entities go on belts outside every connected one, so they stay
+ * findable without tangling the web. The first belt is BELT_GAP beyond the
+ * outermost connected entity; when it is full, the rest go on further belts
+ * BELT_STEP apart, so many unconnected entities widen the galaxy slowly.
  */
 function placeOnBelt(loners: string[], positions: Map<string, Vec3>): void {
-  if (loners.length === 0) return;
   let maxLinkedRadius = 0;
   for (const [x, y, z] of positions.values()) {
     maxLinkedRadius = Math.max(maxLinkedRadius, Math.hypot(x, y, z));
   }
-  const beltRadius = Math.max(
-    maxLinkedRadius + BELT_GAP,
-    (loners.length * MIN_BELT_SPACING) / (2 * Math.PI),
-  );
-  loners.forEach((id, i) => {
-    const angle = (i / loners.length) * Math.PI * 2;
-    positions.set(id, [
-      Math.cos(angle) * beltRadius,
-      -40 + Math.sin(i * 2.3) * 14,
-      Math.sin(angle) * beltRadius,
-    ]);
-  });
+  let radius = maxLinkedRadius + BELT_GAP;
+  let placed = 0;
+  while (placed < loners.length) {
+    const count = Math.min(beltCapacity(radius), loners.length - placed);
+    for (let j = 0; j < count; j++) {
+      const i = placed + j;
+      const angle = (j / count) * Math.PI * 2;
+      positions.set(loners[i]!, [
+        Math.cos(angle) * radius,
+        -40 + Math.sin(i * 2.3) * 14,
+        Math.sin(angle) * radius,
+      ]);
+    }
+    placed += count;
+    radius += BELT_STEP;
+  }
 }
 
 /** What the page posts to the layout worker; maps travel as entry arrays. */

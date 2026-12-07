@@ -10,6 +10,7 @@ import {
 } from "react";
 import { api } from "./api";
 import { clearAllDrafts, countDrafts } from "./drafts";
+import { forgetGalaxyLayouts } from "./galaxy/layout-cache";
 import { forgetProjectThemes } from "./themes/runtime";
 
 interface AuthUser {
@@ -25,8 +26,8 @@ interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
   /**
-   * Signs out and removes this browser's drafts and remembered world themes
-   * (forgetProjectThemes). When drafts hold unsaved changes, it asks first
+   * Signs out and removes this browser's drafts, remembered world themes
+   * (forgetProjectThemes), and cached galaxy layouts (forgetGalaxyLayouts). When drafts hold unsaved changes, it asks first
    * (SignOutDialog) and signs out only on confirm.
    */
   logout: () => Promise<void>;
@@ -59,6 +60,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       clearAllDrafts();
       forgetProjectThemes();
+      forgetGalaxyLayouts();
       setUser(null);
     }
   }, []);

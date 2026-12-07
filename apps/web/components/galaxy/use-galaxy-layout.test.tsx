@@ -1,8 +1,11 @@
 import { act, render, renderHook, screen } from "@testing-library/react";
 import { Component, type ReactNode } from "react";
+import { hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   layoutSignature,
+  runLayoutRequest,
   type LayoutRequest,
   type LayoutResponse,
   type Vec3,
@@ -10,6 +13,11 @@ import {
 import { buildGalaxyModel } from "@/lib/galaxy/model";
 import { galaxyFixture } from "@/lib/galaxy/test-fixtures";
 import { useGalaxyLayout } from "./use-galaxy-layout";
+
+vi.mock("@/lib/galaxy/layout", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/galaxy/layout")>();
+  return { ...actual, runLayoutRequest: vi.fn(actual.runLayoutRequest) };
+});
 
 // The worker is the boundary: the fake records what the hook posts, and each
 // test answers with positions of its own.
@@ -42,9 +50,18 @@ function startedWorker(): FakeWorker {
   return FakeWorker.instances[0]!;
 }
 
-const KEY = "loreum:galaxy-layout:v1:star-wars";
-const model = buildGalaxyModel(galaxyFixture());
+const WORKSPACE = { audience: "workspace", worldSlug: "star-wars" } as const;
+const STORAGE_KEY = "loreum:galaxy-layout:v1:ws:star-wars";
+const NOW = 1_700_000_000_000;
+const base = galaxyFixture();
+const model = buildGalaxyModel(base);
+const grown = buildGalaxyModel(
+  galaxyFixture({
+    entities: [...base.entities, { ...base.entities[0]!, id: "yoda" }],
+  }),
+);
 const signature = layoutSignature(model);
+const ids = ["anakin", "luke", "leia", "padme", "rebels", "tatooine"];
 const positions: [string, Vec3][] = [
   ["anakin", [1, 2, 3]],
   ["luke", [4, 5, 6]],
@@ -62,88 +79,176 @@ const links: [string, string][] = [
   ["luke", "tatooine"],
 ];
 
+function storeLayout(entries: [string, Vec3][], storedSignature = signature) {
+  window.localStorage.setItem(
+    STORAGE_KEY,
+    JSON.stringify({ signature: storedSignature, positions: entries, at: 1 }),
+  );
+}
+
+function storedLayout(): unknown {
+  return JSON.parse(window.localStorage.getItem(STORAGE_KEY)!);
+}
+
+function expectFiniteLayoutOf(layout: Map<string, Vec3> | null) {
+  expect(layout).not.toBeNull();
+  expect([...layout!.keys()]).toEqual(ids);
+  for (const position of layout!.values()) {
+    expect(position.every(Number.isFinite)).toBe(true);
+  }
+}
+
+class Boundary extends Component<
+  { children: ReactNode },
+  { error: Error | null }
+> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  render() {
+    return this.state.error ? (
+      <p>{this.state.error.message}</p>
+    ) : (
+      this.props.children
+    );
+  }
+}
+
+function LayoutStatus() {
+  const layout = useGalaxyLayout(model, WORKSPACE);
+  return <p>{layout ? `Placed ${layout.size}` : "Laying out"}</p>;
+}
+
 beforeEach(() => {
   FakeWorker.instances = [];
   vi.stubGlobal("Worker", FakeWorker);
+  vi.spyOn(Date, "now").mockReturnValue(NOW);
   window.localStorage.clear();
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  vi.mocked(runLayoutRequest).mockClear();
 });
 
 describe("useGalaxyLayout", () => {
   it("lays out a world with no cached layout in a worker and caches the result", () => {
-    const { result } = renderHook(() => useGalaxyLayout(model, "star-wars"));
+    const { result } = renderHook(() => useGalaxyLayout(model, WORKSPACE));
     expect(result.current).toBeNull();
     const worker = startedWorker();
-    expect(worker.posted).toEqual([
-      {
-        ids: ["anakin", "luke", "leia", "padme", "rebels", "tatooine"],
-        links,
-        seed: 7,
-        warmStart: null,
-      },
-    ]);
+    expect(worker.posted).toEqual([{ ids, links, seed: 7, warmStart: null }]);
 
     act(() => worker.reply(positions));
 
     expect(result.current).toEqual(new Map(positions));
-    expect(JSON.parse(window.localStorage.getItem(KEY)!)).toEqual({
-      signature,
-      positions,
-    });
+    expect(storedLayout()).toEqual({ signature, positions, at: NOW });
     expect(worker.terminated).toBe(true);
     expect(FakeWorker.instances).toHaveLength(1);
   });
 
-  it("returns cached positions on the first render without starting a worker", () => {
-    window.localStorage.setItem(KEY, JSON.stringify({ signature, positions }));
-    const { result } = renderHook(() => useGalaxyLayout(model, "star-wars"));
+  it("returns cached positions on the first client render without starting a worker", () => {
+    storeLayout(positions);
+    const { result } = renderHook(() => useGalaxyLayout(model, WORKSPACE));
     expect(result.current).toEqual(new Map(positions));
     expect(FakeWorker.instances).toEqual([]);
   });
 
-  it("lays the world out again from the cached positions after an entity is added", () => {
-    window.localStorage.setItem(KEY, JSON.stringify({ signature, positions }));
-    const base = galaxyFixture();
-    const grown = buildGalaxyModel(
-      galaxyFixture({
-        entities: [...base.entities, { ...base.entities[0]!, id: "yoda" }],
+  it("renders no layout on the server, then shows the cached one after hydrating", async () => {
+    storeLayout(positions);
+    const html = renderToString(<LayoutStatus />);
+    expect(html).toBe("<p>Laying out</p>");
+
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    document.body.appendChild(container);
+    const recoverable = vi.fn();
+    const root = await act(async () =>
+      hydrateRoot(container, <LayoutStatus />, {
+        onRecoverableError: recoverable,
       }),
     );
-    const { result } = renderHook(() => useGalaxyLayout(grown, "star-wars"));
+
+    expect(container.textContent).toBe("Placed 6");
+    expect(recoverable).not.toHaveBeenCalled();
+    expect(FakeWorker.instances).toEqual([]);
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("does not share a layout between the workspace and the wiki", () => {
+    storeLayout(positions);
+    const { result } = renderHook(() =>
+      useGalaxyLayout(model, { audience: "wiki", worldSlug: "star-wars" }),
+    );
+    expect(result.current).toBeNull();
+    expect(startedWorker().posted).toEqual([
+      { ids, links, seed: 7, warmStart: null },
+    ]);
+  });
+
+  it("lays the world out again from the cached positions after an entity is added", () => {
+    storeLayout(positions);
+    const { result } = renderHook(() => useGalaxyLayout(grown, WORKSPACE));
     expect(result.current).toBeNull();
     const worker = startedWorker();
     expect(worker.posted).toEqual([
-      {
-        ids: ["anakin", "luke", "leia", "padme", "rebels", "tatooine", "yoda"],
-        links,
-        seed: 7,
-        warmStart: positions,
-      },
+      { ids: [...ids, "yoda"], links, seed: 7, warmStart: positions },
     ]);
 
     const relaid: [string, Vec3][] = [...positions, ["yoda", [0, -40, 300]]];
     act(() => worker.reply(relaid));
 
     expect(result.current).toEqual(new Map(relaid));
-    expect(JSON.parse(window.localStorage.getItem(KEY)!)).toEqual({
+    expect(storedLayout()).toEqual({
       signature: layoutSignature(grown),
       positions: relaid,
+      at: NOW,
     });
+  });
+
+  it("returns no stale layout when the world changes while mounted, and lays it out again", () => {
+    const { result, rerender } = renderHook(
+      ({ world }) => useGalaxyLayout(world, WORKSPACE),
+      { initialProps: { world: model } },
+    );
+    act(() => startedWorker().reply(positions));
+    expect(result.current).toEqual(new Map(positions));
+
+    rerender({ world: grown });
+
+    expect(result.current).toBeNull();
+    expect(FakeWorker.instances).toHaveLength(2);
+    const second = FakeWorker.instances[1]!;
+    expect(second.posted).toEqual([
+      { ids: [...ids, "yoda"], links, seed: 7, warmStart: positions },
+    ]);
+    const relaid: [string, Vec3][] = [...positions, ["yoda", [0, -40, 300]]];
+    act(() => second.reply(relaid));
+    expect(result.current).toEqual(new Map(relaid));
+  });
+
+  it("keeps the running worker when a refetch leaves the entities and connections unchanged", () => {
+    const { rerender } = renderHook(
+      ({ world }) => useGalaxyLayout(world, WORKSPACE),
+      { initialProps: { world: model } },
+    );
+    rerender({ world: buildGalaxyModel(galaxyFixture()) });
+    const worker = startedWorker();
+    expect(worker.terminated).toBe(false);
+    expect(worker.posted).toHaveLength(1);
   });
 
   it("ignores a cached entry that is not a layout", () => {
     window.localStorage.setItem(
-      KEY,
+      STORAGE_KEY,
       JSON.stringify({ signature, positions: [["luke", [1, "2", 3]]] }),
     );
-    const { result } = renderHook(() => useGalaxyLayout(model, "star-wars"));
+    const { result } = renderHook(() => useGalaxyLayout(model, WORKSPACE));
     expect(result.current).toBeNull();
     expect(startedWorker().posted).toEqual([
-      expect.objectContaining({ warmStart: null }),
+      { ids, links, seed: 7, warmStart: null },
     ]);
   });
 
@@ -151,47 +256,53 @@ describe("useGalaxyLayout", () => {
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new DOMException("Quota exceeded", "QuotaExceededError");
     });
-    const { result } = renderHook(() => useGalaxyLayout(model, "star-wars"));
+    const { result } = renderHook(() => useGalaxyLayout(model, WORKSPACE));
     act(() => startedWorker().reply(positions));
     expect(result.current).toEqual(new Map(positions));
   });
 
   it("stops the worker when the component unmounts", () => {
-    const { unmount } = renderHook(() => useGalaxyLayout(model, "star-wars"));
+    const { unmount } = renderHook(() => useGalaxyLayout(model, WORKSPACE));
     unmount();
     expect(startedWorker().terminated).toBe(true);
   });
 
-  it("reports a worker failure to the nearest error boundary", () => {
+  it("lays the world out on the page when the worker fails", () => {
+    const { result } = renderHook(() => useGalaxyLayout(model, WORKSPACE));
+    act(() => startedWorker().fail("out of memory"));
+    expectFiniteLayoutOf(result.current);
+    expect(startedWorker().terminated).toBe(true);
+    expect(storedLayout()).toEqual({
+      signature,
+      positions: [...result.current!],
+      at: NOW,
+    });
+  });
+
+  it("lays the world out on the page when no worker can start", () => {
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          throw new Error("Workers are blocked");
+        }
+      },
+    );
+    const { result } = renderHook(() => useGalaxyLayout(model, WORKSPACE));
+    expectFiniteLayoutOf(result.current);
+  });
+
+  it("reports the failure to the nearest error boundary when the page cannot lay the world out either", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    class Boundary extends Component<
-      { children: ReactNode },
-      { error: Error | null }
-    > {
-      state = { error: null as Error | null };
-      static getDerivedStateFromError(error: Error) {
-        return { error };
-      }
-      render() {
-        return this.state.error ? (
-          <p>{this.state.error.message}</p>
-        ) : (
-          this.props.children
-        );
-      }
-    }
-    function Galaxy() {
-      useGalaxyLayout(model, "star-wars");
-      return null;
-    }
+    vi.mocked(runLayoutRequest).mockImplementationOnce(() => {
+      throw new Error("out of memory");
+    });
     render(
       <Boundary>
-        <Galaxy />
+        <LayoutStatus />
       </Boundary>,
     );
     act(() => startedWorker().fail("out of memory"));
-    expect(
-      screen.getByText("The galaxy layout failed: out of memory"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("The galaxy layout failed")).toBeInTheDocument();
   });
 });

@@ -103,10 +103,32 @@ describe("computeLayout", () => {
     expect(radius(pos.get("loner")!)).toBeGreaterThan(maxLinked);
   });
 
-  it("spaces a large belt of unconnected entities at least 40 apart", () => {
-    const ids = Array.from({ length: 300 }, (_, i) => `loner-${i}`);
+  it("keeps unconnected entities at least 40 apart horizontally", () => {
+    const ids = Array.from({ length: 500 }, (_, i) => `loner-${i}`);
     const pos = computeLayout({ ids, links: [] }, { seed: 7 });
-    expect(dist(pos, "loner-0", "loner-1")).toBeGreaterThan(40);
+    const points = ids.map((id) => pos.get(id)!);
+    let closest = Infinity;
+    points.forEach((a, i) => {
+      for (const b of points.slice(i + 1)) {
+        closest = Math.min(closest, Math.hypot(a[0] - b[0], a[2] - b[2]));
+      }
+    });
+    expect(closest).toBeGreaterThanOrEqual(40 - 1e-9);
+  });
+
+  it("puts 500 unconnected entities on belts no wider than radius 620", () => {
+    // Belts from radius 80, 60 apart, holding 12, 21, 31, 40, 50, 59, 69, 78,
+    // and 87 entities; the last 53 go on the belt at 620.
+    const ids = Array.from({ length: 500 }, (_, i) => `loner-${i}`);
+    const pos = computeLayout({ ids, links: [] }, { seed: 7 });
+    const radii = ids.map((id) => {
+      const [x, , z] = pos.get(id)!;
+      return Math.round(Math.hypot(x, z) * 1000) / 1000;
+    });
+    expect([...new Set(radii)]).toEqual([
+      80, 140, 200, 260, 320, 380, 440, 500, 560, 620,
+    ]);
+    expect(radii.filter((r) => r === 620)).toHaveLength(53);
   });
 
   it("starts from cached positions so existing entities barely move when one is added", () => {
