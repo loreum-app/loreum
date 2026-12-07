@@ -7,6 +7,7 @@ import { TimelineService } from "../../timeline/timeline.service";
 import { StoryboardService } from "../../storyboard/storyboard.service";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import { ToolRegistrar, structuredResult } from "../tool-utils";
+import { relationshipFromSide, relationshipLine } from "./entity-relationships";
 
 /**
  * ChatGPT connector contract. ChatGPT's regular connectors and deep research
@@ -124,13 +125,15 @@ export function registerChatGptTools(
       if (kind === "entity") {
         const e = await deps.entities.findBySlugWithHub(ctx.projectId, key);
         const relations = [
-          ...e.sourceRelationships.map(
-            (r) => `- ${r.label} → ${r.targetEntity.name}`,
+          ...e.sourceRelationships.map(({ targetEntity, ...r }) =>
+            relationshipFromSide(r, "source", targetEntity),
           ),
-          ...e.targetRelationships.map(
-            (r) => `- ${r.sourceEntity.name} → ${r.label}`,
+          ...e.targetRelationships.map(({ sourceEntity, ...r }) =>
+            relationshipFromSide(r, "target", sourceEntity),
           ),
-        ].join("\n");
+        ]
+          .map(relationshipLine)
+          .join("\n");
         const text =
           `# ${e.name}\n\nType: ${e.type}` +
           section(

@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import type { FormerSlug, RelabelInput } from "@loreum/types";
+import type { EntityLife, FormerSlug, RelabelInput } from "@loreum/types";
 import { EntityType, Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import {
@@ -30,6 +30,12 @@ import {
   relabelFor,
 } from "@loreum/references";
 import { relabelSide } from "../relationships/relationship-writes";
+import {
+  relationshipCore,
+  relationshipCoreSelect,
+  relationshipEntityIds,
+} from "../relationships/relationship-view";
+import { loadEntityLives } from "./entity-life";
 import { assertPronounsAllowed, visiblePronouns } from "./pronouns";
 import {
   EntityImageUrls,
@@ -78,6 +84,12 @@ const listInclude = {
   statuses: entityStatusesInclude,
 } as const;
 
+const hubEntityRef = { id: true, name: true, slug: true, type: true } as const;
+const hubRelationshipOrder: Prisma.RelationshipOrderByWithRelationInput[] = [
+  { createdAt: "asc" },
+  { id: "asc" },
+];
+
 const hubInclude = {
   character: true,
   location: true,
@@ -90,17 +102,19 @@ const hubInclude = {
   },
   item: { include: { itemType: true } },
   sourceRelationships: {
-    include: {
-      targetEntity: {
-        select: { id: true, name: true, slug: true, type: true },
-      },
+    orderBy: hubRelationshipOrder,
+    select: {
+      ...relationshipCoreSelect,
+      sourceEntity: { select: { type: true } },
+      targetEntity: { select: hubEntityRef },
     },
   },
   targetRelationships: {
-    include: {
-      sourceEntity: {
-        select: { id: true, name: true, slug: true, type: true },
-      },
+    orderBy: hubRelationshipOrder,
+    select: {
+      ...relationshipCoreSelect,
+      sourceEntity: { select: hubEntityRef },
+      targetEntity: { select: { type: true } },
     },
   },
   timelineEventEntities: {
@@ -143,10 +157,19 @@ type HubRow = Prisma.EntityGetPayload<{ include: typeof hubInclude }>;
 function toHub(
   entity: HubRow,
   calendar: StatusCalendar,
+  lives: ReadonlyMap<string, EntityLife>,
   formerSlugs: FormerSlug[],
 ) {
   return {
     ...withStatusViews(withNameViews(entity, calendar), calendar),
+    sourceRelationships: entity.sourceRelationships.map((row) => ({
+      ...relationshipCore(row, calendar, lives),
+      targetEntity: row.targetEntity,
+    })),
+    targetRelationships: entity.targetRelationships.map((row) => ({
+      ...relationshipCore(row, calendar, lives),
+      sourceEntity: row.sourceEntity,
+    })),
     formerSlugs,
     loreArticleEntities: entity.loreArticleEntities.map((link) => ({
       ...link,
@@ -223,13 +246,26 @@ export class EntitiesService {
     };
   }
 
-  /** The record page's view of an entity (see toHub), read through `db`. */
+  /**
+   * The record page's view of an entity (see toHub), read through `db`.
+   * Relationship ages count secret status changes, as the owner sees them.
+   */
   private async hubView(db: Tx, entity: HubRow) {
+    const lives = await loadEntityLives(
+      db,
+      entity.projectId,
+      relationshipEntityIds([
+        ...entity.sourceRelationships,
+        ...entity.targetRelationships,
+      ]),
+      { includeSecret: true },
+    );
     return this.withGalleryView(
       withPronounsView(
         toHub(
           entity,
           await loadStatusCalendar(db, entity.projectId),
+          lives,
           await ownerFormerSlugs(db, entity),
         ),
         await this.usesPronouns(entity.projectId, db),

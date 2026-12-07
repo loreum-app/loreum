@@ -115,8 +115,14 @@ export interface Entity {
 }
 
 export interface EntityHub extends Entity {
-  relationships: import("../relationships").Relationship[];
-  incomingRelationships: import("../relationships").Relationship[];
+  /** Relationships where this entity is the source, with the other entity. */
+  sourceRelationships: (import("../relationships").RelationshipCore & {
+    targetEntity: EntityHubRef;
+  })[];
+  /** Relationships where this entity is the target, with the other entity. */
+  targetRelationships: (import("../relationships").RelationshipCore & {
+    sourceEntity: EntityHubRef;
+  })[];
   scenes: import("../storyboard").SceneSummary[];
   loreArticles: import("../lore").LoreArticleSummary[];
   timelineEvents: import("../timeline").TimelineEvent[];
@@ -128,6 +134,14 @@ export interface EntityHub extends Entity {
    * order. Only the world's owner receives this.
    */
   formerSlugs: FormerSlug[];
+}
+
+/** The other entity of a relationship on an entity's record page. */
+export interface EntityHubRef {
+  id: string;
+  name: string;
+  slug: string;
+  type: EntityType;
 }
 
 /** A slug an entity had before a rename that still leads to it. */

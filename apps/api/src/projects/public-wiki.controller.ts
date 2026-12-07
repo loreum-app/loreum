@@ -5,7 +5,6 @@ import { PrismaService } from "../prisma/prisma.service";
 import { PublicWikiService } from "./public-wiki.service";
 import { EntityImageUrls } from "../images/entity-image-urls";
 import { withDisplayNames } from "../entities/entity-names";
-import { withTwoWayFlag } from "../relationships/relationship-view";
 import { sortChronologically, timelineMode } from "../timeline/era-calendar";
 
 const entityRef = {
@@ -68,21 +67,8 @@ export class PublicWikiController {
 
   @Get("relationships")
   @ApiOperation({ summary: "List public relationships" })
-  async listRelationships(@Param("slug") slug: string) {
-    const project = await this.projectsService.findPublicBySlug(slug);
-    const relationships = await this.prisma.relationship.findMany({
-      where: { projectId: project.id },
-      orderBy: { label: "asc" },
-      select: {
-        id: true,
-        label: true,
-        description: true,
-        targetLabel: true,
-        sourceEntity: { select: entityRef },
-        targetEntity: { select: entityRef },
-      },
-    });
-    return this.imageUrls.resolve(relationships.map(withTwoWayFlag));
+  listRelationships(@Param("slug") slug: string) {
+    return this.wiki.listRelationships(slug);
   }
 
   @Get("timeline")

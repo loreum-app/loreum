@@ -8,15 +8,45 @@ export interface RelationshipBound extends EntityNameBound {
   needsEvent: boolean;
 }
 
-export interface Relationship {
+/**
+ * Where a period falls on the world's timeline: era years in standard
+ * calendars, the world's own values in custom ones. null means open on that
+ * side, or an end that can't be placed in this calendar.
+ */
+export interface TimelinePeriod {
+  start: number | null;
+  end: number | null;
+}
+
+/** An entity's age at a moment. Wording comes from ageText in @loreum/references. */
+export interface EntityAge {
+  /** "character" reads "age N"; "organization" reads "founded N years earlier". */
+  kind: "character" | "organization";
+  /** Whole years from the entity's start to the moment, or to its end when the moment is after it. */
+  years: number;
+  /** True when the moment is after the entity's end, so the age stopped there. */
+  ended: boolean;
+  /** When ended: the end's date as the world writes dates, e.g. "4 ABY". Otherwise null. */
+  endDate: string | null;
+}
+
+/** Where an entity's existence starts and ends, from its status changes. */
+export interface EntityLife {
+  /** Position of its earliest life-start status change; null when none resolves. */
+  start: number | null;
+  /** Position of its earliest life-end change after the start; null when none. */
+  end: number | null;
+  /** The end's date as the world writes dates; null when end is null. */
+  endDate: string | null;
+}
+
+/** Fields every relationship response carries. */
+export interface RelationshipCore {
   id: string;
-  projectId: string;
-  sourceEntityId: string;
-  targetEntityId: string;
   kind: RelationshipKind;
-  /** The label read from the source side. */
+  /** The label read from the source side ("Father of"). */
   label: string;
-  /** The label read from the target side; null for a one-way relationship. */
+  /** The label read from the target side ("Son of"); null for a one-way relationship. */
   targetLabel: string | null;
   /**
    * Deprecated, read-only: true when both labels match, ignoring case. Use
@@ -24,21 +54,24 @@ export interface Relationship {
    */
   bidirectional: boolean;
   description: string | null;
-  metadata: Record<string, unknown> | null;
-  createdAt: string;
   /** Null when the relationship is open at the start. */
   start: RelationshipBound | null;
   /** Null when the relationship is open at the end. */
   end: RelationshipBound | null;
-  /**
-   * Where each end falls on the world's timeline, as the calendar's number.
-   * Null when the end is open or can't be placed in this calendar.
-   */
-  period: { start: number | null; end: number | null };
-  /** The source entity's age at the start, when it can be worked out. */
-  sourceAge: string | null;
-  /** The target entity's age at the start, when it can be worked out. */
-  targetAge: string | null;
+  /** Where each end falls on the world's timeline. */
+  period: TimelinePeriod;
+  /** The source entity's age at period.start; null when no age applies. */
+  sourceAge: EntityAge | null;
+  /** The target entity's age at period.start; null when no age applies. */
+  targetAge: EntityAge | null;
+}
+
+export interface Relationship extends RelationshipCore {
+  projectId: string;
+  sourceEntityId: string;
+  targetEntityId: string;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
   sourceEntity: {
     id: string;
     name: string;

@@ -15,11 +15,10 @@ import { AuditContext } from "../audit/audit.types";
 import { EntitiesService } from "../entities/entities.service";
 import { CreateRelationshipDto } from "./dto/create-relationship.dto";
 import { UpdateRelationshipDto } from "./dto/update-relationship.dto";
-import { loadStatusCalendar } from "../entities/entity-statuses";
 import {
   loadRelationships,
   relationshipInclude,
-  relationshipView,
+  relationshipViews,
   type RelationshipRow,
 } from "./relationship-view";
 import {
@@ -98,16 +97,34 @@ export class RelationshipsService {
         targetId: created.id,
       });
 
-      return relationshipView(created, await loadStatusCalendar(tx, projectId));
+      return this.workspaceView(tx, projectId, created);
     });
   }
 
+  /** The workspace's view of one stored relationship: secret statuses count toward ages. */
+  private async workspaceView(
+    db: Tx,
+    projectId: string,
+    row: RelationshipRow,
+  ): Promise<Relationship> {
+    const [view] = await relationshipViews(db, projectId, [row], {
+      includeSecret: true,
+    });
+    return view!;
+  }
+
   async findAllByProject(projectId: string, filters?: { entity?: string }) {
-    return loadRelationships(this.prisma, projectId, filters);
+    return loadRelationships(this.prisma, projectId, {
+      ...filters,
+      includeSecret: true,
+    });
   }
 
   async findById(projectId: string, id: string, db: Tx = this.prisma) {
-    const [relationship] = await loadRelationships(db, projectId, { id });
+    const [relationship] = await loadRelationships(db, projectId, {
+      id,
+      includeSecret: true,
+    });
     if (!relationship) {
       throw new NotFoundException("Relationship not found");
     }
@@ -198,7 +215,7 @@ export class RelationshipsService {
         before,
       });
 
-      return relationshipView(updated, await loadStatusCalendar(tx, projectId));
+      return this.workspaceView(tx, projectId, updated);
     });
   }
 

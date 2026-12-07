@@ -1,6 +1,7 @@
 import type { EntityType, FieldDefinition } from "../entity-types";
 import type { GalleryImage, ImageCrop } from "../images";
 import type { WorldCredit } from "../profiles";
+import type { RelationshipCore } from "../relationships";
 
 /*
  * Response shapes of the public wiki API (GET /worlds/:slug/...). Dates are
@@ -166,24 +167,9 @@ export interface WikiEntityArticle extends Omit<
       fieldSchema: FieldDefinition[];
     } | null;
   } | null;
-  sourceRelationships: {
-    id: string;
-    label: string;
-    description: string | null;
-    targetLabel: string | null;
-    /** Deprecated: true when both labels match, ignoring case. */
-    bidirectional: boolean;
-    targetEntity: WikiEntityRef;
-  }[];
-  targetRelationships: {
-    id: string;
-    label: string;
-    description: string | null;
-    targetLabel: string | null;
-    /** Deprecated: true when both labels match, ignoring case. */
-    bidirectional: boolean;
-    sourceEntity: WikiEntityRef;
-  }[];
+  /** Ages come from public status changes only. */
+  sourceRelationships: (RelationshipCore & { targetEntity: WikiEntityRef })[];
+  targetRelationships: (RelationshipCore & { sourceEntity: WikiEntityRef })[];
   timelineEventEntities: {
     timelineEvent: {
       id: string;
@@ -297,16 +283,11 @@ export interface WikiEra {
   sortOrder: number;
 }
 
-export interface WikiRelationship {
-  id: string;
-  label: string;
-  description: string | null;
-  targetLabel: string | null;
-  /** Deprecated: true when both labels match, ignoring case. */
-  bidirectional: boolean;
+/** A relationship on the public wiki; ages come from public status changes only. */
+export type WikiRelationship = RelationshipCore & {
   sourceEntity: WikiEntityRef;
   targetEntity: WikiEntityRef;
-}
+};
 
 export interface WikiStoryboard {
   plotlines: {

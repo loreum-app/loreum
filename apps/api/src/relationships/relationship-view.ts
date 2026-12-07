@@ -1,7 +1,8 @@
 import { sameLabel, type Period } from "@loreum/references";
-import type { Relationship } from "@loreum/types";
-import type { Prisma } from "../../generated/prisma/client";
+import type { EntityLife, Relationship, RelationshipCore } from "@loreum/types";
+import type { EntityType, Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
+import { ageAt, loadEntityLives } from "../entities/entity-life";
 import {
   loadStatusCalendar,
   type StatusCalendar,
@@ -30,7 +31,50 @@ export type RelationshipRow = Prisma.RelationshipGetPayload<{
   include: typeof relationshipInclude;
 }>;
 
-function storedBound(row: RelationshipRow, side: BoundSide): StoredBound {
+/**
+ * Prisma select for the columns relationshipCore reads. Callers add
+ * `sourceEntity` and `targetEntity` selects with at least `type`.
+ */
+export const relationshipCoreSelect = {
+  id: true,
+  kind: true,
+  label: true,
+  targetLabel: true,
+  description: true,
+  sourceEntityId: true,
+  targetEntityId: true,
+  startDate: true,
+  startDateValue: true,
+  startDetachedEventId: true,
+  endDate: true,
+  endDateValue: true,
+  endDetachedEventId: true,
+  startEvent: { select: boundEventSelect },
+  endEvent: { select: boundEventSelect },
+} as const satisfies Prisma.RelationshipSelect;
+
+/** The stored columns that place a relationship's ends. */
+type BoundColumns = Pick<
+  RelationshipRow,
+  | "startEvent"
+  | "startDate"
+  | "startDateValue"
+  | "startDetachedEventId"
+  | "endEvent"
+  | "endDate"
+  | "endDateValue"
+  | "endDetachedEventId"
+>;
+
+/** A row read with relationshipCoreSelect and both entities' types. */
+export type RelationshipCoreRow = Prisma.RelationshipGetPayload<{
+  select: typeof relationshipCoreSelect;
+}> & {
+  sourceEntity: { type: EntityType };
+  targetEntity: { type: EntityType };
+};
+
+function storedBound(row: BoundColumns, side: BoundSide): StoredBound {
   return side === "start"
     ? {
         event: row.startEvent,
@@ -47,7 +91,7 @@ function storedBound(row: RelationshipRow, side: BoundSide): StoredBound {
 }
 
 function endView(
-  row: RelationshipRow,
+  row: BoundColumns,
   side: BoundSide,
   calendar: StatusCalendar,
 ): Relationship["start"] {
@@ -65,7 +109,7 @@ function endView(
  * open, or that can't be placed in the world's calendar, is null.
  */
 export function relationshipPeriod(
-  row: RelationshipRow,
+  row: BoundColumns,
   mode: StatusCalendar["mode"],
 ): Period {
   return {
@@ -82,52 +126,89 @@ export function isTwoWay(label: string, targetLabel: string | null): boolean {
   return targetLabel !== null && sameLabel(label, targetLabel);
 }
 
-/** A row with the derived `bidirectional` flag added. */
-export function withTwoWayFlag<
-  T extends { label: string; targetLabel: string | null },
->(row: T): T & { bidirectional: boolean } {
-  return { ...row, bidirectional: isTwoWay(row.label, row.targetLabel) };
-}
-
 /**
- * The API's shape of a stored relationship. `bidirectional` is derived from
- * the labels. Ages are null until the callers that know each entity's life
- * supply them.
+ * The fields every relationship response carries. Each side's age is that
+ * entity's age at the relationship's start, from `lives` (by entity id; see
+ * loadEntityLives). Callers choose which status changes the lives count, so
+ * the public wiki passes lives without secret changes.
  */
-export function relationshipView(
-  row: RelationshipRow,
+export function relationshipCore(
+  row: RelationshipCoreRow,
   calendar: StatusCalendar,
-): Relationship {
+  lives: ReadonlyMap<string, EntityLife>,
+): RelationshipCore {
+  const period = relationshipPeriod(row, calendar.mode);
+  const ageOf = (entityId: string, type: EntityType) =>
+    ageAt(lives.get(entityId), type, period.start, calendar.mode);
   return {
     id: row.id,
-    projectId: row.projectId,
-    sourceEntityId: row.sourceEntityId,
-    targetEntityId: row.targetEntityId,
     kind: row.kind,
     label: row.label,
     targetLabel: row.targetLabel,
-    description: row.description,
-    createdAt: row.createdAt.toISOString(),
-    metadata: (row.metadata as Record<string, unknown> | null) ?? null,
     bidirectional: isTwoWay(row.label, row.targetLabel),
+    description: row.description,
     start: endView(row, "start", calendar),
     end: endView(row, "end", calendar),
-    period: relationshipPeriod(row, calendar.mode),
-    sourceAge: null,
-    targetAge: null,
+    period,
+    sourceAge: ageOf(row.sourceEntityId, row.sourceEntity.type),
+    targetAge: ageOf(row.targetEntityId, row.targetEntity.type),
+  };
+}
+
+/** The API's shape of a stored relationship (see relationshipCore). */
+export function relationshipView(
+  row: RelationshipRow,
+  calendar: StatusCalendar,
+  lives: ReadonlyMap<string, EntityLife>,
+): Relationship {
+  return {
+    ...relationshipCore(row, calendar, lives),
+    projectId: row.projectId,
+    sourceEntityId: row.sourceEntityId,
+    targetEntityId: row.targetEntityId,
+    metadata: (row.metadata as Record<string, unknown> | null) ?? null,
+    createdAt: row.createdAt.toISOString(),
     sourceEntity: row.sourceEntity,
     targetEntity: row.targetEntity,
   };
 }
 
+/** The ids of the entities on either side of these relationships. */
+export function relationshipEntityIds(
+  rows: readonly { sourceEntityId: string; targetEntityId: string }[],
+): string[] {
+  return [
+    ...new Set(rows.flatMap((r) => [r.sourceEntityId, r.targetEntityId])),
+  ];
+}
+
+/**
+ * Stored relationships as API views, with ages from the lives of the
+ * entities they connect. Secret status changes count only with
+ * `includeSecret`.
+ */
+export async function relationshipViews(
+  db: Tx,
+  projectId: string,
+  rows: readonly RelationshipRow[],
+  options: { includeSecret: boolean },
+): Promise<Relationship[]> {
+  const [calendar, lives] = await Promise.all([
+    loadStatusCalendar(db, projectId),
+    loadEntityLives(db, projectId, relationshipEntityIds(rows), options),
+  ]);
+  return rows.map((row) => relationshipView(row, calendar, lives));
+}
+
 /**
  * A world's relationships as API views, newest first. `entity` keeps those
- * touching one entity (by slug); `id` keeps one relationship.
+ * touching one entity (by slug); `id` keeps one relationship. Secret status
+ * changes count toward ages only with `includeSecret`.
  */
 export async function loadRelationships(
   db: Tx,
   projectId: string,
-  options: { entity?: string; id?: string } = {},
+  options: { includeSecret: boolean; entity?: string; id?: string },
 ): Promise<Relationship[]> {
   const where: Prisma.RelationshipWhereInput = { projectId };
   if (options.id) where.id = options.id;
@@ -137,13 +218,12 @@ export async function loadRelationships(
       { targetEntity: { slug: options.entity } },
     ];
   }
-  const [rows, calendar] = await Promise.all([
-    db.relationship.findMany({
-      where,
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      include: relationshipInclude,
-    }),
-    loadStatusCalendar(db, projectId),
-  ]);
-  return rows.map((row) => relationshipView(row, calendar));
+  const rows = await db.relationship.findMany({
+    where,
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    include: relationshipInclude,
+  });
+  return relationshipViews(db, projectId, rows, {
+    includeSecret: options.includeSecret,
+  });
 }

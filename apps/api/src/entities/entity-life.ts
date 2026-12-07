@@ -1,0 +1,104 @@
+import { ageAtPosition, lifeLabelKind } from "@loreum/references";
+import type { EntityAge, EntityLife } from "@loreum/types";
+import type { EntityType } from "../../generated/prisma/client";
+import type { Tx } from "../audit/record-snapshot";
+import type { TimelineMode } from "../timeline/era-calendar";
+import {
+  dateLabel,
+  entityStatusesInclude,
+  inTimelineOrder,
+  loadStatusCalendar,
+  statusPosition,
+  type EntityStatusRow,
+  type StatusCalendar,
+} from "./entity-statuses";
+
+/*
+ * Where an entity's existence starts and ends, read from its status changes
+ * (see lifeLabelKind for the labels), and its age at a moment. Only changes
+ * that resolve to a timeline position count.
+ */
+
+/**
+ * An entity's life from its status changes: the earliest change with a
+ * life-start label, and the first change with a life-end label after it in
+ * timeline order. End changes before the start are ignored.
+ */
+export function lifeOf(
+  rows: readonly EntityStatusRow[],
+  calendar: StatusCalendar,
+): EntityLife {
+  let start: number | null = null;
+  for (const row of inTimelineOrder(rows, calendar.mode)) {
+    const at = statusPosition(row, calendar.mode);
+    if (at === null) continue;
+    const kind = lifeLabelKind(row.status);
+    if (start === null) {
+      if (kind === "start") start = at;
+    } else if (kind === "end") {
+      const endDate = row.event
+        ? dateLabel(row.event.date, row.event.dateValue, calendar)
+        : dateLabel(row.date, row.dateValue, calendar);
+      return { start, end: at, endDate };
+    }
+  }
+  return { start, end: null, endDate: null };
+}
+
+/**
+ * The lives of a world's entities by entity id, from all of the world's
+ * entities or the ones listed. Secret status changes count only with
+ * `includeSecret`, which the public wiki never sets. Entities without status
+ * changes are left out of the map.
+ */
+export async function loadEntityLives(
+  db: Tx,
+  projectId: string,
+  entityIds: readonly string[] | "all",
+  options: { includeSecret: boolean },
+): Promise<Map<string, EntityLife>> {
+  const lives = new Map<string, EntityLife>();
+  if (entityIds !== "all" && entityIds.length === 0) return lives;
+  const [rows, calendar] = await Promise.all([
+    db.entityStatus.findMany({
+      where: {
+        entity: { projectId },
+        ...(entityIds !== "all" && { entityId: { in: [...entityIds] } }),
+        ...(!options.includeSecret && { secret: false }),
+      },
+      include: entityStatusesInclude.include,
+    }),
+    loadStatusCalendar(db, projectId),
+  ]);
+  const byEntity = new Map<string, EntityStatusRow[]>();
+  for (const row of rows) {
+    const entityRows = byEntity.get(row.entityId);
+    if (entityRows) entityRows.push(row);
+    else byEntity.set(row.entityId, [row]);
+  }
+  for (const [entityId, entityRows] of byEntity) {
+    lives.set(entityId, lifeOf(entityRows, calendar));
+  }
+  return lives;
+}
+
+function ageKind(type: EntityType): EntityAge["kind"] | null {
+  if (type === "CHARACTER") return "character";
+  if (type === "ORGANIZATION") return "organization";
+  return null;
+}
+
+/**
+ * An entity's age at position `at`, or null when none applies: the entity is
+ * not a character or organization, it has no life start, `at` is open or
+ * before the start. After the life's end the age stops at the end.
+ */
+export function ageAt(
+  life: EntityLife | undefined,
+  entityType: EntityType,
+  at: number | null,
+  mode: TimelineMode,
+): EntityAge | null {
+  if (!life || at === null) return null;
+  return ageAtPosition(life, ageKind(entityType), at, mode);
+}

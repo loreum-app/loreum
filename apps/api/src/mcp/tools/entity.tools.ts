@@ -12,7 +12,7 @@ import {
   MAX_STATUS_LENGTH,
 } from "../../entities/entity-statuses";
 import { auditContextFromMcp } from "../../audit/audit.types";
-import { isTwoWay } from "../../relationships/relationship-view";
+import { relationshipFromSide } from "./entity-relationships";
 import {
   ToolRegistrar,
   periodBound,
@@ -325,7 +325,7 @@ export function registerEntityTools(
     {
       title: "Get entity",
       description:
-        "Everything about one entity: all text fields (including secrets and notes), other names (names: name, secret, and the start and end of the period each holds for, as an event or a date), status changes in timeline order (statuses: id, status, secret, eventId, eventName, eventDate, and needsEvent, which is true when the change's event was deleted and eventDate is the date it kept), relationships in both directions, timeline events it appears in, linked lore articles, tags, organization membership, and its image gallery (gallery: imageId, url, label, caption, position, isProfile, crop, and size per image in display order, for the gallery tools; imageUrl is the profile image's url; image URLs of private worlds need the owner's session or an API key to open). fieldValues lists its custom or item type field values in display order with label, section, unit, a readable display string, and the entity an entity_ref points at; retired: true marks a value whose field was removed from the schema. A slug the entity had before a rename, or the slug form of an other name no other entity has, also finds it; slug in the result is the current one. formerSlugs lists the old slugs that still lead to this entity, each with the name it had then and public, which is true when the public wiki follows the slug too; it does not while that name is one of the entity's secret names.",
+        "Everything about one entity: all text fields (including secrets and notes), other names (names: name, secret, and the start and end of the period each holds for, as an event or a date), status changes in timeline order (statuses: id, status, secret, eventId, eventName, eventDate, and needsEvent, which is true when the change's event was deleted and eventDate is the date it kept), relationships in both directions read from this entity's side (relationships: id, kind, direction, label for this entity's side, which is null on the target side of a one-way relationship, otherSideLabel, the deprecated bidirectional, description, start, end, period, age with ageText for this entity's age at the start when it is a character or organization with a life start such as Born or Founded, and other), timeline events it appears in, linked lore articles, tags, organization membership, and its image gallery (gallery: imageId, url, label, caption, position, isProfile, crop, and size per image in display order, for the gallery tools; imageUrl is the profile image's url; image URLs of private worlds need the owner's session or an API key to open). fieldValues lists its custom or item type field values in display order with label, section, unit, a readable display string, and the entity an entity_ref points at; retired: true marks a value whose field was removed from the schema. A slug the entity had before a rename, or the slug form of an other name no other entity has, also finds it; slug in the result is the current one. formerSlugs lists the old slugs that still lead to this entity, each with the name it had then and public, which is true when the public wiki follows the slug too; it does not while that name is one of the entity's secret names.",
       access: "read",
       linkedFrom: "Entity",
       input: z.object({ entitySlug: slugArg("entity") }),
@@ -346,22 +346,12 @@ export function registerEntityTools(
           ...rest,
           tags: entityTags.map((t) => t.tag.name),
           relationships: [
-            ...sourceRelationships.map((r) => ({
-              id: r.id,
-              direction: "outgoing",
-              label: r.label,
-              description: r.description,
-              bidirectional: isTwoWay(r.label, r.targetLabel),
-              other: r.targetEntity,
-            })),
-            ...targetRelationships.map((r) => ({
-              id: r.id,
-              direction: "incoming",
-              label: r.label,
-              description: r.description,
-              bidirectional: isTwoWay(r.label, r.targetLabel),
-              other: r.sourceEntity,
-            })),
+            ...sourceRelationships.map(({ targetEntity, ...r }) =>
+              relationshipFromSide(r, "source", targetEntity),
+            ),
+            ...targetRelationships.map(({ sourceEntity, ...r }) =>
+              relationshipFromSide(r, "target", sourceEntity),
+            ),
           ],
           timelineEvents: timelineEventEntities.map((t) => ({
             ...t.timelineEvent,
