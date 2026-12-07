@@ -323,7 +323,7 @@ describe("Relationships (integration)", () => {
     }).expect(400);
 
     expect(res.body.message).toBe(
-      "The period of this relationship ends before it starts.",
+      'The period of the relationship "Mentor of" ends before it starts.',
     );
   });
 

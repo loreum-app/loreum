@@ -162,6 +162,33 @@ describe("describeEntry", () => {
   });
 
   describe("field changes", () => {
+    it("states a relationship's period change as one Period field", () => {
+      const fatherOf = {
+        label: "Father of",
+        sourceEntity: "Anakin Skywalker",
+        targetEntity: "Luke Skywalker",
+        period: null,
+      };
+      expect(
+        describeEntry(
+          update("Relationship", fatherOf, {
+            ...fatherOf,
+            period: "from Battle of Yavin to 0004-05-01",
+          }),
+          noContext,
+        ).changes,
+      ).toEqual([
+        {
+          kind: "value",
+          field: "period",
+          label: "Period",
+          summary: "Set Period to from Battle of Yavin to 0004-05-01",
+          before: null,
+          after: "from Battle of Yavin to 0004-05-01",
+        },
+      ]);
+    });
+
     it("states a select field's change with its option labels", () => {
       expect(
         describeEntry(

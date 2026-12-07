@@ -340,28 +340,39 @@ export class TimelineService {
         "delete",
       );
 
-      // Entity names whose period starts or ends at this event keep its
-      // date, so the period stays where it was, and the delete then sets
-      // their foreign keys to null. Each bound also records the event it
-      // lost as its detached event id. Undoing the delete (relinkDetached in
-      // audit/record-snapshot.ts) links every bound still marked with this
-      // event again, and the copied dates are ignored once more; a bound the
-      // author moved or linked elsewhere has lost the marker and stays.
+      // Entity names and relationships whose period starts or ends at this
+      // event keep its date, so the period stays where it was, and the
+      // delete then sets their foreign keys to null. Each bound also records
+      // the event it lost as its detached event id. Undoing the delete
+      // (relinkDetached in audit/record-snapshot.ts) links every bound still
+      // marked with this event again, and the copied dates are ignored once
+      // more; a bound the author moved or linked elsewhere has lost the
+      // marker and stays.
+      const keptStart = {
+        startDate: event.date,
+        startDateValue: event.dateValue,
+        startDetachedEventId: event.id,
+      };
+      const keptEnd = {
+        endDate: event.endDate ?? event.date,
+        endDateValue: event.endDateValue ?? event.dateValue,
+        endDetachedEventId: event.id,
+      };
       await tx.entityName.updateMany({
         where: { startEventId: event.id },
-        data: {
-          startDate: event.date,
-          startDateValue: event.dateValue,
-          startDetachedEventId: event.id,
-        },
+        data: keptStart,
       });
       await tx.entityName.updateMany({
         where: { endEventId: event.id },
-        data: {
-          endDate: event.endDate ?? event.date,
-          endDateValue: event.endDateValue ?? event.dateValue,
-          endDetachedEventId: event.id,
-        },
+        data: keptEnd,
+      });
+      await tx.relationship.updateMany({
+        where: { startEventId: event.id },
+        data: keptStart,
+      });
+      await tx.relationship.updateMany({
+        where: { endEventId: event.id },
+        data: keptEnd,
       });
 
       // Status changes at this event keep its start date in the same way and

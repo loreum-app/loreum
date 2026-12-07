@@ -223,6 +223,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     targetEntity: ref("To", "entity"),
     kind: short("Kind", RELATIONSHIP_KIND),
     targetLabel: short("Label (other side)"),
+    period: short("Period"),
     // Views recorded before 0.9.0 still carry the old flag.
     bidirectional: { type: "boolean", label: "Two-way" },
     description: long("Description"),

@@ -13,7 +13,7 @@ import {
   relationshipInclude,
   relationshipView,
 } from "./relationship-view";
-import { prepareLabels, preparePeriod } from "./relationship-writes";
+import { prepareBounds, prepareLabels } from "./relationship-writes";
 
 @Injectable()
 export class RelationshipsService {
@@ -41,8 +41,7 @@ export class RelationshipsService {
       );
 
       const { label, targetLabel } = prepareLabels(dto);
-      const calendar = await loadStatusCalendar(tx, projectId);
-      const period = await preparePeriod(tx, projectId, dto, calendar);
+      const bounds = await prepareBounds(tx, projectId, label, dto, null);
 
       const created = await tx.relationship.create({
         data: {
@@ -56,7 +55,7 @@ export class RelationshipsService {
           ...(dto.metadata && {
             metadata: dto.metadata as Prisma.InputJsonValue,
           }),
-          ...period,
+          ...bounds.columns,
         },
         include: relationshipInclude,
       });
@@ -68,7 +67,7 @@ export class RelationshipsService {
         targetId: created.id,
       });
 
-      return relationshipView(created, calendar);
+      return relationshipView(created, await loadStatusCalendar(tx, projectId));
     });
   }
 
@@ -110,10 +109,17 @@ export class RelationshipsService {
         "update",
       );
 
-      const calendar = await loadStatusCalendar(tx, projectId);
+      const labels = prepareLabels(dto, relationship);
+      const bounds = await prepareBounds(
+        tx,
+        projectId,
+        labels.label,
+        dto,
+        relationship,
+      );
       const data: Prisma.RelationshipUncheckedUpdateInput = {
-        ...prepareLabels(dto, relationship),
-        ...(await preparePeriod(tx, projectId, dto, calendar, relationship)),
+        ...labels,
+        ...bounds.columns,
       };
       if (dto.kind !== undefined) data.kind = dto.kind;
       if (dto.description !== undefined) data.description = dto.description;
@@ -134,7 +140,7 @@ export class RelationshipsService {
         before,
       });
 
-      return relationshipView(updated, calendar);
+      return relationshipView(updated, await loadStatusCalendar(tx, projectId));
     });
   }
 

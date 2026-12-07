@@ -1,7 +1,7 @@
 import { BadRequestException } from "@nestjs/common";
 import type { EntityNameBoundInput } from "@loreum/types";
 import type { Tx } from "../audit/record-snapshot";
-import type { StatusCalendar } from "../entities/entity-statuses";
+import { loadStatusCalendar } from "../entities/entity-statuses";
 import {
   assertPeriodOrder,
   boundPosition,
@@ -14,12 +14,6 @@ import {
 import type { RelationshipRow } from "./relationship-view";
 
 const MAX_LABEL_LENGTH = 100;
-
-const EMPTY_BOUND: Omit<CheckedBound, "position"> = {
-  eventId: null,
-  date: null,
-  dateValue: null,
-};
 
 interface LabelInput {
   label?: string;
@@ -79,13 +73,28 @@ export function prepareLabels(
   return { label, targetLabel };
 }
 
-interface PeriodInput {
+interface BoundsInput {
   start?: EntityNameBoundInput | null;
   end?: EntityNameBoundInput | null;
 }
 
-/** The columns of a relationship's period, in the form to store. */
-export interface PeriodColumns {
+/** The stored bounds of a relationship, with the events its ends name. */
+export type StoredRelationshipBounds = Pick<
+  RelationshipRow,
+  | "startEvent"
+  | "startEventId"
+  | "startDate"
+  | "startDateValue"
+  | "startDetachedEventId"
+  | "endEvent"
+  | "endEventId"
+  | "endDate"
+  | "endDateValue"
+  | "endDetachedEventId"
+>;
+
+/** The columns of a relationship's bounds, in the form to store. */
+export interface RelationshipBoundColumns {
   startEventId: string | null;
   startDate: string | null;
   startDateValue: number | null;
@@ -96,57 +105,75 @@ export interface PeriodColumns {
   endDetachedEventId: string | null;
 }
 
+export interface RelationshipBoundData {
+  columns: RelationshipBoundColumns;
+  /**
+   * Where the period starts and ends on the timeline, null for an open end.
+   * A stored end that can't be placed in the world's calendar counts as open.
+   */
+  period: { start: number | null; end: number | null };
+}
+
+interface PreparedSide {
+  eventId: string | null;
+  date: string | null;
+  dateValue: number | null;
+  detachedEventId: string | null;
+  position: number | null;
+}
+
 /**
- * The period columns for a write. A side the request leaves out keeps what is
- * stored; a side it sends is checked (see checkBound) and replaces it. A side
- * that stays at the same place keeps the event it lost to a delete. The
- * period may not end before it starts.
+ * The bounds to store for a write to the relationship labelled
+ * `subjectLabel`. A side the request leaves undefined keeps the stored bound;
+ * null opens it; a bound it sends is checked (see checkBound) and replaces
+ * it. A side that stays at the same place keeps the event it lost to a
+ * delete. Throws BadRequestException when a bound is invalid or the period
+ * ends before it starts.
  */
-export async function preparePeriod(
+export async function prepareBounds(
   db: Tx,
   projectId: string,
-  input: PeriodInput,
-  calendar: StatusCalendar,
-  stored?: RelationshipRow,
-): Promise<PeriodColumns> {
-  const eventsById = await loadBoundEvents(db, projectId, [
-    input.start,
-    input.end,
+  subjectLabel: string,
+  input: BoundsInput,
+  stored: StoredRelationshipBounds | null,
+): Promise<RelationshipBoundData> {
+  const [calendar, eventsById] = await Promise.all([
+    loadStatusCalendar(db, projectId),
+    loadBoundEvents(db, projectId, [input.start, input.end]),
   ]);
-  const subject = "this relationship";
+  const subject = `the relationship "${subjectLabel}"`;
 
-  const side = (which: BoundSide) => {
-    const columns = (row: RelationshipRow) => ({
-      eventId: row[`${which}EventId`],
-      date: row[`${which}Date`],
-      dateValue: row[`${which}DateValue`],
-    });
-    const sent = input[which];
+  const prepareSide = (side: BoundSide): PreparedSide => {
+    const before = stored && {
+      eventId: stored[`${side}EventId`],
+      date: stored[`${side}Date`],
+      dateValue: stored[`${side}DateValue`],
+    };
+    const sent = input[side];
     if (sent === undefined) {
-      const kept = stored ? columns(stored) : null;
-      const position =
-        stored &&
-        boundPosition(
-          {
-            event: stored[`${which}Event`],
-            date: stored[`${which}Date`],
-            dateValue: stored[`${which}DateValue`],
-            detachedEventId: stored[`${which}DetachedEventId`],
-          },
-          which,
-          calendar.mode,
-        );
+      const position = stored
+        ? boundPosition(
+            {
+              event: stored[`${side}Event`],
+              date: stored[`${side}Date`],
+              dateValue: stored[`${side}DateValue`],
+              detachedEventId: stored[`${side}DetachedEventId`],
+            },
+            side,
+            calendar.mode,
+          )
+        : null;
       return {
-        eventId: kept?.eventId ?? null,
-        date: kept?.date ?? null,
-        dateValue: kept?.dateValue ?? null,
-        detachedEventId: stored?.[`${which}DetachedEventId`] ?? null,
-        position: typeof position === "number" ? position : null,
+        eventId: before?.eventId ?? null,
+        date: before?.date ?? null,
+        dateValue: before?.dateValue ?? null,
+        detachedEventId: stored?.[`${side}DetachedEventId`] ?? null,
+        position: position ?? null,
       };
     }
     const checked = checkBound(
       sent,
-      which,
+      side,
       subject,
       calendar.mode,
       calendar.labels,
@@ -161,32 +188,39 @@ export async function preparePeriod(
       ...after,
       detachedEventId: keptDetachment(
         calendar.mode,
-        stored && {
-          marker: stored[`${which}DetachedEventId`],
-          ...columns(stored),
-        },
+        stored && before
+          ? { marker: stored[`${side}DetachedEventId`], ...before }
+          : undefined,
         after,
       ),
       position: checked?.position ?? null,
     };
   };
 
-  const start = side("start");
-  const end = side("end");
-  const placed = (bound: { position: number | null }) =>
-    bound.position === null
+  const start = prepareSide("start");
+  const end = prepareSide("end");
+  const placed = (side: PreparedSide): CheckedBound | null =>
+    side.position === null
       ? null
-      : { ...EMPTY_BOUND, position: bound.position };
+      : {
+          eventId: side.eventId,
+          date: side.date,
+          dateValue: side.dateValue,
+          position: side.position,
+        };
   assertPeriodOrder(placed(start), placed(end), subject);
 
   return {
-    startEventId: start.eventId,
-    startDate: start.date,
-    startDateValue: start.dateValue,
-    startDetachedEventId: start.detachedEventId,
-    endEventId: end.eventId,
-    endDate: end.date,
-    endDateValue: end.dateValue,
-    endDetachedEventId: end.detachedEventId,
+    columns: {
+      startEventId: start.eventId,
+      startDate: start.date,
+      startDateValue: start.dateValue,
+      startDetachedEventId: start.detachedEventId,
+      endEventId: end.eventId,
+      endDate: end.date,
+      endDateValue: end.dateValue,
+      endDetachedEventId: end.detachedEventId,
+    },
+    period: { start: start.position, end: end.position },
   };
 }
