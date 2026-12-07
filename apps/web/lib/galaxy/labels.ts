@@ -21,7 +21,8 @@ export const EDGE_LABEL_STOPS = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74];
 /**
  * Labels in the order they claim screen space: the focus, its connections, the
  * hovered entity, then everything else. Within each group the entity with more
- * relationships comes first, and equal counts keep their input order.
+ * relationships comes first, then by name and id when `nameOf` is given, and
+ * otherwise in input order.
  */
 export function orderLabelCandidates(
   ids: string[],
@@ -30,6 +31,8 @@ export function orderLabelCandidates(
     connectionIds: Set<string>;
     hoverId: string | null;
     degree: Map<string, number>;
+    /** Breaks ties between equal counts, as byConnections does; without it ties keep input order. */
+    nameOf?: (id: string) => string;
   },
 ): string[] {
   const group = (id: string) =>
@@ -46,6 +49,10 @@ export function orderLabelCandidates(
       (a, b) =>
         group(a.id) - group(b.id) ||
         (ctx.degree.get(b.id) ?? 0) - (ctx.degree.get(a.id) ?? 0) ||
+        (ctx.nameOf
+          ? ctx.nameOf(a.id).localeCompare(ctx.nameOf(b.id)) ||
+            a.id.localeCompare(b.id)
+          : 0) ||
         a.index - b.index,
     )
     .map(({ id }) => id);
@@ -75,12 +82,23 @@ const CELL_SIZE = 64;
 class BoxGrid {
   private readonly cells = new Map<string, LabelBox[]>();
 
+  private readonly lastX: number;
+  private readonly lastY: number;
+
+  constructor(viewport: Viewport) {
+    this.lastX = Math.floor(viewport.width / CELL_SIZE);
+    this.lastY = Math.floor(viewport.height / CELL_SIZE);
+  }
+
+  /** Cells a box covers, clipped to the viewport so an oversized box can't fill the map. */
   private cellRange(box: LabelBox) {
+    const clip = (cell: number, last: number) =>
+      Math.min(Math.max(cell, 0), last);
     return {
-      x0: Math.floor(box.x / CELL_SIZE),
-      x1: Math.floor((box.x + box.width) / CELL_SIZE),
-      y0: Math.floor(box.y / CELL_SIZE),
-      y1: Math.floor((box.y + box.height) / CELL_SIZE),
+      x0: clip(Math.floor(box.x / CELL_SIZE), this.lastX),
+      x1: clip(Math.floor((box.x + box.width) / CELL_SIZE), this.lastX),
+      y0: clip(Math.floor(box.y / CELL_SIZE), this.lastY),
+      y1: clip(Math.floor((box.y + box.height) / CELL_SIZE), this.lastY),
     };
   }
 
@@ -119,7 +137,7 @@ export function placeLabels(
   viewport: Viewport,
   placed: LabelBox[] = [],
 ): LabelBox[] {
-  const grid = new BoxGrid();
+  const grid = new BoxGrid(viewport);
   for (const box of placed) grid.add(box);
   const kept: LabelBox[] = [];
   for (const box of ordered) {
@@ -133,18 +151,21 @@ export function placeLabels(
 /**
  * Finds the first stop along a relationship line where a label of the given
  * size, centered on that point, clears every placed box and touches the
- * viewport. Returns the center, or null when no stop is clear.
+ * viewport. Returns the center and the placed box, or null when no stop is
+ * clear. Call it after the node labels are placed, then append the returned
+ * box to `placed` before the next edge label so edge labels avoid each other
+ * and the node labels.
  */
 export function placeEdgeLabel(
   pointAt: (t: number) => { x: number; y: number },
   size: { width: number; height: number },
   placed: LabelBox[],
   viewport: Viewport,
-): { x: number; y: number } | null {
+): { x: number; y: number; box: LabelBox } | null {
   for (const t of EDGE_LABEL_STOPS) {
     const center = pointAt(t);
     const box: LabelBox = {
-      id: "",
+      id: "edge-label",
       x: center.x - size.width / 2,
       y: center.y - size.height / 2,
       width: size.width,
@@ -154,7 +175,7 @@ export function placeEdgeLabel(
       intersectsViewport(box, viewport) &&
       !placed.some((other) => overlaps(box, other))
     ) {
-      return center;
+      return { ...center, box };
     }
   }
   return null;

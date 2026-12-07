@@ -54,6 +54,28 @@ describe("orderLabelCandidates", () => {
   });
 });
 
+describe("orderLabelCandidates ties", () => {
+  it("orders equal connection counts by name, then id, whatever the input order", () => {
+    const names = new Map([
+      ["x", "Zed"],
+      ["y", "Amy"],
+      ["z", "Amy"],
+    ]);
+    const ctx = {
+      focusId: null,
+      connectionIds: new Set<string>(),
+      hoverId: null,
+      degree: new Map([
+        ["x", 1],
+        ["y", 1],
+        ["z", 1],
+      ]),
+      nameOf: (id: string) => names.get(id)!,
+    };
+    expect(orderLabelCandidates(["x", "z", "y"], ctx)).toEqual(["y", "z", "x"]);
+  });
+});
+
 describe("placeLabels", () => {
   it("hides a label whose box overlaps one already placed, and labels outside the viewport", () => {
     const boxes = [
@@ -86,13 +108,23 @@ describe("placeLabels", () => {
     expect(placeLabels(boxes, vp).map((b) => b.id)).toEqual(["wide", "clear"]);
   });
 
+  it("hides boxes wholly above or left of the viewport", () => {
+    const boxes = [box("above", 10, -20), box("left", -150, 10)];
+    expect(placeLabels(boxes, vp)).toEqual([]);
+  });
+
+  it("hides a box straddling the left edge that overlaps its neighbor", () => {
+    const boxes = [box("a", -30, 10), box("b", 20, 12)];
+    expect(placeLabels(boxes, vp).map((b) => b.id)).toEqual(["a"]);
+  });
+
   it("keeps a label that is partly inside the viewport", () => {
     expect(placeLabels([box("edge", 950, 10)], vp).map((b) => b.id)).toEqual([
       "edge",
     ]);
   });
 
-  it("places 500 labels without comparing every pair", () => {
+  it("smoke test: places 500 labels within a generous time budget", () => {
     const boxes = Array.from({ length: 500 }, (_, i) =>
       box(`n${i}`, (i * 37) % 900, (i * 53) % 780),
     );
@@ -106,10 +138,33 @@ describe("placeEdgeLabel", () => {
   const line = (t: number) => ({ x: 100 + t * 400, y: 300 });
   const size = { width: 60, height: 14 };
 
+  it("moves to the next stop when the 0.42 stop is also blocked", () => {
+    const blocked = [box("a", 300, 292, 1, 16), box("b", 240, 292, 20, 16)];
+    expect(placeEdgeLabel(line, size, blocked, vp)?.x).toBe(332);
+  });
+
+  it("rejects stops that fall outside the viewport", () => {
+    const offscreen = (t: number) => ({ x: t * 400 - 1000, y: 300 });
+    expect(placeEdgeLabel(offscreen, size, [], vp)).toBeNull();
+  });
+
+  it("moves an edge label off a placed node label and returns its box", () => {
+    const nodes = placeLabels([box("node", 270, 292, 60, 16)], vp);
+    expect(placeEdgeLabel(line, size, nodes, vp)).toEqual({
+      x: 236,
+      y: 300,
+      box: { id: "edge-label", x: 206, y: 293, width: 60, height: 14 },
+    });
+  });
+
   it("slides a relationship label along its line until it clears placed labels", () => {
     expect(
       placeEdgeLabel(line, size, [box("mid", 300, 292, 40, 16)], vp),
-    ).toEqual({ x: 268, y: 300 });
+    ).toEqual({
+      x: 268,
+      y: 300,
+      box: { id: "edge-label", x: 238, y: 293, width: 60, height: 14 },
+    });
   });
 
   it("hides a relationship label that clears nothing along its line", () => {
