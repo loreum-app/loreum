@@ -261,3 +261,5 @@ export function snippetAround(
   return `${from > 0 ? "…" : ""}${body}${to < text.length ? "…" : ""}`;
 }
 export { countWords } from "./word-count";
+export * from "./relationship-labels";
+export * from "./entity-life";
