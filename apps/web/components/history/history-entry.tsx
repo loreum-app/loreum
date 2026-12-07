@@ -190,17 +190,14 @@ export function TextDiff({ before, after }: { before: string; after: string }) {
     <p className="max-h-80 overflow-y-auto whitespace-pre-wrap break-words rounded-md border bg-muted/30 p-2 text-xs leading-relaxed">
       {parts.map((part, i) =>
         part.removed ? (
-          <del
-            key={i}
-            className="bg-red-100 text-red-900 dark:bg-red-950/60 dark:text-red-200"
-          >
+          <del key={i} className="bg-diff-removed text-diff-removed-foreground">
             <span className="sr-only">removed: </span>
             {part.value}
           </del>
         ) : part.added ? (
           <ins
             key={i}
-            className="bg-green-100 text-green-900 no-underline dark:bg-green-950/60 dark:text-green-200"
+            className="bg-diff-added text-diff-added-foreground no-underline"
           >
             <span className="sr-only">added: </span>
             {part.value}

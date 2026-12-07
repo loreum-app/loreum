@@ -54,6 +54,10 @@
   --signal-text: oklch(0.565 0.141 54);
   --link: oklch(0.56 0.134 58);
   --warning: oklch(0.52 0.12 60);
+  --diff-added: oklch(0.962 0.044 156.743);
+  --diff-added-foreground: oklch(0.393 0.095 152.535);
+  --diff-removed: oklch(0.936 0.032 17.717);
+  --diff-removed-foreground: oklch(0.396 0.141 25.723);
   --chart-1: oklch(0.66 0.16 54);
   --chart-2: oklch(0.55 0.1 205);
   --chart-3: oklch(0.55 0.12 150);
@@ -108,6 +112,10 @@
   --signal-text: oklch(0.76 0.15 58);
   --link: oklch(0.76 0.15 58);
   --warning: oklch(0.82 0.15 80);
+  --diff-added: oklch(0.266 0.065 152.934 / 60%);
+  --diff-added-foreground: oklch(0.925 0.084 155.995);
+  --diff-removed: oklch(0.258 0.092 26.042 / 60%);
+  --diff-removed-foreground: oklch(0.885 0.062 18.334);
   --chart-1: oklch(0.76 0.15 58);
   --chart-2: oklch(0.75 0.11 205);
   --chart-3: oklch(0.74 0.12 150);
@@ -149,6 +157,10 @@
   --signal-text: #2e60ee;
   --link: #14181f;
   --warning: #8a5a00;
+  --diff-added: oklch(0.962 0.044 156.743);
+  --diff-added-foreground: oklch(0.393 0.095 152.535);
+  --diff-removed: oklch(0.936 0.032 17.717);
+  --diff-removed-foreground: oklch(0.396 0.141 25.723);
   --chart-1: #2e60ee;
   --chart-2: #0f9d76;
   --chart-3: #e67505;
@@ -200,6 +212,10 @@
   --signal-text: #6f95ff;
   --link: #eef0f3;
   --warning: #f5b83d;
+  --diff-added: oklch(0.266 0.065 152.934 / 60%);
+  --diff-added-foreground: oklch(0.925 0.084 155.995);
+  --diff-removed: oklch(0.258 0.092 26.042 / 60%);
+  --diff-removed-foreground: oklch(0.885 0.062 18.334);
   --chart-1: #6f95ff;
   --chart-2: #2fc79a;
   --chart-3: #ff9a40;
@@ -242,6 +258,10 @@
   --signal-text: #8e1b1b;
   --link: #8e1b1b;
   --warning: #7a4a0c;
+  --diff-added: rgb(63 107 58 / 18%);
+  --diff-added-foreground: #2a4a26;
+  --diff-removed: rgb(158 39 23 / 16%);
+  --diff-removed-foreground: #6b1a0f;
   --chart-1: #8e1b1b;
   --chart-2: #3f6b3a;
   --chart-3: #2b4a7d;
@@ -294,6 +314,10 @@
   --signal-text: #59f0c8;
   --link: #59f0c8;
   --warning: #ffc94a;
+  --diff-added: rgb(89 240 200 / 14%);
+  --diff-added-foreground: #a8f7e2;
+  --diff-removed: rgb(255 111 134 / 16%);
+  --diff-removed-foreground: #ffb3c0;
   --chart-1: #59f0c8;
   --chart-2: #7aa7ff;
   --chart-3: #ffc94a;
@@ -338,57 +362,112 @@ html[data-mode-lock] [data-mode-switch] {
  * on the theme attribute, so components carry no theme names. These rules
  * are unlayered, so they override Tailwind utilities on the same element.
  * Loreum has none: its brackets and glow come from its token values.
+ *
+ * The nearest theme wins. Each target carries a guard,
+ * :not([data-project-theme="X"] [data-project-theme]:not([data-project-theme="X"]) *),
+ * which skips anything inside a different theme nested in theme X, such as a
+ * Loreum preview in the theme picker on a Fantasy page. @scope would say this
+ * directly, but the app supports browsers without it. The guard also gives
+ * every rule the specificity of four attribute or class selectors, so a touch
+ * outranks component stylesheets that load later, such as markdown.css and
+ * wiki-prose.css styling hr.
  */
 
 /* Flat */
-[data-project-theme="flat"] [data-slot="signal-corner"] {
+[data-project-theme="flat"]
+  [data-slot="signal-corner"]:not(
+    [data-project-theme="flat"]
+      [data-project-theme]:not([data-project-theme="flat"])
+      *
+  ) {
   display: none;
 }
 
-[data-project-theme="flat"] .eyebrow {
+[data-project-theme="flat"]
+  .eyebrow:not(
+    [data-project-theme="flat"]
+      [data-project-theme]:not([data-project-theme="flat"])
+      *
+  ) {
   text-transform: none;
   letter-spacing: 0.02em;
-  font: 600 0.75rem var(--font-sans);
+  /* The shorthand resets line-height, so it restates the eyebrow's 1rem. */
+  font: 600 0.75rem/1rem var(--font-sans);
 }
 
 /* Fantasy */
-[data-project-theme="fantasy"] [data-slot="signal-corner"] {
+[data-project-theme="fantasy"]
+  [data-slot="signal-corner"]:not(
+    [data-project-theme="fantasy"]
+      [data-project-theme]:not([data-project-theme="fantasy"])
+      *
+  ) {
   display: none;
 }
 
-/* A drop cap on the first paragraph of an article. */
-[data-project-theme="fantasy"] .wiki-prose > p:first-of-type::first-letter {
+/* A drop cap on the first paragraph of a lore article. */
+[data-project-theme="fantasy"]
+  .wiki-article
+  > p:first-of-type:not(
+    [data-project-theme="fantasy"]
+      [data-project-theme]:not([data-project-theme="fantasy"])
+      *
+  )::first-letter {
   float: left;
   font: 700 2.6em/0.8 var(--font-heading);
   margin: 4px 6px 0 0;
   color: var(--primary);
 }
 
-/* Ink rules. The .wiki-prose selector outranks wiki-prose.css, which sets the
-   rule's color and loads after this file. */
-[data-project-theme="fantasy"] hr,
-[data-project-theme="fantasy"] .wiki-prose hr {
+/* Ink rules. */
+[data-project-theme="fantasy"]
+  hr:not(
+    [data-project-theme="fantasy"]
+      [data-project-theme]:not([data-project-theme="fantasy"])
+      *
+  ) {
   border-top: 3px double var(--input);
 }
 
-[data-project-theme="fantasy"] .wiki-article h2 {
+[data-project-theme="fantasy"]
+  .wiki-article
+  h2:not(
+    [data-project-theme="fantasy"]
+      [data-project-theme]:not([data-project-theme="fantasy"])
+      *
+  ) {
   border-bottom: 3px double var(--input);
 }
 
-[data-project-theme="fantasy"] .eyebrow {
+[data-project-theme="fantasy"]
+  .eyebrow:not(
+    [data-project-theme="fantasy"]
+      [data-project-theme]:not([data-project-theme="fantasy"])
+      *
+  ) {
   font-family: var(--font-heading);
   text-transform: none;
   letter-spacing: 0.1em;
-  color: var(--primary);
+  color: var(--signal-text);
 }
 
-[data-project-theme="fantasy"] :is(h1, h2, h3, h4, h5, h6) {
+[data-project-theme="fantasy"]
+  :is(h1, h2, h3, h4, h5, h6):not(
+    [data-project-theme="fantasy"]
+      [data-project-theme]:not([data-project-theme="fantasy"])
+      *
+  ) {
   letter-spacing: 0.02em;
 }
 
 /* Console */
 /* Each corner draws its two sides at --signal-corner-width (signal-panel.tsx). */
-[data-project-theme="console"] [data-slot="signal-corner"] {
+[data-project-theme="console"]
+  [data-slot="signal-corner"]:not(
+    [data-project-theme="console"]
+      [data-project-theme]:not([data-project-theme="console"])
+      *
+  ) {
   --signal-corner-width: 3px;
   width: 18px;
   height: 18px;
@@ -396,8 +475,18 @@ html[data-mode-lock] [data-mode-switch] {
 }
 
 /* Striped headers. */
-[data-project-theme="console"] [data-slot="signal-panel-header"],
-[data-project-theme="console"] [data-slot="card-header"] {
+[data-project-theme="console"]
+  [data-slot="signal-panel-header"]:not(
+    [data-project-theme="console"]
+      [data-project-theme]:not([data-project-theme="console"])
+      *
+  ),
+[data-project-theme="console"]
+  [data-slot="card-header"]:not(
+    [data-project-theme="console"]
+      [data-project-theme]:not([data-project-theme="console"])
+      *
+  ) {
   background: repeating-linear-gradient(
     90deg,
     rgb(89 240 200 / 7%) 0 2px,
@@ -405,11 +494,21 @@ html[data-mode-lock] [data-mode-switch] {
   );
 }
 
-[data-project-theme="console"] .eyebrow {
-  color: var(--primary);
+[data-project-theme="console"]
+  .eyebrow:not(
+    [data-project-theme="console"]
+      [data-project-theme]:not([data-project-theme="console"])
+      *
+  ) {
+  color: var(--signal-text);
 }
 
-[data-project-theme="console"] :is(h1, h2) {
+[data-project-theme="console"]
+  :is(h1, h2):not(
+    [data-project-theme="console"]
+      [data-project-theme]:not([data-project-theme="console"])
+      *
+  ) {
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }

@@ -146,7 +146,7 @@ export function GalleryLightbox({
             variant="ghost"
             size="icon"
             aria-label={zoomed ? "Zoom out" : "Zoom in"}
-            className="text-scrim-foreground hover:bg-scrim-foreground/10 hover:text-scrim-foreground dark:hover:bg-scrim-foreground/10"
+            className="text-scrim-foreground hover:bg-scrim-foreground/10 hover:text-scrim-foreground focus-visible:border-transparent focus-visible:ring-scrim-foreground/60 dark:hover:bg-scrim-foreground/10"
             onClick={() =>
               setView(zoomed ? FIT : { scale: CLICK_ZOOM, x: 0, y: 0 })
             }
@@ -159,7 +159,7 @@ export function GalleryLightbox({
                 variant="ghost"
                 size="icon"
                 aria-label="Close"
-                className="text-scrim-foreground hover:bg-scrim-foreground/10 hover:text-scrim-foreground dark:hover:bg-scrim-foreground/10"
+                className="text-scrim-foreground hover:bg-scrim-foreground/10 hover:text-scrim-foreground focus-visible:border-transparent focus-visible:ring-scrim-foreground/60 dark:hover:bg-scrim-foreground/10"
               />
             }
           >

@@ -15,6 +15,10 @@
   --color-signal-text: var(--signal-text);
   --color-link: var(--link);
   --color-warning: var(--warning);
+  --color-diff-added: var(--diff-added);
+  --color-diff-added-foreground: var(--diff-added-foreground);
+  --color-diff-removed: var(--diff-removed);
+  --color-diff-removed-foreground: var(--diff-removed-foreground);
   --color-scrim: var(--scrim);
   --color-scrim-foreground: var(--scrim-foreground);
   --color-sidebar-ring: var(--sidebar-ring);

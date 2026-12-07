@@ -53,6 +53,10 @@ const THEME_TOKENS = [
   "signal-text",
   "link",
   "warning",
+  "diff-added",
+  "diff-added-foreground",
+  "diff-removed",
+  "diff-removed-foreground",
   "scrim",
   "scrim-foreground",
   "grid-line",
@@ -181,6 +185,9 @@ function smallTextPairs(mode: Mode): [string, string][] {
     ["link", "background"],
     ["link", "card"],
     ["scrim-foreground", "scrim"],
+    // Word changes in history diffs (history-entry.tsx).
+    ["diff-added-foreground", "diff-added"],
+    ["diff-removed-foreground", "diff-removed"],
   ];
 }
 
@@ -236,6 +243,22 @@ describe("project theme tokens", () => {
     (surface, theme, mode) => {
       expect(
         checkPairs(tokensFor(rules, theme, mode), [["ring", surface]], 3),
+      ).toEqual([]);
+    },
+  );
+
+  // The gallery lightbox is drawn on the scrim. Its buttons use a
+  // scrim-foreground/60 focus ring (gallery-lightbox.tsx), because --ring is
+  // chosen for the theme's own surfaces and can be too dark on the scrim.
+  it.each(themeModes)(
+    "keeps the lightbox focus ring visible on the scrim in %s %s mode (3:1)",
+    (theme, mode) => {
+      expect(
+        checkPairs(
+          tokensFor(rules, theme, mode),
+          [["scrim-foreground/60", "scrim"]],
+          3,
+        ),
       ).toEqual([]);
     },
   );
