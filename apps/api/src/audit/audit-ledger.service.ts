@@ -627,6 +627,26 @@ export class AuditLedgerService {
     return described!;
   }
 
+  /**
+   * Entries as the REST API returns them: while the world has "Use pronouns"
+   * off, no `pronouns` key appears in the raw snapshots, at any depth. The
+   * stored snapshots are untouched, so undo still restores them.
+   */
+  async withoutHiddenPronouns<
+    T extends { beforeData: unknown; afterData: unknown },
+  >(projectId: string, entries: T[]): Promise<T[]> {
+    const { usePronouns } = await this.prisma.project.findUniqueOrThrow({
+      where: { id: projectId },
+      select: { usePronouns: true },
+    });
+    if (usePronouns) return entries;
+    return entries.map((entry) => ({
+      ...entry,
+      beforeData: withoutKey(entry.beforeData, "pronouns"),
+      afterData: withoutKey(entry.afterData, "pronouns"),
+    }));
+  }
+
   /** Adds each entry's record, summary, and field changes (see describeEntry). */
   private async describe<T extends DescribableEntry>(
     projectId: string,
@@ -916,6 +936,17 @@ function olderThan(entry: {
  * the record's own rows for an UPDATE, and everything the delete removed for a
  * DELETE.
  */
+/** A copy of a JSON value with every property called `key` removed. */
+function withoutKey(value: unknown, key: string): unknown {
+  if (Array.isArray(value)) return value.map((item) => withoutKey(item, key));
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([name]) => name !== key)
+      .map(([name, item]) => [name, withoutKey(item, key)]),
+  );
+}
+
 function restoreDataFor(
   operation: LedgerChange,
   before: RecordSnapshot | null,

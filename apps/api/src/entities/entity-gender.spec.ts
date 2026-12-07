@@ -345,14 +345,21 @@ describe("Gender, pronouns, and the Use pronouns setting (integration)", () => {
     ).toBe("xe/xem");
   });
 
-  it("returns a created character without pronouns while they are on but unset, and with them after being set", async () => {
+  it("returns a created character's pronouns as null when unset and as typed when set, while the setting is on", async () => {
     await setUsePronouns(true).expect(200);
-    const res = await call("post", "/entities", {
+
+    const unset = await call("post", "/entities", {
+      type: "CHARACTER",
+      name: "Rey",
+    }).expect(201);
+    const set = await call("post", "/entities", {
       type: "CHARACTER",
       name: "Xe Example",
       character: { pronouns: "xe/xem" },
     }).expect(201);
-    expect(res.body.character.pronouns).toBe("xe/xem");
+
+    expect(unset.body.character.pronouns).toBeNull();
+    expect(set.body.character.pronouns).toBe("xe/xem");
   });
 
   it("leaves the pronouns key out of MCP list_entities and create_entity results while the setting is off", async () => {
@@ -465,6 +472,55 @@ describe("Gender, pronouns, and the Use pronouns setting (integration)", () => {
           summary: "Changed Pronouns from she/her to xe/xem",
         },
       ]);
+    });
+
+    function keysOf(value: unknown): string[] {
+      if (Array.isArray(value)) return value.flatMap(keysOf);
+      if (value === null || typeof value !== "object") return [];
+      return Object.entries(value).flatMap(([k, v]) => [k, ...keysOf(v)]);
+    }
+
+    it("returns no pronouns key anywhere in REST history responses while the setting is off", async () => {
+      const { id } = await savePronounsThenTurnOff();
+      await setUsePronouns(false).expect(200);
+
+      const listed = await call(
+        "get",
+        `/history?targetModel=Entity&targetId=${id}`,
+      ).expect(200);
+      const entries = listed.body.entries as {
+        id: string;
+        operation: string;
+      }[];
+      const detail = await call("get", `/history/${entries[0]!.id}`).expect(
+        200,
+      );
+      const undone = await call(
+        "post",
+        `/history/${entries[0]!.id}/undo`,
+      ).expect(200);
+
+      expect(keysOf(listed.body)).not.toContain("pronouns");
+      expect(keysOf(detail.body)).not.toContain("pronouns");
+      expect(keysOf(undone.body)).not.toContain("pronouns");
+      // The stored history keeps them: undoing brought "she/her" back.
+      await setUsePronouns(true).expect(200);
+      expect(
+        await hubCharacter(
+          (await call("get", "/entities").expect(200)).body[0].slug,
+        ),
+      ).toEqual(hubShape({ pronouns: "she/her" }));
+    });
+
+    it("still returns the pronouns snapshot while the setting is on", async () => {
+      const { id } = await savePronounsThenTurnOff();
+
+      const listed = await call(
+        "get",
+        `/history?targetModel=Entity&targetId=${id}`,
+      ).expect(200);
+
+      expect(keysOf(listed.body)).toContain("pronouns");
     });
 
     it("reports a pronoun change without values over REST and MCP while the setting is off", async () => {
