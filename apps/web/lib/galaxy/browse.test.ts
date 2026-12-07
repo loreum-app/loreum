@@ -33,6 +33,27 @@ describe("browseEntities", () => {
     ).toEqual(["anakin"]);
   });
 
+  it("ignores extra spaces in the query", () => {
+    expect(
+      ids(
+        browseEntities(
+          model,
+          { ...EMPTY_FILTERS, query: "  darth   vader " },
+          "name",
+          0,
+        ),
+      ),
+    ).toEqual(["anakin"]);
+  });
+
+  it("matches a query typed with decomposed accents", () => {
+    expect(
+      ids(
+        browseEntities(model, { ...EMPTY_FILTERS, query: "Padé" }, "name", 0),
+      ),
+    ).toEqual(["padme"]);
+  });
+
   it("narrows to the chosen types and any of the chosen tags", () => {
     const filters = {
       ...EMPTY_FILTERS,

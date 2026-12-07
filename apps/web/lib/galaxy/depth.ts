@@ -1,3 +1,4 @@
+import { byConnections } from "./browse";
 import { otherEnd, type GalaxyModel } from "./model";
 
 /** Steps out from the focused entity to show; "all" is its whole connected component. */
@@ -24,12 +25,7 @@ export function visibleEntityIds(
   if (focusId === null || !model.byId.has(focusId)) {
     return new Set(
       [...entities]
-        .sort(
-          (a, b) =>
-            model.degree.get(b.id)! - model.degree.get(a.id)! ||
-            a.name.localeCompare(b.name) ||
-            a.id.localeCompare(b.id),
-        )
+        .sort(byConnections(model))
         .slice(0, limit)
         .map((e) => e.id),
     );

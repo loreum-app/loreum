@@ -20,7 +20,11 @@ export const EMPTY_FILTERS: GalaxyFilters = {
 export type GalaxySort = "connections" | "name" | "first";
 
 function normalizeText(text: string): string {
-  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  return text
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ");
 }
 
 function matchesQuery(entity: GalaxyEntity, needle: string): boolean {
@@ -86,6 +90,17 @@ function byName(a: GalaxyEntity, b: GalaxyEntity): number {
   return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
 }
 
+/**
+ * Most relationships first, then by name. The browser's "connections" sort and
+ * the scene's most-connected cut both use it so they always agree.
+ */
+export function byConnections(
+  model: GalaxyModel,
+): (a: GalaxyEntity, b: GalaxyEntity) => number {
+  return (a, b) =>
+    model.degree.get(b.id)! - model.degree.get(a.id)! || byName(a, b);
+}
+
 /** Entities that pass the filters, in the chosen order. */
 export function browseEntities(
   model: GalaxyModel,
@@ -101,10 +116,7 @@ export function browseEntities(
     case "name":
       return matches.sort(byName);
     case "connections":
-      return matches.sort(
-        (a, b) =>
-          model.degree.get(b.id)! - model.degree.get(a.id)! || byName(a, b),
-      );
+      return matches.sort(byConnections(model));
     case "first":
       return matches.sort((a, b) => {
         const first = model.firstAppearance.get(a.id) ?? Infinity;

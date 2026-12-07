@@ -82,4 +82,14 @@ describe("visibleEntityIds", () => {
       visibleEntityIds(chain, { focusId: "gone", depth: 2, limit: 3 }),
     ).toEqual(new Set(["b", "c", "a"]));
   });
+
+  it("orders equally connected entities by name whatever the input order", () => {
+    const shuffled = buildGalaxyModel({
+      ...payload,
+      entities: ["d", "b3", "a", "e", "b2", "c", "b1", "b"].map(node),
+    });
+    expect(
+      visibleEntityIds(shuffled, { focusId: null, depth: 2, limit: 4 }),
+    ).toEqual(new Set(["b", "c", "a", "b1"]));
+  });
 });
