@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PROJECT_THEMES, supportedModes } from "./project-themes";
 import { readThemeFont, sceneTheme, type SceneTheme } from "./scene";
 
@@ -152,11 +152,36 @@ describe("sceneTheme", () => {
   });
 });
 
+describe("sceneTheme immutability", () => {
+  it("rejects changes to a returned scene so later calls are unaffected", () => {
+    const scene = sceneTheme("flat", "light");
+    expect(() => {
+      scene.typeColors.CHARACTER = "#000000";
+    }).toThrow(TypeError);
+    expect(() => {
+      scene.extras.push({ kind: "stars", color: "#fff", opacity: 1 });
+    }).toThrow(TypeError);
+    expect(sceneTheme("flat", "light").typeColors.CHARACTER).toBe("#2e60ee");
+    expect(sceneTheme("flat", "light").extras).toHaveLength(1);
+  });
+});
+
 describe("readThemeFont", () => {
   afterEach(() => {
     const style = document.documentElement.style;
     for (const name of ["--font-heading", "--font-sans", "--font-mono"]) {
       style.removeProperty(name);
+    }
+  });
+
+  it("throws a clear error when called without a document, as in server rendering", () => {
+    vi.stubGlobal("document", undefined);
+    try {
+      expect(() => readThemeFont("display")).toThrow(
+        "readThemeFont is client-only: call it from an effect or canvas drawing, not during server rendering",
+      );
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 
@@ -168,7 +193,7 @@ describe("readThemeFont", () => {
     expect(readThemeFont("display")).toBe("'Cinzel', Georgia, serif");
   });
 
-  it("reads the body and mono fonts from their own roles", () => {
+  it("reads the body and mono fonts from their own roles and trims surrounding spaces", () => {
     const style = document.documentElement.style;
     style.setProperty("--font-sans", " 'EB Garamond', serif ");
     style.setProperty("--font-mono", "'IBM Plex Mono', monospace");
