@@ -12,7 +12,7 @@ const SELF = "lib/galaxy/import-boundary.test.ts";
 
 const IMPORT_PATTERNS = [
   /\bfrom\s*["']([^"']+)["']/g,
-  /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g,
+  /\bimport\s*\(\s*(?:\/\*[\s\S]*?\*\/\s*)*["'`]([^"'`]+)["'`]\s*\)/g,
   /\bimport\s+["']([^"']+)["']/g,
   /\brequire\s*\(\s*["']([^"']+)["']\s*\)/g,
 ];
@@ -23,7 +23,7 @@ function sourceFiles(directory: string): string[] {
     if (entry.isDirectory()) {
       return SKIPPED_DIRECTORIES.has(entry.name) ? [] : sourceFiles(fullPath);
     }
-    return /\.(ts|tsx)$/.test(entry.name) ? [fullPath] : [];
+    return /\.(?:[cm]?[jt]s|[jt]sx)$/.test(entry.name) ? [fullPath] : [];
   });
 }
 
@@ -50,6 +50,20 @@ function violations(
       .map((specifier) => `${relativePath} imports "${specifier}"`);
   });
 }
+
+describe("importSpecifiers", () => {
+  it.each([
+    ['import x from "three";', ["three"]],
+    ['export { y } from "three/examples/jsm/x";', ["three/examples/jsm/x"]],
+    ['const m = await import("three");', ["three"]],
+    ['import(/* webpackChunkName: "galaxy" */ "three")', ["three"]],
+    ["import(`three`)", ["three"]],
+    ['import "@react-three/fiber";', ["@react-three/fiber"]],
+    ['const t = require("three");', ["three"]],
+  ])("finds the specifier in %s", (source, expected) => {
+    expect(importSpecifiers(source)).toEqual(expected);
+  });
+});
 
 describe("galaxy import boundary", () => {
   it("imports Three.js packages only inside components/galaxy/scene", () => {
