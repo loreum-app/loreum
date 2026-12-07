@@ -30,6 +30,7 @@ import {
   clearDraft,
   draftKey,
   restoreDraft,
+  sameValues,
   useRestoredDraft,
   useStoredDraft,
 } from "@/lib/drafts";
@@ -92,6 +93,11 @@ function toRequest(draft: Draft): UpdateMyProfileRequest {
   };
 }
 
+/** Whether the draft saves as `saved` already is. */
+function sameProfile(draft: Draft, saved: Draft): boolean {
+  return sameValues(toRequest(draft), toRequest(saved));
+}
+
 const rowClass = "space-y-2 px-6 py-4";
 
 /**
@@ -110,7 +116,7 @@ export function PublicProfilePanel({
 }) {
   const storageKey = draftKey(userId, "public-profile");
   const [restored] = useState(() => {
-    const draft = restoreDraft(storageKey, toDraft(saved));
+    const draft = restoreDraft(storageKey, toDraft(saved), sameProfile);
     return draft && AVATAR_OPTIONS.some((o) => o.value === draft.avatarStyle)
       ? draft
       : undefined;
@@ -157,8 +163,7 @@ export function PublicProfilePanel({
     });
 
   const request = toRequest(draft);
-  const dirty =
-    JSON.stringify(request) !== JSON.stringify(toRequest(toDraft(saved)));
+  const dirty = !sameProfile(draft, toDraft(saved));
   useStoredDraft(storageKey, draft, dirty);
   const [showRestored] = useRestoredDraft(dirty, restored !== undefined);
   useUnsavedChangesGuard(dirty, () => {

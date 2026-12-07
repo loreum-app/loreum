@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
+import { countDrafts, writeDraft } from "@/lib/drafts";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import { TimelineConfigPanel } from "./timeline-config-panel";
@@ -18,6 +19,7 @@ const STANDARD: TimelineConfig = {
   timelineLabelSuffix: null,
   timelineBeforeZeroPrefix: null,
   timelineBeforeZeroSuffix: null,
+  timelineZeroSide: "after",
 };
 
 function unload(): boolean {
@@ -178,5 +180,79 @@ describe("TimelineConfigPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
 
     expect(earliestYear()).toHaveValue(2040);
+  });
+  it("saves year 0 on the before side and previews both labels", async () => {
+    const starWars: TimelineConfig = {
+      ...STANDARD,
+      timelineMode: "custom",
+      timelineStart: -35,
+      timelineEnd: 36,
+      timelineLabelSuffix: " ABY",
+      timelineBeforeZeroSuffix: " BBY",
+    };
+    vi.mocked(api).mockResolvedValue({
+      ...starWars,
+      timelineZeroSide: "before",
+    });
+    renderPanel(starWars);
+
+    const yearZero = screen.getByRole("combobox", { name: "Year 0" });
+    expect(yearZero).toHaveTextContent("After zero (0 ABY)");
+    fireEvent.click(yearZero);
+    const before = await screen.findByRole("option", {
+      name: "Before zero (0 BBY)",
+    });
+    fireEvent.pointerDown(before);
+    fireEvent.click(before);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+
+    expect(vi.mocked(api).mock.calls).toEqual([
+      [
+        "/projects/reach/timeline-config",
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            timelineMode: "custom",
+            timelineStart: -35,
+            timelineEnd: 36,
+            timelineLabelPrefix: null,
+            timelineLabelSuffix: " ABY",
+            timelineBeforeZeroPrefix: null,
+            timelineBeforeZeroSuffix: " BBY",
+            timelineZeroSide: "before",
+          }),
+        },
+      ],
+    ]);
+  });
+
+  it("drops kept settings that save as the timeline already is", () => {
+    // Labels apply only to a custom calendar, so a standard one saves none.
+    writeDraft("project-1/timeline-config", {
+      mode: "standard",
+      start: "2040",
+      end: "2100",
+      prefix: "Year ",
+      suffix: "",
+      beforeZeroPrefix: "",
+      beforeZeroSuffix: "",
+      zeroSide: "after",
+    });
+
+    render(
+      <TimelineConfigPanel
+        projectId="project-1"
+        projectSlug="reach"
+        config={STANDARD}
+        onSaved={vi.fn()}
+      />,
+    );
+
+    expect(countDrafts()).toBe(0);
+    expect(
+      screen.queryByText("Restored unsaved changes from your last visit."),
+    ).toBeNull();
   });
 });

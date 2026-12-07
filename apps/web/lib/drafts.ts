@@ -1,13 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { SCENE_DRAFT_PREFIX } from "./manuscript-draft";
+import { manuscriptDraftRecords, SCENE_DRAFT_PREFIX } from "./manuscript-draft";
 
 /*
  * Unsaved editor values kept in this browser's localStorage, so they survive
  * a reload, closing the tab, and a navigation that remounts the page, such as
  * the one that follows renaming a record. Editors key their drafts by stable
- * ids, never slugs, so a rename does not orphan them.
+ * ids, never slugs, so a rename does not orphan them. Every draft of a
+ * project's records carries the project's id, in its key or (for manuscript
+ * drafts) its value, so deleting the project finds it.
+ *
+ * A stored draft always holds unsaved changes: an editor removes its draft
+ * once its values match the saved ones again, and deleting a record removes
+ * the drafts of what the delete removed (clearRecordDrafts). The sign-out
+ * warning counts drafts on that basis.
  *
  * Storage can be unavailable (private windows, blocked site data); every
  * access is guarded, and editors keep working without it.
@@ -54,6 +61,34 @@ export function clearDraft(key: string): void {
   }
 }
 
+function isDraftKey(key: string | null): key is string {
+  return (
+    key !== null &&
+    (key.startsWith(STORAGE_PREFIX) || key.startsWith(SCENE_DRAFT_PREFIX))
+  );
+}
+
+/** The storage keys of every draft this browser keeps. */
+function draftStorageKeys(): string[] {
+  const storage = window.localStorage;
+  return Array.from({ length: storage.length }, (_, i) =>
+    storage.key(i),
+  ).filter(isDraftKey);
+}
+
+/**
+ * How many drafts this browser keeps: editor drafts and manuscript drafts.
+ * Each holds unsaved changes (see the top of this file), so each is a place
+ * with unsaved changes. Zero when storage is blocked.
+ */
+export function countDrafts(): number {
+  try {
+    return draftStorageKeys().length;
+  } catch {
+    return 0;
+  }
+}
+
 /**
  * Removes every draft this browser keeps: editor drafts and manuscript
  * drafts. Signing out calls it, so unsaved text (secret sections included)
@@ -61,16 +96,34 @@ export function clearDraft(key: string): void {
  */
 export function clearAllDrafts(): void {
   try {
-    const storage = window.localStorage;
-    const keys = Array.from({ length: storage.length }, (_, i) =>
-      storage.key(i),
-    );
-    for (const key of keys) {
-      if (
-        key?.startsWith(STORAGE_PREFIX) ||
-        key?.startsWith(SCENE_DRAFT_PREFIX)
-      ) {
-        storage.removeItem(key);
+    for (const key of draftStorageKeys()) {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Nothing to clear when storage is blocked.
+  }
+}
+
+/** The ids of the records a stored draft belongs to. */
+function draftRecords(storageKey: string): string[] {
+  if (storageKey.startsWith(STORAGE_PREFIX)) {
+    return storageKey.slice(STORAGE_PREFIX.length).split("/");
+  }
+  return manuscriptDraftRecords(storageKey);
+}
+
+/**
+ * Removes the drafts of these records: every editor draft whose key holds
+ * one of the ids, and the manuscript drafts of these scenes or projects.
+ * Callers pass the ids of every record a delete removes that has drafts of
+ * its own, such as the scenes of a deleted chapter.
+ */
+export function clearRecordDrafts(recordIds: readonly string[]): void {
+  const deleted = new Set(recordIds);
+  try {
+    for (const key of draftStorageKeys()) {
+      if (draftRecords(key).some((id) => deleted.has(id))) {
+        window.localStorage.removeItem(key);
       }
     }
   } catch {
@@ -138,14 +191,25 @@ export function sameValues(a: unknown, b: unknown): boolean {
 }
 
 /**
+ * Whether a draft holds no changes to the saved values. Editors that compare
+ * normalized values to decide what is unsaved (trimmed text, say) pass their
+ * own comparison, so a draft they would not store is not restored either.
+ */
+export type Unchanged<T> = (draft: T, saved: T) => boolean;
+
+/**
  * The draft stored under `key` when it has the shape of `saved` and differs
  * from it; otherwise undefined, and a stored draft that cannot be used is
  * removed.
  */
-export function restoreDraft<T>(key: string, saved: T): T | undefined {
+export function restoreDraft<T>(
+  key: string,
+  saved: T,
+  unchanged: Unchanged<T> = sameValues,
+): T | undefined {
   const draft = readDraft(key);
   if (draft === undefined) return undefined;
-  if (matchesShape(saved, draft) && !sameValues(draft, saved)) return draft;
+  if (matchesShape(saved, draft) && !unchanged(draft, saved)) return draft;
   clearDraft(key);
   return undefined;
 }

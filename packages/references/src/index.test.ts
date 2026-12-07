@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   parseReferences,
+  formerNameIsSecret,
   referenceKey,
   rewriteTargets,
   segments,
@@ -161,6 +162,23 @@ describe("referenceKey", () => {
   it("treats composed and decomposed accents as the same name", () => {
     assert.equal(referenceKey("Aéra"), "aéra");
     assert.equal(referenceKey("Aéra"), "aéra");
+  });
+});
+
+describe("formerNameIsSecret", () => {
+  it("matches a secret name that differs from the old name only in case and spacing", () => {
+    assert.equal(
+      formerNameIsSecret("Lord Vader", ["Ani", "  lord   VADER "]),
+      true,
+    );
+  });
+
+  it("does not match when no secret name is the old name", () => {
+    assert.equal(formerNameIsSecret("Lord Vader", ["Darth Vader"]), false);
+  });
+
+  it("does not match an old address recorded without a name", () => {
+    assert.equal(formerNameIsSecret(null, ["Lord Vader"]), false);
   });
 });
 

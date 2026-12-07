@@ -1,5 +1,6 @@
 import {
   act,
+  cleanup,
   fireEvent,
   render as renderInDocument,
   screen,
@@ -304,5 +305,88 @@ describe("plot point form", () => {
     expect(
       screen.getByText("Restored unsaved changes from your last visit."),
     ).toBeInTheDocument();
+  });
+});
+
+describe("plotline drafts", () => {
+  const storedKeys = () => Object.keys({ ...window.localStorage }).sort();
+
+  it("removes every draft of the plotline when it is deleted", async () => {
+    window.localStorage.setItem(
+      "loreum:section-draft:project-1/plotline-1/description",
+      JSON.stringify({ values: "Unsaved description" }),
+    );
+    window.localStorage.setItem(
+      "loreum:section-draft:project-1/plotline-1/plot-point-form",
+      JSON.stringify({
+        values: {
+          id: null,
+          values: { title: "Unsaved point" },
+        },
+      }),
+    );
+    window.localStorage.setItem(
+      "loreum:section-draft:project-1/plotline-2/description",
+      JSON.stringify({ values: "Another plotline" }),
+    );
+    await renderPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog");
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Delete plotline" }),
+      );
+    });
+
+    expect(router.push.mock.calls).toEqual([
+      ["/projects/reach/storyboard/plotlines"],
+    ]);
+    expect(storedKeys()).toEqual([
+      "loreum:section-draft:project-1/plotline-2/description",
+    ]);
+  });
+
+  it("keeps an open plot point form under the project's key", async () => {
+    await renderPage();
+
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /Add plot point/ })[0]!,
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
+      target: { value: "The sea calls the debt" },
+    });
+
+    expect(storedKeys()).toEqual([
+      "loreum:section-draft:project-1/plotline-1/plot-point-form",
+    ]);
+  });
+
+  it("reopens a plot point form kept by an earlier version under the project's key", async () => {
+    await renderPage();
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /Add plot point/ })[0]!,
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
+      target: { value: "The sea calls the debt" },
+    });
+    const kept = window.localStorage.getItem(
+      "loreum:section-draft:project-1/plotline-1/plot-point-form",
+    )!;
+    cleanup();
+    window.localStorage.clear();
+    window.localStorage.setItem(
+      "loreum:section-draft:plotline-1/plot-point-form",
+      kept,
+    );
+
+    await renderPage();
+
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue(
+      "The sea calls the debt",
+    );
+    expect(storedKeys()).toEqual([
+      "loreum:section-draft:project-1/plotline-1/plot-point-form",
+    ]);
   });
 });

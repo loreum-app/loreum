@@ -120,4 +120,22 @@ export interface EntityHub extends Entity {
   tags: import("../tags").Tag[];
   /** Gallery images in display order. */
   gallery: import("../images").GalleryImage[];
+  /**
+   * Slugs the entity had before a rename that still lead to it, in slug
+   * order. Only the world's owner receives this.
+   */
+  formerSlugs: FormerSlug[];
+}
+
+/** A slug an entity had before a rename that still leads to it. */
+export interface FormerSlug {
+  slug: string;
+  /**
+   * The name the entity had while it had the slug; null for slugs recorded
+   * before names were kept. The public wiki stops following the slug while
+   * this name is one of the entity's secret names.
+   */
+  name: string | null;
+  /** Whether the public wiki follows the slug to the entity now. */
+  public: boolean;
 }

@@ -7,6 +7,7 @@ import { useRouteParams } from "@/lib/use-route-params";
 import { useProject } from "@/lib/project-context";
 import Link from "next/link";
 import { api, ApiError } from "@/lib/api";
+import { clearRecordDrafts } from "@/lib/drafts";
 import type { FieldValues } from "@/lib/field-values";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
@@ -33,6 +34,7 @@ import { sectionDraftKey } from "@/components/workspace/section-edit";
 import type {
   EntityName,
   EntityStatusChange,
+  FormerSlug,
   GalleryImage,
 } from "@loreum/types";
 import { WorkspaceSection } from "@/components/workspace/section";
@@ -61,6 +63,8 @@ interface EntityHub {
   imageUrl: string | null;
   gallery: GalleryImage[];
   names: EntityName[];
+  /** Old slugs that still lead here; see NamesSection. */
+  formerSlugs: FormerSlug[];
   statuses: EntityStatusChange[];
   organization: {
     ideology: string | null;
@@ -209,6 +213,7 @@ export default function OrganizationDetailPage() {
     await api(`/projects/${params.slug}/entities/${entity.slug}`, {
       method: "DELETE",
     });
+    clearRecordDrafts([entity.id]);
     router.push(`/projects/${params.slug}/entities/organizations`);
   };
 
@@ -335,6 +340,7 @@ export default function OrganizationDetailPage() {
             <NamesSection
               projectSlug={params.slug}
               names={entity.names}
+              formerSlugs={entity.formerSlugs}
               draftKey={draftKey("names")}
               onSave={(names) => patch({ names })}
             />

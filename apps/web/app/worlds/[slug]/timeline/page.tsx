@@ -44,6 +44,7 @@ export default async function TimelinePage({ params }: Props) {
     timelineLabelSuffix: world.calendar.suffix,
     timelineBeforeZeroPrefix: world.calendar.beforeZeroPrefix,
     timelineBeforeZeroSuffix: world.calendar.beforeZeroSuffix,
+    timelineZeroSide: world.calendar.zeroSide,
   };
   const eventDates = (event: WikiTimelineEvent) => {
     const start =

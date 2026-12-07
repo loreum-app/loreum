@@ -43,7 +43,7 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "world",
         access: "write",
         summary:
-          "Change the world's name, description, or visibility, the style guide, the timeline calendar, and the credit on its public pages. Clients are told to confirm before making a world public or changing its credit.",
+          "Change the world's name, description, or visibility, the style guide, the timeline calendar (including which side of zero year 0 is on), and the credit on its public pages. Clients are told to confirm before making a world public or changing its credit.",
       },
     ],
   },

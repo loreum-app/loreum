@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import {
   clearDraft,
+  clearRecordDrafts,
   draftKey,
   restoreDraft,
   useRestoredDraft,
@@ -47,6 +48,15 @@ function fieldsFrom(project: Project): DetailsFields {
   };
 }
 
+/** Whether the fields save as `saved` already is: text is saved trimmed. */
+function sameDetails(fields: DetailsFields, saved: DetailsFields): boolean {
+  return (
+    fields.name.trim() === saved.name &&
+    fields.description.trim() === saved.description &&
+    fields.visibility === saved.visibility
+  );
+}
+
 export function ProjectDetailsPanel() {
   const router = useRouter();
   const { project, setProject } = useProject();
@@ -54,7 +64,7 @@ export function ProjectDetailsPanel() {
   // navigation that follows renaming the project.
   const storageKey = draftKey(project.id, "project-details");
   const [restored] = useState(() =>
-    restoreDraft(storageKey, fieldsFrom(project)),
+    restoreDraft(storageKey, fieldsFrom(project), sameDetails),
   );
   const [name, setName] = useState(restored?.name ?? project.name);
   const [description, setDescription] = useState(
@@ -73,10 +83,10 @@ export function ProjectDetailsPanel() {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  const dirty =
-    name.trim() !== project.name ||
-    description.trim() !== (project.description ?? "") ||
-    visibility !== project.visibility;
+  const dirty = !sameDetails(
+    { name, description, visibility },
+    fieldsFrom(project),
+  );
   useStoredDraft(storageKey, { name, description, visibility }, dirty);
   const [showRestored] = useRestoredDraft(dirty, restored !== undefined);
   useUnsavedChangesGuard(dirty, () => {
@@ -123,6 +133,7 @@ export function ProjectDetailsPanel() {
     setDeleteError(null);
     try {
       await api<void>(`/projects/${project.slug}`, { method: "DELETE" });
+      clearRecordDrafts([project.id]);
       router.replace("/projects");
     } catch (err) {
       setDeleteError(

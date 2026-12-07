@@ -9,6 +9,7 @@ import { useProject } from "@/lib/project-context";
 import type { LoreArticle, LoreCategory } from "@loreum/types";
 import { Layers, Plus } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import { clearRecordDrafts } from "@/lib/drafts";
 import { extractArticleOutline } from "@/lib/article-outline";
 import { confirmNavigation } from "@/lib/unsaved-changes";
 import { Button } from "@loreum/ui/button";
@@ -136,6 +137,7 @@ export default function LoreArticlePage() {
     if (!article) return;
     // Errors propagate to the confirmation dialog, which shows them.
     await api(`${base}/lore/${article.slug}`, { method: "DELETE" });
+    clearRecordDrafts([article.id]);
     router.push(`${base}/lore`);
   };
 

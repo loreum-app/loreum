@@ -10,7 +10,10 @@ import {
   type CalendarLabelConfig,
   type TimelineConfig,
   type TimelineMode,
+  type ZeroSide,
 } from "@/lib/timeline-dates";
+
+export type { ZeroSide };
 
 /**
  * Positions on the timeline chart. The chart works on one number line per
@@ -32,6 +35,7 @@ export function chartCalendar(config: TimelineConfig): ChartCalendar {
       timelineLabelSuffix: config.timelineLabelSuffix,
       timelineBeforeZeroPrefix: config.timelineBeforeZeroPrefix,
       timelineBeforeZeroSuffix: config.timelineBeforeZeroSuffix,
+      timelineZeroSide: config.timelineZeroSide,
     },
   };
 }
@@ -328,9 +332,6 @@ export function durationLabel(
   return `Lasts ${plural(roundTenths(months / 12), "year")}`;
 }
 
-/** Which side of zero a custom-calendar value is on, for its label. */
-export type ZeroSide = "before" | "after";
-
 /** A custom-calendar value as people write it: a count of years and a side of zero. */
 export interface SidedValue {
   /** The value's distance from zero, never negative. */
@@ -349,12 +350,18 @@ export function hasBeforeZeroLabels(calendar: ChartCalendar): boolean {
 
 /**
  * Splits a signed value into a distance from zero and a side, so -22 is 22
- * before zero. Zero itself is on the "after" side, as its label is ("0 ABY").
+ * before zero. Zero itself is on the calendar's zero side, as its label is
+ * ("0 BBY" or "0 ABY").
  */
-export function toSidedValue(value: number): SidedValue {
-  return value < 0
-    ? { magnitude: -value, side: "before" }
-    : { magnitude: value === 0 ? 0 : value, side: "after" };
+export function toSidedValue(
+  value: number,
+  calendar: ChartCalendar,
+): SidedValue {
+  if (value < 0) return { magnitude: -value, side: "before" };
+  if (value === 0) {
+    return { magnitude: 0, side: calendar.labels.timelineZeroSide };
+  }
+  return { magnitude: value, side: "after" };
 }
 
 /** The signed value for a distance from zero and a side; the inverse of `toSidedValue`. */

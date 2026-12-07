@@ -507,6 +507,75 @@ describe("Other names for entities (integration)", () => {
       return { anakin, birth, fall, yavin, endor, funeral };
     }
 
+    it("labels a period's custom-calendar dates with the world's current side of year 0", async () => {
+      await call("put", "/timeline-config", {
+        timelineMode: "custom",
+        timelineStart: -50,
+        timelineEnd: 40,
+        timelineLabelSuffix: " ABY",
+        timelineBeforeZeroSuffix: " BBY",
+      }).expect(200);
+      const anakin = await createCharacter("Anakin Skywalker", {
+        names: [
+          {
+            name: "Darth Vader",
+            secret: true,
+            start: { dateValue: 0 },
+            end: { dateValue: 4 },
+          },
+        ],
+      });
+      await call("put", "/timeline-config", {
+        timelineMode: "custom",
+        timelineStart: -50,
+        timelineEnd: 40,
+        timelineLabelSuffix: " ABY",
+        timelineBeforeZeroSuffix: " BBY",
+        timelineZeroSide: "before",
+      }).expect(200);
+
+      expect(await namesOf(anakin.slug)).toEqual([
+        {
+          id: expect.any(String),
+          name: "Darth Vader",
+          secret: true,
+          start: { ...noBound, date: "0 BBY", dateValue: 0 },
+          end: { ...noBound, date: "4 ABY", dateValue: 4 },
+        },
+      ]);
+    });
+
+    it("labels a public period's custom-calendar dates on the wiki with the world's current side of year 0", async () => {
+      await call("put", "/timeline-config", {
+        timelineMode: "custom",
+        timelineStart: -50,
+        timelineEnd: 40,
+        timelineLabelSuffix: " ABY",
+        timelineBeforeZeroSuffix: " BBY",
+      }).expect(200);
+      const anakin = await createCharacter("Anakin Skywalker", {
+        names: [{ name: "Darth Vader", start: { dateValue: 0 } }],
+      });
+      await call("put", "/timeline-config", {
+        timelineMode: "custom",
+        timelineStart: -50,
+        timelineEnd: 40,
+        timelineLabelSuffix: " ABY",
+        timelineBeforeZeroSuffix: " BBY",
+        timelineZeroSide: "before",
+      }).expect(200);
+
+      const article = await publicGet(`/entities/${anakin.slug}`).expect(200);
+      expect(article.body.names).toEqual([
+        {
+          id: expect.any(String),
+          name: "Darth Vader",
+          start: { ...noBound, date: "0 BBY", dateValue: 0 },
+          end: null,
+        },
+      ]);
+    });
+
     it("gives each event the name that applies at its date, ends included", async () => {
       const { anakin } = await vaderTimeline();
 

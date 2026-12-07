@@ -45,7 +45,9 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import {
+  adoptDraft,
   clearDraft,
+  clearRecordDrafts,
   draftKey,
   restoreDraft,
   restoreDraftOf,
@@ -174,30 +176,48 @@ const chapterFormValues = (chapter: Chapter): ChapterForm => ({
   notes: chapter.notes ?? "",
 });
 
+type WorkForm = "new-chapter" | "chapter-form" | "scene-form";
+
 /**
  * The storage keys of the work page's forms. The page shows at most one of
- * each, so a key per work is enough; drafts name the chapter or scene.
+ * each, so a key per work is enough; drafts name the chapter or scene. The
+ * project's id leads the key, so deleting the project removes the drafts.
  */
-const workFormKey = (
-  workId: string,
-  form: "new-chapter" | "chapter-form" | "scene-form",
-) => draftKey(workId, form);
+const workFormKey = (projectId: string, workId: string, form: WorkForm) =>
+  draftKey(projectId, workId, form);
+
+/** Moves a form's draft kept by 0.8.0 or earlier, keyed by the work alone. */
+function adoptWorkFormDraft(projectId: string, workId: string, form: WorkForm) {
+  const earlierKey = draftKey(workId, form);
+  adoptDraft(
+    workFormKey(projectId, workId, form),
+    (stored) => stored === earlierKey,
+  );
+}
 
 /**
  * The forms kept from an earlier visit, for reopening them when the work
  * loads. A form whose chapter or scene is gone is dropped.
  */
-function restoreWorkForms(work: Work, scenes: OutlineScene[]) {
-  const newChapterTitle = restoreDraft(workFormKey(work.id, "new-chapter"), "");
+function restoreWorkForms(
+  projectId: string,
+  work: Work,
+  scenes: OutlineScene[],
+) {
+  const key = (form: WorkForm) => {
+    adoptWorkFormDraft(projectId, work.id, form);
+    return workFormKey(projectId, work.id, form);
+  };
+  const newChapterTitle = restoreDraft(key("new-chapter"), "");
   const chapterForm = restoreDraftOf<ChapterForm>(
-    workFormKey(work.id, "chapter-form"),
+    key("chapter-form"),
     (draft) => {
       const chapter = work.chapters.find((c) => c.id === draft.id);
       return chapter && chapterFormValues(chapter);
     },
   );
   const sceneForm = restoreDraftOf<OpenSceneForm>(
-    workFormKey(work.id, "scene-form"),
+    key("scene-form"),
     ({ target }) => {
       if (target === null || typeof target !== "object") return undefined;
       if ("sceneId" in target) {
@@ -262,9 +282,9 @@ export default function WorkDetailPage() {
   // opening another chapter or scene in its place. Its unsaved values are
   // kept as a draft, so they outlive a reload and the navigation that
   // follows renaming the work.
-  const formKey = (form: Parameters<typeof workFormKey>[1]) =>
-    work ? workFormKey(work.id, form) : null;
-  const discardForm = (form: Parameters<typeof workFormKey>[1]) => {
+  const formKey = (form: WorkForm) =>
+    work ? workFormKey(project.id, work.id, form) : null;
+  const discardForm = (form: WorkForm) => {
     const key = formKey(form);
     if (key) clearDraft(key);
   };
@@ -347,7 +367,11 @@ export default function WorkDetailPage() {
         applyWork(data);
         if (formsRestoredFor.current === data.loaded.id) return;
         formsRestoredFor.current = data.loaded.id;
-        const restored = restoreWorkForms(data.loaded, data.sceneList);
+        const restored = restoreWorkForms(
+          project.id,
+          data.loaded,
+          data.sceneList,
+        );
         if (restored.newChapterTitle !== undefined) {
           setAddingChapter(true);
           setNewChapterTitle(restored.newChapterTitle);
@@ -377,6 +401,7 @@ export default function WorkDetailPage() {
     markNewChapterRestored,
     markChapterRestored,
     markSceneRestored,
+    project.id,
   ]);
 
   const shown = dragOutline ?? outline.order;
@@ -537,6 +562,7 @@ export default function WorkDetailPage() {
   const handleDeleteWork = async () => {
     if (!work) return;
     await api(`${base}/works/${work.slug}`, { method: "DELETE" });
+    clearRecordDrafts([work.id, ...Object.keys(scenes)]);
     router.push(`${base}/works`);
   };
 
@@ -657,21 +683,42 @@ export default function WorkDetailPage() {
     }
   };
 
+  // Deleting a chapter or scene removes the drafts of what it deleted: the
+  // kept manuscript text of each scene, and an open scene form for one.
   const confirmDelete = async () => {
     if (!pendingDelete) return;
-    if (pendingDelete.kind === "chapter") {
-      await api(`${base}/chapters/${pendingDelete.id}`, { method: "DELETE" });
+    const deleted = pendingDelete;
+    const deletedScenes =
+      deleted.kind === "scene"
+        ? [deleted.id]
+        : (outline.order.find((c) => c.chapterId === deleted.id)?.sceneIds ??
+          []);
+    if (deleted.kind === "chapter") {
+      await api(`${base}/chapters/${deleted.id}`, { method: "DELETE" });
       outline.replace((current) =>
-        current.filter((c) => c.chapterId !== pendingDelete.id),
+        current.filter((c) => c.chapterId !== deleted.id),
       );
     } else {
-      await api(`${base}/scenes/${pendingDelete.id}`, { method: "DELETE" });
+      await api(`${base}/scenes/${deleted.id}`, { method: "DELETE" });
       outline.replace((current) =>
         current.map((c) => ({
           ...c,
-          sceneIds: c.sceneIds.filter((id) => id !== pendingDelete.id),
+          sceneIds: c.sceneIds.filter((id) => id !== deleted.id),
         })),
       );
+    }
+    clearRecordDrafts(deletedScenes);
+    // A row's own form replaces its menu, so only a scene form can be open
+    // for what a delete removes: one for a scene of a deleted chapter.
+    const target = sceneDraft?.target;
+    if (
+      target &&
+      (target.kind === "edit"
+        ? deletedScenes.includes(target.sceneId)
+        : deleted.kind === "chapter" && target.chapterId === deleted.id)
+    ) {
+      discardForm("scene-form");
+      setSceneDraft(null);
     }
   };
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  type CalendarLabels,
   customDateLabel,
   EventDates,
   eraYearToMs,
@@ -201,11 +202,12 @@ describe("roundCustomValue", () => {
 });
 
 describe("customDateLabel", () => {
-  const labels = {
+  const labels: CalendarLabels = {
     prefix: "Year ",
     suffix: " AR",
     beforeZeroPrefix: null,
     beforeZeroSuffix: null,
+    zeroSide: "after",
   };
 
   it("keeps the minus sign and the regular labels when no before-zero labels are set", () => {
@@ -217,15 +219,47 @@ describe("customDateLabel", () => {
   });
 
   it("writes values below zero by their absolute value with the before-zero labels", () => {
-    const starWars = {
+    const starWars: CalendarLabels = {
       prefix: null,
       suffix: " ABY",
       beforeZeroPrefix: null,
       beforeZeroSuffix: " BBY",
+      zeroSide: "after",
     };
     expect(
       [-19, -0.5, -0.04, 0, 4].map((v) => customDateLabel(v, starWars)),
     ).toEqual(["19 BBY", "0.5 BBY", "0 ABY", "0 ABY", "4 ABY"]);
+  });
+
+  it("writes year 0 with the before-zero labels when zero is on the before side", () => {
+    const starWars: CalendarLabels = {
+      prefix: null,
+      suffix: " ABY",
+      beforeZeroPrefix: null,
+      beforeZeroSuffix: " BBY",
+      zeroSide: "before",
+    };
+    expect(
+      [-19, -0.5, -0.04, 0, 0.04, 0.5, 4].map((v) =>
+        customDateLabel(v, starWars),
+      ),
+    ).toEqual([
+      "19 BBY",
+      "0.5 BBY",
+      "0 BBY",
+      "0 BBY",
+      "0 BBY",
+      "0.5 ABY",
+      "4 ABY",
+    ]);
+  });
+
+  it("writes year 0 with the regular labels on the before side when no before-zero labels are set", () => {
+    expect(
+      [-19, 0, 4].map((v) =>
+        customDateLabel(v, { ...labels, zeroSide: "before" }),
+      ),
+    ).toEqual(["Year -19 AR", "Year 0 AR", "Year 4 AR"]);
   });
 
   it("writes a fractional value to one decimal place", () => {
