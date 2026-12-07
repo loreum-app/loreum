@@ -2,11 +2,12 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 // culori implements CSS Color 4 parsing (oklch, color-mix inputs), alpha
 // compositing, and WCAG contrast, which should not be hand-rolled here.
-import { blend, parse, wcagContrast, type Color } from "culori";
+import { blend, formatHex, parse, wcagContrast, type Color } from "culori";
 import postcss from "postcss";
 import { describe, expect, it } from "vitest";
 import type { ProjectTheme } from "@loreum/types";
 import { PROJECT_THEMES, supportedModes } from "@/lib/themes/project-themes";
+import { sceneTheme } from "@/lib/themes/scene";
 
 type Mode = "light" | "dark";
 type Tokens = Record<string, string>;
@@ -294,6 +295,33 @@ describe("project theme tokens", () => {
       expect(rules.get(`${themed}[data-preview-mode="dark"]`)).toEqual(
         rules.get(`.dark ${themed}`),
       );
+    },
+  );
+
+  // The galaxy's scene is written in hex. Loreum is left out because its tokens
+  // are oklch values that the scene approximates.
+  it.each(themeModes.filter(([theme]) => theme !== "loreum"))(
+    "keeps the galaxy's scene colors in step with the %s %s theme tokens",
+    (theme, mode) => {
+      const tokens = tokensFor(rules, theme, mode);
+      const hex = (name: string) => formatHex(color(tokens, name));
+      const scene = sceneTheme(theme, mode);
+      expect({
+        background: formatHex(scene.background ?? scene.fog.color),
+        signal: formatHex(scene.signal),
+        ink: formatHex(scene.node.ink),
+        typeColors: [
+          scene.typeColors.CHARACTER,
+          scene.typeColors.LOCATION,
+          scene.typeColors.ORGANIZATION,
+          scene.typeColors.ITEM,
+        ].map((value) => formatHex(value)),
+      }).toEqual({
+        background: hex("background"),
+        signal: hex("primary"),
+        ink: hex("foreground"),
+        typeColors: ["chart-1", "chart-2", "chart-3", "chart-4"].map(hex),
+      });
     },
   );
 
