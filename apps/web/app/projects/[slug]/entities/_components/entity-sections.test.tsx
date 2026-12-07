@@ -7,7 +7,7 @@ import type {
   EntityHubRelationship,
   RelationshipBound,
 } from "@loreum/types";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import type { FieldConfig } from "@/components/entity-facts";
 import {
   FactsPanel,
@@ -295,5 +295,38 @@ describe("RelationshipsSection", () => {
     expect(relationshipRows()).toEqual([
       "Owen Lars: Guardian of Add the other side's label",
     ]);
+  });
+
+  it("shows why a relationship couldn't be opened for editing", async () => {
+    vi.mocked(api).mockRejectedValue(
+      new ApiError(404, {}, "Relationship not found"),
+    );
+    renderSection(
+      [],
+      [
+        {
+          ...hubRelationship({
+            id: "guardian",
+            label: "Guardian of",
+            sourceEntityId: "owen",
+            targetEntityId: "luke",
+          }),
+          sourceEntity: owen,
+        },
+      ],
+    );
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Edit relationship with Owen Lars",
+        }),
+      );
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Relationship not found",
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@loreum/ui/button";
 import {
   Dialog,
@@ -33,8 +33,13 @@ export function ConfirmDeleteDialog({
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Set synchronously, so a second click before the disabled button renders
+  // doesn't run the delete twice.
+  const inFlight = useRef(false);
 
   const handleConfirm = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setPending(true);
     setError(null);
     try {
@@ -43,6 +48,7 @@ export function ConfirmDeleteDialog({
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't delete");
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   };

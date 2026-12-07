@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -11,9 +12,10 @@ import type {
   EntityHubRef,
   EntityHubRelationship,
   Project,
+  Relationship,
   RelationshipBound,
 } from "@loreum/types";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 import { labelValue } from "@/components/relationships/label-field-actions";
 import { BuiltInTypeColorsValueProvider } from "@/lib/built-in-type-colors-context";
@@ -150,9 +152,24 @@ const CONFIG: TimelineConfig = {
   timelineZeroSide: "after",
 };
 
-function mockEntity(entity: unknown) {
-  vi.mocked(api).mockImplementation(((url: string) => {
-    if (url === ENTITY_URL) return Promise.resolve(entity);
+/**
+ * Answers the page's and dialogs' reads. `entity` is read on every fetch, so
+ * a test can change what a refetch returns; `records` answers other reads by
+ * URL, and `write` answers POST, PATCH, and DELETE.
+ */
+function mockApi({
+  entity,
+  records = {},
+  write = () => Promise.resolve(undefined),
+}: {
+  entity: () => unknown;
+  records?: Record<string, unknown>;
+  write?: (url: string, init: RequestInit) => Promise<unknown>;
+}) {
+  vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) => {
+    if (init?.method) return write(url, init);
+    if (url === ENTITY_URL) return Promise.resolve(entity());
+    if (url in records) return Promise.resolve(records[url]);
     if (url.endsWith("/timeline-config")) return Promise.resolve(CONFIG);
     if (url === "/projects/reach/entities") {
       return Promise.resolve([
@@ -172,6 +189,31 @@ function mockEntity(entity: unknown) {
     return Promise.resolve([]);
   }) as typeof api);
 }
+
+function mockEntity(entity: unknown) {
+  mockApi({ entity: () => entity });
+}
+
+/** The requests the page sent with a method, as [url, method] pairs. */
+function writes(): [string, string | undefined][] {
+  return vi
+    .mocked(api)
+    .mock.calls.filter(([, init]) => init?.method)
+    .map(([url, init]) => [url, init?.method]);
+}
+
+const hanFirst = membership(han, {
+  id: "han-first",
+  start: dateBound("0 BBY", 0),
+  period: { start: 0, end: null },
+});
+const hanSecond = membership(han, {
+  id: "han-second",
+  label: "General of",
+  start: dateBound("2 ABY", 2),
+  end: dateBound("4 ABY", 4),
+  period: { start: 2, end: 4 },
+});
 
 async function renderPage() {
   render(
@@ -304,6 +346,169 @@ describe("organization page", () => {
       expect(within(dialog).getByLabelText("Target entity")).toHaveTextContent(
         "Rebel Alliance",
       ),
+    );
+  });
+
+  it("removes the chosen membership by its id after confirmation, once, and lists what remains", async () => {
+    let removed = false;
+    mockApi({
+      entity: () => alliance(removed ? [hanFirst] : [hanFirst, hanSecond]),
+      write: () => {
+        removed = true;
+        return Promise.resolve(undefined);
+      },
+    });
+    await renderPage();
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Remove Han Solo's membership from 2 ABY to 4 ABY",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Remove Han Solo's membership?",
+    });
+    expect(dialog).toHaveTextContent(
+      "Both Han Solo and Rebel Alliance stay; only this membership is removed. You can undo the delete from History.",
+    );
+    const confirm = within(dialog).getByRole("button", {
+      name: "Remove membership",
+    });
+    await act(async () => {
+      fireEvent.click(confirm);
+      fireEvent.click(confirm);
+    });
+
+    expect(writes()).toEqual([
+      ["/projects/reach/relationships/han-second", "DELETE"],
+    ]);
+    await waitFor(() =>
+      expect(memberRows()).toEqual(["Han Solo Member of from 0 BBY"]),
+    );
+  });
+
+  it("shows why a membership couldn't be removed", async () => {
+    mockApi({
+      entity: () => alliance([hanFirst, hanSecond]),
+      write: () =>
+        Promise.reject(
+          new ApiError(404, {}, "That relationship no longer exists."),
+        ),
+    });
+    await renderPage();
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Remove Han Solo's membership from 2 ABY to 4 ABY",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Remove Han Solo's membership?",
+    });
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Remove membership" }),
+      );
+    });
+
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "That relationship no longer exists.",
+    );
+  });
+
+  it("opens the chosen membership in the edit dialog", async () => {
+    const record: Relationship = {
+      ...hanSecond,
+      sourceEntity: han,
+      targetEntity: {
+        id: "alliance",
+        name: "Rebel Alliance",
+        slug: "rebel-alliance",
+        type: "ORGANIZATION",
+      },
+    };
+    mockApi({
+      entity: () => alliance([hanFirst, hanSecond]),
+      records: { "/projects/reach/relationships/han-second": record },
+    });
+    await renderPage();
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Edit Han Solo's membership from 2 ABY to 4 ABY",
+        }),
+      );
+    });
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Edit relationship",
+    });
+    expect(
+      within(dialog).getByRole("switch", { name: "Membership" }),
+    ).toBeChecked();
+    expect(labelValue("Label")).toBe("General of");
+    expect(labelValue("Other side's label")).toBe("Has member");
+  });
+
+  it("lists a member added through the dialog", async () => {
+    let added = false;
+    mockApi({
+      entity: () =>
+        alliance(
+          added
+            ? [
+                membership(luke, {
+                  id: "luke-member",
+                  start: dateBound("0 BBY", 0),
+                  period: { start: 0, end: null },
+                }),
+              ]
+            : [],
+        ),
+      write: () => {
+        added = true;
+        return Promise.resolve({ id: "luke-member" });
+      },
+    });
+    await renderPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "Add member" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "New relationship",
+    });
+    fireEvent.click(within(dialog).getByLabelText("Source entity"));
+    fireEvent.click(
+      await screen.findByRole("option", { name: /Luke Skywalker/ }),
+    );
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    });
+
+    expect(writes()).toEqual([["/projects/reach/relationships", "POST"]]);
+    await waitFor(() =>
+      expect(memberRows()).toEqual(["Luke Skywalker Member of from 0 BBY"]),
+    );
+  });
+
+  it("shows a membership's description under its member, linked to the member's page", async () => {
+    mockEntity(
+      alliance([
+        membership(leia, {
+          id: "leia-member",
+          description: "Ran the Alliance's diplomatic corps.",
+        }),
+      ]),
+    );
+
+    await renderPage();
+
+    expect(memberRows()).toEqual([
+      "Leia Organa Member of Ran the Alliance's diplomatic corps.",
+    ]);
+    expect(screen.getByRole("link", { name: "Leia Organa" })).toHaveAttribute(
+      "href",
+      "/projects/reach/entities/characters/leia-organa",
     );
   });
 });

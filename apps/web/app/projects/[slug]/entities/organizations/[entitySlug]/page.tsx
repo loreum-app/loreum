@@ -45,7 +45,9 @@ import {
   overlappingMembershipIds,
   relationshipFlags,
   sideRows,
+  type SideRow,
 } from "@/components/relationships/relationship-text";
+import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { namePeriod } from "@/lib/entity-names";
 import { Building2, Pencil, Users, X, Plus } from "lucide-react";
 import { useBuiltInTypeColor } from "@/lib/built-in-type-colors-context";
@@ -126,12 +128,19 @@ export default function OrganizationDetailPage() {
   const [reloadKey, setReloadKey] = useState(0);
 
   const [addMemberOpen, setAddMemberOpen] = useState(false);
-  const [memberError, setMemberError] = useState<string | null>(null);
+  // The membership the author last chose to remove. It stays set while the
+  // confirmation closes, so the dialog's text doesn't change as it fades.
+  const [removingMember, setRemovingMember] = useState<SideRow | null>(null);
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
   const refetch = () => {
     setReloadKey((k) => k + 1);
     setHistoryKey((k) => k + 1);
   };
   const memberEditor = useRelationshipEditor(params.slug, refetch);
+  const membersChanged = () => {
+    memberEditor.clearLoadError();
+    refetch();
+  };
 
   useEffect(() => {
     api<EntityHub>(`/projects/${params.slug}/entities/${params.entitySlug}`)
@@ -191,19 +200,15 @@ export default function OrganizationDetailPage() {
     router.push(`/projects/${params.slug}/entities/organizations`);
   };
 
-  /** Deletes one membership; a character can hold several in one organization. */
-  const handleRemoveMember = async (relationshipId: string) => {
-    setMemberError(null);
-    try {
-      await api(`/projects/${params.slug}/relationships/${relationshipId}`, {
-        method: "DELETE",
-      });
-      refetch();
-    } catch (err) {
-      setMemberError(
-        err instanceof ApiError ? err.message : "Failed to remove member",
-      );
-    }
+  /**
+   * Deletes one membership by id, since a character can hold several in one
+   * organization. Rejects on failure so the confirmation shows the error.
+   */
+  const removeMember = async (relationshipId: string) => {
+    await api(`/projects/${params.slug}/relationships/${relationshipId}`, {
+      method: "DELETE",
+    });
+    membersChanged();
   };
 
   if (loading)
@@ -378,9 +383,9 @@ export default function OrganizationDetailPage() {
           </Button>
         }
       >
-        {(memberError ?? memberEditor.loadError) && (
+        {memberEditor.loadError && (
           <p role="alert" className="mb-3 text-sm text-destructive">
-            {memberError ?? memberEditor.loadError}
+            {memberEditor.loadError}
           </p>
         )}
         {members.length > 0 ? (
@@ -388,12 +393,14 @@ export default function OrganizationDetailPage() {
             {members.map((row) => {
               const record = membershipById.get(row.id)!;
               const period = namePeriod(row);
+              // Rows of one member differ by period, so it names the buttons.
+              const which = `${row.other.name}'s membership${period ? ` ${period}` : ""}`;
               return (
                 <li key={row.id} className="flex gap-2 px-4 py-2.5 text-sm">
                   <div className="min-w-0 flex-1">
                     <p>
                       <Link
-                        href={`/projects/${params.slug}/entities/characters/${row.other.slug}`}
+                        href={`/projects/${params.slug}/${TYPE_ROUTE[row.other.type] ?? "entities"}/${row.other.slug}`}
                         className="font-medium hover:underline"
                       >
                         {row.other.name}
@@ -419,6 +426,14 @@ export default function OrganizationDetailPage() {
                         </>
                       )}
                     </p>
+                    {row.description && (
+                      <>
+                        {" "}
+                        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                          {row.description}
+                        </p>
+                      </>
+                    )}
                     <RelationshipFlags
                       flags={relationshipFlags(record, overlaps)}
                     />
@@ -427,7 +442,7 @@ export default function OrganizationDetailPage() {
                     size="icon"
                     variant="ghost"
                     className="size-7 shrink-0"
-                    aria-label={`Edit ${row.other.name}'s membership`}
+                    aria-label={`Edit ${which}`}
                     onClick={() => memberEditor.edit(row.id)}
                   >
                     <Pencil className="size-3.5" />
@@ -436,8 +451,11 @@ export default function OrganizationDetailPage() {
                     size="icon"
                     variant="ghost"
                     className="size-7 shrink-0"
-                    aria-label={`Remove ${row.other.name}'s membership`}
-                    onClick={() => handleRemoveMember(row.id)}
+                    aria-label={`Remove ${which}`}
+                    onClick={() => {
+                      setRemovingMember(row);
+                      setConfirmingRemove(true);
+                    }}
                   >
                     <X className="size-3.5" />
                   </Button>
@@ -449,6 +467,16 @@ export default function OrganizationDetailPage() {
           <p className="text-sm text-muted-foreground">No members yet.</p>
         )}
         {memberEditor.dialog}
+        <ConfirmDeleteDialog
+          open={confirmingRemove}
+          onOpenChange={setConfirmingRemove}
+          title={`Remove ${removingMember?.other.name ?? ""}'s membership?`}
+          description={`Both ${removingMember?.other.name ?? ""} and ${entity.name} stay; only this membership is removed. You can undo the delete from History.`}
+          confirmLabel="Remove membership"
+          onConfirm={async () => {
+            if (removingMember) await removeMember(removingMember.id);
+          }}
+        />
         <CreateRelationshipDialog
           open={addMemberOpen}
           onOpenChange={setAddMemberOpen}
@@ -457,7 +485,7 @@ export default function OrganizationDetailPage() {
           initialKind="membership"
           onCreated={() => {
             setAddMemberOpen(false);
-            refetch();
+            membersChanged();
           }}
         />
       </WorkspaceSection>

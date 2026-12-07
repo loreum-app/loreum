@@ -88,24 +88,30 @@ export function useRelationshipEditor(
     }
   };
 
+  const close = () => {
+    setEditing(null);
+    setLoadError(null);
+  };
+  const closeChanged = () => {
+    close();
+    onChanged?.();
+  };
+
   const dialog = (
     <EditRelationshipDialog
       open={editing !== null}
-      onOpenChange={(isOpen) => !isOpen && setEditing(null)}
+      onOpenChange={(isOpen) => !isOpen && close()}
       projectSlug={projectSlug}
       relationship={editing}
-      onUpdated={() => {
-        setEditing(null);
-        onChanged?.();
-      }}
-      onDeleted={() => {
-        setEditing(null);
-        onChanged?.();
-      }}
+      onUpdated={closeChanged}
+      onDeleted={closeChanged}
     />
   );
 
-  return { edit, loadError, dialog };
+  /** Clears a load error, e.g. when the page refetches for another reason. */
+  const clearLoadError = () => setLoadError(null);
+
+  return { edit, loadError, clearLoadError, dialog };
 }
 
 /**
