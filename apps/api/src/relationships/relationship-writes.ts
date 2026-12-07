@@ -197,7 +197,12 @@ export interface RelationshipBoundColumns {
 }
 
 export interface RelationshipBoundData {
-  columns: RelationshipBoundColumns;
+  /**
+   * The columns to write. For a stored relationship, a side the request
+   * leaves undefined is absent, so a write can't put back a value that
+   * changed after the row was read (an event deleted in between).
+   */
+  columns: Partial<RelationshipBoundColumns>;
   /**
    * Where the period starts and ends on the timeline, null for an open end.
    * A stored end that can't be placed in the world's calendar counts as open.
@@ -301,17 +306,18 @@ export async function prepareBounds(
         };
   assertPeriodOrder(placed(start), placed(end), subject);
 
+  const columnsOf = (side: BoundSide, prepared: PreparedSide) =>
+    stored && input[side] === undefined
+      ? {}
+      : {
+          [`${side}EventId`]: prepared.eventId,
+          [`${side}Date`]: prepared.date,
+          [`${side}DateValue`]: prepared.dateValue,
+          [`${side}DetachedEventId`]: prepared.detachedEventId,
+        };
+
   return {
-    columns: {
-      startEventId: start.eventId,
-      startDate: start.date,
-      startDateValue: start.dateValue,
-      startDetachedEventId: start.detachedEventId,
-      endEventId: end.eventId,
-      endDate: end.date,
-      endDateValue: end.dateValue,
-      endDetachedEventId: end.detachedEventId,
-    },
+    columns: { ...columnsOf("start", start), ...columnsOf("end", end) },
     period: { start: start.position, end: end.position },
   };
 }
@@ -423,7 +429,7 @@ export async function assertNoMembershipOverlap(
     calendar.mode,
   );
   if (overlapping) {
-    throw new BadRequestException(
+    throw new ConflictException(
       `This membership of ${names.character} in ${names.organization} overlaps another one (relationship ${overlapping.id}). Memberships of the same pair can't overlap; end one before the other starts.`,
     );
   }

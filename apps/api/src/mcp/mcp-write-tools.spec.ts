@@ -295,10 +295,10 @@ describe("MCP write, delete, and history tools (integration)", () => {
       ).toEqual([]);
     });
 
-    it("tells clients what deleting a timeline event does to other names and status changes", () => {
+    it("tells clients what deleting a timeline event does to periods and statuses", () => {
       const description = byName("delete").description ?? "";
       expect(description).toContain(
-        "an entity's other name whose period starts or ends at it becomes open-ended at that end; status changes at it keep their date and are marked needsEvent",
+        "other names, statuses, and relationships whose period starts or ends at it keep its date and are marked needsEvent until they get a new event, and undoing the delete links them to it again",
       );
     });
 

@@ -3,6 +3,8 @@ import request from "supertest";
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
 import { PrismaService } from "../prisma/prisma.service";
+import { relationshipInclude } from "./relationship-view";
+import { prepareBounds } from "./relationship-writes";
 import {
   createTestApp,
   createAuthenticatedUser,
@@ -126,7 +128,7 @@ describe("Memberships (integration)", () => {
   it("refuses two open memberships of the same pair", async () => {
     const first = await membership().expect(201);
 
-    const res = await membership().expect(400);
+    const res = await membership().expect(409);
 
     expect(res.body.message).toBe(
       `This membership of Leia in Rebel Alliance overlaps another one (relationship ${first.body.id}). Memberships of the same pair can't overlap; end one before the other starts.`,
@@ -142,12 +144,12 @@ describe("Memberships (integration)", () => {
     );
 
     const statuses = responses.map((r) => r.status).sort();
-    expect(statuses).toEqual([201, ...Array(9).fill(400)]);
+    expect(statuses).toEqual([201, ...Array(9).fill(409)]);
     const stored = responses.find((r) => r.status === 201)!;
     const overlapMessage = `This membership of Leia in Rebel Alliance overlaps another one (relationship ${stored.body.id}). Memberships of the same pair can't overlap; end one before the other starts.`;
     expect(
       responses
-        .filter((r) => r.status === 400)
+        .filter((r) => r.status === 409)
         .map((r) => r.body.message as string),
     ).toEqual(Array(9).fill(overlapMessage));
     expect(await storedRelationshipIds()).toEqual([stored.body.id]);
@@ -162,7 +164,7 @@ describe("Memberships (integration)", () => {
 
     const res = await call("patch", `/relationships/${rejoined.body.id}`, {
       start: null,
-    }).expect(400);
+    }).expect(409);
 
     expect(res.body.message).toBe(
       `This membership of Leia in Rebel Alliance overlaps another one (relationship ${left.body.id}). Memberships of the same pair can't overlap; end one before the other starts.`,
@@ -184,7 +186,7 @@ describe("Memberships (integration)", () => {
 
     const res = await call("patch", `/relationships/${general.body.id}`, {
       kind: "membership",
-    }).expect(400);
+    }).expect(409);
 
     expect(res.body.message).toBe(
       `This membership of Leia in Rebel Alliance overlaps another one (relationship ${first.body.id}). Memberships of the same pair can't overlap; end one before the other starts.`,
@@ -347,5 +349,67 @@ describe("Memberships (integration)", () => {
       `This change can't be undone: it would give Leia a membership in Rebel Alliance that overlaps another one (relationship ${rejoined.body.id}). End or delete that membership first.`,
     );
     expect(await storedRelationshipIds()).toEqual([rejoined.body.id]);
+  });
+
+  describe("the period columns a write stores", () => {
+    async function storedWithStartEvent() {
+      const yavin = await createYavin();
+      const created = await membership({
+        start: { eventId: yavin.id },
+        end: { date: "0004-01-01" },
+      }).expect(201);
+      const stored = await prisma.relationship.findFirstOrThrow({
+        where: { id: created.body.id },
+        include: relationshipInclude,
+      });
+      return { yavin, stored, period: created.body.period as object };
+    }
+
+    it("leaves both period sides out when the request sends neither", async () => {
+      const { stored } = await storedWithStartEvent();
+
+      const bounds = await prepareBounds(
+        prisma,
+        projectId,
+        "Member of",
+        {},
+        stored,
+      );
+
+      expect(bounds.columns).toEqual({});
+    });
+
+    it("writes only the side the request sends", async () => {
+      const { stored } = await storedWithStartEvent();
+
+      const bounds = await prepareBounds(
+        prisma,
+        projectId,
+        "Member of",
+        { end: null },
+        stored,
+      );
+
+      expect(bounds.columns).toEqual({
+        endEventId: null,
+        endDate: null,
+        endDateValue: null,
+        endDetachedEventId: null,
+      });
+    });
+
+    it("keeps the stored period for the overlap check when the request sends no period", async () => {
+      const { stored, period } = await storedWithStartEvent();
+
+      const bounds = await prepareBounds(
+        prisma,
+        projectId,
+        "Member of",
+        {},
+        stored,
+      );
+
+      expect(bounds.period).toEqual(period);
+    });
   });
 });

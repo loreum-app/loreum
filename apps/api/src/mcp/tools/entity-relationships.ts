@@ -1,4 +1,4 @@
-import { ageText } from "@loreum/references";
+import { ageText, sideLabel } from "@loreum/references";
 import type {
   EntityAge,
   RelationshipBound,
@@ -44,12 +44,18 @@ export function relationshipFromSide(
   other: OtherEntity,
 ): RelationshipFromSide {
   const age = side === "source" ? rel.sourceAge : rel.targetAge;
+  // A one-way relationship has one label, written from the source side; the
+  // target side has none of its own.
+  const labelOn = (from: "source" | "target"): string | null => {
+    const { text, oneWay } = sideLabel(rel, from);
+    return oneWay && from === "target" ? null : text;
+  };
   return {
     id: rel.id,
     kind: rel.kind,
     direction: side === "source" ? "outgoing" : "incoming",
-    label: side === "source" ? rel.label : rel.targetLabel,
-    otherSideLabel: side === "source" ? rel.targetLabel : rel.label,
+    label: labelOn(side),
+    otherSideLabel: labelOn(side === "source" ? "target" : "source"),
     bidirectional: rel.bidirectional,
     description: rel.description,
     start: rel.start,

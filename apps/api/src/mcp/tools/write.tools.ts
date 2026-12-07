@@ -457,7 +457,7 @@ const DELETE_DESCRIPTION = `Delete records of any kind, 1 to ${MAX_ITEMS} in one
 - relationship (id).
 - org_member (slug of the organization, characterSlug): deletes the character's membership in the organization; both entities are kept. Refused when the pair has more than one membership: the error lists their relationship ids, and you delete one as a relationship (id) instead.
 - gallery_image (slug of the entity, id of the image): the first remaining image becomes the profile image if this was it.
-- timeline_event (id): linked scenes and plot points are kept but unlinked; an entity's other name whose period starts or ends at it becomes open-ended at that end; status changes at it keep their date and are marked needsEvent until they get a new event.
+- timeline_event (id): linked scenes and plot points are kept but unlinked; other names, statuses, and relationships whose period starts or ends at it keep its date and are marked needsEvent until they get a new event, and undoing the delete links them to it again.
 - era (slug): its events are kept with their dates.
 - lore_article (slug): sub-articles become top-level.
 - lore_category (name): its articles become uncategorized.

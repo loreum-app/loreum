@@ -411,7 +411,7 @@ Make a character a member of the organization `:slug`. This creates a membership
 | `start`         | object or null | no       | Where the membership starts, as on relationships |
 | `end`           | object or null | no       | Where it ends                                    |
 
-**Response:** 201, the membership relationship. A character can have several memberships in one organization, as long as their periods don't overlap (see [Relationship rules](#relationship-rules)).
+**Response:** 201, the membership relationship. A character can have several memberships in one organization, as long as their periods don't overlap; an overlapping one is refused with 409 (see [Relationship rules](#relationship-rules)).
 
 #### `DELETE /projects/:projectSlug/entities/:slug/members/:characterSlug` - Built
 
@@ -641,7 +641,7 @@ A write that breaks one of these rules is rejected with 400 and a message, unles
 - A label the write changes is trimmed and must be 1 to 100 characters. A label sent exactly as stored is kept, even when it is longer: organization roles copied by the 0.9.0 migration keep their full length until they are changed.
 - `start` and `end` follow the period rules of [other names](#other-names): each is an event of the same world or a date that fits the world's calendar, not both, and the period can't end before it starts. When an event that bounds a period is deleted, the end keeps the event's date and `needsEvent` becomes true, and undoing the delete links the event again.
 - A `membership` runs from a character to an organization.
-- Two memberships of the same character and organization can't overlap in time. Ends that touch don't overlap, so a character can leave and rejoin at the same event. An end that can't be placed on the timeline counts as open. An undo that would write back an overlapping membership is refused with 409. Moving an event can still make two memberships overlap, and the workspace flags such pairs.
+- Two memberships of the same character and organization can't overlap in time. Ends that touch don't overlap, so a character can leave and rejoin at the same event. An end that can't be placed on the timeline counts as open. A create or update that would overlap another membership, and an undo that would write one back, are refused with 409. Moving an event can still make two memberships overlap, and the workspace flags such pairs.
 - A write with `bidirectional: true` and no `targetLabel` sets `targetLabel` to the label. `bidirectional: false` is ignored, so it never clears a stored `targetLabel`.
 
 Every write is recorded in the world's history, and undo restores the labels, kind, and period.

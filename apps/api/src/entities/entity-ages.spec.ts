@@ -489,4 +489,43 @@ describe("Ages at relationship starts (integration)", () => {
       },
     ]);
   });
+
+  it("get_entity gives a one-way relationship's label only on the source side", async () => {
+    const sisterOf = await relate(leia, luke, "Sister of");
+
+    const fromSource = await mcp.run<{ relationships: unknown[] }>(
+      "get_entity",
+      { entitySlug: leia.slug },
+    );
+    const fromTarget = await mcp.run<{ relationships: unknown[] }>(
+      "get_entity",
+      { entitySlug: luke.slug },
+    );
+
+    // MCP results leave out null fields.
+    expect(fromSource.ok, fromSource.text).toBe(true);
+    expect(fromSource.data.relationships).toEqual([
+      {
+        id: sisterOf.id,
+        kind: "general",
+        direction: "outgoing",
+        label: "Sister of",
+        bidirectional: false,
+        period: {},
+        other: ref(luke),
+      },
+    ]);
+    expect(fromTarget.ok, fromTarget.text).toBe(true);
+    expect(fromTarget.data.relationships).toEqual([
+      {
+        id: sisterOf.id,
+        kind: "general",
+        direction: "incoming",
+        otherSideLabel: "Sister of",
+        bidirectional: false,
+        period: {},
+        other: ref(leia),
+      },
+    ]);
+  });
 });
