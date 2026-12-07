@@ -190,6 +190,62 @@ describe("Relationships (integration)", () => {
     ]);
   });
 
+  it("keeps the other-side label when an old client patches bidirectional false", async () => {
+    const created = await call("post", "/relationships", {
+      sourceEntitySlug: "gandalf",
+      targetEntitySlug: "frodo",
+      label: "Mentor of",
+      targetLabel: "Mentored by",
+    }).expect(201);
+
+    const res = await call("patch", `/relationships/${created.body.id}`, {
+      bidirectional: false,
+    }).expect(200);
+
+    expect([
+      res.body.label,
+      res.body.targetLabel,
+      res.body.bidirectional,
+    ]).toEqual(["Mentor of", "Mentored by", false]);
+  });
+
+  it("keeps the other-side label of a two-way relationship when only the label is patched", async () => {
+    const created = await call("post", "/relationships", {
+      sourceEntitySlug: "gandalf",
+      targetEntitySlug: "frodo",
+      label: "Friend of",
+      bidirectional: true,
+    }).expect(201);
+
+    const res = await call("patch", `/relationships/${created.body.id}`, {
+      label: "Ally of",
+    }).expect(200);
+
+    expect([
+      res.body.label,
+      res.body.targetLabel,
+      res.body.bidirectional,
+    ]).toEqual(["Ally of", "Friend of", false]);
+  });
+
+  it("gives both sides the label when an old client patches bidirectional true", async () => {
+    const created = await call("post", "/relationships", {
+      sourceEntitySlug: "gandalf",
+      targetEntitySlug: "frodo",
+      label: "Friend of",
+    }).expect(201);
+
+    const res = await call("patch", `/relationships/${created.body.id}`, {
+      bidirectional: true,
+    }).expect(200);
+
+    expect([
+      res.body.label,
+      res.body.targetLabel,
+      res.body.bidirectional,
+    ]).toEqual(["Friend of", "Friend of", true]);
+  });
+
   it("records a change of the other-side label in history and restores it on undo", async () => {
     const created = await call("post", "/relationships", {
       sourceEntitySlug: "gandalf",

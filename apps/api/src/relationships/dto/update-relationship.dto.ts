@@ -51,7 +51,7 @@ export class UpdateRelationshipDto implements UpdateRelationshipRequest {
   @ApiPropertyOptional({
     deprecated: true,
     description:
-      "Deprecated: true without a targetLabel gives both sides the same label; false makes the relationship one-way.",
+      "Deprecated: true without a targetLabel gives both sides the same label. false is ignored.",
   })
   @IsOptional()
   @IsBoolean()

@@ -49,9 +49,9 @@ function checkLabel(raw: string, what: string): string {
 /**
  * The labels to store for a write. Labels are trimmed and 1 to 100 characters;
  * an empty `targetLabel` makes the relationship one-way. Omitted labels keep
- * the stored ones. Older clients that send `bidirectional` and no
- * `targetLabel` get the same label on both sides for true, and a one-way
- * relationship for false.
+ * the stored ones. Older clients that send `bidirectional: true` and no
+ * `targetLabel` get the same label on both sides; `bidirectional: false` is
+ * ignored, so it never erases a stored other-side label.
  */
 export function prepareLabels(
   input: LabelInput,
@@ -60,7 +60,10 @@ export function prepareLabels(
   const label =
     input.label !== undefined
       ? checkLabel(input.label, "label")
-      : (stored?.label ?? checkLabel("", "label"));
+      : stored?.label;
+  if (label === undefined) {
+    throw new BadRequestException("The label can't be empty.");
+  }
 
   let targetLabel: string | null;
   if (input.targetLabel !== undefined) {
@@ -70,8 +73,6 @@ export function prepareLabels(
         : checkLabel(input.targetLabel, "other-side label");
   } else if (input.bidirectional === true) {
     targetLabel = label;
-  } else if (input.bidirectional === false) {
-    targetLabel = null;
   } else {
     targetLabel = stored?.targetLabel ?? null;
   }
