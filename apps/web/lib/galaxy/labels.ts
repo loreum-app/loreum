@@ -1,0 +1,182 @@
+import { sideLabel } from "@loreum/references";
+import { isActiveAt, pairKey, type GalaxyModel } from "./model";
+
+/** A label's screen-space box in pixels; x and y are the top-left corner. */
+export interface LabelBox {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+interface Viewport {
+  width: number;
+  height: number;
+}
+
+/** Positions along a relationship line to try, nearest the middle first. */
+export const EDGE_LABEL_STOPS = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74];
+
+/**
+ * Labels in the order they claim screen space: the focus, its connections, the
+ * hovered entity, then everything else. Within each group the entity with more
+ * relationships comes first, and equal counts keep their input order.
+ */
+export function orderLabelCandidates(
+  ids: string[],
+  ctx: {
+    focusId: string | null;
+    connectionIds: Set<string>;
+    hoverId: string | null;
+    degree: Map<string, number>;
+  },
+): string[] {
+  const group = (id: string) =>
+    id === ctx.focusId
+      ? 0
+      : ctx.connectionIds.has(id)
+        ? 1
+        : id === ctx.hoverId
+          ? 2
+          : 3;
+  return ids
+    .map((id, index) => ({ id, index }))
+    .sort(
+      (a, b) =>
+        group(a.id) - group(b.id) ||
+        (ctx.degree.get(b.id) ?? 0) - (ctx.degree.get(a.id) ?? 0) ||
+        a.index - b.index,
+    )
+    .map(({ id }) => id);
+}
+
+function overlaps(a: LabelBox, b: LabelBox): boolean {
+  return (
+    a.x < b.x + b.width &&
+    b.x < a.x + a.width &&
+    a.y < b.y + b.height &&
+    b.y < a.y + a.height
+  );
+}
+
+function intersectsViewport(box: LabelBox, viewport: Viewport): boolean {
+  return (
+    box.x + box.width > 0 &&
+    box.y + box.height > 0 &&
+    box.x < viewport.width &&
+    box.y < viewport.height
+  );
+}
+
+const CELL_SIZE = 64;
+
+/** Buckets boxes by the grid cells they cover, so a lookup only meets nearby boxes. */
+class BoxGrid {
+  private readonly cells = new Map<string, LabelBox[]>();
+
+  private cellRange(box: LabelBox) {
+    return {
+      x0: Math.floor(box.x / CELL_SIZE),
+      x1: Math.floor((box.x + box.width) / CELL_SIZE),
+      y0: Math.floor(box.y / CELL_SIZE),
+      y1: Math.floor((box.y + box.height) / CELL_SIZE),
+    };
+  }
+
+  hits(box: LabelBox): boolean {
+    const { x0, x1, y0, y1 } = this.cellRange(box);
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cy = y0; cy <= y1; cy++) {
+        const bucket = this.cells.get(`${cx},${cy}`);
+        if (bucket?.some((other) => overlaps(box, other))) return true;
+      }
+    }
+    return false;
+  }
+
+  add(box: LabelBox): void {
+    const { x0, x1, y0, y1 } = this.cellRange(box);
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cy = y0; cy <= y1; cy++) {
+        const key = `${cx},${cy}`;
+        const bucket = this.cells.get(key);
+        if (bucket) bucket.push(box);
+        else this.cells.set(key, [box]);
+      }
+    }
+  }
+}
+
+/**
+ * Places boxes greedily in the given order and drops any box that overlaps an
+ * earlier one or lies wholly outside the viewport. `placed` holds boxes that
+ * already claim space; they are never returned. Returns the kept boxes in
+ * input order.
+ */
+export function placeLabels(
+  ordered: LabelBox[],
+  viewport: Viewport,
+  placed: LabelBox[] = [],
+): LabelBox[] {
+  const grid = new BoxGrid();
+  for (const box of placed) grid.add(box);
+  const kept: LabelBox[] = [];
+  for (const box of ordered) {
+    if (!intersectsViewport(box, viewport) || grid.hits(box)) continue;
+    grid.add(box);
+    kept.push(box);
+  }
+  return kept;
+}
+
+/**
+ * Finds the first stop along a relationship line where a label of the given
+ * size, centered on that point, clears every placed box and touches the
+ * viewport. Returns the center, or null when no stop is clear.
+ */
+export function placeEdgeLabel(
+  pointAt: (t: number) => { x: number; y: number },
+  size: { width: number; height: number },
+  placed: LabelBox[],
+  viewport: Viewport,
+): { x: number; y: number } | null {
+  for (const t of EDGE_LABEL_STOPS) {
+    const center = pointAt(t);
+    const box: LabelBox = {
+      id: "",
+      x: center.x - size.width / 2,
+      y: center.y - size.height / 2,
+      width: size.width,
+      height: size.height,
+    };
+    if (
+      intersectsViewport(box, viewport) &&
+      !placed.some((other) => overlaps(box, other))
+    ) {
+      return center;
+    }
+  }
+  return null;
+}
+
+/**
+ * The labels of every relationship active at `at` between the focus and
+ * another entity, read from the focus's side and joined in relationship
+ * order. Null when none is active.
+ */
+export function pairLabelText(
+  model: GalaxyModel,
+  focusId: string,
+  otherId: string,
+  at: number,
+): string | null {
+  const texts = (model.pairs.get(pairKey(focusId, otherId)) ?? [])
+    .filter((rel) => isActiveAt(model, rel, at))
+    .map(
+      (rel) =>
+        sideLabel(rel, rel.sourceEntityId === focusId ? "source" : "target")
+          .text,
+    );
+  return texts.length > 0 ? texts.join(" · ") : null;
+}
