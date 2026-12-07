@@ -116,11 +116,11 @@ export interface Entity {
 
 export interface EntityHub extends Entity {
   /** Relationships where this entity is the source, with the other entity. */
-  sourceRelationships: (import("../relationships").RelationshipCore & {
+  sourceRelationships: (EntityHubRelationship & {
     targetEntity: EntityHubRef;
   })[];
   /** Relationships where this entity is the target, with the other entity. */
-  targetRelationships: (import("../relationships").RelationshipCore & {
+  targetRelationships: (EntityHubRelationship & {
     sourceEntity: EntityHubRef;
   })[];
   scenes: import("../storyboard").SceneSummary[];
@@ -135,6 +135,18 @@ export interface EntityHub extends Entity {
    */
   formerSlugs: FormerSlug[];
 }
+
+/** A relationship on an entity's record page: the core fields and the record fields. */
+export type EntityHubRelationship =
+  import("../relationships").RelationshipCore &
+    Pick<
+      import("../relationships").Relationship,
+      | "projectId"
+      | "sourceEntityId"
+      | "targetEntityId"
+      | "metadata"
+      | "createdAt"
+    >;
 
 /** The other entity of a relationship on an entity's record page. */
 export interface EntityHubRef {

@@ -433,15 +433,13 @@ export class PublicWikiService {
       targetRelationships,
       ...rest
     } = entity;
-    const [calendar, lives] = await Promise.all([
-      loadStatusCalendar(this.prisma, project.id),
-      loadEntityLives(
-        this.prisma,
-        project.id,
-        relationshipEntityIds([...sourceRelationships, ...targetRelationships]),
-        { includeSecret: false },
-      ),
-    ]);
+    const calendar = await loadStatusCalendar(this.prisma, project.id);
+    const lives = await loadEntityLives(
+      this.prisma,
+      project.id,
+      relationshipEntityIds([...sourceRelationships, ...targetRelationships]),
+      { includeSecret: false, calendar },
+    );
     return this.imageUrls.resolve({
       ...rest,
       sourceRelationships: sourceRelationships.map((row) => ({
@@ -507,12 +505,13 @@ export class PublicWikiService {
         targetEntity: { select: entityRef },
       },
     });
-    const [calendar, lives] = await Promise.all([
-      loadStatusCalendar(this.prisma, project.id),
-      loadEntityLives(this.prisma, project.id, relationshipEntityIds(rows), {
-        includeSecret: false,
-      }),
-    ]);
+    // Every relationship's entities, so the world's lives in one read
+    // rather than a list of ids as long as the world.
+    const calendar = await loadStatusCalendar(this.prisma, project.id);
+    const lives = await loadEntityLives(this.prisma, project.id, "all", {
+      includeSecret: false,
+      calendar,
+    });
     return this.imageUrls.resolve(
       rows.map((row) => ({
         ...relationshipCore(row, calendar, lives),

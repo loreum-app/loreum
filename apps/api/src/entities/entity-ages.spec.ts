@@ -57,6 +57,7 @@ describe("Ages at relationship starts (integration)", () => {
   let authCookie: string;
   let csrfToken: string;
   let projectSlug: string;
+  let projectId: string;
   let mcp: TestMcpClient;
 
   let anakinBirth: Event;
@@ -91,6 +92,7 @@ describe("Ages at relationship starts (integration)", () => {
       .send({ name: "Galaxy", visibility: "PUBLIC" })
       .expect(201);
     projectSlug = res.body.slug;
+    projectId = res.body.id;
     const key = await module
       .get(ApiKeysService)
       .create(res.body.id, auth.user.id, {
@@ -186,7 +188,7 @@ describe("Ages at relationship starts (integration)", () => {
       label,
       ...extra,
     }).expect(201);
-    return res.body as { id: string };
+    return res.body as { id: string; createdAt: string };
   }
 
   async function agesOf(id: string) {
@@ -326,7 +328,85 @@ describe("Ages at relationship starts (integration)", () => {
       },
     ]);
     expect(hub.body.targetRelationships).toEqual([
-      { ...core, targetAge: age("character", 0), sourceEntity: ref(anakin) },
+      {
+        ...core,
+        projectId,
+        sourceEntityId: anakin.id,
+        targetEntityId: luke.id,
+        metadata: null,
+        createdAt: fatherOf.createdAt,
+        targetAge: age("character", 0),
+        sourceEntity: ref(anakin),
+      },
+    ]);
+  });
+
+  it("the entity hub lists each relationship with its record fields and ages", async () => {
+    const fatherOf = await relate(anakin, luke, "Father of", {
+      targetLabel: "Son of",
+      start: { eventId: lukeBirth.id },
+    });
+
+    const hub = await call("get", `/entities/${luke.slug}`).expect(200);
+
+    expect(hub.body.sourceRelationships).toEqual([]);
+    expect(hub.body.targetRelationships).toEqual([
+      {
+        id: fatherOf.id,
+        projectId,
+        sourceEntityId: anakin.id,
+        targetEntityId: luke.id,
+        kind: "general",
+        label: "Father of",
+        targetLabel: "Son of",
+        bidirectional: false,
+        description: null,
+        metadata: null,
+        createdAt: fatherOf.createdAt,
+        start: eventBound(lukeBirth),
+        end: null,
+        period: { start: -19, end: null },
+        sourceAge: age("character", 22),
+        targetAge: age("character", 0),
+        sourceEntity: ref(anakin),
+      },
+    ]);
+  });
+
+  it("an organization founded and dissolved at the same event stops ageing there", async () => {
+    // The end is listed before the start at the same event.
+    const council = await createEntity(
+      "Provisional Council",
+      {
+        statuses: [
+          { status: "Dissolved", eventId: yavin.id },
+          { status: "Founded", eventId: yavin.id },
+        ],
+      },
+      "ORGANIZATION",
+    );
+    await call("post", `/entities/${council.slug}/members`, {
+      characterSlug: leia.slug,
+      start: { eventId: endor.id },
+    }).expect(201);
+
+    const res = await mcp.run<{
+      relationships: { age?: unknown; ageText?: string }[];
+    }>("get_entity", { entitySlug: council.slug });
+
+    expect(res.ok, res.text).toBe(true);
+    expect(
+      res.data.relationships.map(({ age, ageText }) => ({ age, ageText })),
+    ).toEqual([
+      {
+        age: {
+          kind: "organization",
+          years: 0,
+          ended: true,
+          endDate: "0 BBY",
+        },
+        ageText: "dissolved within a year",
+      },
     ]);
   });
 

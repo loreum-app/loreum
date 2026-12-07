@@ -21,41 +21,44 @@ import {
 
 /**
  * An entity's life from its status changes: the earliest change with a
- * life-start label, and the first change with a life-end label after it in
- * timeline order. End changes before the start are ignored.
+ * life-start label, and the first change with a life-end label at or after
+ * its position in timeline order. An end at the start's own position counts
+ * whichever order the two were listed in; end changes before the start are
+ * ignored.
  */
 export function lifeOf(
   rows: readonly EntityStatusRow[],
   calendar: StatusCalendar,
 ): EntityLife {
-  let start: number | null = null;
-  for (const row of inTimelineOrder(rows, calendar.mode)) {
+  const placed = inTimelineOrder(rows, calendar.mode).flatMap((row) => {
     const at = statusPosition(row, calendar.mode);
-    if (at === null) continue;
-    const kind = lifeLabelKind(row.status);
-    if (start === null) {
-      if (kind === "start") start = at;
-    } else if (kind === "end") {
-      const endDate = row.event
-        ? dateLabel(row.event.date, row.event.dateValue, calendar)
-        : dateLabel(row.date, row.dateValue, calendar);
-      return { start, end: at, endDate };
-    }
-  }
-  return { start, end: null, endDate: null };
+    return at === null ? [] : [{ row, at, kind: lifeLabelKind(row.status) }];
+  });
+  const start = placed.find((change) => change.kind === "start");
+  if (!start) return { start: null, end: null, endDate: null };
+  const end = placed.find(
+    (change) => change.kind === "end" && change.at >= start.at,
+  );
+  if (!end) return { start: start.at, end: null, endDate: null };
+  const { row } = end;
+  const endDate = row.event
+    ? dateLabel(row.event.date, row.event.dateValue, calendar)
+    : dateLabel(row.date, row.dateValue, calendar);
+  return { start: start.at, end: end.at, endDate };
 }
 
 /**
  * The lives of a world's entities by entity id, from all of the world's
  * entities or the ones listed. Secret status changes count only with
- * `includeSecret`, which the public wiki never sets. Entities without status
- * changes are left out of the map.
+ * `includeSecret`, which the public wiki never sets. Pass the world's
+ * `calendar` when the caller has already loaded it; otherwise it is read
+ * here. Entities without status changes are left out of the map.
  */
 export async function loadEntityLives(
   db: Tx,
   projectId: string,
   entityIds: readonly string[] | "all",
-  options: { includeSecret: boolean },
+  options: { includeSecret: boolean; calendar?: StatusCalendar },
 ): Promise<Map<string, EntityLife>> {
   const lives = new Map<string, EntityLife>();
   if (entityIds !== "all" && entityIds.length === 0) return lives;
@@ -68,7 +71,7 @@ export async function loadEntityLives(
       },
       include: entityStatusesInclude.include,
     }),
-    loadStatusCalendar(db, projectId),
+    options.calendar ?? loadStatusCalendar(db, projectId),
   ]);
   const byEntity = new Map<string, EntityStatusRow[]>();
   for (const row of rows) {

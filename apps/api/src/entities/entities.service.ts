@@ -34,6 +34,7 @@ import {
   relationshipCore,
   relationshipCoreSelect,
   relationshipEntityIds,
+  type RelationshipCoreRow,
 } from "../relationships/relationship-view";
 import { loadEntityLives } from "./entity-life";
 import { assertPronounsAllowed, visiblePronouns } from "./pronouns";
@@ -85,6 +86,14 @@ const listInclude = {
 } as const;
 
 const hubEntityRef = { id: true, name: true, slug: true, type: true } as const;
+// Hub items kept these record fields before 0.9.0; released clients may
+// read them, so the hub still returns them next to the core fields.
+const hubRelationshipSelect = {
+  ...relationshipCoreSelect,
+  projectId: true,
+  metadata: true,
+  createdAt: true,
+} as const;
 const hubRelationshipOrder: Prisma.RelationshipOrderByWithRelationInput[] = [
   { createdAt: "asc" },
   { id: "asc" },
@@ -104,7 +113,7 @@ const hubInclude = {
   sourceRelationships: {
     orderBy: hubRelationshipOrder,
     select: {
-      ...relationshipCoreSelect,
+      ...hubRelationshipSelect,
       sourceEntity: { select: { type: true } },
       targetEntity: { select: hubEntityRef },
     },
@@ -112,7 +121,7 @@ const hubInclude = {
   targetRelationships: {
     orderBy: hubRelationshipOrder,
     select: {
-      ...relationshipCoreSelect,
+      ...hubRelationshipSelect,
       sourceEntity: { select: hubEntityRef },
       targetEntity: { select: { type: true } },
     },
@@ -148,6 +157,26 @@ const hubInclude = {
 
 type HubRow = Prisma.EntityGetPayload<{ include: typeof hubInclude }>;
 
+/** A hub relationship item: the core fields and the record fields. */
+function hubRelationship(
+  row: RelationshipCoreRow & {
+    projectId: string;
+    metadata: Prisma.JsonValue;
+    createdAt: Date;
+  },
+  calendar: StatusCalendar,
+  lives: ReadonlyMap<string, EntityLife>,
+) {
+  return {
+    ...relationshipCore(row, calendar, lives),
+    projectId: row.projectId,
+    sourceEntityId: row.sourceEntityId,
+    targetEntityId: row.targetEntityId,
+    metadata: (row.metadata as Record<string, unknown> | null) ?? null,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
 /**
  * An entity as the record page reads it, for the world's owner. Lore links
  * carry the category name, as they did before categories were records.
@@ -163,11 +192,11 @@ function toHub(
   return {
     ...withStatusViews(withNameViews(entity, calendar), calendar),
     sourceRelationships: entity.sourceRelationships.map((row) => ({
-      ...relationshipCore(row, calendar, lives),
+      ...hubRelationship(row, calendar, lives),
       targetEntity: row.targetEntity,
     })),
     targetRelationships: entity.targetRelationships.map((row) => ({
-      ...relationshipCore(row, calendar, lives),
+      ...hubRelationship(row, calendar, lives),
       sourceEntity: row.sourceEntity,
     })),
     formerSlugs,
@@ -251,6 +280,7 @@ export class EntitiesService {
    * Relationship ages count secret status changes, as the owner sees them.
    */
   private async hubView(db: Tx, entity: HubRow) {
+    const calendar = await loadStatusCalendar(db, entity.projectId);
     const lives = await loadEntityLives(
       db,
       entity.projectId,
@@ -258,16 +288,11 @@ export class EntitiesService {
         ...entity.sourceRelationships,
         ...entity.targetRelationships,
       ]),
-      { includeSecret: true },
+      { includeSecret: true, calendar },
     );
     return this.withGalleryView(
       withPronounsView(
-        toHub(
-          entity,
-          await loadStatusCalendar(db, entity.projectId),
-          lives,
-          await ownerFormerSlugs(db, entity),
-        ),
+        toHub(entity, calendar, lives, await ownerFormerSlugs(db, entity)),
         await this.usesPronouns(entity.projectId, db),
       ),
     );

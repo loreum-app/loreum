@@ -193,10 +193,13 @@ export async function relationshipViews(
   rows: readonly RelationshipRow[],
   options: { includeSecret: boolean },
 ): Promise<Relationship[]> {
-  const [calendar, lives] = await Promise.all([
-    loadStatusCalendar(db, projectId),
-    loadEntityLives(db, projectId, relationshipEntityIds(rows), options),
-  ]);
+  const calendar = await loadStatusCalendar(db, projectId);
+  const lives = await loadEntityLives(
+    db,
+    projectId,
+    relationshipEntityIds(rows),
+    { ...options, calendar },
+  );
   return rows.map((row) => relationshipView(row, calendar, lives));
 }
 
