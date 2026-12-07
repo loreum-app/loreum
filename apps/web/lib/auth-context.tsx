@@ -10,6 +10,7 @@ import {
 } from "react";
 import { api } from "./api";
 import { clearAllDrafts, countDrafts } from "./drafts";
+import { forgetProjectThemes } from "./themes/runtime";
 
 interface AuthUser {
   id: string;
@@ -24,8 +25,9 @@ interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
   /**
-   * Signs out and removes this browser's drafts. When drafts hold unsaved
-   * changes, it asks first (SignOutDialog) and signs out only on confirm.
+   * Signs out and removes this browser's drafts and remembered world themes
+   * (forgetProjectThemes). When drafts hold unsaved changes, it asks first
+   * (SignOutDialog) and signs out only on confirm.
    */
   logout: () => Promise<void>;
   /** The open "discard drafts and sign out?" question, for SignOutDialog. */
@@ -56,6 +58,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await api("/auth/logout", { method: "POST" });
     } finally {
       clearAllDrafts();
+      forgetProjectThemes();
       setUser(null);
     }
   }, []);

@@ -1,7 +1,11 @@
 import type { ProjectTheme } from "@loreum/types";
 import type { ColorMode } from "./project-themes";
 
-import { installThemeRuntimeIfMissing } from "./boot-script";
+import {
+  installThemeRuntimeIfMissing,
+  PROJECT_THEME_CACHE_KEY,
+  PROJECT_THEME_COOKIE,
+} from "./boot-script";
 
 export {
   THEME_STORAGE_KEY,
@@ -75,4 +79,33 @@ export function rememberProjectThemes(
 
 export function markProjectThemePending() {
   runtime().markProjectThemePending();
+}
+
+/**
+ * Forgets which worlds this browser visited, for sign-out on a shared device:
+ * removes the remembered themes and each remembered workspace's theme cookie.
+ * The runtime scopes each cookie to its workspace path, so each is expired at
+ * that path. A cookie whose world the cache already dropped as oldest stays
+ * until it expires. Best effort, like the runtime's own storage writes.
+ */
+export function forgetProjectThemes() {
+  let slugs: string[] = [];
+  try {
+    const cache: unknown = JSON.parse(
+      localStorage.getItem(PROJECT_THEME_CACHE_KEY) || "{}",
+    );
+    if (cache && typeof cache === "object" && !Array.isArray(cache)) {
+      slugs = Object.keys(cache);
+    }
+  } catch {
+    // An unreadable cache has no slugs to expire; it is still removed below.
+  }
+  try {
+    for (const slug of slugs) {
+      document.cookie = `${PROJECT_THEME_COOKIE}=; Path=/projects/${encodeURIComponent(slug)}; Max-Age=0; SameSite=Lax`;
+    }
+    localStorage.removeItem(PROJECT_THEME_CACHE_KEY);
+  } catch {
+    // Storage or cookies can be unavailable; signing out still completes.
+  }
 }
