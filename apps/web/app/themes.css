@@ -16,8 +16,10 @@
  * for dots, rules and numerals.
  *
  * --input is the border that identifies a control, so it meets 3:1 on every
- * surface an input is drawn on. --border outlines cards and dividers and is
- * decorative.
+ * surface an input is drawn on. --input-fill is the control fill (dark-mode
+ * field backgrounds, the unchecked switch track, disabled fields); outside
+ * Loreum it is the prototype's toggle track color. --border outlines cards and
+ * dividers and is decorative.
  */
 :root,
 [data-project-theme="loreum"] {
@@ -35,9 +37,10 @@
   --muted-foreground: oklch(0.47 0 0);
   --accent: oklch(0.935 0 0);
   --accent-foreground: oklch(0.25 0 0);
-  --destructive: oklch(0.55 0.2 27);
+  --destructive: oklch(0.535 0.2 27);
   --border: oklch(0.885 0 0);
-  --input: oklch(0.64 0 0);
+  --input: oklch(0.625 0 0);
+  --input-fill: oklch(0.87 0 0);
   --ring: oklch(0.66 0.16 54);
   --signal: oklch(0.66 0.16 54);
   --warning: oklch(0.52 0.12 60);
@@ -87,7 +90,8 @@
   --accent-foreground: oklch(0.92 0 0);
   --destructive: oklch(0.7 0.18 25);
   --border: oklch(0.92 0 0 / 10%);
-  --input: oklch(0.52 0 0);
+  --input: oklch(0.53 0 0);
+  --input-fill: oklch(0.92 0 0 / 14%);
   --ring: oklch(0.76 0.15 58);
   --signal: oklch(0.76 0.15 58);
   --warning: oklch(0.82 0.15 80);
@@ -122,15 +126,16 @@
   --muted-foreground: #556070;
   --accent: #e4e8ee;
   --accent-foreground: #14181f;
-  --destructive: #c62f3d;
+  --destructive: #bb2335;
   --border: #dde1e7;
-  --input: #808896;
-  --ring: #2f62f0;
-  --signal: #2f62f0;
+  --input: #7c8491;
+  --input-fill: #c4cad3;
+  --ring: #2e60ee;
+  --signal: #2e60ee;
   --warning: #8a5a00;
-  --chart-1: #2f62f0;
+  --chart-1: #2e60ee;
   --chart-2: #0f9d76;
-  --chart-3: #ef7d1a;
+  --chart-3: #e67505;
   --chart-4: #d63e6c;
   --chart-5: #7c5cd6;
   --radius: 0.625rem;
@@ -141,7 +146,7 @@
   --sidebar-accent: #e4e8ee;
   --sidebar-accent-foreground: #14181f;
   --sidebar-border: #dde1e7;
-  --sidebar-ring: #2f62f0;
+  --sidebar-ring: #2e60ee;
   --scrim: #0f1115;
   --scrim-foreground: #eef0f3;
   --grid-line: rgb(20 24 31 / 7%);
@@ -169,9 +174,10 @@
   --muted-foreground: #a8b1bf;
   --accent: #2c313b;
   --accent-foreground: #eef0f3;
-  --destructive: #ff6b6b;
+  --destructive: #ff6e6e;
   --border: #333a45;
-  --input: #6b7585;
+  --input: #717b8b;
+  --input-fill: #46505e;
   --ring: #6f95ff;
   --signal: #6f95ff;
   --warning: #f5b83d;
@@ -208,9 +214,10 @@
   --muted-foreground: #5b4631;
   --accent: #e0c9a7;
   --accent-foreground: #2e2216;
-  --destructive: #a12a1a;
+  --destructive: #9e2717;
   --border: rgb(46 34 22 / 22%);
   --input: rgb(46 34 22 / 55%);
+  --input-fill: rgb(46 34 22 / 55%);
   --ring: #8e1b1b;
   --signal: #8e1b1b;
   --warning: #7a4a0c;
@@ -260,6 +267,7 @@
   --destructive: #ff6f86;
   --border: rgb(89 240 200 / 16%);
   --input: rgb(89 240 200 / 42%);
+  --input-fill: rgb(89 240 200 / 42%);
   --ring: #59f0c8;
   --signal: #59f0c8;
   --warning: #ffc94a;

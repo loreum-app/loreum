@@ -722,7 +722,7 @@ export function RichTextEditor({
       <div
         ref={wrapperRef}
         className={cn(
-          "rich-text-editor relative flex min-w-0 flex-col rounded-lg border border-input bg-transparent transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 dark:bg-input/30",
+          "rich-text-editor relative flex min-w-0 flex-col rounded-lg border border-input bg-transparent transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 dark:bg-input-fill/30",
           className,
         )}
         style={{ "--rich-text-rows": rows } as React.CSSProperties}

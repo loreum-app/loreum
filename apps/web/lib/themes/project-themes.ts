@@ -2,12 +2,16 @@ import type { ProjectTheme } from "@loreum/types";
 
 export type ColorMode = "light" | "dark";
 
-export const PROJECT_THEMES: readonly ProjectTheme[] = [
+export const PROJECT_THEMES = [
   "loreum",
   "flat",
   "fantasy",
   "console",
-];
+] as const satisfies readonly ProjectTheme[];
+
+// Fails to compile when a ProjectTheme is missing from PROJECT_THEMES.
+type UnlistedTheme = Exclude<ProjectTheme, (typeof PROJECT_THEMES)[number]>;
+true satisfies [UnlistedTheme] extends [never] ? true : never;
 
 /** The one mode a theme always renders in, or null when it follows light/dark. */
 export const MODE_LOCK: Record<ProjectTheme, ColorMode | null> = {
