@@ -113,7 +113,7 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 `prisma migrate deploy` applies every migration listed here. The other steps
 are manual.
 
-- **Unreleased (next release):** Migration `20261214000000_timeline_zero_side`
+- **0.8.1:** Migration `20261214000000_timeline_zero_side`
   adds `timelineZeroSide` to `projects`, a text column that defaults to
   `after` and is limited to `before` or `after` by a check constraint.
   Existing worlds keep their year 0 labels. It is additive and takes moments.
