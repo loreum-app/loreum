@@ -14,7 +14,6 @@ import {
   TimelineSection,
   LoreSection,
   RichTextSection,
-  mergeRelationships,
 } from "../../_components/entity-sections";
 import { CustomFieldsSection } from "../../_components/custom-fields-section";
 import { LoadFailure } from "@/components/load-failure";
@@ -32,6 +31,7 @@ import type {
   EntityStatusChange,
   FormerSlug,
   GalleryImage,
+  EntityHub as EntityHubRecord,
 } from "@loreum/types";
 import { Users } from "lucide-react";
 import { useBuiltInTypeColor } from "@/lib/built-in-type-colors-context";
@@ -67,20 +67,8 @@ interface EntityHub {
     voiceNotes: string | null;
     customFields?: Record<string, unknown>;
   } | null;
-  sourceRelationships: {
-    id: string;
-    label: string;
-    description: string | null;
-    bidirectional: boolean;
-    targetEntity: { id: string; name: string; slug: string; type: string };
-  }[];
-  targetRelationships: {
-    id: string;
-    label: string;
-    description: string | null;
-    bidirectional: boolean;
-    sourceEntity: { id: string; name: string; slug: string; type: string };
-  }[];
+  sourceRelationships: EntityHubRecord["sourceRelationships"];
+  targetRelationships: EntityHubRecord["targetRelationships"];
   timelineEventEntities: {
     timelineEvent: {
       id: string;
@@ -215,11 +203,6 @@ export default function CharacterDetailPage() {
       </div>
     );
 
-  const allRelationships = mergeRelationships(
-    entity.sourceRelationships,
-    entity.targetRelationships,
-  );
-
   const draftKey = (section: string) =>
     sectionDraftKey(project.id, entity.id, section);
 
@@ -330,7 +313,8 @@ export default function CharacterDetailPage() {
       />
 
       <RelationshipsSection
-        relationships={allRelationships}
+        sourceRelationships={entity.sourceRelationships}
+        targetRelationships={entity.targetRelationships}
         projectSlug={params.slug}
         onChanged={() => setReloadKey((k) => k + 1)}
       />

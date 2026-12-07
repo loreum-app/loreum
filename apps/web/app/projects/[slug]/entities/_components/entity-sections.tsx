@@ -2,9 +2,21 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { api } from "@/lib/api";
-import type { Relationship as FullRelationship } from "@loreum/types";
+import { api, ApiError } from "@/lib/api";
+import type {
+  EntityHub,
+  EntityHubRelationship,
+  Relationship,
+} from "@loreum/types";
+import { Button } from "@loreum/ui/button";
 import { EditRelationshipDialog } from "@/components/edit-relationship-dialog";
+import { RelationshipFlags } from "@/components/relationships/relationship-list";
+import {
+  overlappingMembershipIds,
+  relationshipFlags,
+  sentenceParts,
+  sideRows,
+} from "@/components/relationships/relationship-text";
 import { WorkspaceSection } from "@/components/workspace/section";
 import { useRouteParams } from "@/lib/use-route-params";
 import { RichTextField } from "@/components/workspace/rich-text-field";
@@ -17,13 +29,7 @@ import {
 import { SignalPanel } from "@/components/signal-panel";
 import { EntityFacts, type FieldConfig } from "@/components/entity-facts";
 import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
-import {
-  ArrowRight,
-  ArrowLeftRight,
-  Clock,
-  ScrollText,
-  Network,
-} from "lucide-react";
+import { Clock, Network, Pencil, ScrollText } from "lucide-react";
 
 const TYPE_ROUTE: Record<string, string> = {
   CHARACTER: "entities/characters",
@@ -33,21 +39,6 @@ const TYPE_ROUTE: Record<string, string> = {
 };
 
 // ── Shared types for entity hub data ──
-
-interface RelEntity {
-  id: string;
-  name: string;
-  slug: string;
-  type: string;
-}
-
-interface Relationship {
-  id: string;
-  label: string;
-  description: string | null;
-  bidirectional: boolean;
-  otherEntity: RelEntity;
-}
 
 interface TimelineEventLink {
   timelineEvent: {
@@ -67,154 +58,138 @@ interface LoreArticleLink {
   };
 }
 
-// ── Helper to merge source/target relationships ──
-
-export function mergeRelationships(
-  source: {
-    id: string;
-    label: string;
-    description: string | null;
-    bidirectional: boolean;
-    targetEntity: RelEntity;
-  }[],
-  target: {
-    id: string;
-    label: string;
-    description: string | null;
-    bidirectional: boolean;
-    sourceEntity: RelEntity;
-  }[],
-): Relationship[] {
-  const sourceRels = (source ?? []).map((r) => ({
-    id: r.id,
-    label: r.label,
-    description: r.description,
-    bidirectional: r.bidirectional,
-    otherEntity: r.targetEntity,
-  }));
-  const sourceIds = new Set(sourceRels.map((r) => r.id));
-  const targetRels = (target ?? [])
-    .filter((r) => !sourceIds.has(r.id))
-    .map((r) => ({
-      id: r.id,
-      label: r.label,
-      description: r.description,
-      bidirectional: r.bidirectional,
-      otherEntity: r.sourceEntity,
-    }));
-  return [...sourceRels, ...targetRels];
-}
-
 // ── Relationships ──
 
 /**
+ * Opens a relationship in the edit dialog by id. The entity payload carries
+ * each relationship without its two entities, while the dialog needs the full
+ * record, so it is fetched on demand. `onChanged` runs after an edit or delete
+ * so the page can refetch the entity.
+ */
+export function useRelationshipEditor(
+  projectSlug: string,
+  onChanged?: () => void,
+) {
+  const [editing, setEditing] = useState<Relationship | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const edit = async (id: string) => {
+    setLoadError(null);
+    try {
+      setEditing(
+        await api<Relationship>(`/projects/${projectSlug}/relationships/${id}`),
+      );
+    } catch (err) {
+      setLoadError(
+        err instanceof ApiError
+          ? err.message
+          : "Couldn't open this relationship. Try again.",
+      );
+    }
+  };
+
+  const dialog = (
+    <EditRelationshipDialog
+      open={editing !== null}
+      onOpenChange={(isOpen) => !isOpen && setEditing(null)}
+      projectSlug={projectSlug}
+      relationship={editing}
+      onUpdated={() => {
+        setEditing(null);
+        onChanged?.();
+      }}
+      onDeleted={() => {
+        setEditing(null);
+        onChanged?.();
+      }}
+    />
+  );
+
+  return { edit, loadError, dialog };
+}
+
+/**
+ * An entity's relationships, each read from the entity's side with its
+ * period, the entity's age at the start, and what the author should fix.
  * Owns the edit dialog so every entity page gets relationship editing without
- * repeating the wiring. Tells the parent to refetch on change: the entity's
- * relationships live in the parent's fetched state.
+ * repeating the wiring.
  */
 export function RelationshipsSection({
-  relationships,
+  sourceRelationships,
+  targetRelationships,
   projectSlug,
   onChanged,
 }: {
-  relationships: Relationship[];
+  sourceRelationships: EntityHub["sourceRelationships"];
+  targetRelationships: EntityHub["targetRelationships"];
   projectSlug: string;
   /** Called after an edit or delete so the page can refetch the entity. */
   onChanged?: () => void;
 }) {
-  const [editing, setEditing] = useState<FullRelationship | null>(null);
+  const editor = useRelationshipEditor(projectSlug, onChanged);
+  const rows = sideRows({ sourceRelationships, targetRelationships });
+  if (!rows.length) return null;
 
-  // The entity payload carries a flattened relationship (just the other end),
-  // while the dialog needs the full record, so fetch it on demand.
-  const open = async (rel: Relationship) => {
-    try {
-      setEditing(
-        await api<FullRelationship>(
-          `/projects/${projectSlug}/relationships/${rel.id}`,
-        ),
-      );
-    } catch {
-      setEditing(null);
-    }
-  };
-
-  return (
-    <>
-      <RelationshipList
-        relationships={relationships}
-        projectSlug={projectSlug}
-        onEdit={open}
-      />
-      <EditRelationshipDialog
-        open={editing !== null}
-        onOpenChange={(isOpen) => !isOpen && setEditing(null)}
-        projectSlug={projectSlug}
-        relationship={editing}
-        onUpdated={() => {
-          setEditing(null);
-          onChanged?.();
-        }}
-        onDeleted={() => {
-          setEditing(null);
-          onChanged?.();
-        }}
-      />
-    </>
+  const records = new Map<string, EntityHubRelationship>(
+    [...sourceRelationships, ...targetRelationships].map((rel) => [
+      rel.id,
+      rel,
+    ]),
   );
-}
+  const overlaps = overlappingMembershipIds([...records.values()]);
 
-function RelationshipList({
-  relationships,
-  projectSlug,
-  onEdit,
-}: {
-  relationships: Relationship[];
-  projectSlug: string;
-  onEdit: (relationship: Relationship) => void;
-}) {
-  if (!relationships.length) return null;
   return (
-    <WorkspaceSection
-      title="Relationships"
-      icon={Network}
-      count={relationships.length}
-    >
-      <ul className="divide-y rounded-xl border">
-        {relationships.map((rel) => (
-          <li key={rel.id} className="px-4 py-3 text-sm">
-            {/*
-             * Two separate targets: the name goes to the other entity, the
-             * label opens this relationship. They used to share one link, so
-             * clicking the label navigated away instead of editing.
-             */}
-            <div className="flex flex-wrap items-center gap-2">
-              <Link
-                href={`/projects/${projectSlug}/${TYPE_ROUTE[rel.otherEntity.type] ?? "entities"}/${rel.otherEntity.slug}`}
-                className="font-medium underline decoration-border underline-offset-4 hover:decoration-signal"
+    <WorkspaceSection title="Relationships" icon={Network} count={rows.length}>
+      {editor.loadError && (
+        <p role="alert" className="mb-3 text-sm text-destructive">
+          {editor.loadError}
+        </p>
+      )}
+      <ul aria-label="Relationships" className="divide-y rounded-xl border">
+        {rows.map((row) => {
+          const { before, name, after } = sentenceParts(row);
+          const record = records.get(row.id);
+          return (
+            <li key={row.id} className="flex gap-2 px-4 py-3 text-sm">
+              <div className="min-w-0 flex-1">
+                <p>
+                  {before}
+                  <Link
+                    href={`/projects/${projectSlug}/${TYPE_ROUTE[row.other.type] ?? "entities"}/${row.other.slug}`}
+                    className="font-medium underline decoration-border underline-offset-4 hover:decoration-signal"
+                  >
+                    {name}
+                  </Link>
+                  <span className="text-muted-foreground">{after}</span>
+                </p>
+                {row.description && (
+                  <>
+                    {" "}
+                    <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                      {row.description}
+                    </p>
+                  </>
+                )}
+                {record && (
+                  <RelationshipFlags
+                    flags={relationshipFlags(record, overlaps)}
+                  />
+                )}
+              </div>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-7 shrink-0"
+                aria-label={`Edit relationship with ${row.other.name}`}
+                onClick={() => editor.edit(row.id)}
               >
-                {rel.otherEntity.name}
-              </Link>
-              {rel.bidirectional ? (
-                <ArrowLeftRight className="h-3 w-3 shrink-0 text-muted-foreground" />
-              ) : (
-                <ArrowRight className="h-3 w-3 shrink-0 text-muted-foreground" />
-              )}
-              <button
-                type="button"
-                onClick={() => onEdit(rel)}
-                className="rounded-md px-1.5 py-0.5 font-mono text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              >
-                {rel.label}
-              </button>
-            </div>
-            {rel.description && (
-              <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-                {rel.description}
-              </p>
-            )}
-          </li>
-        ))}
+                <Pencil className="size-3.5" />
+              </Button>
+            </li>
+          );
+        })}
       </ul>
+      {editor.dialog}
     </WorkspaceSection>
   );
 }

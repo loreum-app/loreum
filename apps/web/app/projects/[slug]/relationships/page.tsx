@@ -5,18 +5,11 @@ import { useRouteParams } from "@/lib/use-route-params";
 import { api } from "@/lib/api";
 import type { Relationship } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
-import { Card, CardHeader, CardDescription } from "@loreum/ui/card";
 import { CreateRelationshipDialog } from "@/components/dialogs/create-relationship-dialog";
 import { EditRelationshipDialog } from "@/components/edit-relationship-dialog";
 import { RelationshipGraph } from "@/components/relationship-graph";
-import {
-  Plus,
-  Network,
-  ArrowRight,
-  ArrowLeftRight,
-  List,
-  GitGraph,
-} from "lucide-react";
+import { RelationshipList } from "@/components/relationships/relationship-list";
+import { Plus, Network, List, GitGraph } from "lucide-react";
 
 export default function RelationshipsPage() {
   const params = useRouteParams<{ slug: string }>();
@@ -121,38 +114,11 @@ export default function RelationshipsPage() {
               }}
             />
           </div>
-          <div className={view === "list" ? "space-y-3" : "hidden"}>
-            {relationships.map((rel) => (
-              <Card
-                key={rel.id}
-                className="cursor-pointer transition-colors hover:border-foreground/20"
-                onClick={() => setEditingRel(rel)}
-              >
-                <CardHeader className="py-4">
-                  <div className="flex items-center gap-3">
-                    <span className="font-medium">{rel.sourceEntity.name}</span>
-                    <span className="text-muted-foreground text-xs">
-                      ({rel.sourceEntity.type})
-                    </span>
-                    {rel.bidirectional ? (
-                      <ArrowLeftRight className="h-4 w-4 text-muted-foreground" />
-                    ) : (
-                      <ArrowRight className="h-4 w-4 text-muted-foreground" />
-                    )}
-                    <span className="font-medium">{rel.targetEntity.name}</span>
-                    <span className="text-muted-foreground text-xs">
-                      ({rel.targetEntity.type})
-                    </span>
-                  </div>
-                  <CardDescription>{rel.label}</CardDescription>
-                  {rel.description && (
-                    <p className="mt-1 text-xs text-muted-foreground line-clamp-2">
-                      {rel.description}
-                    </p>
-                  )}
-                </CardHeader>
-              </Card>
-            ))}
+          <div className={view === "list" ? "" : "hidden"}>
+            <RelationshipList
+              relationships={relationships}
+              onEdit={setEditingRel}
+            />
           </div>
         </>
       )}

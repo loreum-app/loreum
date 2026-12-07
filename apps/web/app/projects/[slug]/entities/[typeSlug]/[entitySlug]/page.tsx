@@ -12,7 +12,6 @@ import {
   TimelineSection,
   LoreSection,
   RichTextSection,
-  mergeRelationships,
 } from "../../_components/entity-sections";
 import { HistorySection } from "@/components/history-section";
 import { LinkedFromSection } from "@/components/references/linked-from";
@@ -35,6 +34,7 @@ import type {
   EntityStatusChange,
   FormerSlug,
   GalleryImage,
+  EntityHub as EntityHubRecord,
 } from "@loreum/types";
 
 const UNTYPED_TYPE_SLUG = "items";
@@ -65,20 +65,8 @@ interface EntityHub {
     fields: Record<string, unknown>;
     itemType: TypeOption | null;
   } | null;
-  sourceRelationships: {
-    id: string;
-    label: string;
-    description: string | null;
-    bidirectional: boolean;
-    targetEntity: { id: string; name: string; slug: string; type: string };
-  }[];
-  targetRelationships: {
-    id: string;
-    label: string;
-    description: string | null;
-    bidirectional: boolean;
-    sourceEntity: { id: string; name: string; slug: string; type: string };
-  }[];
+  sourceRelationships: EntityHubRecord["sourceRelationships"];
+  targetRelationships: EntityHubRecord["targetRelationships"];
   timelineEventEntities: {
     timelineEvent: {
       id: string;
@@ -218,11 +206,6 @@ export default function ItemDetailPage() {
     itemTypes.find((t) => t.id === entity.item?.itemTypeId) ??
     entity.item?.itemType ??
     null;
-  const allRelationships = mergeRelationships(
-    entity.sourceRelationships,
-    entity.targetRelationships,
-  );
-
   const typeName = itemType?.name ?? "Item";
 
   const draftKey = (section: string) =>
@@ -307,7 +290,8 @@ export default function ItemDetailPage() {
         placeholder="Item history..."
       />
       <RelationshipsSection
-        relationships={allRelationships}
+        sourceRelationships={entity.sourceRelationships}
+        targetRelationships={entity.targetRelationships}
         projectSlug={params.slug}
         onChanged={() => setReloadKey((k) => k + 1)}
       />

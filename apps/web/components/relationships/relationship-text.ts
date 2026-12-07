@@ -5,7 +5,12 @@ import type {
   RelationshipKind,
   TimelinePeriod,
 } from "@loreum/types";
-import { ageText, labelReadsAsPhrase, sideLabel } from "@loreum/references";
+import {
+  ageText,
+  findMembershipOverlaps,
+  labelReadsAsPhrase,
+  sideLabel,
+} from "@loreum/references";
 import { namePeriod } from "@/lib/entity-names";
 
 /** The entity at the other end of a relationship. */
@@ -144,6 +149,13 @@ export function compareByStart(a: SideRow, b: SideRow): number {
   const bStart = startSortKey(b);
   if (aStart !== bStart) return aStart < bStart ? -1 : 1;
   return a.other.name.localeCompare(b.other.name);
+}
+
+/** The ids of memberships that overlap another membership of the same pair. */
+export function overlappingMembershipIds(
+  rels: Parameters<typeof findMembershipOverlaps>[0],
+): Set<string> {
+  return new Set(findMembershipOverlaps(rels).flat());
 }
 
 /**

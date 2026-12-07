@@ -10,15 +10,13 @@ import { api, ApiError } from "@/lib/api";
 import { clearRecordDrafts } from "@/lib/drafts";
 import type { FieldValues } from "@/lib/field-values";
 import { Button } from "@loreum/ui/button";
-import { Input } from "@loreum/ui/input";
-import { Label } from "@loreum/ui/label";
 import {
   FactsPanel,
   RelationshipsSection,
   TimelineSection,
   LoreSection,
   RichTextSection,
-  mergeRelationships,
+  useRelationshipEditor,
 } from "../../_components/entity-sections";
 import { CustomFieldsSection } from "../../_components/custom-fields-section";
 import { HistorySection } from "@/components/history-section";
@@ -36,19 +34,22 @@ import type {
   EntityStatusChange,
   FormerSlug,
   GalleryImage,
+  EntityHub as EntityHubRecord,
 } from "@loreum/types";
 import { WorkspaceSection } from "@/components/workspace/section";
 import type { FieldConfig } from "@/components/entity-facts";
-import { Combobox } from "@loreum/ui/combobox";
-import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
-import { Building2, Users, X, Plus } from "lucide-react";
+import { CreateRelationshipDialog } from "@/components/dialogs/create-relationship-dialog";
+import { RelationshipFlags } from "@/components/relationships/relationship-list";
+import {
+  compareByStart,
+  overlappingMembershipIds,
+  relationshipFlags,
+  sideRows,
+} from "@/components/relationships/relationship-text";
+import { namePeriod } from "@/lib/entity-names";
+import { Building2, Pencil, Users, X, Plus } from "lucide-react";
 import { useBuiltInTypeColor } from "@/lib/built-in-type-colors-context";
 import { ORGANIZATION_STATUS_OPTIONS, optionLabel } from "@/lib/entity-options";
-
-interface OrgMember {
-  character: { entity: { id: string; name: string; slug: string } };
-  role: string | null;
-}
 
 interface EntityHub {
   id: string;
@@ -72,23 +73,10 @@ interface EntityHub {
     status: string | null;
     parentOrgId: string | null;
     parentOrg: { entity: { name: string; slug: string } } | null;
-    members: OrgMember[];
     customFields?: Record<string, unknown>;
   } | null;
-  sourceRelationships: {
-    id: string;
-    label: string;
-    description: string | null;
-    bidirectional: boolean;
-    targetEntity: { id: string; name: string; slug: string; type: string };
-  }[];
-  targetRelationships: {
-    id: string;
-    label: string;
-    description: string | null;
-    bidirectional: boolean;
-    sourceEntity: { id: string; name: string; slug: string; type: string };
-  }[];
+  sourceRelationships: EntityHubRecord["sourceRelationships"];
+  targetRelationships: EntityHubRecord["targetRelationships"];
   timelineEventEntities: {
     timelineEvent: {
       id: string;
@@ -106,13 +94,6 @@ interface EntityHub {
     };
   }[];
   entityTags: { tag: { id: string; name: string; color: string | null } }[];
-}
-
-interface CharacterListItem {
-  id: string;
-  name: string;
-  slug: string;
-  type: string;
 }
 
 const ORGANIZATION_FIELDS: FieldConfig[] = [
@@ -144,20 +125,13 @@ export default function OrganizationDetailPage() {
   // Bumped to refetch after a relationship is edited or deleted.
   const [reloadKey, setReloadKey] = useState(0);
 
-  const [characters, setCharacters] = useState<CharacterListItem[]>([]);
-  const [addMemberSlug, setAddMemberSlug] = useState("");
-  const [addMemberRole, setAddMemberRole] = useState("");
-  const [addingMember, setAddingMember] = useState(false);
+  const [addMemberOpen, setAddMemberOpen] = useState(false);
   const [memberError, setMemberError] = useState<string | null>(null);
-  const { openCreate, dialog: pickerCreateDialog } = usePickerCreate(
-    params.slug,
-  );
-
-  useEffect(() => {
-    api<CharacterListItem[]>(`/projects/${params.slug}/entities?type=CHARACTER`)
-      .then(setCharacters)
-      .catch(() => {});
-  }, [params.slug]);
+  const refetch = () => {
+    setReloadKey((k) => k + 1);
+    setHistoryKey((k) => k + 1);
+  };
+  const memberEditor = useRelationshipEditor(params.slug, refetch);
 
   useEffect(() => {
     api<EntityHub>(`/projects/${params.slug}/entities/${params.entitySlug}`)
@@ -217,44 +191,14 @@ export default function OrganizationDetailPage() {
     router.push(`/projects/${params.slug}/entities/organizations`);
   };
 
-  const handleAddMember = async () => {
-    if (!entity || !addMemberSlug) return;
-    setAddingMember(true);
+  /** Deletes one membership; a character can hold several in one organization. */
+  const handleRemoveMember = async (relationshipId: string) => {
     setMemberError(null);
     try {
-      const updated = await api<EntityHub>(
-        `/projects/${params.slug}/entities/${entity.slug}/members`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            characterSlug: addMemberSlug,
-            role: addMemberRole.trim() || undefined,
-          }),
-        },
-      );
-      setEntity(updated);
-      setAddMemberSlug("");
-      setAddMemberRole("");
-      setHistoryKey((k) => k + 1);
-    } catch (err) {
-      setMemberError(
-        err instanceof ApiError ? err.message : "Failed to add member",
-      );
-    } finally {
-      setAddingMember(false);
-    }
-  };
-
-  const handleRemoveMember = async (characterSlug: string) => {
-    if (!entity) return;
-    setMemberError(null);
-    try {
-      await api(
-        `/projects/${params.slug}/entities/${entity.slug}/members/${characterSlug}`,
-        { method: "DELETE" },
-      );
-      setReloadKey((k) => k + 1);
-      setHistoryKey((k) => k + 1);
+      await api(`/projects/${params.slug}/relationships/${relationshipId}`, {
+        method: "DELETE",
+      });
+      refetch();
     } catch (err) {
       setMemberError(
         err instanceof ApiError ? err.message : "Failed to remove member",
@@ -284,12 +228,16 @@ export default function OrganizationDetailPage() {
         <p className="text-muted-foreground">Organization not found</p>
       </div>
     );
-
-  const allRelationships = mergeRelationships(
-    entity.sourceRelationships,
-    entity.targetRelationships,
-  );
-  const members = entity.organization?.members ?? [];
+  // Members are the memberships held in this organization. They get their
+  // own section, so the Relationships section lists everything else.
+  const isMembership = (rel: { kind: string }) => rel.kind === "membership";
+  const memberships = entity.targetRelationships.filter(isMembership);
+  const members = sideRows({
+    sourceRelationships: [],
+    targetRelationships: memberships,
+  }).sort(compareByStart);
+  const membershipById = new Map(memberships.map((rel) => [rel.id, rel]));
+  const overlaps = overlappingMembershipIds(memberships);
 
   const parentOrg = entity.organization?.parentOrg;
   const parentRows = parentOrg
@@ -415,94 +363,110 @@ export default function OrganizationDetailPage() {
         placeholder="Organization history..."
       />
 
-      <WorkspaceSection title="Members" icon={Users} count={members.length}>
-        {memberError && (
-          <p role="alert" className="mb-3 text-sm text-destructive">
-            {memberError}
-          </p>
-        )}
-        {members.length > 0 && (
-          <ul className="mb-4 divide-y rounded-xl border">
-            {members.map((m) => (
-              <li
-                key={m.character.entity.id}
-                className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm"
-              >
-                <Link
-                  href={`/projects/${params.slug}/entities/characters/${m.character.entity.slug}`}
-                  className="font-medium hover:underline"
-                >
-                  {m.character.entity.name}
-                </Link>
-                <div className="flex items-center gap-2">
-                  {m.role && (
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {m.role}
-                    </span>
-                  )}
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="size-7"
-                    aria-label={`Remove ${m.character.entity.name}`}
-                    onClick={() => handleRemoveMember(m.character.entity.slug)}
-                  >
-                    <X className="size-3.5" />
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-          <div className="flex-1 space-y-1">
-            <Label className="text-xs">Character</Label>
-            <Combobox
-              options={characters
-                .filter(
-                  (c) =>
-                    !members.some((m) => m.character.entity.slug === c.slug),
-                )
-                .map((c) => ({ value: c.slug, label: c.name }))}
-              value={addMemberSlug}
-              onValueChange={setAddMemberSlug}
-              placeholder="Select character..."
-              searchPlaceholder="Search characters..."
-              createLabel="New character"
-              onCreate={(name) =>
-                openCreate({
-                  kind: "entity",
-                  entityType: "CHARACTER",
-                  name,
-                  onCreated: (character) => {
-                    setCharacters((prev) => [...prev, character]);
-                    setAddMemberSlug(character.slug);
-                  },
-                })
-              }
-            />
-          </div>
-          <div className="space-y-1 sm:w-40">
-            <Label className="text-xs">Role</Label>
-            <Input
-              value={addMemberRole}
-              onChange={(e) => setAddMemberRole(e.target.value)}
-              placeholder="e.g. Leader"
-            />
-          </div>
+      <WorkspaceSection
+        title="Members"
+        icon={Users}
+        count={members.length}
+        action={
           <Button
+            size="sm"
             variant="outline"
-            onClick={handleAddMember}
-            disabled={!addMemberSlug || addingMember}
+            onClick={() => setAddMemberOpen(true)}
           >
             <Plus />
             Add member
           </Button>
-        </div>
+        }
+      >
+        {(memberError ?? memberEditor.loadError) && (
+          <p role="alert" className="mb-3 text-sm text-destructive">
+            {memberError ?? memberEditor.loadError}
+          </p>
+        )}
+        {members.length > 0 ? (
+          <ul aria-label="Members" className="divide-y rounded-xl border">
+            {members.map((row) => {
+              const record = membershipById.get(row.id)!;
+              const period = namePeriod(row);
+              return (
+                <li key={row.id} className="flex gap-2 px-4 py-2.5 text-sm">
+                  <div className="min-w-0 flex-1">
+                    <p>
+                      <Link
+                        href={`/projects/${params.slug}/entities/characters/${row.other.slug}`}
+                        className="font-medium hover:underline"
+                      >
+                        {row.other.name}
+                      </Link>{" "}
+                      {/* The member's own label is their role here. */}
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {record.label}
+                      </span>
+                      {period && (
+                        <>
+                          {" "}
+                          <span className="text-muted-foreground">
+                            {period}
+                          </span>
+                        </>
+                      )}
+                      {row.end !== null && (
+                        <>
+                          {" "}
+                          <span className="ml-1 rounded-full border px-2 py-px align-middle text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                            Former
+                          </span>
+                        </>
+                      )}
+                    </p>
+                    <RelationshipFlags
+                      flags={relationshipFlags(record, overlaps)}
+                    />
+                  </div>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="size-7 shrink-0"
+                    aria-label={`Edit ${row.other.name}'s membership`}
+                    onClick={() => memberEditor.edit(row.id)}
+                  >
+                    <Pencil className="size-3.5" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="size-7 shrink-0"
+                    aria-label={`Remove ${row.other.name}'s membership`}
+                    onClick={() => handleRemoveMember(row.id)}
+                  >
+                    <X className="size-3.5" />
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="text-sm text-muted-foreground">No members yet.</p>
+        )}
+        {memberEditor.dialog}
+        <CreateRelationshipDialog
+          open={addMemberOpen}
+          onOpenChange={setAddMemberOpen}
+          projectSlug={params.slug}
+          initialTargetSlug={entity.slug}
+          initialKind="membership"
+          onCreated={() => {
+            setAddMemberOpen(false);
+            refetch();
+          }}
+        />
       </WorkspaceSection>
 
       <RelationshipsSection
-        relationships={allRelationships}
+        sourceRelationships={entity.sourceRelationships}
+        targetRelationships={entity.targetRelationships.filter(
+          (rel) => !isMembership(rel),
+        )}
         projectSlug={params.slug}
         onChanged={() => setReloadKey((k) => k + 1)}
       />
@@ -545,7 +509,6 @@ export default function OrganizationDetailPage() {
         reloadKey={historyKey}
         onUndone={() => setReloadKey((k) => k + 1)}
       />
-      {pickerCreateDialog}
     </EntityRecord>
   );
 }
