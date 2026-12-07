@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "@loreum/types";
@@ -39,12 +40,19 @@ describe("ProjectDetailsPanel", () => {
   it("turning on Use pronouns sends usePronouns and updates the project", async () => {
     const updated: Project = { ...REACH, usePronouns: true };
     vi.mocked(api).mockResolvedValue(updated);
-    const setProject = vi.fn();
-    render(
-      <ProjectProvider value={{ project: REACH, setProject }}>
-        <ProjectDetailsPanel />
-      </ProjectProvider>,
-    );
+    let held = REACH;
+    function Workspace() {
+      const [project, setProject] = useState(REACH);
+      useEffect(() => {
+        held = project;
+      }, [project]);
+      return (
+        <ProjectProvider value={{ project, setProject }}>
+          <ProjectDetailsPanel />
+        </ProjectProvider>
+      );
+    }
+    render(<Workspace />);
 
     const toggle = screen.getByRole("switch", { name: "Use pronouns" });
     expect(toggle).toHaveAccessibleDescription(
@@ -62,6 +70,7 @@ describe("ProjectDetailsPanel", () => {
         { method: "PATCH", body: JSON.stringify({ usePronouns: true }) },
       ],
     ]);
-    expect(setProject.mock.calls).toEqual([[updated]]);
+    expect(held).toEqual(updated);
+    expect(toggle).toBeChecked();
   });
 });

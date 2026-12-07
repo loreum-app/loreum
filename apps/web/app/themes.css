@@ -4,8 +4,12 @@
  * The selectors match any element, so a theme can render inside another one
  * (the theme picker's previews). Blocks are ordered Loreum first: a theme block
  * beats .dark on equal specificity by source order. Fantasy is light only and
- * Console dark only, so neither has a dark override. themes.test.ts checks
- * that every theme and mode defines every token and meets WCAG AA contrast.
+ * Console dark only, so neither has a dark override. A theme picker preview
+ * sets data-preview-mode to the mode the person would see the theme in, and
+ * the preview selectors below outrank the page's .dark on specificity, so a
+ * Loreum preview can be light inside a dark page and dark inside a light one.
+ * themes.test.ts checks that every theme and mode defines every token and
+ * meets WCAG AA contrast.
  *
  * Loreum: neutrals have zero chroma, so no surface carries a tint. Extremes are
  * never paired: the darkest surface is graphite, not black, and text on it is
@@ -22,7 +26,8 @@
  * dividers and is decorative.
  */
 :root,
-[data-project-theme="loreum"] {
+[data-project-theme="loreum"],
+.dark [data-project-theme="loreum"][data-preview-mode="light"] {
   --background: oklch(0.98 0 0);
   --foreground: oklch(0.22 0 0);
   --card: oklch(0.997 0 0);
@@ -73,7 +78,8 @@
 }
 
 .dark,
-.dark [data-project-theme="loreum"] {
+.dark [data-project-theme="loreum"],
+[data-project-theme="loreum"][data-preview-mode="dark"] {
   --background: oklch(0.165 0 0);
   --foreground: oklch(0.92 0 0);
   --card: oklch(0.205 0 0);
@@ -111,7 +117,8 @@
 }
 
 /* Flat: a clean diagram look with solid shapes and crisp lines. */
-[data-project-theme="flat"] {
+[data-project-theme="flat"],
+.dark [data-project-theme="flat"][data-preview-mode="light"] {
   --background: #eef0f3;
   --foreground: #14181f;
   --card: #ffffff;
@@ -159,7 +166,8 @@
 }
 
 .dark[data-project-theme="flat"],
-.dark [data-project-theme="flat"] {
+.dark [data-project-theme="flat"],
+[data-project-theme="flat"][data-preview-mode="dark"] {
   --background: #1a1d23;
   --foreground: #eef0f3;
   --card: #23272f;

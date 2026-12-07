@@ -22,6 +22,8 @@ export interface LoreumThemeRuntime {
   clearProjectTheme(): void;
   /** Stores the person's choice; applies it unless a lock is active. */
   setUserMode(mode: ColorMode): void;
+  /** The person's own mode: their stored choice, else the system setting. A lock does not change it. */
+  userMode(): ColorMode;
   rememberedProjectTheme(slug: string): ProjectTheme | null;
   rememberProjectThemes(entries: { slug: string; theme: ProjectTheme }[]): void;
   /** Hides the page in the person's own mode until a theme is applied. */
@@ -59,10 +61,16 @@ export function rememberedProjectTheme(slug: string): ProjectTheme | null {
   return runtime().rememberedProjectTheme(slug);
 }
 
+/**
+ * Best effort, like the runtime's own storage writes: a remembered theme only
+ * lets a world's first paint skip waiting for its project. When the runtime
+ * can't be installed, nothing is remembered and the world waits for its theme.
+ */
 export function rememberProjectThemes(
   entries: { slug: string; theme: ProjectTheme }[],
 ) {
-  runtime().rememberProjectThemes(entries);
+  installThemeRuntimeIfMissing();
+  window.__loreumTheme?.rememberProjectThemes(entries);
 }
 
 export function markProjectThemePending() {

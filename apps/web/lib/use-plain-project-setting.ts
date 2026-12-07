@@ -10,8 +10,9 @@ export type PlainProjectSetting = "usePronouns" | "theme";
 
 /**
  * Saves one plain project setting as soon as it changes. `save` sends only
- * that setting, hands the saved project to the project layout, and resolves
- * true. It resolves false, without sending, while an earlier save is still in
+ * that setting, copies the saved value of that one setting into the project
+ * the layout holds, and resolves true. Copying one field keeps a slower
+ * response for another setting from undoing this one. It resolves false, without sending, while an earlier save is still in
  * flight, and false after a failure, which it describes in `error`.
  */
 export function usePlainProjectSetting<K extends PlainProjectSetting>(
@@ -38,7 +39,7 @@ export function usePlainProjectSetting<K extends PlainProjectSetting>(
         method: "PATCH",
         body: JSON.stringify({ [key]: value }),
       });
-      setProject(updated);
+      setProject((current) => ({ ...current, [key]: updated[key] }));
       return true;
     } catch (err) {
       setError(

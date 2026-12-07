@@ -304,6 +304,21 @@ describe("project theme tokens", () => {
     ).toEqual([]);
   });
 
+  // The theme picker's previews show Loreum and Flat in the person's own mode,
+  // which can differ from the page's mode inside a world that locks it.
+  it.each(["loreum", "flat"])(
+    "lets a %s preview render in either mode whatever the page's mode",
+    (theme) => {
+      const themed = `[data-project-theme="${theme}"]`;
+      expect(rules.get(`.dark ${themed}[data-preview-mode="light"]`)).toEqual(
+        rules.get(themed),
+      );
+      expect(rules.get(`${themed}[data-preview-mode="dark"]`)).toEqual(
+        rules.get(`.dark ${themed}`),
+      );
+    },
+  );
+
   it("composites an opacity-modified surface over the background", () => {
     // Red at 10% over white shows as rgb(255 229.5 229.5); worked by hand.
     const fixture = readRules(

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "@loreum/types";
@@ -221,32 +221,40 @@ const ASHEN: Project = {
 };
 
 /**
- * The theme panel inside the project workspace, whose layout applies the
- * project's theme. `setProject` records each project the panel hands back.
+ * The project workspace on the settings page: the layout holds the project,
+ * applies its theme, and renders the plain-setting controls. `current()`
+ * returns the project the layout holds.
  */
-function renderThemeSettings(setProject: (project: Project) => void) {
+function renderWorkspace() {
+  let held: Project = ASHEN;
   function Workspace() {
-    const [project, setStoredProject] = useState(ASHEN);
+    const [project, setProject] = useState(ASHEN);
+    useEffect(() => {
+      held = project;
+    }, [project]);
     return (
-      <ProjectProvider
-        value={{
-          project,
-          setProject: (next) => {
-            setProject(next);
-            setStoredProject(next);
-          },
-        }}
-      >
+      <ProjectProvider value={{ project, setProject }}>
         <ProjectThemeScope slug={project.slug} theme={project.theme} />
+        <ProjectDetailsPanel />
         <ProjectThemePanel />
       </ProjectProvider>
     );
   }
-  return render(<Workspace />);
+  render(<Workspace />);
+  return { current: () => held };
 }
 
 function themeRadio(label: string) {
   return screen.getByRole("radio", { name: new RegExp(`^${label}`) });
+}
+
+/** A response the test releases when it chooses. */
+function deferred<T>() {
+  let resolve: (value: T) => void = () => {};
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
 }
 
 describe("the theme setting", () => {
@@ -254,14 +262,12 @@ describe("the theme setting", () => {
     resetThemeDom();
     installMatchMedia(false);
     installThemeRuntime("/projects/ashen/settings");
+    vi.mocked(api).mockReset();
   });
 
   it("saves a new theme as soon as it is chosen", async () => {
-    const saved: Project = { ...ASHEN, theme: "fantasy" };
-    vi.mocked(api).mockReset();
-    vi.mocked(api).mockResolvedValue(saved);
-    const setProject = vi.fn();
-    renderThemeSettings(setProject);
+    vi.mocked(api).mockResolvedValue({ ...ASHEN, theme: "fantasy" });
+    const workspace = renderWorkspace();
 
     await act(async () => {
       fireEvent.click(themeRadio("Fantasy"));
@@ -273,7 +279,7 @@ describe("the theme setting", () => {
         { method: "PATCH", body: JSON.stringify({ theme: "fantasy" }) },
       ],
     ]);
-    expect(setProject.mock.calls).toEqual([[saved]]);
+    expect(workspace.current()).toEqual({ ...ASHEN, theme: "fantasy" });
     expect(themeSnapshot()).toEqual({
       theme: "fantasy",
       lock: "light",
@@ -283,10 +289,8 @@ describe("the theme setting", () => {
   });
 
   it("puts the previous theme back when saving fails", async () => {
-    vi.mocked(api).mockReset();
     vi.mocked(api).mockRejectedValue(new ApiError(500, {}, "Server error"));
-    const setProject = vi.fn();
-    renderThemeSettings(setProject);
+    const workspace = renderWorkspace();
 
     await act(async () => {
       fireEvent.click(themeRadio("Fantasy"));
@@ -298,7 +302,42 @@ describe("the theme setting", () => {
       ),
     ).toEqual(["true", "false", "false", "false"]);
     expect(screen.getByRole("alert")).toHaveTextContent("Server error");
-    expect(setProject).not.toHaveBeenCalled();
+    expect(workspace.current()).toEqual(ASHEN);
     expect(themeSnapshot().theme).toBe("loreum");
+  });
+
+  it("keeps both settings when two saves answer in reverse order", async () => {
+    const pronounsResponse = deferred<Project>();
+    const themeResponse = deferred<Project>();
+    vi.mocked(api).mockImplementation(((_url: string, init?: RequestInit) =>
+      String(init?.body).includes("usePronouns")
+        ? pronounsResponse.promise
+        : themeResponse.promise) as typeof api);
+    const workspace = renderWorkspace();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("switch", { name: "Use pronouns" }));
+      fireEvent.click(themeRadio("Console"));
+    });
+    // The server saved pronouns first, so the theme answer carries both; the
+    // older pronouns answer arrives last with the old theme.
+    await act(async () => {
+      themeResponse.resolve({ ...ASHEN, usePronouns: true, theme: "console" });
+    });
+    await act(async () => {
+      pronounsResponse.resolve({ ...ASHEN, usePronouns: true });
+    });
+
+    expect(workspace.current()).toEqual({
+      ...ASHEN,
+      usePronouns: true,
+      theme: "console",
+    });
+    expect(themeSnapshot()).toEqual({
+      theme: "console",
+      lock: "dark",
+      pending: false,
+      dark: true,
+    });
   });
 });

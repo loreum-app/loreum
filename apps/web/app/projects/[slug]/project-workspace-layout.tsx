@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
 import { useAuth } from "@/lib/auth-context";
@@ -36,7 +36,20 @@ export function ProjectWorkspaceLayout({
   const params = useRouteParams<{ slug: string }>();
   const router = useRouter();
   const { user, loading: authLoading } = useAuth();
-  const [project, setProject] = useState<Project | null>(null);
+  const [project, setLoadedProject] = useState<Project | null>(null);
+  // The context only exists once the project has loaded, so an updater always
+  // receives a project.
+  const setProject = useCallback(
+    (update: Project | ((current: Project) => Project)) =>
+      setLoadedProject((current) =>
+        typeof update !== "function"
+          ? update
+          : current === null
+            ? current
+            : update(current),
+      ),
+    [],
+  );
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -47,7 +60,7 @@ export function ProjectWorkspaceLayout({
     }
 
     api<Project>(`/projects/${params.slug}`)
-      .then(setProject)
+      .then(setLoadedProject)
       .catch(() => router.push("/projects"))
       .finally(() => setLoading(false));
   }, [params.slug, user, authLoading, router]);

@@ -154,6 +154,29 @@ describe("CreateProjectDialog", () => {
     });
   });
 
+  it("reports a created world as created when its theme can't be remembered", async () => {
+    // No boot script ran, and the runtime can't install without matchMedia.
+    resetThemeDom();
+    Reflect.deleteProperty(window, "__loreumTheme");
+    Reflect.deleteProperty(window, "matchMedia");
+    mockedApi.mockResolvedValueOnce(CREATED);
+    const { onCreated } = renderDialog();
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(CREATED));
+    expect(screen.queryByText("Failed to create project")).toBeNull();
+    expect(screen.getByLabelText("Name")).toHaveValue("");
+  });
+
+  it("says once that visibility and theme can change later", () => {
+    render(
+      <CreateProjectDialog open onOpenChange={() => {}} onCreated={vi.fn()} />,
+    );
+
+    expect(
+      screen.getAllByText(/later in settings/).map((line) => line.textContent),
+    ).toEqual(["You can change the visibility and theme later in settings."]);
+  });
+
   it("treats a changed theme as unsaved input", async () => {
     function Page() {
       const [open, setOpen] = useState(true);

@@ -2,7 +2,12 @@
 
 import { useId, useRef } from "react";
 import type { ProjectTheme } from "@loreum/types";
-import { PROJECT_THEME_OPTIONS } from "@/lib/themes/project-themes";
+import {
+  MODE_LOCK,
+  PROJECT_THEME_OPTIONS,
+  type ColorMode,
+} from "@/lib/themes/project-themes";
+import { useUserMode } from "@/lib/themes/use-user-mode";
 import { cn } from "@/lib/utils";
 
 const NEXT_KEYS = new Set(["ArrowRight", "ArrowDown"]);
@@ -30,6 +35,7 @@ export function ThemePicker({
   "aria-labelledby"?: string;
 }) {
   const idPrefix = useId();
+  const personMode = useUserMode();
   const radios = useRef<(HTMLButtonElement | null)[]>([]);
 
   const choose = (index: number) => {
@@ -79,14 +85,17 @@ export function ThemePicker({
               if (!disabled) choose(index + step);
             }}
             className={cn(
-              "flex items-start gap-3 rounded-lg border p-3 text-left transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+              "flex items-start gap-3 rounded-lg border p-3 text-left transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring",
               checked
                 ? "border-primary bg-accent"
                 : "border-border hover:bg-accent/60",
               disabled && "cursor-not-allowed opacity-70",
             )}
           >
-            <ThemePreview theme={option.value} />
+            <ThemePreview
+              theme={option.value}
+              mode={MODE_LOCK[option.value] ?? personMode}
+            />
             <span className="min-w-0 space-y-0.5">
               <span id={labelId} className="block text-sm font-medium">
                 {option.label}
@@ -106,15 +115,25 @@ export function ThemePicker({
 }
 
 /**
- * A miniature of a world in `theme`. The app sets font-family on <html> and
- * children inherit the resolved family, so the preview sets font-sans inside
- * its own theme scope to pick up that theme's body font.
+ * A miniature of a world in `theme`, drawn in `mode`: the mode this person
+ * would see the theme in, whatever the current page's mode or lock is.
+ * themes.css applies data-preview-mode over the page's `dark` class. A null
+ * mode inherits the page's. The app sets font-family on <html> and children
+ * inherit the resolved family, so the preview sets font-sans inside its own
+ * theme scope to pick up that theme's body font.
  */
-function ThemePreview({ theme }: { theme: ProjectTheme }) {
+function ThemePreview({
+  theme,
+  mode,
+}: {
+  theme: ProjectTheme;
+  mode: ColorMode | null;
+}) {
   return (
     <span
       aria-hidden="true"
       data-project-theme={theme}
+      data-preview-mode={mode ?? undefined}
       className="flex h-16 w-20 shrink-0 flex-col gap-1 overflow-hidden rounded-md border border-border bg-background p-1.5 font-sans text-foreground"
     >
       <span className="font-display text-base leading-none">Aa</span>

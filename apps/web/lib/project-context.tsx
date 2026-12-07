@@ -5,7 +5,12 @@ import type { Project } from "@loreum/types";
 
 interface ProjectContextValue {
   project: Project;
-  setProject: (project: Project) => void;
+  /**
+   * Replaces the project, or updates it from the current one. Use the updater
+   * form when a response carries only some fields that are still current, so
+   * a slower response can't overwrite a newer one's fields.
+   */
+  setProject: (update: Project | ((current: Project) => Project)) => void;
 }
 
 const ProjectContext = createContext<ProjectContextValue | null>(null);

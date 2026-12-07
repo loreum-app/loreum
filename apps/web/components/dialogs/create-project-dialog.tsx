@@ -68,8 +68,9 @@ export function CreateProjectDialog({
     setSubmitting(true);
     setError(null);
 
+    let project: Project;
     try {
-      const project = await api<Project>("/projects", {
+      project = await api<Project>("/projects", {
         method: "POST",
         body: JSON.stringify({
           name: name.trim(),
@@ -78,17 +79,18 @@ export function CreateProjectDialog({
           theme,
         }),
       });
-      // The new world's workspace opens in its theme before the project loads.
-      rememberProjectThemes([{ slug: project.slug, theme: project.theme }]);
-      reset();
-      onCreated(project);
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Failed to create project",
       );
+      return;
     } finally {
       setSubmitting(false);
     }
+    // The new world's workspace opens in its theme before the project loads.
+    rememberProjectThemes([{ slug: project.slug, theme: project.theme }]);
+    reset();
+    onCreated(project);
   };
 
   return (
@@ -137,7 +139,7 @@ export function CreateProjectDialog({
                   VISIBILITY_OPTIONS.find((o) => o.value === visibility)
                     ?.description
                 }
-                . You can change this later in settings.
+                .
               </p>
             </div>
             <div className="space-y-2">
@@ -148,7 +150,7 @@ export function CreateProjectDialog({
                 onChange={setTheme}
               />
               <p className="text-xs text-muted-foreground">
-                You can change this later in settings.
+                You can change the visibility and theme later in settings.
               </p>
             </div>
             {error && <p className="text-sm text-destructive">{error}</p>}

@@ -81,11 +81,11 @@ function bootThemeRuntime(config: ThemeRuntimeConfig) {
         return null;
       }
     };
+    const userMode = function (): ColorMode {
+      return storedMode() || (media.matches ? "dark" : "light");
+    };
     const showMode = function () {
-      const mode =
-        root.getAttribute("data-mode-lock") ||
-        storedMode() ||
-        (media.matches ? "dark" : "light");
+      const mode = root.getAttribute("data-mode-lock") || userMode();
       root.classList.toggle("dark", mode === "dark");
       root.style.colorScheme = mode;
     };
@@ -193,6 +193,7 @@ function bootThemeRuntime(config: ThemeRuntimeConfig) {
       applyProjectTheme: applyProjectTheme,
       clearProjectTheme: clearProjectTheme,
       setUserMode: setUserMode,
+      userMode: userMode,
       rememberedProjectTheme: rememberedProjectTheme,
       rememberProjectThemes: rememberProjectThemes,
       markProjectThemePending: markProjectThemePending,
