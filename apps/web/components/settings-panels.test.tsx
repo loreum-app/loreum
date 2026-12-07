@@ -2,11 +2,19 @@ import { useState } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "@loreum/types";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { countDrafts, writeDraft } from "@/lib/drafts";
 import { ProjectProvider } from "@/lib/project-context";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
+import { ProjectThemeScope } from "@/lib/themes/project-theme-scope";
+import {
+  installMatchMedia,
+  installThemeRuntime,
+  resetThemeDom,
+  themeSnapshot,
+} from "@/lib/themes/test-support";
 import { ProjectDetailsPanel } from "./project-details-panel";
+import { ProjectThemePanel } from "./project-theme-panel";
 import { WorldCreditPanel } from "./world-credit-panel";
 
 const router = { replace: vi.fn(), push: vi.fn() };
@@ -200,5 +208,97 @@ describe("project settings", () => {
     expect(Object.keys({ ...window.localStorage })).toEqual([
       "loreum:section-draft:project-2/entity-9/notes",
     ]);
+  });
+});
+
+const ASHEN: Project = {
+  ...REACH,
+  id: "project-2",
+  name: "Ashen",
+  slug: "ashen",
+  creditKind: "NONE",
+  creditName: null,
+};
+
+/**
+ * The theme panel inside the project workspace, whose layout applies the
+ * project's theme. `setProject` records each project the panel hands back.
+ */
+function renderThemeSettings(setProject: (project: Project) => void) {
+  function Workspace() {
+    const [project, setStoredProject] = useState(ASHEN);
+    return (
+      <ProjectProvider
+        value={{
+          project,
+          setProject: (next) => {
+            setProject(next);
+            setStoredProject(next);
+          },
+        }}
+      >
+        <ProjectThemeScope slug={project.slug} theme={project.theme} />
+        <ProjectThemePanel />
+      </ProjectProvider>
+    );
+  }
+  return render(<Workspace />);
+}
+
+function themeRadio(label: string) {
+  return screen.getByRole("radio", { name: new RegExp(`^${label}`) });
+}
+
+describe("the theme setting", () => {
+  beforeEach(() => {
+    resetThemeDom();
+    installMatchMedia(false);
+    installThemeRuntime("/projects/ashen/settings");
+  });
+
+  it("saves a new theme as soon as it is chosen", async () => {
+    const saved: Project = { ...ASHEN, theme: "fantasy" };
+    vi.mocked(api).mockReset();
+    vi.mocked(api).mockResolvedValue(saved);
+    const setProject = vi.fn();
+    renderThemeSettings(setProject);
+
+    await act(async () => {
+      fireEvent.click(themeRadio("Fantasy"));
+    });
+
+    expect(vi.mocked(api).mock.calls).toEqual([
+      [
+        "/projects/ashen",
+        { method: "PATCH", body: JSON.stringify({ theme: "fantasy" }) },
+      ],
+    ]);
+    expect(setProject.mock.calls).toEqual([[saved]]);
+    expect(themeSnapshot()).toEqual({
+      theme: "fantasy",
+      lock: "light",
+      pending: false,
+      dark: false,
+    });
+  });
+
+  it("puts the previous theme back when saving fails", async () => {
+    vi.mocked(api).mockReset();
+    vi.mocked(api).mockRejectedValue(new ApiError(500, {}, "Server error"));
+    const setProject = vi.fn();
+    renderThemeSettings(setProject);
+
+    await act(async () => {
+      fireEvent.click(themeRadio("Fantasy"));
+    });
+
+    expect(
+      ["Loreum", "Flat", "Fantasy", "Console"].map((label) =>
+        themeRadio(label).getAttribute("aria-checked"),
+      ),
+    ).toEqual(["true", "false", "false", "false"]);
+    expect(screen.getByRole("alert")).toHaveTextContent("Server error");
+    expect(setProject).not.toHaveBeenCalled();
+    expect(themeSnapshot().theme).toBe("loreum");
   });
 });

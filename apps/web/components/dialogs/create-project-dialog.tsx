@@ -16,11 +16,13 @@ import {
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { Textarea } from "@loreum/ui/textarea";
-import type { ProjectVisibility } from "@loreum/types";
+import type { ProjectTheme, ProjectVisibility } from "@loreum/types";
 import {
   VISIBILITY_OPTIONS,
   VisibilitySelect,
 } from "@/components/visibility-select";
+import { ThemePicker } from "@/components/theme-picker";
+import { rememberProjectThemes } from "@/lib/themes/runtime";
 
 interface CreateProjectDialogProps {
   open: boolean;
@@ -36,6 +38,7 @@ export function CreateProjectDialog({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [visibility, setVisibility] = useState<ProjectVisibility>("PRIVATE");
+  const [theme, setTheme] = useState<ProjectTheme>("loreum");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,9 +46,14 @@ export function CreateProjectDialog({
     setName("");
     setDescription("");
     setVisibility("PRIVATE");
+    setTheme("loreum");
     setError(null);
   };
-  const dirty = name !== "" || description !== "" || visibility !== "PRIVATE";
+  const dirty =
+    name !== "" ||
+    description !== "" ||
+    visibility !== "PRIVATE" ||
+    theme !== "loreum";
   const guardedOpenChange = useDialogCloseGuard(
     open,
     dirty,
@@ -67,8 +75,11 @@ export function CreateProjectDialog({
           name: name.trim(),
           description: description.trim() || undefined,
           visibility,
+          theme,
         }),
       });
+      // The new world's workspace opens in its theme before the project loads.
+      rememberProjectThemes([{ slug: project.slug, theme: project.theme }]);
       reset();
       onCreated(project);
     } catch (err) {
@@ -82,7 +93,8 @@ export function CreateProjectDialog({
 
   return (
     <Dialog open={open} onOpenChange={guardedOpenChange}>
-      <DialogContent>
+      {/* Wide enough for the theme picker's two columns of previews. */}
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>New project</DialogTitle>
@@ -126,6 +138,17 @@ export function CreateProjectDialog({
                     ?.description
                 }
                 . You can change this later in settings.
+              </p>
+            </div>
+            <div className="space-y-2">
+              <Label id="create-project-theme-label">Theme</Label>
+              <ThemePicker
+                aria-labelledby="create-project-theme-label"
+                value={theme}
+                onChange={setTheme}
+              />
+              <p className="text-xs text-muted-foreground">
+                You can change this later in settings.
               </p>
             </div>
             {error && <p className="text-sm text-destructive">{error}</p>}

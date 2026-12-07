@@ -14,6 +14,7 @@ import {
 import { RestoredDraftNote } from "@/components/restored-draft-note";
 import { useProject } from "@/lib/project-context";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
+import { usePlainProjectSetting } from "@/lib/use-plain-project-setting";
 import type { Project, ProjectVisibility } from "@loreum/types";
 import {
   VISIBILITY_OPTIONS,
@@ -79,8 +80,9 @@ export function ProjectDetailsPanel() {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [pronounsSaving, setPronounsSaving] = useState(false);
-  const [pronounsError, setPronounsError] = useState<string | null>(null);
+  // A plain setting, saved as soon as it is switched. Turning it off hides
+  // pronouns and keeps the stored ones.
+  const pronouns = usePlainProjectSetting("usePronouns");
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [confirmName, setConfirmName] = useState("");
@@ -128,27 +130,6 @@ export function ProjectDetailsPanel() {
       );
     } finally {
       setSaving(false);
-    }
-  };
-
-  // A plain setting, saved as soon as it is switched. Turning it off hides
-  // pronouns and keeps the stored ones.
-  const handleUsePronouns = async (usePronouns: boolean) => {
-    if (pronounsSaving) return;
-    setPronounsSaving(true);
-    setPronounsError(null);
-    try {
-      const updated = await api<Project>(`/projects/${project.slug}`, {
-        method: "PATCH",
-        body: JSON.stringify({ usePronouns }),
-      });
-      setProject(updated);
-    } catch (err) {
-      setPronounsError(
-        err instanceof ApiError ? err.message : "Couldn't save the setting.",
-      );
-    } finally {
-      setPronounsSaving(false);
     }
   };
 
@@ -254,8 +235,8 @@ export function ProjectDetailsPanel() {
           aria-describedby="project-use-pronouns-hint"
           className="mt-0.5"
           checked={project.usePronouns}
-          disabled={pronounsSaving}
-          onCheckedChange={(checked) => void handleUsePronouns(checked)}
+          disabled={pronouns.saving}
+          onCheckedChange={(checked) => void pronouns.save(checked)}
         />
         <div className="space-y-0.5">
           <Label id="project-use-pronouns-label" htmlFor="project-use-pronouns">
@@ -268,9 +249,9 @@ export function ProjectDetailsPanel() {
             Show a pronouns field on characters, on the public wiki, and to AI
             clients.
           </p>
-          {pronounsError && (
+          {pronouns.error && (
             <p role="alert" className="text-sm text-destructive">
-              {pronounsError}
+              {pronouns.error}
             </p>
           )}
         </div>
