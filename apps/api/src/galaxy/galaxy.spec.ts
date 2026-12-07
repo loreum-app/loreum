@@ -9,6 +9,12 @@ import {
   cleanDatabase,
 } from "../test/helpers";
 
+// A 3 x 2 pixel PNG.
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAFElEQVR4nGM8ISfHAAZMEIqBgQEAEy4BCM4gtFgAAAAASUVORK5CYII=",
+  "base64",
+);
+
 type Method = "get" | "post" | "patch" | "put" | "delete";
 
 interface Auth {
@@ -31,13 +37,16 @@ describe("Galaxy payload (integration)", () => {
   let owner: Auth;
   let slug: string;
 
+  let anakinBirth: Created;
   let birth: Created;
   let endor: Created;
+  let thrawn: Created;
   let era: Created;
   let anakin: Created;
   let luke: Created;
   let tatooine: Created;
   let father: Created;
+  let remembers: Created;
 
   beforeAll(async () => {
     ({ app, prisma, module } = await createTestApp());
@@ -75,6 +84,11 @@ describe("Galaxy payload (integration)", () => {
       type: "LOCATION",
       name: "Tatooine",
     });
+    anakinBirth = await create("/timeline", {
+      name: "Birth of Anakin",
+      date: "41 BBY",
+      dateValue: -41,
+    });
     birth = await create("/timeline", {
       name: "Birth of Luke",
       date: "19 BBY",
@@ -87,7 +101,12 @@ describe("Galaxy payload (integration)", () => {
       date: "4 ABY",
       dateValue: 4,
       significance: "major",
-      entitySlugs: ["anakin-skywalker", "luke-skywalker"],
+      entitySlugs: ["luke-skywalker"],
+    });
+    thrawn = await create("/timeline", {
+      name: "Thrawn campaign",
+      date: "10 ABY",
+      dateValue: 10,
     });
     await create("/timeline", { name: "Someday", date: "Someday" });
     era = await create("/timeline/eras", {
@@ -98,12 +117,25 @@ describe("Galaxy payload (integration)", () => {
     await call("patch", "/entities/luke-skywalker", {
       statuses: [{ status: "Born", eventId: birth.id }],
     }).expect(200);
+    // Anakin's death is secret and at an event he isn't linked to.
+    await call("patch", "/entities/anakin-skywalker", {
+      statuses: [
+        { status: "Born", eventId: anakinBirth.id },
+        { status: "Died", eventId: endor.id, secret: true },
+      ],
+    }).expect(200);
     father = await create("/relationships", {
       sourceEntitySlug: "anakin-skywalker",
       targetEntitySlug: "luke-skywalker",
       label: "Father of",
       targetLabel: "Son of",
       start: { eventId: birth.id },
+    });
+    remembers = await create("/relationships", {
+      sourceEntitySlug: "luke-skywalker",
+      targetEntitySlug: "anakin-skywalker",
+      label: "Remembers",
+      start: { eventId: thrawn.id },
     });
   });
 
@@ -158,7 +190,7 @@ describe("Galaxy payload (integration)", () => {
         timelineBeforeZeroSuffix: " BBY",
         timelineZeroSide: "before",
       },
-      range: { start: -19, end: 10 },
+      range: { start: -41, end: 10 },
       entities: [
         {
           id: anakin.id,
@@ -173,8 +205,11 @@ describe("Galaxy payload (integration)", () => {
           otherNames: ["Darth Vader"],
           gender: null,
           pronouns: null,
-          life: { start: null, end: null, endDate: null },
-          statuses: [],
+          life: { start: -41, end: 4, endDate: "4 ABY" },
+          statuses: [
+            { status: "Born", position: -41 },
+            { status: "Died", position: 4 },
+          ],
         },
         {
           id: luke.id,
@@ -211,6 +246,39 @@ describe("Galaxy payload (integration)", () => {
       ],
       relationships: [
         {
+          id: remembers.id,
+          sourceEntityId: luke.id,
+          targetEntityId: anakin.id,
+          kind: "general",
+          label: "Remembers",
+          targetLabel: null,
+          bidirectional: false,
+          description: null,
+          start: {
+            eventId: thrawn.id,
+            eventName: "Thrawn campaign",
+            eventDate: "10 ABY",
+            date: null,
+            dateValue: null,
+            needsEvent: false,
+          },
+          end: null,
+          period: { start: 10, end: null },
+          sourceAge: {
+            kind: "character",
+            years: 29,
+            ended: false,
+            endDate: null,
+          },
+          // Anakin died in 4 ABY, so his age stops there: 4 - (-41).
+          targetAge: {
+            kind: "character",
+            years: 45,
+            ended: true,
+            endDate: "4 ABY",
+          },
+        },
+        {
           id: father.id,
           sourceEntityId: anakin.id,
           targetEntityId: luke.id,
@@ -229,7 +297,12 @@ describe("Galaxy payload (integration)", () => {
           },
           end: null,
           period: { start: -19, end: null },
-          sourceAge: null,
+          sourceAge: {
+            kind: "character",
+            years: 22,
+            ended: false,
+            endDate: null,
+          },
           targetAge: {
             kind: "character",
             years: 0,
@@ -239,6 +312,15 @@ describe("Galaxy payload (integration)", () => {
         },
       ],
       events: [
+        {
+          id: anakinBirth.id,
+          name: "Birth of Anakin",
+          start: -41,
+          end: -41,
+          significance: "moderate",
+          eraId: null,
+          entityIds: [anakin.id],
+        },
         {
           id: birth.id,
           name: "Birth of Luke",
@@ -255,7 +337,17 @@ describe("Galaxy payload (integration)", () => {
           end: 4,
           significance: "major",
           eraId: null,
-          entityIds: [anakin.id, luke.id],
+          // Linked entities first, then those with a status change there.
+          entityIds: [luke.id, anakin.id],
+        },
+        {
+          id: thrawn.id,
+          name: "Thrawn campaign",
+          start: 10,
+          end: 10,
+          significance: "moderate",
+          eraId: null,
+          entityIds: [],
         },
       ],
       eras: [
@@ -297,7 +389,7 @@ describe("Galaxy payload (integration)", () => {
       email: "empty@example.com",
     });
     const emptySlug = await createProject(other, "Empty World");
-    await call(
+    const lonely = await call(
       "post",
       "/entities",
       { type: "CHARACTER", name: "Lonely" },
@@ -313,10 +405,41 @@ describe("Galaxy payload (integration)", () => {
       emptySlug,
     ).expect(200);
 
-    expect(res.body.range).toBeNull();
-    expect(res.body.events).toEqual([]);
-    expect(res.body.eras).toEqual([]);
-    expect(res.body.relationships).toEqual([]);
+    expect(res.body).toEqual({
+      world: { name: "Empty World", slug: emptySlug, description: null },
+      calendar: {
+        timelineMode: "standard",
+        timelineStart: null,
+        timelineEnd: null,
+        timelineLabelPrefix: null,
+        timelineLabelSuffix: null,
+        timelineBeforeZeroPrefix: null,
+        timelineBeforeZeroSuffix: null,
+        timelineZeroSide: "after",
+      },
+      range: null,
+      entities: [
+        {
+          id: lonely.body.id,
+          slug: "lonely",
+          name: "Lonely",
+          type: "CHARACTER",
+          itemType: null,
+          summary: null,
+          imageUrl: null,
+          imageCrop: null,
+          tags: [],
+          otherNames: [],
+          gender: null,
+          pronouns: null,
+          life: { start: null, end: null, endDate: null },
+          statuses: [],
+        },
+      ],
+      relationships: [],
+      events: [],
+      eras: [],
+    });
   });
 
   it("leaves pronouns out while Use pronouns is off and returns them when it is on", async () => {
@@ -368,6 +491,29 @@ describe("Galaxy payload (integration)", () => {
       pronouns: null,
       life: { start: null, end: null, endDate: null },
       statuses: [],
+    });
+  });
+
+  it("shows an entity's gallery profile image with its crop", async () => {
+    const upload = await request(app.getHttpServer())
+      .post(`/v1/projects/${slug}/images`)
+      .set("Cookie", owner.cookie)
+      .set("x-csrf-token", owner.csrfToken)
+      .attach("file", PNG, { filename: "luke.png", contentType: "image/png" })
+      .expect(201);
+    const imageId = upload.body.id as string;
+    await call("post", "/entities/luke-skywalker/images", { imageId }).expect(
+      201,
+    );
+    await call("patch", `/entities/luke-skywalker/images/${imageId}`, {
+      crop: { x: 30, y: 50 },
+    }).expect(200);
+
+    const body = await galaxy();
+
+    expect(entityOf(body, luke.id)).toMatchObject({
+      imageUrl: `http://localhost:3021/v1/images/${imageId}`,
+      imageCrop: { x: 30, y: 50 },
     });
   });
 

@@ -1,5 +1,4 @@
 import { Injectable } from "@nestjs/common";
-import { referenceKey } from "@loreum/references";
 import type {
   EntityLife,
   GalaxyEntity,
@@ -148,7 +147,11 @@ export class GalaxyService {
             },
             statusChanges: {
               ...(isPublic && { where: { secret: false } }),
-              orderBy: [{ entity: { name: "asc" } }, { position: "asc" }],
+              orderBy: [
+                { entity: { name: "asc" } },
+                { position: "asc" },
+                { entityId: "asc" },
+              ],
               select: { entityId: true },
             },
           },
@@ -171,7 +174,6 @@ export class GalaxyService {
     const entities: GalaxyEntity[] = entityRows.map((row) => {
       const life = lifeOf(row.statuses, calendar);
       lives.set(row.id, life);
-      const mainKey = referenceKey(row.name);
       return {
         id: row.id,
         slug: row.slug,
@@ -182,9 +184,7 @@ export class GalaxyService {
         imageUrl: row.imageUrl,
         imageCrop: null,
         tags: row.entityTags.map((link) => link.tag.name),
-        otherNames: row.names
-          .map((name) => name.name)
-          .filter((name) => referenceKey(name) !== mainKey),
+        otherNames: row.names.map((name) => name.name),
         gender: row.character?.gender ?? null,
         pronouns: row.character
           ? visiblePronouns(project.usePronouns, row.character.pronouns)
