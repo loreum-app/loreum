@@ -106,7 +106,7 @@ graph TB
 - `three`, `@react-three/fiber`, and `@react-three/drei` render the relationship galaxy. Drei supplies the orbit controls, fat lines, and performance monitor.
 - `d3-force-3d` computes the galaxy's 3D force layout with a Barnes-Hut octree. An O(n²) layout cannot handle worlds at the large-world threshold.
 - All of these packages are pinned to exact versions because the scene code depends on Three.js internals that change between minor versions.
-- They load only on the galaxy page, through a dynamic import. An ESLint rule in `apps/web/eslint.config.js` enforces this.
+- They load only on the galaxy page, through a dynamic import. `apps/web/lib/galaxy/import-boundary.test.ts` enforces this, and an ESLint rule gives editor feedback.
 
 ---
 
