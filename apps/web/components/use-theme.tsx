@@ -1,7 +1,10 @@
 "use client";
 
 import { useCallback, useSyncExternalStore } from "react";
-import { setUserMode } from "@/lib/themes/runtime";
+import {
+  installThemeRuntimeIfMissing,
+  setUserMode,
+} from "@/lib/themes/runtime";
 import type { ColorMode } from "@/lib/themes/project-themes";
 
 export type Theme = ColorMode;
@@ -14,6 +17,9 @@ export type Theme = ColorMode;
  * toggle to the runtime.
  */
 function subscribe(onChange: () => void) {
+  // The app bar renders on every page, so this restores the mode on pages
+  // Next rendered in the browser, where the inline script never ran.
+  installThemeRuntimeIfMissing();
   const observer = new MutationObserver(onChange);
   // data-mode-lock is watched too: a light-mode person entering Fantasy
   // changes no class, but the toggle still has to disappear.

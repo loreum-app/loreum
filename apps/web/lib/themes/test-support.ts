@@ -44,7 +44,11 @@ export function resetThemeDom() {
   localStorage.clear();
 }
 
-/** Runs the boot script on `path`, which installs window.__loreumTheme. */
+/**
+ * Runs the boot script on `path` as the browser runs the inline <head>
+ * script, while the document is still loading. It installs
+ * window.__loreumTheme.
+ */
 export function installThemeRuntime(path = "/") {
   window.history.replaceState(null, "", path);
   const addListener = document.addEventListener;
@@ -58,9 +62,14 @@ export function installThemeRuntime(path = "/") {
     bootCleanups.push(() => window.clearTimeout(id));
     return id;
   }) as typeof window.setTimeout;
+  Object.defineProperty(document, "readyState", {
+    configurable: true,
+    get: () => "loading",
+  });
   try {
     new Function(THEME_BOOT_SCRIPT)();
   } finally {
+    delete (document as { readyState?: string }).readyState;
     document.addEventListener = addListener;
     window.setTimeout = startTimer;
   }

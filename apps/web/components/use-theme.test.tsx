@@ -6,6 +6,7 @@ import {
   installMatchMedia,
   installThemeRuntime,
   resetThemeDom,
+  themeSnapshot,
 } from "@/lib/themes/test-support";
 
 function ThemeReadout() {
@@ -39,5 +40,21 @@ describe("useTheme", () => {
     await act(async () => fireEvent.click(screen.getByRole("button")));
     expect(screen.getByRole("button")).toHaveTextContent("dark free");
     expect(localStorage.getItem("loreum-theme")).toBe("dark");
+  });
+
+  it("installs the runtime and shows the person's mode on a page the browser rendered without the inline script", () => {
+    // Next renders a world's not-found page in the browser, and React does
+    // not run the <script> it creates.
+    delete (window as Partial<Window>).__loreumTheme;
+    window.history.replaceState(null, "", "/worlds/nope");
+    installMatchMedia(true);
+    render(<ThemeReadout />);
+    expect(screen.getByRole("button")).toHaveTextContent("dark free");
+    expect(themeSnapshot()).toEqual({
+      theme: null,
+      lock: null,
+      pending: false,
+      dark: true,
+    });
   });
 });

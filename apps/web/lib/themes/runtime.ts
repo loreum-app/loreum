@@ -1,7 +1,13 @@
 import type { ProjectTheme } from "@loreum/types";
 import type { ColorMode } from "./project-themes";
 
-export { THEME_STORAGE_KEY, PROJECT_THEME_CACHE_KEY } from "./boot-script";
+import { installThemeRuntimeIfMissing } from "./boot-script";
+
+export {
+  THEME_STORAGE_KEY,
+  PROJECT_THEME_CACHE_KEY,
+  installThemeRuntimeIfMissing,
+} from "./boot-script";
 
 /** The API the boot script (boot-script.ts) installs as window.__loreumTheme. */
 export interface LoreumThemeRuntime {
@@ -29,11 +35,10 @@ declare global {
 }
 
 function runtime(): LoreumThemeRuntime {
+  installThemeRuntimeIfMissing();
   const installed = window.__loreumTheme;
   if (!installed) {
-    throw new Error(
-      "The theme runtime is missing; the root layout's boot script did not run.",
-    );
+    throw new Error("The theme runtime could not be installed.");
   }
   return installed;
 }
