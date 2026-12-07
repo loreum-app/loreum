@@ -127,6 +127,23 @@ export interface UpdateEntityRequest {
   location?: LocationFields;
   organization?: OrganizationFields;
   item?: ItemFieldsUpdate;
+  /**
+   * Relabels the author confirmed for a change of the character's gender,
+   * saved with it as one history entry. Refused without such a change.
+   */
+  relabels?: RelabelInput[];
+}
+
+/**
+ * One relationship label to change with a character's gender: the label on
+ * the character's side, with the text the author saw (`from`) and its new
+ * text (`to`). The save is refused when the stored text is no longer `from`.
+ */
+export interface RelabelInput {
+  relationshipId: string;
+  side: "source" | "target";
+  from: string;
+  to: string;
 }
 
 export interface EntityFilterParams {

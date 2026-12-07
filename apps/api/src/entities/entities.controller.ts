@@ -83,12 +83,16 @@ export class EntitiesController {
     @Body() dto: UpdateEntityDto,
   ) {
     const project = await this.projectsService.findBySlug(projectSlug, user.id);
-    return this.entitiesService.update(
-      project.id,
-      slug,
-      dto,
-      auditContextFromUser(user),
-    );
+    const { relabels, ...changes } = dto;
+    const audit = auditContextFromUser(user);
+    return relabels === undefined
+      ? this.entitiesService.update(project.id, slug, changes, audit)
+      : this.entitiesService.updateWithRelabels(
+          project.id,
+          slug,
+          { ...changes, relabels },
+          audit,
+        );
   }
 
   @Delete(":slug")

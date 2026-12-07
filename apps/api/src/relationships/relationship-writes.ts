@@ -1,8 +1,13 @@
-import { BadRequestException } from "@nestjs/common";
+import { BadRequestException, ConflictException } from "@nestjs/common";
 import { periodsOverlap, type Period } from "@loreum/references";
-import type { EntityNameBoundInput, RelationshipKind } from "@loreum/types";
+import type {
+  EntityNameBoundInput,
+  RelabelInput,
+  RelationshipKind,
+} from "@loreum/types";
 import type { EntityType } from "../../generated/prisma/client";
 import { lockRecord, type Tx } from "../audit/record-snapshot";
+import type { LedgerWriter } from "../audit/audit-ledger.service";
 import {
   loadStatusCalendar,
   type StatusCalendar,
@@ -90,6 +95,78 @@ export function prepareLabels(
     targetLabel = stored?.targetLabel ?? null;
   }
   return { label, targetLabel };
+}
+
+/**
+ * Writes the label on one side of a relationship for a change of the
+ * entity's gender (see EntitiesService.updateWithRelabels), and records it.
+ * The relationship is locked before it is checked, so the check sees the
+ * latest committed row. Refused when the relationship was deleted, no longer
+ * has the entity on that side, or the label there is no longer `from`, the
+ * text the author saw.
+ */
+export async function relabelSide(
+  tx: Tx,
+  ledger: LedgerWriter,
+  projectId: string,
+  entityId: string,
+  input: RelabelInput,
+): Promise<void> {
+  const to = checkLabel(
+    input.to,
+    input.side === "source" ? "label" : "other-side label",
+  );
+  const deleted = () =>
+    new ConflictException(
+      `The relationship "${input.from}" was deleted after the list was loaded. Reload the list and try again.`,
+    );
+  const where = { id: input.relationshipId, projectId };
+  // The capture locks the record and needs it to exist.
+  if (!(await tx.relationship.findFirst({ where, select: { id: true } }))) {
+    throw deleted();
+  }
+  const before = await ledger.capture(
+    projectId,
+    "Relationship",
+    input.relationshipId,
+    "update",
+  );
+  const current = await tx.relationship.findFirst({
+    where,
+    include: {
+      sourceEntity: { select: { name: true } },
+      targetEntity: { select: { name: true } },
+    },
+  });
+  if (!current) throw deleted();
+
+  const isSource = input.side === "source";
+  const owner = isSource ? current.sourceEntityId : current.targetEntityId;
+  const stored = isSource ? current.label : current.targetLabel;
+  if (owner !== entityId || stored !== input.from) {
+    // Named as the author reads it from that side; a one-way relationship
+    // has no label on its target side, so it is named from its source.
+    const [label, other] =
+      !isSource && current.targetLabel !== null
+        ? [current.targetLabel, current.sourceEntity.name]
+        : [current.label, current.targetEntity.name];
+    throw new ConflictException(
+      `The relationship "${label} ${other}" changed after the list was loaded. Reload the list and try again.`,
+    );
+  }
+  if (to === stored) return;
+
+  await tx.relationship.update({
+    where: { id: current.id },
+    data: isSource ? { label: to } : { targetLabel: to },
+  });
+  await ledger.record({
+    projectId,
+    operation: "UPDATE",
+    model: "Relationship",
+    targetId: current.id,
+    before,
+  });
 }
 
 interface BoundsInput {
