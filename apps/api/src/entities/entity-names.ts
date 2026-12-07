@@ -2,7 +2,6 @@ import { BadRequestException } from "@nestjs/common";
 import { referenceKey } from "@loreum/references";
 import type {
   EntityName,
-  EntityNameBound,
   EntityNameInput,
   EntityNameBoundInput,
   WikiEntityName,
@@ -10,26 +9,29 @@ import type {
 import { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
 import { slugify } from "../common/utils/slug";
-import {
-  dateLabel,
-  type StatusCalendar,
-  writeOwnedRows,
-} from "./entity-statuses";
+import { type StatusCalendar, writeOwnedRows } from "./entity-statuses";
 import {
   isReferenceSafeName,
   referenceSafeNameMessage,
 } from "../references/name-rules";
 import {
   calendarLabels,
-  customDateLabel,
-  type CalendarLabels,
   eventExtent,
-  msToEraYear,
-  parseIsoDate,
   timelineMode,
   type EventDates,
   type TimelineMode,
 } from "../timeline/era-calendar";
+import {
+  assertPeriodOrder,
+  boundEventSelect,
+  boundPosition,
+  boundView,
+  checkBound,
+  keptDetachment,
+  loadBoundEvents,
+  type BoundSide,
+  type StoredBound,
+} from "../timeline/period-bounds";
 
 /*
  * An entity's other names: aliases, titles, and former names.
@@ -51,21 +53,12 @@ import {
 export const MAX_ENTITY_NAMES = 50;
 export const MAX_NAME_LENGTH = 100;
 
-const eventDatesSelect = {
-  id: true,
-  name: true,
-  date: true,
-  dateValue: true,
-  endDate: true,
-  endDateValue: true,
-} as const;
-
 /** Prisma include for an entity's names in order, with their bound events. */
 export const entityNamesInclude = {
   orderBy: { position: "asc" },
   include: {
-    startEvent: { select: eventDatesSelect },
-    endEvent: { select: eventDatesSelect },
+    startEvent: { select: boundEventSelect },
+    endEvent: { select: boundEventSelect },
   },
 } as const satisfies Prisma.Entity$namesArgs;
 
@@ -75,40 +68,9 @@ export const publicEntityNamesInclude = {
   where: { secret: false },
 } as const satisfies Prisma.Entity$namesArgs;
 
-type BoundEvent = EventDates & { id: string; name: string };
-
 export type EntityNameRow = Prisma.EntityNameGetPayload<{
   include: typeof entityNamesInclude.include;
 }>;
-
-type Side = "start" | "end";
-
-function boundView(
-  row: EntityNameRow,
-  side: Side,
-  calendar: StatusCalendar,
-): EntityNameBound | null {
-  const event = side === "start" ? row.startEvent : row.endEvent;
-  if (event) {
-    return {
-      eventId: event.id,
-      eventName: event.name,
-      eventDate: side === "end" && event.endDate ? event.endDate : event.date,
-      date: null,
-      dateValue: null,
-    };
-  }
-  const date = side === "start" ? row.startDate : row.endDate;
-  const dateValue = side === "start" ? row.startDateValue : row.endDateValue;
-  if (date === null && dateValue === null) return null;
-  return {
-    eventId: null,
-    eventName: null,
-    eventDate: null,
-    date: dateLabel(date, dateValue, calendar),
-    dateValue,
-  };
-}
 
 /**
  * The API's shape of a stored name. A period date in a custom calendar is
@@ -123,8 +85,8 @@ export function entityNameView(
     id: row.id,
     name: row.name,
     secret: row.secret,
-    start: boundView(row, "start", calendar),
-    end: boundView(row, "end", calendar),
+    start: boundView(storedBound(row, "start"), "start", calendar),
+    end: boundView(storedBound(row, "end"), "end", calendar),
   };
 }
 
@@ -163,43 +125,20 @@ export interface Period {
   end: number | null;
 }
 
-interface StoredBound {
-  event: BoundEvent | null;
-  date: string | null;
-  dateValue: number | null;
-}
-
-/**
- * The position of one end of a period, null when the end is open, or
- * undefined when it can't be placed in this calendar (a standard-calendar
- * date that is not ISO, or a custom-calendar end without a value). An event
- * end starts a period where the event starts and ends it where the event
- * ends.
- */
-function boundPosition(
-  bound: StoredBound,
-  side: Side,
-  mode: TimelineMode,
-): number | null | undefined {
-  if (bound.event) {
-    const extent = eventExtent(bound.event, mode);
-    if (!extent) return undefined;
-    return side === "start" ? extent.start : extent.end;
-  }
-  if (bound.date === null && bound.dateValue === null) return null;
-  if (mode === "custom") return bound.dateValue ?? undefined;
-  const ms = bound.date === null ? null : parseIsoDate(bound.date);
-  return ms === null ? undefined : msToEraYear(ms);
-}
-
-function storedBound(row: EntityNameRow, side: Side): StoredBound {
+function storedBound(row: EntityNameRow, side: BoundSide): StoredBound {
   return side === "start"
     ? {
         event: row.startEvent,
         date: row.startDate,
         dateValue: row.startDateValue,
+        detachedEventId: row.startDetachedEventId,
       }
-    : { event: row.endEvent, date: row.endDate, dateValue: row.endDateValue };
+    : {
+        event: row.endEvent,
+        date: row.endDate,
+        dateValue: row.endDateValue,
+        detachedEventId: row.endDetachedEventId,
+      };
 }
 
 /**
@@ -333,13 +272,6 @@ export interface NameRowData {
   endDateValue: number | null;
 }
 
-interface CheckedBound {
-  eventId: string | null;
-  date: string | null;
-  dateValue: number | null;
-  position: number;
-}
-
 function invalid(message: string): never {
   throw new BadRequestException(message);
 }
@@ -372,20 +304,11 @@ export async function prepareNames(
   const mode = timelineMode(project.timelineMode);
   const labels = calendarLabels(project);
 
-  const eventIds = [
-    ...new Set(
-      inputs
-        .flatMap((n) => [n.start?.eventId, n.end?.eventId])
-        .filter((id): id is string => typeof id === "string"),
-    ),
-  ];
-  const events = eventIds.length
-    ? await db.timelineEvent.findMany({
-        where: { projectId, id: { in: eventIds } },
-        select: eventDatesSelect,
-      })
-    : [];
-  const eventsById = new Map(events.map((e) => [e.id, e]));
+  const eventsById = await loadBoundEvents(
+    db,
+    projectId,
+    inputs.flatMap((n) => [n.start, n.end]),
+  );
 
   const mainKey = referenceKey(mainName);
   const seen = new Set<string>();
@@ -409,15 +332,14 @@ export async function prepareNames(
     }
     seen.add(key);
 
+    const subject = `"${name}"`;
     const check = (
       bound: EntityNameBoundInput | null | undefined,
-      side: Side,
-    ) => checkBound(bound, side, name, mode, labels, eventsById);
+      side: BoundSide,
+    ) => checkBound(bound, side, subject, mode, labels, eventsById);
     const start = check(input.start, "start");
     const end = check(input.end, "end");
-    if (start && end && end.position < start.position) {
-      invalid(`The period of "${name}" ends before it starts.`);
-    }
+    assertPeriodOrder(start, end, subject);
     return {
       ...(typeof input.id === "string" && { requestedId: input.id }),
       name,
@@ -432,64 +354,6 @@ export async function prepareNames(
       endDateValue: end?.dateValue ?? null,
     };
   });
-}
-
-function checkBound(
-  bound: EntityNameBoundInput | null | undefined,
-  side: Side,
-  name: string,
-  mode: TimelineMode,
-  labels: CalendarLabels,
-  eventsById: Map<string, BoundEvent>,
-): CheckedBound | null {
-  if (!bound) return null;
-  const which = `The ${side} of "${name}"`;
-  const eventId = bound.eventId ?? null;
-  const date =
-    typeof bound.date === "string" ? bound.date.trim() || null : null;
-  const dateValue = bound.dateValue ?? null;
-  if (eventId === null && date === null && dateValue === null) return null;
-  if (eventId !== null && (date !== null || dateValue !== null)) {
-    invalid(`${which} is either an event (eventId) or a date, not both.`);
-  }
-
-  if (eventId !== null) {
-    const event = eventsById.get(eventId);
-    if (!event) invalid(`${which} names an event that is not in this world.`);
-    const extent = eventExtent(event, mode);
-    if (!extent) {
-      invalid(
-        `${which} is the event "${event.name}", which has no date on this timeline.`,
-      );
-    }
-    return {
-      eventId,
-      date: null,
-      dateValue: null,
-      position: side === "start" ? extent.start : extent.end,
-    };
-  }
-
-  if (mode === "custom") {
-    if (dateValue === null || !Number.isFinite(dateValue)) {
-      invalid(
-        `${which} needs a dateValue, because this world uses a custom calendar.`,
-      );
-    }
-    return {
-      eventId: null,
-      date: date ?? customDateLabel(dateValue, labels),
-      dateValue,
-      position: dateValue,
-    };
-  }
-  const ms = date === null ? null : parseIsoDate(date);
-  if (ms === null) {
-    invalid(
-      `${which} needs an ISO date (YYYY-MM-DD), because this world uses the standard calendar.`,
-    );
-  }
-  return { eventId: null, date, dateValue: null, position: msToEraYear(ms) };
 }
 
 /**
@@ -598,38 +462,6 @@ export async function writeNames(
       };
     }),
   );
-}
-
-/** The detached event id a saved bound keeps (see writeNames), or null. */
-function keptDetachment(
-  mode: TimelineMode,
-  before:
-    | {
-        marker: string | null;
-        eventId: string | null;
-        date: string | null;
-        dateValue: number | null;
-      }
-    | undefined,
-  after: {
-    eventId: string | null;
-    date: string | null;
-    dateValue: number | null;
-  },
-): string | null {
-  // A marker counts only on a bound that is still unlinked; one left on a
-  // linked bound (by an older release) is dropped here.
-  if (!before?.marker || before.eventId !== null || after.eventId !== null) {
-    return null;
-  }
-  if (mode === "custom") {
-    return before.dateValue !== null && before.dateValue === after.dateValue
-      ? before.marker
-      : null;
-  }
-  const was = before.date === null ? null : parseIsoDate(before.date);
-  const now = after.date === null ? null : parseIsoDate(after.date);
-  return was !== null && was === now ? before.marker : null;
 }
 
 /**
