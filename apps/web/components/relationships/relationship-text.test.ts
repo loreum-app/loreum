@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { RelationshipBound, RelationshipCore } from "@loreum/types";
 import {
+  compareByStart,
   relationshipFlags,
   relationshipSentence,
   sideRows,
@@ -308,5 +309,51 @@ describe("relationshipFlags", () => {
         new Set(["r2"]),
       ),
     ).toEqual([]);
+  });
+});
+
+describe("compareByStart", () => {
+  it("puts open starts first, then placed starts in order, then starts without a position, each tie by name", () => {
+    const unplaced = row({
+      id: "unplaced",
+      label: "Friend of",
+      other: anakin,
+      start: { ...dateBound("Long ago", 0), dateValue: null },
+      period: { start: null, end: 4 },
+    });
+    const late = row({
+      id: "late",
+      label: "Member of",
+      other: alliance,
+      start: dateBound("0 BBY", 0),
+      period: { start: 0, end: null },
+    });
+    const early = row({
+      id: "early",
+      label: "Brother of",
+      other: leia,
+      start: dateBound("19 BBY", -19),
+      period: { start: -19, end: null },
+    });
+    const open = row({
+      id: "open",
+      label: "Rival of",
+      other: luke,
+      end: dateBound("4 ABY", 4),
+      period: { start: null, end: 4 },
+    });
+    const openToo = row({
+      id: "open-too",
+      label: "Friend of",
+      other: anakin,
+      end: dateBound("4 ABY", 4),
+      period: { start: null, end: 4 },
+    });
+
+    expect(
+      [unplaced, late, early, open, openToo]
+        .sort(compareByStart)
+        .map((sorted) => sorted.id),
+    ).toEqual(["open-too", "open", "early", "late", "unplaced"]);
   });
 });

@@ -4,11 +4,8 @@ import {
   relationshipSentence,
   type SideRow,
 } from "@/components/relationships/relationship-text";
-import {
-  formatPosition,
-  type ChartCalendar,
-} from "@/lib/timeline-chart/calendar";
-import { eraYearToValue } from "@/lib/timeline-dates";
+import { boundLabel } from "@/lib/entity-names";
+import { formatEraBound, type TimelineConfig } from "@/lib/timeline-dates";
 
 // Horizontal positions are percentages of the chart's width, so the plot
 // fills the article column at any width while text keeps its size. Vertical
@@ -21,28 +18,49 @@ const START_LABEL_BASELINE = 43;
 const AXIS_HEIGHT = 28;
 /** The narrowest bar, in percent, so a period that starts and ends together still shows. */
 const MIN_BAR_WIDTH = 0.8;
-const TARGET_TICKS = 5;
+/** The axis takes the smallest round step with at most this many intervals, for about five ticks. */
+const MAX_TICK_INTERVALS = 5.5;
+/** Room past the data for an open side when the world has no range: a share of the span, at least one unit. */
+const OPEN_SIDE_ROOM = 0.1;
 const OPEN_START_FILL = "relationship-chart-open-start";
 const OPEN_END_FILL = "relationship-chart-open-end";
 
 const percent = (value: number) => `${value}%`;
 
 /**
- * The smallest and largest finite position of the rows' periods. A single
- * position gets a year (or one custom unit) of room on each side.
+ * The chart's range, in the units of period positions (era years in standard
+ * calendars, the world's values in custom ones). It covers every finite
+ * position and, on each side where it's set, the world's timeline range. A
+ * side without a world bound gets some room past the data when a bar is open
+ * on that side, so the open bar still shows. A single position gets one unit
+ * of room on each side.
  */
-function chartRange(rows: SideRow[]): { min: number; max: number } {
+function chartRange(
+  rows: SideRow[],
+  world: { start: number | null; end: number | null },
+): { min: number; max: number } {
   const positions = rows
     .flatMap((row) => [row.period.start, row.period.end])
     .filter((value): value is number => value !== null);
-  const min = Math.min(...positions);
-  const max = Math.max(...positions);
+  const dataMin = Math.min(...positions);
+  const dataMax = Math.max(...positions);
+  const room = Math.max((dataMax - dataMin) * OPEN_SIDE_ROOM, 1);
+  const openStart = rows.some((row) => row.period.start === null);
+  const openEnd = rows.some((row) => row.period.end === null);
+  const min =
+    world.start !== null
+      ? Math.min(dataMin, world.start)
+      : dataMin - (openStart ? room : 0);
+  const max =
+    world.end !== null
+      ? Math.max(dataMax, world.end)
+      : dataMax + (openEnd ? room : 0);
   return min === max ? { min: min - 1, max: max + 1 } : { min, max };
 }
 
-/** About five evenly spaced round values inside the range: steps of 1, 2, or 5 times a power of ten. */
+/** Evenly spaced round values inside the range: steps of 1, 2, or 5 times a power of ten. */
 function axisTicks(min: number, max: number): number[] {
-  const rough = (max - min) / TARGET_TICKS;
+  const rough = (max - min) / MAX_TICK_INTERVALS;
   const magnitude = 10 ** Math.floor(Math.log10(rough));
   const step =
     [1, 2, 5, 10]
@@ -54,17 +72,6 @@ function axisTicks(min: number, max: number): number[] {
     ticks.push(Number((i * step).toPrecision(12)) || 0);
   }
   return ticks;
-}
-
-/**
- * A relationship's period positions are era years in standard calendars and
- * the world's own values in custom ones; formatPosition takes chart positions.
- */
-function dateLabel(value: number, calendar: ChartCalendar): string {
-  return formatPosition(
-    calendar.mode === "custom" ? value : eraYearToValue(value),
-    calendar,
-  );
 }
 
 function barFill(row: SideRow): string | undefined {
@@ -81,11 +88,12 @@ function barFill(row: SideRow): string | undefined {
  */
 export function RelationshipChart({
   rows,
-  calendar,
+  config,
   worldSlug,
 }: {
   rows: SideRow[];
-  calendar: ChartCalendar;
+  /** The world's calendar: its labels, and its timeline range when set. */
+  config: TimelineConfig;
   worldSlug: string;
 }) {
   const charted = rows
@@ -93,7 +101,10 @@ export function RelationshipChart({
     .sort(compareByStart);
   if (charted.length === 0) return null;
 
-  const { min, max } = chartRange(charted);
+  const { min, max } = chartRange(charted, {
+    start: config.timelineStart,
+    end: config.timelineEnd,
+  });
   const x = (value: number) => ((value - min) / (max - min)) * 100;
   const rowsHeight = charted.length * ROW_HEIGHT;
   const ticks = axisTicks(min, max);
@@ -142,13 +153,12 @@ export function RelationshipChart({
         const right = row.period.end === null ? 100 : x(row.period.end);
         const width = Math.max(right - left, MIN_BAR_WIDTH);
         const barX = Math.min(left, 100 - width);
+        // The start as the list writes it (an event's name or a date), then
+        // this entity's age there.
         const startLabel =
-          row.period.start === null
+          row.period.start === null || row.start === null
             ? null
-            : [
-                dateLabel(row.period.start, calendar),
-                row.age ? ageText(row.age) : null,
-              ]
+            : [boundLabel(row.start), row.age ? ageText(row.age) : null]
                 .filter((part) => part !== null)
                 .join(", ");
         // Past the middle, the start label ends at the start instead of beginning there.
@@ -156,13 +166,21 @@ export function RelationshipChart({
         const fill = barFill(row);
         return (
           <g key={row.id}>
-            <a href={`/worlds/${worldSlug}/entities/${row.other.slug}`}>
+            <a
+              href={`/worlds/${worldSlug}/entities/${row.other.slug}`}
+              className="group/link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid focus-visible:outline-signal"
+            >
+              {/* SVG paints an underline with the fill of the element that
+                  declares it, so the text carries the signal color for the
+                  underline and the tspan carries the color of the words. */}
               <text
                 x={0}
                 y={top + LABEL_BASELINE}
-                className="fill-foreground font-medium underline decoration-signal/60 hover:decoration-signal"
+                className="fill-signal/60 font-medium underline group-hover/link:fill-signal"
               >
-                {relationshipSentence(row, { period: false, age: false })}
+                <tspan className="fill-foreground">
+                  {relationshipSentence(row, { period: false, age: false })}
+                </tspan>
               </text>
             </a>
             <rect
@@ -231,7 +249,7 @@ export function RelationshipChart({
               fontSize={11}
               className="fill-muted-foreground font-mono"
             >
-              {dateLabel(tick, calendar)}
+              {formatEraBound(tick, config)}
             </text>
           </g>
         );

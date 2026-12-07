@@ -126,10 +126,22 @@ export function hasPeriod(row: Pick<SideRow, "start" | "end">): boolean {
   return row.start !== null || row.end !== null;
 }
 
-/** Orders rows by start, open starts first, then by the other entity's name. */
+/**
+ * Where a row's start sorts: open starts first, then placed starts in
+ * timeline order, then starts that have no position in this calendar.
+ */
+function startSortKey(row: SideRow): number {
+  if (row.start === null) return -Infinity;
+  return row.period.start ?? Infinity;
+}
+
+/**
+ * Orders rows by start: open starts first, then by position, then starts
+ * that can't be placed. Rows that tie are ordered by the other entity's name.
+ */
 export function compareByStart(a: SideRow, b: SideRow): number {
-  const aStart = a.period.start ?? -Infinity;
-  const bStart = b.period.start ?? -Infinity;
+  const aStart = startSortKey(a);
+  const bStart = startSortKey(b);
   if (aStart !== bStart) return aStart < bStart ? -1 : 1;
   return a.other.name.localeCompare(b.other.name);
 }

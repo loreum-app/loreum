@@ -44,7 +44,7 @@ import {
 } from "@/lib/entity-options";
 import { decodeRouteParams } from "@/lib/route-params";
 import { namePeriod } from "@/lib/entity-names";
-import { chartCalendar } from "@/lib/timeline-chart/calendar";
+import type { TimelineConfig } from "@/lib/timeline-dates";
 
 /**
  * No worlds are rendered at build time; each page is rendered on its first
@@ -268,16 +268,19 @@ export default async function EntityArticlePage({ params }: Props) {
   const members = relationships.filter(
     (row) => row.kind === "membership" && row.side === "target",
   );
-  const calendar = chartCalendar({
+  // "Throughout the story" only means something next to relationships that
+  // have a period; without any, the list needs no heading.
+  const anyPeriod = relationships.some(hasPeriod);
+  const timelineConfig: TimelineConfig = {
     timelineMode: world.calendar.mode,
-    timelineStart: null,
-    timelineEnd: null,
+    timelineStart: world.calendar.start,
+    timelineEnd: world.calendar.end,
     timelineLabelPrefix: world.calendar.prefix,
     timelineLabelSuffix: world.calendar.suffix,
     timelineBeforeZeroPrefix: world.calendar.beforeZeroPrefix,
     timelineBeforeZeroSuffix: world.calendar.beforeZeroSuffix,
     timelineZeroSide: world.calendar.zeroSide,
-  });
+  };
   const charted = relationships.filter(
     (row) => row.period.start !== null || row.period.end !== null,
   );
@@ -372,10 +375,12 @@ export default async function EntityArticlePage({ params }: Props) {
             )}
             {lastingRelationships.length > 0 && (
               <>
-                <h3 className="eyebrow mt-6 text-muted-foreground first:mt-0">
-                  Throughout the story
-                </h3>
-                <ul className="mt-1 divide-y">
+                {anyPeriod && (
+                  <h3 className="eyebrow mt-6 text-muted-foreground first:mt-0">
+                    Throughout the story
+                  </h3>
+                )}
+                <ul className={anyPeriod ? "mt-1 divide-y" : "divide-y"}>
                   {lastingRelationships.map((row) => (
                     <RelationshipRow key={row.id} row={row} />
                   ))}
@@ -389,7 +394,7 @@ export default async function EntityArticlePage({ params }: Props) {
                 </h3>
                 <RelationshipChart
                   rows={charted}
-                  calendar={calendar}
+                  config={timelineConfig}
                   worldSlug={slug}
                 />
               </>

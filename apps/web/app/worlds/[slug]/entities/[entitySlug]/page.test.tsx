@@ -87,6 +87,8 @@ const starWars = {
     beforeZeroPrefix: null,
     beforeZeroSuffix: " BBY",
     zeroSide: "before",
+    start: null,
+    end: null,
   },
 } as unknown as WikiOverview;
 
@@ -286,6 +288,22 @@ async function renderArticle(entity: WikiEntityArticle) {
   );
 }
 
+/** Each list of the Relationships section, with the heading above it, if any. */
+function relationshipLists() {
+  const section = screen.getByRole("region", { name: "Relationships" });
+  return within(section)
+    .getAllByRole("list")
+    .map((list) => ({
+      heading:
+        list.previousElementSibling?.tagName === "H3"
+          ? list.previousElementSibling.textContent
+          : null,
+      items: within(list)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    }));
+}
+
 /** The text of each item of a section's lists, and the "Former" marks. */
 function sectionItems(title: string) {
   const section = screen.getByRole("region", { name: title });
@@ -307,21 +325,40 @@ describe("Wiki entity article relationships", () => {
   it("reads each relationship from this entry's side, with the ones without a period under Throughout the story", async () => {
     await renderArticle(leiaArticle("she/her"));
 
-    const section = screen.getByRole("region", { name: "Relationships" });
-    expect(
-      within(section)
-        .getAllByRole("list")
-        .map((list) => ({
-          heading:
-            list.previousElementSibling?.tagName === "H3"
-              ? list.previousElementSibling.textContent
-              : null,
-          items: within(list)
-            .getAllByRole("listitem")
-            .map((item) => item.textContent),
-        })),
-    ).toEqual([
+    expect(relationshipLists()).toEqual([
       { heading: null, items: ["Married to Han Solo, from 4 ABY, age 23"] },
+      {
+        heading: "Throughout the story",
+        items: ["Daughter of Bail Organa", "Anakin Skywalker: Father of"],
+      },
+    ]);
+  });
+
+  it("lists relationships without a heading when none of them, and no membership, has a period", async () => {
+    const leia = leiaArticle("she/her");
+    await renderArticle({
+      ...leia,
+      sourceRelationships: [],
+    });
+
+    expect(relationshipLists()).toEqual([
+      {
+        heading: null,
+        items: ["Daughter of Bail Organa", "Anakin Skywalker: Father of"],
+      },
+    ]);
+  });
+
+  it("keeps the Throughout the story heading when only a membership has a period", async () => {
+    const leia = leiaArticle("she/her");
+    await renderArticle({
+      ...leia,
+      sourceRelationships: leia.sourceRelationships.filter(
+        (relationship) => relationship.kind === "membership",
+      ),
+    });
+
+    expect(relationshipLists()).toEqual([
       {
         heading: "Throughout the story",
         items: ["Daughter of Bail Organa", "Anakin Skywalker: Father of"],

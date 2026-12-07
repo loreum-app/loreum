@@ -75,6 +75,12 @@ export interface WikiOverview {
     beforeZeroSuffix: string | null;
     /** The side whose labels 0 takes when before-zero labels are set. */
     zeroSide: "before" | "after";
+    /**
+     * The world's timeline range: era years in standard calendars, the
+     * world's own values in custom ones. null when the author hasn't set it.
+     */
+    start: number | null;
+    end: number | null;
   };
 }
 

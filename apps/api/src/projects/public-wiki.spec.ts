@@ -538,6 +538,8 @@ describe("Public wiki (integration)", () => {
         beforeZeroPrefix: null,
         beforeZeroSuffix: " BBY",
         zeroSide: "after",
+        start: null,
+        end: null,
       });
     });
 
@@ -560,6 +562,33 @@ describe("Public wiki (integration)", () => {
         beforeZeroPrefix: null,
         beforeZeroSuffix: " BBY",
         zeroSide: "before",
+        start: null,
+        end: null,
+      });
+    });
+
+    it("reports the world's timeline range so the wiki can chart relationships across it", async () => {
+      const project = await seedWorld("PUBLIC");
+      await prisma.project.update({
+        where: { id: project.id },
+        data: {
+          timelineMode: "custom",
+          timelineStart: -32,
+          timelineEnd: 35,
+          timelineLabelSuffix: " ABY",
+          timelineBeforeZeroSuffix: " BBY",
+        },
+      });
+      const res = await get("/worlds/ashen-reach").expect(200);
+      expect(res.body.calendar).toEqual({
+        mode: "custom",
+        prefix: null,
+        suffix: " ABY",
+        beforeZeroPrefix: null,
+        beforeZeroSuffix: " BBY",
+        zeroSide: "after",
+        start: -32,
+        end: 35,
       });
     });
 

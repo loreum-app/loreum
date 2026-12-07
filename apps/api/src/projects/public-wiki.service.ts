@@ -350,6 +350,8 @@ export class PublicWikiService {
       calendar: {
         mode: timelineMode(project.timelineMode),
         ...calendarLabels(project),
+        start: project.timelineStart,
+        end: project.timelineEnd,
       },
     };
   }
