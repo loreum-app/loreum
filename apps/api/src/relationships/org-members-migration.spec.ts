@@ -39,6 +39,9 @@ const VADER_EMPIRE = "orgm_2e1bdda811e795adbf44b433111614d9";
 const DOOKU_SEPARATISTS = "orgm_dcb14c7c14e504494aac4b2f0efe755e";
 const GRIEVOUS_SEPARATISTS = "orgm_2ef9cbc71022292d0ebbd0abb3e25e32";
 const BIGGS_ALLIANCE = "orgm_4ee59969d235eca0cbab0a9a6b59654e";
+const WEDGE_ALLIANCE = "orgm_53954beaf5033c64e1d346cffdb91478";
+const ACKBAR_ALLIANCE = "orgm_ff5f6889485a44251c2d89b169b67c0f";
+const NUTE_SEPARATISTS = "orgm_91c1f3b0dae406bb6ca3b49b5f8355d6";
 
 const NO_BOUNDS = {
   startEventId: null,
@@ -124,8 +127,9 @@ describe("organization member migrations", () => {
     for (const name of earlier) await client.query(migrationSql(name));
 
     // Leia leads the Rebel Alliance and also has a general relationship to
-    // it, which stays a separate record. Luke's role is only spaces. The
-    // Jedi Order has no members.
+    // it, which stays a separate record. Luke's role is only spaces, Wedge's
+    // only a line break, and Ackbar's ends in one. The Jedi Order has no
+    // members.
     await client.query(`
       INSERT INTO users (id, email, name, username, "updatedAt")
       VALUES ('u1', 'grace@example.com', 'Grace', 'grace', now());
@@ -137,11 +141,13 @@ describe("organization member migrations", () => {
              ('mon', 'p1', 'CHARACTER', 'Mon Mothma', 'mon-mothma', now()),
              ('luke', 'p1', 'CHARACTER', 'Luke Skywalker', 'luke-skywalker', now()),
              ('vader', 'p1', 'CHARACTER', 'Darth Vader', 'darth-vader', now()),
+             ('wedge', 'p1', 'CHARACTER', 'Wedge Antilles', 'wedge-antilles', now()),
+             ('ackbar', 'p1', 'CHARACTER', 'Gial Ackbar', 'gial-ackbar', now()),
              ('alliance', 'p1', 'ORGANIZATION', 'Rebel Alliance', 'rebel-alliance', now()),
              ('empire', 'p1', 'ORGANIZATION', 'Galactic Empire', 'galactic-empire', now()),
              ('jedi', 'p1', 'ORGANIZATION', 'Jedi Order', 'jedi-order', now());
       INSERT INTO characters ("entityId")
-      VALUES ('leia'), ('han'), ('mon'), ('luke'), ('vader');
+      VALUES ('leia'), ('han'), ('mon'), ('luke'), ('vader'), ('wedge'), ('ackbar');
       INSERT INTO organizations ("entityId")
       VALUES ('alliance'), ('empire'), ('jedi');
       INSERT INTO relationships (id, "projectId", "sourceEntityId", "targetEntityId", label)
@@ -154,9 +160,11 @@ describe("organization member migrations", () => {
              ('han', 'alliance', NULL),
              ('mon', 'alliance', $1),
              ('luke', 'alliance', '   '),
-             ('vader', 'empire', '  Sith Lord ')
+             ('vader', 'empire', '  Sith Lord '),
+             ('wedge', 'alliance', $2),
+             ('ackbar', 'alliance', $3)
       `,
-      [LONG_ROLE],
+      [LONG_ROLE, "\n", "Leader\n"],
     );
 
     // (a) a two-way relationship edit; (b) the same, stored compacted, its
@@ -274,11 +282,20 @@ describe("organization member migrations", () => {
                 organizationId: "separatists",
                 role: null,
               },
+              {
+                characterId: "nute",
+                organizationId: "separatists",
+                role: "Viceroy\n",
+              },
             ],
           },
           cascade: { relationship: [] },
           pointers: [],
-          labels: { dooku: "Count Dooku", grievous: "General Grievous" },
+          labels: {
+            dooku: "Count Dooku",
+            grievous: "General Grievous",
+            nute: "Nute Gunray",
+          },
         },
       ],
       [
@@ -445,9 +462,11 @@ describe("organization member migrations", () => {
     expect(res.rows).toEqual([
       membership(VADER_EMPIRE, "vader", "empire", "Sith Lord"),
       membership(MON_ALLIANCE, "mon", "alliance", LONG_ROLE),
+      membership(WEDGE_ALLIANCE, "wedge", "alliance", "Member of"),
       membership(LUKE_ALLIANCE, "luke", "alliance", "Member of"),
       membership(HAN_ALLIANCE, "han", "alliance", "Member of"),
       membership(LEIA_ALLIANCE, "leia", "alliance", "Leader"),
+      membership(ACKBAR_ALLIANCE, "ackbar", "alliance", "Leader"),
       {
         id: "r-founded",
         projectId: "p1",
@@ -556,10 +575,21 @@ describe("organization member migrations", () => {
             "Member of",
             "2026-11-03T10:00:00.000Z",
           ),
+          membershipRow(
+            NUTE_SEPARATISTS,
+            "nute",
+            "separatists",
+            "Viceroy",
+            "2026-11-03T10:00:00.000Z",
+          ),
         ],
       },
       pointers: [],
-      labels: { dooku: "Count Dooku", grievous: "General Grievous" },
+      labels: {
+        dooku: "Count Dooku",
+        grievous: "General Grievous",
+        nute: "Nute Gunray",
+      },
     });
     expect(await restoreData("l-d")).toEqual({
       model: "Entity",
@@ -659,5 +689,22 @@ describe("organization member migrations", () => {
       `SELECT to_regclass('org_members') AS members`,
     );
     expect(res.rows).toEqual([{ members: null }]);
+  });
+
+  // Last, since it applies the history migration a second time.
+  it("leaves history it already rewrote unchanged when it runs again", async () => {
+    const allRestoreData = async () =>
+      (
+        await client!.query(
+          `SELECT id, "restoreData" FROM ledger_entries ORDER BY id`,
+        )
+      ).rows;
+    const once = await allRestoreData();
+
+    await client!.query(
+      migrationSql("20261215000300_history_membership_snapshots"),
+    );
+
+    expect(await allRestoreData()).toEqual(once);
   });
 });

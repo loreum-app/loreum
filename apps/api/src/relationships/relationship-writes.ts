@@ -3,7 +3,10 @@ import { periodsOverlap, type Period } from "@loreum/references";
 import type { EntityNameBoundInput, RelationshipKind } from "@loreum/types";
 import type { EntityType } from "../../generated/prisma/client";
 import { lockRecord, type Tx } from "../audit/record-snapshot";
-import { loadStatusCalendar } from "../entities/entity-statuses";
+import {
+  loadStatusCalendar,
+  type StatusCalendar,
+} from "../entities/entity-statuses";
 import {
   assertPeriodOrder,
   boundPosition,
@@ -262,11 +265,63 @@ export function assertKindFits(
 }
 
 /**
+ * Serialises membership writes for one character and organization. Every
+ * write that adds a membership or changes one's period, kind, or pair takes
+ * it, and so does every undo that restores one, so two of them can't both
+ * pass the overlap check. Taken after the record locks of the write or undo.
+ */
+export async function lockMembershipPair(
+  db: Tx,
+  projectId: string,
+  sourceId: string,
+  targetId: string,
+): Promise<void> {
+  await lockRecord(db, {
+    projectId,
+    model: "Relationship",
+    targetId: `pair:${sourceId}:${targetId}`,
+  });
+}
+
+/**
+ * The first membership, by id, of the same character and organization whose
+ * period overlaps `period`, or null. Touching ends don't overlap, and a
+ * stored end that can't be placed counts as open. `exceptId` is the
+ * membership being written. The caller holds the pair's lock.
+ */
+export async function findOverlappingMembership(
+  db: Tx,
+  projectId: string,
+  sourceId: string,
+  targetId: string,
+  period: Period,
+  exceptId: string | null,
+  mode: StatusCalendar["mode"],
+): Promise<RelationshipRow | null> {
+  const others = await db.relationship.findMany({
+    where: {
+      projectId,
+      kind: "membership",
+      sourceEntityId: sourceId,
+      targetEntityId: targetId,
+      ...(exceptId && { id: { not: exceptId } }),
+    },
+    include: relationshipInclude,
+  });
+  return (
+    others
+      .sort((a, b) => (a.id < b.id ? -1 : 1))
+      .find((other) =>
+        periodsOverlap(period, relationshipPeriod(other, mode)),
+      ) ?? null
+  );
+}
+
+/**
  * Refuses a membership whose period overlaps another membership of the same
- * character and organization. Touching ends don't overlap, and a stored end
- * that can't be placed counts as open. `exceptId` is the membership being
- * updated. Takes the pair's lock first, so two concurrent writes for one pair
- * can't both pass the check; call it inside the write's transaction.
+ * character and organization (see findOverlappingMembership). Takes the
+ * pair's lock first, so two concurrent writes for one pair can't both pass
+ * the check; call it inside the write's transaction.
  *
  * Within one write the pair lock comes after the relationship's own record
  * lock. An MCP batch holds its locks until it commits, though, so two batches
@@ -284,29 +339,17 @@ export async function assertNoMembershipOverlap(
   exceptId: string | null,
   names: { character: string; organization: string },
 ): Promise<void> {
-  await lockRecord(db, {
+  await lockMembershipPair(db, projectId, sourceId, targetId);
+  const calendar = await loadStatusCalendar(db, projectId);
+  const overlapping = await findOverlappingMembership(
+    db,
     projectId,
-    model: "Relationship",
-    targetId: `pair:${sourceId}:${targetId}`,
-  });
-  const [others, calendar] = await Promise.all([
-    db.relationship.findMany({
-      where: {
-        projectId,
-        kind: "membership",
-        sourceEntityId: sourceId,
-        targetEntityId: targetId,
-        ...(exceptId && { id: { not: exceptId } }),
-      },
-      include: relationshipInclude,
-    }),
-    loadStatusCalendar(db, projectId),
-  ]);
-  const overlapping = others
-    .sort((a, b) => (a.id < b.id ? -1 : 1))
-    .find((other) =>
-      periodsOverlap(period, relationshipPeriod(other, calendar.mode)),
-    );
+    sourceId,
+    targetId,
+    period,
+    exceptId,
+    calendar.mode,
+  );
   if (overlapping) {
     throw new BadRequestException(
       `This membership of ${names.character} in ${names.organization} overlaps another one (relationship ${overlapping.id}). Memberships of the same pair can't overlap; end one before the other starts.`,

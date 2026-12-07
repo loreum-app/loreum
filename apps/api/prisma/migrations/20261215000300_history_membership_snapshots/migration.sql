@@ -88,8 +88,9 @@ BEGIN
                 'projectId', project_id,
                 'sourceEntityId', m.member ->> 'characterId',
                 'targetEntityId', m.member ->> 'organizationId',
-                'label',
-                COALESCE(NULLIF(btrim(m.member ->> 'role'), ''), 'Member of'),
+                'label', COALESCE(
+                    NULLIF(btrim(m.member ->> 'role', E' \t\r\n'), ''),
+                    'Member of'),
                 'description', NULL,
                 'metadata', NULL,
                 'kind', 'membership',

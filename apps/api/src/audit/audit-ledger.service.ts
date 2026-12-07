@@ -14,6 +14,15 @@ import { AuditContext } from "./audit.types";
 import type { FieldDefinition } from "@loreum/types";
 import { readFieldSchema } from "../entity-field-schemas/field-schema";
 import { recordFormerSlug } from "../entities/entity-slugs";
+import { loadStatusCalendar } from "../entities/entity-statuses";
+import {
+  relationshipInclude,
+  relationshipPeriod,
+} from "../relationships/relationship-view";
+import {
+  findOverlappingMembership,
+  lockMembershipPair,
+} from "../relationships/relationship-writes";
 import {
   DescribableEntry,
   DescribeContext,
@@ -740,6 +749,7 @@ export class AuditLedgerService {
         });
       }
 
+      await lockRestoredMemberships(tx, projectId, [...group, entry]);
       for (const member of group) await reverseEntry(tx, member, actor);
       return reverseEntry(tx, entry, actor);
     });
@@ -1126,10 +1136,7 @@ async function reverseEntry(
     throw new ConflictException("This change has already been undone.");
   }
 
-  const stored = entry.restoreData as unknown as StoredRestore | null;
-  const restore =
-    stored &&
-    expandStored(stored, entry.beforeData as Record<string, unknown> | null);
+  const restore = restoreOf(entry);
   switch (entry.operation) {
     case "CREATE":
       await deleteCreated(tx, current);
@@ -1138,7 +1145,7 @@ async function reverseEntry(
       if (isOutlineModel(entry.targetModel)) {
         await restoreOutline(tx, ref, restore!);
       } else {
-        if (entry.targetModel === "Entity" && restore!.rows.relationship) {
+        if (isLegacyMembershipEdit(entry, restore)) {
           await assertLegacyMembershipsUnchanged(tx, entry, restore!);
         }
         await restoreUpdated(tx, entry.projectId, restore!);
@@ -1149,6 +1156,11 @@ async function reverseEntry(
       await restoreDeleted(tx, entry.projectId, restore!);
       break;
   }
+  await assertRestoredMembershipsDontOverlap(
+    tx,
+    entry.projectId,
+    restoredMemberships(entry, restore),
+  );
   // An outline restore moves records without changing their text.
   if (restore && !isOutlineModel(entry.targetModel)) {
     await reindexRestored(tx, entry.projectId, restore);
@@ -1165,19 +1177,40 @@ async function reverseEntry(
   });
 }
 
+/** An entry's restore data, with the fields stored only in its view put back. */
+function restoreOf(entry: EntryRow): RecordSnapshot | null {
+  const stored = entry.restoreData as unknown as StoredRestore | null;
+  return (
+    stored &&
+    expandStored(stored, entry.beforeData as Record<string, unknown> | null)
+  );
+}
+
 /**
- * An organization edit recorded before memberships were relationships puts
- * back the organization's migrated memberships as a set (see
- * legacyMembershipSet), which the organization's own later entries don't
- * cover: since the upgrade, each membership has its own history. The undo is
- * refused when any membership it would delete or put back was changed after
- * the entry, so it never overwrites that change.
+ * An organization edit recorded before memberships were relationships: its
+ * restore puts back the organization's migrated memberships as a set (see
+ * legacyMembershipSet).
  */
-async function assertLegacyMembershipsUnchanged(
+function isLegacyMembershipEdit(
+  entry: EntryRow,
+  restore: RecordSnapshot | null,
+): boolean {
+  return (
+    entry.operation === "UPDATE" &&
+    entry.targetModel === "Entity" &&
+    restore?.rows.relationship !== undefined
+  );
+}
+
+/**
+ * The memberships a legacy membership edit's undo deletes or puts back: the
+ * organization's migrated memberships and the recorded ones, sorted by id.
+ */
+async function legacyMembershipIds(
   tx: Tx,
-  entry: EntryRow & { sequence: bigint },
+  entry: EntryRow,
   restore: RecordSnapshot,
-): Promise<void> {
+): Promise<string[]> {
   const current = await tx.relationship.findMany({
     where: {
       projectId: entry.projectId,
@@ -1185,25 +1218,126 @@ async function assertLegacyMembershipsUnchanged(
     },
     select: { id: true },
   });
-  const ids = [
+  return [
     ...new Set([
       ...current.map((r) => r.id),
       ...(restore.rows.relationship ?? []).map((r) => String(r.id)),
     ]),
   ].sort();
-  // Waits for membership writes in flight, so the check sees their entries.
-  for (const id of ids) {
-    await lockRecord(tx, {
-      projectId: entry.projectId,
-      model: "Relationship",
-      targetId: id,
-    });
+}
+
+/** The membership rows an entry's undo writes back. */
+function restoredMemberships(
+  entry: EntryRow,
+  restore: RecordSnapshot | null,
+): Record<string, unknown>[] {
+  if (!restore || isOutlineModel(entry.targetModel)) return [];
+  const rows =
+    entry.operation === "DELETE"
+      ? [
+          ...(restore.rows.relationship ?? []),
+          ...(restore.cascade.relationship ?? []),
+        ]
+      : entry.operation === "UPDATE"
+        ? (restore.rows.relationship ?? [])
+        : [];
+  return rows.filter((row) => row.kind === "membership");
+}
+
+/**
+ * Locks what an undo's membership checks read, once the undo holds its
+ * record locks: the memberships of any legacy membership edit (record locks,
+ * as membership writes take them), then the pair of every membership the
+ * undo writes back (see lockMembershipPair). Each kind is taken in sorted
+ * order, records before pairs, matching relationship writes, so an undo and a
+ * membership write never wait on each other in a cycle within one record.
+ */
+async function lockRestoredMemberships(
+  tx: Tx,
+  projectId: string,
+  entries: EntryRow[],
+): Promise<void> {
+  const records = new Set<string>();
+  const pairs = new Map<string, [string, string]>();
+  for (const entry of entries) {
+    const restore = restoreOf(entry);
+    if (isLegacyMembershipEdit(entry, restore)) {
+      for (const id of await legacyMembershipIds(tx, entry, restore!)) {
+        records.add(id);
+      }
+    }
+    for (const row of restoredMemberships(entry, restore)) {
+      const source = String(row.sourceEntityId);
+      const target = String(row.targetEntityId);
+      pairs.set(`${source}:${target}`, [source, target]);
+    }
   }
+  for (const id of [...records].sort()) {
+    await lockRecord(tx, { projectId, model: "Relationship", targetId: id });
+  }
+  for (const key of [...pairs.keys()].sort()) {
+    const [source, target] = pairs.get(key)!;
+    await lockMembershipPair(tx, projectId, source, target);
+  }
+}
+
+/**
+ * Refuses an undo that leaves a membership it wrote back overlapping another
+ * membership of the same character and organization, the rule every
+ * membership write keeps. Checked after the restore, so a period whose event
+ * was deleted since is compared as restored. The caller holds the pairs'
+ * locks (see lockRestoredMemberships).
+ */
+async function assertRestoredMembershipsDontOverlap(
+  tx: Tx,
+  projectId: string,
+  memberships: Record<string, unknown>[],
+): Promise<void> {
+  if (!memberships.length) return;
+  const restored = await tx.relationship.findMany({
+    where: {
+      id: { in: memberships.map((row) => String(row.id)) },
+      kind: "membership",
+    },
+    include: relationshipInclude,
+    orderBy: { id: "asc" },
+  });
+  const { mode } = await loadStatusCalendar(tx, projectId);
+  for (const membership of restored) {
+    const overlapping = await findOverlappingMembership(
+      tx,
+      projectId,
+      membership.sourceEntityId,
+      membership.targetEntityId,
+      relationshipPeriod(membership, mode),
+      membership.id,
+      mode,
+    );
+    if (overlapping) {
+      throw new ConflictException(
+        `This change can't be undone: it would give ${membership.sourceEntity.name} a membership in ${membership.targetEntity.name} that overlaps another one (relationship ${overlapping.id}). End or delete that membership first.`,
+      );
+    }
+  }
+}
+
+/**
+ * Refuses a legacy membership edit's undo (see isLegacyMembershipEdit) when
+ * any membership it would delete or put back was changed after the entry,
+ * so it never overwrites that change. The organization's own later entries
+ * don't cover these: since the upgrade, each membership has its own history.
+ * The caller holds the memberships' locks (see lockRestoredMemberships).
+ */
+async function assertLegacyMembershipsUnchanged(
+  tx: Tx,
+  entry: EntryRow & { sequence: bigint },
+  restore: RecordSnapshot,
+): Promise<void> {
   const later = await tx.ledgerEntry.findFirst({
     where: {
       projectId: entry.projectId,
       targetModel: "Relationship",
-      targetId: { in: ids },
+      targetId: { in: await legacyMembershipIds(tx, entry, restore) },
       operation: { not: "UNDO" },
       undoneByEntryId: null,
       AND: [newerThan(entry)],

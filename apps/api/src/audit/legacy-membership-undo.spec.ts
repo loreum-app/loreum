@@ -32,7 +32,7 @@ const VADER_EMPIRE = "orgm_2e1bdda811e795adbf44b433111614d9";
 
 const ONE_HOUR = 60 * 60 * 1000;
 
-type Method = "get" | "post" | "patch";
+type Method = "get" | "post" | "patch" | "delete";
 
 describe("Undoing organization member changes recorded before memberships were relationships (integration)", () => {
   let app: INestApplication;
@@ -193,29 +193,8 @@ describe("Undoing organization member changes recorded before memberships were r
     });
   }
 
-  it("undoing a pre-upgrade added member removes that membership and keeps memberships added since", async () => {
-    await migratedMembership(LEIA_ALLIANCE, "leia", "alliance", "Leader");
-    await legacyAddLeia();
-    await upgradeHistory();
-    const han = await call("post", "/entities/rebel-alliance/members", {
-      characterSlug: "han-solo",
-      role: "Smuggler",
-    }).expect(201);
-
-    await call("post", "/history/add-leia/undo").expect(200);
-
-    expect(await memberships("alliance")).toEqual([
-      {
-        id: han.body.id,
-        sourceEntityId: "han",
-        label: "Smuggler",
-        targetLabel: "Has member",
-      },
-    ]);
-  });
-
-  it("undoing a pre-upgrade removed member brings the membership back", async () => {
-    await migratedMembership(LEIA_ALLIANCE, "leia", "alliance", "Leader");
+  /** The Alliance's update that removed Han, when Leia and Han were members. */
+  async function legacyRemoveHan() {
     await legacyEntry({
       id: "remove-han",
       operation: "UPDATE",
@@ -239,6 +218,32 @@ describe("Undoing organization member changes recorded before memberships were r
         labels: { leia: "Leia Organa", han: "Han Solo" },
       },
     });
+  }
+
+  it("undoing a pre-upgrade added member removes that membership and keeps memberships added since", async () => {
+    await migratedMembership(LEIA_ALLIANCE, "leia", "alliance", "Leader");
+    await legacyAddLeia();
+    await upgradeHistory();
+    const han = await call("post", "/entities/rebel-alliance/members", {
+      characterSlug: "han-solo",
+      role: "Smuggler",
+    }).expect(201);
+
+    await call("post", "/history/add-leia/undo").expect(200);
+
+    expect(await memberships("alliance")).toEqual([
+      {
+        id: han.body.id,
+        sourceEntityId: "han",
+        label: "Smuggler",
+        targetLabel: "Has member",
+      },
+    ]);
+  });
+
+  it("undoing a pre-upgrade removed member brings the membership back", async () => {
+    await migratedMembership(LEIA_ALLIANCE, "leia", "alliance", "Leader");
+    await legacyRemoveHan();
     await upgradeHistory();
 
     await call("post", "/history/remove-han/undo").expect(200);
@@ -277,6 +282,50 @@ describe("Undoing organization member changes recorded before memberships were r
         id: LEIA_ALLIANCE,
         sourceEntityId: "leia",
         label: "General",
+        targetLabel: "Has member",
+      },
+    ]);
+  });
+
+  it("refuses to undo a pre-upgrade member change after a membership it recorded was deleted", async () => {
+    await migratedMembership(LEIA_ALLIANCE, "leia", "alliance", "Leader");
+    await legacyRemoveHan();
+    await upgradeHistory();
+    await call("delete", `/relationships/${LEIA_ALLIANCE}`).expect(204);
+
+    const res = await call("post", "/history/remove-han/undo").expect(409);
+
+    expect(res.body.message).toBe(
+      "This change can't be undone: a membership it changed was edited after it. Undo that change first.",
+    );
+    expect(await memberships("alliance")).toEqual([]);
+  });
+
+  it("refuses to undo a pre-upgrade removed member who has rejoined since", async () => {
+    await migratedMembership(LEIA_ALLIANCE, "leia", "alliance", "Leader");
+    await legacyRemoveHan();
+    await upgradeHistory();
+    const rejoined = await call("post", "/entities/rebel-alliance/members", {
+      characterSlug: "han-solo",
+    }).expect(201);
+
+    const res = await call("post", "/history/remove-han/undo").expect(409);
+
+    expect(res.body.message).toBe(
+      `This change can't be undone: it would give Han Solo a membership in Rebel Alliance that overlaps another one (relationship ${rejoined.body.id}). End or delete that membership first.`,
+    );
+    // A generated id starts with "c", so it sorts before the "orgm_" ids.
+    expect(await memberships("alliance")).toEqual([
+      {
+        id: rejoined.body.id,
+        sourceEntityId: "han",
+        label: "Member of",
+        targetLabel: "Has member",
+      },
+      {
+        id: LEIA_ALLIANCE,
+        sourceEntityId: "leia",
+        label: "Leader",
         targetLabel: "Has member",
       },
     ]);

@@ -36,7 +36,7 @@ export class MembershipsController {
   @ApiOperation({
     summary: "Add a character to an organization as a membership relationship",
   })
-  async addOrgMember(
+  async addMember(
     @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
     @Param("slug") slug: string,
@@ -56,7 +56,7 @@ export class MembershipsController {
     summary:
       "Delete a character's membership in an organization; refused when there is more than one",
   })
-  async removeOrgMember(
+  async removeMember(
     @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
     @Param("slug") slug: string,

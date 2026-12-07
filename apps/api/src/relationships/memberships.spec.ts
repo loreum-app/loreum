@@ -329,4 +329,23 @@ describe("Memberships (integration)", () => {
     ).expect(200);
     expect(restored.body).toEqual(added.body);
   });
+
+  it("refuses to undo a membership delete when the pair has a membership that would overlap it", async () => {
+    const removed = await membership().expect(201);
+    await call("delete", `/relationships/${removed.body.id}`).expect(204);
+    const rejoined = await membership().expect(201);
+    const deleteEntry = await prisma.ledgerEntry.findFirstOrThrow({
+      where: { projectId, operation: "DELETE", targetId: removed.body.id },
+      select: { id: true },
+    });
+
+    const res = await call("post", `/history/${deleteEntry.id}/undo`).expect(
+      409,
+    );
+
+    expect(res.body.message).toBe(
+      `This change can't be undone: it would give Leia a membership in Rebel Alliance that overlaps another one (relationship ${rejoined.body.id}). End or delete that membership first.`,
+    );
+    expect(await storedRelationshipIds()).toEqual([rejoined.body.id]);
+  });
 });
