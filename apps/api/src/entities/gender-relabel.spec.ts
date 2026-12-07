@@ -164,8 +164,10 @@ describe("Saving a gender change together with its relabels (integration)", () =
     });
     const added = (await history()).slice(0, -earlier.length);
     const opener = added[added.length - 1]!;
-    // Newest first: the relabels in relationship id order, then the
-    // character's update, which opens the batch.
+    // Newest first: the relabels, then the character's update, which opens
+    // the batch. The server writes relabels in relationship id order (the
+    // order undo locks records in), and the ids are generated, so the
+    // expected order comes from sorting the two ids.
     const relabeled = [fatherId, siblingId].sort().reverse();
     expect(added).toEqual([
       {
@@ -358,14 +360,15 @@ describe("Saving a gender change together with its relabels (integration)", () =
     expect(await lukeGender()).toBe("Male");
   });
 
-  it("refuses relabels on an entity that isn't a character", async () => {
+  it("refuses a gender with relabels on an entity that isn't a character", async () => {
     await call("post", "/entities", {
       type: "LOCATION",
       name: "Tatooine",
     }).expect(201);
+    const before = await history();
 
     const res = await call("patch", "/entities/tatooine", {
-      summary: "A desert world",
+      character: { gender: "Female" },
       relabels: [
         {
           relationshipId: fatherId,
@@ -376,8 +379,84 @@ describe("Saving a gender change together with its relabels (integration)", () =
       ],
     }).expect(400);
 
+    expect(res.body.message).toBe("A location can't have character fields.");
+    expect(await labels(fatherId)).toEqual({
+      label: "Father of",
+      targetLabel: "Son of",
+    });
+    expect(await history()).toEqual(before);
+  });
+
+  it("relabels sent as null save the edit as a plain edit", async () => {
+    const res = await call("patch", "/entities/luke-skywalker", {
+      character: { gender: "Female" },
+      relabels: null,
+    }).expect(200);
+
+    expect(res.body.character.gender).toBe("Female");
+    expect(await labels(fatherId)).toEqual({
+      label: "Father of",
+      targetLabel: "Son of",
+    });
+    const [latest] = await history();
+    expect(latest).toEqual({
+      id: expect.any(String),
+      targetModel: "Entity",
+      targetId: lukeId,
+      operation: "UPDATE",
+      operationId: null,
+      batch: false,
+    });
+  });
+
+  it("refuses a relationship side listed twice and saves nothing", async () => {
+    const relabel = {
+      relationshipId: fatherId,
+      side: "target",
+      from: "Son of",
+      to: "Daughter of",
+    };
+
+    const res = await call("patch", "/entities/luke-skywalker", {
+      character: { gender: "Female" },
+      relabels: [relabel, relabel],
+    }).expect(400);
+
     expect(res.body.message).toBe(
-      "Relabels are saved only together with a change of the character's gender.",
+      "A relationship side is listed more than once in the relabels. List each side once.",
     );
+    expect(await lukeGender()).toBe("Male");
+    expect(await labels(fatherId)).toEqual({
+      label: "Father of",
+      targetLabel: "Son of",
+    });
+  });
+
+  it("an empty relabel list saves the edit with the same history entry as a plain edit", async () => {
+    await call("patch", "/entities/leia-organa", {
+      character: { gender: "Nonbinary" },
+    }).expect(200);
+    await call("patch", "/entities/luke-skywalker", {
+      character: { gender: "Female" },
+      relabels: [],
+    }).expect(200);
+
+    const [withEmptyList, plain] = await history();
+    const shape = (e: HistoryEntry) => ({
+      targetModel: e.targetModel,
+      operation: e.operation,
+      operationId: e.operationId,
+      batch: e.batch,
+    });
+    const expected = {
+      targetModel: "Entity",
+      operation: "UPDATE",
+      operationId: null,
+      batch: false,
+    };
+    expect(shape(plain!)).toEqual(expected);
+    expect(shape(withEmptyList!)).toEqual(expected);
+    expect(withEmptyList!.targetId).toBe(lukeId);
+    expect(await lukeGender()).toBe("Female");
   });
 });

@@ -806,6 +806,12 @@ export class EntitiesService {
     }
     const newGender = changes.character?.gender;
     if (newGender === undefined) throw relabelsWithoutGenderChange();
+    const sides = new Set(relabels.map((r) => `${r.relationshipId}:${r.side}`));
+    if (sides.size !== relabels.length) {
+      throw new BadRequestException(
+        "A relationship side is listed more than once in the relabels. List each side once.",
+      );
+    }
     const ordered = [...relabels].sort((a, b) =>
       a.relationshipId < b.relationshipId
         ? -1
@@ -827,10 +833,9 @@ export class EntitiesService {
           );
           const oldGender = previous.character?.gender ?? null;
           const stored = newGender?.trim() || null;
-          if (
-            previous.type !== "CHARACTER" ||
-            genderColumn(oldGender) === genderColumn(stored)
-          ) {
+          // Only a character gets this far: applyUpdate refuses character
+          // fields on any other type.
+          if (genderColumn(oldGender) === genderColumn(stored)) {
             throw relabelsWithoutGenderChange();
           }
           for (const relabel of ordered) {

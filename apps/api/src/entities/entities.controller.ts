@@ -85,7 +85,8 @@ export class EntitiesController {
     const project = await this.projectsService.findBySlug(projectSlug, user.id);
     const { relabels, ...changes } = dto;
     const audit = auditContextFromUser(user);
-    return relabels === undefined
+    // Null, like an omitted list, means no relabels: a plain update.
+    return relabels == null
       ? this.entitiesService.update(project.id, slug, changes, audit)
       : this.entitiesService.updateWithRelabels(
           project.id,

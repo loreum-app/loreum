@@ -130,8 +130,9 @@ export interface UpdateEntityRequest {
   /**
    * Relabels the author confirmed for a change of the character's gender,
    * saved with it as one history entry. Refused without such a change.
+   * Omitted or null: none.
    */
-  relabels?: RelabelInput[];
+  relabels?: RelabelInput[] | null;
 }
 
 /**

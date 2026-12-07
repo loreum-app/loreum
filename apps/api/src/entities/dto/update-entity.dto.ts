@@ -189,5 +189,5 @@ export class UpdateEntityDto implements UpdateEntityRequest {
   @ArrayMaxSize(MAX_RELABELS)
   @ValidateNested({ each: true })
   @Type(() => RelabelDto)
-  relabels?: RelabelDto[];
+  relabels?: RelabelDto[] | null;
 }

@@ -116,15 +116,6 @@ export async function relabelSide(
     input.to,
     input.side === "source" ? "label" : "other-side label",
   );
-  const deleted = () =>
-    new ConflictException(
-      `The relationship "${input.from}" was deleted after the list was loaded. Reload the list and try again.`,
-    );
-  const where = { id: input.relationshipId, projectId };
-  // The capture locks the record and needs it to exist.
-  if (!(await tx.relationship.findFirst({ where, select: { id: true } }))) {
-    throw deleted();
-  }
   const before = await ledger.capture(
     projectId,
     "Relationship",
@@ -132,13 +123,17 @@ export async function relabelSide(
     "update",
   );
   const current = await tx.relationship.findFirst({
-    where,
+    where: { id: input.relationshipId, projectId },
     include: {
       sourceEntity: { select: { name: true } },
       targetEntity: { select: { name: true } },
     },
   });
-  if (!current) throw deleted();
+  if (!current) {
+    throw new ConflictException(
+      `The relationship "${input.from}" was deleted after the list was loaded. Reload the list and try again.`,
+    );
+  }
 
   const isSource = input.side === "source";
   const owner = isSource ? current.sourceEntityId : current.targetEntityId;
