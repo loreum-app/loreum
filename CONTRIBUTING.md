@@ -41,6 +41,8 @@ pnpm dev
 
 The API runs on `http://localhost:3021`, the web app on `http://localhost:3020`.
 
+After changing dependencies, run `pnpm exec prettier --write pnpm-lock.yaml`. pnpm 12 rewrites the lockfile's quote style, and the committed lockfile is Prettier-formatted.
+
 ## Project Structure
 
 ```
