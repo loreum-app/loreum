@@ -1,13 +1,23 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { ArrowLeftRight, ArrowRight } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import type { WikiOverview, WikiRelationship } from "@loreum/types";
+import { sameLabel } from "@loreum/references";
 import { wikiGet } from "@/lib/wiki-api";
 import { EntityLink } from "@/components/wiki/entity-link";
 import { EntityThumb } from "@/components/wiki/entity-image";
 import { WikiPageHeader, WikiSection } from "@/components/wiki/parts";
 import { headingId } from "@/components/wiki/rich-text";
 import { decodeRouteParams } from "@/lib/route-params";
+import { namePeriod } from "@/lib/entity-names";
+
+/** Both sides' labels, "Father of / Son of", or one label when they match or the target has none. */
+function bothLabels(relationship: WikiRelationship): string {
+  const { label, targetLabel } = relationship;
+  return targetLabel === null || sameLabel(label, targetLabel)
+    ? label
+    : `${label} / ${targetLabel}`;
+}
 
 type Props = { params: Promise<{ slug: string }> };
 
@@ -76,30 +86,34 @@ export default async function RelationshipsPage({ params }: Props) {
             className="py-7"
           >
             <ul className="divide-y">
-              {list.map((relationship) => (
-                <li key={relationship.id} className="py-3">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
-                    {side(relationship.sourceEntity)}
-                    {relationship.bidirectional ? (
-                      <ArrowLeftRight
-                        aria-label="with each other"
-                        className="size-3.5 shrink-0 text-muted-foreground"
-                      />
-                    ) : (
-                      <ArrowRight
-                        aria-label={label}
-                        className="size-3.5 shrink-0 text-muted-foreground"
-                      />
+              {list.map((relationship) => {
+                const period = namePeriod(relationship);
+                return (
+                  <li key={relationship.id} className="py-3">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+                      {side(relationship.sourceEntity)}{" "}
+                      <span className="flex items-center gap-2 text-muted-foreground">
+                        <ArrowRight aria-hidden className="size-3.5 shrink-0" />
+                        {bothLabels(relationship)}
+                        <ArrowRight aria-hidden className="size-3.5 shrink-0" />
+                      </span>{" "}
+                      <span className="flex min-w-0 items-center">
+                        {side(relationship.targetEntity)}
+                        {period && (
+                          <span className="shrink-0 text-muted-foreground">
+                            , {period}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                    {relationship.description && (
+                      <p className="mt-1.5 max-w-3xl text-sm text-muted-foreground">
+                        {relationship.description}
+                      </p>
                     )}
-                    {side(relationship.targetEntity)}
-                  </div>
-                  {relationship.description && (
-                    <p className="mt-1.5 max-w-3xl text-sm text-muted-foreground">
-                      {relationship.description}
-                    </p>
-                  )}
-                </li>
-              ))}
+                  </li>
+                );
+              })}
             </ul>
           </WikiSection>
         ))

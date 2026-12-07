@@ -19,6 +19,14 @@ import { EntityThumb } from "@/components/wiki/entity-image";
 import { InfoboxGallery } from "@/components/wiki/infobox-gallery";
 import { StatusHistory } from "@/components/wiki/status-history";
 import { RichText } from "@/components/wiki/rich-text";
+import { RelationshipChart } from "@/components/wiki/relationship-chart";
+import {
+  compareByStart,
+  hasPeriod,
+  sentenceParts,
+  sideRows,
+  type SideRow,
+} from "@/components/relationships/relationship-text";
 import { sizedImageUrl } from "@/lib/images";
 import {
   TagList,
@@ -36,6 +44,7 @@ import {
 } from "@/lib/entity-options";
 import { decodeRouteParams } from "@/lib/route-params";
 import { namePeriod } from "@/lib/entity-names";
+import { chartCalendar } from "@/lib/timeline-chart/calendar";
 
 /**
  * No worlds are rendered at build time; each page is rendered on its first
@@ -112,6 +121,55 @@ function RefRow({
   );
 }
 
+/**
+ * One relationship as a sentence from this entry's side, with the other
+ * entity's name linked. A membership with an end is marked as former.
+ */
+function RelationshipRow({
+  row,
+  former = false,
+}: {
+  row: SideRow<WikiEntityRef>;
+  former?: boolean;
+}) {
+  const { before, name, after } = sentenceParts(row);
+  return (
+    <li className="flex items-center gap-3 py-2.5">
+      <EntityThumb
+        imageUrl={row.other.imageUrl}
+        imageCrop={row.other.imageCrop}
+        type={row.other.type}
+        size="xs"
+      />
+      <div className="min-w-0 flex-1">
+        <p className="text-sm">
+          {before}
+          <EntityLink
+            slug={row.other.slug}
+            className="font-medium underline decoration-signal/60 decoration-[1.5px] underline-offset-[3px] hover:decoration-signal"
+          >
+            {name}
+          </EntityLink>
+          <span className="text-muted-foreground">{after}</span>
+          {former && (
+            <>
+              {" "}
+              <span className="ml-1 rounded-full border px-2 py-px align-middle text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                Former
+              </span>
+            </>
+          )}
+        </p>
+        {row.description && (
+          <p className="truncate text-xs text-muted-foreground">
+            {row.description}
+          </p>
+        )}
+      </div>
+    </li>
+  );
+}
+
 export default async function EntityArticlePage({ params }: Props) {
   const { slug, entitySlug } = decodeRouteParams(await params);
   const [world, entity] = await load(slug, entitySlug);
@@ -145,6 +203,9 @@ export default async function EntityArticlePage({ params }: Props) {
   const push = (label: string, value: string | null | undefined) => {
     if (value) builtIn.push({ label, value });
   };
+  push("Gender", entity.character?.gender);
+  // The API sends null while the world doesn't use pronouns.
+  push("Pronouns", entity.character?.pronouns);
   push("Role", optionLabel(CHARACTER_ROLE_OPTIONS, entity.character?.role));
   push(
     "Species",
@@ -195,30 +256,31 @@ export default async function EntityArticlePage({ params }: Props) {
   }
   const tags = entity.entityTags.map(({ tag }) => tag);
 
-  // Relationships, grouped by how they read from this entity's side.
-  const relationGroups = new Map<
-    string,
-    { entity: WikiEntityRef; description: string | null }[]
-  >();
-  const addRelation = (
-    label: string,
-    other: WikiEntityRef,
-    description: string | null,
-  ) => {
-    const list = relationGroups.get(label) ?? [];
-    list.push({ entity: other, description });
-    relationGroups.set(label, list);
-  };
-  for (const r of entity.sourceRelationships)
-    addRelation(r.label, r.targetEntity, r.description);
-  for (const r of entity.targetRelationships) {
-    // One-way relationships pointing here read "<other> <label> <this>".
-    addRelation(
-      r.bidirectional ? r.label : `← ${r.label}`,
-      r.sourceEntity,
-      r.description,
-    );
-  }
+  // Relationships read from this entity's side. Memberships get their own
+  // sections; the chart covers every relationship with a period.
+  const relationships = sideRows(entity);
+  const general = relationships.filter((row) => row.kind === "general");
+  const timedRelationships = general.filter(hasPeriod).sort(compareByStart);
+  const lastingRelationships = general.filter((row) => !hasPeriod(row));
+  const memberships = relationships.filter(
+    (row) => row.kind === "membership" && row.side === "source",
+  );
+  const members = relationships.filter(
+    (row) => row.kind === "membership" && row.side === "target",
+  );
+  const calendar = chartCalendar({
+    timelineMode: world.calendar.mode,
+    timelineStart: null,
+    timelineEnd: null,
+    timelineLabelPrefix: world.calendar.prefix,
+    timelineLabelSuffix: world.calendar.suffix,
+    timelineBeforeZeroPrefix: world.calendar.beforeZeroPrefix,
+    timelineBeforeZeroSuffix: world.calendar.beforeZeroSuffix,
+    timelineZeroSide: world.calendar.zeroSide,
+  });
+  const charted = relationships.filter(
+    (row) => row.period.start !== null || row.period.end !== null,
+  );
 
   const childOrgs = entity.organization?.childOrgs ?? [];
   const appearances = [
@@ -299,43 +361,62 @@ export default async function EntityArticlePage({ params }: Props) {
           </WikiSection>
         )}
 
-        {relationGroups.size > 0 && (
+        {(general.length > 0 || charted.length > 0) && (
           <WikiSection id="relationships" title="Relationships">
-            <div className="grid gap-x-8 gap-y-6 sm:grid-cols-2">
-              {[...relationGroups.entries()].map(([label, others]) => (
-                <div key={label}>
-                  <p className="eyebrow text-muted-foreground">
-                    {label.startsWith("←") ? (
-                      <>
-                        <span aria-hidden>{label}</span>
-                        <span className="sr-only">
-                          {`Entries that are ${label.slice(2)} ${entity.name}`}
-                        </span>
-                      </>
-                    ) : (
-                      label
-                    )}
-                  </p>
-                  <ul className="mt-1 divide-y">
-                    {others.map(({ entity: other, description }) => (
-                      <RefRow key={other.id} entity={other}>
-                        {description && (
-                          <p className="truncate text-xs text-muted-foreground">
-                            {description}
-                          </p>
-                        )}
-                      </RefRow>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
+            {timedRelationships.length > 0 && (
+              <ul className="divide-y">
+                {timedRelationships.map((row) => (
+                  <RelationshipRow key={row.id} row={row} />
+                ))}
+              </ul>
+            )}
+            {lastingRelationships.length > 0 && (
+              <>
+                <h3 className="eyebrow mt-6 text-muted-foreground first:mt-0">
+                  Throughout the story
+                </h3>
+                <ul className="mt-1 divide-y">
+                  {lastingRelationships.map((row) => (
+                    <RelationshipRow key={row.id} row={row} />
+                  ))}
+                </ul>
+              </>
+            )}
+            {charted.length > 0 && (
+              <>
+                <h3 className="eyebrow mt-8 mb-3 text-muted-foreground first:mt-0">
+                  Over time
+                </h3>
+                <RelationshipChart
+                  rows={charted}
+                  calendar={calendar}
+                  worldSlug={slug}
+                />
+              </>
+            )}
           </WikiSection>
         )}
 
-        {childOrgs.length > 0 && (
+        {memberships.length > 0 && (
+          <WikiSection id="memberships" title="Memberships">
+            <ul className="divide-y">
+              {memberships.map((row) => (
+                <RelationshipRow key={row.id} row={row} />
+              ))}
+            </ul>
+          </WikiSection>
+        )}
+
+        {(members.length > 0 || childOrgs.length > 0) && (
           <WikiSection id="members" title="Members">
             <ul className="divide-y">
+              {members.map((row) => (
+                <RelationshipRow
+                  key={row.id}
+                  row={row}
+                  former={row.end !== null}
+                />
+              ))}
               {childOrgs.map((child) => (
                 <RefRow key={child.entity.id} entity={child.entity}>
                   <p className="text-xs text-muted-foreground">
@@ -479,7 +560,7 @@ export default async function EntityArticlePage({ params }: Props) {
         {!entity.description &&
           !entity.backstory &&
           !entity.notes &&
-          relationGroups.size === 0 &&
+          relationships.length === 0 &&
           appearances.length === 0 &&
           events.length === 0 && (
             <p className="py-10 text-muted-foreground">

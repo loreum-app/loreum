@@ -1,6 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
+import { render, screen, within } from "@testing-library/react";
 import { permanentRedirect, redirect } from "next/navigation";
+import type {
+  RelationshipBound,
+  RelationshipCore,
+  WikiEntityArticle,
+  WikiEntityRef,
+  WikiOverview,
+} from "@loreum/types";
 import { wikiGet } from "@/lib/wiki-api";
+import { SearchIndexProvider } from "@/components/wiki/search-index";
 import EntityArticlePage from "./page";
 
 vi.mock("next/navigation", () => ({
@@ -64,5 +73,301 @@ describe("Wiki entity article", () => {
     ).rejects.toThrow(
       "redirected to /worlds/star-wars/entities/%D1%84%D0%BE%D1%80%D1%82%D1%83%D0%BD%D0%B0",
     );
+  });
+});
+
+const starWars = {
+  name: "Star Wars",
+  slug: "star-wars",
+  types: [],
+  calendar: {
+    mode: "custom",
+    prefix: null,
+    suffix: " ABY",
+    beforeZeroPrefix: null,
+    beforeZeroSuffix: " BBY",
+    zeroSide: "before",
+  },
+} as unknown as WikiOverview;
+
+function ref(
+  id: string,
+  name: string,
+  type: WikiEntityRef["type"] = "CHARACTER",
+): WikiEntityRef {
+  return {
+    id,
+    name,
+    slug: id,
+    type,
+    summary: null,
+    imageUrl: null,
+    imageCrop: null,
+  };
+}
+
+const leia = ref("leia-organa", "Leia Organa");
+const anakin = ref("anakin-skywalker", "Anakin Skywalker");
+const bail = ref("bail-organa", "Bail Organa");
+const han = ref("han-solo", "Han Solo");
+const luke = ref("luke-skywalker", "Luke Skywalker");
+const alliance = ref("rebel-alliance", "Rebel Alliance", "ORGANIZATION");
+
+function dateBound(date: string, dateValue: number): RelationshipBound {
+  return {
+    eventId: null,
+    eventName: null,
+    eventDate: null,
+    date,
+    dateValue,
+    needsEvent: false,
+  };
+}
+
+function relationship(
+  fields: Partial<RelationshipCore> & Pick<RelationshipCore, "id" | "label">,
+): RelationshipCore {
+  return {
+    kind: "general",
+    targetLabel: null,
+    bidirectional: false,
+    description: null,
+    start: null,
+    end: null,
+    period: { start: null, end: null },
+    sourceAge: null,
+    targetAge: null,
+    ...fields,
+  };
+}
+
+function article(
+  entity: WikiEntityRef,
+  fields: Partial<WikiEntityArticle>,
+): WikiEntityArticle {
+  return {
+    ...entity,
+    updatedAt: "2026-12-01T00:00:00.000Z",
+    entityTags: [],
+    names: [],
+    statuses: [],
+    description: null,
+    backstory: null,
+    notes: null,
+    createdAt: "2026-12-01T00:00:00.000Z",
+    fieldSchema: [],
+    fieldEntities: [],
+    gallery: [],
+    character: null,
+    location: null,
+    organization: null,
+    item: null,
+    sourceRelationships: [],
+    targetRelationships: [],
+    timelineEventEntities: [],
+    loreArticleEntities: [],
+    sceneCharacters: [],
+    locationScenes: [],
+    plotPointEntities: [],
+    ...fields,
+  };
+}
+
+function leiaArticle(pronouns: string | null): WikiEntityArticle {
+  return article(leia, {
+    character: {
+      species: null,
+      age: null,
+      gender: "Female",
+      pronouns,
+      role: null,
+      customFields: {},
+    },
+    sourceRelationships: [
+      {
+        ...relationship({
+          id: "marriage",
+          label: "Married to",
+          targetLabel: "Married to",
+          start: dateBound("4 ABY", 4),
+          period: { start: 4, end: null },
+          sourceAge: {
+            kind: "character",
+            years: 23,
+            ended: false,
+            endDate: null,
+          },
+        }),
+        targetEntity: han,
+      },
+      {
+        ...relationship({
+          id: "membership",
+          kind: "membership",
+          label: "Member of",
+          targetLabel: "Has member",
+          start: dateBound("0 BBY", 0),
+          end: dateBound("4 ABY", 4),
+          period: { start: 0, end: 4 },
+          sourceAge: {
+            kind: "character",
+            years: 19,
+            ended: false,
+            endDate: null,
+          },
+        }),
+        targetEntity: alliance,
+      },
+    ],
+    targetRelationships: [
+      {
+        ...relationship({
+          id: "adoption",
+          label: "Father of",
+          targetLabel: "Daughter of",
+        }),
+        sourceEntity: bail,
+      },
+      {
+        ...relationship({ id: "fatherhood", label: "Father of" }),
+        sourceEntity: anakin,
+      },
+    ],
+  });
+}
+
+const allianceArticle = article(alliance, {
+  organization: {
+    ideology: null,
+    territory: null,
+    customFields: {},
+    parentOrg: null,
+    childOrgs: [],
+  },
+  targetRelationships: [
+    {
+      ...relationship({
+        id: "leia-membership",
+        kind: "membership",
+        label: "Member of",
+        targetLabel: "Has member",
+        start: dateBound("0 BBY", 0),
+        end: dateBound("4 ABY", 4),
+        period: { start: 0, end: 4 },
+      }),
+      sourceEntity: leia,
+    },
+    {
+      ...relationship({
+        id: "luke-membership",
+        kind: "membership",
+        label: "Member of",
+        targetLabel: "Has member",
+        start: dateBound("0 BBY", 0),
+        period: { start: 0, end: null },
+      }),
+      sourceEntity: luke,
+    },
+  ],
+});
+
+async function renderArticle(entity: WikiEntityArticle) {
+  vi.mocked(wikiGet).mockImplementation(async (path: string) => {
+    if (path === "/worlds/star-wars") return starWars;
+    if (path === `/worlds/star-wars/entities/${entity.slug}`) return entity;
+    throw new Error(`unexpected request ${path}`);
+  });
+  render(
+    <SearchIndexProvider worldSlug="star-wars">
+      {await EntityArticlePage({
+        params: Promise.resolve({ slug: "star-wars", entitySlug: entity.slug }),
+      })}
+    </SearchIndexProvider>,
+  );
+}
+
+/** The text of each item of a section's lists, and the "Former" marks. */
+function sectionItems(title: string) {
+  const section = screen.getByRole("region", { name: title });
+  return within(section)
+    .getAllByRole("listitem")
+    .map((item) => item.textContent);
+}
+
+/** The infobox as "label: value" lines. */
+function infoboxRows() {
+  const infobox = screen.getByRole("complementary");
+  return [...infobox.querySelectorAll("dl > div")].map(
+    (row) =>
+      `${row.querySelector("dt")?.textContent}: ${row.querySelector("dd")?.textContent}`,
+  );
+}
+
+describe("Wiki entity article relationships", () => {
+  it("reads each relationship from this entry's side, with the ones without a period under Throughout the story", async () => {
+    await renderArticle(leiaArticle("she/her"));
+
+    const section = screen.getByRole("region", { name: "Relationships" });
+    expect(
+      within(section)
+        .getAllByRole("list")
+        .map((list) => ({
+          heading:
+            list.previousElementSibling?.tagName === "H3"
+              ? list.previousElementSibling.textContent
+              : null,
+          items: within(list)
+            .getAllByRole("listitem")
+            .map((item) => item.textContent),
+        })),
+    ).toEqual([
+      { heading: null, items: ["Married to Han Solo, from 4 ABY, age 23"] },
+      {
+        heading: "Throughout the story",
+        items: ["Daughter of Bail Organa", "Anakin Skywalker: Father of"],
+      },
+    ]);
+  });
+
+  it("charts the relationships with a period below the list, labeled from this entry's side", async () => {
+    await renderArticle(leiaArticle("she/her"));
+
+    const chart = screen.getByRole("group", {
+      name: "Relationships over time",
+    });
+    expect(
+      within(chart)
+        .getAllByRole("link")
+        .map((link) => link.textContent),
+    ).toEqual(["Member of Rebel Alliance", "Married to Han Solo"]);
+  });
+
+  it("lists a character's memberships with their periods", async () => {
+    await renderArticle(leiaArticle("she/her"));
+
+    expect(sectionItems("Memberships")).toEqual([
+      "Member of Rebel Alliance, from 0 BBY to 4 ABY, age 19",
+    ]);
+  });
+
+  it("marks a membership with an end as former on the organization's member list", async () => {
+    await renderArticle(allianceArticle);
+
+    expect(sectionItems("Members")).toEqual([
+      "Has member Leia Organa, from 0 BBY to 4 ABY Former",
+      "Has member Luke Skywalker, from 0 BBY",
+    ]);
+  });
+
+  it("shows gender and pronouns in the infobox", async () => {
+    await renderArticle(leiaArticle("she/her"));
+
+    expect(infoboxRows()).toEqual(["Gender: Female", "Pronouns: she/her"]);
+  });
+
+  it("shows no pronouns row while the world doesn't use pronouns", async () => {
+    await renderArticle(leiaArticle(null));
+
+    expect(infoboxRows()).toEqual(["Gender: Female"]);
   });
 });
