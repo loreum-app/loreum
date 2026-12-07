@@ -1,0 +1,291 @@
+/*
+ * Project themes. Each theme is a set of tokens selected by a
+ * data-project-theme attribute; :root and .dark carry Loreum, the default.
+ * The selectors match any element, so a theme can render inside another one
+ * (the theme picker's previews). Blocks are ordered Loreum first: a theme block
+ * beats .dark on equal specificity by source order. Fantasy is light only and
+ * Console dark only, so neither has a dark override. themes.test.ts checks
+ * that every theme and mode defines every token and meets WCAG AA contrast.
+ *
+ * Loreum: neutrals have zero chroma, so no surface carries a tint. Extremes are
+ * never paired: the darkest surface is graphite, not black, and text on it is
+ * off-white; the lightest surface (cards) may be white, and text on it is ink,
+ * not black. --signal is the amber accent. Primary buttons use the same bright
+ * amber in both modes with ink text on top. Amber is not dark enough for small
+ * text on the light background, so small labels stay ink and use amber only
+ * for dots, rules and numerals.
+ *
+ * --input is the border that identifies a control, so it meets 3:1 on every
+ * surface an input is drawn on. --border outlines cards and dividers and is
+ * decorative.
+ */
+:root,
+[data-project-theme="loreum"] {
+  --background: oklch(0.98 0 0);
+  --foreground: oklch(0.22 0 0);
+  --card: oklch(0.997 0 0);
+  --card-foreground: oklch(0.22 0 0);
+  --popover: oklch(0.997 0 0);
+  --popover-foreground: oklch(0.22 0 0);
+  --primary: oklch(0.76 0.15 58);
+  --primary-foreground: oklch(0.22 0.03 55);
+  --secondary: oklch(0.945 0 0);
+  --secondary-foreground: oklch(0.25 0 0);
+  --muted: oklch(0.945 0 0);
+  --muted-foreground: oklch(0.47 0 0);
+  --accent: oklch(0.935 0 0);
+  --accent-foreground: oklch(0.25 0 0);
+  --destructive: oklch(0.55 0.2 27);
+  --border: oklch(0.885 0 0);
+  --input: oklch(0.64 0 0);
+  --ring: oklch(0.66 0.16 54);
+  --signal: oklch(0.66 0.16 54);
+  --warning: oklch(0.52 0.12 60);
+  --chart-1: oklch(0.66 0.16 54);
+  --chart-2: oklch(0.55 0.1 205);
+  --chart-3: oklch(0.55 0.12 150);
+  --chart-4: oklch(0.52 0.17 20);
+  --chart-5: oklch(0.47 0.12 300);
+  --radius: 0.625rem;
+  --sidebar: oklch(0.98 0 0);
+  --sidebar-foreground: oklch(0.22 0 0);
+  --sidebar-primary: oklch(0.76 0.15 58);
+  --sidebar-primary-foreground: oklch(0.22 0.03 55);
+  --sidebar-accent: oklch(0.93 0 0);
+  --sidebar-accent-foreground: oklch(0.22 0 0);
+  --sidebar-border: oklch(0.885 0 0);
+  --sidebar-ring: oklch(0.66 0.16 54);
+  --scrim: #121212;
+  --scrim-foreground: #f5f5f5;
+  --grid-line: color-mix(in oklch, var(--border) 55%, transparent);
+  --glow:
+    0 0 0 1px var(--signal),
+    0 0 14px -2px color-mix(in oklch, var(--signal) 70%, transparent);
+  --panel-shadow: 0 24px 60px -30px
+    color-mix(in oklch, var(--signal) 45%, transparent);
+  --dot-glow: 0 0 8px var(--signal);
+  --font-heading: var(--font-sora);
+  --font-sans: var(--font-onest);
+  --font-mono: var(--font-jetbrains-mono);
+}
+
+.dark,
+.dark [data-project-theme="loreum"] {
+  --background: oklch(0.165 0 0);
+  --foreground: oklch(0.92 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.92 0 0);
+  --popover: oklch(0.215 0 0);
+  --popover-foreground: oklch(0.92 0 0);
+  --primary: oklch(0.76 0.15 58);
+  --primary-foreground: oklch(0.2 0.02 55);
+  --secondary: oklch(0.25 0 0);
+  --secondary-foreground: oklch(0.9 0 0);
+  --muted: oklch(0.245 0 0);
+  --muted-foreground: oklch(0.68 0 0);
+  --accent: oklch(0.27 0 0);
+  --accent-foreground: oklch(0.92 0 0);
+  --destructive: oklch(0.7 0.18 25);
+  --border: oklch(0.92 0 0 / 10%);
+  --input: oklch(0.52 0 0);
+  --ring: oklch(0.76 0.15 58);
+  --signal: oklch(0.76 0.15 58);
+  --warning: oklch(0.82 0.15 80);
+  --chart-1: oklch(0.76 0.15 58);
+  --chart-2: oklch(0.75 0.11 205);
+  --chart-3: oklch(0.74 0.12 150);
+  --chart-4: oklch(0.68 0.17 20);
+  --chart-5: oklch(0.68 0.12 300);
+  --sidebar: oklch(0.165 0 0);
+  --sidebar-foreground: oklch(0.92 0 0);
+  --sidebar-primary: oklch(0.76 0.15 58);
+  --sidebar-primary-foreground: oklch(0.2 0.02 55);
+  --sidebar-accent: oklch(0.25 0 0);
+  --sidebar-accent-foreground: oklch(0.92 0 0);
+  --sidebar-border: oklch(0.92 0 0 / 10%);
+  --sidebar-ring: oklch(0.76 0.15 58);
+}
+
+/* Flat: a clean diagram look with solid shapes and crisp lines. */
+[data-project-theme="flat"] {
+  --background: #eef0f3;
+  --foreground: #14181f;
+  --card: #ffffff;
+  --card-foreground: #14181f;
+  --popover: #ffffff;
+  --popover-foreground: #14181f;
+  --primary: #14181f;
+  --primary-foreground: #ffffff;
+  --secondary: #e4e8ee;
+  --secondary-foreground: #14181f;
+  --muted: #e4e8ee;
+  --muted-foreground: #556070;
+  --accent: #e4e8ee;
+  --accent-foreground: #14181f;
+  --destructive: #c62f3d;
+  --border: #dde1e7;
+  --input: #808896;
+  --ring: #2f62f0;
+  --signal: #2f62f0;
+  --warning: #8a5a00;
+  --chart-1: #2f62f0;
+  --chart-2: #0f9d76;
+  --chart-3: #ef7d1a;
+  --chart-4: #d63e6c;
+  --chart-5: #7c5cd6;
+  --radius: 0.625rem;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #14181f;
+  --sidebar-primary: #14181f;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #e4e8ee;
+  --sidebar-accent-foreground: #14181f;
+  --sidebar-border: #dde1e7;
+  --sidebar-ring: #2f62f0;
+  --scrim: #0f1115;
+  --scrim-foreground: #eef0f3;
+  --grid-line: rgb(20 24 31 / 7%);
+  --glow: none;
+  --panel-shadow: 0 1px 2px rgb(20 24 31 / 6%), 0 4px 16px rgb(20 24 31 / 6%);
+  --dot-glow: none;
+  --font-heading: var(--font-ibm-plex-sans);
+  --font-sans: var(--font-ibm-plex-sans);
+  --font-mono: var(--font-ibm-plex-mono);
+}
+
+.dark[data-project-theme="flat"],
+.dark [data-project-theme="flat"] {
+  --background: #1a1d23;
+  --foreground: #eef0f3;
+  --card: #23272f;
+  --card-foreground: #eef0f3;
+  --popover: #23272f;
+  --popover-foreground: #eef0f3;
+  --primary: #eef0f3;
+  --primary-foreground: #14181f;
+  --secondary: #2c313b;
+  --secondary-foreground: #eef0f3;
+  --muted: #2c313b;
+  --muted-foreground: #a8b1bf;
+  --accent: #2c313b;
+  --accent-foreground: #eef0f3;
+  --destructive: #ff6b6b;
+  --border: #333a45;
+  --input: #6b7585;
+  --ring: #6f95ff;
+  --signal: #6f95ff;
+  --warning: #f5b83d;
+  --chart-1: #6f95ff;
+  --chart-2: #2fc79a;
+  --chart-3: #ff9a40;
+  --chart-4: #ff6b95;
+  --chart-5: #b39dff;
+  --sidebar: #1f2329;
+  --sidebar-foreground: #eef0f3;
+  --sidebar-primary: #eef0f3;
+  --sidebar-primary-foreground: #14181f;
+  --sidebar-accent: #2c313b;
+  --sidebar-accent-foreground: #eef0f3;
+  --sidebar-border: #333a45;
+  --sidebar-ring: #6f95ff;
+  --grid-line: rgb(238 240 243 / 6%);
+  --panel-shadow: 0 1px 2px rgb(0 0 0 / 30%);
+}
+
+/* Fantasy: parchment and ink with a serif display face. Always light. */
+[data-project-theme="fantasy"] {
+  --background: #e6d6b2;
+  --foreground: #2e2216;
+  --card: #f1e6cb;
+  --card-foreground: #2e2216;
+  --popover: #f1e6cb;
+  --popover-foreground: #2e2216;
+  --primary: #8e1b1b;
+  --primary-foreground: #f6ead0;
+  --secondary: #dbcba9;
+  --secondary-foreground: #2e2216;
+  --muted: #dbcba9;
+  --muted-foreground: #5b4631;
+  --accent: #e0c9a7;
+  --accent-foreground: #2e2216;
+  --destructive: #a12a1a;
+  --border: rgb(46 34 22 / 22%);
+  --input: rgb(46 34 22 / 55%);
+  --ring: #8e1b1b;
+  --signal: #8e1b1b;
+  --warning: #7a4a0c;
+  --chart-1: #8e1b1b;
+  --chart-2: #3f6b3a;
+  --chart-3: #2b4a7d;
+  --chart-4: #a9781f;
+  --chart-5: #5b4631;
+  --radius: 0.1875rem;
+  --sidebar: #efe3c6;
+  --sidebar-foreground: #2e2216;
+  --sidebar-primary: #8e1b1b;
+  --sidebar-primary-foreground: #f6ead0;
+  --sidebar-accent: #e0c9a7;
+  --sidebar-accent-foreground: #2e2216;
+  --sidebar-border: rgb(46 34 22 / 22%);
+  --sidebar-ring: #8e1b1b;
+  --scrim: #1f160d;
+  --scrim-foreground: #f1e6cb;
+  --grid-line: rgb(91 70 49 / 10%);
+  --glow: none;
+  --panel-shadow:
+    inset 0 0 0 4px var(--card), inset 0 0 0 5px var(--input),
+    0 10px 30px -12px rgb(60 36 12 / 45%);
+  --dot-glow: none;
+  --font-heading: var(--font-cinzel);
+  --font-sans: var(--font-eb-garamond);
+  --font-mono: var(--font-eb-garamond);
+}
+
+/* Console: a sci-fi tactical display, mint on near-black. Always dark. */
+[data-project-theme="console"] {
+  --background: #060b10;
+  --foreground: #d8f6ee;
+  --card: #071118;
+  --card-foreground: #d8f6ee;
+  --popover: #071118;
+  --popover-foreground: #d8f6ee;
+  --primary: #59f0c8;
+  --primary-foreground: #04140f;
+  --secondary: #0c1b1d;
+  --secondary-foreground: #d8f6ee;
+  --muted: #0c1b1d;
+  --muted-foreground: #8fb5ad;
+  --accent: #0d1d1f;
+  --accent-foreground: #d8f6ee;
+  --destructive: #ff6f86;
+  --border: rgb(89 240 200 / 16%);
+  --input: rgb(89 240 200 / 42%);
+  --ring: #59f0c8;
+  --signal: #59f0c8;
+  --warning: #ffc94a;
+  --chart-1: #59f0c8;
+  --chart-2: #7aa7ff;
+  --chart-3: #ffc94a;
+  --chart-4: #ff6f86;
+  --chart-5: #b48cff;
+  --radius: 0.25rem;
+  --sidebar: #071118;
+  --sidebar-foreground: #d8f6ee;
+  --sidebar-primary: #59f0c8;
+  --sidebar-primary-foreground: #04140f;
+  --sidebar-accent: #0d1d1f;
+  --sidebar-accent-foreground: #d8f6ee;
+  --sidebar-border: rgb(89 240 200 / 16%);
+  --sidebar-ring: #59f0c8;
+  --scrim: #03070a;
+  --scrim-foreground: #d8f6ee;
+  --grid-line: rgb(47 143 120 / 12%);
+  --glow:
+    0 0 0 1px var(--signal),
+    0 0 12px color-mix(in oklch, var(--signal) 50%, transparent);
+  --panel-shadow: inset 0 0 40px rgb(89 240 200 / 4%);
+  --dot-glow: 0 0 10px var(--signal);
+  --font-heading: var(--font-chakra-petch);
+  --font-sans: var(--font-chakra-petch);
+  --font-mono: var(--font-ibm-plex-mono);
+}
