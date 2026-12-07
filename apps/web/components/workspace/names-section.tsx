@@ -13,6 +13,7 @@ import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { namePeriod } from "@/lib/entity-names";
+import type { ChartCalendar } from "@/lib/timeline-chart/calendar";
 import type { TimelineMode } from "@/lib/timeline-dates";
 import { cn } from "@/lib/utils";
 import {
@@ -202,7 +203,7 @@ function NamesEditor({
   onChange: (drafts: NameDraft[]) => void;
   onModeLoaded: (mode: TimelineMode) => void;
 }) {
-  const { events, mode, loadError } = usePeriodTimeline(projectSlug);
+  const { events, calendar, mode, loadError } = usePeriodTimeline(projectSlug);
   useEffect(() => {
     if (mode) onModeLoaded(mode);
   }, [mode, onModeLoaded]);
@@ -232,7 +233,7 @@ function NamesEditor({
             index={index}
             count={drafts.length}
             events={events}
-            mode={mode}
+            calendar={calendar}
             oldAddresses={oldAddresses}
             onChange={(patch) => update(index, patch)}
             onMove={(by) => move(index, by)}
@@ -273,7 +274,7 @@ function NameRow({
   index,
   count,
   events,
-  mode,
+  calendar,
   oldAddresses,
   onChange,
   onMove,
@@ -283,7 +284,8 @@ function NameRow({
   index: number;
   count: number;
   events: TimelineEvent[];
-  mode: TimelineMode | null;
+  /** The world's calendar; null while it loads. */
+  calendar: ChartCalendar | null;
   oldAddresses: string[];
   onChange: (patch: Partial<NameDraft>) => void;
   onMove: (by: -1 | 1) => void;
@@ -359,7 +361,7 @@ function NameRow({
           label="From"
           bound={draft.start}
           events={events}
-          mode={mode}
+          calendar={calendar}
           onChange={(start) => onChange({ start })}
         />
         <BoundField
@@ -367,7 +369,7 @@ function NameRow({
           label="Until"
           bound={draft.end}
           events={events}
-          mode={mode}
+          calendar={calendar}
           onChange={(end) => onChange({ end })}
         />
       </div>

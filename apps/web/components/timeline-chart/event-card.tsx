@@ -6,7 +6,6 @@ import type { Era, Significance, TimelineEvent } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
-import { DatePicker } from "@loreum/ui/date-picker";
 import {
   Select,
   SelectContent,
@@ -27,21 +26,20 @@ import { DEFAULT_ERA_COLOR, SIGNIFICANCE_LABELS } from "@/lib/timeline-style";
 import {
   durationLabel,
   formatPlacement,
-  formatPosition,
-  fromSidedValue,
-  hasBeforeZeroLabels,
   placementPatch,
-  toSidedValue,
   withKind,
-  zeroSideLabel,
   type ChartCalendar,
   type Placement,
-  type ZeroSide,
 } from "@/lib/timeline-chart/calendar";
 import { samePlacement } from "@/lib/timeline-chart/drag";
-import { formatIsoDate, parseIsoDate } from "@/lib/timeline-dates";
 import type { EventUpdate } from "./use-timeline-editor";
 import { StatusChangeList } from "./status-changes";
+import {
+  CalendarDateField,
+  dateDraftOf,
+  dateDraftValue,
+  type DateDraft,
+} from "@/components/calendar-date-field";
 
 interface Neighbor {
   id: string;
@@ -273,16 +271,6 @@ function EventDetails({
 
 // ── The form's values ──
 
-/**
- * One date as the form shows it: an ISO date in a standard calendar, or the
- * typed number in a custom one. With before-zero labels the number is a
- * distance from zero and `side` says which side; otherwise `side` is unused.
- */
-interface DateDraft {
-  text: string;
-  side: ZeroSide;
-}
-
 interface EventFormValues {
   name: string;
   description: string;
@@ -290,28 +278,6 @@ interface EventFormValues {
   significance: Significance;
   /** Null when the event's date has no place on this calendar. */
   dates: { start: DateDraft; end: DateDraft | null } | null;
-}
-
-function toDateDraft(value: number, calendar: ChartCalendar): DateDraft {
-  if (calendar.mode === "standard") {
-    return { text: formatIsoDate(value), side: "after" };
-  }
-  if (hasBeforeZeroLabels(calendar)) {
-    const { magnitude, side } = toSidedValue(value, calendar);
-    return { text: String(magnitude), side };
-  }
-  return { text: String(value), side: "after" };
-}
-
-/** The chart value a date draft stands for, or null when it is not a date. */
-function draftValue(draft: DateDraft, calendar: ChartCalendar): number | null {
-  if (calendar.mode === "standard") return parseIsoDate(draft.text);
-  const parsed = Number(draft.text);
-  if (draft.text.trim() === "" || !Number.isFinite(parsed)) return null;
-  if (!hasBeforeZeroLabels(calendar)) return parsed;
-  return parsed < 0
-    ? null
-    : fromSidedValue({ magnitude: parsed, side: draft.side });
 }
 
 function formValues(
@@ -327,8 +293,8 @@ function formValues(
       eras.find((e) => e.id === (event.eraId ?? event.era?.id))?.slug ?? null,
     significance: event.significance,
     dates: placement && {
-      start: toDateDraft(placement.start, calendar),
-      end: placement.end === null ? null : toDateDraft(placement.end, calendar),
+      start: dateDraftOf(placement.start, calendar),
+      end: placement.end === null ? null : dateDraftOf(placement.end, calendar),
     },
   };
 }
@@ -339,8 +305,8 @@ function formPlacement(
   calendar: ChartCalendar,
 ): Placement | null {
   if (!dates) return null;
-  const start = draftValue(dates.start, calendar);
-  const end = dates.end ? draftValue(dates.end, calendar) : null;
+  const start = dateDraftValue(dates.start, calendar);
+  const end = dates.end ? dateDraftValue(dates.end, calendar) : null;
   if (start === null || (dates.end && end === null)) return null;
   return { start, end };
 }
@@ -353,12 +319,12 @@ function formProblem(
   if (!values.name.trim()) return "Enter a name.";
   const { dates } = values;
   if (!dates) return null;
-  const start = draftValue(dates.start, calendar);
+  const start = dateDraftValue(dates.start, calendar);
   if (start === null) {
     return dates.end ? "Enter a start date." : "Enter a date.";
   }
   if (!dates.end) return null;
-  const end = draftValue(dates.end, calendar);
+  const end = dateDraftValue(dates.end, calendar);
   if (end === null) return "Enter an end date.";
   if (end <= start) return "The end must come after the start.";
   return null;
@@ -698,11 +664,11 @@ function DateFields({
       return;
     }
     if (dates.end) return;
-    const start = draftValue(dates.start, calendar);
+    const start = dateDraftValue(dates.start, calendar);
     const end =
       start === null
         ? dates.start
-        : toDateDraft(
+        : dateDraftOf(
             withKind({ start, end: null }, "span", calendar).end ?? start,
             calendar,
           );
@@ -730,14 +696,16 @@ function DateFields({
         ))}
       </div>
       <div className={cn("grid gap-2", isSpan && "sm:grid-cols-2")}>
-        <DateField
+        <CalendarDateField
+          id={`event-card-${isSpan ? "start" : "date"}`}
           label={isSpan ? "Start" : "Date"}
           draft={dates.start}
           calendar={calendar}
           onChange={(start) => onChange({ ...dates, start })}
         />
         {dates.end && (
-          <DateField
+          <CalendarDateField
+            id="event-card-end"
             label="End"
             draft={dates.end}
             calendar={calendar}
@@ -746,114 +714,6 @@ function DateFields({
         )}
       </div>
       {duration && <p className="text-xs text-muted-foreground">{duration}</p>}
-    </div>
-  );
-}
-
-/**
- * One date. A custom calendar with before-zero labels takes a distance from
- * zero and a side ("22" and "BBY"); other custom calendars take the signed
- * number, shown with its label. A standard calendar uses a date picker.
- */
-function DateField({
-  label,
-  draft,
-  calendar,
-  onChange,
-}: {
-  label: string;
-  draft: DateDraft;
-  calendar: ChartCalendar;
-  onChange: (draft: DateDraft) => void;
-}) {
-  const id = `event-card-${label.toLowerCase()}`;
-  const value = draftValue(draft, calendar);
-
-  if (calendar.mode === "standard") {
-    const year =
-      value === null ? new Date().getFullYear() : new Date(value).getFullYear();
-    return (
-      <div className="min-w-0 space-y-1">
-        <Label className="text-xs">{label}</Label>
-        <DatePicker
-          value={value === null ? undefined : new Date(value)}
-          onChange={(date) =>
-            onChange({
-              text: date ? formatIsoDate(date.getTime()) : "",
-              side: draft.side,
-            })
-          }
-          className="h-8 w-full text-xs"
-          minYear={Math.min(year - 200, 1900)}
-          maxYear={Math.max(year + 200, 3000)}
-        />
-      </div>
-    );
-  }
-
-  const sided = hasBeforeZeroLabels(calendar);
-  const input = (
-    <Input
-      id={id}
-      type="number"
-      step="any"
-      min={sided ? 0 : undefined}
-      value={draft.text}
-      onChange={(e) => onChange({ text: e.target.value, side: draft.side })}
-      aria-invalid={value === null}
-      className="h-8 min-w-0 font-mono text-sm"
-    />
-  );
-
-  if (sided) {
-    const sides = {
-      before: zeroSideLabel("before", calendar),
-      after: zeroSideLabel("after", calendar),
-    };
-    return (
-      <div className="min-w-0 space-y-1">
-        <Label htmlFor={id} className="text-xs">
-          {label}
-        </Label>
-        <div className="flex gap-1.5">
-          {input}
-          <Select
-            items={sides}
-            value={draft.side}
-            onValueChange={(side) => {
-              if (side === "before" || side === "after") {
-                onChange({ text: draft.text, side });
-              }
-            }}
-          >
-            <SelectTrigger
-              size="sm"
-              className="h-8 shrink-0"
-              aria-label={`${label} side of zero`}
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="before">{sides.before}</SelectItem>
-              <SelectItem value="after">{sides.after}</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="min-w-0 space-y-1">
-      <Label htmlFor={id} className="text-xs">
-        {label}
-        {value !== null && (
-          <span className="ml-1.5 font-mono font-normal text-muted-foreground">
-            {formatPosition(value, calendar)}
-          </span>
-        )}
-      </Label>
-      {input}
     </div>
   );
 }

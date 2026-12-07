@@ -144,7 +144,7 @@ function RelationshipForm({
   const [submitting, setSubmitting] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { events, mode, loadError } = usePeriodTimeline(projectSlug);
+  const { events, calendar, mode, loadError } = usePeriodTimeline(projectSlug);
   const source = useParty(projectSlug, relationship.sourceEntity);
   const target = useParty(projectSlug, relationship.targetEntity);
 
@@ -223,6 +223,14 @@ function RelationshipForm({
     }
   };
 
+  // PATCH can't swap the ends, and a membership runs from the character.
+  const membershipUnavailable =
+    relationship.sourceEntity.type === "ORGANIZATION" &&
+    relationship.targetEntity.type === "CHARACTER" &&
+    draft.kind !== "membership"
+      ? `A membership runs from the character to the organization. Create it from ${relationship.targetEntity.name}'s side to make it a membership.`
+      : undefined;
+
   const pair = (
     <span className="inline-flex items-center gap-1.5">
       {relationship.sourceEntity.name}
@@ -291,6 +299,8 @@ function RelationshipForm({
           target={target}
           events={events}
           mode={mode}
+          calendar={calendar}
+          membershipUnavailable={membershipUnavailable}
         />
         {showRestored && <RestoredDraftNote />}
         {loadError && (

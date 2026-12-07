@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { ChartCalendar } from "@/lib/timeline-chart/calendar";
+import { labelValue, pickLabel, typeLabel } from "./label-field-actions";
 import {
   RelationshipFields,
   relationshipBody,
@@ -33,125 +35,124 @@ const REBELLION: RelationshipParty = {
   gender: null,
 };
 
+/** A custom calendar that writes years before zero as BBY. */
+const GALACTIC: ChartCalendar = {
+  mode: "custom",
+  labels: {
+    timelineLabelPrefix: null,
+    timelineLabelSuffix: " ABY",
+    timelineBeforeZeroPrefix: null,
+    timelineBeforeZeroSuffix: " BBY",
+    timelineZeroSide: "after",
+  },
+};
+
+const FOLLOWS_HINT = "This label follows the label above until you edit it.";
+
 /** The fields with their draft held as a dialog holds it. */
 function Fields({
   source,
   target,
   initial = EMPTY,
+  calendar,
+  membershipUnavailable,
+  onDraft,
 }: {
   source: RelationshipParty;
   target: RelationshipParty;
   initial?: RelationshipDraft;
+  calendar?: ChartCalendar;
+  membershipUnavailable?: string;
+  onDraft?: (draft: RelationshipDraft) => void;
 }) {
   const [draft, setDraft] = useState(initial);
   return (
     <RelationshipFields
       draft={draft}
-      onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+      onChange={(patch) =>
+        setDraft((d) => {
+          const next = { ...d, ...patch };
+          onDraft?.(next);
+          return next;
+        })
+      }
       source={source}
       target={target}
       events={[]}
-      mode="standard"
+      mode={calendar?.mode ?? "standard"}
+      calendar={calendar}
+      membershipUnavailable={membershipUnavailable}
     />
   );
-}
-
-function labelInput() {
-  return screen.getByRole("combobox", { name: "Label" });
-}
-
-function otherSideInput() {
-  return screen.getByRole("combobox", { name: "Other side's label" });
-}
-
-/** Picking from the datalist fires a change without a typing input type. */
-function pick(input: HTMLElement, value: string) {
-  fireEvent.change(input, { target: { value } });
-}
-
-/** Typing fires input events whose input type says they were typed. */
-function type(input: HTMLElement, value: string) {
-  fireEvent.input(input, { target: { value }, inputType: "insertText" });
 }
 
 describe("RelationshipFields", () => {
   it("picking Father of for a female target pre-fills Daughter of", () => {
     render(<Fields source={VADER} target={LEIA} />);
 
-    pick(labelInput(), "Father of");
+    pickLabel("Label", "Father of");
 
-    expect(labelInput()).toHaveValue("Father of");
-    expect(otherSideInput()).toHaveValue("Daughter of");
+    expect(labelValue("Label")).toBe("Father of");
+    expect(labelValue("Other side's label")).toBe("Daughter of");
   });
 
   it("picking a pair word gives the source's gendered word", () => {
     render(<Fields source={LEIA} target={VADER} />);
 
-    pick(labelInput(), "Father of");
+    pickLabel("Label", "Father of");
 
-    expect(labelInput()).toHaveValue("Mother of");
-    expect(otherSideInput()).toHaveValue("Son of");
+    expect(labelValue("Label")).toBe("Mother of");
+    expect(labelValue("Other side's label")).toBe("Son of");
+  });
+
+  it("a typed pair word keeps the author's spelling and pre-fills the other side", () => {
+    render(<Fields source={LEIA} target={VADER} />);
+
+    typeLabel("Label", "father of");
+
+    expect(labelValue("Label")).toBe("father of");
+    expect(labelValue("Other side's label")).toBe("Son of");
+  });
+
+  it("a typed label outside the pair table leaves the other side empty", () => {
+    render(<Fields source={VADER} target={LEIA} />);
+
+    typeLabel("Label", "Rival of");
+
+    expect(labelValue("Label")).toBe("Rival of");
+    expect(labelValue("Other side's label")).toBe("");
   });
 
   it("a pre-fill the author edited is kept when the source label changes", () => {
     render(<Fields source={VADER} target={LEIA} />);
-    pick(labelInput(), "Father of");
-    fireEvent.change(otherSideInput(), { target: { value: "Ward of" } });
+    pickLabel("Label", "Father of");
+    typeLabel("Other side's label", "Ward of");
 
-    pick(labelInput(), "Mentor of");
+    pickLabel("Label", "Mentor of");
 
-    expect(labelInput()).toHaveValue("Mentor of");
-    expect(otherSideInput()).toHaveValue("Ward of");
+    expect(labelValue("Label")).toBe("Mentor of");
+    expect(labelValue("Other side's label")).toBe("Ward of");
+  });
+
+  it("a pair word the author picked for the other side is kept when the source label changes", () => {
+    render(<Fields source={VADER} target={LEIA} />);
+    pickLabel("Other side's label", "Daughter of");
+
+    pickLabel("Label", "Mentor of");
+
+    expect(labelValue("Other side's label")).toBe("Daughter of");
   });
 
   it("an untouched pre-fill follows a new pair", () => {
     render(<Fields source={VADER} target={LEIA} />);
-    pick(labelInput(), "Father of");
+    pickLabel("Label", "Father of");
 
-    pick(labelInput(), "Mentor of");
+    pickLabel("Label", "Mentor of");
 
-    expect(otherSideInput()).toHaveValue("Mentored by");
+    expect(labelValue("Other side's label")).toBe("Mentored by");
   });
 
-  it("a typed pair word keeps its spelling and pre-fills the other side on blur", () => {
-    render(<Fields source={LEIA} target={VADER} />);
-
-    type(labelInput(), "Father of");
-    expect(otherSideInput()).toHaveValue("");
-    fireEvent.blur(labelInput());
-
-    expect(labelInput()).toHaveValue("Father of");
-    expect(otherSideInput()).toHaveValue("Son of");
-  });
-
-  it("pre-fills again on blur after the author clears both labels and types the same pair word", () => {
-    render(<Fields source={VADER} target={LEIA} />);
-    pick(labelInput(), "Father of");
-    type(labelInput(), "");
-    fireEvent.change(otherSideInput(), { target: { value: "" } });
-
-    type(labelInput(), "Father of");
-    fireEvent.blur(labelInput());
-
-    expect(otherSideInput()).toHaveValue("Daughter of");
-  });
-
-  it("leaving an unchanged label does not pre-fill the other side", () => {
-    render(
-      <Fields
-        source={VADER}
-        target={LEIA}
-        initial={{ ...EMPTY, label: "Father of" }}
-      />,
-    );
-
-    fireEvent.focus(labelInput());
-    fireEvent.blur(labelInput());
-
-    expect(otherSideInput()).toHaveValue("");
-  });
-
-  it("keeps the other side in step while renaming a relationship whose labels matched, and says so", () => {
+  it("keeps the other side in step when renaming a relationship whose labels matched, and says so", () => {
     render(
       <Fields
         source={VADER}
@@ -159,14 +160,11 @@ describe("RelationshipFields", () => {
         initial={{ ...EMPTY, label: "Allied with", targetLabel: "Allied with" }}
       />,
     );
-    expect(
-      screen.getByText("This label follows the label above until you edit it."),
-    ).toBeInTheDocument();
+    expect(screen.getByText(FOLLOWS_HINT)).toBeInTheDocument();
 
-    type(labelInput(), "Sworn to");
-    fireEvent.blur(labelInput());
+    typeLabel("Label", "Sworn to");
 
-    expect(otherSideInput()).toHaveValue("Sworn to");
+    expect(labelValue("Other side's label")).toBe("Sworn to");
   });
 
   it("stops keeping matching labels in step once the author edits the other side", () => {
@@ -177,16 +175,12 @@ describe("RelationshipFields", () => {
         initial={{ ...EMPTY, label: "Allied with", targetLabel: "Allied with" }}
       />,
     );
-    fireEvent.change(otherSideInput(), { target: { value: "Allied to" } });
+    typeLabel("Other side's label", "Allied to");
 
-    type(labelInput(), "Sworn to");
+    typeLabel("Label", "Sworn to");
 
-    expect(otherSideInput()).toHaveValue("Allied to");
-    expect(
-      screen.queryByText(
-        "This label follows the label above until you edit it.",
-      ),
-    ).not.toBeInTheDocument();
+    expect(labelValue("Other side's label")).toBe("Allied to");
+    expect(screen.queryByText(FOLLOWS_HINT)).not.toBeInTheDocument();
   });
 
   it("the membership switch appears only between a character and an organization, and pre-fills Member of and Has member", () => {
@@ -200,8 +194,8 @@ describe("RelationshipFields", () => {
     fireEvent.click(screen.getByRole("switch", { name: "Membership" }));
 
     expect(screen.getByRole("switch", { name: "Membership" })).toBeChecked();
-    expect(labelInput()).toHaveValue("Member of");
-    expect(otherSideInput()).toHaveValue("Has member");
+    expect(labelValue("Label")).toBe("Member of");
+    expect(labelValue("Other side's label")).toBe("Has member");
   });
 
   it("pre-fills membership labels from the organization's side when it is the source", () => {
@@ -209,19 +203,71 @@ describe("RelationshipFields", () => {
 
     fireEvent.click(screen.getByRole("switch", { name: "Membership" }));
 
-    expect(labelInput()).toHaveValue("Has member");
-    expect(otherSideInput()).toHaveValue("Member of");
+    expect(labelValue("Label")).toBe("Has member");
+    expect(labelValue("Other side's label")).toBe("Member of");
   });
 
   it("turning membership on keeps labels the author already wrote", () => {
     render(<Fields source={LEIA} target={REBELLION} />);
-    type(labelInput(), "General of");
-    fireEvent.blur(labelInput());
+    typeLabel("Label", "General of");
 
     fireEvent.click(screen.getByRole("switch", { name: "Membership" }));
 
-    expect(labelInput()).toHaveValue("General of");
-    expect(otherSideInput()).toHaveValue("");
+    expect(labelValue("Label")).toBe("General of");
+    expect(labelValue("Other side's label")).toBe("");
+  });
+
+  it("disables the membership switch with the reason as its hint when membership is unavailable", () => {
+    const reason =
+      "A membership runs from the character to the organization. Create it from Leia Organa's side to make it a membership.";
+    render(
+      <Fields
+        source={REBELLION}
+        target={LEIA}
+        membershipUnavailable={reason}
+      />,
+    );
+
+    const membership = screen.getByRole("switch", { name: "Membership" });
+    expect(membership).toHaveAttribute("aria-disabled", "true");
+    expect(membership).toHaveAccessibleDescription(reason);
+  });
+
+  it("shows a custom-calendar start of -19 as 19 BBY and round-trips it to -19", () => {
+    const onDraft = vi.fn();
+    render(
+      <Fields
+        source={LEIA}
+        target={REBELLION}
+        calendar={GALACTIC}
+        initial={{
+          ...EMPTY,
+          label: "Member of",
+          start: { kind: "date", date: "", dateValue: "-19" },
+        }}
+        onDraft={onDraft}
+      />,
+    );
+
+    const year = screen.getByRole("spinbutton", { name: "From date" });
+    expect(year).toHaveValue(19);
+    expect(
+      screen.getByRole("combobox", { name: "From date side of zero" }),
+    ).toHaveTextContent("BBY");
+
+    fireEvent.change(year, { target: { value: "20" } });
+    const edited = onDraft.mock.lastCall?.[0] as RelationshipDraft;
+    expect(relationshipBody(edited, "custom").start).toEqual({
+      dateValue: -20,
+    });
+
+    fireEvent.change(year, { target: { value: "19" } });
+    const restored = onDraft.mock.lastCall?.[0] as RelationshipDraft;
+    expect(restored.start).toEqual({
+      kind: "date",
+      date: "",
+      dateValue: "-19",
+    });
   });
 });
 

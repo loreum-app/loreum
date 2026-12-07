@@ -182,7 +182,7 @@ function CreateRelationshipForm({
   const [entitiesError, setEntitiesError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { events, mode, loadError } = usePeriodTimeline(projectSlug);
+  const { events, calendar, mode, loadError } = usePeriodTimeline(projectSlug);
 
   useEffect(() => {
     let stale = false;
@@ -365,6 +365,7 @@ function CreateRelationshipForm({
           target={target}
           events={events}
           mode={mode}
+          calendar={calendar}
         />
         {showRestored && <RestoredDraftNote />}
         {[entitiesError, loadError, error].map(

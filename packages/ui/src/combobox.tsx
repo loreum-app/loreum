@@ -34,6 +34,13 @@ interface ComboboxProps {
   createLabel?: string;
   /** Shows the create row only once something is typed in the search field. */
   createNeedsQuery?: boolean;
+  /**
+   * Opens with the selected option's label in the search field, selected, so
+   * a free-text value can be corrected without retyping it.
+   */
+  searchFromValue?: boolean;
+  /** The longest text the search field takes. */
+  maxLength?: number;
   className?: string;
   disabled?: boolean;
 }
@@ -53,6 +60,8 @@ export function Combobox({
   onCreate,
   createLabel = "New",
   createNeedsQuery = false,
+  searchFromValue = false,
+  maxLength,
   className,
   disabled,
 }: ComboboxProps) {
@@ -76,7 +85,7 @@ export function Combobox({
 
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
-    if (!next) setQuery("");
+    setQuery(next && searchFromValue ? (selected?.label ?? "") : "");
   };
 
   const choose = (nextValue: string) => {
@@ -115,13 +124,14 @@ export function Combobox({
       <PopoverPrimitive.Trigger
         id={id}
         disabled={disabled}
+        data-placeholder={selected ? undefined : ""}
         className={cn(
-          "flex h-8 w-full items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent px-2.5 py-2 text-sm whitespace-nowrap transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30 dark:hover:bg-input/50",
+          "flex h-8 w-full min-w-0 items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent px-2.5 py-2 text-sm whitespace-nowrap transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30 dark:hover:bg-input/50",
           !selected && "text-muted-foreground",
           className,
         )}
       >
-        <span className="truncate">
+        <span className="min-w-0 truncate" title={selected?.label}>
           {selected ? selected.label : placeholder}
         </span>
         <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -147,6 +157,8 @@ export function Combobox({
                 ref={inputRef}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
+                onFocus={(e) => e.currentTarget.select()}
+                maxLength={maxLength}
                 placeholder={searchPlaceholder}
                 aria-label={searchPlaceholder}
                 className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"

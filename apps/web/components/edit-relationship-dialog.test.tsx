@@ -4,6 +4,10 @@ import type { Relationship } from "@loreum/types";
 import { api, ApiError } from "@/lib/api";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
+import {
+  labelValue,
+  typeLabel,
+} from "@/components/relationships/label-field-actions";
 import { EditRelationshipDialog } from "./edit-relationship-dialog";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
@@ -32,18 +36,19 @@ const MENTOR: Relationship = {
   targetEntity: { id: "e-2", name: "Ilse", slug: "ilse", type: "CHARACTER" },
 };
 
-const STANDARD: TimelineConfig = {
-  timelineMode: "standard",
-  timelineStart: null,
-  timelineEnd: null,
+/** A custom calendar that writes years before zero as BBY. */
+const GALACTIC: TimelineConfig = {
+  timelineMode: "custom",
+  timelineStart: -40,
+  timelineEnd: 40,
   timelineLabelPrefix: null,
-  timelineLabelSuffix: null,
+  timelineLabelSuffix: " ABY",
   timelineBeforeZeroPrefix: null,
-  timelineBeforeZeroSuffix: null,
+  timelineBeforeZeroSuffix: " BBY",
   timelineZeroSide: "after",
 };
 
-/** Leia's membership of the Rebellion, from a date to an open end. */
+/** Leia's membership of the Rebellion, from 19 BBY to an open end. */
 const MEMBERSHIP: Relationship = {
   ...MENTOR,
   id: "rel-2",
@@ -54,8 +59,8 @@ const MEMBERSHIP: Relationship = {
     eventId: null,
     eventName: null,
     eventDate: null,
-    date: "0002-01-01",
-    dateValue: null,
+    date: "19 BBY",
+    dateValue: -19,
     needsEvent: false,
   },
   end: null,
@@ -72,7 +77,7 @@ const MEMBERSHIP: Relationship = {
 function mockApi(write: () => Promise<unknown> = () => Promise.resolve()) {
   vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) => {
     if (init?.method) return write();
-    if (url.endsWith("/timeline-config")) return Promise.resolve(STANDARD);
+    if (url.endsWith("/timeline-config")) return Promise.resolve(GALACTIC);
     if (url.endsWith("/timeline")) return Promise.resolve([]);
     return Promise.resolve({ character: { gender: null } });
   }) as typeof api);
@@ -105,14 +110,6 @@ function renderDialog(relationship: Relationship = MENTOR) {
   return { onOpenChange, onUpdated, unmount: result.unmount };
 }
 
-function labelInput() {
-  return screen.getByRole("combobox", { name: "Label" });
-}
-
-function otherSideInput() {
-  return screen.getByRole("combobox", { name: "Other side's label" });
-}
-
 async function save() {
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -124,9 +121,7 @@ function editDialog() {
 }
 
 function pressEscape() {
-  fireEvent.keyDown(labelInput(), {
-    key: "Escape",
-  });
+  fireEvent.keyDown(editDialog(), { key: "Escape" });
 }
 
 async function answer(choice: "Stay" | "Discard") {
@@ -158,14 +153,12 @@ describe("EditRelationshipDialog", () => {
 
   it("asks before Escape closes it with an edited label, and closes only on Discard", async () => {
     const { onOpenChange } = renderDialog();
-    fireEvent.change(labelInput(), {
-      target: { value: "Rival" },
-    });
+    typeLabel("Label", "Rival of");
 
     pressEscape();
     await answer("Stay");
     expect(onOpenChange).not.toHaveBeenCalled();
-    expect(labelInput()).toHaveValue("Rival");
+    expect(labelValue("Label")).toBe("Rival of");
 
     pressEscape();
     await answer("Discard");
@@ -187,43 +180,40 @@ describe("EditRelationshipDialog", () => {
   });
 
   it("closes after saving without asking", async () => {
-    mockApi(() => Promise.resolve({ ...MENTOR, label: "Rival" }));
+    mockApi(() => Promise.resolve({ ...MENTOR, label: "Rival of" }));
     const { onOpenChange, onUpdated } = renderDialog();
-    fireEvent.change(labelInput(), {
-      target: { value: "Rival" },
-    });
+    typeLabel("Label", "Rival of");
 
     await save();
 
-    expect(onUpdated.mock.calls).toEqual([[{ ...MENTOR, label: "Rival" }]]);
+    expect(onUpdated.mock.calls).toEqual([[{ ...MENTOR, label: "Rival of" }]]);
     expect(onOpenChange.mock.calls).toEqual([[false]]);
     expect(
       screen.queryByRole("dialog", { name: "Discard changes?" }),
     ).not.toBeInTheDocument();
   });
 
-  it("shows both labels and the period, and saving sends the other side's label and the period", async () => {
+  it("shows both labels and the period in the world's calendar, and saving sends the other side's label and the period", async () => {
     renderDialog(MEMBERSHIP);
-    await screen.findByText("How Leia relates to Rebel Alliance.");
+    const from = await screen.findByRole("spinbutton", { name: "From date" });
 
-    expect(labelInput()).toHaveValue("Member of");
-    expect(otherSideInput()).toHaveValue("Has member");
+    expect(labelValue("Label")).toBe("Member of");
+    expect(labelValue("Other side's label")).toBe("Has member");
     expect(screen.getByRole("switch", { name: "Membership" })).toBeChecked();
-    expect(screen.getByRole("textbox", { name: "From date" })).toHaveValue(
-      "0002-01-01",
-    );
+    expect(from).toHaveValue(19);
     expect(
-      screen.queryByRole("textbox", { name: "Until date" }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("combobox", { name: "From date side of zero" }),
+    ).toHaveTextContent("BBY");
+    expect(
+      screen.getByRole("combobox", { name: "Until kind" }),
+    ).toHaveTextContent("Open");
 
-    fireEvent.change(otherSideInput(), { target: { value: "Counts on" } });
-    fireEvent.change(screen.getByRole("textbox", { name: "From date" }), {
-      target: { value: "0003-01-01" },
-    });
+    typeLabel("Other side's label", "Counts on");
+    fireEvent.change(from, { target: { value: "22" } });
     await save();
 
     expect(patchBodies()).toEqual([
-      { targetLabel: "Counts on", start: { date: "0003-01-01" } },
+      { targetLabel: "Counts on", start: { dateValue: -22 } },
     ]);
   });
 
@@ -232,10 +222,10 @@ describe("EditRelationshipDialog", () => {
       "This membership of Leia in Rebel Alliance overlaps another one (relationship rel-9). Memberships of the same pair can't overlap; end one before the other starts.";
     mockApi(() => Promise.reject(new ApiError(400, {}, overlap)));
     const { onOpenChange } = renderDialog(MEMBERSHIP);
-    await screen.findByText("How Leia relates to Rebel Alliance.");
-    fireEvent.change(screen.getByRole("textbox", { name: "From date" }), {
-      target: { value: "0001-01-01" },
-    });
+    fireEvent.change(
+      await screen.findByRole("spinbutton", { name: "From date" }),
+      { target: { value: "25" } },
+    );
 
     await save();
 
@@ -250,10 +240,7 @@ describe("EditRelationshipDialog", () => {
       targetLabel: "Allied with",
     });
 
-    fireEvent.input(labelInput(), {
-      target: { value: "Sworn to" },
-      inputType: "insertText",
-    });
+    typeLabel("Label", "Sworn to");
     await save();
 
     expect(patchBodies()).toEqual([
@@ -261,14 +248,64 @@ describe("EditRelationshipDialog", () => {
     ]);
   });
 
-  it("keeps unsaved edits as a draft that reopening the dialog restores", async () => {
+  it("renaming a one-way relationship sends only the label", async () => {
+    renderDialog();
+
+    typeLabel("Label", "Rival of");
+    await save();
+
+    expect(patchBodies()).toEqual([{ label: "Rival of" }]);
+  });
+
+  it("renaming a relationship whose end lost its event sends only the label, so the end keeps its marker", async () => {
+    renderDialog({
+      ...MEMBERSHIP,
+      end: {
+        eventId: null,
+        eventName: null,
+        eventDate: null,
+        date: "0004-01-01",
+        dateValue: null,
+        needsEvent: true,
+      },
+    });
+    await screen.findByRole("spinbutton", { name: "From date" });
+
+    typeLabel("Label", "Senator of");
+    await save();
+
+    expect(patchBodies()).toEqual([{ label: "Senator of" }]);
+  });
+
+  it("disables the membership switch when the organization is the source, and says why", async () => {
+    renderDialog({
+      ...MENTOR,
+      label: "Has member",
+      sourceEntity: MEMBERSHIP.targetEntity,
+      targetEntity: MEMBERSHIP.sourceEntity,
+    });
+    const membership = screen.getByRole("switch", { name: "Membership" });
+
+    expect(membership).toHaveAttribute("aria-disabled", "true");
+    expect(membership).toHaveAccessibleDescription(
+      "A membership runs from the character to the organization. Create it from Leia's side to make it a membership.",
+    );
+
+    fireEvent.click(membership);
+    await save();
+
+    expect(membership).not.toBeChecked();
+    expect(patchBodies()).toEqual([]);
+  });
+
+  it("keeps unsaved edits as a draft that reopening the dialog restores", () => {
     const { unmount } = renderDialog();
-    fireEvent.change(otherSideInput(), { target: { value: "Mentored by" } });
+    typeLabel("Other side's label", "Mentored by");
     unmount();
 
     renderDialog();
 
-    expect(otherSideInput()).toHaveValue("Mentored by");
+    expect(labelValue("Other side's label")).toBe("Mentored by");
     expect(
       screen.getByText("Restored unsaved changes from your last visit."),
     ).toBeInTheDocument();
@@ -276,14 +313,14 @@ describe("EditRelationshipDialog", () => {
 
   it("drops the draft when the author discards the edits", async () => {
     const { unmount } = renderDialog();
-    fireEvent.change(otherSideInput(), { target: { value: "Mentored by" } });
+    typeLabel("Other side's label", "Mentored by");
     pressEscape();
     await answer("Discard");
     unmount();
 
     renderDialog();
 
-    expect(otherSideInput()).toHaveValue("");
+    expect(labelValue("Other side's label")).toBe("");
   });
 
   it("the delete confirmation says the delete can be undone from History", () => {

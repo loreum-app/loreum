@@ -5,6 +5,10 @@ import type { Project } from "@loreum/types";
 import { api, ApiError } from "@/lib/api";
 import { CustomTypesValueProvider } from "@/lib/custom-types-context";
 import { ProjectProvider } from "@/lib/project-context";
+import {
+  labelValue,
+  typeLabel,
+} from "@/components/relationships/label-field-actions";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import { CreateApiKeyDialog } from "./create-api-key-dialog";
@@ -132,7 +136,7 @@ const DIALOGS: {
   },
   {
     title: "New relationship",
-    field: "Label",
+    field: "Description",
     render: (props) => (
       <CreateRelationshipDialog
         {...props}
@@ -385,21 +389,16 @@ describe("creating a relationship", () => {
     expect(
       screen.getByText("How Leia relates to Rebel Alliance."),
     ).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Label" })).toHaveValue(
-      "Member of",
-    );
-    expect(
-      screen.getByRole("combobox", { name: "Other side's label" }),
-    ).toHaveValue("Has member");
+    expect(labelValue("Label")).toBe("Member of");
+    expect(labelValue("Other side's label")).toBe("Has member");
   });
 
   it("shows the API's refusal in the dialog", async () => {
     const refusal = "The end can't be before the start.";
     mockApi(() => Promise.reject(new ApiError(400, {}, refusal)));
     const { onCreated } = renderCreate();
-    fireEvent.change(await screen.findByRole("combobox", { name: "Label" }), {
-      target: { value: "Ally of" },
-    });
+    await screen.findByText("How Rebel Alliance relates to Leia.");
+    typeLabel("Label", "Ally of");
 
     await create();
 

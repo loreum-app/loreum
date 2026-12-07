@@ -264,4 +264,69 @@ describe("NamesSection", () => {
     await screen.findByRole("listitem");
     expect(screen.queryByText(/still leads to this page/)).toBeNull();
   });
+
+  it("edits a custom-calendar period date as years and a side of zero, as the timeline does", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        Response.json(
+          url.endsWith("/timeline-config")
+            ? {
+                timelineMode: "custom",
+                timelineStart: -40,
+                timelineEnd: 40,
+                timelineLabelPrefix: null,
+                timelineLabelSuffix: " ABY",
+                timelineBeforeZeroPrefix: null,
+                timelineBeforeZeroSuffix: " BBY",
+                timelineZeroSide: "after",
+              }
+            : [],
+        ),
+      ),
+    );
+    const onSave = vi.fn(async () => {});
+    const vaderFrom19Bby: EntityName = {
+      ...vader,
+      start: {
+        eventId: null,
+        eventName: null,
+        eventDate: null,
+        date: "19 BBY",
+        dateValue: -19,
+      },
+      end: null,
+    };
+    render(
+      <NamesSection
+        projectSlug="galaxy"
+        names={[vaderFrom19Bby]}
+        formerSlugs={[]}
+        draftKey="galaxy/anakin/names"
+        onSave={onSave}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit other names" }));
+    const from = await screen.findByRole("spinbutton", { name: "From date" });
+
+    expect(from).toHaveValue(19);
+    expect(
+      screen.getByRole("combobox", { name: "From date side of zero" }),
+    ).toHaveTextContent("BBY");
+
+    fireEvent.change(from, { target: { value: "20" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith([
+        {
+          id: "n1",
+          name: "Darth Vader",
+          secret: false,
+          start: { dateValue: -20 },
+          end: null,
+        },
+      ]),
+    );
+  });
 });

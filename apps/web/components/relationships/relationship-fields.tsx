@@ -1,16 +1,17 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { LABEL_PAIRS, sameLabel, suggestLabels } from "@loreum/references";
 import type {
   CreateRelationshipRequest,
   RelationshipKind,
   TimelineEvent,
 } from "@loreum/types";
-import { Input } from "@loreum/ui/input";
+import { Combobox, type ComboboxOption } from "@loreum/ui/combobox";
 import { Label } from "@loreum/ui/label";
 import { Switch } from "@loreum/ui/switch";
 import { Textarea } from "@loreum/ui/textarea";
+import type { ChartCalendar } from "@/lib/timeline-chart/calendar";
 import type { TimelineMode } from "@/lib/timeline-dates";
 import {
   BoundField,
@@ -51,19 +52,41 @@ const LABEL_WORDS: readonly string[] = [
   ),
 ];
 
+/** The longest label the API takes. */
+const MAX_LABEL_LENGTH = 100;
+
 /**
- * Whether a change came from picking a suggestion. Typing, pasting, and
- * deleting fire input events with their own input types; a datalist pick
- * fires one without a type (or "insertReplacementText"), so a value from the
- * list that arrives that way was picked.
+ * The suggestions for a label field. A label the author wrote themselves is
+ * listed too, so the field can show it.
  */
-function pickedSuggestion(event: React.ChangeEvent<HTMLInputElement>): boolean {
-  const native = event.nativeEvent;
-  const typed =
-    typeof InputEvent !== "undefined" &&
-    native instanceof InputEvent &&
-    native.inputType !== "insertReplacementText";
-  return !typed && LABEL_WORDS.includes(event.target.value);
+function labelOptions(current: string): ComboboxOption[] {
+  const words =
+    current.trim() !== "" && !LABEL_WORDS.includes(current)
+      ? [current, ...LABEL_WORDS]
+      : LABEL_WORDS;
+  return words.map((word) => ({ value: word, label: word }));
+}
+
+/**
+ * The calendar the period fields use: the world's, or, for a caller that
+ * passes only the mode, that mode without before-zero labels.
+ */
+function periodCalendar(
+  calendar: ChartCalendar | null | undefined,
+  mode: TimelineMode | null,
+): ChartCalendar | null {
+  if (calendar) return calendar;
+  if (!mode) return null;
+  return {
+    mode,
+    labels: {
+      timelineLabelPrefix: null,
+      timelineLabelSuffix: null,
+      timelineBeforeZeroPrefix: null,
+      timelineBeforeZeroSuffix: null,
+      timelineZeroSide: "after",
+    },
+  };
 }
 
 /** Whether the two entities can be a membership's ends, in either order. */
@@ -101,17 +124,19 @@ export function relationshipBody(
  * The fields both relationship dialogs share: each side's label, the
  * membership switch, the period, and the description.
  *
- * When the author picks a label from the suggestions, or finishes typing one
- * (on blur), and the label belongs to a known pair, the other side's label is
- * pre-filled with the pair's word for the target's gender. A picked label
- * also becomes the word for the source's gender. The pre-fill is plain text:
- * it changes only while the other side's label is empty or still holds a
- * pre-fill, so a label the author wrote there is kept.
+ * Each label is chosen in a combobox that suggests the pair table's words
+ * and takes any typed text with its "Use" row. When the author commits a
+ * label of a known pair, the other side's label is pre-filled with the pair's
+ * word for the target's gender, in view before anything is saved. A label
+ * picked from the suggestions also becomes the word for the source's gender;
+ * a typed one keeps the author's spelling. The pre-fill is plain text, and it
+ * changes only while the other side's label is empty or still holds what the
+ * fields wrote there, so a label the author chose there is kept.
  *
  * A relationship that opens with the same label on both sides (one saved as
  * two-way before each side had its own label) keeps the other side in step
- * while the author edits the label, and says so, until the author edits the
- * other side's label.
+ * when the author commits a new label, and says so, until the author edits
+ * the other side's label.
  */
 export function RelationshipFields({
   draft,
@@ -120,6 +145,8 @@ export function RelationshipFields({
   target,
   events,
   mode,
+  calendar,
+  membershipUnavailable,
 }: {
   draft: RelationshipDraft;
   onChange: (patch: Partial<RelationshipDraft>) => void;
@@ -127,59 +154,49 @@ export function RelationshipFields({
   target: RelationshipParty | null;
   events: TimelineEvent[];
   mode: TimelineMode | null;
+  /** The world's calendar, so period dates read as the world writes them. */
+  calendar?: ChartCalendar | null;
+  /**
+   * Why this relationship can't become a membership. When set, the switch is
+   * disabled and this text is its hint.
+   */
+  membershipUnavailable?: string;
 }) {
   const id = useId();
-  const suggestionsId = `${id}-label-suggestions`;
   const [mirror, setMirror] = useState(
     () =>
       draft.label.trim() !== "" && sameLabel(draft.label, draft.targetLabel),
   );
-  // The other-side label the fields last wrote.
-  const [prefill, setPrefill] = useState<string | null>(() =>
-    mirror ? draft.targetLabel : null,
-  );
-  // Whether the author typed in the label since it was last picked or left,
-  // so leaving a label without typing in it does not pre-fill anything.
-  const labelTyped = useRef(false);
+  // Whether the other side's label holds what these fields wrote there (a
+  // pre-fill or a mirrored label) and not text the author chose.
+  const [targetWritten, setTargetWritten] = useState(mirror);
 
   const sourceGender = source?.gender ?? null;
   const targetGender = target?.gender ?? null;
-  const targetFollows =
-    draft.targetLabel.trim() === "" ||
-    draft.targetLabel === prefill ||
-    suggestLabels(draft.label, sourceGender, targetGender)?.targetLabel ===
-      draft.targetLabel;
+  const targetFollows = draft.targetLabel.trim() === "" || targetWritten;
 
   const commitLabel = (label: string, picked: boolean) => {
-    labelTyped.current = false;
     const suggestion = suggestLabels(label, sourceGender, targetGender);
-    if (!suggestion) {
-      onChange({ label });
-      return;
-    }
-    const committed = picked ? suggestion.label : label;
-    if (targetFollows) {
-      setPrefill(suggestion.targetLabel);
+    if (suggestion && targetFollows) {
+      setTargetWritten(true);
       setMirror(false);
-      onChange({ label: committed, targetLabel: suggestion.targetLabel });
-    } else {
-      onChange({ label: committed });
-    }
-  };
-
-  const changeLabel = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const label = event.target.value;
-    if (pickedSuggestion(event)) {
-      commitLabel(label, true);
-      return;
-    }
-    labelTyped.current = true;
-    if (mirror && targetFollows) {
-      setPrefill(label);
+      onChange({
+        label: picked ? suggestion.label : label,
+        targetLabel: suggestion.targetLabel,
+      });
+    } else if (suggestion) {
+      onChange({ label: picked ? suggestion.label : label });
+    } else if (mirror && targetFollows) {
       onChange({ label, targetLabel: label });
     } else {
       onChange({ label });
     }
+  };
+
+  const commitTargetLabel = (targetLabel: string) => {
+    setTargetWritten(false);
+    setMirror(false);
+    onChange({ targetLabel });
   };
 
   const setMembership = (on: boolean) => {
@@ -193,12 +210,13 @@ export function RelationshipFields({
     }
     // Read from the source's side: an organization source has members.
     const fromOrganization = source?.type === "ORGANIZATION";
-    const label = fromOrganization ? HAS_MEMBER_LABEL : MEMBER_LABEL;
-    const targetLabel = fromOrganization ? MEMBER_LABEL : HAS_MEMBER_LABEL;
-    labelTyped.current = false;
-    setPrefill(targetLabel);
+    setTargetWritten(true);
     setMirror(false);
-    onChange({ kind: "membership", label, targetLabel });
+    onChange({
+      kind: "membership",
+      label: fromOrganization ? HAS_MEMBER_LABEL : MEMBER_LABEL,
+      targetLabel: fromOrganization ? MEMBER_LABEL : HAS_MEMBER_LABEL,
+    });
   };
 
   const between =
@@ -207,53 +225,51 @@ export function RelationshipFields({
     source && target ? `How ${target.name} relates to ${source.name}. ` : "";
   const showMembership =
     canBeMembership(source, target) || draft.kind === "membership";
+  const fieldCalendar = periodCalendar(calendar, mode);
 
   return (
     <div className="space-y-4">
-      <datalist id={suggestionsId}>
-        {LABEL_WORDS.map((word) => (
-          <option key={word} value={word} />
-        ))}
-      </datalist>
       <div className="space-y-2">
         <Label htmlFor={`${id}-label`}>Label</Label>
-        <Input
+        <Combobox
           id={`${id}-label`}
-          list={suggestionsId}
-          autoComplete="off"
-          maxLength={100}
+          options={labelOptions(draft.label)}
           value={draft.label}
-          onChange={changeLabel}
-          onBlur={() => {
-            if (labelTyped.current) {
-              commitLabel(draft.label, false);
-            }
-          }}
+          onValueChange={(label) =>
+            label === ""
+              ? onChange({ label })
+              : commitLabel(label, LABEL_WORDS.includes(label))
+          }
+          onCreate={(label) => commitLabel(label, false)}
+          createLabel="Use"
+          createNeedsQuery
+          searchFromValue
+          maxLength={MAX_LABEL_LENGTH}
           placeholder="Father of, Mentor of, Allied with..."
-          aria-describedby={between ? `${id}-label-hint` : undefined}
+          searchPlaceholder="Search or type a label..."
+          emptyMessage="No suggestion matches."
+          clearLabel="Clear label"
         />
-        {between && (
-          <p id={`${id}-label-hint`} className="text-xs text-muted-foreground">
-            {between}
-          </p>
-        )}
+        {between && <p className="text-xs text-muted-foreground">{between}</p>}
       </div>
       <div className="space-y-2">
         <Label htmlFor={`${id}-target-label`}>Other side&apos;s label</Label>
-        <Input
+        <Combobox
           id={`${id}-target-label`}
-          list={suggestionsId}
-          autoComplete="off"
-          maxLength={100}
+          options={labelOptions(draft.targetLabel)}
           value={draft.targetLabel}
-          onChange={(e) => onChange({ targetLabel: e.target.value })}
+          onValueChange={commitTargetLabel}
+          onCreate={commitTargetLabel}
+          createLabel="Use"
+          createNeedsQuery
+          searchFromValue
+          maxLength={MAX_LABEL_LENGTH}
           placeholder="Son of, Mentored by, Allied with..."
-          aria-describedby={`${id}-target-label-hint`}
+          searchPlaceholder="Search or type a label..."
+          emptyMessage="No suggestion matches."
+          clearLabel="Clear label"
         />
-        <p
-          id={`${id}-target-label-hint`}
-          className="text-xs text-muted-foreground"
-        >
+        <p className="text-xs text-muted-foreground">
           {mirror && targetFollows
             ? "This label follows the label above until you edit it."
             : `${back}Leave it empty for a one-way relationship.`}
@@ -267,6 +283,7 @@ export function RelationshipFields({
             aria-describedby={`${id}-membership-hint`}
             className="mt-0.5"
             checked={draft.kind === "membership"}
+            disabled={membershipUnavailable !== undefined}
             onCheckedChange={setMembership}
           />
           <div className="space-y-0.5">
@@ -277,19 +294,21 @@ export function RelationshipFields({
               id={`${id}-membership-hint`}
               className="text-xs text-muted-foreground"
             >
-              The character belongs to the organization. Memberships of the same
-              pair can&apos;t overlap.
+              {membershipUnavailable ??
+                "The character belongs to the organization. Memberships of the same pair can't overlap."}
             </p>
           </div>
         </div>
       )}
-      <div className="grid gap-3 sm:grid-cols-2">
+      {/* One bound per row, so an event's name or a date and its side of
+          zero fit beside the bound's kind. */}
+      <div className="grid gap-3">
         <BoundField
           id={`${id}-start`}
           label="From"
           bound={draft.start}
           events={events}
-          mode={mode}
+          calendar={fieldCalendar}
           onChange={(start) => onChange({ start })}
         />
         <BoundField
@@ -297,7 +316,7 @@ export function RelationshipFields({
           label="Until"
           bound={draft.end}
           events={events}
-          mode={mode}
+          calendar={fieldCalendar}
           onChange={(end) => onChange({ end })}
         />
       </div>

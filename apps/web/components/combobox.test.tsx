@@ -139,4 +139,31 @@ describe("Combobox", () => {
     fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
     expect(search).toHaveFocus();
   });
+
+  it("opens with the selected label in the search field when asked to", () => {
+    renderCombobox({ value: "the-archive", searchFromValue: true });
+    const popup = openPopup("The Archive");
+
+    expect(
+      popup.getByRole("textbox", { name: "Search locations..." }),
+    ).toHaveValue("The Archive");
+  });
+
+  it("opens with an empty search field by default", () => {
+    renderCombobox({ value: "the-archive" });
+    const popup = openPopup("The Archive");
+
+    expect(
+      popup.getByRole("textbox", { name: "Search locations..." }),
+    ).toHaveValue("");
+  });
+
+  it("limits the search field to the given length", () => {
+    renderCombobox({ maxLength: 100 });
+    const popup = openPopup("Link a location...");
+
+    expect(
+      popup.getByRole("textbox", { name: "Search locations..." }),
+    ).toHaveAttribute("maxLength", "100");
+  });
 });
