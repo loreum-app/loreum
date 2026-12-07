@@ -1,4 +1,4 @@
-import { holdsAt } from "@loreum/references";
+import { holdsAt, type Period } from "@loreum/references";
 import type {
   GalaxyEntity,
   GalaxyEvent,
@@ -28,6 +28,8 @@ export interface GalaxyModel {
   /** The earlier of an entity's start and its first event; null when it has neither. */
   firstAppearance: Map<string, number | null>;
   range: { start: number; end: number } | null;
+  /** Each entity's life as an open-ended period from its start, so isActiveAt allocates nothing. */
+  startedFrom: Map<string, Period>;
 }
 
 /** The same key for both orders of a pair of entity ids. */
@@ -42,13 +44,6 @@ export function otherEnd(rel: GalaxyRelationship, viewerId: string): string {
     : rel.sourceEntityId;
 }
 
-function entityOf(byId: Map<string, GalaxyEntity>, id: string): GalaxyEntity {
-  const entity = byId.get(id);
-  if (!entity)
-    throw new Error(`Galaxy payload references unknown entity ${id}`);
-  return entity;
-}
-
 function pushTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   const list = map.get(key);
   if (list) list.push(value);
@@ -57,6 +52,15 @@ function pushTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
 
 export function buildGalaxyModel(payload: GalaxyPayload): GalaxyModel {
   const byId = new Map(payload.entities.map((e) => [e.id, e]));
+  for (const rel of payload.relationships) {
+    for (const id of [rel.sourceEntityId, rel.targetEntityId]) {
+      if (!byId.has(id)) {
+        throw new Error(
+          `Galaxy payload relationship ${rel.id} references unknown entity ${id}`,
+        );
+      }
+    }
+  }
   const relationshipById = new Map(payload.relationships.map((r) => [r.id, r]));
 
   const relationshipsOf = new Map<string, GalaxyRelationship[]>();
@@ -82,13 +86,13 @@ export function buildGalaxyModel(payload: GalaxyPayload): GalaxyModel {
           .filter((r) => r.sourceEntityId === entity.id)
           .map((r) => ({
             ...r,
-            targetEntity: entityOf(byId, r.targetEntityId),
+            targetEntity: byId.get(r.targetEntityId)!,
           })),
         targetRelationships: rels
           .filter((r) => r.targetEntityId === entity.id)
           .map((r) => ({
             ...r,
-            sourceEntity: entityOf(byId, r.sourceEntityId),
+            sourceEntity: byId.get(r.sourceEntityId)!,
           })),
       }),
     );
@@ -123,6 +127,9 @@ export function buildGalaxyModel(payload: GalaxyPayload): GalaxyModel {
     eventsOf,
     firstAppearance,
     range: payload.range,
+    startedFrom: new Map(
+      payload.entities.map((e) => [e.id, { start: e.life.start, end: null }]),
+    ),
   };
 }
 
@@ -132,7 +139,10 @@ export function existsAt(entity: GalaxyEntity, at: number): boolean {
 }
 
 export function hasEndedAt(entity: GalaxyEntity, at: number): boolean {
-  return entity.life.end !== null && at > entity.life.end;
+  return (
+    entity.life.end !== null &&
+    !holdsAt({ start: null, end: entity.life.end }, at)
+  );
 }
 
 /**
@@ -144,20 +154,26 @@ export function isActiveAt(
   rel: GalaxyRelationship,
   at: number,
 ): boolean {
-  if (!holdsAt(rel.period, at)) return false;
-  return [rel.sourceEntityId, rel.targetEntityId].every((id) =>
-    holdsAt({ start: entityOf(model.byId, id).life.start, end: null }, at),
+  return (
+    holdsAt(rel.period, at) &&
+    holdsAt(model.startedFrom.get(rel.sourceEntityId)!, at) &&
+    holdsAt(model.startedFrom.get(rel.targetEntityId)!, at)
   );
 }
 
-/** Relative to the slider: "ended" after the period's end, "later" before the relationship can be active. */
+/**
+ * Relative to the slider: "ended" after the period's end, "later" before the
+ * relationship can be active. A period that ended before an entity existed
+ * returns "ended", which differs from the prototype and is accepted.
+ */
 export function connectionState(
   model: GalaxyModel,
   rel: GalaxyRelationship,
   at: number,
 ): "active" | "ended" | "later" {
   if (isActiveAt(model, rel, at)) return "active";
-  return rel.period.end !== null && at > rel.period.end ? "ended" : "later";
+  const { end } = rel.period;
+  return end !== null && !holdsAt({ start: null, end }, at) ? "ended" : "later";
 }
 
 export function activeDegree(

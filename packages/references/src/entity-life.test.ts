@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   ageAtPosition,
+  ageKind,
   ageBetween,
   ageText,
   findMembershipOverlaps,
@@ -235,6 +236,15 @@ describe("findMembershipOverlaps", () => {
         },
       ]),
       [["a", "b"]],
+    );
+  });
+});
+
+describe("ageKind", () => {
+  it("gives ages to characters and organizations only", () => {
+    assert.deepEqual(
+      ["CHARACTER", "ORGANIZATION", "LOCATION", "ITEM"].map(ageKind),
+      ["character", "organization", null, null],
     );
   });
 });

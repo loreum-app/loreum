@@ -98,6 +98,18 @@ describe("eraAt", () => {
     expect(eraAt(fx.eras, 4)?.id).toBe("rebellion");
     expect(eraAt(fx.eras, -40)).toBeNull();
   });
+
+  it("keeps an era's end inside it when a gap follows, and finds nothing in the gap", () => {
+    const gapped = [
+      { ...fx.eras[0]!, start: 0, end: 10 },
+      { ...fx.eras[1]!, start: 20, end: 30 },
+    ];
+    expect([10, 15, 20].map((y) => eraAt(gapped, y)?.id ?? null)).toEqual([
+      "empire",
+      null,
+      "rebellion",
+    ]);
+  });
 });
 
 describe("eventsAt", () => {
@@ -108,6 +120,18 @@ describe("eventsAt", () => {
       "endor",
     ]);
     expect(eventsAt(fx.events, -5, 1)).toEqual([]);
+  });
+
+  it("matches a multi-year event across its whole span and the tolerance beyond it", () => {
+    const war = {
+      ...fx.events[0]!,
+      id: "war",
+      start: 10,
+      end: 20,
+    };
+    expect(
+      [8.9, 9, 15, 21, 21.1].map((y) => eventsAt([war], y, 1).length),
+    ).toEqual([0, 1, 1, 1, 0]);
   });
 });
 

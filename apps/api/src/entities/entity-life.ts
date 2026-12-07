@@ -1,4 +1,4 @@
-import { ageAtPosition, lifeLabelKind } from "@loreum/references";
+import { ageAtPosition, ageKind, lifeLabelKind } from "@loreum/references";
 import type { EntityAge, EntityLife } from "@loreum/types";
 import type { EntityType } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
@@ -83,12 +83,6 @@ export async function loadEntityLives(
     lives.set(entityId, lifeOf(entityRows, calendar));
   }
   return lives;
-}
-
-function ageKind(type: EntityType): EntityAge["kind"] | null {
-  if (type === "CHARACTER") return "character";
-  if (type === "ORGANIZATION") return "organization";
-  return null;
 }
 
 /**

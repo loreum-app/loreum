@@ -92,83 +92,88 @@ export class GalaxyService {
     const calendar = statusCalendarOf(project);
     const projectId = project.id;
 
+    // One snapshot, so a relationship never references an entity the same
+    // payload doesn't contain.
     const [entityRows, relationshipRows, eventRows, eraRows] =
-      await Promise.all([
-        this.prisma.entity.findMany({
-          where: { projectId },
-          orderBy: [{ name: "asc" }, { id: "asc" }],
-          select: {
-            id: true,
-            slug: true,
-            name: true,
-            type: true,
-            summary: true,
-            imageUrl: true,
-            character: { select: { gender: true, pronouns: true } },
-            item: {
-              select: {
-                itemType: { select: { slug: true, name: true, color: true } },
+      await this.prisma.$transaction(
+        [
+          this.prisma.entity.findMany({
+            where: { projectId },
+            orderBy: [{ name: "asc" }, { id: "asc" }],
+            select: {
+              id: true,
+              slug: true,
+              name: true,
+              type: true,
+              summary: true,
+              imageUrl: true,
+              character: { select: { gender: true, pronouns: true } },
+              item: {
+                select: {
+                  itemType: { select: { slug: true, name: true, color: true } },
+                },
+              },
+              entityTags: {
+                orderBy: { tag: { name: "asc" } },
+                select: { tag: { select: { name: true } } },
+              },
+              names: isPublic ? publicEntityNamesInclude : entityNamesInclude,
+              statuses: isPublic
+                ? publicEntityStatusesInclude
+                : entityStatusesInclude,
+            },
+          }),
+          this.prisma.relationship.findMany({
+            where: { projectId },
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            select: {
+              ...relationshipCoreSelect,
+              sourceEntity: { select: { type: true } },
+              targetEntity: { select: { type: true } },
+            },
+          }),
+          this.prisma.timelineEvent.findMany({
+            where: { projectId },
+            select: {
+              id: true,
+              name: true,
+              date: true,
+              dateValue: true,
+              endDate: true,
+              endDateValue: true,
+              sortOrder: true,
+              significance: true,
+              eraId: true,
+              entities: {
+                orderBy: [{ entity: { name: "asc" } }, { entityId: "asc" }],
+                select: { entityId: true },
+              },
+              statusChanges: {
+                ...(isPublic && { where: { secret: false } }),
+                orderBy: [
+                  { entity: { name: "asc" } },
+                  { position: "asc" },
+                  { entityId: "asc" },
+                ],
+                select: { entityId: true },
               },
             },
-            entityTags: {
-              orderBy: { tag: { name: "asc" } },
-              select: { tag: { select: { name: true } } },
+          }),
+          this.prisma.era.findMany({
+            where: { projectId },
+            orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
+            select: {
+              id: true,
+              slug: true,
+              name: true,
+              color: true,
+              startDate: true,
+              endDate: true,
             },
-            names: isPublic ? publicEntityNamesInclude : entityNamesInclude,
-            statuses: isPublic
-              ? publicEntityStatusesInclude
-              : entityStatusesInclude,
-          },
-        }),
-        this.prisma.relationship.findMany({
-          where: { projectId },
-          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-          select: {
-            ...relationshipCoreSelect,
-            sourceEntity: { select: { type: true } },
-            targetEntity: { select: { type: true } },
-          },
-        }),
-        this.prisma.timelineEvent.findMany({
-          where: { projectId },
-          select: {
-            id: true,
-            name: true,
-            date: true,
-            dateValue: true,
-            endDate: true,
-            endDateValue: true,
-            sortOrder: true,
-            significance: true,
-            eraId: true,
-            entities: {
-              orderBy: [{ entity: { name: "asc" } }, { entityId: "asc" }],
-              select: { entityId: true },
-            },
-            statusChanges: {
-              ...(isPublic && { where: { secret: false } }),
-              orderBy: [
-                { entity: { name: "asc" } },
-                { position: "asc" },
-                { entityId: "asc" },
-              ],
-              select: { entityId: true },
-            },
-          },
-        }),
-        this.prisma.era.findMany({
-          where: { projectId },
-          orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
-          select: {
-            id: true,
-            slug: true,
-            name: true,
-            color: true,
-            startDate: true,
-            endDate: true,
-          },
-        }),
-      ]);
+          }),
+        ],
+        { isolationLevel: "RepeatableRead" },
+      );
 
     const lives = new Map<string, EntityLife>();
     const entities: GalaxyEntity[] = entityRows.map((row) => {

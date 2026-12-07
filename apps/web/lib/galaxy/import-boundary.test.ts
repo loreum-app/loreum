@@ -29,7 +29,9 @@ function sourceFiles(directory: string): string[] {
 
 function importSpecifiers(source: string): string[] {
   return IMPORT_PATTERNS.flatMap((pattern) =>
-    [...source.matchAll(pattern)].map((match) => match[1]),
+    [...source.matchAll(pattern)].flatMap((m) =>
+      m[1] === undefined ? [] : [m[1]],
+    ),
   );
 }
 

@@ -1,6 +1,9 @@
+import { fileURLToPath } from "node:url";
 import path from "path";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
+
+const webRoot = fileURLToPath(new URL(".", import.meta.url));
 
 export default defineConfig({
   plugins: [react()],
@@ -28,10 +31,10 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./"),
+      "@": path.resolve(webRoot, "./"),
       // Tests run from source so CI needs no package build step.
       "@loreum/references": path.resolve(
-        __dirname,
+        webRoot,
         "../../packages/references/src/index.ts",
       ),
     },

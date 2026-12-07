@@ -92,6 +92,13 @@ export function ageBetween(
   );
 }
 
+/** The kind of age an entity type has: characters and organizations only. */
+export function ageKind(type: string): "character" | "organization" | null {
+  if (type === "CHARACTER") return "character";
+  if (type === "ORGANIZATION") return "organization";
+  return null;
+}
+
 export interface AgeValue {
   kind: "character" | "organization";
   years: number;

@@ -69,7 +69,21 @@ describe("buildGalaxyModel", () => {
     ]);
     expect(
       withSelf.rowsOf.get("anakin")!.filter((r) => r.id === "self"),
-    ).toHaveLength(1);
+    ).toEqual([
+      {
+        id: "self",
+        side: "source",
+        kind: "general",
+        label: "Haunted by",
+        oneWay: false,
+        other: withSelf.byId.get("anakin"),
+        description: null,
+        start: fx.relationships[0]!.start,
+        end: null,
+        period: { start: -19, end: null },
+        age: fx.relationships[0]!.sourceAge,
+      },
+    ]);
     expect(withSelf.drawn.map((r) => r.id)).toEqual([
       "r1",
       "r2",
@@ -148,6 +162,34 @@ describe("buildGalaxyModel", () => {
   });
 });
 
+describe("buildGalaxyModel with an unknown entity", () => {
+  const build = (sourceEntityId: string, targetEntityId: string) =>
+    buildGalaxyModel(
+      galaxyFixture({
+        relationships: [
+          {
+            ...fx.relationships[0]!,
+            id: "bad",
+            sourceEntityId,
+            targetEntityId,
+          },
+        ],
+      }),
+    );
+
+  it("fails at build time when one end is unknown", () => {
+    expect(() => build("anakin", "ghost")).toThrow(
+      "Galaxy payload relationship bad references unknown entity ghost",
+    );
+  });
+
+  it("fails at build time when both ends are unknown", () => {
+    expect(() => build("ghost", "spirit")).toThrow(
+      "Galaxy payload relationship bad references unknown entity ghost",
+    );
+  });
+});
+
 describe("otherEnd", () => {
   it("names the entity at the other end of a relationship", () => {
     expect(otherEnd(rel("r1"), "anakin")).toBe("luke");
@@ -205,6 +247,10 @@ describe("relationship time rules", () => {
   it("keeps a relationship active after an entity's death while its period holds", () => {
     // r5 runs 3 to 4 and Anakin dies at 4, so it holds through the death
     expect(isActiveAt(model, rel("r5"), 4)).toBe(true);
+  });
+
+  it("keeps an open-ended relationship active far in the future", () => {
+    expect(connectionState(model, rel("r1"), 1000)).toBe("active");
   });
 
   it("counts only the relationships active at the slider year", () => {

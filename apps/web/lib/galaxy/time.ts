@@ -1,17 +1,15 @@
-import { ageAtPosition, ageText, lifeLabelKind } from "@loreum/references";
+import {
+  ageAtPosition,
+  ageKind,
+  ageText,
+  lifeLabelKind,
+} from "@loreum/references";
 import type { GalaxyEntity, GalaxyEra, GalaxyEvent } from "@loreum/types";
 import {
   formatEraBound,
   timelineMode,
   type TimelineConfig,
 } from "@/lib/timeline-dates";
-
-const AGE_KIND = {
-  CHARACTER: "character",
-  ORGANIZATION: "organization",
-  LOCATION: null,
-  ITEM: null,
-} as const;
 
 const NOT_YET = {
   CHARACTER: "Not yet born",
@@ -35,7 +33,7 @@ export function lifeLine(
 ): string | null {
   const age = ageAtPosition(
     entity.life,
-    AGE_KIND[entity.type],
+    ageKind(entity.type),
     at,
     timelineMode(calendar),
   );
@@ -75,7 +73,8 @@ export function statusLine(
 
 /**
  * The era the slider is in. An era owns its start but not its end, so at a
- * shared boundary the later era wins; the last era owns its end as well.
+ * shared boundary the later era wins. An era's end belongs to it only when no
+ * era starts there, as at the end of the last era or before a gap.
  */
 export function eraAt(
   eras: readonly GalaxyEra[],
