@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Execution order:** the 0.9.0 plans run in this order: this relationship model plan first, then the themes plan (`2026-12-06-090-project-themes.md`), then the galaxy plan (`2026-12-06-090-relationship-galaxy.md`) last. The themes plan can run in parallel with this plan's later tasks once this plan's migrations `20261215000000` to `20261215000400` exist on the branch (Tasks 3 and 6) and Task 7 has created `PLAIN_PROJECT_SETTINGS`. The galaxy plan starts only after this plan and the themes plan are complete, because it consumes the Interfaces both publish.
+
 **Goal:** Give every relationship two labels, an optional period, and a kind (general or membership), replace `OrgMember` with membership relationships, add character gender and pronouns with label pre-fill and atomic relabeling, and show ages computed from status changes.
 
 **Architecture:** One `relationships` row per relationship gains `kind`, `targetLabel`, and event-or-date bounds that reuse the other-name bound code, which this plan first extracts into `apps/api/src/timeline/period-bounds.ts`. The API resolves every bound to a numeric position and computes ages from status changes next to them, so the web app, MCP, and the galaxy plan read positions and ages from responses and never re-derive them. The label pair table, gender columns, life-status labels, and the age arithmetic are pure functions in `@loreum/references`, shared by the API and the web app.
@@ -132,6 +134,8 @@ export interface EntityLife {
 
 `WikiRelationship = RelationshipCore & { sourceEntity: WikiEntityRef; targetEntity: WikiEntityRef }`.
 
+Prisma `Relationship` columns (Task 3), for code that writes rows directly, such as the galaxy plan's throwaway stress-world script: `kind` (`RelationshipKind`), `targetLabel`, `startEventId`, `startDate`, `startDateValue`, `endEventId`, `endDate`, `endDateValue`, `startDetachedEventId`, `endDetachedEventId`. Every reader goes through `relationshipView` or `loadRelationships` instead of these columns.
+
 ### Endpoints
 
 | Endpoint | Response |
@@ -169,9 +173,43 @@ export function ageText(age: AgeValue): string;
 export function sideLabel(rel: { label: string; targetLabel: string | null }, side: "source" | "target"): { text: string; oneWay: boolean };
 ```
 
+### Web components the galaxy plan reuses
+
+```tsx
+// apps/web/components/dialogs/create-relationship-dialog.tsx (Task 11)
+interface CreateRelationshipDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  projectSlug: string;
+  onCreated: (relationship: Relationship) => void;
+  /** Pre-selects the source entity; the galaxy passes the focused entity. */
+  initialSourceSlug?: string;
+  /** Pre-selects the target entity; the galaxy passes connect mode's pick. */
+  initialTargetSlug?: string;
+  /** Opens with the membership switch on (Task 12's "Add member"). */
+  initialKind?: RelationshipKind;
+}
+
+// apps/web/components/edit-relationship-dialog.tsx (Task 11); props unchanged from today
+interface EditRelationshipDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  projectSlug: string;
+  /** The full Relationship from GET /projects/:projectSlug/relationships/:id. */
+  relationship: Relationship | null;
+  onUpdated: (relationship: Relationship) => void;
+  onDeleted: (id: string) => void;
+}
+
+// apps/web/components/relationships/relationship-list.tsx (Task 12)
+export function RelationshipList(props: { relationships: Relationship[]; onEdit: (r: Relationship) => void }): JSX.Element;
+```
+
+Both dialogs render `RelationshipFields` (Task 11), so the second label, the gender pre-fill, the membership switch, and the period fields appear wherever the dialogs open, the galaxy included, with no extra props. The create dialog loads the entity list (with `type` and `character.gender`) itself, as it does today, so pre-fill works from any caller. The edit dialog's delete confirmation says the delete can be undone from History: `Both entities stay; only the connection between them is removed. You can undo the delete from History.` The old "This cannot be undone." line is removed, because relationship deletes are recorded in history.
+
 ### For the themes plan
 
-`apps/api/src/projects/plain-settings.ts` exports `PLAIN_PROJECT_SETTINGS = ["usePronouns"] as const`. `ProjectsService.update` writes these fields without a ledger entry, and `captureOwnRows` for `Project` drops them (as it drops `graphLayout`), so an undo of an earlier project edit never reverts them. The themes plan appends `"theme"`. The settings page gets a "Use pronouns" switch in the project details panel; the theme picker goes in the same panel.
+`apps/api/src/projects/plain-settings.ts` exports `PLAIN_PROJECT_SETTINGS = ["usePronouns"] as const`. `ProjectsService.update` writes these fields without a ledger entry, and `captureOwnRows` for `Project` drops them (as it drops `graphLayout`), so an undo of an earlier project edit never reverts them. Code reads the list rather than naming `usePronouns`, so the themes plan only appends `"theme"` to the constant and adds no mechanism of its own. The settings page gets a "Use pronouns" switch in the project details panel; the theme picker goes in the same panel.
 
 ---
 
@@ -720,7 +758,8 @@ Add a history test (in `relationships.spec.ts`): updating `targetLabel` records 
   - `interface RelationshipDraft { label: string; targetLabel: string; kind: RelationshipKind; description: string; start: BoundDraft; end: BoundDraft }`
   - `RelationshipFields({ draft, onChange, source, target, events, mode }: { draft: RelationshipDraft; onChange: (patch: Partial<RelationshipDraft>) => void; source: { name: string; type: string; gender: string | null } | null; target: same | null; events: TimelineEvent[]; mode: TimelineMode | null })`
   - `relationshipBody(draft: RelationshipDraft, mode: TimelineMode): Pick<CreateRelationshipRequest, "label" | "targetLabel" | "kind" | "description" | "start" | "end">`
-  - `CreateRelationshipDialog` gains `initialKind?: RelationshipKind` (Task 12 and the galaxy plan open it with a membership preset or a focused source).
+  - `CreateRelationshipDialog` keeps `open`, `onOpenChange`, `projectSlug`, `onCreated`, `initialSourceSlug?`, and `initialTargetSlug?`, and gains `initialKind?: RelationshipKind`. `EditRelationshipDialog` keeps its props unchanged. Both are listed in the published Interfaces; the galaxy plan opens them with a focused source or a connect-mode pair.
+  - The edit dialog's delete confirmation drops "This cannot be undone." and reads `Both entities stay; only the connection between them is removed. You can undo the delete from History.`
 - Behavior: the source label input offers every source and target word of `LABEL_PAIRS` as suggestions (a `datalist`-backed `Input`, as the facts panel does for typed options). When the author picks or finishes typing a source label (on blur or suggestion pick) and `suggestLabels` returns a pair, the source label becomes the gendered word only if the author picked from the list, and the target label is pre-filled only while it is empty or still holds the previous pre-fill. The membership switch shows only when one side is a character and the other an organization; turning it on with an empty source label pre-fills `Member of` and `Has member`, and the dialog swaps source and target when the organization was picked as the source. Start and end use `BoundField`. Drafts persist per dialog with `draftKey(projectId, relationshipId ?? "new-relationship", "relationship")` and `restoreDraftOf`, following `components/timeline-chart/event-card.tsx`; `useDialogUnsavedChanges` guards closing, as today.
 
 - [ ] **Step 1: Write the failing tests** (`relationship-fields.test.tsx`, React Testing Library):
@@ -729,6 +768,7 @@ Add a history test (in `relationships.spec.ts`): updating `targetLabel` records 
   - "the membership switch appears only between a character and an organization, and pre-fills Member of and Has member".
   - "relationshipBody sends a custom-calendar start by value and an open end as null": `toEqual({ label: "Member of", targetLabel: "Has member", kind: "membership", description: null, start: { dateValue: -19 }, end: null })`.
   - Edit dialog test: the dialog shows both labels and the period, saving sends `targetLabel`, `start`, `end`; a 400 overlap message from the API is shown in the dialog.
+  - Edit dialog test: "the delete confirmation says the delete can be undone from History": the confirmation's text contains `You can undo the delete from History.` and not `cannot be undone`.
   - `names-section.test.tsx` passes unchanged.
 - [ ] **Step 2: Run to verify they fail.** Run: `pnpm --filter web exec vitest run components/relationships components/edit-relationship-dialog.test.tsx components/dialogs components/workspace/names-section.test.tsx`. Expected: FAIL on the new tests only.
 - [ ] **Step 3: Implement.**
@@ -745,7 +785,7 @@ Add a history test (in `relationships.spec.ts`): updating `targetLabel` records 
 
 **Interfaces:**
 - Consumes: `sideRows`, `relationshipSentence`, `relationshipFlags` (Task 10); `findMembershipOverlaps` (Task 1); dialogs (Task 11).
-- Produces: the list view rendered by a `RelationshipList` component exported from `apps/web/components/relationships/relationship-list.tsx` (`{ relationships: Relationship[]; onEdit: (r: Relationship) => void }`), which the galaxy plan reuses as the page's second view and its no-WebGL fallback.
+- Produces: the list view rendered by a `RelationshipList` component exported from `apps/web/components/relationships/relationship-list.tsx` (`{ relationships: Relationship[]; onEdit: (r: Relationship) => void }`), which the galaxy plan reuses as the workspace page's second view and its no-WebGL fallback (listed in the published Interfaces).
 
 - [ ] **Step 1: Write the failing tests.**
   - Entity sections: "a character's relationships read from its own side with period and age": `Son of Anakin Skywalker, from 19 BBY, under a year old`; "a one-way relationship asks for the other side's label".

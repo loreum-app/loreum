@@ -2,9 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Execution order:** the 0.9.0 plans run in this order: the relationship model plan (`2026-12-06-090-relationship-model-and-ages.md`), then this themes plan, then the galaxy plan (`2026-12-06-090-relationship-galaxy.md`) last. This plan can run in parallel with the model plan's later tasks once the model plan's migrations `20261215000000` to `20261215000400` exist on the branch (its Tasks 3 and 6) and its Task 7 has published `PLAIN_PROJECT_SETTINGS`. Task 1 here needs both. Tasks 3 to 8 depend on neither and can start at any time.
+
 **Goal:** Each world has one of four themes (Loreum, Flat, Fantasy, Console). The theme is chosen at creation and in settings, and it styles the workspace and the public wiki from the first paint.
 
-**Architecture:** `Project.theme` is a Postgres enum. It's written through the existing project DTOs and the MCP `world` tool, and it's kept out of history snapshots. On the web side, each theme is a block of CSS custom properties in `app/themes.css`. The block is keyed on `[data-project-theme="…"]`, which a small runtime sets on `<html>`. That runtime is an inline script in the root layout that runs before paint. It picks the theme from a per-slug cache, or hides the page until the theme is known, applies the theme's light/dark lock, and exposes `window.__loreumTheme` so the wiki's server-rendered script and the client hooks share one implementation. Fonts are declared with `next/font` (`preload: false`), and only the theme's CSS block references them, so browsers download only the faces that are rendered.
+**Architecture:** `Project.theme` is a Postgres enum. It's written through the existing project DTOs and the MCP `world` tool as one of the model plan's plain project settings (`PLAIN_PROJECT_SETTINGS`), so it's kept out of history snapshots by the same mechanism as "Use pronouns". On the web side, each theme is a block of CSS custom properties in `app/themes.css`. The block is keyed on `[data-project-theme="…"]`, which a small runtime sets on `<html>`. That runtime is an inline script in the root layout that runs before paint. It picks the theme from a per-slug cache, or hides the page until the theme is known, applies the theme's light/dark lock, and exposes `window.__loreumTheme` so the server-rendered theme scripts and the client hooks share one implementation. The runtime also writes the last theme of each workspace to a cookie scoped to that project's path, so the workspace's server layout can render the theme into the HTML on repeat visits. Fonts are declared with `next/font` (`preload: false`), and only the theme's CSS block references them, so browsers download only the faces that are rendered.
 
 **Tech Stack:** NestJS 11 + Prisma 7 + class-validator, MCP zod schemas, Next 16 App Router, React 19, Tailwind v4, shadcn tokens, Vitest (jsdom for web, real `*_test` Postgres for API), postcss + culori (new dev dependency) for the contrast test.
 
@@ -13,17 +15,17 @@
 ## Global Constraints
 
 - Theme values are exactly `loreum`, `flat`, `fantasy`, and `console`. The default is `loreum`, and existing worlds stay on Loreum.
-- The theme is a plain setting. Changing it writes no history entry and has no undo, and undoing any other project edit never changes it.
+- The theme is a plain setting. Changing it writes no history entry and has no undo, and undoing any other project edit never changes it. It uses the model plan's plain-settings mechanism: append `"theme"` to `PLAIN_PROJECT_SETTINGS` in `apps/api/src/projects/plain-settings.ts`. Don't build a second mechanism.
 - Themed routes are everything under `/projects/[slug]` and `/worlds/[slug]`. The landing and marketing pages, docs, account pages, the projects list (`/projects`), and sign-in always use Loreum.
 - Loreum and Flat follow the person's own light/dark choice. Fantasy is always light, and Console is always dark. Inside Fantasy and Console the light/dark toggle is hidden, and the stored choice (`localStorage["loreum-theme"]`) is never changed.
 - There must be no flash of Loreum or of the wrong mode on first paint.
 - Each theme's fonts load only when that theme is rendered, using `next/font` with `preload: false`.
 - Components don't branch on the theme. Theme-only touches are CSS scoped to `[data-project-theme="…"]`.
-- WCAG AA: 4.5:1 for body text, and 3:1 for large text, focus rings, and UI boundaries, in every mode a theme supports.
+- WCAG AA: 4.5:1 for body text, and 3:1 for large text, focus rings, and UI boundaries (input borders included), in every mode a theme supports.
 - Console must not copy any franchise's interface, colors, or fonts.
-- Migration order (spec, Release): `Project.theme` is added after `OrgMember` is dropped and before `graphLayout` is dropped. Name the migration `20261220000000_project_theme`. If the relationship-model migrations already on the branch sort later, pick a timestamp after them and before the galaxy's `graphLayout` drop.
+- Migration order (spec, Release): `Project.theme` is added after `OrgMember` is dropped and before `graphLayout` is dropped. The model plan owns `20261215000000` to `20261215000400`, and the galaxy plan's drop is `20261215000600_drop_graph_layout`. Name this migration `20261215000500_project_theme`.
 - Tests use `*_test` databases only. The API suite creates and drops its own database through `src/test/global-setup.ts`.
-- The "Use pronouns" setting is out of scope here, because another plan owns it. Don't touch it.
+- The "Use pronouns" setting belongs to the model plan. This plan only appends `"theme"` to its `PLAIN_PROJECT_SETTINGS` constant and doesn't otherwise touch it.
 - CHANGELOG entries are one short line with no field names or endpoints. Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. `git add` only your own files, and never use `git stash`.
 
 ## Review Focus
@@ -40,10 +42,10 @@
 
 | File | Responsibility |
 |---|---|
-| `apps/api/prisma/schema.prisma`, `apps/api/prisma/migrations/20261220000000_project_theme/migration.sql` | `ProjectTheme` enum, `Project.theme` |
+| `apps/api/prisma/schema.prisma`, `apps/api/prisma/migrations/20261215000500_project_theme/migration.sql` | `ProjectTheme` enum, `Project.theme` |
 | `apps/api/src/projects/dto/project-theme.ts` (new) | `PROJECT_THEMES` const shared by DTOs and MCP |
-| `apps/api/src/projects/dto/{create,update}-project.dto.ts`, `projects.service.ts`, `public-wiki.service.ts` | Accept, store, and return the theme |
-| `apps/api/src/audit/record-snapshot.ts` | Remove `theme` from Project snapshots |
+| `apps/api/src/projects/dto/{create,update}-project.dto.ts`, `projects.service.ts` (`create`), `public-wiki.service.ts` | Accept, store, and return the theme |
+| `apps/api/src/projects/plain-settings.ts` (from the model plan) | Append `"theme"` to `PLAIN_PROJECT_SETTINGS`, which keeps it out of history and snapshots |
 | `apps/api/src/mcp/tools/project.tools.ts`, `write.tools.ts` | `update_project.theme`, `get_project.theme`, `world` description |
 | `packages/types/src/projects/{types,request}.ts`, `packages/types/src/wiki/index.ts` | `ProjectTheme`, `Project.theme`, request fields, `WikiOverview.theme` |
 | `apps/web/app/themes.css` (new) | Every theme's tokens and theme-only touches; Loreum's `:root`/`.dark` blocks move here |
@@ -53,6 +55,8 @@
 | `apps/web/lib/themes/boot-script.ts` (new) | `THEME_BOOT_SCRIPT`, the single runtime implementation |
 | `apps/web/lib/themes/runtime.ts` (new) | Typed wrappers around `window.__loreumTheme` |
 | `apps/web/lib/themes/project-theme-scope.tsx` (new) | `ProjectThemeScope` (client) and `ProjectThemeScript` (server) |
+| `apps/web/lib/themes/theme-cookie.ts` (new) | `PROJECT_THEME_COOKIE`, `projectThemeFromCookie()` for server layouts |
+| `apps/web/app/projects/[slug]/project-workspace-layout.tsx` (new, moved) | Today's client workspace layout, wrapped by a server `layout.tsx` that reads the theme cookie |
 | `apps/web/lib/themes/use-project-theme.ts` (new) | `useProjectTheme()` |
 | `apps/web/lib/themes/scene.ts` (new) | `SceneTheme` values for the galaxy |
 | `apps/web/components/use-theme.tsx`, `app-bar.tsx`, `app/layout.tsx` | Mode via the runtime; toggle hidden under a lock |
@@ -66,18 +70,19 @@
 
 **Files:**
 - Modify: `apps/api/prisma/schema.prisma` (enum next to `WorldCreditKind`, field in `model Project` after `visibility`)
-- Create: `apps/api/prisma/migrations/20261220000000_project_theme/migration.sql`
+- Create: `apps/api/prisma/migrations/20261215000500_project_theme/migration.sql`
 - Create: `apps/api/src/projects/dto/project-theme.ts`
-- Modify: `apps/api/src/projects/dto/create-project.dto.ts`, `update-project.dto.ts`, `projects.service.ts` (`create`, `update`), `public-wiki.service.ts` (`overview`)
-- Modify: `apps/api/src/audit/record-snapshot.ts:562-567`
+- Modify: `apps/api/src/projects/dto/create-project.dto.ts`, `update-project.dto.ts`, `projects.service.ts` (`create` only), `public-wiki.service.ts` (`overview`)
+- Modify: `apps/api/src/projects/plain-settings.ts` (created by the model plan's Task 7)
 - Modify: `packages/types/src/projects/types.ts`, `request.ts`, `packages/types/src/wiki/index.ts`
 - Modify (fixtures gain `theme: "loreum"`): `apps/web/components/dialogs/create-project-dialog.test.tsx`, `components/settings-panels.test.tsx`, `lib/project-context.test.tsx`, and the five `apps/web/app/projects/[slug]/**/page.test.tsx` files that build a `Project`
 - Test: `apps/api/src/projects/projects.spec.ts`, `public-wiki.spec.ts`, `apps/api/src/audit/undo-safety.spec.ts`
 
 **Interfaces:**
+- Consumes (model plan, Task 7): `PLAIN_PROJECT_SETTINGS` in `apps/api/src/projects/plain-settings.ts`. `ProjectsService.update` writes the listed fields without a ledger entry, and `captureOwnRows("Project")` drops them from snapshots.
 - Produces: `type ProjectTheme = "loreum" | "flat" | "fantasy" | "console"` exported from `@loreum/types`, plus `Project.theme: ProjectTheme`, `CreateProjectRequest.theme?: ProjectTheme`, `UpdateProjectRequest.theme?: ProjectTheme`, and `WikiOverview.theme: ProjectTheme`.
 - Produces: `export const PROJECT_THEMES = ["loreum", "flat", "fantasy", "console"] as const` in `apps/api/src/projects/dto/project-theme.ts`.
-- Produces: `ProjectsService.update(slug, userId, dto, audit?)`, which keeps its signature. It writes `theme` inside the same `auditLedger.transact` transaction and calls `ledger.capture`/`ledger.record` only when a history-tracked field (`name`, `description`, or `visibility`) is present.
+- Produces: `PLAIN_PROJECT_SETTINGS = ["usePronouns", "theme"] as const`. `ProjectsService.update(slug, userId, dto, audit?)` keeps its signature and gains no theme-specific branch.
 
 - [ ] **Step 1: Write the failing API tests**
 
@@ -115,11 +120,7 @@ Expected: the new tests FAIL (`theme` is undefined, or the PATCH is rejected by 
 
 - In both DTOs, add `@ApiPropertyOptional({ enum: PROJECT_THEMES, example: "loreum" }) @IsOptional() @IsEnum(PROJECT_THEMES) theme?: ProjectTheme`.
 - `create` passes `theme: dto.theme` to `tx.project.create`.
-- `update` builds `tracked` (name/description/visibility/slug) and `theme` separately. Inside `transact`:
-  - If `tracked` is empty, it runs one `tx.project.update` with only `theme`, and records nothing.
-  - Otherwise it captures, updates `{ ...tracked, ...theme }`, and records as today.
-  - With neither present, it returns the project unchanged, as today.
-- In `record-snapshot.ts` (the `case "Project"` branch), add `delete rows.project?.[0]?.theme;` next to the `graphLayout` line, and extend the comment: "and the theme is a plain setting with no history (spec 0.9.0 part 3)".
+- Append `"theme"` to `PLAIN_PROJECT_SETTINGS`. `update` and `captureOwnRows` already handle every listed field (model plan, Task 7), so they need no change here. If a test shows a gap in that mechanism, fix it in the shared code so "Use pronouns" gets the same fix.
 - `public-wiki.service.ts` `overview` returns `theme: project.theme`.
 
 - [ ] **Step 5: Run the tests and confirm they pass**
@@ -130,7 +131,7 @@ Expected: all PASS, with no type errors.
 - [ ] **Step 6: Commit**
 
 ```bash
-git add apps/api/prisma/schema.prisma apps/api/prisma/migrations/20261220000000_project_theme apps/api/src/projects apps/api/src/audit/record-snapshot.ts apps/api/src/audit/undo-safety.spec.ts packages/types/src apps/web/components/dialogs/create-project-dialog.test.tsx apps/web/components/settings-panels.test.tsx apps/web/lib/project-context.test.tsx "apps/web/app/projects/[slug]"
+git add apps/api/prisma/schema.prisma apps/api/prisma/migrations/20261215000500_project_theme apps/api/src/projects apps/api/src/audit/undo-safety.spec.ts packages/types/src apps/web/components/dialogs/create-project-dialog.test.tsx apps/web/components/settings-panels.test.tsx apps/web/lib/project-context.test.tsx "apps/web/app/projects/[slug]"
 git commit -F <message file>   # "Store a theme on each project, outside history"
 ```
 
@@ -229,7 +230,7 @@ Values (hex unless noted; Loreum keeps today's oklch values):
 | muted-foreground | today | today | #556070 | #a8b1bf | #5b4631 | #8fb5ad |
 | destructive | today | today | #c62f3d | #ff6b6b | #a12a1a | #ff6f86 |
 | border, sidebar-border | today | today | #dde1e7 | #333a45 | rgb(46 34 22 / 22%) | rgb(89 240 200 / 16%) |
-| input | today | today | #c4cad3 | #46505e | rgb(46 34 22 / 55%) | rgb(89 240 200 / 42%) |
+| input | **oklch(0.64 0 0)** (was 0.87, 1.40:1) | **oklch(0.52 0 0)** (was 0.92 at 14%, 1.38:1) | #808896 | #6b7585 | rgb(46 34 22 / 55%) | rgb(89 240 200 / 42%) |
 | ring, sidebar-ring, signal | ring **oklch(0.66 0.16 54)** (was 0.7 0.15 56, which is 2.6:1); signal today | today | #2f62f0 | #6f95ff | #8e1b1b | #59f0c8 |
 | sidebar | today | today | #ffffff | #1f2329 | #efe3c6 | #071118 |
 | chart-1…5 | today | today | #2f62f0 #0f9d76 #ef7d1a #d63e6c #7c5cd6 | #6f95ff #2fc79a #ff9a40 #ff6b95 #b39dff | #8e1b1b #3f6b3a #2b4a7d #a9781f #5b4631 | #59f0c8 #7aa7ff #ffc94a #ff6f86 #b48cff |
@@ -243,6 +244,8 @@ Values (hex unless noted; Loreum keeps today's oklch values):
 | font-heading / sans / mono | Sora / Onest / JetBrains Mono | same | IBM Plex Sans / IBM Plex Sans / IBM Plex Mono | same | Cinzel / EB Garamond / EB Garamond | Chakra Petch / Chakra Petch / IBM Plex Mono |
 
 The values come from the prototype's skins. The surface tokens that the prototype gives as `rgba` over the background are stored as their opaque composite, so the contrast test checks the color that's actually shown. The scratch measurements made while writing this plan (to be confirmed by the test) are: the lowest body-text pair is Flat light `--muted-foreground` on `--muted` at 5.18:1, and the lowest 3:1 pair is Flat light `--ring` on `--background` at 4.46:1.
+
+`--input` is darkened (or lightened, in dark modes) in Loreum and Flat so input borders meet 3:1 on every surface an input is drawn on. Measured while reconciling the plans (to be confirmed by the test): Loreum light 3.18 on `--background` and 3.34 on `--card`; Loreum dark 3.50 and 3.25 (3.18 on `--popover`); Flat light 3.13 and 3.57; Flat dark 3.62 and 3.21; Fantasy 3.22 and 3.38; Console 3.16 and 3.20. Fantasy and Console already pass with the prototype's values. `--border` (card and divider outlines) is decorative and keeps its current values; the 3:1 rule applies to the borders that identify a control.
 
 - [ ] **Step 1: Write the failing contrast and coverage test** in `apps/web/app/themes.test.ts`
 
@@ -267,6 +270,7 @@ The test names are:
 
   Each asserts `contrast >= 4.5`, and the failure message names the pair and ratio.
 - `it.each(focusCases)("keeps the focus ring visible on the background in %s %s mode (3:1)", …)`, which checks `ring` on `background` at 3 or more.
+- `it.each(inputBorderCases)("keeps input borders visible on %s in %s %s mode (3:1)", …)`, which checks `input` on `background`, `card`, and `popover` at 3 or more. An `input` with alpha is composited over the surface it's checked on.
 - `"fails a pair below the threshold"`: run the pair checker on an inline CSS fixture `:root{--background:#ffffff;--foreground:#aaaaaa}` and expect `[{ pair: "foreground on background", ratio: 2.32, needed: 4.5 }]`. This proves the checker reports failures, so the suite isn't passing vacuously.
 
 The pair checker is a test-local function, `checkPairs(tokens, pairs, threshold): { pair: string; ratio: number; needed: number }[]`, with ratios rounded to 2 decimals.
@@ -274,7 +278,7 @@ The pair checker is a test-local function, `checkPairs(tokens, pairs, threshold)
 - [ ] **Step 2: Run it and confirm it fails**
 
 Run: `pnpm --filter web test -- app/themes.test.ts`
-Expected: FAIL. `themes.css` doesn't exist yet. After you create an empty file, the coverage cases fail for flat, fantasy, and console, and the Loreum light focus case fails at 2.64:1.
+Expected: FAIL. `themes.css` doesn't exist yet. After you create an empty file, the coverage cases fail for flat, fantasy, and console, the Loreum light focus case fails at 2.64:1, and the Loreum input border cases fail at about 1.4:1.
 
 - [ ] **Step 3: Implement**
 
@@ -310,11 +314,11 @@ Expected: PASS. If a pair fails, adjust that token in `themes.css` toward the pr
 ### Task 4: Theme runtime: first paint, mode lock, and scope
 
 **Files:**
-- Create: `apps/web/lib/themes/boot-script.ts`, `runtime.ts`, `project-theme-scope.tsx`, `use-project-theme.ts`
+- Create: `apps/web/lib/themes/boot-script.ts`, `runtime.ts`, `project-theme-scope.tsx`, `use-project-theme.ts`, `theme-cookie.ts`
 - Modify: `apps/web/app/layout.tsx` (the inline script becomes `THEME_BOOT_SCRIPT`)
 - Modify: `apps/web/components/use-theme.tsx`. `toggleTheme` calls `setUserMode`, the OS listener moves into the runtime, and the hook returns `modeLocked`.
 - Modify: `apps/web/app/themes.css`. Add `html[data-project-theme-pending] body { visibility: hidden; }`.
-- Test: `apps/web/lib/themes/boot-script.test.ts`, `project-theme-scope.test.tsx`
+- Test: `apps/web/lib/themes/boot-script.test.ts`, `project-theme-scope.test.tsx`, `theme-cookie.test.ts`
 
 **Interfaces:**
 - Consumes: `PROJECT_THEMES` and `MODE_LOCK` (Task 3), which are interpolated into the script string with `JSON.stringify`, so the list exists once.
@@ -326,7 +330,10 @@ Expected: PASS. If a pair fails, adjust that token in `themes.css` toward the pr
 - Produces `window.__loreumTheme: LoreumThemeRuntime`, defined by the boot script:
   ```ts
   interface LoreumThemeRuntime {
-    /** Unknown values apply "loreum". Remembers the theme for slug when slug is non-null. Clears pending. */
+    /**
+     * Unknown values apply "loreum". When slug is non-null, remembers the theme for slug in
+     * localStorage and in the project's theme cookie. Clears pending.
+     */
     applyProjectTheme(theme: string, slug: string | null): void;
     /** Removes theme, lock, and pending; applies the person's own mode. */
     clearProjectTheme(): void;
@@ -338,6 +345,8 @@ Expected: PASS. If a pair fails, adjust that token in `themes.css` toward the pr
   }
   ```
 - Produces typed wrappers in `runtime.ts` with the same names, which call `window.__loreumTheme`, plus `THEME_STORAGE_KEY = "loreum-theme"` and `PROJECT_THEME_CACHE_KEY = "loreum-project-themes"`. The cache is one JSON object of slug to theme, capped at 100 entries, and the oldest entries are dropped first.
+- Produces the project theme cookie, written by `applyProjectTheme` whenever it has a slug: name `PROJECT_THEME_COOKIE = "loreum-project-theme"`, value the theme, `Path=/projects/<encodeURIComponent(slug)>`, `Max-Age=31536000`, `SameSite=Lax`. The path scope means the browser sends each project's cookie only with that project's workspace requests, so one cookie name serves every project and no request carries the whole cache. The wiki doesn't need it, because its server render already knows the theme. A cookie write that throws is ignored, like a storage error.
+- Produces `apps/web/lib/themes/theme-cookie.ts` (server-safe): `PROJECT_THEME_COOKIE` and `projectThemeFromCookie(value: string | undefined): ProjectTheme | null`, which returns null for a missing value or one outside `PROJECT_THEMES`.
 - Produces `ProjectThemeScope({ slug, theme }: { slug: string; theme: ProjectTheme | null }): null`, a client component:
   - In `useLayoutEffect`, if `theme` is set, it calls `applyProjectTheme(theme, slug)`.
   - If `theme` is null and the slug is remembered, it applies the remembered theme.
@@ -380,6 +389,8 @@ Expected: PASS. If a pair fails, adjust that token in `themes.css` toward the pr
 - "uses the remembered theme while the project is still loading": cache `{ashen:"fantasy"}`, then render `{ slug: "ashen", theme: null }`. The snapshot shows fantasy.
 - "hides the page while an unremembered project loads": render `{ slug: "new", theme: null }`. `pending` is true.
 - "escapes markup in the server-rendered script": `renderToStaticMarkup(<ProjectThemeScript slug="a</script><b>" theme="flat" />)` doesn't contain `</script><b>`, and does contain `</script>`.
+- "remembers the theme in a cookie scoped to the project's workspace": render `{ slug: "фортуна", theme: "fantasy" }` with `document.cookie` spied through a setter stub. The single write equals `loreum-project-theme=fantasy; Path=/projects/%D1%84%D0%BE%D1%80%D1%82%D1%83%D0%BD%D0%B0; Max-Age=31536000; SameSite=Lax`.
+- `theme-cookie.test.ts`, "reads only the four themes from the cookie": `[undefined, "", "neon", "console"].map(projectThemeFromCookie)` equals `[null, null, null, "console"]`.
 
 - [ ] **Step 2: Run them and confirm they fail**
 
@@ -400,14 +411,15 @@ Expected: PASS. The auth and drafts tests must still see only the `loreum-theme`
 ### Task 5: Theme the workspace and the wiki
 
 **Files:**
-- Modify: `apps/web/app/projects/[slug]/layout.tsx`. Render `<ProjectThemeScope slug={params.slug} theme={project?.theme ?? null} />` as the first child of both the loading branch and the loaded branch. On a failed fetch, the `catch` redirect unmounts the scope, which clears pending.
+- Move today's client `apps/web/app/projects/[slug]/layout.tsx` to `apps/web/app/projects/[slug]/project-workspace-layout.tsx` with `git mv` (export `ProjectWorkspaceLayout`). In it, render `<ProjectThemeScope slug={params.slug} theme={project?.theme ?? null} />` as the first child of both the loading branch and the loaded branch. On a failed fetch, the `catch` redirect unmounts the scope, which clears pending.
+- Create a server `apps/web/app/projects/[slug]/layout.tsx`. It reads `(await cookies()).get(PROJECT_THEME_COOKIE)?.value`, passes it through `projectThemeFromCookie`, and when that gives a theme, renders `<ProjectThemeScript slug={slug} theme={theme} />` before `<ProjectWorkspaceLayout>{children}</ProjectWorkspaceLayout>`. A repeat visit therefore gets the theme in the server HTML. A first visit on a device has no cookie and keeps the pending behavior: no Loreum flash, and a blank page in the visitor's own mode until the project loads. Reading cookies makes only this already-authenticated segment dynamic; the marketing pages and the wiki are unaffected.
 - Modify: `apps/web/app/worlds/[slug]/layout.tsx`. Render `<ProjectThemeScript slug={world.slug} theme={world.theme} />`, then `<ProjectThemeScope …>`, then `WikiShell`. The theme comes from the same cached `wikiGet("/worlds/<slug>")` call, so a theme change reaches the wiki when that cache refreshes (`WIKI_REVALIDATE_SECONDS`), the same way other world settings do. No new invalidation is needed.
 - Modify: `apps/web/app/projects/page.tsx`. Once the list loads, call `rememberProjectThemes(projects.map(({ slug, theme }) => ({ slug, theme })))`, so the first open from the list paints in the right theme.
 - Modify: `apps/web/components/app-bar.tsx`. `ThemeToggle` returns `null` when `modeLocked`.
 - Test: `apps/web/components/app-bar.test.tsx` (create it if missing)
 
 **Interfaces:**
-- Consumes: `ProjectThemeScope`, `ProjectThemeScript`, `rememberProjectThemes`, and `useTheme().modeLocked` (Task 4); `WikiOverview.theme` and `Project.theme` (Task 1).
+- Consumes: `ProjectThemeScope`, `ProjectThemeScript`, `rememberProjectThemes`, `PROJECT_THEME_COOKIE`, `projectThemeFromCookie`, and `useTheme().modeLocked` (Task 4); `WikiOverview.theme` and `Project.theme` (Task 1).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -423,7 +435,7 @@ Expected: PASS. The auth and drafts tests must still see only the `loreum-theme`
 - Run `pnpm --filter web test`. Expected: PASS.
 - Start the API and web (`pnpm dev`, with the API on 3021 and web on 3020) against the dev database. Then use the Playwright MCP tools (`browser_navigate`, `browser_evaluate`, `browser_network_requests`, and `browser_emulate_media` with `colorScheme: "dark"`):
   1. Set a public world to `fantasy` through the API. With the OS in dark mode and an empty cache, load `/worlds/<slug>`. Then run `browser_evaluate(() => performance.getEntriesByType("paint"))`. Inject a `requestAnimationFrame` probe at page start with `addInitScript`, recording `documentElement.dataset.projectTheme` and `classList.contains("dark")` on the first frame. Expected: `fantasy` and `false` on the first frame.
-  2. Load `/projects/<slug>` for a Console project with an empty cache. The first frame reports `pending` (hidden), and the next visible frame reports console and dark. Reload: the first frame reports console and dark.
+  2. Load `/projects/<slug>` for a Console project with an empty cache and no cookie. The first frame reports `pending` (hidden), and the next visible frame reports console and dark. Reload: the first frame reports console and dark. Then clear `localStorage` but keep cookies, and reload: the server HTML contains the `applyProjectTheme("console", …)` script, and the first frame reports console and dark.
   3. Click the logo to go to `/`. Expected: no `data-project-theme`, and the mode equals the stored choice.
   4. Check network requests on `/` and on the Fantasy world. Font files for Cinzel and EB Garamond appear only on the Fantasy world, and no Sora, Onest, or Chakra Petch files appear there (JetBrains Mono doesn't appear either, because Fantasy uses Garamond for mono).
 
@@ -550,8 +562,11 @@ export interface SceneTheme {
   fog: { color: string; density: number };
   node: { card: string; ink: string };
   typeColors: { CHARACTER: string; LOCATION: string; ORGANIZATION: string; ITEM: string };
-  edge: { color: string; width: number; focusWidth: number; baseOpacity: number; blending: "additive" | "normal" };
+  /** mixTypeColors: background edges blend their two ends' type colors into the edge color (Flat, prototype line 1294). */
+  edge: { color: string; width: number; focusWidth: number; baseOpacity: number; blending: "additive" | "normal"; mixTypeColors: boolean };
   signal: string;
+  /** CSS color with alpha behind or around DOM labels over the canvas (the prototype's --halo). */
+  labelHalo: string;
   /** UnrealBloom strength; 0 means no bloom pass. */
   bloom: number;
   extras: SceneExtra[];
@@ -574,12 +589,16 @@ Values come from prototype lines 614-642 and 816-823, with colors written as `#r
 | node card / ink | #1c1c1c / #e4e4e4 | #ffffff / #1b1b1b | #ffffff / #14181f | #1a1d23 / #eef0f3 | #f3e8cc / #2e2216 | #071015 / #d8f6ee |
 | types C/L/O/I | #43c2cf #6fc082 #a486d7 #ef656b | #00828d #33854a #664893 #b6303e | #2f62f0 #0f9d76 #ef7d1a #d63e6c | #6f95ff #2fc79a #ff9a40 #ff6b95 | #8e1b1b #3f6b3a #2b4a7d #a9781f | #59f0c8 #7aa7ff #ffc94a #ff6f86 |
 | edge color, width/focus/base, blending | #8a8a8a, 1.1/2.2/0.34, additive | #9b9b9b, 1.1/2.2/0.34, normal | #a9b1bd, 1.6/3/0.55, normal | #56606e, 1.6/3/0.55, additive | #5b4631, 1.3/2.6/0.5, normal | #3f9e88, 1/2/0.4, additive |
+| edge mixTypeColors | false | false | true | true | false | false |
 | signal | #f79643 | #db7213 | #14181f | #eef0f3 | #8e1b1b | #59f0c8 |
+| labelHalo (prototype lines 17, 23, 31, 35, 41, 46) | rgb(15 15 15 / 90%) | rgb(248 248 248 / 95%) | rgb(238 240 243 / 95%) | rgb(26 29 35 / 95%) | rgb(241 230 203 / 90%) | rgb(6 11 16 / 90%) |
 | bloom | 0.32 | 0 | 0 | 0 | 0 | 0.55 |
 | extras | stars #b0b0b0 .55, dust #8a8a8a .35 | grid #cfcfcf/minor #e2e2e2 .7 | flatgrid #14181f .07 | flatgrid #eef0f3 .06 | rhumb #5b4631 .1 | polar #2f8f78 .07, sweep #59f0c8 .012 |
 | labelWeight, nodeArtwork | 600, standard | 600, standard | 700, standard | 700, standard | 700, heraldic | 600, standard |
 
 `sceneTheme("fantasy", "dark")` returns the Fantasy values, and `sceneTheme("console", "light")` returns the Console values. Locked themes ignore the mode argument, so a caller that passes the wrong mode still gets the right scene.
+
+`edge.mixTypeColors` and `labelHalo` were added while reconciling with the galaxy plan, which needs them for Flat's edges and for its DOM label layer. The galaxy plan reads every scene value from `sceneTheme()` and `readThemeFont()`; there are no `--scene-*` CSS variables.
 
 - [ ] **Step 1: Write the failing tests**
   - "gives Console its dark scene with bloom and the polar sweep": `sceneTheme("console", "dark")` `toEqual` the full Console column as an object literal.
@@ -602,7 +621,7 @@ Values come from prototype lines 614-642 and 816-823, with colors written as `#r
   - Under `PATCH /projects/:slug`, add a `theme` row with the note "Not recorded in history."
   - In the public `GET /worlds/:slug` response, add `theme`.
 - Modify: `docs/ERD.md`. Add `theme ProjectTheme` to `Project`.
-- Modify: `docs/DEPLOYMENT.md`, "Upgrade notes by release". In the 0.9.0 entry, which another plan may already have started (merge into it and don't duplicate it), add: "Migration `20261220000000_project_theme` adds the theme column with every world on Loreum; it does not rewrite the table."
+- Modify: `docs/DEPLOYMENT.md`, "Upgrade notes by release". In the 0.9.0 entry, which another plan may already have started (merge into it and don't duplicate it), add: "Migration `20261215000500_project_theme` adds the theme column with every world on Loreum; it does not rewrite the table."
 - Modify: `apps/web/app/docs/worlds/page.tsx`, under the `projects` H2. Add the paragraph: "Each world has a theme: Loreum, Flat, Fantasy, or Console. It sets the look of the workspace and the public wiki. Loreum and Flat follow your light or dark setting; Fantasy is always light and Console is always dark. Choose it when you create the world, or change it under <Ui>Settings</Ui>. Theme changes are not recorded in history."
 
 Steps:
@@ -615,8 +634,8 @@ Steps:
 
 ## Spec gaps found while planning
 
-1. **UI boundaries at 3:1.** The spec requires 3:1 for UI boundaries, but its automated pair list leaves out `--input` and `--border`. Today's Loreum `--input` and Flat's prototype `--input` (#c4cad3 on #eef0f3, 1.44:1) both fall short. This plan tests the ring at 3:1 and doesn't darken input borders, because that would change Loreum's current look. This needs a decision: darken `--input` in every theme, Loreum included, or accept that field borders don't meet 3:1.
-2. **First visit to a workspace on a new device.** The workspace layout is client-rendered and authenticated in the browser, so the server can't know the theme. On a cache miss, the page stays hidden (a blank page in the visitor's own mode) until the project loads. It never flashes Loreum. The wiki is server-rendered and doesn't have this gap.
+1. **UI boundaries at 3:1.** The spec requires 3:1 for UI boundaries, but its automated pair list leaves out `--input`. Today's Loreum `--input` (1.40:1) and Flat's prototype `--input` (#c4cad3 on #eef0f3, 1.44:1) fall short. Decision: the tokens are fixed so input borders meet 3:1 in every theme and mode, Loreum included, and the contrast test checks them (Task 3). Loreum's field borders become visibly darker in light mode and lighter in dark mode.
+2. **First visit to a workspace on a new device.** The workspace data is fetched in the browser with the person's credentials, so on the first visit the server can't know the theme. On a miss in both caches, the page stays hidden (a blank page in the visitor's own mode) until the project loads. It never flashes Loreum. Every later visit sends the path-scoped theme cookie, and the workspace's server layout renders the theme into the HTML (Task 5). The wiki is server-rendered and doesn't have this gap.
 3. **Picker previews load fonts.** Previews render each theme's display face, so the picker downloads them while it's open.
 4. **Fantasy's mono font is EB Garamond, as in the prototype**, so code blocks in Fantasy worlds render in a serif face.
-5. **A small Loreum change.** Loreum's light `--ring` and `--warning` are slightly darker, to pass the focus and text checks.
+5. **A small Loreum change.** Loreum's light `--ring` and `--warning` are slightly darker, to pass the focus and text checks, and its `--input` changes in both modes to pass the input-border check.
