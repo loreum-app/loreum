@@ -138,18 +138,22 @@ export async function giveSubscription(
  *
  * Refuses to run unless DATABASE_URL names a test database: pointed at a
  * development database this would delete real work.
+ *
+ * Every table goes into one TRUNCATE statement. Truncating them one at a time
+ * with CASCADE re-truncates each table's whole foreign-key closure on every
+ * statement, which made each call about eight times slower and pushed the
+ * hook past its timeout when the machine was under load.
  */
 export async function cleanDatabase(prisma: PrismaService) {
   assertTestDatabase();
   await prisma.$executeRawUnsafe(`
-    DO $$ DECLARE r RECORD;
+    DO $$ DECLARE tables text;
     BEGIN
-      FOR r IN (
-        SELECT tablename FROM pg_tables
-        WHERE schemaname = 'public' AND tablename != '_prisma_migrations'
-      ) LOOP
-        EXECUTE 'TRUNCATE TABLE "' || r.tablename || '" CASCADE';
-      END LOOP;
+      SELECT string_agg(format('%I.%I', schemaname, tablename), ', ')
+        INTO tables
+        FROM pg_tables
+        WHERE schemaname = 'public' AND tablename != '_prisma_migrations';
+      EXECUTE 'TRUNCATE TABLE ' || tables;
     END $$;
   `);
 }
