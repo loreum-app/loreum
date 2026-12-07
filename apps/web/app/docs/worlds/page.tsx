@@ -30,6 +30,15 @@ export default function WorldsDocsPage() {
         <Ui>Settings</Ui> in the project sidebar.
       </P>
 
+      <H3 id="themes">Themes</H3>
+      <P>
+        Each world has a theme: Loreum, Flat, Fantasy, or Console. It sets the
+        look of the workspace and the public wiki. Loreum and Flat follow your
+        light or dark setting; Fantasy is always light and Console is always
+        dark. Choose it when you create the world, or change it under{" "}
+        <Ui>Settings</Ui>. Theme changes are not recorded in history.
+      </P>
+
       <H3 id="pronouns">Use pronouns</H3>
       <P>
         Turn on <Ui>Use pronouns</Ui> in the project settings to give characters

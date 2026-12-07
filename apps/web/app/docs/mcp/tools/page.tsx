@@ -21,7 +21,7 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "get_project",
         access: "read",
         summary:
-          "Overview of the world: name, description, timeline settings, a date guide, and how much content exists of each kind. Clients call it first.",
+          "Overview of the world: name, description, theme, timeline settings, a date guide, and how much content exists of each kind. Clients call it first.",
       },
       {
         name: "search_project",

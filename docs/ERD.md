@@ -213,6 +213,7 @@ A worldbuilding project. The top-level container for all world data.
 | `timelineBeforeZeroSuffix` | String?         | Custom calendars: suffix for values below zero, e.g. " BBY"                      |
 | `timelineZeroSide`         | String          | Custom calendars: `"before"` labels 0 as "0 BBY", `"after"` (default) as "0 ABY" |
 | `usePronouns`              | Boolean         | `false` default. The "Use pronouns" setting; while false, pronouns are hidden    |
+| `theme`                    | ProjectTheme    | `loreum` (default), `flat`, `fantasy`, `console`; the world's look               |
 | `createdAt`                | DateTime        |                                                                                  |
 | `updatedAt`                | DateTime        |                                                                                  |
 

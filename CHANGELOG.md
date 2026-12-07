@@ -10,6 +10,11 @@
 - Wiki entries chart when each relationship held.
 - Relationships show an entity's age at their start when its birth or founding is on the timeline.
 
+### Themes
+
+- Worlds can use one of four themes, Loreum, Flat, Fantasy, or Console, in the workspace and on the public wiki.
+- Links and small amber text in Loreum's light mode are slightly darker for readability.
+
 ### Characters
 
 - Characters have a gender, which suggests the matching relationship labels.

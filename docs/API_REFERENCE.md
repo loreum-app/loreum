@@ -174,10 +174,12 @@ Logout. Clears `auth_token` and `csrf_token` cookies.
 
 Create a new project.
 
-| Field         | Type   | Required | Validation     |
-| ------------- | ------ | -------- | -------------- |
-| `name`        | string | yes      | 1-100 chars    |
-| `description` | string | no       | max 2000 chars |
+| Field         | Type   | Required | Validation                                       |
+| ------------- | ------ | -------- | ------------------------------------------------ |
+| `name`        | string | yes      | 1-100 chars                                      |
+| `description` | string | no       | max 2000 chars                                   |
+| `visibility`  | enum   | no       | `PRIVATE` (default), `PUBLIC`, `UNLISTED`        |
+| `theme`       | enum   | no       | `loreum` (default), `flat`, `fantasy`, `console` |
 
 **Response:** 201, project object (slug auto-generated from name).
 
@@ -195,12 +197,13 @@ Get a project by slug.
 
 Update a project.
 
-| Field         | Type    | Required | Validation                      |
-| ------------- | ------- | -------- | ------------------------------- |
-| `name`        | string  | no       | 1-100 chars                     |
-| `description` | string  | no       | max 2000 chars                  |
-| `visibility`  | enum    | no       | `PRIVATE`, `PUBLIC`, `UNLISTED` |
-| `usePronouns` | boolean | no       | The "Use pronouns" setting      |
+| Field         | Type    | Required | Validation                                                       |
+| ------------- | ------- | -------- | ---------------------------------------------------------------- |
+| `name`        | string  | no       | 1-100 chars                                                      |
+| `description` | string  | no       | max 2000 chars                                                   |
+| `visibility`  | enum    | no       | `PRIVATE`, `PUBLIC`, `UNLISTED`                                  |
+| `usePronouns` | boolean | no       | The "Use pronouns" setting                                       |
+| `theme`       | enum    | no       | `loreum`, `flat`, `fantasy`, `console`. Not recorded in history. |
 
 Project responses include `usePronouns`, which is false by default. While it is off, characters' `pronouns` read as null everywhere (REST, the public wiki, and MCP, which leaves the key out), and a create or update that sends `pronouns`, even null, is refused with 400. Turning it off keeps saved pronouns, and turning it on shows them again. The setting is saved without a history entry, so it can't be undone from History.
 
@@ -996,7 +999,7 @@ Response: `{ worlds, nextOffset }`. Each world has `id`, `name`, `slug`, `descri
 
 #### `GET /worlds/:slug` - Built
 
-Get the public world overview: `{ id, name, slug, description, visibility, updatedAt, credit, types, counts, calendar }`. `calendar` says how the world writes dates: `mode`, `prefix`, `suffix`, `beforeZeroPrefix`, `beforeZeroSuffix`, and `zeroSide`, as in the [timeline config](#get-projectsslugtimeline-config---built), plus `start` and `end`, the world's timeline range as positions (era years in a standard calendar, the world's own values in a custom one), each null when the author hasn't set it.
+Get the public world overview: `{ id, name, slug, description, visibility, theme, updatedAt, credit, types, counts, calendar }`. `calendar` says how the world writes dates: `mode`, `prefix`, `suffix`, `beforeZeroPrefix`, `beforeZeroSuffix`, and `zeroSide`, as in the [timeline config](#get-projectsslugtimeline-config---built), plus `start` and `end`, the world's timeline range as positions (era years in a standard calendar, the world's own values in a custom one), each null when the author hasn't set it.
 
 #### `GET /worlds/:slug/entities` - Built
 
