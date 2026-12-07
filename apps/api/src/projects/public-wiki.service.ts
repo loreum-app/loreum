@@ -21,6 +21,7 @@ import {
   publicStatusChangeViews,
 } from "../entities/entity-statuses";
 import { resolveEntitySlug } from "../entities/entity-slugs";
+import { withTwoWayFlag } from "../relationships/relationship-view";
 import { calendarLabels, timelineMode } from "../timeline/era-calendar";
 
 /*
@@ -155,7 +156,7 @@ const entityArticleSelect = {
       id: true,
       label: true,
       description: true,
-      bidirectional: true,
+      targetLabel: true,
       targetEntity: { select: entityRef },
     },
   },
@@ -164,7 +165,7 @@ const entityArticleSelect = {
       id: true,
       label: true,
       description: true,
-      bidirectional: true,
+      targetLabel: true,
       sourceEntity: { select: entityRef },
     },
   },
@@ -425,10 +426,19 @@ export class PublicWikiService {
         })
       : [];
 
-    const { gallery, names, statuses, ...rest } = entity;
+    const {
+      gallery,
+      names,
+      statuses,
+      sourceRelationships,
+      targetRelationships,
+      ...rest
+    } = entity;
     const calendar = await loadStatusCalendar(this.prisma, project.id);
     return this.imageUrls.resolve({
       ...rest,
+      sourceRelationships: sourceRelationships.map(withTwoWayFlag),
+      targetRelationships: targetRelationships.map(withTwoWayFlag),
       names: names.map((row) => publicEntityNameView(row, calendar)),
       statuses: publicStatusChangeViews(statuses, calendar),
       gallery: gallery.map(({ image, cropX, cropY, ...entry }) => ({

@@ -12,6 +12,7 @@ import {
   MAX_STATUS_LENGTH,
 } from "../../entities/entity-statuses";
 import { auditContextFromMcp } from "../../audit/audit.types";
+import { isTwoWay } from "../../relationships/relationship-view";
 import {
   ToolRegistrar,
   slugArg,
@@ -366,7 +367,7 @@ export function registerEntityTools(
             direction: "outgoing",
             label: r.label,
             description: r.description,
-            bidirectional: r.bidirectional,
+            bidirectional: isTwoWay(r.label, r.targetLabel),
             other: r.targetEntity,
           })),
           ...targetRelationships.map((r) => ({
@@ -374,7 +375,7 @@ export function registerEntityTools(
             direction: "incoming",
             label: r.label,
             description: r.description,
-            bidirectional: r.bidirectional,
+            bidirectional: isTwoWay(r.label, r.targetLabel),
             other: r.sourceEntity,
           })),
         ],

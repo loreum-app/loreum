@@ -145,6 +145,10 @@ const CREDIT_KIND: Options = {
   PROFILE: "Your public profile",
   CUSTOM: "Custom name",
 };
+const RELATIONSHIP_KIND: Options = {
+  general: "General",
+  membership: "Membership",
+};
 const TIMELINE_MODE: Options = { standard: "Standard", custom: "Custom" };
 
 const short = (
@@ -217,6 +221,9 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     sourceEntity: ref("From", "entity"),
     label: short("Label"),
     targetEntity: ref("To", "entity"),
+    kind: short("Kind", RELATIONSHIP_KIND),
+    targetLabel: short("Label (other side)"),
+    // Views recorded before 0.9.0 still carry the old flag.
     bidirectional: { type: "boolean", label: "Two-way" },
     description: long("Description"),
     metadata: {

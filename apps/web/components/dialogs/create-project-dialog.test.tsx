@@ -57,6 +57,7 @@ describe("CreateProjectDialog", () => {
       description: null,
       visibility: "PRIVATE",
       ownerId: "u1",
+      usePronouns: false,
       creditKind: "NONE",
       creditName: null,
       creditUrl: null,

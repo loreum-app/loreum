@@ -7,25 +7,13 @@ import { AuditContext } from "../audit/audit.types";
 import { EntitiesService } from "../entities/entities.service";
 import { CreateRelationshipDto } from "./dto/create-relationship.dto";
 import { UpdateRelationshipDto } from "./dto/update-relationship.dto";
-
-const entityInclude = {
-  sourceEntity: {
-    select: {
-      id: true,
-      name: true,
-      slug: true,
-      type: true,
-    },
-  },
-  targetEntity: {
-    select: {
-      id: true,
-      name: true,
-      slug: true,
-      type: true,
-    },
-  },
-};
+import { loadStatusCalendar } from "../entities/entity-statuses";
+import {
+  loadRelationships,
+  relationshipInclude,
+  relationshipView,
+} from "./relationship-view";
+import { prepareLabels, preparePeriod } from "./relationship-writes";
 
 @Injectable()
 export class RelationshipsService {
@@ -52,19 +40,25 @@ export class RelationshipsService {
         tx,
       );
 
+      const { label, targetLabel } = prepareLabels(dto);
+      const calendar = await loadStatusCalendar(tx, projectId);
+      const period = await preparePeriod(tx, projectId, dto, calendar);
+
       const created = await tx.relationship.create({
         data: {
           projectId,
           sourceEntityId: source.id,
           targetEntityId: target.id,
-          label: dto.label,
+          kind: dto.kind ?? "general",
+          label,
+          targetLabel,
           description: dto.description,
           ...(dto.metadata && {
             metadata: dto.metadata as Prisma.InputJsonValue,
           }),
-          bidirectional: dto.bidirectional ?? false,
+          ...period,
         },
-        include: entityInclude,
+        include: relationshipInclude,
       });
 
       await ledger.record({
@@ -74,38 +68,31 @@ export class RelationshipsService {
         targetId: created.id,
       });
 
-      return created;
+      return relationshipView(created, calendar);
     });
   }
 
   async findAllByProject(projectId: string, filters?: { entity?: string }) {
-    const where: Record<string, unknown> = { projectId };
-
-    if (filters?.entity) {
-      where.OR = [
-        { sourceEntity: { slug: filters.entity } },
-        { targetEntity: { slug: filters.entity } },
-      ];
-    }
-
-    return this.prisma.relationship.findMany({
-      where,
-      orderBy: { createdAt: "desc" },
-      include: entityInclude,
-    });
+    return loadRelationships(this.prisma, projectId, filters);
   }
 
   async findById(projectId: string, id: string, db: Tx = this.prisma) {
-    const relationship = await db.relationship.findFirst({
-      where: { id, projectId },
-      include: entityInclude,
-    });
-
+    const [relationship] = await loadRelationships(db, projectId, { id });
     if (!relationship) {
       throw new NotFoundException("Relationship not found");
     }
-
     return relationship;
+  }
+
+  private async findRowById(projectId: string, id: string, db: Tx) {
+    const row = await db.relationship.findFirst({
+      where: { id, projectId },
+      include: relationshipInclude,
+    });
+    if (!row) {
+      throw new NotFoundException("Relationship not found");
+    }
+    return row;
   }
 
   async update(
@@ -115,7 +102,7 @@ export class RelationshipsService {
     audit?: AuditContext,
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const relationship = await this.findById(projectId, id, tx);
+      const relationship = await this.findRowById(projectId, id, tx);
       const before = await ledger.capture(
         projectId,
         "Relationship",
@@ -123,18 +110,20 @@ export class RelationshipsService {
         "update",
       );
 
-      const data: Prisma.RelationshipUpdateInput = {};
-      if (dto.label !== undefined) data.label = dto.label;
+      const calendar = await loadStatusCalendar(tx, projectId);
+      const data: Prisma.RelationshipUncheckedUpdateInput = {
+        ...prepareLabels(dto, relationship),
+        ...(await preparePeriod(tx, projectId, dto, calendar, relationship)),
+      };
+      if (dto.kind !== undefined) data.kind = dto.kind;
       if (dto.description !== undefined) data.description = dto.description;
-      if (dto.bidirectional !== undefined)
-        data.bidirectional = dto.bidirectional;
       if (dto.metadata !== undefined)
         data.metadata = dto.metadata as Prisma.InputJsonValue;
 
       const updated = await tx.relationship.update({
         where: { id: relationship.id },
         data,
-        include: entityInclude,
+        include: relationshipInclude,
       });
 
       await ledger.record({
@@ -145,13 +134,13 @@ export class RelationshipsService {
         before,
       });
 
-      return updated;
+      return relationshipView(updated, calendar);
     });
   }
 
   async delete(projectId: string, id: string, audit?: AuditContext) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
-      const relationship = await this.findById(projectId, id, tx);
+      const relationship = await this.findRowById(projectId, id, tx);
       const before = await ledger.capture(
         projectId,
         "Relationship",

@@ -9,6 +9,8 @@ export interface Project {
   description: string | null;
   visibility: ProjectVisibility;
   ownerId: string;
+  /** Whether the world shows pronouns on characters. */
+  usePronouns: boolean;
   creditKind: WorldCreditKind;
   creditName: string | null;
   creditUrl: string | null;

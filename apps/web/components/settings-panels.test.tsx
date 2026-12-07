@@ -27,6 +27,7 @@ const REACH: Project = {
   description: null,
   visibility: "PRIVATE",
   ownerId: "user-1",
+  usePronouns: false,
   creditKind: "CUSTOM",
   creditName: "Ash",
   creditUrl: null,

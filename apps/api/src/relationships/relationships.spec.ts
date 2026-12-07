@@ -16,6 +16,8 @@ describe("Relationships (integration)", () => {
   let authCookie: string;
   let csrfToken: string;
   let projectSlug: string;
+  let gandalf: { id: string };
+  let frodo: { id: string };
 
   beforeAll(async () => {
     ({ app, prisma, module } = await createTestApp());
@@ -40,19 +42,40 @@ describe("Relationships (integration)", () => {
     projectSlug = proj.body.slug;
 
     // Create two entities to relate
-    await request(app.getHttpServer())
-      .post(`/v1/projects/${projectSlug}/entities`)
-      .set("Cookie", authCookie)
-      .set("x-csrf-token", csrfToken)
-      .send({ type: "CHARACTER", name: "Gandalf" });
-    await request(app.getHttpServer())
-      .post(`/v1/projects/${projectSlug}/entities`)
-      .set("Cookie", authCookie)
-      .set("x-csrf-token", csrfToken)
-      .send({ type: "CHARACTER", name: "Frodo" });
+    gandalf = (
+      await call("post", "/entities", { type: "CHARACTER", name: "Gandalf" })
+    ).body;
+    frodo = (
+      await call("post", "/entities", { type: "CHARACTER", name: "Frodo" })
+    ).body;
   });
 
   const base = () => `/v1/projects/${projectSlug}/relationships`;
+
+  const call = (
+    method: "get" | "post" | "patch" | "delete",
+    path: string,
+    body?: object,
+  ) => {
+    const req = request(app.getHttpServer())
+      [method](`/v1/projects/${projectSlug}${path}`)
+      .set("Cookie", authCookie)
+      .set("x-csrf-token", csrfToken);
+    return body ? req.send(body) : req;
+  };
+
+  const gandalfRef = () => ({
+    id: gandalf.id,
+    name: "Gandalf",
+    slug: "gandalf",
+    type: "CHARACTER",
+  });
+  const frodoRef = () => ({
+    id: frodo.id,
+    name: "Frodo",
+    slug: "frodo",
+    type: "CHARACTER",
+  });
 
   it("creates a relationship between entities", async () => {
     const res = await request(app.getHttpServer())
@@ -71,24 +94,181 @@ describe("Relationships (integration)", () => {
     expect(res.body.id).toBeDefined();
   });
 
-  it("lists relationships for a project", async () => {
-    await request(app.getHttpServer())
-      .post(base())
-      .set("Cookie", authCookie)
-      .set("x-csrf-token", csrfToken)
-      .send({
-        sourceEntitySlug: "gandalf",
-        targetEntitySlug: "frodo",
-        label: "Mentor",
-      });
+  it("stores both labels and reads them back with a derived two-way flag", async () => {
+    const res = await call("post", "/relationships", {
+      sourceEntitySlug: "gandalf",
+      targetEntitySlug: "frodo",
+      label: "Mentor of",
+      targetLabel: "Mentored by",
+    }).expect(201);
 
-    const res = await request(app.getHttpServer())
-      .get(base())
-      .set("Cookie", authCookie)
-      .set("x-csrf-token", csrfToken)
-      .expect(200);
+    expect(res.body).toEqual({
+      id: expect.any(String),
+      projectId: expect.any(String),
+      sourceEntityId: gandalf.id,
+      targetEntityId: frodo.id,
+      kind: "general",
+      label: "Mentor of",
+      targetLabel: "Mentored by",
+      bidirectional: false,
+      description: null,
+      metadata: null,
+      createdAt: expect.any(String),
+      start: null,
+      end: null,
+      period: { start: null, end: null },
+      sourceAge: null,
+      targetAge: null,
+      sourceEntity: gandalfRef(),
+      targetEntity: frodoRef(),
+    });
+  });
 
-    expect(res.body.length).toBeGreaterThanOrEqual(1);
+  it("treats an old two-way write as the same label on both sides", async () => {
+    const res = await call("post", "/relationships", {
+      sourceEntitySlug: "gandalf",
+      targetEntitySlug: "frodo",
+      label: "Friend of",
+      bidirectional: true,
+    }).expect(201);
+
+    expect([res.body.targetLabel, res.body.bidirectional]).toEqual([
+      "Friend of",
+      true,
+    ]);
+  });
+
+  it("stores an empty other-side label as a one-way relationship", async () => {
+    const res = await call("post", "/relationships", {
+      sourceEntitySlug: "gandalf",
+      targetEntitySlug: "frodo",
+      label: "Mentor of",
+      targetLabel: "  ",
+    }).expect(201);
+
+    expect([res.body.targetLabel, res.body.bidirectional]).toEqual([
+      null,
+      false,
+    ]);
+  });
+
+  it("refuses a label longer than 100 characters", async () => {
+    const res = await call("post", "/relationships", {
+      sourceEntitySlug: "gandalf",
+      targetEntitySlug: "frodo",
+      label: "x".repeat(101),
+    }).expect(400);
+
+    expect(res.body.message).toBe("The label is longer than 100 characters.");
+  });
+
+  it("lists relationships with both labels, newest first", async () => {
+    const first = await call("post", "/relationships", {
+      sourceEntitySlug: "gandalf",
+      targetEntitySlug: "frodo",
+      label: "Mentor of",
+      targetLabel: "Mentored by",
+    }).expect(201);
+    const second = await call("post", "/relationships", {
+      sourceEntitySlug: "frodo",
+      targetEntitySlug: "gandalf",
+      label: "Friend of",
+      bidirectional: true,
+    }).expect(201);
+
+    const res = await call("get", "/relationships").expect(200);
+
+    expect(res.body).toEqual([second.body, first.body]);
+    expect(
+      res.body.map((r: { label: string; targetLabel: string }) => [
+        r.label,
+        r.targetLabel,
+      ]),
+    ).toEqual([
+      ["Friend of", "Friend of"],
+      ["Mentor of", "Mentored by"],
+    ]);
+  });
+
+  it("records a change of the other-side label in history and restores it on undo", async () => {
+    const created = await call("post", "/relationships", {
+      sourceEntitySlug: "gandalf",
+      targetEntitySlug: "frodo",
+      label: "Mentor of",
+    }).expect(201);
+    await call("patch", `/relationships/${created.body.id}`, {
+      targetLabel: "Mentored by",
+    }).expect(200);
+
+    const history = await call(
+      "get",
+      `/history?targetModel=Relationship&targetId=${created.body.id}`,
+    ).expect(200);
+    const entry = await call(
+      "get",
+      `/history/${history.body.entries[0].id}`,
+    ).expect(200);
+    expect(entry.body.changes).toEqual([
+      {
+        kind: "value",
+        field: "targetLabel",
+        label: "Label (other side)",
+        summary: "Set Label (other side) to Mentored by",
+        before: null,
+        after: "Mentored by",
+      },
+    ]);
+
+    await call("post", `/history/${entry.body.id}/undo`).expect(200);
+    const restored = await call(
+      "get",
+      `/relationships/${created.body.id}`,
+    ).expect(200);
+    expect(restored.body.targetLabel).toBeNull();
+  });
+
+  it("stores a period from dates and reads back where it falls on the timeline", async () => {
+    const res = await call("post", "/relationships", {
+      sourceEntitySlug: "gandalf",
+      targetEntitySlug: "frodo",
+      label: "Mentor of",
+      start: { date: "3018-01-01" },
+      end: { date: "3019-01-01" },
+    }).expect(201);
+
+    expect([res.body.start, res.body.end, res.body.period]).toEqual([
+      {
+        eventId: null,
+        eventName: null,
+        eventDate: null,
+        date: "3018-01-01",
+        dateValue: null,
+        needsEvent: false,
+      },
+      {
+        eventId: null,
+        eventName: null,
+        eventDate: null,
+        date: "3019-01-01",
+        dateValue: null,
+        needsEvent: false,
+      },
+      { start: 3018, end: 3019 },
+    ]);
+  });
+
+  it("refuses a period that ends before it starts", async () => {
+    const res = await call("post", "/relationships", {
+      sourceEntitySlug: "gandalf",
+      targetEntitySlug: "frodo",
+      label: "Mentor of",
+      start: { date: "3019-01-01" },
+      end: { date: "3018-01-01" },
+    }).expect(400);
+
+    expect(res.body.message).toBe(
+      "The period of this relationship ends before it starts.",
+    );
   });
 
   it("deletes a relationship", async () => {

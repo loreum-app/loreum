@@ -172,6 +172,8 @@ export interface WikiEntityArticle extends Omit<
     id: string;
     label: string;
     description: string | null;
+    targetLabel: string | null;
+    /** Deprecated: true when both labels match, ignoring case. */
     bidirectional: boolean;
     targetEntity: WikiEntityRef;
   }[];
@@ -179,6 +181,8 @@ export interface WikiEntityArticle extends Omit<
     id: string;
     label: string;
     description: string | null;
+    targetLabel: string | null;
+    /** Deprecated: true when both labels match, ignoring case. */
     bidirectional: boolean;
     sourceEntity: WikiEntityRef;
   }[];
@@ -299,6 +303,8 @@ export interface WikiRelationship {
   id: string;
   label: string;
   description: string | null;
+  targetLabel: string | null;
+  /** Deprecated: true when both labels match, ignoring case. */
   bidirectional: boolean;
   sourceEntity: WikiEntityRef;
   targetEntity: WikiEntityRef;

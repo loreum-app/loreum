@@ -5,6 +5,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { PublicWikiService } from "./public-wiki.service";
 import { EntityImageUrls } from "../images/entity-image-urls";
 import { withDisplayNames } from "../entities/entity-names";
+import { withTwoWayFlag } from "../relationships/relationship-view";
 import { sortChronologically, timelineMode } from "../timeline/era-calendar";
 
 const entityRef = {
@@ -76,12 +77,12 @@ export class PublicWikiController {
         id: true,
         label: true,
         description: true,
-        bidirectional: true,
+        targetLabel: true,
         sourceEntity: { select: entityRef },
         targetEntity: { select: entityRef },
       },
     });
-    return this.imageUrls.resolve(relationships);
+    return this.imageUrls.resolve(relationships.map(withTwoWayFlag));
   }
 
   @Get("timeline")

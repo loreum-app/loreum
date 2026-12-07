@@ -638,7 +638,6 @@ async function main() {
         label: "Father",
         description:
           'Vader is Luke\'s father — the central revelation of the saga. "I am your father."',
-        bidirectional: false,
       },
       {
         projectId: p,
@@ -655,7 +654,7 @@ async function main() {
         label: "Twin siblings",
         description:
           "Separated at birth to hide them from the Empire. They don't learn the truth until Return of the Jedi.",
-        bidirectional: true,
+        targetLabel: "Twin siblings",
       },
 
       // Mentorship
@@ -700,7 +699,7 @@ async function main() {
         label: "Galactic Civil War",
         description:
           "The central military conflict of the trilogy. A guerrilla uprising against overwhelming military power.",
-        bidirectional: true,
+        targetLabel: "Galactic Civil War",
       },
       {
         projectId: p,
@@ -709,7 +708,7 @@ async function main() {
         label: "Love interest",
         description:
           'They bicker constantly and fall in love. Han\'s carbonite freezing and Leia\'s "I love you" / "I know" is one of cinema\'s great moments.',
-        bidirectional: true,
+        targetLabel: "Love interest",
       },
 
       // Allegiances
@@ -720,7 +719,7 @@ async function main() {
         label: "Co-pilot & life debt",
         description:
           "Chewbacca swore a life debt to Han after Han saved him. They're inseparable.",
-        bidirectional: true,
+        targetLabel: "Co-pilot & life debt",
       },
       {
         projectId: p,
