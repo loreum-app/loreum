@@ -113,8 +113,10 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 `prisma migrate deploy` applies every migration listed here. The other steps
 are manual.
 
-- **0.9.0:** Five migrations, applied in this order, move organization
-  members into relationships and drop the old table:
+- **0.9.0:** This note covers the relationship migrations so far, which
+  move organization members into relationships and drop the old table. It
+  will be extended when the themes and galaxy migrations land. The
+  relationship migrations run in this order:
   - `20261215000000_relationship_columns` adds `kind`, `targetLabel`, and
     the period columns to `relationships`, copies the label of each two-way
     relationship into `targetLabel`, and drops `bidirectional`.
@@ -135,36 +137,38 @@ are manual.
   Existing relationships have no period, so they read as "throughout the
   story" until authors enter one. The shared types changed, and the API
   and web app import new modules from `@loreum/references`, so build every
-  package. No new environment variables or backfills.
+  package.
 
   Before deploying, count the organization roles longer than 100
   characters:
 
   ```sql
-  SELECT count(*) FROM org_members WHERE length(btrim(role)) > 100;
+  SELECT count(*) FROM org_members WHERE length(btrim(role, E' \t\r\n')) > 100;
   ```
 
-  The migration copies each role whole as a label and never truncates it.
+  The query trims spaces, tabs, and line breaks as the migration does. The
+  migration copies each role whole as a label and never truncates it.
   The 100-character limit applies only when a label is changed, so these
   labels keep working; the count tells authors how many labels they will
   have to shorten when they next edit them.
 
   Stop the API, including the MCP endpoint, before migrating. Rows the
   0.8.1 API writes while the migrations run would be lost, and its
-  relationship writes fail once `bidirectional` is dropped. Deploy in this
-  order:
+  relationship writes fail once `bidirectional` is dropped. Back up after
+  stopping it, so a restore loses nothing written before the migrations.
+  Build first to keep the downtime short. Deploy in this order:
 
   ```sh
-  # 1. Back up the database.
-  pg_dump --format=custom --file=loreum-pre-0.9.0.dump "$DATABASE_URL"
-
-  # 2. Build every package. Nothing here touches the database.
+  # 1. Build every package. Nothing here touches the database.
   git pull
   pnpm install --frozen-lockfile
   pnpm --filter api exec prisma generate
   pnpm build
 
-  # 3. Stop the API and web processes with the host's process manager.
+  # 2. Stop the API and web processes with the host's process manager.
+
+  # 3. Back up the database.
+  pg_dump --format=custom --file=loreum-pre-0.9.0.dump "$DATABASE_URL"
 
   # 4. Migrate.
   pnpm --filter api exec prisma migrate deploy

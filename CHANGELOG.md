@@ -26,13 +26,13 @@
 
 ### API
 
-- Breaking: organization member lists are replaced by membership relationships.
+- Breaking: organization member lists are replaced by membership relationships, and member roles have the same length limit as relationship labels.
 - The two-way flag on relationships is deprecated.
 - Creating or updating an entity with another type's fields is refused.
 
 ### MCP
 
-- Breaking: organization roles from AI clients have the same length limit as relationship labels.
+- Breaking: the relationship and entity tools changed, including memberships and the role length limit; reconnect AI clients after upgrading.
 
 ## [0.8.1] - 2026-12-06
 
