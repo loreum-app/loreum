@@ -40,7 +40,7 @@ describe("the wiki's world layout", () => {
       }),
     );
     expect(markup).toBe(
-      '<script>window.__loreumTheme.applyProjectTheme("fantasy","фортуна")</script><p>wiki</p>',
+      '<script>window.__loreumTheme&&window.__loreumTheme.applyProjectTheme("fantasy","фортуна")</script><p>wiki</p>',
     );
   });
 
@@ -52,7 +52,7 @@ describe("the wiki's world layout", () => {
       }),
     );
     expect(markup).toBe(
-      '<script>window.__loreumTheme.applyProjectTheme("loreum","ashen")</script><p>wiki</p>',
+      '<script>window.__loreumTheme&&window.__loreumTheme.applyProjectTheme("loreum","ashen")</script><p>wiki</p>',
     );
   });
 });

@@ -36,7 +36,7 @@ describe("the project workspace's server layout", () => {
       "%D1%84%D0%BE%D1%80%D1%82%D1%83%D0%BD%D0%B0",
     );
     expect(markup).toBe(
-      '<script>window.__loreumTheme.applyProjectTheme("console","фортуна")</script><p>workspace</p>',
+      '<script>window.__loreumTheme&&window.__loreumTheme.applyProjectTheme("console","фортуна")</script><p>workspace</p>',
     );
   });
 
