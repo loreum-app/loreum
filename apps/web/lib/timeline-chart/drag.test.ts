@@ -10,6 +10,7 @@ const starWars = chartCalendar({
   timelineLabelSuffix: " ABY",
   timelineBeforeZeroPrefix: null,
   timelineBeforeZeroSuffix: " BBY",
+  timelineZeroSide: "after",
 });
 const standard = chartCalendar({
   timelineMode: "standard",
@@ -19,6 +20,7 @@ const standard = chartCalendar({
   timelineLabelSuffix: null,
   timelineBeforeZeroPrefix: null,
   timelineBeforeZeroSuffix: null,
+  timelineZeroSide: "after",
 });
 
 const MONTH_MS = (365.2425 * 86_400_000) / 12;

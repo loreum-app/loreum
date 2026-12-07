@@ -72,6 +72,8 @@ export interface WikiOverview {
     suffix: string | null;
     beforeZeroPrefix: string | null;
     beforeZeroSuffix: string | null;
+    /** The side whose labels 0 takes when before-zero labels are set. */
+    zeroSide: "before" | "after";
   };
 }
 

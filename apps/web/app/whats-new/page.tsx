@@ -4,6 +4,16 @@ import { SignalDot } from "@/components/signal-panel";
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.8.1",
+    date: "December 2026",
+    title: "Year 0 setting and editing fixes",
+    highlights: [
+      "Custom calendars can count year 0 before zero, so it reads as 0 BBY",
+      "The other names editor notes when an old address still leads to the page of an entity with a secret name",
+      "Signing out asks first when unsaved changes would be discarded",
+    ],
+  },
+  {
     version: "0.8.0",
     date: "December 2026",
     title: "Simpler tools for AI clients",

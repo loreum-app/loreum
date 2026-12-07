@@ -16,6 +16,9 @@ import type { Era, TimelineEvent } from "@loreum/types";
 
 export type TimelineMode = "standard" | "custom";
 
+/** Which side of zero a custom-calendar value is on, for its label. */
+export type ZeroSide = "before" | "after";
+
 export interface TimelineConfig {
   timelineMode: string;
   timelineStart: number | null;
@@ -28,6 +31,11 @@ export interface TimelineConfig {
    */
   timelineBeforeZeroPrefix: string | null;
   timelineBeforeZeroSuffix: string | null;
+  /**
+   * The side whose labels 0 takes when before-zero labels are set: "before"
+   * writes "0 BBY", "after" writes "0 ABY".
+   */
+  timelineZeroSide: ZeroSide;
 }
 
 /**
@@ -134,6 +142,7 @@ export type CalendarLabelConfig = Pick<
   | "timelineLabelSuffix"
   | "timelineBeforeZeroPrefix"
   | "timelineBeforeZeroSuffix"
+  | "timelineZeroSide"
 >;
 
 /**
@@ -149,20 +158,24 @@ function formatCustomNumber(value: number): string {
 /**
  * The display label for a custom-calendar value, e.g. "Year 402 AR". When a
  * before-zero label is set, a value below zero is written by its absolute
- * value with those labels instead, e.g. "19 BBY" for -19. The API writes the
- * same labels (era-calendar.ts).
+ * value with those labels instead, e.g. "19 BBY" for -19, and a value that
+ * rounds to 0 takes the labels of the calendar's zero side ("0 BBY" or
+ * "0 ABY"). The API writes the same labels (era-calendar.ts).
  */
 export function customDateLabel(
   value: number,
   config: CalendarLabelConfig,
 ): string {
   const text = formatCustomNumber(value);
+  const hasBeforeZeroLabels =
+    config.timelineBeforeZeroPrefix != null ||
+    config.timelineBeforeZeroSuffix != null;
   const beforeZero =
-    text.startsWith("-") &&
-    (config.timelineBeforeZeroPrefix != null ||
-      config.timelineBeforeZeroSuffix != null);
+    hasBeforeZeroLabels &&
+    (text.startsWith("-") ||
+      (text === "0" && config.timelineZeroSide === "before"));
   if (beforeZero) {
-    return `${config.timelineBeforeZeroPrefix ?? ""}${text.slice(1)}${
+    return `${config.timelineBeforeZeroPrefix ?? ""}${text.replace("-", "")}${
       config.timelineBeforeZeroSuffix ?? ""
     }`;
   }

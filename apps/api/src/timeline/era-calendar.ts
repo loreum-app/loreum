@@ -298,6 +298,23 @@ export function shiftEventDates(
   };
 }
 
+/** Which side of zero a custom calendar labels the value 0 on. */
+export type ZeroSide = "before" | "after";
+
+export const ZERO_SIDES = [
+  "before",
+  "after",
+] as const satisfies readonly ZeroSide[];
+
+export function isZeroSide(value: unknown): value is ZeroSide {
+  return value === "before" || value === "after";
+}
+
+/** The stored zero side as the type, with anything unknown read as "after". */
+export function zeroSide(stored: string): ZeroSide {
+  return stored === "before" ? "before" : "after";
+}
+
 /** The labels a custom calendar puts around its numbers. */
 export interface CalendarLabels {
   prefix: string | null;
@@ -309,24 +326,33 @@ export interface CalendarLabels {
    */
   beforeZeroPrefix: string | null;
   beforeZeroSuffix: string | null;
+  /**
+   * The side whose labels 0 takes when before-zero labels are set: "before"
+   * writes "0 BBY", "after" writes "0 ABY". Without before-zero labels, 0
+   * always takes the regular labels.
+   */
+  zeroSide: ZeroSide;
 }
 
 /**
  * The display label for a custom-calendar value, e.g. "Year 402 AR" or
  * "19 BBY". Whole numbers are written as they are, others to at most one
- * decimal place (the gantt chart moves events in tenths when asked). The web
- * app writes the same labels (lib/timeline-dates.ts).
+ * decimal place (the gantt chart moves events in tenths when asked). A value
+ * that rounds to 0 is on the calendar's zero side. The web app writes the
+ * same labels (lib/timeline-dates.ts).
  */
 export function customDateLabel(value: number, labels: CalendarLabels): string {
   const tenths = Math.round(value * 10) / 10;
+  const hasBeforeZeroLabels =
+    labels.beforeZeroPrefix !== null || labels.beforeZeroSuffix !== null;
+  const beforeZero =
+    hasBeforeZeroLabels &&
+    (tenths < 0 || (tenths === 0 && labels.zeroSide === "before"));
+  if (beforeZero) {
+    return `${labels.beforeZeroPrefix ?? ""}${Math.abs(tenths)}${labels.beforeZeroSuffix ?? ""}`;
+  }
   // Avoids "-0" for values that round to zero from below.
   const text = String(tenths === 0 ? 0 : tenths);
-  const beforeZero =
-    tenths < 0 &&
-    (labels.beforeZeroPrefix !== null || labels.beforeZeroSuffix !== null);
-  if (beforeZero) {
-    return `${labels.beforeZeroPrefix ?? ""}${text.slice(1)}${labels.beforeZeroSuffix ?? ""}`;
-  }
   return `${labels.prefix ?? ""}${text}${labels.suffix ?? ""}`;
 }
 
@@ -336,11 +362,13 @@ export function calendarLabels(project: {
   timelineLabelSuffix: string | null;
   timelineBeforeZeroPrefix: string | null;
   timelineBeforeZeroSuffix: string | null;
+  timelineZeroSide: string;
 }): CalendarLabels {
   return {
     prefix: project.timelineLabelPrefix,
     suffix: project.timelineLabelSuffix,
     beforeZeroPrefix: project.timelineBeforeZeroPrefix,
     beforeZeroSuffix: project.timelineBeforeZeroSuffix,
+    zeroSide: zeroSide(project.timelineZeroSide),
   };
 }

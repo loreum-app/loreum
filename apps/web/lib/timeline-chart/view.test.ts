@@ -10,6 +10,7 @@ const starWars = chartCalendar({
   timelineLabelSuffix: " ABY",
   timelineBeforeZeroPrefix: null,
   timelineBeforeZeroSuffix: " BBY",
+  timelineZeroSide: "after",
 });
 const standard = chartCalendar({
   timelineMode: "standard",
@@ -19,6 +20,7 @@ const standard = chartCalendar({
   timelineLabelSuffix: null,
   timelineBeforeZeroPrefix: null,
   timelineBeforeZeroSuffix: null,
+  timelineZeroSide: "after",
 });
 
 function day(year: number, month: number, date: number): number {

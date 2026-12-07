@@ -5,6 +5,7 @@ import { AuthProvider } from "@/lib/auth-context";
 import { AppBar } from "@/components/app-bar";
 import { SiteChrome } from "@/components/site-chrome";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
+import { SignOutDialog } from "@/components/sign-out-dialog";
 import "./globals.css";
 
 const sora = Sora({
@@ -55,6 +56,7 @@ export default function RootLayout({
           <main className="min-h-[calc(100svh-3.5rem)]">{children}</main>
           <SiteChrome />
           <UnsavedChangesDialog />
+          <SignOutDialog />
         </AuthProvider>
       </body>
     </html>

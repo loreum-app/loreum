@@ -34,7 +34,9 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import {
+  adoptDraft,
   clearDraft,
+  clearRecordDrafts,
   draftKey,
   restoreDraftOf,
   useRestoredDraft,
@@ -158,17 +160,27 @@ interface PointForm {
   values: PointFormValues;
 }
 
-/** The storage key of the plotline's open plot point form. */
-const pointFormKey = (plotlineId: string) =>
-  draftKey(plotlineId, "plot-point-form");
+/**
+ * The storage key of the plotline's open plot point form. The project's id
+ * leads it, so deleting the project removes the draft.
+ */
+const pointFormKey = (projectId: string, plotlineId: string) =>
+  draftKey(projectId, plotlineId, "plot-point-form");
 
 /**
  * The plot point form kept from an earlier visit, for reopening it when the
- * plotline loads; null when there is none or its plot point is gone.
+ * plotline loads; null when there is none or its plot point is gone. A form
+ * kept by 0.8.0 or earlier, keyed by the plotline alone, moves to the key.
  */
-function restorePointForm(plotline: Plotline): PointForm | null {
+function restorePointForm(
+  projectId: string,
+  plotline: Plotline,
+): PointForm | null {
+  const key = pointFormKey(projectId, plotline.id);
+  const earlierKey = draftKey(plotline.id, "plot-point-form");
+  adoptDraft(key, (stored) => stored === earlierKey);
   return (
-    restoreDraftOf<PointForm>(pointFormKey(plotline.id), (draft) => {
+    restoreDraftOf<PointForm>(key, (draft) => {
       if (draft.id === null) return { id: null, values: emptyPoint };
       const point = plotline.plotPoints.find((p) => p.id === draft.id);
       return point && { id: point.id, values: pointValues(point) };
@@ -206,13 +218,13 @@ export default function PlotlineDetailPage() {
   // The open form's unsaved values are kept as a draft, so they outlive a
   // reload and the navigation that follows renaming the plotline.
   useStoredDraft(
-    plotline ? pointFormKey(plotline.id) : null,
+    plotline ? pointFormKey(project.id, plotline.id) : null,
     pointDraft,
     pointDirty,
   );
   const [pointRestored, markPointRestored] = useRestoredDraft(pointDirty);
   const leavePoint = useUnsavedChangesGuard(pointDirty, () => {
-    if (plotline) clearDraft(pointFormKey(plotline.id));
+    if (plotline) clearDraft(pointFormKey(project.id, plotline.id));
     setPointDraft(null);
   });
   const [pendingDelete, setPendingDelete] = useState<PlotPoint | null>(null);
@@ -242,7 +254,7 @@ export default function PlotlineDetailPage() {
       .then((loaded) => {
         if (stale) return;
         applyPlotline(loaded);
-        const restored = restorePointForm(loaded);
+        const restored = restorePointForm(project.id, loaded);
         if (restored) markPointRestored();
         setPointDraft(restored);
       })
@@ -260,7 +272,7 @@ export default function PlotlineDetailPage() {
     return () => {
       stale = true;
     };
-  }, [fetchPlotline, applyPlotline, attempt, markPointRestored]);
+  }, [fetchPlotline, applyPlotline, attempt, markPointRestored, project.id]);
 
   // Picker options; a list that fails to load leaves its picker empty.
   useEffect(() => {
@@ -337,6 +349,7 @@ export default function PlotlineDetailPage() {
   const handleDelete = async () => {
     if (!plotline) return;
     await api(`${base}/plotlines/${plotline.slug}`, { method: "DELETE" });
+    clearRecordDrafts([plotline.id]);
     router.push(`${base}/plotlines`);
   };
 

@@ -20,6 +20,7 @@ const CONFIG: TimelineConfig = {
   timelineLabelSuffix: null,
   timelineBeforeZeroPrefix: null,
   timelineBeforeZeroSuffix: null,
+  timelineZeroSide: "after",
 };
 
 const AGE_OF_SALT: Era = {
@@ -158,5 +159,41 @@ describe("EditTimelineEventSheet", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await answer("Discard");
     expect(onOpenChange.mock.calls).toEqual([[false]]);
+  });
+
+  it("removes the event's kept card edits when it is deleted", async () => {
+    window.localStorage.clear();
+    window.localStorage.setItem(
+      "loreum:section-draft:project-1/event-1/timeline-card",
+      JSON.stringify({ values: { name: "Saltmere founded" } }),
+    );
+    window.localStorage.setItem(
+      "loreum:section-draft:project-1/event-2/timeline-card",
+      JSON.stringify({ values: { name: "Another event" } }),
+    );
+    const onDeleted = vi.fn();
+    render(
+      <EditTimelineEventSheet
+        open
+        onOpenChange={() => {}}
+        projectSlug="reach"
+        event={FOUNDING}
+        onUpdated={() => {}}
+        onDeleted={onDeleted}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: 'Delete "Founding of Saltmere"?',
+    });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    });
+
+    expect(onDeleted.mock.calls).toEqual([["event-1"]]);
+    expect(Object.keys({ ...window.localStorage })).toEqual([
+      "loreum:section-draft:project-1/event-2/timeline-card",
+    ]);
   });
 });

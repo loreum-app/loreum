@@ -534,6 +534,29 @@ describe("Public wiki (integration)", () => {
         suffix: " ABY",
         beforeZeroPrefix: null,
         beforeZeroSuffix: " BBY",
+        zeroSide: "after",
+      });
+    });
+
+    it("reports which side of zero the world labels year 0 on", async () => {
+      const project = await seedWorld("PUBLIC");
+      await prisma.project.update({
+        where: { id: project.id },
+        data: {
+          timelineMode: "custom",
+          timelineLabelSuffix: " ABY",
+          timelineBeforeZeroSuffix: " BBY",
+          timelineZeroSide: "before",
+        },
+      });
+      const res = await get("/worlds/ashen-reach").expect(200);
+      expect(res.body.calendar).toEqual({
+        mode: "custom",
+        prefix: null,
+        suffix: " ABY",
+        beforeZeroPrefix: null,
+        beforeZeroSuffix: " BBY",
+        zeroSide: "before",
       });
     });
 

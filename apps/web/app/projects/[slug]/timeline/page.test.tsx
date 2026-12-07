@@ -25,6 +25,7 @@ const config: TimelineConfig = {
   timelineLabelSuffix: null,
   timelineBeforeZeroPrefix: null,
   timelineBeforeZeroSuffix: null,
+  timelineZeroSide: "after",
 };
 
 const bellRings: TimelineEvent = {

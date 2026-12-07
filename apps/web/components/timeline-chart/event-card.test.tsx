@@ -26,6 +26,7 @@ const CALENDAR: ChartCalendar = {
     timelineLabelSuffix: null,
     timelineBeforeZeroPrefix: null,
     timelineBeforeZeroSuffix: null,
+    timelineZeroSide: "after",
   },
 };
 
@@ -447,6 +448,7 @@ describe("EventCard involved entities", () => {
           timelineLabelSuffix: null,
           timelineBeforeZeroPrefix: null,
           timelineBeforeZeroSuffix: null,
+          timelineZeroSide: "after",
         })}
         eras={[]}
         projectSlug="galaxy"

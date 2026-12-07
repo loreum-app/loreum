@@ -1,22 +1,57 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { SignOutDialog } from "@/components/sign-out-dialog";
 import { AuthProvider, useAuth } from "./auth-context";
 
-function LogoutButton() {
-  const { logout } = useAuth();
-  return <button onClick={() => void logout()}>Sign out</button>;
+function SignedInAs() {
+  const { user, loading, logout } = useAuth();
+  if (loading) return null;
+  return (
+    <>
+      <p>{user ? `Signed in as ${user.email}` : "Signed out"}</p>
+      <button onClick={() => void logout()}>Sign out of Loreum</button>
+    </>
+  );
+}
+
+const fetchMock = vi.fn(async (url: string) =>
+  url.endsWith("/auth/me")
+    ? Response.json({ id: "u1", email: "a@b.c", username: "a", roles: [] })
+    : new Response(null, { status: 204 }),
+);
+
+function logoutRequests(): string[] {
+  return fetchMock.mock.calls
+    .map(([url]) => url)
+    .filter((url) => url.endsWith("/auth/logout"));
+}
+
+function storeDrafts() {
+  window.localStorage.setItem(
+    "loreum:section-draft:entity-1/secrets",
+    JSON.stringify({ values: { secrets: "Vader is his father" } }),
+  );
+  window.localStorage.setItem(
+    "loreum:scene-draft:scene-1",
+    JSON.stringify({ text: "Unsaved scene", baseHash: "h", at: "t" }),
+  );
+  window.localStorage.setItem("loreum-theme", "dark");
+}
+
+async function renderSignedIn() {
+  render(
+    <AuthProvider>
+      <SignedInAs />
+      <SignOutDialog />
+    </AuthProvider>,
+  );
+  await screen.findByText("Signed in as a@b.c");
 }
 
 beforeEach(() => {
   window.localStorage.clear();
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) =>
-      url.endsWith("/auth/me")
-        ? Response.json({ id: "u1", email: "a@b.c", username: "a", roles: [] })
-        : new Response(null, { status: 204 }),
-    ),
-  );
+  fetchMock.mockClear();
+  vi.stubGlobal("fetch", fetchMock);
 });
 
 afterEach(() => {
@@ -24,26 +59,99 @@ afterEach(() => {
 });
 
 describe("signing out", () => {
-  it("removes the unsaved drafts this browser kept, and leaves other settings", async () => {
-    window.localStorage.setItem(
-      "loreum:section-draft:entity-1/secrets",
-      JSON.stringify({ values: { secrets: "Vader is his father" } }),
+  it("asks first when drafts hold unsaved changes", async () => {
+    storeDrafts();
+    await renderSignedIn();
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign out of Loreum" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent(
+      "You have unsaved changes in 2 places. Signing out discards them.",
     );
-    window.localStorage.setItem(
+    expect(logoutRequests()).toEqual([]);
+  });
+
+  it("keeps the drafts and the session when the question is cancelled", async () => {
+    storeDrafts();
+    await renderSignedIn();
+    fireEvent.click(screen.getByRole("button", { name: "Sign out of Loreum" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText("Signed in as a@b.c")).toBeInTheDocument();
+    expect(logoutRequests()).toEqual([]);
+    expect(Object.keys({ ...window.localStorage }).sort()).toEqual([
+      "loreum-theme",
       "loreum:scene-draft:scene-1",
-      JSON.stringify({ text: "Unsaved scene", baseHash: "h", at: "t" }),
-    );
+      "loreum:section-draft:entity-1/secrets",
+    ]);
+  });
+
+  /** The session and every draft are as they were before signing out. */
+  function expectStillSignedInWithDrafts() {
+    expect(screen.getByText("Signed in as a@b.c")).toBeInTheDocument();
+    expect(logoutRequests()).toEqual([]);
+    expect(Object.keys({ ...window.localStorage }).sort()).toEqual([
+      "loreum-theme",
+      "loreum:scene-draft:scene-1",
+      "loreum:section-draft:entity-1/secrets",
+    ]);
+  }
+
+  it("keeps the drafts and the session when Escape closes the question", async () => {
+    storeDrafts();
+    await renderSignedIn();
+    fireEvent.click(screen.getByRole("button", { name: "Sign out of Loreum" }));
+
+    fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Escape" });
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expectStillSignedInWithDrafts();
+  });
+
+  it("keeps the drafts and the session when a click outside closes the question", async () => {
+    storeDrafts();
+    await renderSignedIn();
+    fireEvent.click(screen.getByRole("button", { name: "Sign out of Loreum" }));
+    await screen.findByRole("dialog");
+
+    // The modal's backdrop covers the page, so a click outside lands on it.
+    const outside = document.querySelector<HTMLElement>(
+      '[data-slot="dialog-overlay"]',
+    )!;
+    fireEvent.pointerDown(outside);
+    fireEvent.mouseDown(outside);
+    fireEvent.pointerUp(outside);
+    fireEvent.mouseUp(outside);
+    fireEvent.click(outside);
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expectStillSignedInWithDrafts();
+  });
+
+  it("removes the drafts and signs out once confirmed, and leaves other settings", async () => {
+    storeDrafts();
+    await renderSignedIn();
+    fireEvent.click(screen.getByRole("button", { name: "Sign out of Loreum" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+
+    expect(await screen.findByText("Signed out")).toBeInTheDocument();
+    expect(logoutRequests()).toHaveLength(1);
+    expect(Object.keys({ ...window.localStorage })).toEqual(["loreum-theme"]);
+  });
+
+  it("signs out at once without asking when there are no drafts", async () => {
     window.localStorage.setItem("loreum-theme", "dark");
-    render(
-      <AuthProvider>
-        <LogoutButton />
-      </AuthProvider>,
-    );
+    await renderSignedIn();
 
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign out of Loreum" }));
 
-    await waitFor(() =>
-      expect(Object.keys({ ...window.localStorage })).toEqual(["loreum-theme"]),
-    );
+    expect(await screen.findByText("Signed out")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(logoutRequests()).toHaveLength(1);
+    expect(Object.keys({ ...window.localStorage })).toEqual(["loreum-theme"]);
   });
 });

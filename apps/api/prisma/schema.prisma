@@ -192,6 +192,9 @@ model Project {
   /// by their absolute value with these instead, e.g. "19 BBY" for -19.
   timelineBeforeZeroPrefix String?
   timelineBeforeZeroSuffix String?
+  /// Custom calendars only: which side of zero the value 0 is labeled on when
+  /// before-zero labels are set, "before" ("0 BBY") or "after" ("0 ABY").
+  timelineZeroSide         String  @default("after")
 
   creditKind WorldCreditKind @default(NONE)
   /// Set only when creditKind is CUSTOM.

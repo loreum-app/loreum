@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## [0.8.1] - 2026-12-06
+
+Custom calendars can count year 0 on the before side, and editing warns about secret names and unsaved changes.
+
+### Timeline
+
+- Custom calendars can count year 0 before zero, so it reads as 0 BBY.
+
+### Editing
+
+- The other names editor notes when an old address still leads to the page of an entity with a secret name.
+- Signing out asks first when unsaved changes would be discarded.
+
 ## [0.8.0] - 2026-12-04
 
 AI clients use one write tool per kind of record and one delete tool, and changes that collide with other work are retried automatically.

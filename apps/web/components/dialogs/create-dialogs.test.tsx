@@ -29,6 +29,7 @@ const CONFIG: TimelineConfig = {
   timelineLabelSuffix: null,
   timelineBeforeZeroPrefix: null,
   timelineBeforeZeroSuffix: null,
+  timelineZeroSide: "after",
 };
 
 interface DialogProps {

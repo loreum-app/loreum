@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { api, ApiError } from "@/lib/api";
+import { clearRecordDrafts } from "@/lib/drafts";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
@@ -184,6 +185,7 @@ export function EditTimelineEventSheet({
     await api(`/projects/${projectSlug}/timeline/${event.id}`, {
       method: "DELETE",
     });
+    clearRecordDrafts([event.id]);
     onDeleted(event.id);
     onOpenChange(false);
   };

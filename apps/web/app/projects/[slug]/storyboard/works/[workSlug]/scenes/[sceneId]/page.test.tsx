@@ -1,0 +1,126 @@
+import { act, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Editor } from "@tiptap/core";
+import type { Project } from "@loreum/types";
+import { api } from "@/lib/api";
+import { readDraft } from "@/lib/manuscript-draft";
+import { ProjectProvider } from "@/lib/project-context";
+import WriteScenePage from "./page";
+
+const params = {
+  slug: "reach",
+  workSlug: "the-drowned-bell",
+  sceneId: "scene-1",
+};
+
+vi.mock("next/navigation", () => ({
+  useParams: () => params,
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () =>
+    "/projects/reach/storyboard/works/the-drowned-bell/scenes/scene-1",
+}));
+
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  api: vi.fn(),
+}));
+
+const SAVED_TEXT = "The bell rang at low water.";
+
+const scene = {
+  id: "scene-1",
+  title: "The Bell",
+  description: null,
+  draftStatus: "DRAFT",
+  wordCount: 6,
+  characters: [],
+  content: SAVED_TEXT,
+  contentHash: "hash-1",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+  chapter: {
+    id: "chapter-1",
+    title: "Low Water",
+    sequenceNumber: 1,
+    work: { id: "work-1", title: "The Drowned Bell", slug: "the-drowned-bell" },
+  },
+  previousScene: null,
+  nextScene: null,
+};
+
+const project: Project = {
+  id: "project-1",
+  name: "Reach",
+  slug: "reach",
+  description: null,
+  visibility: "PRIVATE",
+  ownerId: "user-1",
+  creditKind: "NONE",
+  creditName: null,
+  creditUrl: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+};
+
+beforeEach(() => {
+  window.localStorage.clear();
+  vi.mocked(api).mockReset();
+  vi.mocked(api).mockImplementation(((url: string) =>
+    Promise.resolve(
+      url === "/projects/reach/storyboard/scenes/scene-1" ? scene : {},
+    )) as typeof api);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+async function renderManuscript(): Promise<Editor> {
+  render(
+    <ProjectProvider value={{ project, setProject: () => {} }}>
+      <WriteScenePage />
+    </ProjectProvider>,
+  );
+  const box = await screen.findByRole("textbox", {
+    name: "Manuscript of The Bell",
+  });
+  const editor = (box as HTMLElement & { editor?: Editor }).editor;
+  if (!editor) throw new Error("The editor has not mounted");
+  return editor;
+}
+
+/** Types `text` and waits out the pause before the editor keeps it. */
+function write(editor: Editor, text: string) {
+  act(() => {
+    editor.commands.setContent(text);
+  });
+  act(() => {
+    vi.advanceTimersByTime(400);
+  });
+}
+
+describe("writing a scene", () => {
+  it("keeps unsaved text in this browser with the scene's project", async () => {
+    const editor = await renderManuscript();
+    vi.useFakeTimers();
+
+    write(editor, "The bell rang at high water.");
+
+    expect(readDraft("scene-1")).toEqual({
+      text: "The bell rang at high water.",
+      baseHash: "hash-1",
+      at: expect.any(String),
+      projectId: "project-1",
+    });
+  });
+
+  it("forgets the kept text once the text is edited back to the saved text", async () => {
+    const editor = await renderManuscript();
+    vi.useFakeTimers();
+    write(editor, "The bell rang at high water.");
+
+    write(editor, SAVED_TEXT);
+
+    expect(readDraft("scene-1")).toBeNull();
+    expect(window.localStorage.length).toBe(0);
+  });
+});

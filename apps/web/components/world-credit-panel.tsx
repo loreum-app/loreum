@@ -23,6 +23,7 @@ import {
   clearDraft,
   draftKey,
   restoreDraft,
+  sameValues,
   useRestoredDraft,
   useStoredDraft,
 } from "@/lib/drafts";
@@ -34,18 +35,39 @@ import { WorldByline } from "@/components/world-byline";
 
 const CREDIT_KINDS = Object.keys(CREDIT_LABELS) as WorldCreditKind[];
 
+/** The credit form's inputs, as typed. */
+interface CreditFields {
+  kind: WorldCreditKind;
+  name: string;
+  url: string;
+}
+
+/** The credit the fields save; a name and link apply only to CUSTOM. */
+function creditRequest({ kind, name, url }: CreditFields): WorldCreditSetting {
+  return {
+    kind,
+    name: kind === "CUSTOM" ? name.trim() || null : null,
+    url: kind === "CUSTOM" ? url.trim() || null : null,
+  };
+}
+
+function sameCredit(fields: CreditFields, saved: CreditFields): boolean {
+  return sameValues(creditRequest(fields), creditRequest(saved));
+}
+
 /** Who the world's public pages credit. Saved separately from the details form. */
 export function WorldCreditPanel() {
   const { project, setProject } = useProject();
   // Unsaved fields are kept as a draft, so they outlive a reload and the
   // navigation that follows renaming the project.
   const storageKey = draftKey(project.id, "world-credit");
+  const savedFields: CreditFields = {
+    kind: project.creditKind,
+    name: project.creditName ?? "",
+    url: project.creditUrl ?? "",
+  };
   const [restored] = useState(() =>
-    restoreDraft(storageKey, {
-      kind: project.creditKind,
-      name: project.creditName ?? "",
-      url: project.creditUrl ?? "",
-    }),
+    restoreDraft(storageKey, savedFields, sameCredit),
   );
   const [kind, setKind] = useState<WorldCreditKind>(
     CREDIT_KINDS.find((k) => k === restored?.kind) ?? project.creditKind,
@@ -64,15 +86,8 @@ export function WorldCreditPanel() {
       .catch(() => setProfileError(true));
   }, []);
 
-  const request: WorldCreditSetting = {
-    kind,
-    name: kind === "CUSTOM" ? name.trim() || null : null,
-    url: kind === "CUSTOM" ? url.trim() || null : null,
-  };
-  const dirty =
-    request.kind !== project.creditKind ||
-    request.name !== project.creditName ||
-    request.url !== project.creditUrl;
+  const request = creditRequest({ kind, name, url });
+  const dirty = !sameCredit({ kind, name, url }, savedFields);
   useStoredDraft(storageKey, { kind, name, url }, dirty);
   const [showRestored] = useRestoredDraft(dirty, restored !== undefined);
   useUnsavedChangesGuard(dirty, () => {
