@@ -39,6 +39,8 @@ function chartRange(
   rows: SideRow[],
   world: { start: number | null; end: number | null },
 ): { min: number; max: number } {
+  // `!= null` also covers a missing value: an overview cached from an API
+  // older than the range fields has no start or end at all.
   const positions = rows
     .flatMap((row) => [row.period.start, row.period.end])
     .filter((value): value is number => value !== null);
@@ -48,11 +50,11 @@ function chartRange(
   const openStart = rows.some((row) => row.period.start === null);
   const openEnd = rows.some((row) => row.period.end === null);
   const min =
-    world.start !== null
+    world.start != null
       ? Math.min(dataMin, world.start)
       : dataMin - (openStart ? room : 0);
   const max =
-    world.end !== null
+    world.end != null
       ? Math.max(dataMax, world.end)
       : dataMax + (openEnd ? room : 0);
   return min === max ? { min: min - 1, max: max + 1 } : { min, max };

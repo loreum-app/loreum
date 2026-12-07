@@ -206,6 +206,35 @@ describe("RelationshipChart", () => {
     ]);
   });
 
+  it("treats a world range missing from the overview as unset", () => {
+    // An overview cached from an API older than the range fields has no
+    // start or end at all.
+    const config = {
+      ...starWars(),
+      timelineStart: undefined,
+      timelineEnd: undefined,
+    } as unknown as TimelineConfig;
+    const { container } = render(
+      <RelationshipChart
+        worldSlug="star-wars"
+        rows={[membership, son]}
+        config={config}
+      />,
+    );
+
+    expect(tickLabels(container)).toEqual([
+      "15 BBY",
+      "10 BBY",
+      "5 BBY",
+      "0 BBY",
+      "5 ABY",
+    ]);
+    expect(barEdges(container)).toEqual([
+      { left: 0, right: expect.closeTo(90.909, 2) },
+      { left: expect.closeTo(75.099, 2), right: 100 },
+    ]);
+  });
+
   it("labels a standard calendar's axis with years", () => {
     const standard: TimelineConfig = {
       timelineMode: "standard",
