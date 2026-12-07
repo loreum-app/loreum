@@ -633,7 +633,7 @@ export class AuditLedgerService {
     entries: T[],
   ): Promise<Array<T & EntryDescription>> {
     if (entries.length === 0) return [];
-    const [builtIn, itemTypes] = await Promise.all([
+    const [builtIn, itemTypes, project] = await Promise.all([
       this.prisma.entityFieldSchema.findMany({
         where: { projectId },
         select: { entityType: true, fieldSchema: true },
@@ -641,6 +641,10 @@ export class AuditLedgerService {
       this.prisma.itemType.findMany({
         where: { projectId },
         select: { id: true, fieldSchema: true },
+      }),
+      this.prisma.project.findUniqueOrThrow({
+        where: { id: projectId },
+        select: { usePronouns: true },
       }),
     ]);
     const fieldSchemas = new Map<string, FieldDefinition[]>([
@@ -663,6 +667,7 @@ export class AuditLedgerService {
     const context: DescribeContext = {
       fieldSchemas,
       entityNames: new Map(entities.map((e) => [e.id, e.name])),
+      usePronouns: project.usePronouns,
     };
     return entries.map((entry) => ({
       ...entry,

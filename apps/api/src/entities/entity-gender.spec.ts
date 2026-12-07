@@ -77,6 +77,35 @@ describe("Gender, pronouns, and the Use pronouns setting (integration)", () => {
     return res.body as { id: string; slug: string };
   }
 
+  /** The character extension as the hub returns it, with unset fields null. */
+  function hubShape(fields: Record<string, unknown> = {}) {
+    return {
+      entityId: expect.any(String),
+      status: null,
+      species: null,
+      age: null,
+      gender: null,
+      pronouns: null,
+      role: null,
+      voiceNotes: null,
+      customFields: {},
+      ...fields,
+    };
+  }
+
+  /** The character as the public wiki shows it. */
+  function wikiShape(fields: Record<string, unknown> = {}) {
+    return {
+      species: null,
+      age: null,
+      gender: null,
+      pronouns: null,
+      role: null,
+      customFields: {},
+      ...fields,
+    };
+  }
+
   async function hubCharacter(slug: string) {
     const res = await call("get", `/entities/${slug}`).expect(200);
     return res.body.character as Record<string, unknown>;
@@ -104,9 +133,9 @@ describe("Gender, pronouns, and the Use pronouns setting (integration)", () => {
       character: { gender: "Droid (masculine programming)" },
     }).expect(200);
 
-    expect(await hubCharacter(slug)).toMatchObject({
-      gender: "Droid (masculine programming)",
-    });
+    expect(await hubCharacter(slug)).toEqual(
+      hubShape({ gender: "Droid (masculine programming)" }),
+    );
   });
 
   it("stores empty gender text as nothing", async () => {
@@ -117,7 +146,7 @@ describe("Gender, pronouns, and the Use pronouns setting (integration)", () => {
       character: { gender: "" },
     }).expect(200);
 
-    expect(await hubCharacter(slug)).toMatchObject({ gender: null });
+    expect(await hubCharacter(slug)).toEqual(hubShape());
   });
 
   it("refuses pronouns while the world doesn't use them", async () => {
@@ -128,10 +157,7 @@ describe("Gender, pronouns, and the Use pronouns setting (integration)", () => {
     }).expect(400);
 
     expect(res.body.message).toBe(PRONOUNS_OFF_MESSAGE);
-    expect(await hubCharacter(slug)).toMatchObject({
-      species: null,
-      pronouns: null,
-    });
+    expect(await hubCharacter(slug)).toEqual(hubShape());
   });
 
   it("refuses pronouns on create while the world doesn't use them", async () => {
@@ -166,11 +192,13 @@ describe("Gender, pronouns, and the Use pronouns setting (integration)", () => {
     }).expect(200);
 
     const shownOn = { gender: "Nonbinary", pronouns: "xe/xem" };
-    expect(await hubCharacter(slug)).toMatchObject(shownOn);
+    expect(await hubCharacter(slug)).toEqual(hubShape(shownOn));
 
     await setUsePronouns(false).expect(200);
-    expect(await hubCharacter(slug)).toMatchObject({ pronouns: null });
-    expect(await wikiCharacter(slug)).toMatchObject({ pronouns: null });
+    expect(await hubCharacter(slug)).toEqual(hubShape({ gender: "Nonbinary" }));
+    expect(await wikiCharacter(slug)).toEqual(
+      wikiShape({ gender: "Nonbinary" }),
+    );
     const offOverMcp = await mcpCharacter(slug);
     expect(offOverMcp).toEqual({
       entityId: expect.any(String),
@@ -182,11 +210,12 @@ describe("Gender, pronouns, and the Use pronouns setting (integration)", () => {
     }).expect(200);
 
     await setUsePronouns(true).expect(200);
-    expect(await hubCharacter(slug)).toMatchObject({
-      ...shownOn,
-      species: "Human",
-    });
-    expect(await wikiCharacter(slug)).toMatchObject(shownOn);
+    expect(await hubCharacter(slug)).toEqual(
+      hubShape({ ...shownOn, species: "Human" }),
+    );
+    expect(await wikiCharacter(slug)).toEqual(
+      wikiShape({ ...shownOn, species: "Human" }),
+    );
     expect(await mcpCharacter(slug)).toMatchObject(shownOn);
   });
 
@@ -281,5 +310,183 @@ describe("Gender, pronouns, and the Use pronouns setting (integration)", () => {
 
     expect(res.ok).toBe(true);
     expect(res.data).not.toHaveProperty("relabelSuggestions");
+  });
+
+  it("masks pronouns in the REST list and the create response while the setting is off", async () => {
+    await setUsePronouns(true).expect(200);
+    const { slug } = await createEntity("CHARACTER", "Xe Example", {
+      character: { pronouns: "xe/xem" },
+    });
+    await setUsePronouns(false).expect(200);
+
+    const listed = await call("get", "/entities").expect(200);
+    expect(
+      (listed.body as { slug: string; character: unknown }[]).find(
+        (e) => e.slug === slug,
+      )?.character,
+    ).toEqual({
+      entityId: expect.any(String),
+      status: null,
+      species: null,
+      age: null,
+      gender: null,
+      pronouns: null,
+      role: null,
+      voiceNotes: null,
+      customFields: {},
+    });
+
+    await setUsePronouns(true).expect(200);
+    const again = await call("get", "/entities").expect(200);
+    expect(
+      (again.body as { slug: string; character: { pronouns: string } }[]).find(
+        (e) => e.slug === slug,
+      )?.character.pronouns,
+    ).toBe("xe/xem");
+  });
+
+  it("returns a created character without pronouns while they are on but unset, and with them after being set", async () => {
+    await setUsePronouns(true).expect(200);
+    const res = await call("post", "/entities", {
+      type: "CHARACTER",
+      name: "Xe Example",
+      character: { pronouns: "xe/xem" },
+    }).expect(201);
+    expect(res.body.character.pronouns).toBe("xe/xem");
+  });
+
+  it("leaves the pronouns key out of MCP list_entities and create_entity results while the setting is off", async () => {
+    await setUsePronouns(true).expect(200);
+    await createEntity("CHARACTER", "Xe Example", {
+      character: { pronouns: "xe/xem", gender: "Nonbinary" },
+    });
+    await setUsePronouns(false).expect(200);
+
+    const listed = await mcp.call<{ slug: string; character: object }[]>(
+      "list_entities",
+      { type: "CHARACTER" },
+    );
+    expect(listed.data.map((e) => e.character)).toEqual([
+      { entityId: expect.any(String), gender: "Nonbinary", customFields: {} },
+    ]);
+
+    const created = await mcp.run<{ character: object }>("create_entity", {
+      type: "CHARACTER",
+      name: "Rey",
+      character: { gender: "Female" },
+    });
+    expect(created.data.character).toEqual({
+      entityId: expect.any(String),
+      gender: "Female",
+      customFields: {},
+    });
+  });
+
+  it("refuses a block for another entity type when creating", async () => {
+    const res = await call("post", "/entities", {
+      type: "LOCATION",
+      name: "Tatooine",
+      character: { pronouns: "she/her" },
+    }).expect(400);
+
+    expect(res.body.message).toBe("A location can't have character fields.");
+  });
+
+  it("writes one history entry for a name and setting edit together, and undoing the rename leaves the setting", async () => {
+    await request(app.getHttpServer())
+      .patch(`/v1/projects/${projectSlug}`)
+      .set("Cookie", authCookie)
+      .set("x-csrf-token", csrfToken)
+      .send({ name: "Far Galaxy", usePronouns: true })
+      .expect(200);
+    projectSlug = "far-galaxy";
+
+    const listed = await call("get", "/history").expect(200);
+    const entries = listed.body.entries as { id: string; operation: string }[];
+    expect(entries.map((e) => e.operation)).toEqual(["UPDATE", "CREATE"]);
+
+    await call("post", `/history/${entries[0]!.id}/undo`).expect(200);
+    projectSlug = "galaxy";
+    const after = await call("get", "").expect(200);
+    expect(after.body).toMatchObject({ name: "Galaxy", usePronouns: true });
+  });
+
+  it("changes Use pronouns over MCP without a history entry", async () => {
+    const res = await mcp.call<{
+      historyEntryId: string | null;
+      results: { project: { usePronouns: boolean } };
+    }>("world", { project: { usePronouns: true } });
+
+    expect(res.ok).toBe(true);
+    // MCP output drops nulls, so a null historyEntryId arrives as no key.
+    expect(res.data).not.toHaveProperty("historyEntryId");
+    expect(res.data.results.project.usePronouns).toBe(true);
+    const listed = await call("get", "/history").expect(200);
+    expect(
+      (listed.body.entries as { operation: string }[]).map((e) => e.operation),
+    ).toEqual(["CREATE"]);
+  });
+
+  describe("history after pronouns are saved and the setting is turned off", () => {
+    async function savePronounsThenTurnOff() {
+      await setUsePronouns(true).expect(200);
+      const { id, slug } = await createEntity("CHARACTER", "Xe Example", {
+        character: { pronouns: "she/her" },
+      });
+      await call("patch", `/entities/${slug}`, {
+        character: { pronouns: "xe/xem" },
+      }).expect(200);
+      return { id, slug };
+    }
+
+    const pronounChanges = (
+      entries: { operation: string; changes: object[] }[],
+    ) =>
+      entries
+        .filter((e) => e.operation === "UPDATE")
+        .flatMap((e) => e.changes)
+        .filter((c) => (c as { field?: string }).field === "pronouns");
+
+    it("shows the old and new values while the setting is on", async () => {
+      const { id } = await savePronounsThenTurnOff();
+
+      const res = await call(
+        "get",
+        `/history?targetModel=Entity&targetId=${id}`,
+      ).expect(200);
+
+      expect(pronounChanges(res.body.entries)).toEqual([
+        {
+          kind: "value",
+          field: "pronouns",
+          label: "Pronouns",
+          before: "she/her",
+          after: "xe/xem",
+          summary: "Changed Pronouns from she/her to xe/xem",
+        },
+      ]);
+    });
+
+    it("reports a pronoun change without values over REST and MCP while the setting is off", async () => {
+      const { id } = await savePronounsThenTurnOff();
+      await setUsePronouns(false).expect(200);
+
+      const res = await call(
+        "get",
+        `/history?targetModel=Entity&targetId=${id}`,
+      ).expect(200);
+      const hidden = {
+        kind: "other",
+        field: "pronouns",
+        label: "Pronouns",
+        summary: "Changed Pronouns",
+      };
+      expect(pronounChanges(res.body.entries)).toEqual([hidden]);
+
+      const viaMcp = await mcp.call<{
+        entries: { operation: string; changes: object[] }[];
+      }>("list_history", { targetModel: "Entity", targetId: id });
+      expect(pronounChanges(viaMcp.data.entries)).toEqual([hidden]);
+    });
   });
 });

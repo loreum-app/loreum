@@ -284,8 +284,14 @@ export class EntitiesService {
   }
 
   /** Refuses type-specific fields that belong to another entity type. */
-  private assertFieldsMatchType(type: EntityType, dto: UpdateEntityDto) {
-    const keys: [keyof UpdateEntityDto, EntityType][] = [
+  private assertFieldsMatchType(
+    type: EntityType,
+    dto: CreateEntityDto | UpdateEntityDto,
+  ) {
+    const keys: [
+      "character" | "location" | "organization" | "item",
+      EntityType,
+    ][] = [
       ["character", "CHARACTER"],
       ["location", "LOCATION"],
       ["organization", "ORGANIZATION"],
@@ -438,6 +444,7 @@ export class EntitiesService {
   }
 
   async create(projectId: string, dto: CreateEntityDto, audit?: AuditContext) {
+    this.assertFieldsMatchType(dto.type, dto);
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       await this.assertReferences(tx, projectId, dto);
       await this.assertNameAvailable(

@@ -30,6 +30,8 @@ export interface DescribeContext {
   fieldSchemas: ReadonlyMap<string, FieldDefinition[]>;
   /** Entity names by id, for entity_ref custom field values. */
   entityNames: ReadonlyMap<string, string>;
+  /** The world's "Use pronouns" setting; while off, pronoun values are not reported. */
+  usePronouns: boolean;
 }
 
 export interface EntryDescription {
@@ -712,6 +714,18 @@ function diffField(
   context: DescribeContext,
 ): Found[] {
   if (!spec) return diffUnknown(key, humanize(key), before[key], after[key]);
+  if (key === "pronouns" && !context.usePronouns) {
+    return [
+      {
+        change: {
+          kind: "other",
+          field: key,
+          label: "Pronouns",
+          summary: "Changed Pronouns",
+        },
+      },
+    ];
+  }
   switch (spec.type) {
     case "hidden":
       return [];

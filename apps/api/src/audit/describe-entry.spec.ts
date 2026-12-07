@@ -10,6 +10,7 @@ import {
 const noContext: DescribeContext = {
   fieldSchemas: new Map(),
   entityNames: new Map(),
+  usePronouns: true,
 };
 
 const ostin = {
@@ -514,6 +515,7 @@ describe("describeEntry", () => {
     const context: DescribeContext = {
       fieldSchemas: new Map([["CHARACTER", schema]]),
       entityNames: new Map([["e-vell", "Mother Vell"]]),
+      usePronouns: true,
     };
 
     it("uses the schema's labels, entity names, and units", () => {
