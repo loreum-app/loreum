@@ -138,9 +138,9 @@ export function RelationshipFields({
   const [prefill, setPrefill] = useState<string | null>(() =>
     mirror ? draft.targetLabel : null,
   );
-  // The label as of the last pick or blur, so a blur without changes does
-  // not pre-fill anything.
-  const committedLabel = useRef(draft.label);
+  // Whether the author typed in the label since it was last picked or left,
+  // so leaving a label without typing in it does not pre-fill anything.
+  const labelTyped = useRef(false);
 
   const sourceGender = source?.gender ?? null;
   const targetGender = target?.gender ?? null;
@@ -151,14 +151,13 @@ export function RelationshipFields({
       draft.targetLabel;
 
   const commitLabel = (label: string, picked: boolean) => {
+    labelTyped.current = false;
     const suggestion = suggestLabels(label, sourceGender, targetGender);
     if (!suggestion) {
-      committedLabel.current = label;
       onChange({ label });
       return;
     }
     const committed = picked ? suggestion.label : label;
-    committedLabel.current = committed;
     if (targetFollows) {
       setPrefill(suggestion.targetLabel);
       setMirror(false);
@@ -172,7 +171,10 @@ export function RelationshipFields({
     const label = event.target.value;
     if (pickedSuggestion(event)) {
       commitLabel(label, true);
-    } else if (mirror && targetFollows) {
+      return;
+    }
+    labelTyped.current = true;
+    if (mirror && targetFollows) {
       setPrefill(label);
       onChange({ label, targetLabel: label });
     } else {
@@ -193,7 +195,7 @@ export function RelationshipFields({
     const fromOrganization = source?.type === "ORGANIZATION";
     const label = fromOrganization ? HAS_MEMBER_LABEL : MEMBER_LABEL;
     const targetLabel = fromOrganization ? MEMBER_LABEL : HAS_MEMBER_LABEL;
-    committedLabel.current = label;
+    labelTyped.current = false;
     setPrefill(targetLabel);
     setMirror(false);
     onChange({ kind: "membership", label, targetLabel });
@@ -223,7 +225,7 @@ export function RelationshipFields({
           value={draft.label}
           onChange={changeLabel}
           onBlur={() => {
-            if (draft.label !== committedLabel.current) {
+            if (labelTyped.current) {
               commitLabel(draft.label, false);
             }
           }}

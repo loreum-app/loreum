@@ -124,6 +124,33 @@ describe("RelationshipFields", () => {
     expect(otherSideInput()).toHaveValue("Son of");
   });
 
+  it("pre-fills again on blur after the author clears both labels and types the same pair word", () => {
+    render(<Fields source={VADER} target={LEIA} />);
+    pick(labelInput(), "Father of");
+    type(labelInput(), "");
+    fireEvent.change(otherSideInput(), { target: { value: "" } });
+
+    type(labelInput(), "Father of");
+    fireEvent.blur(labelInput());
+
+    expect(otherSideInput()).toHaveValue("Daughter of");
+  });
+
+  it("leaving an unchanged label does not pre-fill the other side", () => {
+    render(
+      <Fields
+        source={VADER}
+        target={LEIA}
+        initial={{ ...EMPTY, label: "Father of" }}
+      />,
+    );
+
+    fireEvent.focus(labelInput());
+    fireEvent.blur(labelInput());
+
+    expect(otherSideInput()).toHaveValue("");
+  });
+
   it("keeps the other side in step while renaming a relationship whose labels matched, and says so", () => {
     render(
       <Fields
