@@ -131,7 +131,7 @@ export function Toolbar({
   };
 
   return (
-    <div className="border-b border-input">
+    <div className="border-b border-input-fill">
       <div
         role="toolbar"
         aria-label="Formatting"
@@ -294,7 +294,7 @@ export function Toolbar({
         <div
           role="toolbar"
           aria-label="Table"
-          className="flex flex-wrap items-center gap-0.5 border-t border-input px-1.5 py-1"
+          className="flex flex-wrap items-center gap-0.5 border-t border-input-fill px-1.5 py-1"
         >
           <TextButton
             onClick={run((e) => e.chain().focus().addRowAfter().run())}

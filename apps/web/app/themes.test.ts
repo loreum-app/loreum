@@ -85,6 +85,18 @@ function readRules(css: string): RulesBySelector {
   return rules;
 }
 
+/** The theme's own selectors for a mode: its base, then its dark overrides. */
+function themeSelectors(theme: ProjectTheme, mode: Mode): string[] {
+  const themed = `[data-project-theme="${theme}"]`;
+  return mode === "light"
+    ? [themed]
+    : [themed, `.dark${themed}`, `.dark ${themed}`];
+}
+
+function mergeRules(rules: RulesBySelector, selectors: string[]): Tokens {
+  return Object.assign({}, ...selectors.map((s) => rules.get(s) ?? {}));
+}
+
 /**
  * The tokens an element with data-project-theme={theme} resolves to: Loreum's
  * base, then the theme's base, then the theme's dark overrides. This mirrors
@@ -95,12 +107,8 @@ function tokensFor(
   theme: ProjectTheme,
   mode: Mode,
 ): Tokens {
-  const themed = `[data-project-theme="${theme}"]`;
-  const layers =
-    mode === "light"
-      ? [":root", themed]
-      : [":root", ".dark", themed, `.dark${themed}`, `.dark ${themed}`];
-  return Object.assign({}, ...layers.map((s) => rules.get(s) ?? {}));
+  const base = mode === "light" ? [":root"] : [":root", ".dark"];
+  return mergeRules(rules, [...base, ...themeSelectors(theme, mode)]);
 }
 
 function color(tokens: Tokens, name: string): Color {
@@ -186,6 +194,13 @@ function smallTextPairs(mode: Mode): [string, string][] {
     ["link", "background"],
     ["link", "card"],
     ["scrim-foreground", "scrim"],
+    // The lightbox's counter and caption (gallery-lightbox.tsx).
+    ["scrim-foreground/70", "scrim"],
+    ["scrim-foreground/85", "scrim"],
+    // The active sidebar item.
+    ["sidebar-accent-foreground", "sidebar-accent"],
+    // The primary button on hover (button.tsx).
+    ["primary-foreground", "primary/90"],
     // Word changes in history diffs (history-entry.tsx).
     ["diff-added-foreground", "diff-added"],
     ["diff-removed-foreground", "diff-removed"],
@@ -202,6 +217,8 @@ const FOCUS_SURFACES = ["background", "card", "popover"];
 // Inputs are drawn on page, card, and dialog surfaces, and on muted panels
 // (the move-to select in the delete-type dialog).
 const INPUT_SURFACES = ["background", "card", "popover", "muted"];
+// Switches are drawn in settings forms on the page, cards, and dialogs.
+const SWITCH_SURFACES = ["background", "card", "popover"];
 // Chart colors are icon and graphic colors, so they need 3:1 against cards.
 const CHART_TOKENS = ["chart-1", "chart-2", "chart-3", "chart-4", "chart-5"];
 
@@ -222,10 +239,13 @@ describe("project theme tokens", () => {
     ]);
   });
 
+  // Checks the theme's own blocks, without Loreum's :root and .dark, so a
+  // theme that leaves out a token fails instead of inheriting Loreum's value.
+  // Loreum's own blocks share their rules with :root and .dark.
   it.each(themeModes)(
     "defines every theme token for %s in %s mode",
     (theme, mode) => {
-      const tokens = tokensFor(rules, theme, mode);
+      const tokens = mergeRules(rules, themeSelectors(theme, mode));
       expect(THEME_TOKENS.filter((name) => !(name in tokens))).toEqual([]);
     },
   );
@@ -266,6 +286,17 @@ describe("project theme tokens", () => {
 
   it.each(bySurface(INPUT_SURFACES))(
     "keeps input borders visible on %s in %s %s mode (3:1)",
+    (surface, theme, mode) => {
+      expect(
+        checkPairs(tokensFor(rules, theme, mode), [["input", surface]], 3),
+      ).toEqual([]);
+    },
+  );
+
+  // The unchecked switch's track fill is too faint to mark the control, so
+  // switch.tsx outlines it in --input.
+  it.each(bySurface(SWITCH_SURFACES))(
+    "keeps the unchecked switch's outline visible on %s in %s %s mode (3:1)",
     (surface, theme, mode) => {
       expect(
         checkPairs(tokensFor(rules, theme, mode), [["input", surface]], 3),
