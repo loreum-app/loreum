@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "@/lib/api";
+import type { Project } from "@loreum/types";
+import { api, ApiError } from "@/lib/api";
 import { CustomTypesValueProvider } from "@/lib/custom-types-context";
+import { ProjectProvider } from "@/lib/project-context";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import { CreateApiKeyDialog } from "./create-api-key-dialog";
@@ -30,6 +32,21 @@ const CONFIG: TimelineConfig = {
   timelineBeforeZeroPrefix: null,
   timelineBeforeZeroSuffix: null,
   timelineZeroSide: "after",
+};
+
+const REACH: Project = {
+  id: "project-1",
+  name: "Reach",
+  slug: "reach",
+  description: null,
+  visibility: "PRIVATE",
+  ownerId: "user-1",
+  usePronouns: false,
+  creditKind: "CUSTOM",
+  creditName: "Ash",
+  creditUrl: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
 };
 
 interface DialogProps {
@@ -144,19 +161,21 @@ const DIALOGS: {
 function Page({ dialog }: { dialog: (props: DialogProps) => React.ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
-    <CustomTypesValueProvider
-      value={{
-        types: [],
-        error: null,
-        reload: vi.fn(),
-        upsert: vi.fn(),
-        remove: vi.fn(),
-      }}
-    >
-      <button onClick={() => setOpen(true)}>Open</button>
-      {dialog({ open, onOpenChange: setOpen })}
-      <UnsavedChangesDialog />
-    </CustomTypesValueProvider>
+    <ProjectProvider value={{ project: REACH, setProject: vi.fn() }}>
+      <CustomTypesValueProvider
+        value={{
+          types: [],
+          error: null,
+          reload: vi.fn(),
+          upsert: vi.fn(),
+          remove: vi.fn(),
+        }}
+      >
+        <button onClick={() => setOpen(true)}>Open</button>
+        {dialog({ open, onOpenChange: setOpen })}
+        <UnsavedChangesDialog />
+      </CustomTypesValueProvider>
+    </ProjectProvider>
   );
 }
 
@@ -179,6 +198,7 @@ async function answer(choice: "Stay" | "Discard") {
 }
 
 beforeEach(() => {
+  window.localStorage.clear();
   vi.mocked(api).mockReset();
   vi.mocked(api).mockImplementation(((url: string) =>
     Promise.resolve(
@@ -269,5 +289,125 @@ describe("creating from a dialog", () => {
     });
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("creating a relationship", () => {
+  const LEIA = {
+    id: "e-1",
+    name: "Leia",
+    slug: "leia",
+    type: "CHARACTER",
+    character: { gender: "Female" },
+  };
+  const REBELLION = {
+    id: "e-2",
+    name: "Rebel Alliance",
+    slug: "rebel-alliance",
+    type: "ORGANIZATION",
+    character: null,
+  };
+
+  /** Answers the dialog's reads; `create` answers its POST. */
+  function mockApi(create: () => Promise<unknown>) {
+    vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return create();
+      if (url.endsWith("/timeline-config")) return Promise.resolve(CONFIG);
+      if (url.endsWith("/entities")) return Promise.resolve([LEIA, REBELLION]);
+      return Promise.resolve([]);
+    }) as typeof api);
+  }
+
+  function postBodies(): unknown[] {
+    return vi
+      .mocked(api)
+      .mock.calls.filter(([, init]) => init?.method === "POST")
+      .map(([, init]) => JSON.parse(String(init?.body)));
+  }
+
+  function renderCreate(props: { initialKind?: "membership" } = {}) {
+    const onCreated = vi.fn();
+    render(
+      <ProjectProvider value={{ project: REACH, setProject: vi.fn() }}>
+        <CreateRelationshipDialog
+          open
+          onOpenChange={vi.fn()}
+          projectSlug="reach"
+          onCreated={onCreated}
+          initialSourceSlug="rebel-alliance"
+          initialTargetSlug="leia"
+          {...props}
+        />
+        <UnsavedChangesDialog />
+      </ProjectProvider>,
+    );
+    return { onCreated };
+  }
+
+  async function create() {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    });
+  }
+
+  it("turning membership on with the organization as the source puts the character first and sends both labels", async () => {
+    mockApi(() => Promise.resolve({ id: "rel-1" }));
+    const { onCreated } = renderCreate();
+    fireEvent.click(await screen.findByRole("switch", { name: "Membership" }));
+
+    expect(
+      screen.getByText("How Leia relates to Rebel Alliance."),
+    ).toBeInTheDocument();
+    await create();
+
+    expect(postBodies()).toEqual([
+      {
+        sourceEntitySlug: "leia",
+        targetEntitySlug: "rebel-alliance",
+        label: "Member of",
+        targetLabel: "Has member",
+        kind: "membership",
+        description: null,
+        start: null,
+        end: null,
+      },
+    ]);
+    expect(onCreated.mock.calls).toEqual([[{ id: "rel-1" }]]);
+  });
+
+  it("opening as a membership pre-fills the membership labels and puts the character first", async () => {
+    mockApi(() => Promise.resolve({ id: "rel-1" }));
+    renderCreate({ initialKind: "membership" });
+
+    expect(
+      await screen.findByRole("switch", { name: "Membership" }),
+    ).toBeChecked();
+    expect(
+      screen.getByText("How Leia relates to Rebel Alliance."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Label" })).toHaveValue(
+      "Member of",
+    );
+    expect(
+      screen.getByRole("combobox", { name: "Other side's label" }),
+    ).toHaveValue("Has member");
+  });
+
+  it("shows the API's refusal in the dialog", async () => {
+    const refusal = "The end can't be before the start.";
+    mockApi(() => Promise.reject(new ApiError(400, {}, refusal)));
+    const { onCreated } = renderCreate();
+    fireEvent.change(await screen.findByRole("combobox", { name: "Label" }), {
+      target: { value: "Ally of" },
+    });
+
+    await create();
+
+    expect(
+      within(
+        screen.getByRole("dialog", { name: "New relationship" }),
+      ).getByRole("alert"),
+    ).toHaveTextContent(refusal);
+    expect(onCreated).not.toHaveBeenCalled();
   });
 });

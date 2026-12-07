@@ -5,38 +5,25 @@ import { ArrowDown, ArrowUp, Lock, Plus, Trash2 } from "lucide-react";
 import { formerNameIsSecret } from "@loreum/references";
 import type {
   EntityName,
-  EntityNameBound,
   EntityNameInput,
-  EntityNameBoundInput,
   FormerSlug,
   TimelineEvent,
 } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@loreum/ui/select";
-import { api, ApiError } from "@/lib/api";
 import { namePeriod } from "@/lib/entity-names";
-import {
-  timelineMode,
-  type TimelineConfig,
-  type TimelineMode,
-} from "@/lib/timeline-dates";
+import type { TimelineMode } from "@/lib/timeline-dates";
 import { cn } from "@/lib/utils";
-import { EventPicker } from "./event-picker";
+import {
+  BoundField,
+  boundDraft,
+  boundInput,
+  OPEN,
+  usePeriodTimeline,
+  type BoundDraft,
+} from "./period-bound-field";
 import { SectionEditButton, SectionForm, useSectionEdit } from "./section-edit";
-
-/** One end of a period as the form holds it. */
-export type BoundDraft =
-  | { kind: "open" }
-  | { kind: "event"; eventId: string }
-  | { kind: "date"; date: string; dateValue: string };
 
 export interface NameDraft {
   /**
@@ -50,21 +37,7 @@ export interface NameDraft {
   end: BoundDraft;
 }
 
-const OPEN: BoundDraft = { kind: "open" };
-
 const NEW_ROW_PREFIX = "new-";
-
-const BOUND_KINDS = { open: "Open", event: "Event", date: "Date" } as const;
-
-function boundDraft(bound: EntityNameBound | null): BoundDraft {
-  if (!bound) return OPEN;
-  if (bound.eventId) return { kind: "event", eventId: bound.eventId };
-  return {
-    kind: "date",
-    date: bound.date ?? "",
-    dateValue: bound.dateValue !== null ? String(bound.dateValue) : "",
-  };
-}
 
 export function nameDrafts(names: EntityName[]): NameDraft[] {
   return names.map((n) => ({
@@ -74,28 +47,6 @@ export function nameDrafts(names: EntityName[]): NameDraft[] {
     start: boundDraft(n.start),
     end: boundDraft(n.end),
   }));
-}
-
-/**
- * A bound as the API takes it. A custom-calendar date sends its value only;
- * the API writes the label from the world's prefix and suffix.
- */
-function boundInput(
-  bound: BoundDraft,
-  mode: TimelineMode,
-): EntityNameBoundInput | null {
-  switch (bound.kind) {
-    case "open":
-      return null;
-    case "event":
-      return bound.eventId ? { eventId: bound.eventId } : null;
-    case "date":
-      if (mode === "custom") {
-        const value = bound.dateValue.trim();
-        return value ? { dateValue: Number(value) } : null;
-      }
-      return bound.date.trim() ? { date: bound.date.trim() } : null;
-  }
 }
 
 export function nameInputs(
@@ -251,35 +202,10 @@ function NamesEditor({
   onChange: (drafts: NameDraft[]) => void;
   onModeLoaded: (mode: TimelineMode) => void;
 }) {
-  const [events, setEvents] = useState<TimelineEvent[]>([]);
-  const [mode, setMode] = useState<TimelineMode | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-
+  const { events, mode, loadError } = usePeriodTimeline(projectSlug);
   useEffect(() => {
-    let stale = false;
-    Promise.all([
-      api<TimelineEvent[]>(`/projects/${projectSlug}/timeline`),
-      api<TimelineConfig>(`/projects/${projectSlug}/timeline-config`),
-    ])
-      .then(([loadedEvents, config]) => {
-        if (stale) return;
-        const loadedMode = timelineMode(config);
-        setEvents(loadedEvents);
-        setMode(loadedMode);
-        onModeLoaded(loadedMode);
-      })
-      .catch((err: unknown) => {
-        if (stale) return;
-        setLoadError(
-          err instanceof ApiError
-            ? `Couldn't load the timeline for periods: ${err.message}`
-            : "Couldn't load the timeline for periods",
-        );
-      });
-    return () => {
-      stale = true;
-    };
-  }, [projectSlug, onModeLoaded]);
+    if (mode) onModeLoaded(mode);
+  }, [mode, onModeLoaded]);
 
   const update = (index: number, patch: Partial<NameDraft>) =>
     onChange(drafts.map((d, i) => (i === index ? { ...d, ...patch } : d)));
@@ -452,88 +378,5 @@ function NameRow({
           </p>
         ))}
     </li>
-  );
-}
-
-/** One end of a name's period: open, a timeline event, or a date. */
-function BoundField({
-  id,
-  label,
-  bound,
-  events,
-  mode,
-  onChange,
-}: {
-  id: string;
-  label: string;
-  bound: BoundDraft;
-  events: TimelineEvent[];
-  mode: TimelineMode | null;
-  onChange: (bound: BoundDraft) => void;
-}) {
-  const setKind = (kind: BoundDraft["kind"]) => {
-    if (kind === bound.kind) return;
-    if (kind === "open") onChange(OPEN);
-    else if (kind === "event") onChange({ kind: "event", eventId: "" });
-    else onChange({ kind: "date", date: "", dateValue: "" });
-  };
-
-  return (
-    <div className="space-y-1">
-      <Label htmlFor={`${id}-kind`} className="text-xs">
-        {label}
-      </Label>
-      <div className="flex gap-2">
-        <Select
-          items={BOUND_KINDS}
-          value={bound.kind}
-          onValueChange={(v) => v && setKind(v as BoundDraft["kind"])}
-        >
-          <SelectTrigger id={`${id}-kind`} className="w-24 shrink-0">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {Object.entries(BOUND_KINDS).map(([value, text]) => (
-              <SelectItem key={value} value={value}>
-                {text}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {bound.kind === "event" && (
-          <EventPicker
-            id={`${id}-event`}
-            className="min-w-0 flex-1"
-            events={events}
-            value={bound.eventId}
-            onValueChange={(eventId) => onChange({ kind: "event", eventId })}
-          />
-        )}
-        {bound.kind === "date" &&
-          (mode === "custom" ? (
-            <Input
-              id={`${id}-value`}
-              aria-label={`${label} value`}
-              type="number"
-              inputMode="decimal"
-              className="min-w-0 flex-1"
-              value={bound.dateValue}
-              onChange={(e) =>
-                onChange({ ...bound, dateValue: e.target.value })
-              }
-              placeholder="Timeline value"
-            />
-          ) : (
-            <Input
-              id={`${id}-date`}
-              aria-label={`${label} date`}
-              className="min-w-0 flex-1 font-mono"
-              value={bound.date}
-              onChange={(e) => onChange({ ...bound, date: e.target.value })}
-              placeholder="YYYY-MM-DD"
-            />
-          ))}
-      </div>
-    </div>
   );
 }
