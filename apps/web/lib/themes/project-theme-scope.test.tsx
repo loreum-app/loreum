@@ -151,6 +151,28 @@ describe("ProjectThemeScript", () => {
       dark: true,
     });
   });
+
+  it("leaves the page alone without an error when the theme runtime failed to install", () => {
+    const markup = renderToStaticMarkup(
+      <ProjectThemeScript slug="ashen" theme="console" />,
+    );
+    const body = new DOMParser()
+      .parseFromString(markup, "text/html")
+      .querySelector("script")!.textContent!;
+    const installed = window.__loreumTheme;
+    delete (window as { __loreumTheme?: unknown }).__loreumTheme;
+    try {
+      expect(() => new Function(body)()).not.toThrow();
+    } finally {
+      window.__loreumTheme = installed;
+    }
+    expect(themeSnapshot()).toEqual({
+      theme: null,
+      lock: null,
+      pending: false,
+      dark: false,
+    });
+  });
 });
 
 afterEach(() => {
