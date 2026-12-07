@@ -156,9 +156,11 @@ describe("sceneTheme immutability", () => {
   it("rejects changes to a returned scene so later calls are unaffected", () => {
     const scene = sceneTheme("flat", "light");
     expect(() => {
+      // @ts-expect-error The scene type is readonly, so this doesn't compile.
       scene.typeColors.CHARACTER = "#000000";
     }).toThrow(TypeError);
     expect(() => {
+      // @ts-expect-error The scene type is readonly, so this doesn't compile.
       scene.extras.push({ kind: "stars", color: "#fff", opacity: 1 });
     }).toThrow(TypeError);
     expect(sceneTheme("flat", "light").typeColors.CHARACTER).toBe("#2e60ee");

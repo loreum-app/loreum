@@ -5,46 +5,46 @@ export type SceneExtraKind =
   "stars" | "dust" | "grid" | "flatgrid" | "rhumb" | "polar" | "sweep";
 
 export interface SceneExtra {
-  kind: SceneExtraKind;
-  color: string;
-  minorColor?: string;
-  opacity: number;
+  readonly kind: SceneExtraKind;
+  readonly color: string;
+  readonly minorColor?: string;
+  readonly opacity: number;
 }
 
 export interface SceneTheme {
   /** Canvas clear color; null leaves the canvas transparent over the page background (Fantasy's parchment). */
-  background: string | null;
-  fog: { color: string; density: number };
-  node: { card: string; ink: string };
+  readonly background: string | null;
+  readonly fog: { readonly color: string; readonly density: number };
+  readonly node: { readonly card: string; readonly ink: string };
   /**
    * Colors for the four built-in entity kinds. Custom entity types keep the
    * color their owner chose; the scene does not recolor them.
    */
-  typeColors: {
-    CHARACTER: string;
-    LOCATION: string;
-    ORGANIZATION: string;
-    ITEM: string;
+  readonly typeColors: {
+    readonly CHARACTER: string;
+    readonly LOCATION: string;
+    readonly ORGANIZATION: string;
+    readonly ITEM: string;
   };
   /** mixTypeColors: background edges blend their two ends' type colors into the edge color (Flat). */
-  edge: {
-    color: string;
-    width: number;
-    focusWidth: number;
-    baseOpacity: number;
-    blending: "additive" | "normal";
-    mixTypeColors: boolean;
+  readonly edge: {
+    readonly color: string;
+    readonly width: number;
+    readonly focusWidth: number;
+    readonly baseOpacity: number;
+    readonly blending: "additive" | "normal";
+    readonly mixTypeColors: boolean;
   };
-  signal: string;
+  readonly signal: string;
   /** CSS color with alpha behind or around DOM labels over the canvas. */
-  labelHalo: string;
+  readonly labelHalo: string;
   /** UnrealBloom strength; 0 means no bloom pass. */
-  bloom: number;
-  extras: SceneExtra[];
+  readonly bloom: number;
+  readonly extras: readonly SceneExtra[];
   /** Node and edge label weight; the family is the theme's display font (readThemeFont("display")). */
-  labelWeight: 600 | 700;
+  readonly labelWeight: 600 | 700;
   /** Which node artwork set to draw: "heraldic" uses seal/star/shield/diamond. */
-  nodeArtwork: "standard" | "heraldic";
+  readonly nodeArtwork: "standard" | "heraldic";
 }
 
 /*
