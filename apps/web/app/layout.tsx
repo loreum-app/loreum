@@ -4,6 +4,7 @@ import { AppBar } from "@/components/app-bar";
 import { SiteChrome } from "@/components/site-chrome";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import { SignOutDialog } from "@/components/sign-out-dialog";
+import { THEME_BOOT_SCRIPT } from "@/lib/themes/boot-script";
 import { fontVariables } from "./fonts";
 import "./globals.css";
 
@@ -20,11 +21,7 @@ export default function RootLayout({
   return (
     <html lang="en" className={fontVariables} suppressHydrationWarning>
       <head>
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `(function(){var d;try{var t=localStorage.getItem("loreum-theme");d=t==="dark"||(t!=="light"&&matchMedia("(prefers-color-scheme: dark)").matches)}catch(e){d=matchMedia("(prefers-color-scheme: dark)").matches}var r=document.documentElement;r.classList.toggle("dark",d);r.style.colorScheme=d?"dark":"light"})()`,
-          }}
-        />
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
       </head>
       <body className="min-h-screen font-sans antialiased">
         <AuthProvider>

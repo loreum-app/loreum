@@ -297,3 +297,9 @@
   --font-sans: var(--font-chakra-petch);
   --font-mono: var(--font-ibm-plex-mono);
 }
+
+/* The theme runtime (lib/themes/boot-script.ts) sets this while a world's
+   theme is still unknown, so the page is never painted in the wrong theme. */
+html[data-project-theme-pending] body {
+  visibility: hidden;
+}
