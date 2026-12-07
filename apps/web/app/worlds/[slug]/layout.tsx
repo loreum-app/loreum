@@ -5,6 +5,10 @@ import { wikiGet } from "@/lib/wiki-api";
 import { WikiShell } from "@/components/wiki/wiki-shell";
 import { creatorPath } from "@/lib/profile";
 import { decodeRouteParams } from "@/lib/route-params";
+import {
+  ProjectThemeScope,
+  ProjectThemeScript,
+} from "@/lib/themes/project-theme-scope";
 
 /**
  * No worlds are rendered at build time; each page is rendered on its first
@@ -58,17 +62,23 @@ export default async function WorldLayout({
   const world = await wikiGet<WikiOverview>(`/worlds/${slug}`);
   if (!world) notFound();
 
+  // The script paints the first frame in the world's theme; the scope keeps
+  // it applied during client navigation and clears it when the reader leaves.
   return (
-    <WikiShell
-      world={{
-        name: world.name,
-        slug: world.slug,
-        types: world.types,
-        counts: world.counts,
-        credit: world.credit,
-      }}
-    >
-      {children}
-    </WikiShell>
+    <>
+      <ProjectThemeScript slug={world.slug} theme={world.theme} />
+      <ProjectThemeScope slug={world.slug} theme={world.theme} />
+      <WikiShell
+        world={{
+          name: world.name,
+          slug: world.slug,
+          types: world.types,
+          counts: world.counts,
+          credit: world.credit,
+        }}
+      >
+        {children}
+      </WikiShell>
+    </>
   );
 }

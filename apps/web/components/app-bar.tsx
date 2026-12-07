@@ -203,7 +203,10 @@ function NavItemList({ items }: { items: NavItem[] }) {
 }
 
 function ThemeToggle() {
-  const { theme, toggleTheme } = useTheme();
+  const { theme, toggleTheme, modeLocked } = useTheme();
+  // Fantasy and Console render in one mode; the person's choice is kept for
+  // when they leave the world.
+  if (modeLocked) return null;
   const label =
     theme === "dark" ? "Switch to light theme" : "Switch to dark theme";
 
