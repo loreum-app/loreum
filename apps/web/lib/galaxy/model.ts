@@ -1,0 +1,171 @@
+import { holdsAt } from "@loreum/references";
+import type {
+  GalaxyEntity,
+  GalaxyEvent,
+  GalaxyPayload,
+  GalaxyRelationship,
+} from "@loreum/types";
+import {
+  sideRows,
+  type SideRow,
+} from "@/components/relationships/relationship-text";
+
+export interface GalaxyModel {
+  payload: GalaxyPayload;
+  byId: Map<string, GalaxyEntity>;
+  relationshipById: Map<string, GalaxyRelationship>;
+  /** Every relationship an entity is part of, in payload order. */
+  relationshipsOf: Map<string, GalaxyRelationship[]>;
+  /** Each entity's relationships read from its own side, outgoing first. */
+  rowsOf: Map<string, SideRow<GalaxyEntity>[]>;
+  /** The relationships the map draws: self-relationships are listed, never drawn. */
+  drawn: GalaxyRelationship[];
+  /** Relationships grouped by the two entities they connect. */
+  pairs: Map<string, GalaxyRelationship[]>;
+  /** Total relationships per entity, whatever the slider year. */
+  degree: Map<string, number>;
+  eventsOf: Map<string, GalaxyEvent[]>;
+  /** The earlier of an entity's start and its first event; null when it has neither. */
+  firstAppearance: Map<string, number | null>;
+  range: { start: number; end: number } | null;
+}
+
+/** The same key for both orders of a pair of entity ids. */
+export function pairKey(a: string, b: string): string {
+  return JSON.stringify(a < b ? [a, b] : [b, a]);
+}
+
+/** The entity id at the other end of a relationship from the viewer. */
+export function otherEnd(rel: GalaxyRelationship, viewerId: string): string {
+  return rel.sourceEntityId === viewerId
+    ? rel.targetEntityId
+    : rel.sourceEntityId;
+}
+
+function entityOf(byId: Map<string, GalaxyEntity>, id: string): GalaxyEntity {
+  const entity = byId.get(id);
+  if (!entity)
+    throw new Error(`Galaxy payload references unknown entity ${id}`);
+  return entity;
+}
+
+function pushTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
+}
+
+export function buildGalaxyModel(payload: GalaxyPayload): GalaxyModel {
+  const byId = new Map(payload.entities.map((e) => [e.id, e]));
+  const relationshipById = new Map(payload.relationships.map((r) => [r.id, r]));
+
+  const relationshipsOf = new Map<string, GalaxyRelationship[]>();
+  const pairs = new Map<string, GalaxyRelationship[]>();
+  const drawn: GalaxyRelationship[] = [];
+  for (const rel of payload.relationships) {
+    pushTo(relationshipsOf, rel.sourceEntityId, rel);
+    if (rel.targetEntityId === rel.sourceEntityId) continue;
+    pushTo(relationshipsOf, rel.targetEntityId, rel);
+    pushTo(pairs, pairKey(rel.sourceEntityId, rel.targetEntityId), rel);
+    drawn.push(rel);
+  }
+
+  const rowsOf = new Map<string, SideRow<GalaxyEntity>[]>();
+  const degree = new Map<string, number>();
+  for (const entity of payload.entities) {
+    const rels = relationshipsOf.get(entity.id) ?? [];
+    degree.set(entity.id, rels.length);
+    rowsOf.set(
+      entity.id,
+      sideRows({
+        sourceRelationships: rels
+          .filter((r) => r.sourceEntityId === entity.id)
+          .map((r) => ({
+            ...r,
+            targetEntity: entityOf(byId, r.targetEntityId),
+          })),
+        targetRelationships: rels
+          .filter((r) => r.targetEntityId === entity.id)
+          .map((r) => ({
+            ...r,
+            sourceEntity: entityOf(byId, r.sourceEntityId),
+          })),
+      }),
+    );
+  }
+
+  const eventsOf = new Map<string, GalaxyEvent[]>();
+  for (const event of payload.events) {
+    for (const id of event.entityIds) pushTo(eventsOf, id, event);
+  }
+
+  const firstAppearance = new Map<string, number | null>();
+  for (const entity of payload.entities) {
+    const candidates = [
+      entity.life.start,
+      ...(eventsOf.get(entity.id) ?? []).map((e) => e.start),
+    ].filter((position) => position !== null);
+    firstAppearance.set(
+      entity.id,
+      candidates.length > 0 ? Math.min(...candidates) : null,
+    );
+  }
+
+  return {
+    payload,
+    byId,
+    relationshipById,
+    relationshipsOf,
+    rowsOf,
+    drawn,
+    pairs,
+    degree,
+    eventsOf,
+    firstAppearance,
+    range: payload.range,
+  };
+}
+
+/** Whether an entity exists at the slider year; one with no life on the timeline exists throughout. */
+export function existsAt(entity: GalaxyEntity, at: number): boolean {
+  return holdsAt(entity.life, at);
+}
+
+export function hasEndedAt(entity: GalaxyEntity, at: number): boolean {
+  return entity.life.end !== null && at > entity.life.end;
+}
+
+/**
+ * Whether a relationship is drawn as active at the slider year: its period
+ * holds and both entities have started. An entity's end doesn't end it.
+ */
+export function isActiveAt(
+  model: GalaxyModel,
+  rel: GalaxyRelationship,
+  at: number,
+): boolean {
+  if (!holdsAt(rel.period, at)) return false;
+  return [rel.sourceEntityId, rel.targetEntityId].every((id) =>
+    holdsAt({ start: entityOf(model.byId, id).life.start, end: null }, at),
+  );
+}
+
+/** Relative to the slider: "ended" after the period's end, "later" before the relationship can be active. */
+export function connectionState(
+  model: GalaxyModel,
+  rel: GalaxyRelationship,
+  at: number,
+): "active" | "ended" | "later" {
+  if (isActiveAt(model, rel, at)) return "active";
+  return rel.period.end !== null && at > rel.period.end ? "ended" : "later";
+}
+
+export function activeDegree(
+  model: GalaxyModel,
+  entityId: string,
+  at: number,
+): number {
+  return (model.relationshipsOf.get(entityId) ?? []).filter((rel) =>
+    isActiveAt(model, rel, at),
+  ).length;
+}
