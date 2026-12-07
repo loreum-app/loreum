@@ -27,6 +27,7 @@ import { McpModule } from "./mcp/mcp.module";
 import { AuditModule } from "./audit/audit.module";
 import { ReferencesModule } from "./references/references.module";
 import { ImagesModule } from "./images/images.module";
+import { GalaxyModule } from "./galaxy/galaxy.module";
 import { AppController } from "./app.controller";
 
 @Module({
@@ -70,7 +71,7 @@ import { AppController } from "./app.controller";
     SearchModule,
     McpModule,
     AuditModule,
-    // GraphModule,
+    GalaxyModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_GUARD, useClass: AppThrottlerGuard }],
