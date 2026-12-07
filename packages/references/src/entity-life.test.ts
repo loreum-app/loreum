@@ -39,6 +39,12 @@ describe("life labels", () => {
       ["start", "start", "end", null, null],
     );
   });
+  it("matches as references are matched: only ASCII whitespace is trimmed and internal runs collapse", () => {
+    assert.deepEqual(
+      [" born", "born ", "Dis  banded", "\tDied\n"].map(lifeLabelKind),
+      [null, null, null, "end"],
+    );
+  });
 });
 
 describe("holdsAt", () => {
@@ -147,6 +153,27 @@ describe("ageText", () => {
         "dissolved after 30 years",
         "dissolved within a year",
       ],
+    );
+  });
+});
+
+describe("ageText extra wording", () => {
+  it("words an organization that has not ended and is under a year old", () => {
+    assert.equal(
+      ageText({ kind: "organization", years: 0, ended: false, endDate: null }),
+      "founded less than a year earlier",
+    );
+  });
+  it("words a character who died under a year old", () => {
+    assert.equal(
+      ageText({ kind: "character", years: 0, ended: true, endDate: "4 ABY" }),
+      "died under a year old, in 4 ABY",
+    );
+  });
+  it("omits the date for an ended character with no end date", () => {
+    assert.equal(
+      ageText({ kind: "character", years: 45, ended: true, endDate: null }),
+      "died at 45",
     );
   });
 });

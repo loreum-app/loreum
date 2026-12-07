@@ -4,6 +4,8 @@
  * UTC) in standard calendars and the world's own values in custom ones.
  */
 
+import { referenceKey } from "./reference-key";
+
 export type CalendarMode = "standard" | "custom";
 
 /** A span of positions; null means open on that side. */
@@ -31,11 +33,11 @@ export const LIFE_END_LABELS = [
   "Disbanded",
 ] as const;
 
-const START_KEYS = new Set(LIFE_START_LABELS.map((l) => l.toLowerCase()));
-const END_KEYS = new Set(LIFE_END_LABELS.map((l) => l.toLowerCase()));
+const START_KEYS = new Set(LIFE_START_LABELS.map(referenceKey));
+const END_KEYS = new Set(LIFE_END_LABELS.map(referenceKey));
 
 export function lifeLabelKind(status: string): "start" | "end" | null {
-  const key = status.trim().toLowerCase();
+  const key = referenceKey(status);
   if (START_KEYS.has(key)) return "start";
   if (END_KEYS.has(key)) return "end";
   return null;
@@ -160,6 +162,10 @@ export function periodsOverlap(a: Period, b: Period): boolean {
   return aStartsBeforeBEnds && bStartsBeforeAEnds;
 }
 
+function compareIds(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /**
  * Pairs of membership ids that overlap for the same source and target, each
  * pair and the list sorted by id. Other relationship kinds are ignored.
@@ -184,12 +190,12 @@ export function findMembershipOverlaps(
     for (let i = 0; i < group.length; i++) {
       for (let j = i + 1; j < group.length; j++) {
         if (!periodsOverlap(group[i]!.period, group[j]!.period)) continue;
-        const [x, y] = [group[i]!.id, group[j]!.id].sort();
+        const [x, y] = [group[i]!.id, group[j]!.id].sort(compareIds);
         overlaps.push([x!, y!]);
       }
     }
   }
   return overlaps.sort(
-    (p, q) => p[0].localeCompare(q[0]) || p[1].localeCompare(q[1]),
+    (p, q) => compareIds(p[0], q[0]) || compareIds(p[1], q[1]),
   );
 }
