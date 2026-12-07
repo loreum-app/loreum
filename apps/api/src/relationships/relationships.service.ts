@@ -25,6 +25,7 @@ import {
 import {
   assertKindFits,
   assertNoMembershipOverlap,
+  MAX_LABEL_LENGTH,
   prepareBounds,
   prepareLabels,
 } from "./relationship-writes";
@@ -249,13 +250,19 @@ export class RelationshipsService {
     },
     audit?: AuditContext,
   ): Promise<Relationship> {
+    const role = input.role?.trim() ?? "";
+    if (role.length > MAX_LABEL_LENGTH) {
+      throw new BadRequestException(
+        `The role is longer than ${MAX_LABEL_LENGTH} characters.`,
+      );
+    }
     return this.create(
       projectId,
       {
         sourceEntitySlug: input.characterSlug,
         targetEntitySlug: input.organizationSlug,
         kind: "membership",
-        label: input.role?.trim() || MEMBER_LABEL,
+        label: role || MEMBER_LABEL,
         targetLabel: ORGANIZATION_SIDE_LABEL,
         start: input.start,
         end: input.end,

@@ -1125,7 +1125,7 @@ describe("MCP write, delete, and history tools (integration)", () => {
     });
 
     it("updates a relationship's kind, other-side label, and end", async () => {
-      await guildWithIlsa();
+      const { ilsaId, guildId } = await guildWithIlsa();
       const created = await rw.run<{ id: string }>("create_relationship", {
         sourceEntitySlug: "ilsa",
         targetEntitySlug: "guild",
@@ -1142,18 +1142,18 @@ describe("MCP write, delete, and history tools (integration)", () => {
         },
       );
 
-      expect({
-        kind: updated.data.kind,
-        label: updated.data.label,
-        targetLabel: updated.data.targetLabel,
-        start: updated.data.start,
-        end: updated.data.end,
-      }).toEqual({
+      expect(updated.data).toEqual({
+        id: created.data.id,
+        sourceEntityId: ilsaId,
+        targetEntityId: guildId,
         kind: "membership",
         label: "Member of",
         targetLabel: "Has member",
-        start: undefined,
+        bidirectional: false,
         end: year10,
+        period: { end: 10 },
+        sourceEntity: ilsaRef(ilsaId),
+        targetEntity: guildRef(guildId),
       });
     });
   });

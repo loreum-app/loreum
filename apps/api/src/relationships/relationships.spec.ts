@@ -162,6 +162,62 @@ describe("Relationships (integration)", () => {
     expect(res.body.message).toBe("The label is longer than 100 characters.");
   });
 
+  it("accepts an unchanged stored label longer than 100 characters when another field is edited", async () => {
+    const created = await call("post", "/relationships", {
+      sourceEntitySlug: "gandalf",
+      targetEntitySlug: "frodo",
+      label: "Mentor of",
+    }).expect(201);
+    const longLabel = "Guide ".repeat(20).trim();
+    const longTargetLabel = "Guided ".repeat(20).trim();
+    await prisma.relationship.update({
+      where: { id: created.body.id },
+      data: { label: longLabel, targetLabel: longTargetLabel },
+    });
+
+    const res = await call("patch", `/relationships/${created.body.id}`, {
+      label: longLabel,
+      targetLabel: longTargetLabel,
+      description: "Guides him to Rivendell.",
+    }).expect(200);
+
+    expect([
+      res.body.label,
+      res.body.targetLabel,
+      res.body.description,
+    ]).toEqual([longLabel, longTargetLabel, "Guides him to Rivendell."]);
+  });
+
+  it("refuses changing a label to one longer than 100 characters", async () => {
+    const created = await call("post", "/relationships", {
+      sourceEntitySlug: "gandalf",
+      targetEntitySlug: "frodo",
+      label: "Mentor of",
+    }).expect(201);
+
+    const res = await call("patch", `/relationships/${created.body.id}`, {
+      label: "x".repeat(101),
+    }).expect(400);
+
+    expect(res.body.message).toBe("The label is longer than 100 characters.");
+  });
+
+  it("refuses turning a relationship into a membership unless it runs from a character to an organization", async () => {
+    const created = await call("post", "/relationships", {
+      sourceEntitySlug: "gandalf",
+      targetEntitySlug: "frodo",
+      label: "Mentor of",
+    }).expect(201);
+
+    const res = await call("patch", `/relationships/${created.body.id}`, {
+      kind: "membership",
+    }).expect(400);
+
+    expect(res.body.message).toBe(
+      "A membership runs from a character to an organization.",
+    );
+  });
+
   it("lists relationships with both labels, newest first", async () => {
     const first = await call("post", "/relationships", {
       sourceEntitySlug: "gandalf",

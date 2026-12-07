@@ -19,7 +19,7 @@ import {
   type RelationshipRow,
 } from "./relationship-view";
 
-const MAX_LABEL_LENGTH = 100;
+export const MAX_LABEL_LENGTH = 100;
 
 interface LabelInput {
   label?: string;
@@ -47,8 +47,9 @@ function checkLabel(raw: string, what: string): string {
 }
 
 /**
- * The labels to store for a write. Labels are trimmed and 1 to 100 characters;
- * an empty `targetLabel` makes the relationship one-way. Omitted labels keep
+ * The labels to store for a write. A label the write changes is trimmed and
+ * must be 1 to 100 characters; one resent exactly as stored is kept as is.
+ * An empty `targetLabel` makes the relationship one-way. Omitted labels keep
  * the stored ones. Older clients that send `bidirectional: true` and no
  * `targetLabel` get the same label on both sides; `bidirectional: false` is
  * ignored, so it never erases a stored other-side label.
@@ -57,16 +58,25 @@ export function prepareLabels(
   input: LabelInput,
   stored?: PreparedLabels,
 ): PreparedLabels {
+  // A label resent exactly as stored is kept without the length rule: labels
+  // copied from older data (migrated organization roles) can be longer than
+  // 100 characters, and a client that resends one unchanged mustn't fail.
   const label =
-    input.label !== undefined
-      ? checkLabel(input.label, "label")
-      : stored?.label;
+    input.label === undefined || input.label === stored?.label
+      ? stored?.label
+      : checkLabel(input.label, "label");
   if (label === undefined) {
     throw new BadRequestException("The label can't be empty.");
   }
 
   let targetLabel: string | null;
-  if (input.targetLabel !== undefined) {
+  if (
+    input.targetLabel !== undefined &&
+    input.targetLabel !== null &&
+    input.targetLabel === stored?.targetLabel
+  ) {
+    targetLabel = stored.targetLabel;
+  } else if (input.targetLabel !== undefined) {
     targetLabel =
       input.targetLabel === null || input.targetLabel.trim() === ""
         ? null
@@ -257,6 +267,13 @@ export function assertKindFits(
  * that can't be placed counts as open. `exceptId` is the membership being
  * updated. Takes the pair's lock first, so two concurrent writes for one pair
  * can't both pass the check; call it inside the write's transaction.
+ *
+ * Within one write the pair lock comes after the relationship's own record
+ * lock. An MCP batch holds its locks until it commits, though, so two batches
+ * can still lock in opposite orders (A creates a membership of pair P and
+ * then updates relationship Y; B updates Y and then creates a membership of
+ * P). Postgres detects that deadlock and rolls one back, and the ledger's
+ * retryConflicts runs it again.
  */
 export async function assertNoMembershipOverlap(
   db: Tx,

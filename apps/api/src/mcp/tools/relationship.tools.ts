@@ -20,12 +20,13 @@ const kindArg = z
     "membership for a character's membership in an organization (source the character, target the organization); general, the default, for everything else",
   );
 
+// Label lengths are checked by the service, which counts the trimmed text and
+// accepts an unchanged stored label longer than the limit.
 const targetLabelArg = z
   .string()
-  .max(100)
   .nullable()
   .describe(
-    "The label read from the target side, e.g. 'Child of' for 'Parent of'. Null or empty makes the relationship one-way",
+    "The label read from the target side, up to 100 characters, e.g. 'Child of' for 'Parent of'. Null or empty makes the relationship one-way",
   );
 
 const MEMBERSHIP_OVERLAP_RULE =
@@ -99,9 +100,10 @@ export function registerRelationshipTools(
         label: z
           .string()
           .min(1)
-          .max(100)
           .optional()
-          .describe("The label read from the source side"),
+          .describe(
+            "The label read from the source side, up to 100 characters",
+          ),
         targetLabel: targetLabelArg.optional(),
         kind: kindArg.optional(),
         description: z.string().nullable().optional(),
@@ -149,10 +151,9 @@ export function registerRelationshipTools(
         characterSlug: slugArg("character"),
         role: z
           .string()
-          .max(100)
           .optional()
           .describe(
-            "The membership's label on the character's side, e.g. 'Leader of', 'Spy in'",
+            "The membership's label on the character's side, up to 100 characters, e.g. 'Leader of', 'Spy in'",
           ),
         start: periodBound("start", "the membership holds for"),
         end: periodBound("end", "the membership holds for"),

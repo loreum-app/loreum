@@ -4,7 +4,6 @@ import {
   IsObject,
   IsBoolean,
   IsIn,
-  MaxLength,
   ValidateIf,
   ValidateNested,
 } from "class-validator";
@@ -22,6 +21,8 @@ export class UpdateRelationshipDto implements UpdateRelationshipRequest {
   @IsString()
   label?: string;
 
+  // No @MaxLength here: prepareLabels applies the 100-character rule only to
+  // a changed label, so an unchanged longer one can be resent.
   @ApiPropertyOptional({
     nullable: true,
     description:
@@ -30,7 +31,6 @@ export class UpdateRelationshipDto implements UpdateRelationshipRequest {
   @IsOptional()
   @ValidateIf((_, value) => value !== null)
   @IsString()
-  @MaxLength(100)
   targetLabel?: string | null;
 
   @ApiPropertyOptional({ enum: ["general", "membership"] })

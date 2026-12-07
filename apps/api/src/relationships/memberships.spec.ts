@@ -134,6 +134,25 @@ describe("Memberships (integration)", () => {
     expect(await storedRelationshipIds()).toEqual([first.body.id]);
   });
 
+  it("stores one of several open memberships of the same pair that arrive together", async () => {
+    // Several requests rather than two, so their checks reliably run while
+    // another request's insert is not yet committed.
+    const responses = await Promise.all(
+      Array.from({ length: 10 }, () => membership()),
+    );
+
+    const statuses = responses.map((r) => r.status).sort();
+    expect(statuses).toEqual([201, ...Array(9).fill(400)]);
+    const stored = responses.find((r) => r.status === 201)!;
+    const overlapMessage = `This membership of Leia in Rebel Alliance overlaps another one (relationship ${stored.body.id}). Memberships of the same pair can't overlap; end one before the other starts.`;
+    expect(
+      responses
+        .filter((r) => r.status === 400)
+        .map((r) => r.body.message as string),
+    ).toEqual(Array(9).fill(overlapMessage));
+    expect(await storedRelationshipIds()).toEqual([stored.body.id]);
+  });
+
   it("refuses an update that makes two memberships overlap", async () => {
     const yavin = await createYavin();
     const left = await membership({ end: { eventId: yavin.id } }).expect(201);
@@ -229,6 +248,24 @@ describe("Memberships (integration)", () => {
       "Member of",
       "Has member",
     ]);
+  });
+
+  it("counts a member's role without its surrounding spaces and refuses one over 100 characters", async () => {
+    const accepted = await call("post", "/entities/rebel-alliance/members", {
+      characterSlug: "leia",
+      role: `  ${"x".repeat(100)}  `,
+    }).expect(201);
+    expect(accepted.body.label).toBe("x".repeat(100));
+    await call("delete", `/relationships/${accepted.body.id}`).expect(204);
+
+    const refused = await call("post", "/entities/rebel-alliance/members", {
+      characterSlug: "leia",
+      role: "x".repeat(101),
+    }).expect(400);
+
+    expect(refused.body.message).toBe(
+      "The role is longer than 100 characters.",
+    );
   });
 
   it("removing a member with two memberships names both and deletes nothing", async () => {
