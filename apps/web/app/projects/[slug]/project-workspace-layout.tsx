@@ -53,8 +53,8 @@ export function ProjectWorkspaceLayout({
   }, [params.slug, user, authLoading, router]);
 
   // Rendered first in a fragment in both branches, so React keeps the same
-  // scope from the loading state to the loaded workspace. A failed fetch redirects away,
-  // which unmounts it and clears the theme.
+  // scope from the loading state to the loaded workspace. A failed fetch
+  // redirects away, which unmounts it and clears the theme.
   const themeScope = (
     <ProjectThemeScope slug={params.slug} theme={project?.theme ?? null} />
   );
@@ -77,8 +77,8 @@ export function ProjectWorkspaceLayout({
         <CustomTypesProvider projectSlug={project.slug}>
           <BuiltInTypeColorsProvider projectSlug={project.slug}>
             <BreadcrumbLabelsProvider>
-              {/* Every editor and renderer in the project uploads and shows inline
-          images, written as ![caption](image:<id>), through these. */}
+              {/* Every editor and renderer in the project uploads and shows
+                  inline images, written as ![caption](image:<id>), through these. */}
               <RichTextImagesProvider
                 onUploadImage={(file) => uploadImage(project.slug, file)}
                 resolveImageSrc={imageSrc}
