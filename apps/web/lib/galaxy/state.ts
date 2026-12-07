@@ -1,4 +1,9 @@
-import { EMPTY_FILTERS, type GalaxyFilters, type GalaxySort } from "./browse";
+import {
+  EMPTY_FILTERS,
+  allTags,
+  type GalaxyFilters,
+  type GalaxySort,
+} from "./browse";
 import { GALAXY_DEFAULT_DEPTH, type GalaxyDepth } from "./depth";
 import type { GalaxyModel } from "./model";
 import { sliderSteps } from "./time";
@@ -89,7 +94,8 @@ export function galaxySteps(model: GalaxyModel): {
   return model.range ? sliderSteps(model.range) : { small: 1, large: 5 };
 }
 
-function clampYear(model: GalaxyModel, year: number): number {
+/** The year limited to the model's range; 0 in a world with no timeline. */
+export function clampYear(model: GalaxyModel, year: number): number {
   if (!model.range) return 0;
   return Math.min(model.range.end, Math.max(model.range.start, year));
 }
@@ -168,7 +174,7 @@ function focusOn(
 }
 
 function setYear(model: GalaxyModel, state: GalaxyState, year: number) {
-  if (!model.range) return state;
+  if (!model.range || !Number.isFinite(year)) return state;
   return {
     ...state,
     year: clampYear(model, year),
@@ -213,8 +219,14 @@ function reconcile(next: GalaxyModel, state: GalaxyState): GalaxyState {
   const pending = state.pendingConnection;
   const keepsPending =
     pending !== null && exists(pending.sourceId) && exists(pending.targetId);
+  const tags = new Set(allTags(next));
+  const keptTags = state.filters.tags.filter((tag) => tags.has(tag));
   return {
     ...state,
+    filters:
+      keptTags.length === state.filters.tags.length
+        ? state.filters
+        : { ...state.filters, tags: keptTags },
     focusId,
     history: focusId === null ? [] : state.history.filter(exists),
     hoverId: exists(state.hoverId) ? state.hoverId : null,
@@ -230,16 +242,18 @@ function reconcile(next: GalaxyModel, state: GalaxyState): GalaxyState {
 /**
  * The galaxy's state transitions. The reducer is pure; the view owns timers,
  * the camera, and the URL. Rebuild it when the model changes, after
- * dispatching `reconcile` with the new model.
+ * dispatching `reconcile` with the new model. `editable` is false on the
+ * read-only wiki, where connect mode never starts.
  */
 export function galaxyReducer(
   model: GalaxyModel,
-  reducedMotion: boolean,
+  options: { reducedMotion: boolean; editable: boolean },
 ): (state: GalaxyState, action: GalaxyAction) => GalaxyState {
+  const { reducedMotion, editable } = options;
   return (state, action) => {
     switch (action.type) {
       case "pick": {
-        if (state.connect) {
+        if (state.connect && editable) {
           if (action.id === null || action.id === state.connect.sourceId) {
             return state;
           }
@@ -332,7 +346,7 @@ export function galaxyReducer(
         return { ...state, legend: !state.legend };
       case "startConnect":
         if (state.connect) return { ...state, connect: null };
-        if (state.focusId === null) return state;
+        if (!editable || state.focusId === null) return state;
         return {
           ...state,
           connect: { sourceId: state.focusId },
@@ -362,11 +376,14 @@ export interface GalaxyKey {
   key: string;
   shiftKey: boolean;
   /** Control, Alt, or Meta is held; those shortcuts belong to the browser. */
-  modifierKey?: boolean;
+  modifierKey: boolean;
   /** Focus is in a text input, textarea, select, or editable element. */
   inTextField: boolean;
-  /** Focus is on a button, which handles Space itself. */
-  onButton: boolean;
+  /**
+   * Focus is on a control that handles Space or the arrow keys itself: a
+   * button, checkbox, switch, radio, link, slider, tab, or listbox.
+   */
+  onControl: boolean;
 }
 
 /**
@@ -386,13 +403,14 @@ export function keyToAction(
       return "focus-search";
     case "ArrowLeft":
     case "ArrowRight":
+      if (key.onControl) return null;
       return {
         type: "step",
         direction: key.key === "ArrowLeft" ? -1 : 1,
         large: key.shiftKey,
       };
     case " ":
-      return key.onButton ? null : { type: "togglePlay" };
+      return key.onControl ? null : { type: "togglePlay" };
     case "f":
     case "F":
       return { type: "toggleCinema" };

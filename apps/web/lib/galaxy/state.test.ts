@@ -24,11 +24,19 @@ function reduceWith(
   state: GalaxyState,
   ...actions: GalaxyAction[]
 ): GalaxyState {
-  return actions.reduce(galaxyReducer(world, false), state);
+  return actions.reduce(
+    galaxyReducer(world, { reducedMotion: false, editable: true }),
+    state,
+  );
 }
 
 function reduce(state: GalaxyState, ...actions: GalaxyAction[]): GalaxyState {
   return reduceWith(model, state, ...actions);
+}
+
+/** A reducer for a reloaded model, in the workspace without reduced motion. */
+function reducerFor(world: GalaxyModel) {
+  return galaxyReducer(world, { reducedMotion: false, editable: true });
 }
 
 describe("initialGalaxyState", () => {
@@ -86,9 +94,9 @@ describe("focus and history", () => {
       { type: "focus", id: "luke" },
       { type: "focus", id: "anakin" },
     );
-    expect(s.history).toEqual(["luke"]);
+    expect(s).toEqual({ ...initial, focusId: "anakin", history: ["luke"] });
     s = reduce(s, { type: "back" });
-    expect([s.focusId, s.history]).toEqual(["luke", []]);
+    expect(s).toEqual({ ...initial, focusId: "luke" });
   });
 
   it("clears the hover and locate highlights when the focus changes", () => {
@@ -109,7 +117,11 @@ describe("focus and history", () => {
       { type: "focus", id: "luke" },
       { type: "focus", id: "anakin" },
     );
-    expect([s.focusId, s.history]).toEqual(["anakin", ["leia", "luke"]]);
+    expect(s).toEqual({
+      ...initial,
+      focusId: "anakin",
+      history: ["leia", "luke"],
+    });
   });
 
   it("drops the newly focused entity from the history", () => {
@@ -119,7 +131,7 @@ describe("focus and history", () => {
       { type: "focus", id: "leia" },
       { type: "focus", id: "luke" },
     );
-    expect([s.focusId, s.history]).toEqual(["luke", ["leia"]]);
+    expect(s).toEqual({ ...initial, focusId: "luke", history: ["leia"] });
   });
 
   it("keeps only the twelve most recent entries in the history", () => {
@@ -140,9 +152,10 @@ describe("focus and history", () => {
       start,
       ...ids.map((id): GalaxyAction => ({ type: "focus", id })),
     );
-    expect([s.focusId, s.history]).toEqual([
-      "e13",
-      [
+    expect(s).toEqual({
+      ...start,
+      focusId: "e13",
+      history: [
         "e1",
         "e2",
         "e3",
@@ -156,7 +169,7 @@ describe("focus and history", () => {
         "e11",
         "e12",
       ],
-    ]);
+    });
   });
 
   it("refocuses without touching the history when asked not to push", () => {
@@ -165,7 +178,7 @@ describe("focus and history", () => {
       { type: "focus", id: "luke" },
       { type: "focus", id: "anakin", push: false },
     );
-    expect([s.focusId, s.history]).toEqual(["anakin", []]);
+    expect(s).toEqual({ ...initial, focusId: "anakin" });
   });
 
   it("clears the history along with the focus", () => {
@@ -196,7 +209,7 @@ describe("focus and history", () => {
       { type: "focus", id: "anakin" },
       { type: "crumb", index: 0 },
     );
-    expect([s.focusId, s.history]).toEqual(["luke", []]);
+    expect(s).toEqual({ ...initial, focusId: "luke" });
   });
 
   it("clears the focus from the leading All breadcrumb", () => {
@@ -260,11 +273,11 @@ describe("connect mode", () => {
       { type: "startConnect" },
       { type: "pick", id: "luke" },
     );
-    expect([s.focusId, s.connect, s.pendingConnection]).toEqual([
-      "luke",
-      { sourceId: "luke" },
-      null,
-    ]);
+    expect(s).toEqual({
+      ...initial,
+      focusId: "luke",
+      connect: { sourceId: "luke" },
+    });
   });
 
   it("stays in connect mode when empty space is picked", () => {
@@ -274,11 +287,11 @@ describe("connect mode", () => {
       { type: "startConnect" },
       { type: "pick", id: null },
     );
-    expect([s.focusId, s.connect, s.pendingConnection]).toEqual([
-      "luke",
-      { sourceId: "luke" },
-      null,
-    ]);
+    expect(s).toEqual({
+      ...initial,
+      focusId: "luke",
+      connect: { sourceId: "luke" },
+    });
   });
 
   it("cancels connect mode on a second Connect press", () => {
@@ -288,15 +301,32 @@ describe("connect mode", () => {
       { type: "startConnect" },
       { type: "startConnect" },
     );
-    expect([s.focusId, s.connect, s.pendingConnection]).toEqual([
-      "luke",
-      null,
-      null,
-    ]);
+    expect(s).toEqual({ ...initial, focusId: "luke" });
   });
 
   it("does not enter connect mode with nothing focused", () => {
     expect(reduce(initial, { type: "startConnect" })).toBe(initial);
+  });
+
+  it("does not enter connect mode on the read-only wiki", () => {
+    const wiki = galaxyReducer(model, {
+      reducedMotion: false,
+      editable: false,
+    });
+    const focused = reduce(initial, { type: "focus", id: "luke" });
+    expect(wiki(focused, { type: "startConnect" })).toBe(focused);
+  });
+
+  it("focuses a picked entity on the read-only wiki even if connect mode was somehow on", () => {
+    const wiki = galaxyReducer(model, {
+      reducedMotion: false,
+      editable: false,
+    });
+    const s = wiki(
+      { ...initial, focusId: "luke", connect: { sourceId: "luke" } },
+      { type: "pick", id: "rebels" },
+    );
+    expect(s).toEqual({ ...initial, focusId: "rebels", history: ["luke"] });
   });
 
   it("leaves connect mode when the focus moves to another entity", () => {
@@ -306,7 +336,7 @@ describe("connect mode", () => {
       { type: "startConnect" },
       { type: "focus", id: "leia" },
     );
-    expect([s.focusId, s.connect]).toEqual(["leia", null]);
+    expect(s).toEqual({ ...initial, focusId: "leia", history: ["luke"] });
   });
 
   it("clears the proposed connection once the view has handled it", () => {
@@ -340,11 +370,11 @@ describe("escape", () => {
       { type: "startConnect" },
     );
     s = reduce(s, { type: "escape" });
-    expect([s.connect, s.cinema, s.focusId]).toEqual([null, true, "luke"]);
+    expect(s).toEqual({ ...initial, focusId: "luke", cinema: true });
     s = reduce(s, { type: "escape" });
-    expect([s.cinema, s.focusId]).toEqual([false, "luke"]);
+    expect(s).toEqual({ ...initial, focusId: "luke" });
     s = reduce(s, { type: "escape" });
-    expect(s.focusId).toBeNull();
+    expect(s).toEqual(initial);
   });
 
   it("closes an open drawer once nothing is focused", () => {
@@ -401,7 +431,7 @@ describe("the slider year", () => {
       { ...initial, year: -46, playing: true },
       { type: "tick", seconds: 2 },
     );
-    expect([s.year, s.playing]).toEqual([-41, true]);
+    expect(s).toEqual({ ...initial, year: -41, playing: true });
   });
 
   it("stops playing at the end of the range", () => {
@@ -409,7 +439,13 @@ describe("the slider year", () => {
       { ...initial, year: 3, playing: true },
       { type: "tick", seconds: 5 },
     );
-    expect([s.year, s.playing]).toEqual([4, false]);
+    expect(s).toEqual({ ...initial, year: 4 });
+  });
+
+  it("ignores a year that is not a finite number", () => {
+    const at = { ...initial, year: -10, playing: true };
+    expect(reduce(at, { type: "setYear", year: NaN })).toBe(at);
+    expect(reduce(at, { type: "setYear", year: Infinity })).toBe(at);
   });
 
   it("ignores ticks while paused", () => {
@@ -418,7 +454,7 @@ describe("the slider year", () => {
   });
 
   it("plays in whole steps without easing when reduced motion is on", () => {
-    const calm = galaxyReducer(model, true);
+    const calm = galaxyReducer(model, { reducedMotion: true, editable: true });
     const playing = { ...initial, year: -46, playing: true };
     const short = calm(playing, { type: "tick", seconds: 0.3 });
     expect(short).toEqual({ ...playing, playBeat: 0.3 });
@@ -515,16 +551,11 @@ describe("reconcile", () => {
         ),
       }),
     );
-    const s = galaxyReducer(reloaded, false)(
+    const s = reducerFor(reloaded)(
       { ...s0, year: -5 },
       { type: "reconcile", model: reloaded },
     );
-    expect([s.focusId, s.history, s.connect, s.year]).toEqual([
-      null,
-      [],
-      null,
-      -5,
-    ]);
+    expect(s).toEqual({ ...initial, year: -5 });
   });
 
   it("keeps the surviving history and drops a proposed connection to a removed entity", () => {
@@ -544,7 +575,7 @@ describe("reconcile", () => {
         ),
       }),
     );
-    const s = galaxyReducer(reloaded, false)(s0, {
+    const s = reducerFor(reloaded)(s0, {
       type: "reconcile",
       model: reloaded,
     });
@@ -556,7 +587,7 @@ describe("reconcile", () => {
       galaxyFixture({ range: { start: -46, end: 0 } }),
     );
     expect(
-      galaxyReducer(shorter, false)(initial, {
+      reducerFor(shorter)(initial, {
         type: "reconcile",
         model: shorter,
       }).year,
@@ -565,11 +596,31 @@ describe("reconcile", () => {
       galaxyFixture({ range: null, events: [], eras: [] }),
     );
     expect(
-      galaxyReducer(none, false)(
+      reducerFor(none)(
         { ...initial, year: -10, playing: true, playBeat: 0.2 },
         { type: "reconcile", model: none },
       ),
     ).toEqual({ ...initial, year: 0 });
+  });
+
+  it("drops tag filters for tags no entity has any more", () => {
+    const filters = { ...EMPTY_FILTERS, tags: ["Jedi", "Rebel"] };
+    const reloaded = buildGalaxyModel(
+      galaxyFixture({
+        entities: fx.entities.map((e) => ({
+          ...e,
+          tags: e.tags.filter((tag) => tag !== "Rebel"),
+        })),
+      }),
+    );
+    const s = reducerFor(reloaded)(
+      { ...initial, filters },
+      { type: "reconcile", model: reloaded },
+    );
+    expect(s).toEqual({
+      ...initial,
+      filters: { ...EMPTY_FILTERS, tags: ["Jedi"] },
+    });
   });
 });
 
@@ -583,7 +634,14 @@ describe("keyToAction", () => {
     },
   ) =>
     keyToAction(
-      { key, shiftKey: false, inTextField: false, onButton: false, ...extra },
+      {
+        key,
+        shiftKey: false,
+        modifierKey: false,
+        inTextField: false,
+        onControl: false,
+        ...extra,
+      },
       ctx,
     );
 
@@ -633,8 +691,22 @@ describe("keyToAction", () => {
     ]).toEqual([null, null]);
   });
 
-  it("leaves Space to a focused button", () => {
-    expect(press(" ", { onButton: true })).toBeNull();
+  it("leaves Space to a focused button or checkbox", () => {
+    expect(press(" ", { onControl: true })).toBeNull();
+  });
+
+  it("leaves the arrow keys to a focused control such as the slider or a tab", () => {
+    expect([
+      press("ArrowLeft", { onControl: true }),
+      press("ArrowRight", { onControl: true, shiftKey: true }),
+    ]).toEqual([null, null]);
+  });
+
+  it("still maps the letter shortcuts while a control has focus", () => {
+    expect([
+      press("f", { onControl: true }),
+      press("Backspace", { onControl: true }),
+    ]).toEqual([{ type: "toggleCinema" }, { type: "back" }]);
   });
 
   it("leaves shortcuts held with Control, Alt, or Meta to the browser", () => {
@@ -643,6 +715,10 @@ describe("keyToAction", () => {
         press(key, { modifierKey: true }),
       ),
     ).toEqual([null, null, null, null]);
+  });
+
+  it("leaves Command+F to the browser's find on a Mac", () => {
+    expect(press("f", { modifierKey: true })).toBeNull();
   });
 
   it("ignores keys without a shortcut", () => {

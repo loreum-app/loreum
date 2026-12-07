@@ -41,6 +41,17 @@ describe("readGalaxyUrl", () => {
     ]).toEqual([null, null]);
   });
 
+  it("reads only plain decimal years, ignoring hex, binary, and exponent forms", () => {
+    expect(
+      ["0x10", "0b11", "1e1"].map(
+        (year) => readGalaxyUrl(new URLSearchParams({ year }), model).year,
+      ),
+    ).toEqual([null, null, null]);
+    expect(readGalaxyUrl(new URLSearchParams("year=-2.5"), model).year).toBe(
+      -2.5,
+    );
+  });
+
   it("ignores the year in a world with no timeline", () => {
     const empty = buildGalaxyModel(
       galaxyFixture({ range: null, events: [], eras: [] }),

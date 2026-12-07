@@ -1,13 +1,16 @@
 import type { GalaxyModel } from "./model";
+import { clampYear } from "./state";
 
 // The wiki page is cached on the server, so callers read these parameters
 // after mount from window.location, never during the server render.
 
 export type GalaxyView = "map" | "list";
 
+const DECIMAL = /^-?\d+(\.\d+)?$/;
+
 /**
  * The galaxy's view from the query string. An unknown focus slug, a year that
- * isn't a finite number, and any year in a world with no timeline read as
+ * isn't a plain decimal number, and any year in a world with no timeline read as
  * null; a year outside the range is clamped into it.
  */
 export function readGalaxyUrl(
@@ -20,11 +23,11 @@ export function readGalaxyUrl(
       ? undefined
       : model.payload.entities.find((entity) => entity.slug === slug);
 
+  // Plain decimals only, so "0x10", "1e1", and "" aren't read as years.
   const rawYear = params.get("year")?.trim() ?? "";
-  const parsed = rawYear === "" ? NaN : Number(rawYear);
   const year =
-    model.range && Number.isFinite(parsed)
-      ? Math.min(model.range.end, Math.max(model.range.start, parsed))
+    model.range && DECIMAL.test(rawYear)
+      ? clampYear(model, Number(rawYear))
       : null;
 
   return {
