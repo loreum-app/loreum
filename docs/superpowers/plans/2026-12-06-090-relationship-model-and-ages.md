@@ -21,7 +21,7 @@
 - `bidirectional` stays in responses for 0.9.0 as a derived, read-only, deprecated field: true when `label` and `targetLabel` match ignoring case. A write with `bidirectional: true` and no `targetLabel` sets `targetLabel` to the label. `bidirectional: false` is ignored.
 - Gender is free text on characters only. Male words: `male`, `man`, `boy`, `masculine`. Female words: `female`, `woman`, `girl`, `feminine`. Matching ignores case and surrounding spaces. Empty or any other text is neutral.
 - Gender suggestions offered in the editor: `Male`, `Female`, `Nonbinary`. Pronoun presets: `he/him`, `she/her`, `they/them`, `it/its`. Suggested pronouns: `he/him` for male, `she/her` for female, none for neutral.
-- "Use pronouns" (`Project.usePronouns`) defaults to off. While off, no read returns pronouns (they read as null), the editor hides the field, and any write that sends `pronouns` is refused with: `Pronouns are turned off for this world. Turn on "Use pronouns" in world settings first.` Turning it off deletes nothing. It is a plain setting: no history entry, no undo.
+- "Use pronouns" (`Project.usePronouns`) defaults to off. While off, no read returns pronouns (REST and wiki responses carry `pronouns: null`; MCP `get_entity` leaves the `pronouns` key out, as the spec says), the editor hides the field, and any write that sends `pronouns` is refused with: `Pronouns are turned off for this world. Turn on "Use pronouns" in world settings first.` Turning it off deletes nothing. It is a plain setting: no history entry, no undo.
 - The label pair table is the spec's table, verbatim, including the neutral words `Parent of`, `Child of`, `Grandparent of`, `Grandchild of`, `Aunt or uncle of`, `Niece or nephew of`, `Sibling of`, `Spouse of`.
 - Migrated memberships: source label `Member of`, or the role exactly as typed (trimmed) when the row had one; target label `Has member`.
 - Life-start labels: Alive, Born, Created, Built, Founded, Formed, Established. Life-end labels: Deceased, Dead, Died, Destroyed, Dissolved, Disbanded. Matched with `referenceKey` (ignores case and spacing).
@@ -130,7 +130,7 @@ export interface EntityLife {
 }
 ```
 
-`Character` (`packages/types/src/entities/types.ts`) gains `gender: string | null` and `pronouns: string | null`. `pronouns` is null in every response while the world's "Use pronouns" is off. `WikiEntityArticle.character` gains the same two fields. Projects gain `usePronouns: boolean`.
+`Character` (`packages/types/src/entities/types.ts`) gains `gender: string | null` and `pronouns: string | null`. `pronouns` is null in every REST and wiki response while the world's "Use pronouns" is off (MCP `get_entity` omits the key). `WikiEntityArticle.character` gains the same two fields. Projects gain `usePronouns: boolean`.
 
 `WikiRelationship = RelationshipCore & { sourceEntity: WikiEntityRef; targetEntity: WikiEntityRef }`.
 
@@ -268,7 +268,7 @@ These modules join `word-count.ts` as shared runtime rules; a new package isn't 
   - `LIFE_START_LABELS`, `LIFE_END_LABELS` (spec lists, in spec order), `lifeLabelKind(status: string): "start" | "end" | null`
   - `holdsAt`, `ageBetween`, `ageAtPosition`, `ageText` as in the published interfaces; `interface AgeValue { kind: "character" | "organization"; years: number; ended: boolean; endDate: string | null }`
   - `periodsOverlap(a: Period, b: Period): boolean` with open ends as -∞/+∞ and touching ends not overlapping
-  - `findMembershipOverlaps(rels: readonly { id: string; kind: string; sourceEntityId: string; targetEntityId: string; period: Period }[]): [string, string][]` (pairs of ids, each pair sorted, list sorted)
+  - `findMembershipOverlaps(rels: readonly { id: string; kind: string; sourceEntityId: string; targetEntityId: string; period: Period }[]): [string, string][]` (pairs of ids, each pair sorted, list sorted). Callers build these items: from full `Relationship` rows directly, or from hub rows with the page's entity id on its own side and `targetEntity.id`/`sourceEntity.id` on the other (Task 12).
 
 - [ ] **Step 1: Write the failing tests** (`node:test`, `assert.deepEqual` on whole results)
 
@@ -416,14 +416,15 @@ git commit -m "Shared rules for relationship label pairs, gender, and ages"
   - `interface StoredBound { event: BoundEvent | null; date: string | null; dateValue: number | null; detachedEventId: string | null }`
   - `interface CheckedBound { eventId: string | null; date: string | null; dateValue: number | null; position: number }`
   - `checkBound(bound: EntityNameBoundInput | null | undefined, side: BoundSide, subject: string, mode: TimelineMode, labels: CalendarLabels, eventsById: Map<string, BoundEvent>): CheckedBound | null`; `subject` reads as `"the relationship \"Father of\""` or `"\"Darth Vader\""`, so messages read `The start of "Darth Vader" ...` exactly as today
+  - `assertPeriodOrder(start: CheckedBound | null, end: CheckedBound | null, subject: string): void`: the end-before-start check moved from `prepareNames`, refusing with `The period of <subject> ends before it starts.` when both are set and `end.position < start.position`
   - `boundView(bound: StoredBound, side: BoundSide, calendar: StatusCalendar): EntityNameBound | null` (unchanged output for names)
   - `boundPosition(bound: StoredBound, side: BoundSide, mode: TimelineMode): number | null | undefined`
   - `keptDetachment(...)` moved as is, exported
   - `async loadBoundEvents(db: Tx, projectId: string, inputs: readonly (EntityNameBoundInput | null | undefined)[]): Promise<Map<string, BoundEvent>>`
 
-- [ ] **Step 1: Write the failing test** in `period-bounds.spec.ts` (pure, no database): `checkBound` refuses `{ eventId, date }` together with `The start of the relationship "Father of" is either an event (eventId) or a date, not both.`, accepts a custom `dateValue` and labels it with the calendar, and `boundPosition` returns `undefined` for a non-ISO standard date and the event's end for an end bound.
+- [ ] **Step 1: Write the failing test** in `period-bounds.spec.ts` (pure, no database): `checkBound` refuses `{ eventId, date }` together with `The start of the relationship "Father of" is either an event (eventId) or a date, not both.`, accepts a custom `dateValue` and labels it with the calendar, `assertPeriodOrder` refuses an end before the start with `The period of the relationship "Father of" ends before it starts.` and accepts equal positions, and `boundPosition` returns `undefined` for a non-ISO standard date and the event's end for an end bound.
 - [ ] **Step 2: Run to verify it fails.** Run: `pnpm --filter api exec vitest run src/timeline/period-bounds.spec.ts`. Expected: FAIL, module not found.
-- [ ] **Step 3: Move the code.** `entity-names.ts` keeps its exports (`entityNameView`, `periodOf`, `prepareNames`, `writeNames`, and the rest) and calls the moved functions; `storedBound(row, side)` for names now also returns `detachedEventId`.
+- [ ] **Step 3: Move the code.** `entity-names.ts` keeps its exports (`entityNameView`, `periodOf`, `prepareNames`, `writeNames`, and the rest) and calls the moved functions, including `assertPeriodOrder` (subject: the name in double quotes) in place of its own order check; `storedBound(row, side)` for names now also returns `detachedEventId`.
 - [ ] **Step 4: Run the new test and the existing other-name and status suites.** Run: `pnpm --filter api exec vitest run src/timeline/period-bounds.spec.ts src/entities/entity-names.spec.ts src/entities/entity-other-names.spec.ts src/entities/entity-statuses.spec.ts src/mcp/mcp-entity-names.spec.ts`. Expected: PASS with no changed assertions.
 - [ ] **Step 5: Commit** (`git add` the three files) with message `Extract period bounds from other names for reuse`.
 
@@ -434,7 +435,7 @@ git commit -m "Shared rules for relationship label pairs, gender, and ages"
 **Files:**
 - Modify: `apps/api/prisma/schema.prisma`
 - Create: migrations `20261215000000_relationship_columns`, `20261215000100_character_gender_and_pronouns`
-- Create: `apps/api/src/relationships/relationship-view.ts`
+- Create: `apps/api/src/relationships/relationship-view.ts`, `apps/api/src/relationships/relationship-writes.ts`
 - Modify: `packages/types/src/relationships/{types,request}.ts`, `packages/types/src/graph/types.ts` (no change to `GraphEdge` shape; keep `bidirectional`), `packages/types/src/wiki/index.ts`, `packages/types/src/projects/*`
 - Modify: `apps/api/src/relationships/relationships.service.ts`, `dto/create-relationship.dto.ts`, `dto/update-relationship.dto.ts`
 - Modify: `apps/api/src/projects/public-wiki.service.ts`, `public-wiki.controller.ts`, `apps/api/src/mcp/tools/relationship.tools.ts`, `entity.tools.ts`, `chatgpt.tools.ts` (stop selecting the dropped column)
@@ -481,8 +482,8 @@ model Relationship {
 `20261215000100_character_gender_and_pronouns/migration.sql`: `characters.gender TEXT`, `characters.pronouns TEXT`, `projects."usePronouns" BOOLEAN NOT NULL DEFAULT false`. Generate both with `prisma migrate dev --create-only` against a `*_test` database URL, then split by hand.
 
 **Interfaces:**
-- Consumes: `boundView`, `boundPosition`, `boundEventSelect` (Task 2); `sameLabel`, `ageAtPosition` (Task 1, ages wired in Task 9; this task passes empty life maps).
-- Produces: the published types; `relationshipInclude`, `RelationshipRow`, `relationshipView(row, calendar, lives, types)`, `loadRelationships(db, projectId, options)`; `CreateRelationshipRequest` gains `targetLabel?: string | null`, `kind?: RelationshipKind`, `start?: EntityNameBoundInput | null`, `end?: EntityNameBoundInput | null`; `UpdateRelationshipRequest` (new interface) the same, all optional.
+- Consumes: `boundView`, `boundPosition`, `boundEventSelect` (Task 2); `sameLabel` (Task 1). Ages are not computed here: Task 9 creates `ageAt` and wires it in.
+- Produces: the published types; `relationshipInclude`, `RelationshipRow`, `relationshipView(row, calendar)` (Task 9 adds the `lives` and `types` parameters of the published signature), `loadRelationships(db, projectId, options)`; `prepareLabels` in `relationship-writes.ts`; `CreateRelationshipRequest.description` widens to `string | null`, and `CreateRelationshipRequest` gains `targetLabel?: string | null`, `kind?: RelationshipKind`, `start?: EntityNameBoundInput | null`, `end?: EntityNameBoundInput | null`; `UpdateRelationshipRequest` (new interface) the same, all optional.
 
 - [ ] **Step 1: Write the failing tests** in `relationships.spec.ts`, replacing the count-only list test:
 
@@ -520,7 +521,7 @@ Add a history test (in `relationships.spec.ts`): updating `targetLabel` records 
 - [ ] **Step 2: Run to verify they fail.** Run: `pnpm --filter api exec vitest run src/relationships/relationships.spec.ts`. Expected: FAIL (`targetLabel` unknown property / missing fields).
 - [ ] **Step 3: Write the schema and both migrations; run `pnpm --filter api db:generate`.**
 - [ ] **Step 4: Implement `relationship-view.ts` and update the service, DTOs, and selects.**
-  - `relationshipView` builds `start`/`end` with `boundView` plus `needsEvent: event === null && detachedEventId !== null`, `period` from `boundPosition` (undefined → null), `bidirectional` from `sameLabel(label, targetLabel ?? "")` when `targetLabel` is set, and ages via `ageAt` (empty maps until Task 9 give null).
+  - `relationshipView` builds `start`/`end` with `boundView` plus `needsEvent: event === null && detachedEventId !== null`, `period` from `boundPosition` (undefined → null), `bidirectional` from `sameLabel(label, targetLabel ?? "")` when `targetLabel` is set, and `sourceAge: null`, `targetAge: null` (Task 9 computes them).
   - `RelationshipsService.create/update/findById/findAllByProject` return `relationshipView` output. Label checks (trim, 1 to 100 characters, empty `targetLabel` → null, the `bidirectional` compatibility rule) go in `relationship-writes.ts` as `prepareLabels(dto, stored?: { label: string; targetLabel: string | null }): { label: string; targetLabel: string | null }`.
   - DTOs: `targetLabel` (`@IsOptional() @ValidateIf(v !== null) @IsString() @MaxLength(100)`), `kind` (`@IsIn(["general","membership"])`), `start`/`end` (`@ValidateNested() @Type(() => EntityNameBoundDto)`; reuse the bound DTO from `entity-name.dto.ts`), `bidirectional` marked `deprecated: true` in `@ApiPropertyOptional`.
   - Public wiki and MCP readers that selected `bidirectional` select `targetLabel` and derive the flag through `relationshipView` or `sameLabel`.
@@ -536,15 +537,15 @@ Add a history test (in `relationships.spec.ts`): updating `targetLabel` records 
 - Modify: `apps/api/src/relationships/relationship-writes.ts`, `relationships.service.ts`
 - Modify: `apps/api/src/timeline/timeline.service.ts` (`delete`)
 - Modify: `apps/api/src/audit/record-snapshot.ts` (`FOREIGN_KEYS.relationship`, `EVENT_LINKS.relationship`, `captureDependents` for `TimelineEvent`, `relinkDetached` scope)
-- Modify: `apps/api/src/audit/describe-entry.ts` (period fields)
-- Test: `apps/api/src/relationships/relationship-periods.spec.ts`
+- Modify: `apps/api/src/audit/describe-entry.ts` (the `period` field's label)
+- Test: `apps/api/src/relationships/relationship-periods.spec.ts`, `apps/api/src/audit/describe-entry.spec.ts`
 
 **Interfaces:**
-- Consumes: `checkBound`, `loadBoundEvents`, `keptDetachment` (Task 2); `relationshipView` (Task 3).
+- Consumes: `checkBound`, `assertPeriodOrder`, `loadBoundEvents`, `keptDetachment` (Task 2); `relationshipView` (Task 3).
 - Produces: `prepareBounds(db: Tx, projectId: string, subjectLabel: string, input: { start?: EntityNameBoundInput | null; end?: EntityNameBoundInput | null }, stored: StoredRelationshipBounds | null): Promise<RelationshipBoundData>` where `RelationshipBoundData` holds the eight bound columns (including both detached ids) plus `period: { start: number | null; end: number | null }` for the overlap check in Task 5. On update, a side left `undefined` keeps the stored bound; `null` opens it.
 
 - [ ] **Step 1: Write the failing tests** (`relationship-periods.spec.ts`, integration, one standard world and one custom world set up like `entity-other-names.spec.ts`):
-  - "stores a period from an event to a date and resolves both ends to positions": create with `start: { eventId: yavin }` (event `0000-05-25`), `end: { date: "0004-05-01" }`; assert the full `start`, `end`, and `period` objects. Write the expected positions as literals (`0.3945…` style values computed by hand from day-of-year / days-in-year, with a comment showing the arithmetic).
+  - "stores a period from an event to a date and resolves both ends to positions": create with `start: { eventId: yavin }` (event `0000-05-25`), `end: { date: "0004-05-01" }`; assert the full `start`, `end`, and `period` objects. Write the expected positions as literals with a comment showing the arithmetic: `period.start` is `0.39617486338797814` (year 0 is a leap year in the proleptic Gregorian calendar `Date` uses; 25 May is 145 days after 1 January, so 145 / 366), and `period.end` is `4.330601092896175` (year 4 is a leap year; 1 May is 121 days in, so 4 + 121 / 366).
   - "refuses a period that ends before it starts" → 400 `The period of the relationship "Father of" ends before it starts.`
   - "places custom-calendar bounds by value and labels them with the world's calendar": `start: { dateValue: -19 }` in a world with before-zero suffix `BBY` → `start.date === "19 BBY"`, `period.start === -19`.
   - "keeps an event's date when the event is deleted and links it again when the delete is undone": delete the start event; GET shows `start: { eventId: null, eventName: null, eventDate: null, date: "0000-05-25", dateValue: null, needsEvent: true }` and an unchanged `period.start`; undo the event delete; GET shows the event bound again with `needsEvent: false`.
@@ -552,10 +553,10 @@ Add a history test (in `relationships.spec.ts`): updating `targetLabel` records 
   - "a relationship with no bounds holds for the whole story" → `period: { start: null, end: null }`.
 - [ ] **Step 2: Run to verify they fail.** Run: `pnpm --filter api exec vitest run src/relationships/relationship-periods.spec.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
-  - `prepareBounds` uses `checkBound` with subject `the relationship "<label>"` and the end-before-start check worded as in the test.
+  - `prepareBounds` uses `checkBound` and `assertPeriodOrder` with subject `the relationship "<label>"`, so the refusal reads as in the test; it doesn't repeat the order check.
   - `TimelineService.delete` copies the event's dates into relationship bounds and sets the detached ids, mirroring the two `entityName.updateMany` calls.
   - In `record-snapshot.ts`: `FOREIGN_KEYS.relationship` adds `startEventId`/`endEventId` → `timelineEvent`; `EVENT_LINKS.relationship` gets start and end links (`end: true` on the end); `captureDependents("TimelineEvent")` adds `pointersTo(tx, "relationship", "startEventId"/"endEventId", id)`; `relinkDetached` uses a per-table project scope (`{ entity: { projectId } }` for names and statuses, `{ projectId }` for relationships).
-  - `describe-entry.ts`: the period reads like a name's period. Add `start` and `end` display fields to the Relationship view in `viewOf` the same way `nameEntryView` phrases them ("from Battle of Yavin to 4 ABY"), and hide the raw bound and detached-id columns from the field list. A test in `describe-entry.spec.ts` asserts the full change list for a period edit: `[{ field: "Period", before: null, after: "from Battle of Yavin to 0004-05-01" }]` (match the existing change-entry shape in that spec).
+  - History view: the period reads like a name's period. In `record-snapshot.ts`, move the from/to phrasing out of `nameEntryView` into a helper both use, and have `viewOf` give a Relationship view one `period` field phrased that way ("from Battle of Yavin to 4 ABY", "from X", "until X", or null) in place of the eight bound columns, the two detached-id columns, and the `startEvent`/`endEvent` labels, which it leaves out. `describe-entry.ts` only adds `period: short("Period")` to the Relationship fields. A test in `describe-entry.spec.ts` asserts the full change list for a period edit, in the existing change-entry shape: `[{ kind: "value", field: "period", label: "Period", summary: "Set Period to from Battle of Yavin to 0004-05-01", before: null, after: "from Battle of Yavin to 0004-05-01" }]`.
 - [ ] **Step 4: Run.** Run: `pnpm --filter api exec vitest run src/relationships src/timeline src/audit`. Expected: PASS.
 - [ ] **Step 5: Commit** with message `Relationships start and end at events or dates`.
 
@@ -600,7 +601,8 @@ Add a history test (in `relationships.spec.ts`): updating `targetLabel` records 
 - Create: migrations `20261215000200_org_members_to_relationships`, `20261215000300_history_membership_snapshots`, `20261215000400_drop_org_members`
 - Create: `apps/api/src/relationships/org-members-migration.spec.ts`
 - Modify: `schema.prisma` (remove `OrgMember`, `Character.orgMemberships`, `Organization.members`)
-- Modify: `apps/api/src/audit/record-snapshot.ts` (remove `orgMember` from `Table` and every map; legacy membership set), `audit-ledger.service.ts` (legacy guard), `entities.service.ts` (remove `findMembership`, `addOrgMember`, `removeOrgMember`, member includes), `public-wiki.service.ts` (remove `orgMemberships`, `members` selects), `packages/types/src/wiki/index.ts` (remove those fields), `apps/api/scripts/mcp-eval/{snapshot,tasks}.ts`, `apps/api/src/audit/undo.spec.ts`, `apps/api/src/mcp/mcp-world-tools.spec.ts`
+- Modify: `apps/api/src/audit/record-snapshot.ts` (remove `orgMember` from `Table` and every map; legacy membership set), `audit-ledger.service.ts` (legacy guard), `entities.service.ts` (remove `findMembership`, `addOrgMember`, `removeOrgMember`, member includes), `public-wiki.service.ts` (remove `orgMemberships`, `members` selects), `packages/types/src/wiki/index.ts` (remove those fields), `apps/api/scripts/mcp-eval/{snapshot,tasks}.ts`, `apps/api/src/audit/undo.spec.ts`, `apps/api/src/mcp/mcp-world-tools.spec.ts`, `apps/api/src/projects/public-wiki.spec.ts` (its `prisma.orgMember` fixture becomes a membership relationship; the article assertion loses `orgMemberships`)
+- Modify: `apps/web/app/worlds/[slug]/entities/[entitySlug]/page.tsx` (remove the Memberships section and the member rows of the Members section, which read the removed `orgMemberships` and `members` fields; child organizations stay; Task 10 rebuilds both from membership relationships). The workspace organization page declares its own `OrgMember` type, so it still type-checks; its member list reads empty until Task 12, so run Tasks 5, 6, and 12 close together.
 - Test: `apps/api/src/audit/legacy-membership-undo.spec.ts`
 
 **Migration 0200:** one membership relationship per `org_members` row, id `'orgm_' || md5(m."characterId" || ':' || m."organizationId")`, `projectId` from the organization's entity, `kind 'membership'`, `label COALESCE(NULLIF(btrim(m.role), ''), 'Member of')`, `targetLabel 'Has member'`, no bounds, `createdAt now()`. No ledger entries.
@@ -614,7 +616,7 @@ Add a history test (in `relationships.spec.ts`): updating `targetLabel` records 
 
 **Interfaces:**
 - Consumes: Tasks 3 to 5.
-- Produces: no `orgMember` anywhere in `apps/api/src` or `packages/types`; the legacy guard as described.
+- Produces: no `orgMember` model, field, or type in non-test source under `apps/api/src` or `packages/types` (the MCP `org_member` delete kind and the `add_org_member`/`remove_org_member` operation names stay; the two migration specs and the migration SQL name the old table); the legacy guard as described.
 
 - [ ] **Step 1: Write the failing migration test** (`org-members-migration.spec.ts`, structured like `src/timeline/detached-events-migration.spec.ts`: scratch database `<base>_org_members_migration_test`, run migrations before `20261215000200`, insert fixtures, apply 0200 to 0400). Fixtures: Leia in the Rebel Alliance with role `Leader`, Han with no role; ledger entries for (a) a Relationship UPDATE whose row has `bidirectional: true` and `label: "Friend of"`, (b) a compacted Relationship UPDATE row with `fromView.relationship: ["label", "bidirectional"]` and `beforeData: { label: "Ally of", bidirectional: true, ... }`, (c) an organization DELETE with `rows.orgMember`, (d) a character DELETE with `cascade.orgMember`, (e) an organization UPDATE (add member) with `rows.orgMember: []`. Assertions, each with `toEqual` on the full JSON:
   - "copies each member into a membership labeled with the role as typed": the two relationships rows.
@@ -629,7 +631,7 @@ Add a history test (in `relationships.spec.ts`): updating `targetLabel` records 
   - "undoing a pre-upgrade organization delete restores its members as memberships".
 - [ ] **Step 3: Run to verify they fail.** Run: `pnpm --filter api exec vitest run src/relationships/org-members-migration.spec.ts src/audit/legacy-membership-undo.spec.ts`. Expected: FAIL.
 - [ ] **Step 4: Write the three migrations, change the schema, and remove `orgMember` code.** Run `pnpm --filter api db:generate`. `undo.spec.ts` tests that asserted `orgMemberships` assert the organization's membership relationships instead.
-- [ ] **Step 5: Run.** Run: `pnpm --filter api test`. Expected: PASS. Then `pnpm --filter api check-types` and `pnpm --filter api lint`.
+- [ ] **Step 5: Run.** Run: `pnpm --filter api test`. Expected: PASS. Then `pnpm --filter api check-types`, `pnpm --filter api lint`, `pnpm --filter @loreum/types check-types`, `pnpm --filter web check-types`, and `pnpm --filter web exec vitest run "app/worlds/[slug]/entities"`.
 - [ ] **Step 6: Commit** with message `Move organization members into membership relationships and drop the members table`.
 
 ---
@@ -652,7 +654,7 @@ Add a history test (in `relationships.spec.ts`): updating `targetLabel` records 
 - [ ] **Step 1: Write the failing tests** (`entity-gender.spec.ts`):
   - "stores a character's gender as typed and reads it back": `character: { gender: "Droid (masculine programming)" }` → hub `character.gender` equals it.
   - "refuses pronouns while the world doesn't use them": 400 with the exact message; the character is unchanged.
-  - "hides saved pronouns while the setting is off and shows them again when it's back on": turn on, save `xe/xem`, turn off (GET hub, wiki article, and MCP `get_entity` all show `pronouns: null`; an update of `species` succeeds), turn on, all three show `xe/xem`.
+  - "hides saved pronouns while the setting is off and shows them again when it's back on": turn on, save `xe/xem`, turn off (GET hub and wiki article show `pronouns: null`; MCP `get_entity`'s `character` has no `pronouns` key, asserted with a full `toEqual` on `character`; an update of `species` succeeds), turn on, all three show `xe/xem`.
   - "changing Use pronouns adds no history entry, and undoing an earlier world edit leaves it as it is": rename the world, turn pronouns on, undo the rename, `usePronouns` is still true and the history list has only the rename and its undo.
   - "gender isn't accepted for other types": `PATCH` a location with `character: { gender: "Male" }` → the existing extension-mismatch error (assert its message).
   - MCP: "a gender change through MCP lists the relationships to relabel": Luke (target of `Father of`/`Son of`) changes from Male to Female via `entities.update` → `relabelSuggestions` equals `[{ relationshipId, side: "target", from: "Son of", to: "Daughter of", other: { name: "Anakin Skywalker", slug: "anakin-skywalker" } }]`, and the relationship's label is unchanged.
@@ -696,7 +698,7 @@ Add a history test (in `relationships.spec.ts`): updating `targetLabel` records 
 
 **Files:**
 - Create: `apps/api/src/entities/entity-life.ts`, `apps/api/src/entities/entity-ages.spec.ts`
-- Modify: `relationship-view.ts` (`loadRelationships` loads lives), `entities.service.ts` (hub relationship arrays as `RelationshipCore`), `public-wiki.service.ts` and `public-wiki.controller.ts` (`listRelationships` uses `loadRelationships(..., { includeSecret: false })`; article relationship arrays), MCP `entity.tools.ts` (`get_entity` relationships), `chatgpt.tools.ts` (fetch text), `packages/types` (hub and wiki relationship arrays)
+- Modify: `relationship-view.ts` (`relationshipView` gains the `lives` and `types` parameters and computes `sourceAge`/`targetAge` with `ageAt` at `period.start`; `loadRelationships` loads lives; every caller passes them), `entities.service.ts` (hub relationship arrays as `RelationshipCore`), `public-wiki.service.ts` and `public-wiki.controller.ts` (`listRelationships` uses `loadRelationships(..., { includeSecret: false })`; article relationship arrays), MCP `entity.tools.ts` (`get_entity` relationships), `chatgpt.tools.ts` (fetch text), `packages/types` (hub and wiki relationship arrays)
 
 **Interfaces:**
 - Consumes: `lifeLabelKind`, `ageAtPosition`, `sideLabel`, `ageText` (Task 1); `statusPosition`, `inTimelineOrder`, `dateLabel`, `loadStatusCalendar` (`entity-statuses.ts`).
@@ -705,7 +707,7 @@ Add a history test (in `relationships.spec.ts`): updating `targetLabel` records 
 - [ ] **Step 1: Write the failing tests** (`entity-ages.spec.ts`; custom calendar with `BBY`/`ABY` labels; Anakin `Born` at event `41 BBY`, `Deceased` at `4 ABY`; Luke `Born` at `19 BBY`; Rebel Alliance `Founded` at `2 BBY`; relationship Anakin `Father of` Luke starting at the `19 BBY` birth event; Leia membership in the Alliance from `0 BBY`):
   - "shows the parent's age at the start of the relationship": relationship `sourceAge` equals `{ kind: "character", years: 22, ended: false, endDate: null }`, `targetAge` `{ kind: "character", years: 0, ended: false, endDate: null }`.
   - "an organization's age reads as years since its founding": the membership's `targetAge` equals `{ kind: "organization", years: 2, ended: false, endDate: null }`.
-  - "an age stops at death": a relationship starting at `10 ABY` has `sourceAge` `{ kind: "character", years: 37, ended: true, endDate: "4 ABY" }`.
+  - "an age stops at death": a relationship starting at `10 ABY` has `sourceAge` `{ kind: "character", years: 45, ended: true, endDate: "4 ABY" }` (10 ABY is after the death, so the age stops at it: 4 - (-41) = 45; custom values put 41 BBY at -41 and 4 ABY at 4, and the zero side changes only how 0 is labeled).
   - "no age when the start is open, before the birth, or the entity has no birth": three relationships, all `null` ages.
   - "locations and items get no age".
   - "the public wiki ignores secret status changes": mark Luke's `Born` secret; the wiki article and `/worlds/:slug/relationships` show `targetAge: null`; the workspace hub still shows the age.
@@ -730,12 +732,12 @@ Add a history test (in `relationships.spec.ts`): updating `targetLabel` records 
 - Produces (`relationship-text.ts`):
   - `interface SideRow { id: string; kind: RelationshipKind; label: string; oneWay: boolean; other: { id; name; slug; type }; description: string | null; start: RelationshipBound | null; end: RelationshipBound | null; period: TimelinePeriod; age: EntityAge | null }`
   - `sideRows(entity: { sourceRelationships: (RelationshipCore & { targetEntity })[]; targetRelationships: (RelationshipCore & { sourceEntity })[] }): SideRow[]` (a self-relationship appears once, from the source side)
-  - `relationshipSentence(row: SideRow): string`: `Father of Luke Skywalker, from 19 BBY, age 22`; one-way incoming: `Anakin Skywalker: Father of, from 19 BBY`; with an end: `Member of Rebel Alliance, from 0 BBY to 4 ABY, founded 2 years earlier`
-  - `relationshipFlags(rel: Relationship, overlaps: ReadonlySet<string>): string[]`: `"Add the other side's label"` when `targetLabel` is null; `"Edit the role into a phrase, such as \"Leader of\""` for a membership whose label fails `labelReadsAsPhrase`; `"Overlaps another membership of the same pair"` when its id is in `overlaps`; for the workspace in Task 12.
+  - `relationshipSentence(row: SideRow): string`: `Father of Luke Skywalker, from 19 BBY, age 22`; one-way incoming: `Anakin Skywalker: Father of, from 19 BBY`; with an end, on Leia's page: `Member of Rebel Alliance, from 0 BBY to 4 ABY, age 19`; the same membership on the organization's page: `Has member Leia Organa, from 0 BBY to 4 ABY, founded 2 years earlier`. The age is always the viewing entity's own (`SideRow.age` is `sourceAge` on the source side and `targetAge` on the target side), per the spec's "Calls made".
+  - `relationshipFlags(rel: RelationshipCore, overlaps: ReadonlySet<string>): string[]`: `"Add the other side's label"` when `targetLabel` is null; `"Edit the role into a phrase, such as \"Leader of\""` for a membership whose label fails `labelReadsAsPhrase`; `"Overlaps another membership of the same pair"` when its id is in `overlaps`; for the workspace in Task 12.
 - `RelationshipChart({ rows, calendar }: { rows: SideRow[]; calendar: ChartCalendar })`: server component, plain SVG. One row per relationship with a start or end, ordered by start (open starts first, then by name). Range: the smallest and largest finite position over the rows' periods; equal or missing → that value ± 1. Open ends run to the chart's edge. Each row's text is `relationshipSentence` without the age; the age appears after the start tick label and in the bar's `<title>`. About five axis ticks labeled with `formatPosition`. The row label links to the other entity's page. No client JavaScript.
 
 - [ ] **Step 1: Write the failing tests.**
-  - `relationship-text.test.ts`: full-string assertions for the three sentence shapes above, `sideRows` for an entity with one outgoing two-way, one incoming two-way, and one incoming one-way relationship (full array), and `relationshipFlags` for each flag.
+  - `relationship-text.test.ts`: full-string assertions for the four sentences above (Leia born 19 BBY: 0 - (-19) = 19; the Alliance founded 2 BBY: 0 - (-2) = 2), `sideRows` for an entity with one outgoing two-way, one incoming two-way, and one incoming one-way relationship (full array), and `relationshipFlags` for each flag.
   - `relationship-chart.test.tsx`: render with two rows (one `period: { start: -19, end: 4 }`, one `{ start: 0, end: null }`) in a `BBY`/`ABY` custom calendar; assert the row labels in order (`["Son of Anakin Skywalker", "Member of Rebel Alliance"]`), the axis tick texts (exact list), and that the open-ended bar's right edge equals the chart's plot width.
   - Entity `page.test.tsx`: the Relationships section shows `Son of Anakin Skywalker` for an incoming two-way relationship and `Anakin Skywalker: Father of` for an incoming one-way one; relationships without a period appear under "Throughout the story"; the infobox shows `Gender: Female` and `Pronouns: she/her`, and no Pronouns row when the API sends null; a character's Memberships section lists membership relationships with their period, and an organization's Members section marks a membership with an end as "Former".
 - [ ] **Step 2: Run to verify they fail.** Run: `pnpm --filter web exec vitest run components/relationships components/wiki/relationship-chart.test.tsx "app/worlds/[slug]/entities"`. Expected: FAIL.
@@ -780,11 +782,13 @@ Add a history test (in `relationships.spec.ts`): updating `targetLabel` records 
 ### Task 12: Workspace relationship lists, entity sections, and organization members
 
 **Files:**
-- Modify: `apps/web/app/projects/[slug]/relationships/page.tsx` (list view rows), `apps/web/app/projects/[slug]/entities/_components/entity-sections.tsx` (`mergeRelationships` replaced by `sideRows`; rows show the side label, period, age, and flags), `apps/web/app/projects/[slug]/entities/organizations/[entitySlug]/page.tsx` (Members section from membership relationships; the add-member form is replaced by an "Add member" button opening `CreateRelationshipDialog` with `initialTargetSlug` and `initialKind: "membership"`)
-- Test: `apps/web/app/projects/[slug]/entities/_components/entity-sections.test.tsx` (create), organization page test (create `page.test.tsx` beside it)
+- Create: `apps/web/components/relationships/relationship-list.tsx`, `relationship-list.test.tsx`
+- Modify: `apps/web/app/projects/[slug]/relationships/page.tsx` (list view renders `RelationshipList`), `apps/web/app/projects/[slug]/entities/_components/entity-sections.tsx` (`mergeRelationships` removed and replaced by `sideRows`; rows show the side label, period, age, and flags), every caller of `mergeRelationships`: `apps/web/app/projects/[slug]/entities/characters/[entitySlug]/page.tsx`, `locations/[entitySlug]/page.tsx`, `[typeSlug]/[entitySlug]/page.tsx`, and `organizations/[entitySlug]/page.tsx` (the organization page also builds its Members section from membership relationships; the add-member form is replaced by an "Add member" button opening `CreateRelationshipDialog` with `initialTargetSlug` and `initialKind: "membership"`)
+- Test: `apps/web/app/projects/[slug]/entities/_components/entity-sections.test.tsx` (modify; it exists), organization page test (create `page.test.tsx` beside it)
 
 **Interfaces:**
 - Consumes: `sideRows`, `relationshipSentence`, `relationshipFlags` (Task 10); `findMembershipOverlaps` (Task 1); dialogs (Task 11).
+- Overlap input: hub rows carry the other entity but not both ids, so each page builds `findMembershipOverlaps` items itself. The organization page uses its `targetRelationships` with `sourceEntityId: rel.sourceEntity.id` and `targetEntityId: <organization id>`; entity sections use `sourceRelationships` (`sourceEntityId: <entity id>`, `targetEntityId: rel.targetEntity.id`) and `targetRelationships` the other way round; `RelationshipList` passes its full `Relationship` rows. `relationshipFlags` takes the `RelationshipCore` part of each row.
 - Produces: the list view rendered by a `RelationshipList` component exported from `apps/web/components/relationships/relationship-list.tsx` (`{ relationships: Relationship[]; onEdit: (r: Relationship) => void }`), which the galaxy plan reuses as the workspace page's second view and its no-WebGL fallback (listed in the published Interfaces).
 
 - [ ] **Step 1: Write the failing tests.**
@@ -793,7 +797,7 @@ Add a history test (in `relationships.spec.ts`): updating `targetLabel` records 
   - `RelationshipList`: rows show `source → label / targetLabel → target` and the period; flags as above.
 - [ ] **Step 2: Run to verify they fail.** Run: `pnpm --filter web exec vitest run "app/projects/[slug]/entities" components/relationships`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** the same command. Expected: PASS.
+- [ ] **Step 4: Run** the same command. Expected: PASS. Then `pnpm --filter web check-types`, and `grep -rn "mergeRelationships" apps/web` finds nothing.
 - [ ] **Step 5: Commit** with message `Workspace lists show both labels, periods, ages, and membership flags`.
 
 ---
@@ -801,12 +805,12 @@ Add a history test (in `relationships.spec.ts`): updating `targetLabel` records 
 ### Task 13: Character gender and pronouns editing, the relabel dialog, and the setting
 
 **Files:**
-- Create: `apps/web/components/workspace/gender-section.tsx`, `gender-section.test.tsx`
+- Create: `apps/web/components/workspace/gender-section.tsx`, `gender-section.test.tsx`, `apps/web/components/project-details-panel.test.tsx`
 - Modify: `apps/web/app/projects/[slug]/entities/characters/[entitySlug]/page.tsx` (+ `page.test.tsx`), `apps/web/components/project-details-panel.tsx` ("Use pronouns" switch), `apps/web/lib/project-context.tsx` if the project type lacks `usePronouns`
 
 **Interfaces:**
 - Consumes: `GENDER_SUGGESTIONS`, `PRONOUN_PRESETS`, `suggestedPronouns`, `relabelCandidates`, `genderColumn` (Task 1); `RelabelInput` and the PATCH contract (Task 8).
-- Produces: `GenderSection({ entity, usePronouns, draftKey, onSave }: { entity: EntityHub; usePronouns: boolean; draftKey: string; onSave: (body: { character: { gender: string | null; pronouns?: string | null }; relabels?: RelabelInput[] }) => Promise<void> })`. `onSave` rejects with the `ApiError`; on a 409, the section reloads the entity (through a `reload(): Promise<EntityHub>` prop) and recomputes the list.
+- Produces: `GenderSection({ entity, usePronouns, draftKey, onSave, reload }: { entity: EntityHub; usePronouns: boolean; draftKey: string; onSave: (body: { character: { gender: string | null; pronouns?: string | null }; relabels?: RelabelInput[] }) => Promise<void>; reload: () => Promise<EntityHub> })`. `onSave` rejects with the `ApiError`; on a 409, the section calls `reload` and recomputes the list from the returned entity.
 
 - Behavior: a section in the character rail, edited like the other rail sections (`useSectionEdit`), with a gender input offering `GENDER_SUGGESTIONS` and, only when `usePronouns`, a pronouns input offering `PRONOUN_PRESETS`. While editing, with `usePronouns` on, a gender set, and pronouns empty, a line reads `Suggested pronouns: she/her` with a "Use" button that fills the field; nothing is saved unless the author saves. On save, when `genderColumn` changes and `relabelCandidates` (from the hub's relationships) is non-empty, a confirmation lists each as `Son of Anakin Skywalker → Daughter of Anakin Skywalker` with a checkbox (all checked) and "Save" / "Back"; saving sends the gender and the checked relabels in one PATCH. With no candidates, it saves the gender alone. A 409 shows the API message above the reloaded list.
 - Settings: the project details panel gets a "Use pronouns" switch with the help text `Show a pronouns field on characters, on the public wiki, and to AI clients.` Saving sends `PATCH /projects/:slug { usePronouns }` and updates the project context.
@@ -818,7 +822,8 @@ Add a history test (in `relationships.spec.ts`): updating `targetLabel` records 
   - "a relationship changed elsewhere shows the API's message and the reloaded list".
   - "staying in the same gender column saves without asking".
   - Character `page.test.tsx`: the gender section renders with the hub's gender.
-- [ ] **Step 2: Run to verify they fail.** Run: `pnpm --filter web exec vitest run components/workspace/gender-section.test.tsx "app/projects/[slug]/entities/characters"`. Expected: FAIL.
+  - `components/project-details-panel.test.tsx` (create): "turning on Use pronouns sends usePronouns and updates the project".
+- [ ] **Step 2: Run to verify they fail.** Run: `pnpm --filter web exec vitest run components/workspace/gender-section.test.tsx components/project-details-panel.test.tsx "app/projects/[slug]/entities/characters"`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** the same command and `pnpm --filter web check-types`. Expected: PASS.
 - [ ] **Step 5: Commit** with message `Edit a character's gender and pronouns, with confirmed relabels`.
@@ -859,7 +864,7 @@ Add a history test (in `relationships.spec.ts`): updating `targetLabel` records 
 
 - [ ] **Step 2: DEPLOYMENT 0.9.0 upgrade note:** back up the database first; build every package (`pnpm build`), because `@loreum/references` gained modules the API and web app import; `prisma migrate deploy` applies the migrations in order (relationship columns, gender and pronouns, members to memberships, history rewrite, drop `org_members`, then the themes and galaxy migrations); the `org_members` table is dropped after its rows are copied, so restore from the backup to roll back; restart; AI clients must reconnect. Note that every existing relationship reads as "throughout the story" until periods are entered.
 - [ ] **Step 3: Docs pages and API_REFERENCE**, written in the repo's voice; the relationships docs page explains both labels, pre-fill, membership, periods, ages, and the relabel confirmation.
-- [ ] **Step 4: Full checks.** Run: `pnpm --filter @loreum/references test`, `pnpm --filter api test`, `pnpm --filter web test`, `pnpm check-types`, `pnpm lint`, and the `check-build` skill. Expected: all pass. Run `grep -rn "orgMember\|org_member\b" apps/api/src packages/types/src apps/web/app apps/web/components` and expect only the MCP `org_member` delete kind and its tests.
+- [ ] **Step 4: Full checks.** Run: `pnpm --filter @loreum/references test`, `pnpm --filter api test`, `pnpm --filter web test`, `pnpm check-types`, `pnpm lint`, and the `check-build` skill. Expected: all pass. Run `grep -rn "orgMember\|OrgMember\|org_member\b" apps/api/src packages/types/src apps/web/app apps/web/components | grep -v "org-members-migration.spec.ts\|legacy-membership-undo.spec.ts"` and expect only the MCP `org_member` delete kind and the `add_org_member`/`remove_org_member` operation names (in `write.tools.ts`, `relationship.tools.ts`, `src/test/mcp-client.ts`, and their specs) and the `AddOrgMemberDto` of the members route. The two excluded specs and the migration SQL under `apps/api/prisma/migrations` must name the old table.
 - [ ] **Step 5: Commit** the docs, CHANGELOG, DEPLOYMENT, and ERD with message `Document the 0.9.0 relationship model, gender, pronouns, and ages`.
 
 ---
@@ -868,6 +873,7 @@ Add a history test (in `relationships.spec.ts`): updating `targetLabel` records 
 
 - **Typing a target-side word as the source label** ("Son of"): the spec says "matches any word in a row" but not which orientation. This plan reads it the other way round (`Son of` → target `Father of`/`Mother of`/`Parent of`), so the pre-fill never contradicts the typed label.
 - **Organization age wording under a year, and a one-year age**: not given. This plan uses "founded under a year earlier", "founded 1 year earlier", "dissolved within a year", "dissolved after 1 year", and "died under a year old, in X".
+- **The membership age example**: the spec's "Member of the Rebel Alliance, from 0 BBY, founded 2 years earlier" shows the organization's age on the character's line, which contradicts its own call that an entry shows only its own entity's age. This plan follows the call: the character's line shows the character's age, and "founded N years earlier" appears on the organization's page (Task 10).
 - **REST enforcement of pronouns**: the spec states the refusal for MCP. This plan enforces it in the service, so REST and MCP behave the same.
 - **MCP `world.project` and `usePronouns`**: the spec names only `theme` for the world tool. This plan lets `update_project` set `usePronouns` too, for parity with REST.
 - **Search snippets that show relationships**: none exist today, so nothing changes there.
