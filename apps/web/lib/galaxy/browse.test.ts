@@ -49,7 +49,7 @@ describe("browseEntities", () => {
   it("matches a query typed with decomposed accents", () => {
     expect(
       ids(
-        browseEntities(model, { ...EMPTY_FILTERS, query: "Padé" }, "name", 0),
+        browseEntities(model, { ...EMPTY_FILTERS, query: "Padmé" }, "name", 0),
       ),
     ).toEqual(["padme"]);
   });
