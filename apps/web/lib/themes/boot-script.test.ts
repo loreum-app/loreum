@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Linter } from "eslint";
 import { THEME_BOOT_SCRIPT } from "./boot-script";
+import { lintBootScript } from "./boot-script-lint.mjs";
 import {
   installMatchMedia,
   installThemeRuntime,
@@ -266,29 +266,21 @@ describe("the theme boot script", () => {
   it("refers to no names in the inlined script beyond the browser globals it needs", () => {
     // The outer try/catch would hide a ReferenceError from a compiler helper
     // or an outside import, so the script must be self-contained.
-    const messages = new Linter().verify(THEME_BOOT_SCRIPT, [
-      {
-        languageOptions: {
-          ecmaVersion: 2019,
-          sourceType: "script",
-          globals: {
-            window: "readonly",
-            document: "readonly",
-            location: "readonly",
-            localStorage: "readonly",
-            setTimeout: "readonly",
-            clearTimeout: "readonly",
-            encodeURIComponent: "readonly",
-            decodeURIComponent: "readonly",
-            JSON: "readonly",
-            Object: "readonly",
-            Array: "readonly",
-            Math: "readonly",
-          },
-        },
-        rules: { "no-undef": "error" },
-      },
-    ]);
-    expect(messages.map(({ message }) => message)).toEqual([]);
+    expect(lintBootScript(THEME_BOOT_SCRIPT).problems).toEqual([]);
+  });
+});
+
+describe("the boot script check", () => {
+  it("reports a compiler helper the script doesn't declare, and counts its comments", () => {
+    expect(
+      lintBootScript("(function(){/* helper */__awaiter(document);})();"),
+    ).toEqual({ problems: ["'__awaiter' is not defined."], comments: 1 });
+  });
+
+  it("reports syntax newer than ES2019", () => {
+    expect(lintBootScript("window.a?.b;")).toEqual({
+      problems: ["Parsing error: Unexpected token ."],
+      comments: 0,
+    });
   });
 });

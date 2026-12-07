@@ -94,3 +94,5 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter api db:generate
       - run: pnpm build
+      - name: Check the inline theme boot script in the production HTML
+        run: pnpm --filter web check:boot-script
