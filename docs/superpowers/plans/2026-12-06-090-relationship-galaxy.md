@@ -1,0 +1,1465 @@
+# Relationship Galaxy (0.9.0, Part 4) Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Replace the React Flow relationship graph in the workspace and on the public wiki with a 3D relationship galaxy (entity browser, detail card, timeline slider, connect-mode editing), backed by one payload endpoint per audience, with a list fallback when WebGL is unavailable.
+
+**Architecture:** The API builds one `GalaxyPayload` per world (workspace: everything; wiki: the public allow-list) from the model plan's resolved period positions and existence ranges. The web app keeps all galaxy logic in pure modules under `apps/web/lib/galaxy/` (tested in jsdom), a React shell under `apps/web/components/galaxy/` (panels, drawers, timeline, built from `packages/ui`), and a lazily imported React Three Fiber scene under `apps/web/components/galaxy/scene/`, which is the only code allowed to import Three.js. Workspace and wiki pages own data loading and (workspace only) the create, edit, and delete dialogs; the galaxy calls back into them.
+
+**Tech Stack:** NestJS 12 + Prisma (API), Next.js 16 + React 19.2 (web), three 0.187.0, @react-three/fiber 9.8.2, @react-three/drei 10.7.9, d3-force-3d 3.0.8, Base UI 1.8 (`@base-ui/react/drawer`, slider, switch, toggle-group) wrapped in `packages/ui`, Vitest + Testing Library + supertest.
+
+**Spec:** `docs/superpowers/specs/2026-12-05-release-0.9.0-design.md` (Part 4, plus the Part 1 and Part 2 data sections this plan consumes). UX reference: `docs/superpowers/prototypes/relationship-galaxy/galaxy-v5.html` and `build.py`.
+
+## Global Constraints
+
+- "Pages outside the map paying for Three.js" is an anti-goal: "Three.js and React Three Fiber load only on the galaxy page, through a dynamic import, so other pages don't download them."
+- "The map is 3D only. There is no 2D map."
+- "All controls are the real shadcn components from `packages/ui`, themed by the project theme. There are no native selects or unstyled inputs."
+- "Tap targets are at least 44 px. One finger orbits, pinch zooms, and tap focuses."
+- Editing is "workspace only, for people who can edit; the public wiki is read-only." Projects have no collaborator roles, so the workspace (owner-only) is always editable.
+- "The wiki endpoint applies the same secrecy rules as the rest of the public wiki: no secret names, and nothing a reader can't already see." Secret status changes are never used on the public wiki, including for ages.
+- "Positions come from the API. The client doesn't re-derive periods." "The client doesn't compute ages from raw dates. The galaxy slider's age comes from the entity's resolved start and end positions, which the galaxy payload includes."
+- "Bloom is used only where the theme calls for it: Loreum dark and, lightly, Console. When the frame rate stays low, bloom is turned off."
+- "Respect `prefers-reduced-motion`. Camera moves become cuts, and play steps without animation."
+- "Placement reruns when the camera or the focus changes, not every frame."
+- URL state: "focus and year are kept in the URL (for example `?focus=han-solo&year=-19`)".
+- Large worlds: threshold "500 is the starting point"; it is tuned on "a test copy of Star Wars ... filled out to well over the threshold". Test data is generated only in a database named `*_galaxy`, never in production and never in the dev database `lorekeeper`.
+- Dependencies are pinned to exact versions, and the reason is recorded in `docs/SYSTEM_ARCHITECTURE.md`.
+- Tests follow the repo CLAUDE.md: full-output assertions where the output is a contract, names that state a condition and outcome, API integration tests on `*_test` databases only.
+- Console theme visuals "must not copy any franchise's interface, colors, or fonts."
+- Copy follows the user's voice rules; no em or en dashes in UI copy (the prototype's copy rule).
+- Commits: `git add` only this task's files, never `git stash`, never push. Retry a commit that fails on an index lock.
+
+## Review Focus
+
+1. **A world with no placeable time** (no events, eras, periods, or statuses, so `range` is null): the map still shows every entity and relationship, the timeline bar shows "No timeline yet" with its controls disabled, and arrow keys and Space do nothing. Test in Task 15.
+2. **A stale or hostile URL** (`?focus=` naming a deleted entity, a former slug, or a secret other name's slug on the wiki; `?year=abc` or a year outside the range): the focus is ignored and the overview shows; the year falls back to the default or clamps to the range. Test in Task 8.
+3. **Self-relationships and several relationships between one pair**: a relationship whose source and target are the same entity is listed in the detail card and never drawn; two or more relationships between one pair draw one line and share one label ("Confronted by · Father of"). Tests in Tasks 4 and 7.
+4. **Reloading the payload after an edit when the focused entity or the connect source no longer exists** (deleted in another tab, or by an MCP client): focus clears to the overview, connect mode cancels, the focus history drops the missing entity, and the slider keeps its year. Test in Task 8.
+5. **Names outside plain ASCII** ("Padmé Amidala", "フォルトゥナ", a name starting with an emoji): search for "padme" finds Padmé, and a portrait-less node shows the first grapheme of the name rather than a broken surrogate half. Tests in Tasks 5 and 9.
+
+---
+
+## Interfaces
+
+### Consumes from the model plan
+
+The spec names `targetLabel`, `kind`, `gender`, `pronouns`, and the "Use pronouns" setting. It does not name the period columns, the resolved-position helpers, the existence helper, or the age helpers. The names marked **proposed** are this plan's suggestions; reconcile them with the model plan before Task 2 starts.
+
+| What | Name | Status |
+|---|---|---|
+| Relationship second label | `Relationship.targetLabel: string \| null` | spec |
+| Relationship kind | `Relationship.kind: "general" \| "membership"` (Prisma enum `RelationshipKind`) | spec |
+| Period bound columns | `startEventId`, `startDate`, `startDateValue`, `endEventId`, `endDate`, `endDateValue` on `Relationship`, mirroring `EntityName` | proposed |
+| Prisma include for bound events | `relationshipPeriodInclude` in `apps/api/src/relationships/relationship-periods.ts` | proposed |
+| Resolved positions | `relationshipPositions(row, mode: TimelineMode): { start: number \| null; end: number \| null }`, same file. Null means open; a bound that can't be placed is returned as null (open), as the overlap rule treats it | proposed |
+| Existence range | `existenceOf(statuses: EntityStatusRow[], mode: TimelineMode): { start: number \| null; end: number \| null }` in `apps/api/src/entities/ages.ts`. The caller passes only the rows its audience may see (the wiki passes non-secret rows) | proposed |
+| Age text at a relationship's start | `ageAtText(entity: { type: EntityType; existence: { start: number \| null; end: number \| null } }, at: number \| null): string \| null` in `apps/api/src/entities/ages.ts`, returning "age 22", "under a year old", "founded 2 years earlier", or null | proposed |
+| Character gender and pronouns | `Character.gender: string \| null`, `Character.pronouns: string \| null` | spec names the fields; table placement proposed |
+| Use pronouns setting | `Project.usePronouns: boolean` | spec |
+| Create dialog | `CreateRelationshipDialog` keeps props `{ open, onOpenChange, projectSlug, onCreated(rel), initialSourceSlug?, initialTargetSlug? }` | existing; the model plan must keep them |
+| Edit dialog | `EditRelationshipDialog` keeps props `{ open, onOpenChange, projectSlug, relationship, onUpdated(rel), onDeleted(id) }` | existing; the model plan must keep them |
+| Migration order | The model plan's migrations and the theme plan's `add Project.theme` precede this plan's `drop graphLayout` | spec |
+
+### Consumes from the theme plan
+
+| What | Name | Status |
+|---|---|---|
+| Theme type | `ProjectTheme = "loreum" \| "flat" \| "fantasy" \| "console"` exported from `@loreum/types` | spec values; type name proposed |
+| Theme on payloads | `Project.theme`, `WikiOverview.theme` | spec |
+| Theme attribute | `data-project-theme="<theme>"` on the project layout root and the wiki layout root | spec example |
+| Resolved mode | `<html>` has class `dark` exactly when the resolved mode is dark, including the Fantasy (light) and Console (dark) locks, from first paint | proposed contract |
+| Fonts | `--font-display`, `--font-body`, `--font-mono` (font-family lists) | spec ("display, body, and mono fonts") |
+| Grid | `--grid` (a CSS color) | spec ("grid color") |
+| Scene tokens | `--scene-background` (a color, or `transparent` for Fantasy so the parchment shows), `--scene-fog`, `--scene-edge`, `--scene-signal`, `--scene-node-card`, `--scene-node-ink`, `--scene-character`, `--scene-location`, `--scene-organization`, `--scene-item`, `--scene-label-halo`, `--scene-bloom` (a unitless number, 0 for none) | proposed; values from the prototype's `SKINS[*].palette` and `bloom` (galaxy-v5.html lines 614 to 641) and its `--halo` tokens |
+
+`--glow` is not consumed: node glow in Loreum dark uses each node's type color, as the prototype draws it.
+
+### Produced by this plan (shared contract)
+
+`packages/types/src/galaxy/index.ts` (replaces the unused `packages/types/src/graph/`):
+
+```ts
+export interface GalaxyCalendar {
+  timelineMode: "standard" | "custom";
+  timelineStart: number | null;
+  timelineEnd: number | null;
+  timelineLabelPrefix: string | null;
+  timelineLabelSuffix: string | null;
+  timelineBeforeZeroPrefix: string | null;
+  timelineBeforeZeroSuffix: string | null;
+  timelineZeroSide: "before" | "after";
+}
+/** Positions are era years in standard calendars and values in custom ones. */
+export interface GalaxyExistence { start: number | null; end: number | null }
+export interface GalaxyEntity {
+  id: string; slug: string; name: string; type: EntityType;
+  itemType: { slug: string; name: string } | null;
+  summary: string | null; imageUrl: string | null; imageCrop: ImageCrop | null;
+  tags: string[]; otherNames: string[];
+  gender: string | null; pronouns: string | null; // pronouns null while "Use pronouns" is off
+  existence: GalaxyExistence;
+  statuses: { status: string; position: number }[]; // placeable only, timeline order
+}
+export interface GalaxyRelationship {
+  id: string; sourceId: string; targetId: string;
+  kind: "general" | "membership";
+  label: string; targetLabel: string | null;
+  start: number | null; end: number | null; // null = open
+  sourceAgeAtStart: string | null; targetAgeAtStart: string | null;
+}
+export interface GalaxyEvent {
+  id: string; name: string; start: number; end: number;
+  significance: Significance; eraId: string | null; entityIds: string[];
+}
+export interface GalaxyEra { id: string; slug: string; name: string; color: string | null; start: number; end: number }
+export interface GalaxyPayload {
+  world: { name: string; slug: string; description: string | null };
+  calendar: GalaxyCalendar;
+  range: { start: number; end: number } | null;
+  entities: GalaxyEntity[];        // by name
+  relationships: GalaxyRelationship[]; // by createdAt
+  events: GalaxyEvent[];           // timeline order, placeable only
+  eras: GalaxyEra[];               // by sortOrder
+}
+```
+
+`GalaxyCalendar` has the same fields as the web app's `TimelineConfig`, so `formatEraBound(value, payload.calendar)` formats any position.
+
+### File map
+
+```
+apps/api/src/galaxy/                      galaxy.module.ts, galaxy.service.ts, galaxy.controller.ts, galaxy.spec.ts
+apps/api/src/projects/public-wiki.controller.ts   + GET worlds/:slug/galaxy
+apps/api/src/maintenance/galaxy-stress.ts(+.spec.ts)  pure stress-world planner and DB-name guard
+apps/api/scripts/galaxy-stress-world.ts   writes the planned world into a *_galaxy database
+packages/types/src/galaxy/index.ts        payload types (graph/ removed)
+packages/ui/src/{slider,switch,toggle,toggle-group,drawer}.tsx
+apps/web/lib/galaxy/
+  model.ts        indexes, viewer-side labels, pairs
+  time.ts         holds/exists/state at a position, status line, life line, steps, era/events at
+  browse.ts       search, filters, sort, counts
+  depth.ts        visible set for large worlds, GALAXY_SCENE_LIMIT, GALAXY_DEFAULT_DEPTH
+  layout.ts       force layout (d3-force-3d), focus ring targets, layout cache
+  layout.worker.ts
+  labels.ts       label ranking and collision placement
+  state.ts        reducer, keyboard mapping
+  url-state.ts    read and write ?focus, ?year, ?view
+  scene-style.ts  SCENE_STYLES per theme, readSceneTokens, initialOf
+  webgl.ts        detectWebGL
+  test-fixtures.ts
+apps/web/components/galaxy/
+  galaxy-view.tsx, galaxy-top-bar.tsx, entity-browser.tsx, detail-card.tsx,
+  galaxy-timeline.tsx, galaxy-legend.tsx, depth-control.tsx, galaxy-mobile.tsx,
+  galaxy-fallback-note.tsx
+  scene/ galaxy-scene.tsx, node-sprites.tsx, edge-lines.tsx, camera-rig.tsx,
+         backdrop.tsx, bloom-pass.tsx, node-art.ts, label-layer.tsx
+apps/web/app/projects/[slug]/relationships/page.tsx   map + list views, dialogs
+apps/web/app/worlds/[slug]/relationships/page.tsx     map + list views
+apps/web/components/relationship-graph.tsx            deleted
+```
+
+### Test fixture used by web tests
+
+`apps/web/lib/galaxy/test-fixtures.ts` exports `galaxyFixture(overrides?: Partial<GalaxyPayload>): GalaxyPayload`, a custom-calendar world (`timelineLabelSuffix: " ABY"`, `timelineBeforeZeroSuffix: " BBY"`, `timelineZeroSide: "before"`, other labels null, `timelineStart`/`timelineEnd` null):
+
+| id | name | type | existence | statuses | otherNames | tags |
+|---|---|---|---|---|---|---|
+| anakin | Anakin Skywalker | CHARACTER | -41 to 4 | Born -41, Deceased 4 | Darth Vader | Jedi, Sith |
+| luke | Luke Skywalker | CHARACTER | -19 to null | Born -19 | | Jedi |
+| leia | Leia Organa | CHARACTER | -19 to null | Born -19 | | Rebel |
+| padme | Padmé Amidala | CHARACTER | -46 to -19 | Born -46, Deceased -19 | | |
+| rebels | Rebel Alliance | ORGANIZATION | -2 to 4 | Founded -2, Dissolved 4 | | Rebel |
+| tatooine | Tatooine | LOCATION | null to null | | | |
+
+| id | source → target | kind | label / targetLabel | start | end |
+|---|---|---|---|---|---|
+| r1 | anakin → luke | general | Father of / Son of | -19 | null |
+| r2 | anakin → leia | general | Father of / Daughter of | -19 | null |
+| r3 | luke → leia | general | Twin of / Twin of | -19 | null |
+| r4 | leia → rebels | membership | Leader of / Led by | -2 | 4 |
+| r5 | luke → anakin | general | Confronted / Confronted by | 3 | 4 |
+| r6 | anakin → padme | general | Married to / Married to | -22 | -19 |
+| r7 | luke → tatooine | general | Raised on / null | null | 0 |
+
+Events: `birth` "Birth of the twins" -19 critical [luke, leia, padme]; `yavin` "Battle of Yavin" 0 critical [luke, leia]; `endor` "Battle of Endor" 4 major [anakin, luke, leia]. Eras: `empire` "Rise of the Empire" -32 to 0; `rebellion` "Galactic Civil War" 0 to 4. Range: -46 to 4. Ages: r1 `targetAgeAtStart: "under a year old"`, `sourceAgeAtStart: "age 22"`; others null except r4 `sourceAgeAtStart: "age 17"`, `targetAgeAtStart: "founded under a year earlier"`. Slugs equal ids; images null; summaries one short sentence each.
+
+---
+
+### Task 1: Dependencies and the Three.js import boundary
+
+**Files:**
+- Modify: `apps/web/package.json`, `pnpm-lock.yaml`
+- Modify: `apps/web/eslint.config.js`
+- Modify: `docs/SYSTEM_ARCHITECTURE.md` (component table row for the frontend, plus a short "Frontend dependencies" note)
+
+**Interfaces:**
+- Produces: the packages below, and an ESLint rule that fails any import of `three`, `three/*`, or `@react-three/*` outside `apps/web/components/galaxy/scene/**`, and any import of `d3-force-3d` outside `apps/web/lib/galaxy/layout.ts`.
+
+- [ ] **Step 1: Confirm the pinned versions are still current and compatible**
+
+Run: `npm view three version; npm view @react-three/fiber@9.8.2 peerDependencies; npm view @react-three/drei@10.7.9 peerDependencies; npm view d3-force-3d version types`
+Expected: three 0.187.0 or newer; fiber's peer range includes react 19.2.8; drei's peer range includes fiber 9 and three 0.187; d3-force-3d ships `dist/d3-force-3d.d.ts`. If a newer patch exists, pin that instead and use it everywhere this plan names a version.
+
+- [ ] **Step 2: Add the dependencies with exact versions**
+
+Run: `pnpm --filter web add --save-exact three@0.187.0 @react-three/fiber@9.8.2 @react-three/drei@10.7.9 d3-force-3d@3.0.8 && pnpm --filter web add -D --save-exact @types/three@0.187.0`
+Expected: `apps/web/package.json` lists the five without `^`.
+
+- [ ] **Step 3: Add the import boundary rule**
+
+In `apps/web/eslint.config.js`, append a config object with `no-restricted-imports` patterns `three`, `three/*`, `@react-three/*` (message: "Three.js loads only inside components/galaxy/scene, through the galaxy's dynamic import.") and `d3-force-3d`, plus an override object for `components/galaxy/scene/**` and `lib/galaxy/layout.ts` that turns the rule off for its own package.
+
+- [ ] **Step 4: Verify the rule fires**
+
+Create a scratch file `apps/web/lib/boundary-check.ts` containing `import "three";`, run `pnpm --filter web lint`, expect an error naming that file and the rule message; delete the file and run lint again, expect no new errors.
+
+- [ ] **Step 5: Record the reason**
+
+In `docs/SYSTEM_ARCHITECTURE.md`, change "relationship graph" to "relationship galaxy" in the frontend row, and add a "Frontend dependencies" note: three, React Three Fiber, and drei render the relationship galaxy (drei supplies orbit controls, fat lines, and the performance monitor); d3-force-3d computes its 3D force layout with a Barnes-Hut octree, which an O(n²) layout can't do at the large-world threshold; all are pinned exactly because the scene code depends on Three.js internals that change between minor versions; they load only on the galaxy page (the ESLint rule enforces this).
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add apps/web/package.json pnpm-lock.yaml apps/web/eslint.config.js docs/SYSTEM_ARCHITECTURE.md
+git commit -F <message file>   # "Galaxy: add Three.js, R3F, drei, d3-force-3d behind an import boundary"
+```
+
+---
+
+### Task 2: Galaxy payload types and the workspace endpoint
+
+**Files:**
+- Create: `packages/types/src/galaxy/index.ts`; delete `packages/types/src/graph/` and its export in `packages/types/src/index.ts`
+- Create: `apps/api/src/galaxy/galaxy.module.ts`, `galaxy.service.ts`, `galaxy.controller.ts`; register the module in `apps/api/src/app.module.ts`
+- Test: `apps/api/src/galaxy/galaxy.spec.ts`
+
+**Interfaces:**
+- Consumes: from the model plan, `relationshipPeriodInclude`, `relationshipPositions`, `existenceOf`, `ageAtText`, `Character.gender`/`pronouns`, `Project.usePronouns`, `Relationship.targetLabel`/`kind`. Existing: `entityNamesInclude`, `entityStatusesInclude`, `statusPosition`, `inTimelineOrder`, `eventExtent`, `sortChronologically`, `timelineMode`, `EntityImageUrls.resolve`, `ProjectsService.findBySlug`.
+- Produces: `GalaxyService.build(projectId: string, audience: "workspace" | "public"): Promise<GalaxyPayload>`; `GET /v1/projects/:projectSlug/galaxy` (owner only, `ApiKeyAuthGuard`).
+
+- [ ] **Step 1: Write the failing tests**
+
+Build the fixture through REST, as `relationships.spec.ts` does: a custom-calendar project (`timelineMode: "custom"`, suffix " ABY", before-zero suffix " BBY", zero side "before"), characters Anakin and Luke, location Tatooine, events "Birth of Luke" (value -19, critical, entities [Luke]) and "Battle of Endor" (value 4, major, entities [Anakin, Luke]), an era "Rebellion" 0 to 10, an undated event "Someday" (no value), Luke's status "Born" at the birth event, Anakin's other name "Darth Vader", a tag "Jedi" on both characters, and the relationship Anakin → Luke "Father of" / "Son of" starting at the birth event.
+
+```ts
+it("returns the whole world in one payload with resolved positions", async () => {
+  const res = await get(`/v1/projects/${slug}/galaxy`).expect(200);
+  expect(res.body).toEqual({
+    world: { name: "Galaxy World", slug, description: null },
+    calendar: {
+      timelineMode: "custom", timelineStart: null, timelineEnd: null,
+      timelineLabelPrefix: null, timelineLabelSuffix: " ABY",
+      timelineBeforeZeroPrefix: null, timelineBeforeZeroSuffix: " BBY",
+      timelineZeroSide: "before",
+    },
+    range: { start: -19, end: 10 },
+    entities: [
+      { id: anakin.id, slug: "anakin-skywalker", name: "Anakin Skywalker", type: "CHARACTER",
+        itemType: null, summary: null, imageUrl: null, imageCrop: null,
+        tags: ["Jedi"], otherNames: ["Darth Vader"], gender: null, pronouns: null,
+        existence: { start: null, end: null }, statuses: [] },
+      { id: luke.id, slug: "luke-skywalker", name: "Luke Skywalker", type: "CHARACTER",
+        itemType: null, summary: null, imageUrl: null, imageCrop: null,
+        tags: ["Jedi"], otherNames: [], gender: null, pronouns: null,
+        existence: { start: -19, end: null }, statuses: [{ status: "Born", position: -19 }] },
+      { id: tatooine.id, slug: "tatooine", name: "Tatooine", type: "LOCATION",
+        itemType: null, summary: null, imageUrl: null, imageCrop: null,
+        tags: [], otherNames: [], gender: null, pronouns: null,
+        existence: { start: null, end: null }, statuses: [] },
+    ],
+    relationships: [
+      { id: father.id, sourceId: anakin.id, targetId: luke.id, kind: "general",
+        label: "Father of", targetLabel: "Son of", start: -19, end: null,
+        sourceAgeAtStart: null, targetAgeAtStart: "under a year old" },
+    ],
+    events: [
+      { id: birth.id, name: "Birth of Luke", start: -19, end: -19, significance: "critical",
+        eraId: null, entityIds: [luke.id] },
+      { id: endor.id, name: "Battle of Endor", start: 4, end: 4, significance: "major",
+        eraId: null, entityIds: [anakin.id, luke.id] },
+    ],
+    eras: [{ id: era.id, slug: "rebellion", name: "Rebellion", color: null, start: 0, end: 10 }],
+  });
+});
+
+it("includes the world's own timeline range when it is wider than its content", ...)
+// PATCH timeline config timelineStart -50, timelineEnd 60; expect range { start: -50, end: 60 }.
+
+it("returns a null range for a world with nothing on its timeline", ...)
+// fresh project with one entity and no events, eras, periods, or statuses; expect range null.
+
+it("leaves pronouns out while Use pronouns is off and returns them when it is on", ...)
+// set Luke's gender "Male" and pronouns "he/him" with usePronouns on, then turn it off:
+// off -> luke.gender "Male", luke.pronouns null; on -> luke.pronouns "he/him".
+
+it("refuses another user's world", ...)
+// second authenticated user GETs the galaxy; expect the same status findBySlug gives elsewhere (403), body unchanged from other endpoints.
+```
+
+- [ ] **Step 2: Run them to verify they fail**
+
+Run: `pnpm --filter api test -- src/galaxy/galaxy.spec.ts`
+Expected: FAIL with 404 on `/galaxy`.
+
+- [ ] **Step 3: Add the types**
+
+Write `packages/types/src/galaxy/index.ts` exactly as in "Produced by this plan" and export it from `packages/types/src/index.ts`; remove `graph/` (no code imports it; `apps/web/components/landing/hud.tsx` declares its own local `GraphNode`).
+
+- [ ] **Step 4: Implement `GalaxyService.build(projectId, audience)`**
+
+One query per collection, in a single `Promise.all`. Rules the tests don't fully pin:
+- `range` is the min and max over `timelineStart`/`timelineEnd` when set, era bounds, event extents, relationship positions, existence bounds, and status positions; null when there are none; when start equals end, widen by 1 on each side.
+- Events without a position in the world's calendar are left out; the rest are in `sortChronologically` order; `entityIds` is the event's linked entities followed by entities with a status change on it, without duplicates, limited to entities in the payload.
+- `otherNames` excludes the main name; `statuses` holds placeable rows in `inTimelineOrder`.
+- `pronouns` is null unless `project.usePronouns`; `gender` and `pronouns` are null for non-characters.
+- `audience: "public"` passes `publicEntityNamesInclude` and `publicEntityStatusesInclude` (non-secret rows) to the same code, so names, statuses, existence, ages, and event links all follow the public rules. Task 3 tests this.
+- Entities go through `EntityImageUrls.resolve`, as the wiki does.
+
+- [ ] **Step 5: Add the controller**
+
+`@Controller("projects/:projectSlug/galaxy")`, `@UseGuards(ApiKeyAuthGuard)`, `GET` calls `findBySlug(projectSlug, user.id)` then `build(project.id, "workspace")`. Add the route to the MCP parity spec's excluded list only if that spec lists GET routes (it lists writes; check and leave it alone otherwise).
+
+- [ ] **Step 6: Run the tests to verify they pass**
+
+Run: `pnpm --filter api test -- src/galaxy/galaxy.spec.ts`
+Expected: PASS.
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add packages/types/src apps/api/src/galaxy apps/api/src/app.module.ts
+git commit -F <message file>   # "Galaxy: one payload endpoint for the workspace map"
+```
+
+---
+
+### Task 3: Wiki galaxy endpoint with the public secrecy rules
+
+**Files:**
+- Modify: `apps/api/src/projects/public-wiki.controller.ts` (route), `apps/api/src/projects/projects.module.ts` (import `GalaxyModule`)
+- Test: `apps/api/src/galaxy/galaxy.spec.ts` (new `describe("GET /worlds/:slug/galaxy")`)
+
+**Interfaces:**
+- Consumes: `GalaxyService.build` (Task 2), `ProjectsService.findPublicBySlug`.
+- Produces: `GET /v1/worlds/:slug/galaxy` → `GalaxyPayload` with the public allow-list.
+
+- [ ] **Step 1: Write the failing tests**
+
+Fixture: a public custom-calendar world. Anakin has other names "Ani" (public) and "Lord Vader" (secret), statuses "Born" at -41 (public) and "Deceased" at 4 (secret, on the event "Battle of Endor", which links only Luke). Luke has "Born" at -19. Relationship Anakin → Luke "Father of" / "Son of" from -19.
+
+```ts
+it("leaves secret names and secret status changes out of the public galaxy", async () => {
+  const res = await request(server).get(`/v1/worlds/${slug}/galaxy`).expect(200);
+  const anakinView = res.body.entities.find((e) => e.id === anakin.id);
+  expect(anakinView).toEqual({
+    id: anakin.id, slug: "anakin-skywalker", name: "Anakin Skywalker", type: "CHARACTER",
+    itemType: null, summary: null, imageUrl: null, imageCrop: null, tags: [],
+    otherNames: ["Ani"], gender: null, pronouns: null,
+    existence: { start: -41, end: null },
+    statuses: [{ status: "Born", position: -41 }],
+  });
+  expect(res.body.events.find((e) => e.id === endor.id).entityIds).toEqual([luke.id]);
+  expect(res.body.relationships[0].sourceAgeAtStart).toBe("age 22");
+});
+
+it("uses secret status changes in the workspace galaxy", ...)
+// same world via /v1/projects/:slug/galaxy: anakin.otherNames ["Ani", "Lord Vader"],
+// existence { start: -41, end: 4 }, statuses Born -41 then Deceased 4, endor.entityIds [luke.id, anakin.id].
+
+it("never returns entity secrets, notes, or legacy status fields on the wiki", ...)
+// set secrets "hidden plan", notes "draft", character.status "legacy"; assert JSON.stringify(res.body)
+// contains none of the three strings.
+
+it("answers 404 for a private world", ...)
+```
+
+- [ ] **Step 2: Run them to verify they fail**
+
+Run: `pnpm --filter api test -- src/galaxy/galaxy.spec.ts`
+Expected: the new tests FAIL with 404.
+
+- [ ] **Step 3: Add `@Get("galaxy")` to `PublicWikiController`**
+
+`findPublicBySlug(slug)` then `galaxy.build(project.id, "public")`. If the second test fails because `build` still uses secret rows for the public audience, fix it in `GalaxyService`, not in the controller.
+
+- [ ] **Step 4: Run the tests to verify they pass**
+
+Run: `pnpm --filter api test -- src/galaxy/galaxy.spec.ts src/projects/public-wiki.spec.ts`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add apps/api/src/projects/public-wiki.controller.ts apps/api/src/projects/projects.module.ts apps/api/src/galaxy/galaxy.spec.ts apps/api/src/galaxy/galaxy.service.ts
+git commit -F <message file>   # "Galaxy: public payload with the wiki's secrecy rules"
+```
+
+---
+
+### Task 4: Galaxy model and time rules
+
+**Files:**
+- Create: `apps/web/lib/galaxy/test-fixtures.ts` (see "Test fixture used by web tests")
+- Create: `apps/web/lib/galaxy/model.ts`, `apps/web/lib/galaxy/time.ts`
+- Test: `apps/web/lib/galaxy/model.test.ts`, `apps/web/lib/galaxy/time.test.ts`
+
+**Interfaces:**
+- Consumes: `GalaxyPayload` types (Task 2); `formatEraBound` from `@/lib/timeline-dates`.
+- Produces:
+  - `buildGalaxyModel(payload: GalaxyPayload): GalaxyModel` with `{ payload; byId: Map<string, GalaxyEntity>; relationshipsOf: Map<string, GalaxyRelationship[]>; drawn: GalaxyRelationship[] (self-relationships removed); pairs: Map<string, GalaxyRelationship[]> (key from pairKey); degree: Map<string, number>; eventsOf: Map<string, GalaxyEvent[]>; firstAppearance: Map<string, number | null>; range: { start: number; end: number } | null }`
+  - `pairKey(a: string, b: string): string` (order-independent)
+  - `viewerLabel(rel: GalaxyRelationship, viewerId: string): { text: string; fromOtherSide: boolean }`
+  - `otherEnd(rel: GalaxyRelationship, viewerId: string): string`
+  - `holdsAt(rel, at: number): boolean`; `existsAt(entity, at): boolean`; `hasEndedAt(entity, at): boolean`
+  - `isActiveAt(model, rel, at): boolean` (holds, and both entities' existence has started; an entity's end does not end it, as in the prototype)
+  - `connectionState(model, rel, viewerId, at): "active" | "ended" | "later"`
+  - `activeDegree(model, entityId, at): number`
+  - `periodText(rel, calendar): string`; `statusLine(entity, at, calendar): string | null`; `lifeLine(entity, at, calendar): string | null`
+  - `eraAt(eras, at): GalaxyEra | null`; `eventsAt(events, at, tolerance: number): GalaxyEvent[]`
+  - `sliderSteps(range): { small: number; large: number }`
+
+- [ ] **Step 1: Write the failing tests**
+
+```ts
+it("labels a relationship from each side", () => {
+  const r1 = rel("r1");
+  expect(viewerLabel(r1, "anakin")).toEqual({ text: "Father of", fromOtherSide: false });
+  expect(viewerLabel(r1, "luke")).toEqual({ text: "Son of", fromOtherSide: false });
+});
+it("shows a one-sided relationship's label as written from the other side", () => {
+  expect(viewerLabel(rel("r7"), "tatooine")).toEqual({ text: "Raised on", fromOtherSide: true });
+});
+it("lists a self-relationship for its entity but never draws it", () => {
+  const model = buildGalaxyModel(galaxyFixture({ relationships: [...fx.relationships,
+    { ...fx.relationships[0], id: "self", targetId: "anakin", label: "Haunted by", targetLabel: null }] }));
+  expect(model.relationshipsOf.get("anakin")!.map((r) => r.id)).toEqual(["r1", "r2", "r5", "r6", "self"]);
+  expect(model.drawn.map((r) => r.id)).toEqual(["r1", "r2", "r3", "r4", "r5", "r6", "r7"]);
+});
+it("groups the two relationships between Luke and Anakin into one pair", () => {
+  expect(model.pairs.get(pairKey("luke", "anakin"))!.map((r) => r.id)).toEqual(["r1", "r5"]);
+});
+it("counts first appearance from birth or the first event, whichever is earlier", () => {
+  expect(model.firstAppearance.get("padme")).toBe(-46);
+  expect(model.firstAppearance.get("tatooine")).toBeNull();
+});
+```
+
+```ts
+it("holds a relationship from its start through its end, both inclusive", () => {
+  expect([-20, -2, 0, 4, 5].map((y) => holdsAt(rel("r4"), y))).toEqual([false, true, true, true, false]);
+  // r4 runs -2 to 4
+});
+it("marks a connection as later before it starts and ended after it ends", () => {
+  expect(connectionState(model, rel("r5"), "luke", 0)).toBe("later");
+  expect(connectionState(model, rel("r5"), "luke", 3.5)).toBe("active");
+  expect(connectionState(model, rel("r6"), "anakin", 0)).toBe("ended");
+});
+it("treats a relationship as inactive before either entity exists", () => {
+  expect(holdsAt(rel("r7"), -20)).toBe(true);
+  expect(isActiveAt(model, rel("r7"), -20)).toBe(false); // Luke is born in 19 BBY
+});
+it("writes periods in the world's calendar", () => {
+  expect(["r1", "r4", "r7", "r3"].map((id) => periodText(rel(id), fx.calendar)))
+    .toEqual(["From 19 BBY", "2 BBY to 4 ABY", "Until 0 BBY", "From 19 BBY"]);
+  expect(periodText({ ...rel("r1"), start: null }, fx.calendar)).toBe("Throughout the story");
+  expect(periodText({ ...rel("r1"), end: -19 }, fx.calendar)).toBe("In 19 BBY");
+});
+it("describes a character's life at the slider position", () => {
+  expect(lifeLine(entity("anakin"), 0, fx.calendar)).toBe("Age 41 in 0 BBY");
+  expect(lifeLine(entity("anakin"), 10, fx.calendar)).toBe("Died at 45, in 4 ABY");
+  expect(lifeLine(entity("luke"), -18.5, fx.calendar)).toBe("Under a year old in 18.5 BBY");
+  expect(lifeLine(entity("luke"), -30, fx.calendar)).toBeNull();
+  expect(lifeLine(entity("tatooine"), 0, fx.calendar)).toBeNull();
+});
+it("describes an organization's age at the slider position", () => {
+  expect(lifeLine(entity("rebels"), 0, fx.calendar)).toBe("Founded 2 years earlier, in 0 BBY");
+  expect(lifeLine(entity("rebels"), 10, fx.calendar)).toBe("Dissolved after 6 years, in 4 ABY");
+});
+it("states the latest status at the slider position", () => {
+  expect(statusLine(entity("anakin"), 10, fx.calendar)).toBe("Deceased by 10 ABY");
+  expect(statusLine(entity("luke"), -30, fx.calendar)).toBe("Not yet born in 30 BBY");
+  expect(statusLine(entity("anakin"), 0, fx.calendar)).toBeNull(); // only the status that started its existence
+});
+it("steps the slider by a round fraction of the range", () => {
+  expect(sliderSteps({ start: -46, end: 4 })).toEqual({ small: 1, large: 5 });
+  expect(sliderSteps({ start: 2040, end: 2046 })).toEqual({ small: 0.1, large: 0.5 });
+  expect(sliderSteps({ start: 0, end: 5000 })).toEqual({ small: 100, large: 500 });
+});
+```
+
+- [ ] **Step 2: Run them to verify they fail**
+
+Run: `pnpm --filter web test -- lib/galaxy/model.test.ts lib/galaxy/time.test.ts`
+Expected: FAIL, modules not found.
+
+- [ ] **Step 3: Implement `model.ts` and `time.ts`**
+
+Ages here use only `existence` positions: `years = Math.floor(min(at, end ?? at) - start)`; under 1 is "Under a year old" (characters) or "founded under a year earlier" (organizations); locations, items, and custom types get null (spec "Wording by kind"). `statusLine` shows the latest status change at or before `at`, skipping the one at `existence.start`, and falls back to "Not yet born", "Not yet founded", "Not yet built" (items), or "Not yet known" (locations) when the entity's existence starts after `at`, matching the prototype's copy. `sliderSteps.small` is the largest of 1, 2, or 5 × 10^k not above span / 40; `large` is 5 × `small`.
+
+- [ ] **Step 4: Run the tests to verify they pass**
+
+Run: `pnpm --filter web test -- lib/galaxy/model.test.ts lib/galaxy/time.test.ts`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add apps/web/lib/galaxy/test-fixtures.ts apps/web/lib/galaxy/model.ts apps/web/lib/galaxy/time.ts apps/web/lib/galaxy/model.test.ts apps/web/lib/galaxy/time.test.ts
+git commit -F <message file>   # "Galaxy: model, viewer-side labels, and time rules"
+```
+
+---
+
+### Task 5: Browsing, filters, and the large-world visible set
+
+**Files:**
+- Create: `apps/web/lib/galaxy/browse.ts`, `apps/web/lib/galaxy/depth.ts`
+- Test: `apps/web/lib/galaxy/browse.test.ts`, `apps/web/lib/galaxy/depth.test.ts`
+
+**Interfaces:**
+- Consumes: `GalaxyModel`, `activeDegree` (Task 4).
+- Produces:
+  - `interface GalaxyFilters { query: string; types: EntityType[]; tags: string[]; connectedNow: boolean }` (empty `types` means all types); `EMPTY_FILTERS`
+  - `type GalaxySort = "connections" | "name" | "first"`
+  - `matchesFilters(model, entity, filters, at): boolean`; `filterCount(filters): number`; `filtersActive(filters): boolean`
+  - `browseEntities(model, filters, sort, at): GalaxyEntity[]`
+  - `typeCounts(model): Record<EntityType, number>`; `allTags(model): string[]`
+  - `GALAXY_SCENE_LIMIT = 500`, `GALAXY_DEFAULT_DEPTH: GalaxyDepth = 2`, `type GalaxyDepth = 1 | 2 | 3 | "all"`
+  - `visibleEntityIds(model, { focusId: string | null; depth: GalaxyDepth; limit: number }): Set<string> | null` (null means "show everything")
+
+- [ ] **Step 1: Write the failing tests**
+
+```ts
+it("finds an entity by an other name, ignoring case and accents", () => {
+  expect(browseEntities(model, { ...EMPTY_FILTERS, query: "vader" }, "name", 0).map((e) => e.id)).toEqual(["anakin"]);
+  expect(browseEntities(model, { ...EMPTY_FILTERS, query: "padme" }, "name", 0).map((e) => e.id)).toEqual(["padme"]);
+});
+it("narrows to the chosen types and any of the chosen tags", () => {
+  const f = { ...EMPTY_FILTERS, types: ["CHARACTER"], tags: ["Rebel", "Sith"] };
+  expect(browseEntities(model, f, "name", 0).map((e) => e.id)).toEqual(["anakin", "leia"]);
+});
+it("keeps only entities with an active relationship when connected now is on", () => {
+  const f = { ...EMPTY_FILTERS, connectedNow: true };
+  expect(browseEntities(model, f, "name", -21).map((e) => e.id)).toEqual(["anakin", "padme"]);
+});
+it("counts each active filter, one per tag", () => {
+  expect(filterCount({ query: "a", types: ["CHARACTER"], tags: ["Jedi", "Sith"], connectedNow: true })).toBe(5);
+  expect(filterCount(EMPTY_FILTERS)).toBe(0);
+});
+it("sorts by connections, then by name", () => {
+  expect(browseEntities(model, EMPTY_FILTERS, "connections", 0).map((e) => e.id))
+    .toEqual(["anakin", "luke", "leia", "padme", "rebels", "tatooine"]);
+});
+it("sorts by first appearance with entities never on the timeline last", () => {
+  expect(browseEntities(model, EMPTY_FILTERS, "first", 0).map((e) => e.id))
+    .toEqual(["padme", "anakin", "leia", "luke", "rebels", "tatooine"]);
+});
+```
+
+```ts
+// chain fixture: a-b, b-c, c-d, and e isolated; plus 3 extra leaves on b
+it("shows everything while the world is within the limit", () => {
+  expect(visibleEntityIds(chain, { focusId: null, depth: 2, limit: 500 })).toBeNull();
+});
+it("shows the most connected entities up to the limit when nothing is focused", () => {
+  expect(visibleEntityIds(chain, { focusId: null, depth: 2, limit: 3 })).toEqual(new Set(["b", "c", "a"]));
+});
+it("shows the focused entity and everything within the chosen steps", () => {
+  expect(visibleEntityIds(chain, { focusId: "a", depth: 2, limit: 3 })).toEqual(new Set(["a", "b", "c", "b1", "b2", "b3"]));
+  expect(visibleEntityIds(chain, { focusId: "a", depth: "all", limit: 3 })).toEqual(new Set(["a", "b", "c", "d", "b1", "b2", "b3"]));
+});
+```
+
+- [ ] **Step 2: Run them to verify they fail**
+
+Run: `pnpm --filter web test -- lib/galaxy/browse.test.ts lib/galaxy/depth.test.ts`
+Expected: FAIL, modules not found.
+
+- [ ] **Step 3: Implement**
+
+Search normalizes with `normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()` on both sides. Ties in "most connected" break by name. The BFS uses all relationships regardless of the slider, so scrubbing doesn't reshuffle the scene. `"all"` with a focus is the connected component.
+
+- [ ] **Step 4: Run the tests to verify they pass**
+
+Run: `pnpm --filter web test -- lib/galaxy/browse.test.ts lib/galaxy/depth.test.ts`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add apps/web/lib/galaxy/browse.ts apps/web/lib/galaxy/depth.ts apps/web/lib/galaxy/browse.test.ts apps/web/lib/galaxy/depth.test.ts
+git commit -F <message file>   # "Galaxy: search, filters, sort, and the large-world visible set"
+```
+
+---
+
+### Task 6: Force layout, focus ring, and the layout cache
+
+**Files:**
+- Create: `apps/web/lib/galaxy/layout.ts`, `apps/web/lib/galaxy/layout.worker.ts`, `apps/web/components/galaxy/use-galaxy-layout.ts`
+- Test: `apps/web/lib/galaxy/layout.test.ts`
+
+**Interfaces:**
+- Consumes: `GalaxyModel` (Task 4).
+- Produces:
+  - `type Vec3 = [number, number, number]`
+  - `computeLayout(input: { ids: string[]; links: [string, string][] }, options: { seed: number; warmStart?: Map<string, Vec3> }): Map<string, Vec3>`
+  - `layoutSignature(model): string`
+  - `interface RingBasis { right: Vec3; up: Vec3; back: Vec3 }`
+  - `focusTargets(model, home: Map<string, Vec3>, focusId: string | null, at: number, basis: RingBasis): Map<string, Vec3>`
+  - `useGalaxyLayout(model, cacheKey: string): Map<string, Vec3> | null` (null while the worker runs)
+
+- [ ] **Step 1: Write the failing tests**
+
+```ts
+it("lays out the same graph the same way for the same seed", () => {
+  expect(computeLayout(input, { seed: 7 })).toEqual(computeLayout(input, { seed: 7 }));
+});
+it("keeps connected entities closer together than unconnected ones", () => {
+  const pos = computeLayout(input, { seed: 7 }); // input from the fixture's drawn relationships
+  expect(dist(pos, "anakin", "luke")).toBeLessThan(dist(pos, "tatooine", "rebels"));
+});
+it("places entities without relationships on an outer belt beyond every connected one", () => {
+  const pos = computeLayout({ ids: [...input.ids, "loner"], links: input.links }, { seed: 7 });
+  const maxLinked = Math.max(...input.ids.map((id) => radius(pos.get(id)!)));
+  expect(radius(pos.get("loner")!)).toBeGreaterThan(maxLinked);
+});
+it("starts from cached positions so existing entities barely move when one is added", () => {
+  const before = computeLayout(input, { seed: 7 });
+  const after = computeLayout({ ids: [...input.ids, "new"], links: [...input.links, ["new", "luke"]] }, { seed: 7, warmStart: before });
+  expect(dist2(before.get("anakin")!, after.get("anakin")!)).toBeLessThan(25);
+});
+it("rings active connections nearer than inactive ones around the focus", () => {
+  const t = focusTargets(model, home, "luke", 3.5, IDENTITY_BASIS);
+  expect(t.get("luke")).toEqual([0, 0, 0]);
+  // ringRadius(v) = Math.hypot(v[0], v[1] / 0.62), undoing the ring's vertical squash
+  expect(ringRadius(t.get("anakin")!)).toBeCloseTo(120, 5);  // r1 and r5 active at 3.5
+  expect(ringRadius(t.get("tatooine")!)).toBeCloseTo(185, 5); // r7 ended at 0
+  expect(radius(t.get("rebels")!)).toBeGreaterThan(400);  // not connected to Luke
+});
+```
+
+- [ ] **Step 2: Run them to verify they fail**
+
+Run: `pnpm --filter web test -- lib/galaxy/layout.test.ts`
+Expected: FAIL, module not found.
+
+- [ ] **Step 3: Implement `computeLayout`**
+
+`forceSimulation(nodes, 3)` from d3-force-3d with `randomSource` set to a seeded mulberry32 (the prototype's `rand`), `forceManyBody().strength(-60)`, `forceLink(links).distance(95)`, `forceCenter()`, `forceY().strength(0.2)` to flatten the disc as the prototype's `vel.y *= 0.8` does; `stop()` then `tick(300)`, or `tick(80)` when every id but the new ones has a warm start. Loners go on a belt at `maxLinkedRadius + 80`, angle `i / n · 2π`, y `-40 + sin(i · 2.3) · 14`. Tune the force constants by eye on the prototype's Star Wars data; the tests fix only the properties above.
+
+- [ ] **Step 4: Implement `focusTargets`** by porting the prototype's `targets()` (galaxy-v5.html lines 1063 to 1078): active ring radius 120 with the 0.62 vertical squash, inactive ring 185, others pushed out to `460 + 0.5 · distance` and back 200 along the basis.
+
+- [ ] **Step 5: Implement the worker and hook**
+
+`layout.worker.ts` receives `{ ids, links, seed, warmStart }` and posts the result as plain arrays. `useGalaxyLayout` reads `localStorage["loreum:galaxy-layout:v1:" + cacheKey]` (`{ signature, positions }`), returns cached positions immediately when the signature matches, otherwise posts to `new Worker(new URL("../../lib/galaxy/layout.worker.ts", import.meta.url))` with the cache as warm start, and writes the result back. A storage error (quota, private mode) skips caching and is not shown. Check `node_modules/next/dist/docs/` for the worker syntax this Next version supports before writing it.
+
+- [ ] **Step 6: Run the tests to verify they pass**
+
+Run: `pnpm --filter web test -- lib/galaxy/layout.test.ts`
+Expected: PASS.
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add apps/web/lib/galaxy/layout.ts apps/web/lib/galaxy/layout.worker.ts apps/web/lib/galaxy/layout.test.ts apps/web/components/galaxy/use-galaxy-layout.ts
+git commit -F <message file>   # "Galaxy: seeded 3D force layout in a worker, with a client cache"
+```
+
+---
+
+### Task 7: Label ranking and collision placement
+
+**Files:**
+- Create: `apps/web/lib/galaxy/labels.ts`
+- Test: `apps/web/lib/galaxy/labels.test.ts`
+
+**Interfaces:**
+- Consumes: `GalaxyModel`, `viewerLabel`, `isActiveAt`, `pairKey` (Task 4).
+- Produces:
+  - `interface LabelBox { id: string; x: number; y: number; width: number; height: number }` (screen px, top-left)
+  - `orderLabelCandidates(ids: string[], ctx: { focusId: string | null; connectionIds: Set<string>; hoverId: string | null; degree: Map<string, number> }): string[]`
+  - `placeLabels(ordered: LabelBox[], viewport: { width: number; height: number }, placed?: LabelBox[]): LabelBox[]` (returns placed boxes, input order)
+  - `placeEdgeLabel(pointAt: (t: number) => { x: number; y: number }, size: { width: number; height: number }, placed: LabelBox[], viewport): { x: number; y: number } | null`
+  - `pairLabelText(model, focusId: string, otherId: string, at: number): string | null`
+  - `EDGE_LABEL_STOPS = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74]`
+
+- [ ] **Step 1: Write the failing tests**
+
+```ts
+it("ranks the focus, then its connections, then the hovered entity, then the rest by connections", () => {
+  const ctx = { focusId: "luke", connectionIds: new Set(["anakin", "leia", "tatooine"]), hoverId: "rebels", degree: model.degree };
+  expect(orderLabelCandidates(["padme", "rebels", "tatooine", "leia", "anakin", "luke"], ctx))
+    .toEqual(["luke", "anakin", "leia", "tatooine", "rebels", "padme"]);
+});
+it("hides a label whose box overlaps one already placed, and labels outside the viewport", () => {
+  const boxes = [box("a", 10, 10), box("b", 40, 12), box("c", 300, 10), box("d", 2000, 10)]; // 100x16 boxes
+  expect(placeLabels(boxes, { width: 1000, height: 800 }).map((b) => b.id)).toEqual(["a", "c"]);
+});
+it("slides a relationship label along its line until it clears placed labels", () => {
+  const line = (t: number) => ({ x: 100 + t * 400, y: 300 });
+  const blocked = [box("mid", 300, 292, 40, 16)]; // covers the label at t = 0.5, not at t = 0.42
+  expect(placeEdgeLabel(line, { width: 60, height: 14 }, blocked, vp)).toEqual({ x: 268, y: 300 }); // t = 0.42
+});
+it("hides a relationship label that clears nothing along its line", () => {
+  expect(placeEdgeLabel(line, size, [box("wall", 0, 280, 1000, 40)], vp)).toBeNull();
+});
+it("joins the labels of every active relationship between a pair, from the focus's side", () => {
+  expect(pairLabelText(model, "luke", "anakin", 3.5)).toBe("Son of · Confronted");
+  expect(pairLabelText(model, "luke", "anakin", 0)).toBe("Son of");
+  expect(pairLabelText(model, "luke", "padme", 0)).toBeNull();
+});
+```
+
+- [ ] **Step 2: Run to verify failure**, `pnpm --filter web test -- lib/galaxy/labels.test.ts`, expect module not found.
+
+- [ ] **Step 3: Implement.** Placement is greedy in the given order, O(n²) in placed boxes, which is fine for the few hundred labels the visible set allows. Pair text joins with " · " in relationship order.
+
+- [ ] **Step 4: Run to verify pass**, same command, expect PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add apps/web/lib/galaxy/labels.ts apps/web/lib/galaxy/labels.test.ts
+git commit -F <message file>   # "Galaxy: ranked label placement without overlaps"
+```
+
+---
+
+### Task 8: Galaxy state, keyboard mapping, and URL state
+
+**Files:**
+- Create: `apps/web/lib/galaxy/state.ts`, `apps/web/lib/galaxy/url-state.ts`
+- Test: `apps/web/lib/galaxy/state.test.ts`, `apps/web/lib/galaxy/url-state.test.ts`
+
+**Interfaces:**
+- Consumes: `GalaxyModel`, `sliderSteps` (Task 4); `GalaxyFilters`, `GalaxySort`, `GalaxyDepth` (Task 5).
+- Produces:
+  - `interface GalaxyState { focusId: string | null; history: string[]; hoverId: string | null; locateId: string | null; year: number; playing: boolean; filters: GalaxyFilters; sort: GalaxySort; depth: GalaxyDepth; panels: { browser: boolean; detail: boolean }; cinema: boolean; legend: boolean; connect: { sourceId: string } | null; pendingConnection: { sourceId: string; targetId: string } | null; sheet: { which: "browse" | "details"; snap: "part" | "full" } | null }`
+  - `type GalaxyAction` = `{ type: "pick"; id: string | null }` | `focus` `{ id; push?: boolean }` | `back` | `crumb` `{ index }` | `hover` | `locate` | `setYear` `{ year }` | `step` `{ direction: -1 | 1; large: boolean }` | `togglePlay` | `tick` `{ seconds }` | `setFilters` `{ filters }` | `clearFilters` | `setSort` | `setDepth` | `togglePanel` `{ panel }` | `toggleCinema` | `toggleLegend` | `startConnect` | `cancelConnect` | `connectionHandled` | `openSheet` `{ which; snap }` | `closeSheet` | `escape` | `reconcile` `{ model }`
+  - `initialGalaxyState(model, url: { focusId: string | null; year: number | null }, options: { mobile: boolean }): GalaxyState`
+  - `galaxyReducer(model: GalaxyModel, reducedMotion: boolean): (state, action) => GalaxyState`
+  - `keyToAction(key: { key: string; shiftKey: boolean; inTextField: boolean; onButton: boolean }, ctx: { editable: boolean; focusId: string | null }): GalaxyAction | "focus-search" | null`
+  - `readGalaxyUrl(params: URLSearchParams, model): { focusId: string | null; year: number | null; view: "map" | "list" }`
+  - `writeGalaxyUrl(params: URLSearchParams, state: { focusSlug: string | null; year: number; view: "map" | "list" }, steps): string` (query string, other params kept)
+  - `PLAY_SECONDS = 20` (the whole range plays in 20 s)
+
+- [ ] **Step 1: Write the failing tests**
+
+```ts
+it("pushes the previous focus onto the history and goes back to it", () => {
+  let s = reduce(initial, { type: "focus", id: "luke" }, { type: "focus", id: "anakin" });
+  expect(s.history).toEqual(["luke"]);
+  s = reduce(s, { type: "back" });
+  expect([s.focusId, s.history]).toEqual(["luke", []]);
+});
+it("proposes a connection instead of refocusing when an entity is picked in connect mode", () => {
+  const s = reduce(initial, { type: "focus", id: "luke" }, { type: "startConnect" }, { type: "pick", id: "rebels" });
+  expect([s.focusId, s.connect, s.pendingConnection]).toEqual(["luke", null, { sourceId: "luke", targetId: "rebels" }]);
+});
+it("stays in connect mode when the source itself is picked", ...);
+it("lets Escape cancel connect mode, then cinema, then focus, in that order", () => {
+  let s = reduce(initial, { type: "focus", id: "luke" }, { type: "toggleCinema" }, { type: "startConnect" });
+  s = reduce(s, { type: "escape" }); expect([s.connect, s.cinema, s.focusId]).toEqual([null, true, "luke"]);
+  s = reduce(s, { type: "escape" }); expect([s.cinema, s.focusId]).toEqual([false, "luke"]);
+  s = reduce(s, { type: "escape" }); expect(s.focusId).toBeNull();
+});
+it("clamps stepping to the range and uses the large step with Shift", () => {
+  const s = reduce({ ...initial, year: 2 }, { type: "step", direction: 1, large: true });
+  expect(s.year).toBe(4);
+});
+it("stops playing at the end of the range", () => {
+  const s = reduce({ ...initial, year: 3, playing: true }, { type: "tick", seconds: 5 });
+  expect([s.year, s.playing]).toEqual([4, false]);
+});
+it("plays in whole steps without easing when reduced motion is on", () => {
+  // reducer built with reducedMotion true; tick of 0.3 s advances 0; tick reaching a 0.5 s beat advances one small step
+});
+it("does nothing on time actions in a world with no timeline", () => {
+  const empty = buildGalaxyModel(galaxyFixture({ range: null, events: [], eras: [] }));
+  const s = reduceWith(empty, initialGalaxyState(empty, { focusId: null, year: null }, { mobile: false }),
+    { type: "step", direction: 1, large: false }, { type: "togglePlay" });
+  expect([s.year, s.playing]).toEqual([0, false]);
+});
+it("clears a focus, connect source, and history entries that no longer exist after a reload", () => {
+  const s0 = reduce(initial, { type: "focus", id: "tatooine" }, { type: "focus", id: "luke" }, { type: "startConnect" });
+  const reloaded = buildGalaxyModel(galaxyFixture({ entities: fx.entities.filter((e) => e.id !== "luke" && e.id !== "tatooine") }));
+  const s = galaxyReducer(reloaded, false)({ ...s0, year: -5 }, { type: "reconcile", model: reloaded });
+  expect([s.focusId, s.history, s.connect, s.year]).toEqual([null, [], null, -5]);
+});
+```
+
+```ts
+it("maps the documented keys", () => {
+  const k = (key: string, extra = {}) => keyToAction({ key, shiftKey: false, inTextField: false, onButton: false, ...extra }, { editable: true, focusId: "luke" });
+  expect([k("/"), k("Escape"), k("ArrowLeft"), k("ArrowRight", { shiftKey: true }), k(" "), k("f"), k("Backspace"), k("c")]).toEqual([
+    "focus-search", { type: "escape" }, { type: "step", direction: -1, large: false },
+    { type: "step", direction: 1, large: true }, { type: "togglePlay" }, { type: "toggleCinema" },
+    { type: "back" }, { type: "startConnect" },
+  ]);
+});
+it("ignores keys typed into a text field except Escape", ...);
+it("ignores C on the wiki and when nothing is focused", ...);
+it("leaves Space to a focused button", ...);
+```
+
+```ts
+it("reads focus by slug and a year inside the range", () => {
+  expect(readGalaxyUrl(new URLSearchParams("focus=luke&year=-19"), model)).toEqual({ focusId: "luke", year: -19, view: "map" });
+});
+it("ignores an unknown focus and a year that is not a number, and clamps one outside the range", () => {
+  expect(readGalaxyUrl(new URLSearchParams("focus=han-solo&year=abc"), model)).toEqual({ focusId: null, year: null, view: "map" });
+  expect(readGalaxyUrl(new URLSearchParams("year=900"), model).year).toBe(4);
+});
+it("writes focus and a rounded year and keeps other parameters", () => {
+  expect(writeGalaxyUrl(new URLSearchParams("tab=x"), { focusSlug: "luke", year: -19.04, view: "map" }, { small: 1, large: 5 }))
+    .toBe("tab=x&focus=luke&year=-19");
+  expect(writeGalaxyUrl(new URLSearchParams(), { focusSlug: null, year: 0, view: "list" }, { small: 1, large: 5 }))
+    .toBe("year=0&view=list");
+});
+```
+
+The default year with no `?year` is the end of the range, so every entity that ever existed is placed; 0 when the range is null.
+
+- [ ] **Step 2: Run to verify failure**, `pnpm --filter web test -- lib/galaxy/state.test.ts lib/galaxy/url-state.test.ts`.
+
+- [ ] **Step 3: Implement.** The focus history keeps at most 12 entries without duplicates (the prototype's rule). `pick(null)` clears focus outside connect mode and closes the browse sheet on mobile. `locate` sets `locateId`; the view clears it after 3 s. Year rounding in the URL uses the small step's decimals.
+
+- [ ] **Step 4: Run to verify pass.**
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add apps/web/lib/galaxy/state.ts apps/web/lib/galaxy/url-state.ts apps/web/lib/galaxy/state.test.ts apps/web/lib/galaxy/url-state.test.ts
+git commit -F <message file>   # "Galaxy: state, keyboard, and URL rules"
+```
+
+---
+
+### Task 9: Scene style, theme tokens, WebGL detection, and initials
+
+**Files:**
+- Create: `apps/web/lib/galaxy/scene-style.ts`, `apps/web/lib/galaxy/webgl.ts`
+- Test: `apps/web/lib/galaxy/scene-style.test.ts`
+
+**Interfaces:**
+- Consumes: `ProjectTheme` and the scene tokens (theme plan).
+- Produces:
+  - `type NodeShape = "circle" | "hex" | "square" | "diamond" | "seal" | "star" | "shield"`; `type BackdropKind = "stars" | "dust" | "grid" | "flatgrid" | "rhumb" | "polar" | "sweep"`
+  - `interface SceneStyle { shapes: Record<EntityType, NodeShape>; backdrop: (mode: "light" | "dark") => BackdropKind[]; fogDensity: number; edge: { width: number; focus: number; base: number }; additiveEdges: (mode) => boolean; mixTypeColorsOnEdges: boolean; nodeFontWeight: number }`
+  - `SCENE_STYLES: Record<ProjectTheme, SceneStyle>`
+  - `interface SceneTokens { background: RGBA | null; fog: RGBA; edge: RGBA; signal: RGBA; nodeCard: RGBA; nodeInk: RGBA; types: Record<EntityType, RGBA>; grid: RGBA; labelHalo: string; bloom: number; fonts: { display: string; body: string; mono: string } }` with `type RGBA = [number, number, number, number]` (0 to 1)
+  - `readSceneTokens(style: Pick<CSSStyleDeclaration, "getPropertyValue">, resolveColor: (css: string) => RGBA): SceneTokens`
+  - `resolveCssColor(css: string): RGBA` (1×1 canvas `getImageData`; handles oklch)
+  - `initialOf(name: string): string`
+  - `detectWebGL(): boolean`
+
+`SCENE_STYLES` values, from the prototype (galaxy-v5.html lines 611 to 641):
+
+| theme | shapes C / L / O / I | backdrop (dark, light) | fog | edge width / focus / base | additive edges | mix type colors |
+|---|---|---|---|---|---|---|
+| loreum | circle / hex / square / diamond | stars+dust, grid | 0.0012 | 1.1 / 2.2 / 0.34 | dark only | no |
+| flat | circle / hex / square / diamond | flatgrid, flatgrid | 0.0007 | 1.6 / 3 / 0.55 | dark only | yes |
+| fantasy | seal / star / shield / diamond | rhumb (light only) | 0.0011 | 1.3 / 2.6 / 0.5 | never | no |
+| console | circle / hex / square / diamond | polar+sweep (dark only) | 0.0013 | 1 / 2 / 0.4 | always | no |
+
+- [ ] **Step 1: Write the failing tests**
+
+```ts
+it("reads every scene token and treats a transparent background as none", () => {
+  const style = fakeStyle({ "--scene-background": "transparent", "--scene-bloom": "0.32", "--font-display": '"Cinzel", serif', ... });
+  expect(readSceneTokens(style, fakeResolve)).toEqual({ background: null, bloom: 0.32, fonts: { display: '"Cinzel", serif', ... }, ... });
+});
+it("reads a missing bloom token as no bloom", ...);
+it("uses the first letter after a leading article, and whole graphemes", () => {
+  expect(["The Force", "Padmé", "フォルトゥナ", "👑 Crown", "luke"].map(initialOf)).toEqual(["F", "P", "フ", "👑", "L"]);
+});
+```
+
+- [ ] **Step 2: Run to verify failure**, `pnpm --filter web test -- lib/galaxy/scene-style.test.ts`.
+
+- [ ] **Step 3: Implement.** `initialOf` strips a leading "The " only (the prototype's "Count", "Emperor", and "Darth" were Star Wars specific) and takes the first grapheme with `Intl.Segmenter`, upper-cased. `detectWebGL` tries `webgl2` then `webgl` on a detached canvas and returns false on an exception.
+
+- [ ] **Step 4: Run to verify pass.**
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add apps/web/lib/galaxy/scene-style.ts apps/web/lib/galaxy/webgl.ts apps/web/lib/galaxy/scene-style.test.ts
+git commit -F <message file>   # "Galaxy: per-theme scene style and token reader"
+```
+
+---
+
+### Task 10: The R3F scene: nodes, edges, camera, picking, and context loss
+
+**Files:**
+- Create: `apps/web/components/galaxy/scene/galaxy-scene.tsx`, `node-sprites.tsx`, `edge-lines.tsx`, `camera-rig.tsx`, `node-art.ts`
+
+**Interfaces:**
+- Consumes: Tasks 4 to 9.
+- Produces the scene contract the shell renders:
+
+```ts
+export interface GalaxySceneProps {
+  model: GalaxyModel;
+  home: Map<string, Vec3>;
+  visibleIds: Set<string> | null;
+  focusId: string | null; hoverId: string | null; locateId: string | null; year: number;
+  matchIds: Set<string> | null;          // null when no filter is active
+  theme: ProjectTheme; mode: "light" | "dark";
+  style: SceneStyle; tokens: SceneTokens;
+  freeRect: () => { left: number; top: number; right: number; bottom: number }; // container px
+  reducedMotion: boolean;
+  onPick: (id: string | null) => void;
+  onHover: (id: string | null) => void;
+  onContextLost: () => void;             // called once when the context can't be restored
+}
+export function GalaxyScene(props: GalaxySceneProps): JSX.Element;
+```
+
+This task has no jsdom tests: WebGL does not run there, and the logic the scene uses is tested in Tasks 4 to 9. Verification is in the browser.
+
+- [ ] **Step 1: Build `GalaxyScene`**
+
+`<Canvas dpr={[1, 2]} gl={{ antialias: true, alpha: true }} camera={{ fov: 50, near: 1, far: 6000, position: [0, 90, 560] }}>` with `FogExp2`. In `onCreated`, listen for `webglcontextlost` (call `preventDefault`) and `webglcontextrestored`; if not restored within 5 s, call `onContextLost`. Wrap the Canvas in an error boundary that also calls `onContextLost`, so a failed context creation shows the list.
+
+- [ ] **Step 2: Port node drawing to `node-art.ts`**
+
+`drawNode(theme, mode, tokens, node: { name; type }, image: HTMLImageElement | null, size = 160): HTMLCanvasElement`, `drawRing(theme, tokens): HTMLCanvasElement`, `greyscale(canvas)`, ported from galaxy-v5.html lines 647 to 745, with colors from `tokens` and shapes from `SCENE_STYLES`. Portraits load through `imageVariant(url, 160)` with `crossOrigin = "use-credentials"` for API image URLs and `"anonymous"` for others, square-cropped at the entity's `imageCrop` focal point as `build.py` does; a load or CORS failure draws the initial.
+
+- [ ] **Step 3: Build `NodeSprites`**
+
+One `THREE.Sprite` per visible entity. Textures are created when an entity enters the visible set and disposed when it leaves; the greyscale texture is created on first death. Per frame, ease position toward `focusTargets`, and opacity and scale by the prototype's rules (lines 1257 to 1272): alive at the year, neighbor weighting when focused, filter fading (`matchIds`), hover emphasis. With `reducedMotion`, set targets directly.
+
+- [ ] **Step 4: Build `EdgeLines`**
+
+Two layers. Background relationships are one `THREE.LineSegments` with a 4-component color attribute (alpha per vertex) and 12 segments per quadratic curve (the prototype's `bez`), rewritten each frame into one buffer. The focused entity's connections and the hovered entity's connections are drei `<Line>` (Line2) with width `edge.focus`, color `tokens.signal`. One line per pair (`model.pairs`), active if any relationship in the pair is active. Opacity eases as in the prototype (lines 1280 to 1286), instantly with `reducedMotion`.
+
+- [ ] **Step 5: Build `CameraRig`**
+
+drei `<OrbitControls enableDamping dampingFactor={0.07} minDistance={80} maxDistance={1600} />`, auto-rotate when nothing is focused and motion is allowed. Focus changes fly the camera over about 0.9 s with cubic ease-out (prototype lines 1042 to 1057 and `frameDistance`); with `reducedMotion` they cut. Each frame, `camera.setViewOffset` centers the view in `freeRect()` (prototype `updateViewOffset`). Pointer up within 6 px of pointer down picks via raycast against visible sprites and calls `onPick`; mouse move calls `onHover`. Touch: one finger orbits, pinch zooms (OrbitControls defaults).
+
+- [ ] **Step 6: Verify in the browser**
+
+Temporarily render `GalaxyScene` from a scratch page at `apps/web/app/dev-galaxy/page.tsx` fed with `galaxyFixture()`; run `pnpm --filter web dev`; check that nodes and edges draw, clicking focuses and flies, hover highlights, and that DevTools "Rendering > Emulate CSS prefers-reduced-motion" turns flights into cuts. Delete the scratch page before committing. Run `pnpm --filter web lint && pnpm --filter web check-types`; expect no errors.
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add apps/web/components/galaxy/scene
+git commit -F <message file>   # "Galaxy: R3F scene with nodes, edges, camera, and picking"
+```
+
+---
+
+### Task 11: Scene look per theme: backdrop, bloom, and the label layer
+
+**Files:**
+- Create: `apps/web/components/galaxy/scene/backdrop.tsx`, `bloom-pass.tsx`, `label-layer.tsx`
+- Modify: `apps/web/components/galaxy/scene/galaxy-scene.tsx`
+
+**Interfaces:**
+- Consumes: `SceneStyle.backdrop`, `SceneTokens.grid`/`bloom`/`fonts`/`labelHalo` (Task 9); `orderLabelCandidates`, `placeLabels`, `placeEdgeLabel`, `pairLabelText` (Task 7).
+- Produces: `GalaxyScene` with backdrops, bloom, and labels; no new props.
+
+- [ ] **Step 1: Backdrop.** Port the prototype's extras (lines 795 to 829) as components keyed by `BackdropKind`, seeded, colored from `tokens.grid` (grid, flatgrid, rhumb, polar) and `tokens.edge` (dust), and `tokens.signal` for the Console sweep, which stops rotating under reduced motion.
+
+- [ ] **Step 2: Bloom.** `BloomPass` builds `EffectComposer` + `RenderPass` + `UnrealBloomPass(strength = tokens.bloom, radius 0.6, threshold 0.1)` + `OutputPass` from `three/examples/jsm/postprocessing/*` and renders in `useFrame(..., 1)`; it is mounted only when `tokens.bloom > 0`. drei `<PerformanceMonitor onDecline={() => setBloomAllowed(false)}>` turns it off for the rest of the visit when the frame rate stays low. Fog density scales with zoom as the prototype does (line 1302).
+
+- [ ] **Step 3: Labels.** `LabelLayer` is an absolutely positioned DOM overlay over the canvas (pointer-events none), styled with `--font-body`/`--font-display` and a `text-shadow` halo from `tokens.labelHalo`. Each frame it projects positions and writes `transform` on placed labels only. It reruns placement (rank, measure with cached `offsetWidth` per text and class, `placeLabels`, then `placeEdgeLabel` for each of the focused entity's pairs with `pairLabelText`) when the focus, hover, year (rounded to the small step), or visible set changes, and on OrbitControls `change`, throttled to once per 150 ms plus once at `end`. Relationship labels show only for the focused entity.
+
+- [ ] **Step 4: Verify in the browser** on the scratch page from Task 10 under each of the four themes (set `data-project-theme` and the `dark` class by hand if the theme plan hasn't landed): backdrops match the prototype, bloom appears only in Loreum dark and Console, labels never overlap with Luke focused, and orbiting doesn't flicker labels. Delete the scratch page; run lint and type checks.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add apps/web/components/galaxy/scene
+git commit -F <message file>   # "Galaxy: theme backdrops, bloom with a frame-rate cutoff, and placed labels"
+```
+
+---
+
+### Task 12: GalaxyView shell, lazy scene, fallback, URL and keyboard wiring
+
+**Files:**
+- Create: `apps/web/components/galaxy/galaxy-view.tsx`, `galaxy-top-bar.tsx`, `galaxy-fallback-note.tsx`
+- Test: `apps/web/components/galaxy/galaxy-view.test.tsx`
+
+**Interfaces:**
+- Consumes: Tasks 4 to 11.
+- Produces:
+
+```ts
+export interface GalaxyViewProps {
+  payload: GalaxyPayload;
+  cacheKey: string;                                    // project slug
+  entityHref: (entity: GalaxyEntity) => string;
+  list: React.ReactNode;                               // the page's relationships list
+  editing?: {                                          // workspace only
+    onAdd: (sourceSlug: string, targetSlug?: string) => void;
+    onEdit: (relationshipId: string) => void;
+    onDelete: (relationshipId: string) => void;
+  };
+  toolbar?: React.ReactNode;                           // page actions shown in the top bar
+}
+export function GalaxyView(props: GalaxyViewProps): JSX.Element;
+```
+
+`GalaxyView` loads the scene with `next/dynamic(() => import("./scene/galaxy-scene").then((m) => m.GalaxyScene), { ssr: false })`, owns the reducer, mirrors focus to the URL with `window.history.pushState` and the year with `replaceState` (debounced 300 ms) so the wiki's server page isn't refetched, follows `popstate`, re-reads theme tokens when `<html>`'s class or `data-project-theme` changes (MutationObserver), and dispatches `reconcile` when `payload` changes. The container is `relative h-full overflow-hidden`; panels are absolutely positioned inside it, and `freeRect` is measured from the container and panel rects.
+
+- [ ] **Step 1: Write the failing tests**
+
+Mock the scene module with a stub that renders `data-focus` and calls `onPick` from a button, and mock `@/lib/galaxy/webgl`.
+
+```ts
+it("shows the list with a note when the device can't draw 3D graphics", () => {
+  detectWebGL.mockReturnValue(false);
+  render(<GalaxyView {...props} list={<p>The list</p>} />);
+  expect(screen.getByText("The list")).toBeInTheDocument();
+  expect(screen.getByRole("note")).toHaveTextContent("The relationship map needs 3D graphics, which this device doesn't support.");
+  expect(screen.queryByTestId("galaxy-scene")).not.toBeInTheDocument();
+});
+it("falls back to the list when the scene reports a lost context", async () => { ... onContextLost() ... same expectations });
+it("opens on the entity and year named in the address", async () => {
+  window.history.replaceState(null, "", "/x?focus=luke&year=-19");
+  render(<GalaxyView {...props} />);
+  expect(await screen.findByTestId("galaxy-scene")).toHaveAttribute("data-focus", "luke");
+  expect(screen.getByRole("slider", { name: "Story year" })).toHaveAttribute("aria-valuenow", "-19");
+});
+it("adds the focus to the address so Back returns to the previous view", async () => {
+  ... pick "anakin" ... expect(window.location.search).toBe("?focus=anakin&year=4");
+});
+it("hides both panels and the top bar in cinema mode and keeps the timeline", ...);
+it("clears the focus when the focused entity disappears from a new payload", ...);
+```
+
+- [ ] **Step 2: Run to verify failure**, `pnpm --filter web test -- components/galaxy/galaxy-view.test.tsx`.
+
+- [ ] **Step 3: Implement** `GalaxyView`, `GalaxyTopBar` (reset view, legend toggle, cinema, panel tabs when collapsed, and `toolbar`; all `Button` from `@loreum/ui/button` with `aria-label`s), and `GalaxyFallbackNote` (`role="note"`). Keyboard: one `keydown` listener on `window` while the view is mounted, through `keyToAction`; `"focus-search"` focuses the browser's search input (opening the browse drawer on mobile).
+
+- [ ] **Step 4: Run to verify pass.**
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add apps/web/components/galaxy/galaxy-view.tsx apps/web/components/galaxy/galaxy-top-bar.tsx apps/web/components/galaxy/galaxy-fallback-note.tsx apps/web/components/galaxy/galaxy-view.test.tsx
+git commit -F <message file>   # "Galaxy: view shell with lazy scene, list fallback, and URL state"
+```
+
+---
+
+### Task 13: Entity browser panel and depth control
+
+**Files:**
+- Create: `packages/ui/src/switch.tsx`, `packages/ui/src/toggle.tsx`, `packages/ui/src/toggle-group.tsx`
+- Create: `apps/web/components/galaxy/entity-browser.tsx`, `apps/web/components/galaxy/depth-control.tsx`
+- Modify: `apps/web/components/galaxy/galaxy-view.tsx`
+- Test: `apps/web/components/galaxy/entity-browser.test.tsx`
+
+**Interfaces:**
+- Consumes: `browseEntities`, `filterCount`, `typeCounts`, `allTags`, `activeDegree`, `GALAXY_SCENE_LIMIT` (Tasks 4, 5); reducer actions (Task 8).
+- Produces: `EntityBrowser({ model, state, dispatch, entityHref, searchRef, compact }: ...)` (`compact` collapses filters behind a "Filters" button with a count, for the mobile drawer); `DepthControl({ value, onChange })`, rendered only when `model.payload.entities.length > GALAXY_SCENE_LIMIT`.
+
+- [ ] **Step 1: Add the primitives**
+
+Run: `pnpm dlx shadcn@latest add switch toggle toggle-group --cwd packages/ui` (style `base-nova`). Expected: three files importing from `@base-ui/react/*` and no new package in `packages/ui/package.json`. If the CLI adds a dependency, revert and write the wrappers by hand in the style of `packages/ui/src/select.tsx`.
+
+- [ ] **Step 2: Write the failing tests**
+
+```ts
+it("lists every entity with its active and total relationship counts", () => {
+  render(<EntityBrowser {...at(0)} />);
+  expect(cards()).toEqual([
+    "Anakin Skywalker Character 2/4", "Luke Skywalker Character 3/4", "Leia Organa Character 3/3",
+    "Padmé Amidala Character 0/1", "Rebel Alliance Organization 1/1", "Tatooine Location 1/1",
+  ]);
+});
+it("shows Clear filters with the number of active filters and clears them", async () => {
+  await user.type(search(), "sky"); await user.click(chip("Characters"));
+  await user.click(screen.getByRole("button", { name: "Clear filters (2)" }));
+  expect(dispatch).toHaveBeenLastCalledWith({ type: "clearFilters" });
+});
+it("focuses an entity when its card is clicked and highlights it on hover", ...);
+it("locates an entity without focusing it", ...);   // locate button dispatches { type: "locate", id }
+it("links each card to the entity's page", ...);    // href from entityHref
+it("keeps filters behind a Filters button with a count in the compact layout", ...);
+it("offers depth steps only in worlds above the scene limit", ...); // 501 generated entities shows radio group 1,2,3,All
+```
+
+(`cards()` reads each card's accessible text; the counts come from the fixture at year 0: Anakin r1, r2 active, r5 later, r6 ended; Luke r1, r3 active, r7 active through 0, r5 later.)
+
+- [ ] **Step 3: Run to verify failure**, `pnpm --filter web test -- components/galaxy/entity-browser.test.tsx`.
+
+- [ ] **Step 4: Implement.** Search is `Input` with a `/` hint; type chips are `ToggleGroup` multiple with the type counts; tags in a `Collapsible`; "Connected now" is `Switch`; sort is a `ToggleGroup` single (Connections, Name, First appearance); depth is a `ToggleGroup` single (1, 2, 3, All) labelled "Steps from focus". Card hit areas are at least 44 px tall on mobile. Filtered-out entities fade in the scene through `matchIds`.
+
+- [ ] **Step 5: Run to verify pass.**
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add packages/ui/src/switch.tsx packages/ui/src/toggle.tsx packages/ui/src/toggle-group.tsx apps/web/components/galaxy/entity-browser.tsx apps/web/components/galaxy/depth-control.tsx apps/web/components/galaxy/galaxy-view.tsx apps/web/components/galaxy/entity-browser.test.tsx
+git commit -F <message file>   # "Galaxy: entity browser with search, filters, sort, and depth"
+```
+
+---
+
+### Task 14: Detail card
+
+**Files:**
+- Create: `apps/web/components/galaxy/detail-card.tsx`
+- Modify: `apps/web/components/galaxy/galaxy-view.tsx`
+- Test: `apps/web/components/galaxy/detail-card.test.tsx`
+
+**Interfaces:**
+- Consumes: `viewerLabel`, `otherEnd`, `connectionState`, `periodText`, `statusLine`, `lifeLine`, `eventsAt` (Task 4); `editing` callbacks (Task 12).
+- Produces: `DetailCard({ model, state, dispatch, entityHref, editing? })`.
+
+- [ ] **Step 1: Write the failing tests**
+
+```ts
+it("shows the focused entity's header with other names, status, age, and page link", () => {
+  render(<DetailCard {...focused("anakin", 10)} />);
+  expect(header()).toEqual({
+    name: "Anakin Skywalker", type: "Character", otherNames: "Also known as Darth Vader",
+    status: "Deceased by 10 ABY", age: "Died at 45, in 4 ABY",
+  });
+  expect(screen.getByRole("link", { name: "Open page" })).toHaveAttribute("href", "/e/anakin");
+});
+it("shows gender and pronouns next to the name when they are set", ...);
+it("groups connections by the label on the focused entity's side, with period, age, and state", () => {
+  render(<DetailCard {...focused("luke", 0)} />);
+  expect(connectionGroups()).toEqual([
+    { label: "Raised on", rows: ["Tatooine · Until 0 BBY"] },
+    { label: "Son of", rows: ["Anakin Skywalker · From 19 BBY · under a year old"] },
+    { label: "Twin of", rows: ["Leia Organa · From 19 BBY"] },
+    { label: "Confronted", rows: ["Anakin Skywalker · 3 ABY to 4 ABY · Later"] },
+  ]);
+});
+it("refocuses on a connection when it is clicked", ...);
+it("moves the slider to an event in On the timeline", ...);   // dispatch { type: "setYear", year: -19 }
+it("shows the world overview and the most connected entities with nothing focused", ...);
+it("offers Add relationship, Connect, and per-connection Edit and Delete only when editing is allowed", ...);
+it("shows the breadcrumb of the focus history and goes back", ...);
+```
+
+Groups with an active connection come first, then by label, as the prototype orders them. The row's age is the focused entity's: `sourceAgeAtStart` when the focus is the source, else `targetAgeAtStart`.
+
+- [ ] **Step 2: Run to verify failure**, `pnpm --filter web test -- components/galaxy/detail-card.test.tsx`.
+
+- [ ] **Step 3: Implement.** The connection menu is `DropdownMenu` from `@loreum/ui/dropdown-menu`. "Connect" is a `Button` with `aria-pressed` while connect mode is on and shows "Pick an entity to connect, or press Esc" under the header.
+
+- [ ] **Step 4: Run to verify pass.**
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add apps/web/components/galaxy/detail-card.tsx apps/web/components/galaxy/galaxy-view.tsx apps/web/components/galaxy/detail-card.test.tsx
+git commit -F <message file>   # "Galaxy: detail card with ages, connections, and timeline"
+```
+
+---
+
+### Task 15: Timeline bar and legend
+
+**Files:**
+- Create: `packages/ui/src/slider.tsx`
+- Create: `apps/web/components/galaxy/galaxy-timeline.tsx`, `apps/web/components/galaxy/galaxy-legend.tsx`
+- Modify: `apps/web/components/galaxy/galaxy-view.tsx`
+- Test: `apps/web/components/galaxy/galaxy-timeline.test.tsx`
+
+**Interfaces:**
+- Consumes: `eraAt`, `eventsAt`, `sliderSteps`, `formatEraBound`, reducer actions.
+- Produces: `GalaxyTimeline({ model, state, dispatch, compact })` (compact for the mobile top bar); `GalaxyLegend({ theme, mode, tokens, mobile })`.
+
+- [ ] **Step 1: Add the slider** with `pnpm dlx shadcn@latest add slider --cwd packages/ui`, same check as Task 13.
+
+- [ ] **Step 2: Write the failing tests**
+
+```ts
+it("shows the year, the current era, and the events at the slider", () => {
+  render(<GalaxyTimeline {...at(-19)} />);
+  expect(screen.getByText("19 BBY")).toBeInTheDocument();
+  expect(screen.getByText("Rise of the Empire")).toBeInTheDocument();
+  expect(screen.getByText("Birth of the twins")).toBeInTheDocument();
+});
+it("draws era bands and event ticks across the whole range, critical events taller", () => {
+  expect(bands()).toEqual([{ name: "Rise of the Empire", left: "28%", width: "64%" }, { name: "Galactic Civil War", left: "92%", width: "8%" }]);
+  expect(ticks()).toEqual([{ name: "Birth of the twins", left: "54%", tall: true }, { name: "Battle of Yavin", left: "92%", tall: true }, { name: "Battle of Endor", left: "100%", tall: false }]);
+});
+it("says Between eras outside every era", ...);
+it("disables play, step, and the slider in a world with no timeline", () => {
+  render(<GalaxyTimeline {...noRange} />);
+  expect(screen.getByText("No timeline yet")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Play" })).toBeDisabled();
+});
+it("names its controls for assistive technology", ...); // "Story year" slider, "Play"/"Pause", "Step back", "Step forward"
+```
+
+- [ ] **Step 3: Run to verify failure**, then **Step 4: implement**, then **Step 5: run to verify pass.** The bar runs a `requestAnimationFrame` loop dispatching `tick` while playing. The legend shows one icon per type drawn with `drawNode` at 64 px, "Focused", "Active now", "Grey means died or destroyed", and on desktop the key hints.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add packages/ui/src/slider.tsx apps/web/components/galaxy/galaxy-timeline.tsx apps/web/components/galaxy/galaxy-legend.tsx apps/web/components/galaxy/galaxy-view.tsx apps/web/components/galaxy/galaxy-timeline.test.tsx
+git commit -F <message file>   # "Galaxy: timeline bar with eras, events, and play"
+```
+
+---
+
+### Task 16: Mobile layout: top timeline, drawers, and dock
+
+**Files:**
+- Create: `packages/ui/src/drawer.tsx`
+- Create: `apps/web/components/galaxy/galaxy-mobile.tsx`
+- Modify: `apps/web/components/galaxy/galaxy-view.tsx`
+- Test: `apps/web/components/galaxy/galaxy-mobile.test.tsx`
+
+**Interfaces:**
+- Consumes: `useIsMobile` from `@/hooks/use-mobile`; `EntityBrowser` compact, `DetailCard`, `GalaxyTimeline` compact; `sheet` state.
+- Produces: `Drawer`, `DrawerContent`, `DrawerHeader`, `DrawerTitle` wrapping `@base-ui/react/drawer` with `snapPoints` (already installed at 1.8.0, so no vaul); `GalaxyMobile({ ... })`.
+
+- [ ] **Step 1: Write `packages/ui/src/drawer.tsx`** in the style of `sheet.tsx`, exposing `snapPoints`, `snapPoint`, `onSnapPointChange`, and `modal` (default false here so the scene and timeline stay usable).
+
+- [ ] **Step 2: Write the failing tests** (`matchMedia` stubbed to mobile)
+
+```ts
+it("puts the timeline at the top and Browse, Details, and Legend in the bottom dock", () => {
+  render(<GalaxyView {...props} />);
+  expect(region("Timeline").compareDocumentPosition(region("Map"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(dockButtons()).toEqual(["Browse", "Details", "Legend"]);
+});
+it("opens the details drawer part way when an entity is focused", ...);
+it("lowers the browse drawer when locate is used, to show the entity", ...);
+it("keeps dock buttons at least 44 px", ...); // class contract: min-h-11 min-w-11
+```
+
+- [ ] **Step 3: Run to verify failure**, **Step 4: implement**, **Step 5: run to verify pass.** Snap points are part way (`0.45`) and full; at full height the drawer stops below the compact timeline (`max-height: calc(100% - <timeline height>)`), so scrubbing works with a drawer open. `freeRect` subtracts the drawer's resting height, as the prototype does.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add packages/ui/src/drawer.tsx apps/web/components/galaxy/galaxy-mobile.tsx apps/web/components/galaxy/galaxy-view.tsx apps/web/components/galaxy/galaxy-mobile.test.tsx
+git commit -F <message file>   # "Galaxy: mobile drawers, dock, and top timeline"
+```
+
+---
+
+### Task 17: Workspace page: map and list views, editing from the map, and removing React Flow
+
+**Files:**
+- Modify: `apps/web/app/projects/[slug]/relationships/page.tsx`
+- Delete: `apps/web/components/relationship-graph.tsx`; remove `@xyflow/react` from `apps/web/package.json`
+- Test: `apps/web/app/projects/[slug]/relationships/page.test.tsx`
+
+**Interfaces:**
+- Consumes: `GET /projects/:slug/galaxy` (Task 2), `GalaxyView` (Task 12), `CreateRelationshipDialog`, `EditRelationshipDialog`, `ConfirmDeleteDialog`, `entityPath`.
+- Produces: the workspace page; `?view=list` selects the list.
+
+- [ ] **Step 1: Write the failing tests** (mock `@/lib/api` and the scene module)
+
+```ts
+it("opens on the map and switches to the list", ...);
+it("opens the create dialog with both entities filled after a connect pick", async () => {
+  // stub scene: focus luke, press C, pick rebels
+  expect(createDialogProps()).toMatchObject({ open: true, initialSourceSlug: "luke", initialTargetSlug: "rebels" });
+});
+it("opens the create dialog with the focused entity as the source from Add relationship", ...);
+it("loads the full relationship before opening the edit dialog", ...); // GET /projects/p/relationships/r1
+it("deletes after confirmation and reloads the map without moving the slider", async () => {
+  // year -19 in the URL; Delete r1 > confirm
+  expect(api).toHaveBeenCalledWith("/projects/p/relationships/r1", { method: "DELETE" });
+  expect(api).toHaveBeenLastCalledWith("/projects/p/galaxy");
+  expect(slider()).toHaveAttribute("aria-valuenow", "-19");
+});
+it("reloads the map after a create so the new relationship appears without a page reload", ...);
+it("shows the empty state with New relationship when the world has no entities", ...);
+```
+
+- [ ] **Step 2: Run to verify failure**, `pnpm --filter web test -- "app/projects/\[slug\]/relationships/page.test.tsx"`.
+
+- [ ] **Step 3: Implement.** The page loads the galaxy payload and the REST relationship list together; the list view keeps today's cards (the model plan changes their content). The map view fills the inset below the project header with no page padding. The toolbar holds the Map/List `ToggleGroup` and "New relationship". After create, update, or delete, it refetches only `/galaxy` (and the list) and passes the new payload in; `GalaxyView` keeps focus and year and new edges fade in from zero opacity.
+
+- [ ] **Step 4: Remove React Flow.** Delete `relationship-graph.tsx`, run `pnpm --filter web remove @xyflow/react`, and grep `apps/web` for `xyflow` and `graph-layout` (expect no hits).
+
+- [ ] **Step 5: Run to verify pass**, then `pnpm --filter web lint && pnpm --filter web check-types`.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add "apps/web/app/projects/[slug]/relationships" apps/web/components/relationship-graph.tsx apps/web/package.json pnpm-lock.yaml
+git commit -F <message file>   # "Workspace relationships open on the galaxy, with connect mode"
+```
+
+---
+
+### Task 18: Wiki page: galaxy by default, list as the second view
+
+**Files:**
+- Modify: `apps/web/app/worlds/[slug]/relationships/page.tsx`
+- Modify: the wiki shell so this page can use the full width (see Step 3)
+- Test: `apps/web/app/worlds/[slug]/relationships/page.test.tsx` (if the repo has no server-page test harness, test the extracted `WikiRelationshipList` and `WikiRelationshipsViews` client component instead)
+
+**Interfaces:**
+- Consumes: `GET /worlds/:slug/galaxy` (Task 3) via `wikiGet`, `GalaxyView` without `editing`.
+- Produces: the wiki relationships page; `?view=list` selects the list; the list is server-rendered in both views.
+
+- [ ] **Step 1: Write the failing tests**
+
+```ts
+it("renders the relationship list in the HTML in both views, for search engines and readers without WebGL", ...);
+it("shows no editing controls on the wiki", ...); // no "Add relationship", "Connect", or connection menus
+it("links entities to their wiki articles", ...); // /worlds/w/entities/luke
+```
+
+- [ ] **Step 2: Run to verify failure.**
+
+- [ ] **Step 3: Implement.** The page fetches overview, galaxy, and relationships in one `Promise.all` and passes `WikiRelationshipList` (today's markup, extracted) as `list`. The wiki's three-column article grid is too narrow for the map's two panels, so move the grid out of `app/worlds/[slug]/layout.tsx` into a route-group layout `app/worlds/[slug]/(article)/layout.tsx` (moving the other wiki pages into `(article)` with `git mv`; URLs don't change), and give the relationships page the shell's header and menu only. **Design checkpoint:** show the user desktop and phone screenshots of the wiki map page before continuing (memory: design approval gate), and adjust if they ask.
+
+- [ ] **Step 4: Run to verify pass**, plus `pnpm --filter web test -- app/worlds` to catch regressions from the route group move.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add "apps/web/app/worlds/[slug]" apps/web/components/wiki
+git commit -F <message file>   # "Wiki relationships open on the galaxy, with the list kept"
+```
+
+---
+
+### Task 19: Drop `graphLayout`
+
+**Files:**
+- Create: `apps/api/prisma/migrations/<timestamp>_drop_graph_layout/migration.sql` (`ALTER TABLE "projects" DROP COLUMN "graphLayout";`). The timestamp must sort after every other 0.9.0 migration, including the theme plan's `add Project.theme`; propose `20261230000000` and reconcile.
+- Modify: `apps/api/prisma/schema.prisma`, `apps/api/src/projects/projects.controller.ts` (remove both `graph-layout` routes), `apps/api/src/projects/projects.service.ts` (`patchGraphLayout`), `apps/api/src/maintenance/slug-backfill.ts` and its spec, `apps/api/src/mcp/mcp-parity.spec.ts` (exclusion entry), `apps/api/src/audit/record-snapshot.ts` (the `delete ... graphLayout` line and comment)
+- Keep: `apps/api/src/audit/describe-entry.ts` still ignores `graphLayout` in old entries.
+- Test: `apps/api/src/projects/projects.spec.ts`
+
+- [ ] **Step 1: Write the failing tests**
+
+```ts
+it("no longer serves the graph layout routes", async () => {
+  await get(`/v1/projects/${slug}/graph-layout`).expect(404);
+  await patch(`/v1/projects/${slug}/graph-layout`).send({ a: { x: 1, y: 2 } }).expect(404);
+});
+it("undoes a project settings change recorded with a graph layout in its snapshot", async () => {
+  // PATCH /projects/:slug { description: "new" }; add graphLayout: { a: { x: 1, y: 2 } } to the
+  // recorded before-snapshot's project row in the ledger table; POST its undo; expect 2xx and description restored.
+});
+```
+
+- [ ] **Step 2: Run to verify failure**, `pnpm --filter api test -- src/projects/projects.spec.ts`.
+
+- [ ] **Step 3: Remove the column, routes, service method, backfill step, parity entry, and snapshot line; write the migration.** If the undo test fails because restore writes the stale key, strip `graphLayout` from stored Project rows in the restore path and say why in a one-line comment.
+
+- [ ] **Step 4: Run to verify pass**, plus `pnpm --filter api test -- src/maintenance src/mcp/mcp-parity.spec.ts src/audit` and `pnpm --filter api check-types`.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add apps/api/prisma apps/api/src/projects apps/api/src/maintenance apps/api/src/mcp/mcp-parity.spec.ts apps/api/src/audit/record-snapshot.ts
+git commit -F <message file>   # "Drop graphLayout and its endpoints"
+```
+
+---
+
+### Task 20: Enlarged Star Wars test world and threshold tuning
+
+**Files:**
+- Create: `apps/api/src/maintenance/galaxy-stress.ts`, `apps/api/src/maintenance/galaxy-stress.spec.ts`, `apps/api/scripts/galaxy-stress-world.ts`
+- Modify: `apps/web/lib/galaxy/depth.ts` (tuned constants and a comment with the measurements)
+
+**Interfaces:**
+- Produces:
+  - `assertGalaxyStressDatabase(url: string | undefined): void` (throws unless the database name ends in `_galaxy`)
+  - `planStressWorld(input: { seed: number; counts: { characters: number; locations: number; organizations: number }; range: { start: number; end: number }; anchors: { id: string; type: EntityType }[] }): { entities: StressEntity[]; relationships: StressRelationship[] }` with `StressEntity { key: string; type: EntityType; name: string; born: number | null; ended: number | null }` and `StressRelationship { source: string; target: string; kind: "general" | "membership"; label: string; targetLabel: string; start: number | null; end: number | null }` (keys are new entity keys or anchor ids)
+
+- [ ] **Step 1: Write the failing tests** (pure; no database)
+
+```ts
+it("refuses any database not named for the galaxy test", () => {
+  for (const name of ["lorekeeper", "lorekeeper_test", "loreum_prod"]) {
+    expect(() => assertGalaxyStressDatabase(`postgresql://u:p@localhost:5432/${name}`)).toThrow(/_galaxy/);
+  }
+  expect(() => assertGalaxyStressDatabase("postgresql://u:p@localhost:5432/lorekeeper_galaxy")).not.toThrow();
+});
+it("plans the same world for the same seed", ...);
+it("plans exactly the requested numbers of entities", ...);
+it("never relates an entity to itself", ...);
+it("runs every membership from a character to an organization without overlapping periods", ...);
+it("keeps every period inside both entities' lifetimes and the range", ...);
+it("connects about a third of new entities to the real anchors", ...); // between 25% and 40%
+```
+
+- [ ] **Step 2: Run to verify failure**, `pnpm --filter api test -- src/maintenance/galaxy-stress.spec.ts`.
+
+- [ ] **Step 3: Implement the planner** with a seeded PRNG and preferential attachment, so a few hubs collect many relationships as in real worlds; labels from the spec's pair table plus "Friends with", "Rival of", "Served on", "Born on"; gendered labels neutral.
+
+- [ ] **Step 4: Implement the script.** It calls `assertGalaxyStressDatabase(process.env.DATABASE_URL)` first, refuses when `NODE_ENV === "production"`, finds the `star-wars` project, reads its entities as anchors and its timeline range, and writes the plan with Prisma `createMany` (entities, character/location/organization rows, status rows for born and ended, relationships with the model plan's period columns). It writes no history entries, which is acceptable only because the database is throwaway; the header comment says so.
+
+- [ ] **Step 5: Run the tests to verify they pass.**
+
+- [ ] **Step 6: Commit the generator**
+
+```bash
+git add apps/api/src/maintenance/galaxy-stress.ts apps/api/src/maintenance/galaxy-stress.spec.ts apps/api/scripts/galaxy-stress-world.ts
+git commit -F <message file>   # "Galaxy: seeded stress-world generator for threshold tuning"
+```
+
+- [ ] **Step 7: Build the test world (local only)**
+
+```bash
+docker exec loreum-postgres createdb -U lorekeeper lorekeeper_galaxy
+export DATABASE_URL=postgresql://lorekeeper:lorekeeper_dev@localhost:5432/lorekeeper_galaxy
+pnpm --filter api exec prisma migrate deploy
+pnpm --filter api db:seed
+pnpm --filter api exec tsx scripts/galaxy-stress-world.ts --seed 7 --characters 500 --locations 180 --organizations 90
+```
+Expected: the script prints the counts it wrote; `lorekeeper` is untouched (the guard refuses it).
+
+- [ ] **Step 8: Tune.** Run the API and web app against `lorekeeper_galaxy` and open `/worlds/star-wars/relationships` (the seeded world is public). With the limit temporarily raised past the world size, record frame rate (DevTools FPS meter on a mid-range laptop; remote debugging on a mid-range Android phone and an iPhone) and label readability at 300, 500, 700, and all entities, unfocused and focused on a hub. Set `GALAXY_SCENE_LIMIT` to the largest size that holds 50 fps on the laptop and 30 fps on the phones with readable labels, and `GALAXY_DEFAULT_DEPTH` to the depth that keeps a hub's neighborhood under that limit. Put the measurements in a comment above the constants. The phone runs need the user's devices; ask before this step.
+
+- [ ] **Step 9: Commit the tuned constants**
+
+```bash
+git add apps/web/lib/galaxy/depth.ts
+git commit -F <message file>   # "Galaxy: tune the large-world threshold on the enlarged test world"
+```
+
+---
+
+### Task 21: Docs, changelog, and end-to-end verification
+
+**Files:**
+- Modify: `apps/web/app/docs/relationships/page.tsx` ("The graph" section becomes "The map"), `apps/web/app/docs/public-wiki/page.tsx`, `apps/web/components/docs/nav.ts`, `docs/API_REFERENCE.md` (galaxy endpoints added, `graph-layout` removed), `docs/ERD.md` (`graphLayout` removed), `docs/DEPLOYMENT.md` (0.9.0 note: the `graphLayout` drop is last in the migration order and saved positions are discarded), `CHANGELOG.md` (Unreleased)
+- Modify: copy that names the old graph in `apps/web/app/about/page.tsx`, `apps/web/app/compare/page.tsx`, `apps/web/app/templates/page.tsx`, `README.md`, if it describes dragging or a 2D graph
+
+- [ ] **Step 1: Write the docs.** The relationships docs page explains the map: browsing and filters, focusing, the timeline slider, connect mode (`C`), the keyboard keys, cinema mode (`F`), and that the list view is the second view. CHANGELOG bullets, one short line each: "The relationship map is now a 3D galaxy with a timeline you can scrub, in the workspace and on the public wiki." "Connect two entities from the map with connect mode, which replaces drag-to-connect." "Saved node positions on the old relationship graph are no longer kept." Coordinate with the other plans' bullets under the same Unreleased heading.
+
+- [ ] **Step 2: Run the full checks**
+
+Run: `pnpm --filter web test && pnpm --filter web lint && pnpm --filter web check-types && pnpm --filter api test -- src/galaxy src/projects src/maintenance && pnpm --filter api check-types && pnpm --filter web build`
+Expected: all pass; the build's route table shows `/projects/[slug]/entities` and `/worlds/[slug]` First Load JS unchanged from `main` within a few kB.
+
+- [ ] **Step 3: Check that Three.js stays on the map page**
+
+In `pnpm --filter web start`, open `/projects/<slug>/entities` and `/worlds/<slug>` with DevTools Network (JS, "Search" for `WebGLRenderer`): no matches. Open the relationships pages: one lazily loaded chunk contains it.
+
+- [ ] **Step 4: Browser walkthrough** (workspace and wiki, each theme and mode): focus, back, breadcrumb, filters, sort, locate, keyboard keys, play, reduced motion (emulated), cinema, URL share and Back, connect mode create, Add relationship, Edit, Delete then undo from History, WebGL disabled (`--disable-webgl` or DevTools "Disable WebGL") shows the list with the note.
+
+- [ ] **Step 5: Real devices.** Test on a real iOS and a real Android device before release, as the spec requires: drawers part way and full, scrubbing with a drawer open, one-finger orbit, pinch, tap focus, 44 px targets. This needs the user; report what was tested.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add apps/web/app/docs apps/web/components/docs/nav.ts docs/API_REFERENCE.md docs/ERD.md docs/DEPLOYMENT.md CHANGELOG.md apps/web/app/about apps/web/app/compare apps/web/app/templates README.md
+git commit -F <message file>   # "Docs and changelog for the relationship galaxy"
+```
+
+---
+
+## Self-review notes
+
+- **Spec coverage (Part 4):** where it appears (Tasks 17, 18), theme skin (9, 11), entity browser (13), detail card (14), timeline (15), scene behavior (10, 11), editing and connect mode (8, 14, 17), keyboard (8, 12), panels and cinema (12), URL state (8, 12), shadcn controls (13, 15, 16), fallback without 3D (12), mobile (16, 21), labels (7, 11), data and secrecy (2, 3), lazy loading (1, 12, 21), large worlds (5, 13, 20), bloom (11), reduced motion (8, 10, 15), what's dropped (17, 19). Part 1 and 2 items shown in the galaxy: viewer-side labels (4), gender and pronouns on the card (2, 14), ages on connections and in the header (2, 4, 14).
+- **Proportion:** code blocks are test assertions and contract types; scene bodies are left to the implementer with prototype line references.
