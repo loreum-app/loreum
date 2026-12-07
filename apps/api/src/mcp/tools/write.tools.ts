@@ -317,7 +317,7 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
     name: "world",
     title: "Edit world settings",
     description:
-      "Change this world's settings: its name, description, visibility, and whether characters use pronouns, the writing style guide, the timeline calendar, and the credit on its public pages. Each is one object, not a list.",
+      "Change this world's settings: its name, description, visibility, theme, and whether characters use pronouns, the writing style guide, the timeline calendar, and the credit on its public pages. Each is one object, not a list.",
     steps: [
       { key: "project", operation: "update_project", single: true },
       { key: "style_guide", operation: "update_style_guide", single: true },

@@ -504,6 +504,48 @@ describe("MCP write, delete, and history tools (integration)", () => {
       expect(await prisma.styleGuide.count({ where: { projectId } })).toBe(0);
     });
 
+    it("changes the world's theme without adding to its history", async () => {
+      const out = await write<Change>("world", {
+        project: { theme: "fantasy" },
+      });
+
+      expect(out).not.toHaveProperty("historyEntryId");
+      expect(
+        (
+          await prisma.project.findUniqueOrThrow({
+            where: { id: projectId },
+            select: { theme: true },
+          })
+        ).theme,
+      ).toBe("fantasy");
+      expect(await prisma.ledgerEntry.count({ where: { projectId } })).toBe(0);
+    });
+
+    it("refuses an unknown theme and saves nothing", async () => {
+      const error = await refused("world", {
+        style_guide: { tone: "Salt-worn" },
+        project: { theme: "neon" },
+      });
+
+      expect(error).toEqual({
+        error:
+          'project failed, so nothing was saved: theme: Invalid option: expected one of "loreum"|"flat"|"fantasy"|"console"',
+        failed: { list: "project" },
+      });
+      expect(await prisma.styleGuide.count({ where: { projectId } })).toBe(0);
+    });
+
+    it("reports the world's theme in get_project", async () => {
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { theme: "console" },
+      });
+
+      const project = await ro.run<{ theme: string }>("get_project");
+
+      expect(project.data.theme).toBe("console");
+    });
+
     it("keeps editing world settings after renaming the world in the same call", async () => {
       await write("world", {
         project: { name: "Tidewater" },

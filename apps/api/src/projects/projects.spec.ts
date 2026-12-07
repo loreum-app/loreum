@@ -462,6 +462,27 @@ describe("Projects (integration)", () => {
       );
     });
 
+    it("rejects a theme outside the four themes when updating", async () => {
+      const created = await request(app.getHttpServer())
+        .post("/v1/projects")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ name: "Steady", theme: "fantasy" });
+
+      const res = await request(app.getHttpServer())
+        .patch("/v1/projects/steady")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ theme: "neon" })
+        .expect(400);
+
+      expect(JSON.stringify(res.body.message)).toContain("theme");
+      const stored = await prisma.project.findUniqueOrThrow({
+        where: { id: created.body.id },
+      });
+      expect(stored.theme).toBe("fantasy");
+    });
+
     it("records a rename sent with a theme change, without the theme", async () => {
       const created = await request(app.getHttpServer())
         .post("/v1/projects")

@@ -31,7 +31,12 @@ export class UpdateProjectDto implements UpdateProjectRequest {
   @IsEnum(VISIBILITY)
   visibility?: "PRIVATE" | "PUBLIC" | "UNLISTED";
 
-  @ApiPropertyOptional({ enum: PROJECT_THEMES, example: "loreum" })
+  @ApiPropertyOptional({
+    enum: PROJECT_THEMES,
+    example: "loreum",
+    description:
+      "The look of the workspace and public wiki. A plain setting: no history entry, no undo.",
+  })
   @IsOptional()
   @IsEnum(PROJECT_THEMES)
   theme?: ProjectTheme;

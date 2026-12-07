@@ -157,6 +157,7 @@ export class ProjectsService {
       slug: project.slug,
       description: project.description,
       visibility: project.visibility,
+      theme: project.theme,
       timeline: {
         mode: project.timelineMode,
         start: project.timelineStart,
