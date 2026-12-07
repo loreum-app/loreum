@@ -14,6 +14,7 @@
 
 - Worlds can use one of four themes, Loreum, Flat, Fantasy, or Console, in the workspace and on the public wiki.
 - Links and small amber text in Loreum's light mode are slightly darker for readability.
+- AI apps can read and change a world's theme.
 
 ### Characters
 

@@ -191,7 +191,7 @@ List all projects owned by the current user.
 
 #### `GET /projects/:slug` - Built
 
-Get a project by slug.
+Get a project by slug. The response includes `theme`, one of `loreum` (the default), `flat`, `fantasy`, or `console`, which sets the look of the workspace and the public wiki. Changing it is saved without a history entry, so it can't be undone from History.
 
 #### `PATCH /projects/:slug` - Built
 
