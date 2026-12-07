@@ -1,0 +1,66 @@
+import type { GalaxyModel } from "./model";
+
+// The wiki page is cached on the server, so callers read these parameters
+// after mount from window.location, never during the server render.
+
+export type GalaxyView = "map" | "list";
+
+/**
+ * The galaxy's view from the query string. An unknown focus slug, a year that
+ * isn't a finite number, and any year in a world with no timeline read as
+ * null; a year outside the range is clamped into it.
+ */
+export function readGalaxyUrl(
+  params: URLSearchParams,
+  model: GalaxyModel,
+): { focusId: string | null; year: number | null; view: GalaxyView } {
+  const slug = params.get("focus");
+  const focused =
+    slug === null
+      ? undefined
+      : model.payload.entities.find((entity) => entity.slug === slug);
+
+  const rawYear = params.get("year")?.trim() ?? "";
+  const parsed = rawYear === "" ? NaN : Number(rawYear);
+  const year =
+    model.range && Number.isFinite(parsed)
+      ? Math.min(model.range.end, Math.max(model.range.start, parsed))
+      : null;
+
+  return {
+    focusId: focused?.id ?? null,
+    year,
+    view: params.get("view") === "list" ? "list" : "map",
+  };
+}
+
+/** Decimal places needed to write a multiple of the step exactly. */
+function stepDecimals(step: number): number {
+  for (let decimals = 0; decimals < 12; decimals += 1) {
+    if (Number(step.toFixed(decimals)) === step) return decimals;
+  }
+  return 12;
+}
+
+/**
+ * The query string for the galaxy's view, keeping every other parameter. The
+ * year is rounded to the small step's decimals; the map view is the default
+ * and isn't written. The caller's params are not changed.
+ */
+export function writeGalaxyUrl(
+  params: URLSearchParams,
+  state: { focusSlug: string | null; year: number; view: GalaxyView },
+  steps: { small: number; large: number },
+): string {
+  const next = new URLSearchParams(params);
+  if (state.focusSlug === null) next.delete("focus");
+  else next.set("focus", state.focusSlug);
+  // Number() turns a rounded "-0" back into 0 so the URL shows "0".
+  next.set(
+    "year",
+    String(Number(state.year.toFixed(stepDecimals(steps.small)))),
+  );
+  if (state.view === "list") next.set("view", "list");
+  else next.delete("view");
+  return next.toString();
+}

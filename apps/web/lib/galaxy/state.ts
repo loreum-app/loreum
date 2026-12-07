@@ -1,0 +1,409 @@
+import { EMPTY_FILTERS, type GalaxyFilters, type GalaxySort } from "./browse";
+import { GALAXY_DEFAULT_DEPTH, type GalaxyDepth } from "./depth";
+import type { GalaxyModel } from "./model";
+import { sliderSteps } from "./time";
+
+/** The whole timeline range plays in this many seconds. */
+export const PLAY_SECONDS = 20;
+/** With reduced motion, play advances one small step per beat. */
+export const REDUCED_MOTION_BEAT_SECONDS = 0.5;
+/** The focus history keeps at most this many entries. */
+const HISTORY_LIMIT = 12;
+
+export type GalaxyPanel = "browser" | "detail";
+export type GalaxySheet = {
+  which: "browse" | "details";
+  snap: "part" | "full";
+};
+
+/**
+ * Invariants the reducer keeps: the history is empty when nothing is focused
+ * and never holds the focused entity or a duplicate; connect mode's source is
+ * the focused entity; the year is inside the range, and 0 with no range.
+ */
+export interface GalaxyState {
+  focusId: string | null;
+  /** Earlier focuses, oldest first. */
+  history: string[];
+  hoverId: string | null;
+  /** The entity the locate action highlights; the view clears it after 3 s. */
+  locateId: string | null;
+  year: number;
+  playing: boolean;
+  /** Seconds played since the last reduced-motion step. */
+  playBeat: number;
+  filters: GalaxyFilters;
+  sort: GalaxySort;
+  depth: GalaxyDepth;
+  panels: { browser: boolean; detail: boolean };
+  cinema: boolean;
+  legend: boolean;
+  connect: { sourceId: string } | null;
+  /** A target picked in connect mode, waiting for the view to open the create dialog. */
+  pendingConnection: { sourceId: string; targetId: string } | null;
+  /** The open mobile drawer. */
+  sheet: GalaxySheet | null;
+}
+
+export type GalaxyAction =
+  /** A click or tap on an entity, or on empty space (null), in the scene or the browser. */
+  | { type: "pick"; id: string | null }
+  /** `push: false` refocuses without adding the previous focus to the history. */
+  | { type: "focus"; id: string | null; push?: boolean }
+  | { type: "back" }
+  /** -1 is the leading "All" crumb, which clears the focus. */
+  | { type: "crumb"; index: number }
+  | { type: "hover"; id: string | null }
+  | { type: "locate"; id: string | null }
+  | { type: "setYear"; year: number }
+  | { type: "step"; direction: -1 | 1; large: boolean }
+  | { type: "togglePlay" }
+  /** Elapsed real time since the previous animation frame. */
+  | { type: "tick"; seconds: number }
+  | { type: "setFilters"; filters: GalaxyFilters }
+  | { type: "clearFilters" }
+  | { type: "setSort"; sort: GalaxySort }
+  | { type: "setDepth"; depth: GalaxyDepth }
+  | { type: "togglePanel"; panel: GalaxyPanel }
+  | { type: "toggleCinema" }
+  | { type: "toggleLegend" }
+  /** Enters connect mode, or cancels it when it is already on. */
+  | { type: "startConnect" }
+  | { type: "cancelConnect" }
+  | { type: "connectionHandled" }
+  | {
+      type: "openSheet";
+      which: GalaxySheet["which"];
+      snap: GalaxySheet["snap"];
+    }
+  | { type: "closeSheet" }
+  | { type: "escape" }
+  /** Drops references to entities a reloaded model no longer has. */
+  | { type: "reconcile"; model: GalaxyModel };
+
+/** The slider's steps; a world with no timeline range uses 1 and 5. */
+export function galaxySteps(model: GalaxyModel): {
+  small: number;
+  large: number;
+} {
+  return model.range ? sliderSteps(model.range) : { small: 1, large: 5 };
+}
+
+function clampYear(model: GalaxyModel, year: number): number {
+  if (!model.range) return 0;
+  return Math.min(model.range.end, Math.max(model.range.start, year));
+}
+
+/** The next multiple of `size` past the year, in the given direction. */
+function nextStep(year: number, size: number, direction: -1 | 1): number {
+  // The tolerance keeps a year already on a step from counting as between steps.
+  const index = year / size;
+  const target =
+    direction === 1
+      ? Math.floor(index + 1e-9) + 1
+      : Math.ceil(index - 1e-9) - 1;
+  return Number((target * size).toPrecision(12));
+}
+
+/**
+ * The state when the galaxy opens. `url` comes from readGalaxyUrl, already
+ * validated; without a year the slider starts at the end of the range so
+ * every entity that ever existed is placed.
+ */
+export function initialGalaxyState(
+  model: GalaxyModel,
+  url: { focusId: string | null; year: number | null },
+  options: { mobile: boolean },
+): GalaxyState {
+  const focusId =
+    url.focusId !== null && model.byId.has(url.focusId) ? url.focusId : null;
+  return {
+    focusId,
+    history: [],
+    hoverId: null,
+    locateId: null,
+    year: clampYear(model, url.year ?? model.range?.end ?? 0),
+    playing: false,
+    playBeat: 0,
+    filters: EMPTY_FILTERS,
+    sort: "connections",
+    depth: GALAXY_DEFAULT_DEPTH,
+    panels: { browser: true, detail: true },
+    cinema: false,
+    legend: !options.mobile,
+    connect: null,
+    pendingConnection: null,
+    sheet:
+      options.mobile && focusId !== null
+        ? { which: "details", snap: "part" }
+        : null,
+  };
+}
+
+function focusOn(
+  model: GalaxyModel,
+  state: GalaxyState,
+  id: string | null,
+  push: boolean,
+): GalaxyState {
+  if (id === state.focusId) return state;
+  if (id !== null && !model.byId.has(id)) return state;
+  const history =
+    id === null
+      ? []
+      : (push && state.focusId !== null
+          ? [...state.history.filter((h) => h !== state.focusId), state.focusId]
+          : state.history
+        )
+          .filter((h) => h !== id)
+          .slice(-HISTORY_LIMIT);
+  return {
+    ...state,
+    focusId: id,
+    history,
+    hoverId: null,
+    locateId: null,
+    connect: null,
+  };
+}
+
+function setYear(model: GalaxyModel, state: GalaxyState, year: number) {
+  if (!model.range) return state;
+  return {
+    ...state,
+    year: clampYear(model, year),
+    playing: false,
+    playBeat: 0,
+  };
+}
+
+function tick(
+  model: GalaxyModel,
+  state: GalaxyState,
+  seconds: number,
+  reducedMotion: boolean,
+): GalaxyState {
+  if (!state.playing || !model.range) return state;
+  let year: number;
+  let playBeat = 0;
+  if (reducedMotion) {
+    const elapsed = state.playBeat + seconds;
+    const beats = Math.floor(elapsed / REDUCED_MOTION_BEAT_SECONDS);
+    playBeat = Number(
+      (elapsed - beats * REDUCED_MOTION_BEAT_SECONDS).toPrecision(12),
+    );
+    year = state.year;
+    const { small } = galaxySteps(model);
+    for (let i = 0; i < beats && year < model.range.end; i += 1) {
+      year = nextStep(year, small, 1);
+    }
+  } else {
+    const span = model.range.end - model.range.start;
+    year = state.year + (span / PLAY_SECONDS) * seconds;
+  }
+  if (year >= model.range.end) {
+    return { ...state, year: model.range.end, playing: false, playBeat: 0 };
+  }
+  return { ...state, year, playBeat };
+}
+
+function reconcile(next: GalaxyModel, state: GalaxyState): GalaxyState {
+  const exists = (id: string | null) => id !== null && next.byId.has(id);
+  const focusId = exists(state.focusId) ? state.focusId : null;
+  const pending = state.pendingConnection;
+  const keepsPending =
+    pending !== null && exists(pending.sourceId) && exists(pending.targetId);
+  return {
+    ...state,
+    focusId,
+    history: focusId === null ? [] : state.history.filter(exists),
+    hoverId: exists(state.hoverId) ? state.hoverId : null,
+    locateId: exists(state.locateId) ? state.locateId : null,
+    year: clampYear(next, state.year),
+    playing: next.range !== null && state.playing,
+    playBeat: next.range !== null ? state.playBeat : 0,
+    connect: focusId !== null ? state.connect : null,
+    pendingConnection: keepsPending ? pending : null,
+  };
+}
+
+/**
+ * The galaxy's state transitions. The reducer is pure; the view owns timers,
+ * the camera, and the URL. Rebuild it when the model changes, after
+ * dispatching `reconcile` with the new model.
+ */
+export function galaxyReducer(
+  model: GalaxyModel,
+  reducedMotion: boolean,
+): (state: GalaxyState, action: GalaxyAction) => GalaxyState {
+  return (state, action) => {
+    switch (action.type) {
+      case "pick": {
+        if (state.connect) {
+          if (action.id === null || action.id === state.connect.sourceId) {
+            return state;
+          }
+          if (!model.byId.has(action.id)) return state;
+          return {
+            ...state,
+            connect: null,
+            pendingConnection: {
+              sourceId: state.connect.sourceId,
+              targetId: action.id,
+            },
+          };
+        }
+        const focused = focusOn(model, state, action.id, true);
+        if (action.id === null && focused.sheet?.which === "browse") {
+          return { ...focused, sheet: null };
+        }
+        return focused;
+      }
+      case "focus":
+        return focusOn(model, state, action.id, action.push ?? true);
+      case "back": {
+        const previous = state.history.at(-1);
+        if (previous === undefined) return state;
+        return focusOn(
+          model,
+          { ...state, history: state.history.slice(0, -1) },
+          previous,
+          false,
+        );
+      }
+      case "crumb": {
+        if (action.index < 0) return focusOn(model, state, null, false);
+        const target = state.history[action.index];
+        if (target === undefined) return state;
+        return focusOn(
+          model,
+          { ...state, history: state.history.slice(0, action.index) },
+          target,
+          false,
+        );
+      }
+      case "hover":
+        return { ...state, hoverId: action.id };
+      case "locate":
+        return { ...state, locateId: action.id };
+      case "setYear":
+        return setYear(model, state, action.year);
+      case "step": {
+        const steps = galaxySteps(model);
+        const size = action.large ? steps.large : steps.small;
+        return setYear(
+          model,
+          state,
+          nextStep(state.year, size, action.direction),
+        );
+      }
+      case "togglePlay": {
+        if (!model.range) return state;
+        if (state.playing) return { ...state, playing: false, playBeat: 0 };
+        const atEnd = state.year >= model.range.end;
+        return {
+          ...state,
+          year: atEnd ? model.range.start : state.year,
+          playing: true,
+          playBeat: 0,
+        };
+      }
+      case "tick":
+        return tick(model, state, action.seconds, reducedMotion);
+      case "setFilters":
+        return { ...state, filters: action.filters };
+      case "clearFilters":
+        return { ...state, filters: EMPTY_FILTERS };
+      case "setSort":
+        return { ...state, sort: action.sort };
+      case "setDepth":
+        return { ...state, depth: action.depth };
+      case "togglePanel":
+        return {
+          ...state,
+          panels: {
+            ...state.panels,
+            [action.panel]: !state.panels[action.panel],
+          },
+        };
+      case "toggleCinema":
+        return { ...state, cinema: !state.cinema };
+      case "toggleLegend":
+        return { ...state, legend: !state.legend };
+      case "startConnect":
+        if (state.connect) return { ...state, connect: null };
+        if (state.focusId === null) return state;
+        return {
+          ...state,
+          connect: { sourceId: state.focusId },
+          pendingConnection: null,
+        };
+      case "cancelConnect":
+        return state.connect ? { ...state, connect: null } : state;
+      case "connectionHandled":
+        return { ...state, pendingConnection: null };
+      case "openSheet":
+        return { ...state, sheet: { which: action.which, snap: action.snap } };
+      case "closeSheet":
+        return { ...state, sheet: null };
+      case "escape":
+        if (state.connect) return { ...state, connect: null };
+        if (state.cinema) return { ...state, cinema: false };
+        if (state.focusId !== null) return focusOn(model, state, null, false);
+        if (state.sheet) return { ...state, sheet: null };
+        return state;
+      case "reconcile":
+        return reconcile(action.model, state);
+    }
+  };
+}
+
+export interface GalaxyKey {
+  key: string;
+  shiftKey: boolean;
+  /** Control, Alt, or Meta is held; those shortcuts belong to the browser. */
+  modifierKey?: boolean;
+  /** Focus is in a text input, textarea, select, or editable element. */
+  inTextField: boolean;
+  /** Focus is on a button, which handles Space itself. */
+  onButton: boolean;
+}
+
+/**
+ * The action for a key press, "focus-search" for `/`, or null when the galaxy
+ * leaves the key alone. In a text field only Escape is mapped; the field may
+ * handle Escape itself first, such as to clear its text.
+ */
+export function keyToAction(
+  key: GalaxyKey,
+  ctx: { editable: boolean; focusId: string | null },
+): GalaxyAction | "focus-search" | null {
+  if (key.modifierKey) return null;
+  if (key.key === "Escape") return { type: "escape" };
+  if (key.inTextField) return null;
+  switch (key.key) {
+    case "/":
+      return "focus-search";
+    case "ArrowLeft":
+    case "ArrowRight":
+      return {
+        type: "step",
+        direction: key.key === "ArrowLeft" ? -1 : 1,
+        large: key.shiftKey,
+      };
+    case " ":
+      return key.onButton ? null : { type: "togglePlay" };
+    case "f":
+    case "F":
+      return { type: "toggleCinema" };
+    case "Backspace":
+      return { type: "back" };
+    case "c":
+    case "C":
+      return ctx.editable && ctx.focusId !== null
+        ? { type: "startConnect" }
+        : null;
+    default:
+      return null;
+  }
+}
