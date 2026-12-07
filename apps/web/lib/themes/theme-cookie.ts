@@ -1,5 +1,5 @@
 import type { ProjectTheme } from "@loreum/types";
-import { PROJECT_THEMES } from "./project-themes";
+import { toProjectTheme } from "./project-themes";
 
 export { PROJECT_THEME_COOKIE } from "./boot-script";
 
@@ -11,5 +11,5 @@ export { PROJECT_THEME_COOKIE } from "./boot-script";
 export function projectThemeFromCookie(
   value: string | undefined,
 ): ProjectTheme | null {
-  return PROJECT_THEMES.find((theme) => theme === value) ?? null;
+  return toProjectTheme(value);
 }

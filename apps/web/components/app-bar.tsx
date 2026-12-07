@@ -214,6 +214,8 @@ function ThemeToggle() {
     <button
       type="button"
       onClick={toggleTheme}
+      // themes.css hides it under a mode lock before hydration (static wiki).
+      data-mode-switch
       className="rounded-md p-2 text-muted-foreground transition-colors hover:text-foreground"
       aria-label={label}
       title={label}

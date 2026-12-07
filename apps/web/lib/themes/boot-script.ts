@@ -53,10 +53,14 @@ const CONFIG: ThemeRuntimeConfig = {
  * slugs ("1984") sort ahead of other keys in a JS object, so they are dropped
  * first when the cache is full; that only costs a remembered theme.
  *
- * The function is serialized with toString() into the inline script, so it
- * must reference nothing outside its parameter and browser globals. The app's
- * compiler has already transpiled it for the supported browsers. Everything is
- * guarded so a failure can't break the page.
+ * The function is serialized with toString() in the server bundle, so the
+ * inline script carries the server compiler's output, which targets Node and
+ * is not transpiled for browsers. It must therefore use only syntax every
+ * supported browser runs (ES2019 at most) and reference nothing outside its
+ * parameter and browser globals; a compiler helper or an import would throw a
+ * ReferenceError that the outer try/catch hides. boot-script.test.ts checks
+ * the script for undeclared names. Everything is guarded so a failure can't
+ * break the page.
  */
 function bootThemeRuntime(config: ThemeRuntimeConfig) {
   try {
@@ -122,13 +126,22 @@ function bootThemeRuntime(config: ThemeRuntimeConfig) {
         : null;
       return isTheme(theme) ? theme : null;
     };
+    // Each wait for a theme gets its own timer, and only the latest wait's
+    // timer may end it, so an earlier world's timer can't reveal a later one.
+    let pendingWait = 0;
+    let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+    const endWait = function () {
+      if (pendingTimer !== null) clearTimeout(pendingTimer);
+      pendingTimer = null;
+      root.removeAttribute("data-project-theme-pending");
+    };
     const applyProjectTheme = function (theme: string, slug: string | null) {
       const known: ProjectTheme = isTheme(theme) ? theme : "loreum";
       const lock = config.locks[known];
       root.setAttribute("data-project-theme", known);
       if (lock) root.setAttribute("data-mode-lock", lock);
       else root.removeAttribute("data-mode-lock");
-      root.removeAttribute("data-project-theme-pending");
+      endWait();
       showMode();
       if (slug === null) return;
       rememberProjectThemes([{ slug: slug, theme: known }]);
@@ -148,7 +161,7 @@ function bootThemeRuntime(config: ThemeRuntimeConfig) {
     const clearProjectTheme = function () {
       root.removeAttribute("data-project-theme");
       root.removeAttribute("data-mode-lock");
-      root.removeAttribute("data-project-theme-pending");
+      endWait();
       showMode();
     };
     const markProjectThemePending = function () {
@@ -156,6 +169,16 @@ function bootThemeRuntime(config: ThemeRuntimeConfig) {
       root.removeAttribute("data-mode-lock");
       root.setAttribute("data-project-theme-pending", "");
       showMode();
+      endWaitLater();
+    };
+    // Shows the page after the timeout if no theme has arrived by then, so a
+    // slow or failed project load never leaves it blank.
+    const endWaitLater = function () {
+      if (pendingTimer !== null) clearTimeout(pendingTimer);
+      const wait = ++pendingWait;
+      pendingTimer = setTimeout(function () {
+        if (wait === pendingWait) endWait();
+      }, config.pendingTimeoutMs);
     };
     const setUserMode = function (mode: ColorMode) {
       try {
@@ -201,13 +224,12 @@ function bootThemeRuntime(config: ThemeRuntimeConfig) {
       showMode();
     } else {
       markProjectThemePending();
-      const stopWaiting = function () {
-        root.removeAttribute("data-project-theme-pending");
-      };
       if (scope[1] === "worlds") {
-        document.addEventListener("DOMContentLoaded", stopWaiting);
+        const bootWait = pendingWait;
+        document.addEventListener("DOMContentLoaded", function () {
+          if (bootWait === pendingWait) endWait();
+        });
       }
-      setTimeout(stopWaiting, config.pendingTimeoutMs);
     }
   } catch {
     // The page keeps its server-rendered look rather than failing to load.

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ProjectThemeScope, ProjectThemeScript } from "./project-theme-scope";
+import { ProjectThemeScope } from "./project-theme-scope";
+import { ProjectThemeScript } from "./project-theme-script";
 import {
   installMatchMedia,
   installThemeRuntime,

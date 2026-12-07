@@ -13,6 +13,11 @@ export const PROJECT_THEMES = [
 type UnlistedTheme = Exclude<ProjectTheme, (typeof PROJECT_THEMES)[number]>;
 true satisfies [UnlistedTheme] extends [never] ? true : never;
 
+/** Returns `value` when it is one of PROJECT_THEMES, else null. */
+export function toProjectTheme(value: unknown): ProjectTheme | null {
+  return PROJECT_THEMES.find((theme) => theme === value) ?? null;
+}
+
 /** The one mode a theme always renders in, or null when it follows light/dark. */
 export const MODE_LOCK: Record<ProjectTheme, ColorMode | null> = {
   loreum: null,

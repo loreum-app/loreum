@@ -303,3 +303,9 @@
 html[data-project-theme-pending] body {
   visibility: hidden;
 }
+
+/* The light/dark switch is in the server HTML; inside a world whose theme
+   locks the mode it is hidden before first paint, not only after hydration. */
+html[data-mode-lock] [data-mode-switch] {
+  display: none;
+}

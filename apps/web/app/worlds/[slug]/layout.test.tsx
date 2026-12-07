@@ -13,7 +13,16 @@ vi.mock("@/lib/wiki-api", () => ({
           counts: {},
           credit: null,
         }
-      : null,
+      : path === "/worlds/ashen"
+        ? // Cached before themes were served, so it has no theme.
+          {
+            name: "Ashen",
+            slug: "ashen",
+            types: [],
+            counts: {},
+            credit: null,
+          }
+        : null,
 }));
 
 vi.mock("@/components/wiki/wiki-shell", () => ({
@@ -32,6 +41,18 @@ describe("the wiki's world layout", () => {
     );
     expect(markup).toBe(
       '<script>window.__loreumTheme.applyProjectTheme("fantasy","фортуна")</script><p>wiki</p>',
+    );
+  });
+
+  it("renders a world whose cached overview has no theme in Loreum", async () => {
+    const markup = renderToStaticMarkup(
+      await WorldLayout({
+        params: Promise.resolve({ slug: "ashen" }),
+        children: <p>wiki</p>,
+      }),
+    );
+    expect(markup).toBe(
+      '<script>window.__loreumTheme.applyProjectTheme("loreum","ashen")</script><p>wiki</p>',
     );
   });
 });

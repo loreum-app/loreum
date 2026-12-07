@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import { decodeRouteParams } from "@/lib/route-params";
-import { ProjectThemeScript } from "@/lib/themes/project-theme-scope";
+import { ProjectThemeScript } from "@/lib/themes/project-theme-script";
 import {
   PROJECT_THEME_COOKIE,
   projectThemeFromCookie,

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Linter } from "eslint";
+import { THEME_BOOT_SCRIPT } from "./boot-script";
 import {
   installMatchMedia,
   installThemeRuntime,
@@ -229,5 +231,64 @@ describe("the theme boot script", () => {
     expect(cache["world-1"]).toBe("console");
     expect(cache["world-100"]).toBe("flat");
     expect(Object.keys(cache).at(-1)).toBe("world-1");
+  });
+
+  it("shows a workspace opened in the app after three seconds if its project hasn't loaded", () => {
+    vi.useFakeTimers();
+    installThemeRuntime("/projects");
+    window.history.replaceState(null, "", "/projects/ashen");
+    window.__loreumTheme.markProjectThemePending();
+    vi.advanceTimersByTime(2999);
+    expect(themeSnapshot().pending).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(themeSnapshot()).toEqual({
+      theme: null,
+      lock: null,
+      pending: false,
+      dark: false,
+    });
+  });
+
+  it("a second world's wait is not cut short by the first one's timer", () => {
+    vi.useFakeTimers();
+    installThemeRuntime("/projects/ashen");
+    vi.advanceTimersByTime(2000);
+    window.__loreumTheme.applyProjectTheme("flat", "ashen");
+    window.__loreumTheme.clearProjectTheme();
+    window.history.replaceState(null, "", "/projects/brine");
+    window.__loreumTheme.markProjectThemePending();
+    vi.advanceTimersByTime(1000);
+    expect(themeSnapshot().pending).toBe(true);
+    vi.advanceTimersByTime(2000);
+    expect(themeSnapshot().pending).toBe(false);
+  });
+
+  it("refers to no names in the inlined script beyond the browser globals it needs", () => {
+    // The outer try/catch would hide a ReferenceError from a compiler helper
+    // or an outside import, so the script must be self-contained.
+    const messages = new Linter().verify(THEME_BOOT_SCRIPT, [
+      {
+        languageOptions: {
+          ecmaVersion: 2019,
+          sourceType: "script",
+          globals: {
+            window: "readonly",
+            document: "readonly",
+            location: "readonly",
+            localStorage: "readonly",
+            setTimeout: "readonly",
+            clearTimeout: "readonly",
+            encodeURIComponent: "readonly",
+            decodeURIComponent: "readonly",
+            JSON: "readonly",
+            Object: "readonly",
+            Array: "readonly",
+            Math: "readonly",
+          },
+        },
+        rules: { "no-undef": "error" },
+      },
+    ]);
+    expect(messages.map(({ message }) => message)).toEqual([]);
   });
 });
