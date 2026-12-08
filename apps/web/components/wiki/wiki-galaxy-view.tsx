@@ -1,6 +1,12 @@
 "use client";
 
-import { useCallback, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { GalaxyEntity, GalaxyPayload } from "@loreum/types";
 import { GalaxyFallbackNote } from "@/components/galaxy/galaxy-fallback-note";
 import { GalaxyView } from "@/components/galaxy/galaxy-view";
@@ -12,6 +18,7 @@ import {
 import type { GalaxyView as GalaxyViewName } from "@/lib/galaxy/url-state";
 import { detectWebGL } from "@/lib/galaxy/webgl";
 import { WikiPageColumn } from "./page-column";
+import { cn } from "@/lib/utils";
 
 const noSubscription = () => () => {};
 // The server can't see the address or the device, so it renders the map view
@@ -51,6 +58,28 @@ export function WikiGalaxyView({
   const [mapLost, setMapLost] = useState(false);
   const view = chosenView ?? addressView;
 
+  // While the map fills the view, the browser skips drawing the list after
+  // it. The map's labels move on every frame, and each move makes the
+  // browser update the whole page; with a list of a thousand relationships
+  // that update took most of each frame. The list stays in the page, with
+  // the height it last had, and is drawn again as soon as the reader scrolls.
+  const mapArea = useRef<HTMLDivElement>(null);
+  const [mapFillsView, setMapFillsView] = useState(false);
+  const mapShown = webgl && !mapLost && view === "map";
+  useEffect(() => {
+    const area = mapArea.current;
+    if (!mapShown || !area || typeof IntersectionObserver === "undefined") {
+      setMapFillsView(false);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => setMapFillsView((entry?.intersectionRatio ?? 0) >= 1),
+      { threshold: 1 },
+    );
+    observer.observe(area);
+    return () => observer.disconnect();
+  }, [mapShown]);
+
   // A server page can't hand a function to a client component, so the
   // wrapper builds the article links itself.
   const entityHref = useCallback(
@@ -88,7 +117,10 @@ export function WikiGalaxyView({
   return (
     <>
       {/* The map fills the viewport below the site's app bar and the wiki menu bar. */}
-      <div className="h-[calc(100svh-var(--app-bar-height)-var(--wiki-bar-height))]">
+      <div
+        ref={mapArea}
+        className="h-[calc(100svh-var(--app-bar-height)-var(--wiki-bar-height))]"
+      >
         <GalaxyView
           payload={payload}
           audience="wiki"
@@ -100,7 +132,18 @@ export function WikiGalaxyView({
           onMapLost={() => setMapLost(true)}
         />
       </div>
-      <WikiPageColumn>{listSection}</WikiPageColumn>
+      <WikiPageColumn>
+        <section
+          aria-label="Relationship list"
+          data-offscreen={mapFillsView || undefined}
+          className={cn(
+            "[contain-intrinsic-size:auto_none]",
+            mapFillsView && "[content-visibility:hidden]",
+          )}
+        >
+          {list}
+        </section>
+      </WikiPageColumn>
     </>
   );
 }

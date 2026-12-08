@@ -198,6 +198,58 @@ describe("Wiki relationships page", () => {
     expect(listSections(container)).toEqual(expectedSections);
   });
 
+  it("skips drawing the list while the map fills the view and draws it once the reader scrolls toward it", async () => {
+    // A stand-in observer the test drives, reporting how much of the map shows.
+    const observers: {
+      report: (visibleShare: number) => void;
+      target: Element | null;
+    }[] = [];
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        target: Element | null = null;
+        constructor(callback: IntersectionObserverCallback) {
+          observers.push({
+            target: null,
+            report: (visibleShare) =>
+              callback(
+                [
+                  {
+                    intersectionRatio: visibleShare,
+                    isIntersecting: visibleShare > 0,
+                  } as IntersectionObserverEntry,
+                ],
+                this as unknown as IntersectionObserver,
+              ),
+          });
+        }
+        observe(target: Element) {
+          observers[observers.length - 1]!.target = target;
+        }
+        disconnect() {}
+      },
+    );
+    try {
+      const { container } = render(await page());
+      await scene();
+      const list = screen.getByRole("region", { name: "Relationship list" });
+      const mapObserver = observers.find((o) =>
+        o.target?.contains(screen.getByTestId("galaxy-scene")),
+      );
+      expect(mapObserver).toBeDefined();
+
+      act(() => mapObserver!.report(1));
+      expect(list).toHaveAttribute("data-offscreen");
+      // Skipped drawing leaves the list in the page for search and links.
+      expect(listSections(container)).toEqual(expectedSections);
+
+      act(() => mapObserver!.report(0.9));
+      expect(list).not.toHaveAttribute("data-offscreen");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("shows the list alone when the address asks for it", async () => {
     window.history.replaceState(
       null,
