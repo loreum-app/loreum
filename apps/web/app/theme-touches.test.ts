@@ -45,6 +45,25 @@ describe("theme touches", () => {
     expect(style("#preview").textTransform).toBe("none");
   });
 
+  it("draws a galaxy label on a Flat page as a pill, and one in a Loreum preview inside it with no pill", () => {
+    renderInTheme(
+      "flat",
+      `<div data-slot="galaxy-label" id="page">Luke Skywalker</div>` +
+        `<div data-project-theme="loreum"><div data-slot="galaxy-label" id="preview">Luke Skywalker</div></div>`,
+    );
+    // jsdom does not compute text-shadow: none, so the glow's removal is checked in the browser.
+    expect({
+      padding: style("#page").padding,
+      borderRadius: style("#page").borderRadius,
+      fontWeight: style("#page").fontWeight,
+    }).toEqual({ padding: "1px 5px", borderRadius: "4px", fontWeight: "600" });
+    expect({
+      padding: style("#preview").padding,
+      borderRadius: style("#preview").borderRadius,
+      fontWeight: style("#preview").fontWeight,
+    }).toEqual({ padding: "0", borderRadius: "", fontWeight: "normal" });
+  });
+
   it("gives a Fantasy preview inside a Console page Fantasy's touches", () => {
     renderInTheme(
       "console",

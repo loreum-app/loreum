@@ -157,6 +157,24 @@ export function CameraRig(props: CameraRigProps) {
     return () => orbit.removeEventListener("start", stop);
   }, []);
 
+  // Tells the label layer when the view moves and when the user lets go.
+  useEffect(() => {
+    const orbit = controls.current;
+    if (!orbit) return;
+    const changed = () => {
+      runtime.viewVersion++;
+    };
+    const ended = () => {
+      runtime.viewEndVersion++;
+    };
+    orbit.addEventListener("change", changed);
+    orbit.addEventListener("end", ended);
+    return () => {
+      orbit.removeEventListener("change", changed);
+      orbit.removeEventListener("end", ended);
+    };
+  }, [runtime]);
+
   useFrame((state, delta) => {
     const orbit = controls.current;
     if (!orbit) return;

@@ -395,6 +395,43 @@ html[data-mode-lock] [data-mode-switch] {
   font: 600 0.75rem/1rem var(--font-sans);
 }
 
+/* Galaxy labels are pills on the label halo, with no glow (label-layer.tsx). */
+[data-project-theme="flat"]
+  [data-slot="galaxy-label"]:not(
+    [data-project-theme="flat"]
+      [data-project-theme]:not([data-project-theme="flat"])
+      *
+  ) {
+  text-shadow: none;
+  font-weight: 600;
+  color: var(--foreground);
+  background: var(--galaxy-label-halo);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+[data-project-theme="flat"]
+  [data-slot="galaxy-label"][data-kind="focus"]:not(
+    [data-project-theme="flat"]
+      [data-project-theme]:not([data-project-theme="flat"])
+      *
+  ) {
+  background: var(--foreground);
+  color: var(--background);
+  padding: 3px 8px;
+}
+
+[data-project-theme="flat"]
+  [data-slot="galaxy-label"][data-kind="relationship"]:not(
+    [data-project-theme="flat"]
+      [data-project-theme]:not([data-project-theme="flat"])
+      *
+  ) {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  padding: 3px 6px;
+}
+
 /* Fantasy */
 [data-project-theme="fantasy"]
   [data-slot="signal-corner"]:not(

@@ -4,7 +4,8 @@ import type { RingBasis } from "@/lib/galaxy/layout";
 /*
  * Mutable per-frame state the scene's parts share without React renders.
  * NodeSprites owns the nodes and writes their eased values each frame;
- * EdgeLines and CameraRig read them. CameraRig owns the ring basis.
+ * EdgeLines, CameraRig, and LabelLayer read them. CameraRig owns the ring
+ * basis and the view counters.
  */
 
 export interface NodeRuntime {
@@ -28,6 +29,10 @@ export interface SceneRuntime {
   /** Bumped whenever `basis` changes, so focus targets are recomputed. */
   basisVersion: number;
   setBasis(basis: RingBasis): void;
+  /** Bumped on every OrbitControls change: a drag, zoom, damping, auto-rotation, or flight. */
+  viewVersion: number;
+  /** Bumped when the user lets go of the view (OrbitControls end). */
+  viewEndVersion: number;
 }
 
 export function createSceneRuntime(): SceneRuntime {
@@ -35,6 +40,8 @@ export function createSceneRuntime(): SceneRuntime {
     nodes: new Map(),
     basis: { right: [1, 0, 0], up: [0, 1, 0], back: [0, 0, 1] },
     basisVersion: 0,
+    viewVersion: 0,
+    viewEndVersion: 0,
     setBasis(basis) {
       this.basis = basis;
       this.basisVersion++;

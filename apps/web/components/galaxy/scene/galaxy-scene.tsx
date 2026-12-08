@@ -1,5 +1,6 @@
 "use client";
 
+import { PerformanceMonitor } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
 import {
   Component,
@@ -8,14 +9,19 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
+  type CSSProperties,
   type JSX,
   type ReactNode,
 } from "react";
 import type { Vec3 } from "@/lib/galaxy/layout";
 import type { GalaxyModel } from "@/lib/galaxy/model";
 import type { SceneTheme } from "@/lib/themes/scene";
+import { Backdrop } from "./backdrop";
+import { BloomPass } from "./bloom-pass";
 import { CameraRig } from "./camera-rig";
 import { EdgeLines } from "./edge-lines";
+import { LabelLayer } from "./label-layer";
 import { NodeSprites } from "./node-sprites";
 import { createSceneRuntime } from "./scene-runtime";
 
@@ -46,14 +52,18 @@ export interface GalaxySceneProps {
 const RESTORE_TIMEOUT_MS = 5000;
 
 /**
- * The 3D relationship galaxy. It fills its container and runs only in the
+ * The 3D relationship galaxy with its theme backdrop, bloom where the theme
+ * has it, and a label overlay. It fills its container and runs only in the
  * browser: load it with next/dynamic and `ssr: false`. When WebGL cannot
  * start, fails while rendering, or loses its context for good, it calls
- * `onContextLost` once so the caller can show the list instead.
+ * `onContextLost` once so the caller can show the list instead. Bloom is
+ * turned off for the rest of the visit when the frame rate stays low.
  */
 export function GalaxyScene(props: GalaxySceneProps): JSX.Element {
   const { scene, onContextLost } = props;
   const runtime = useMemo(() => createSceneRuntime(), []);
+  const labelRoot = useRef<HTMLDivElement>(null);
+  const [bloomAllowed, setBloomAllowed] = useState(true);
 
   const latestOnContextLost = useRef(onContextLost);
   useLayoutEffect(() => {
@@ -68,53 +78,78 @@ export function GalaxyScene(props: GalaxySceneProps): JSX.Element {
 
   return (
     <SceneErrorBoundary onError={reportContextLost}>
-      <Canvas
-        dpr={[1, 2]}
-        gl={{ antialias: true, alpha: true }}
-        camera={{ fov: 50, near: 1, far: 6000, position: [0, 90, 560] }}
-        // The node artwork carries the theme's exact colors, so no tone mapping.
-        flat
-      >
-        {scene.background !== null && (
-          <color attach="background" args={[scene.background]} />
-        )}
-        <fogExp2 attach="fog" args={[scene.fog.color, scene.fog.density]} />
-        <ContextLossWatcher onLost={reportContextLost} />
-        <CameraRig
-          focusId={props.focusId}
-          reducedMotion={props.reducedMotion}
-          freeRect={props.freeRect}
-          fogDensity={scene.fog.density}
-          runtime={runtime}
-          onPick={props.onPick}
-          onHover={props.onHover}
+      <div className="relative size-full">
+        <Canvas
+          dpr={[1, 2]}
+          gl={{ antialias: true, alpha: true }}
+          camera={{ fov: 50, near: 1, far: 6000, position: [0, 90, 560] }}
+          // The node artwork carries the theme's exact colors, so no tone mapping.
+          flat
+        >
+          {scene.background !== null && (
+            <color attach="background" args={[scene.background]} />
+          )}
+          <fogExp2 attach="fog" args={[scene.fog.color, scene.fog.density]} />
+          <ContextLossWatcher onLost={reportContextLost} />
+          <PerformanceMonitor onDecline={() => setBloomAllowed(false)} />
+          <Backdrop extras={scene.extras} reducedMotion={props.reducedMotion} />
+          <CameraRig
+            focusId={props.focusId}
+            reducedMotion={props.reducedMotion}
+            freeRect={props.freeRect}
+            fogDensity={scene.fog.density}
+            runtime={runtime}
+            onPick={props.onPick}
+            onHover={props.onHover}
+          />
+          <NodeSprites
+            model={props.model}
+            home={props.home}
+            visibleIds={props.visibleIds}
+            focusId={props.focusId}
+            hoverId={props.hoverId}
+            locateId={props.locateId}
+            year={props.year}
+            matchIds={props.matchIds}
+            scene={scene}
+            displayFont={props.displayFont}
+            reducedMotion={props.reducedMotion}
+            runtime={runtime}
+          />
+          <EdgeLines
+            model={props.model}
+            focusId={props.focusId}
+            hoverId={props.hoverId}
+            locateId={props.locateId}
+            year={props.year}
+            matchIds={props.matchIds}
+            scene={scene}
+            reducedMotion={props.reducedMotion}
+            runtime={runtime}
+          />
+          <LabelLayer
+            container={labelRoot}
+            model={props.model}
+            visibleIds={props.visibleIds}
+            focusId={props.focusId}
+            hoverId={props.hoverId}
+            locateId={props.locateId}
+            year={props.year}
+            matchIds={props.matchIds}
+            scene={scene}
+            runtime={runtime}
+          />
+          {bloomAllowed && scene.bloom > 0 && (
+            <BloomPass strength={scene.bloom} />
+          )}
+        </Canvas>
+        <div
+          ref={labelRoot}
+          aria-hidden
+          className="pointer-events-none absolute inset-0 overflow-hidden"
+          style={{ "--galaxy-label-halo": scene.labelHalo } as CSSProperties}
         />
-        <NodeSprites
-          model={props.model}
-          home={props.home}
-          visibleIds={props.visibleIds}
-          focusId={props.focusId}
-          hoverId={props.hoverId}
-          locateId={props.locateId}
-          year={props.year}
-          matchIds={props.matchIds}
-          scene={scene}
-          displayFont={props.displayFont}
-          reducedMotion={props.reducedMotion}
-          runtime={runtime}
-        />
-        <EdgeLines
-          model={props.model}
-          focusId={props.focusId}
-          hoverId={props.hoverId}
-          locateId={props.locateId}
-          year={props.year}
-          matchIds={props.matchIds}
-          scene={scene}
-          reducedMotion={props.reducedMotion}
-          runtime={runtime}
-        />
-      </Canvas>
+      </div>
     </SceneErrorBoundary>
   );
 }
