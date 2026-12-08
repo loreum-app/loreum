@@ -99,15 +99,16 @@ describe("placeLabels", () => {
     ).toEqual(["b"]);
   });
 
-  it("places a blocked label at its alternative position when that is clear", () => {
-    const pinned = [box("icon", 50, 30, 20, 20)];
+  it("places a blocked label at the first of its alternative positions that is clear", () => {
+    const pinned = [box("icon", 50, 30, 20, 20), box("other", 40, 0, 40, 16)];
     const below = box("luke", 40, 42, 40, 16);
-    const kept = placeLabels([below], vp, pinned, () => null);
-    expect(kept).toEqual([]);
+    expect(placeLabels([below], vp, pinned, () => [])).toEqual([]);
     const moved = placeLabels([below], vp, pinned, (label) =>
-      label.id === "luke" ? box("luke", 40, 0, 40, 16) : null,
+      label.id === "luke"
+        ? [box("luke", 40, 0, 40, 16), box("luke", 74, 32, 40, 16)]
+        : [],
     );
-    expect(moved).toEqual([box("luke", 40, 0, 40, 16)]);
+    expect(moved).toEqual([box("luke", 74, 32, 40, 16)]);
   });
 
   it("hides overlaps between large boxes that span several grid cells", () => {

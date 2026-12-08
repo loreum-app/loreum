@@ -19,10 +19,12 @@ import type { GalaxyModel } from "@/lib/galaxy/model";
 import { sliderSteps } from "@/lib/galaxy/time";
 import type { SceneTheme } from "@/lib/themes/scene";
 import { curvePoint } from "./frame-rules";
-import { NODE_EXTENT, RING_EXTENT } from "./node-art";
 import {
+  iconReach,
+  labelCorner,
   planLabels,
   yearStepFor,
+  type LabelSide,
   type EdgeLabelCandidate,
   type EntityLabelCandidate,
 } from "./label-plan";
@@ -72,16 +74,6 @@ const PLACEMENT_INTERVAL = 0.15;
 // places and opacities for about this long, so placement keeps rerunning
 // (throttled) until they settle.
 const SETTLE_SECONDS = 1.5;
-// Gap between a node's icon and its label, in px.
-const LABEL_GAP = 4;
-// The focus and hover rings' size relative to their node (node-sprites.tsx),
-// with room for the focus ring's pulse.
-const FOCUS_RING_SCALE = 1.35;
-const HOVER_RING_SCALE = 1.3;
-// How far each icon reaches from its centre, as a share of its node's sprite width.
-const NODE_REACH = NODE_EXTENT;
-const FOCUS_REACH = Math.max(NODE_EXTENT, FOCUS_RING_SCALE * RING_EXTENT);
-const HOVER_REACH = Math.max(NODE_EXTENT, HOVER_RING_SCALE * RING_EXTENT);
 // Smallest change worth a style write, in px and in opacity.
 const MOVE_EPSILON = 0.05;
 const OPACITY_EPSILON = 0.01;
@@ -101,8 +93,10 @@ interface Label {
 }
 
 interface EntityLabel extends Label {
-  /** Whether the label sits below or above its node's icon. */
-  side: "below" | "above";
+  /** Where the label sits around its node's icon. */
+  side: LabelSide;
+  /** For a focus connection, the side of its icon away from the focus. */
+  outward: "left" | "right" | null;
 }
 
 interface EdgeLabel extends Label {
@@ -153,8 +147,9 @@ interface RankCache {
 
 /**
  * Entity and relationship labels in a DOM overlay over the canvas. Labels
- * never cover a node's icon or the focus ring: each goes below its node, or
- * above it when that is blocked, or is hidden. Placement (ranking, measuring,
+ * never cover a node's icon or the focus ring: each goes below its node,
+ * else above it, else (for the focus's connections) beside it away from the
+ * focus, or is hidden. Placement (ranking, measuring,
  * and dropping overlapping labels) reruns when the focus, hover, slider step,
  * visible set, or canvas size changes, at most every 150 ms while the view
  * moves, and once when the user lets go. Each frame only moves the placed
@@ -206,6 +201,7 @@ export function LabelLayer(props: LabelLayerProps): null {
       right: new Vector3(),
       curve: new Float32Array(3),
       icon: { x: 0, y: 0, radius: 0 },
+      corner: { x: 0, y: 0 },
     }),
     [],
   );
@@ -327,6 +323,7 @@ interface Scratch {
   curve: Float32Array;
   /** A node's projected centre and drawn radius, in px. */
   icon: { x: number; y: number; radius: number };
+  corner: { x: number; y: number };
 }
 
 interface ScreenSize {
@@ -383,19 +380,6 @@ function labelVisible(node: NodeRuntime | undefined): node is NodeRuntime {
   return (
     node !== undefined && node.sprite.visible && node.opacity >= LABEL_OPACITY
   );
-}
-
-/** How far a node's icon, with its ring if it has one, reaches from its centre. */
-function iconReach(
-  id: string,
-  focusId: string | null,
-  hoveredId: string | null,
-): number {
-  return id === focusId
-    ? FOCUS_REACH
-    : id === hoveredId
-      ? HOVER_REACH
-      : NODE_REACH;
 }
 
 /**
@@ -602,6 +586,13 @@ function place(
     focusId === null ? null : focusNeighbors(model, focusId, year);
   const connectionIds = new Set(neighbors?.keys());
 
+  // The focus's place on screen, to tell which way its connections face.
+  const focusNode = focusId === null ? undefined : nodes.get(focusId);
+  const focusX =
+    labelVisible(focusNode) && projectIcon(focusNode, 0, camera, size, scratch)
+      ? scratch.icon.x
+      : null;
+
   // Entity labels and the icons they must not cover.
   const visible: string[] = [];
   const anchors: EntityLabelCandidate[] = [];
@@ -622,7 +613,7 @@ function place(
     });
     let label = labels.get(id);
     if (!label) {
-      label = { ...createLabel(root), side: "below" };
+      label = { ...createLabel(root), side: "below", outward: null };
       labels.set(id, label);
     }
     const kind: LabelKind =
@@ -635,13 +626,20 @@ function place(
             : "entity";
     const name = model.byId.get(id)?.name ?? "";
     if (prepare(label, name, kind, scene, sizes)) toMeasure.push(label);
+    label.outward =
+      focusX !== null && connectionIds.has(id)
+        ? x >= focusX
+          ? "right"
+          : "left"
+        : null;
     anchors.push({
       id,
       x,
-      below: y + radius + LABEL_GAP,
-      above: y - radius - LABEL_GAP,
+      y,
+      radius,
       width: 0,
       height: 0,
+      outward: label.outward,
     });
   }
   // Labels of entities that left the scene.
@@ -653,7 +651,6 @@ function place(
   }
 
   // Relationship labels for the focus's connections, read from its side.
-  const focusNode = focusId === null ? undefined : nodes.get(focusId);
   const edgeCandidates: { otherId: string; label: EdgeLabel }[] = [];
   if (focusId !== null && neighbors && labelVisible(focusNode)) {
     for (const otherId of neighbors.keys()) {
@@ -760,15 +757,15 @@ function follow(
       hide(label);
       continue;
     }
-    const { x, y, radius } = scratch.icon;
-    write(
-      label,
-      x - label.width / 2,
-      label.side === "below"
-        ? y + radius + LABEL_GAP
-        : y - radius - LABEL_GAP - label.height,
-      Math.min(1, node.opacity * 1.1),
+    const corner = labelCorner(
+      label.side,
+      scratch.icon,
+      label.width,
+      label.height,
+      label.outward,
+      scratch.corner,
     );
+    write(label, corner.x, corner.y, Math.min(1, node.opacity * 1.1));
   }
   const focusNode = focusId === null ? undefined : nodes.get(focusId);
   for (const label of edges) {

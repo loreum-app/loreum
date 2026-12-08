@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { planLabels, yearStepFor, type LabelPlanInput } from "./label-plan";
+import {
+  iconReach,
+  planLabels,
+  yearStepFor,
+  type LabelPlanInput,
+} from "./label-plan";
 
 const viewport = { width: 400, height: 300 };
 
@@ -14,6 +19,8 @@ function input(overrides: Partial<LabelPlanInput>): LabelPlanInput {
   };
 }
 
+// Labels sit 4 px from their icon: below at y + radius + 4, above with their
+// bottom at y - radius - 4, and outside at x ± (radius + 4).
 describe("planLabels", () => {
   it("drops a lower-ranked label that overlaps a better-ranked one", () => {
     const plan = planLabels(
@@ -22,13 +29,30 @@ describe("planLabels", () => {
           {
             id: "stranger",
             x: 100,
-            below: 100,
-            above: 60,
+            y: 80,
+            radius: 16,
             width: 60,
             height: 14,
+            outward: null,
           },
-          { id: "luke", x: 110, below: 105, above: 20, width: 40, height: 16 },
-          { id: "han", x: 300, below: 50, above: 30, width: 30, height: 14 },
+          {
+            id: "luke",
+            x: 110,
+            y: 62.5,
+            radius: 38.5,
+            width: 40,
+            height: 16,
+            outward: null,
+          },
+          {
+            id: "han",
+            x: 300,
+            y: 40,
+            radius: 6,
+            width: 30,
+            height: 14,
+            outward: null,
+          },
         ],
         ranked: ["luke", "han", "stranger"],
       }),
@@ -59,11 +83,19 @@ describe("planLabels", () => {
     const plan = planLabels(
       input({
         entities: [
-          { id: "yoda", x: 200, below: 120, above: 90, width: 30, height: 14 },
+          {
+            id: "yoda",
+            x: 200,
+            y: 105,
+            radius: 11,
+            width: 30,
+            height: 14,
+            outward: null,
+          },
         ],
         ranked: ["yoda"],
         icons: [
-          { id: "yoda", x: 190, y: 94, width: 20, height: 22 },
+          { id: "yoda", x: 189, y: 94, width: 22, height: 22 },
           { id: "dagobah", x: 190, y: 125, width: 20, height: 20 },
         ],
       }),
@@ -81,7 +113,15 @@ describe("planLabels", () => {
     const plan = planLabels(
       input({
         entities: [
-          { id: "yoda", x: 200, below: 120, above: 90, width: 30, height: 14 },
+          {
+            id: "yoda",
+            x: 200,
+            y: 105,
+            radius: 11,
+            width: 30,
+            height: 14,
+            outward: null,
+          },
         ],
         ranked: ["yoda"],
         icons: [
@@ -93,6 +133,67 @@ describe("planLabels", () => {
     expect(plan.entities).toEqual([]);
   });
 
+  it("puts a connection's name beside its node, away from the focus, when above and below both cover icons", () => {
+    const plan = planLabels(
+      input({
+        entities: [
+          {
+            id: "anakin",
+            x: 250,
+            y: 150,
+            radius: 20,
+            width: 80,
+            height: 14,
+            outward: "right",
+          },
+        ],
+        ranked: ["anakin"],
+        icons: [
+          { id: "anakin", x: 230, y: 130, width: 40, height: 40 },
+          { id: "leia", x: 240, y: 100, width: 20, height: 25 },
+          { id: "beru", x: 240, y: 180, width: 20, height: 20 },
+        ],
+      }),
+    );
+    expect(plan.entities).toEqual([
+      {
+        id: "anakin",
+        side: "outside",
+        box: { id: "anakin", x: 274, y: 143, width: 80, height: 14 },
+      },
+    ]);
+  });
+
+  it("puts a connection left of the focus on its node's left side", () => {
+    const plan = planLabels(
+      input({
+        entities: [
+          {
+            id: "lando",
+            x: 150,
+            y: 150,
+            radius: 20,
+            width: 80,
+            height: 14,
+            outward: "left",
+          },
+        ],
+        ranked: ["lando"],
+        icons: [
+          { id: "chewie", x: 140, y: 100, width: 20, height: 25 },
+          { id: "r2", x: 140, y: 180, width: 20, height: 20 },
+        ],
+      }),
+    );
+    expect(plan.entities).toEqual([
+      {
+        id: "lando",
+        side: "outside",
+        box: { id: "lando", x: 46, y: 143, width: 80, height: 14 },
+      },
+    ]);
+  });
+
   it("moves a relationship label along its line until it clears entity labels and earlier relationship labels", () => {
     // Luke's label covers y 100 to 116 at x 180 to 220.
     const downward = (t: number) => ({ x: 200, y: 116 + 200 * t });
@@ -100,7 +201,15 @@ describe("planLabels", () => {
     const plan = planLabels(
       input({
         entities: [
-          { id: "luke", x: 200, below: 100, above: 40, width: 40, height: 16 },
+          {
+            id: "luke",
+            x: 200,
+            y: 70,
+            radius: 26,
+            width: 40,
+            height: 16,
+            outward: null,
+          },
         ],
         ranked: ["luke", "han", "leia", "obi-wan"],
         edges: [
@@ -177,6 +286,23 @@ describe("planLabels", () => {
       }),
     );
     expect(plan.edges).toEqual([]);
+  });
+});
+
+describe("iconReach", () => {
+  // Shares of the node sprite's width: the drawn node reaches 102/256, and a
+  // ring reaches 124/256 of a ring sprite 1.35 (focus) or 1.3 (hover) times
+  // the node's size.
+  it("makes the focused entity's icon reach its ring's edge, so labels clear the ring", () => {
+    expect({
+      focus: iconReach("luke", "luke", null),
+      hovered: iconReach("leia", "luke", "leia"),
+      other: iconReach("han", "luke", "leia"),
+    }).toEqual({
+      focus: expect.closeTo(0.65390625, 10),
+      hovered: expect.closeTo(0.6296875, 10),
+      other: expect.closeTo(0.3984375, 10),
+    });
   });
 });
 

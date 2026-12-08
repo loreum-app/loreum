@@ -128,9 +128,9 @@ class BoxGrid {
 
 /**
  * Places boxes greedily in the given order and drops any box that overlaps an
- * earlier one or lies wholly outside the viewport. When a box is blocked and
- * `alternative` gives another box for it (a second anchor, for example), that
- * box is tried before the label is dropped. `placed` holds boxes that already
+ * earlier one or lies wholly outside the viewport. When a box is blocked, the
+ * boxes `alternatives` gives for it (other anchors, for example) are tried in
+ * order before the label is dropped. `placed` holds boxes that already
  * claim space, such as node icons; they are never returned. Returns the kept
  * boxes, each at the position it was kept at, in input order.
  */
@@ -138,7 +138,7 @@ export function placeLabels(
   ordered: LabelBox[],
   viewport: Viewport,
   placed: LabelBox[] = [],
-  alternative: (box: LabelBox) => LabelBox | null = () => null,
+  alternatives: (box: LabelBox) => LabelBox[] = () => [],
 ): LabelBox[] {
   const grid = new BoxGrid(viewport);
   for (const box of placed) grid.add(box);
@@ -146,11 +146,7 @@ export function placeLabels(
     intersectsViewport(box, viewport) && !grid.hits(box);
   const kept: LabelBox[] = [];
   for (const box of ordered) {
-    let chosen: LabelBox | null = box;
-    if (!fits(box)) {
-      const other = alternative(box);
-      chosen = other && fits(other) ? other : null;
-    }
+    const chosen = fits(box) ? box : (alternatives(box).find(fits) ?? null);
     if (!chosen) continue;
     grid.add(chosen);
     kept.push(chosen);

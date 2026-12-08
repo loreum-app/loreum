@@ -3,6 +3,7 @@ import {
   placeLabels,
   type LabelBox,
 } from "@/lib/galaxy/labels";
+import { NODE_EXTENT, RING_EXTENT } from "./node-art";
 
 /*
  * Which labels the galaxy shows and where, from screen positions and measured
@@ -10,17 +11,72 @@ import {
  * numbers and it runs in tests without either.
  */
 
+/** Gap between a node's icon and its label, in px. */
+export const LABEL_GAP = 4;
+
+// The focus and hover rings' size relative to their node (node-sprites.tsx),
+// with room for the focus ring's pulse.
+const FOCUS_RING_SCALE = 1.35;
+const HOVER_RING_SCALE = 1.3;
+
 /**
- * An entity label, centred on x. It goes below its node's icon (top edge at
- * `below`) or, when that is blocked, above it (bottom edge at `above`).
+ * How far a node's icon reaches from its centre, as a share of its sprite's
+ * width: the drawn node, or for the focused and hovered entities their ring.
  */
-export interface EntityLabelCandidate {
-  id: string;
+export function iconReach(
+  id: string,
+  focusId: string | null,
+  hoveredId: string | null,
+): number {
+  const ring =
+    id === focusId ? FOCUS_RING_SCALE : id === hoveredId ? HOVER_RING_SCALE : 0;
+  return Math.max(NODE_EXTENT, ring * RING_EXTENT);
+}
+
+/** Where a label sits around its node's icon. */
+export type LabelSide = "below" | "above" | "outside";
+
+/** A node's icon on screen: its centre and radius, in px. */
+export interface ScreenIcon {
   x: number;
-  below: number;
-  above: number;
+  y: number;
+  radius: number;
+}
+
+/**
+ * The top-left corner of a label of the given size on one side of an icon:
+ * centred under or over it, or beside it, centred vertically, on the
+ * `outward` side. Writes to `out` when given, so a frame loop can reuse one.
+ */
+export function labelCorner(
+  side: LabelSide,
+  icon: ScreenIcon,
+  width: number,
+  height: number,
+  outward: "left" | "right" | null,
+  out: { x: number; y: number } = { x: 0, y: 0 },
+): { x: number; y: number } {
+  const reach = icon.radius + LABEL_GAP;
+  if (side === "outside") {
+    out.x = outward === "left" ? icon.x - reach - width : icon.x + reach;
+    out.y = icon.y - height / 2;
+  } else {
+    out.x = icon.x - width / 2;
+    out.y = side === "below" ? icon.y + reach : icon.y - reach - height;
+  }
+  return out;
+}
+
+/**
+ * An entity label for the node whose icon is centred on (x, y). It goes below
+ * the icon, or else above it, or else, for the focus's direct connections
+ * (`outward` set), beside it on the side away from the focus.
+ */
+export interface EntityLabelCandidate extends ScreenIcon {
+  id: string;
   width: number;
   height: number;
+  outward: "left" | "right" | null;
 }
 
 /** A relationship label between the focus and `otherId`, centred on its line. */
@@ -48,7 +104,7 @@ export interface LabelPlanInput {
 
 export interface PlacedEntityLabel {
   id: string;
-  side: "below" | "above";
+  side: LabelSide;
   box: LabelBox;
 }
 
@@ -69,32 +125,46 @@ export interface LabelPlan {
 }
 
 /**
- * Keeps each entity label, in rank order, below its node or else above it,
- * where it covers no icon and no better-ranked label. Then each relationship
+ * Keeps each entity label, in rank order, below its node, else above it,
+ * else (for the focus's connections) beside it away from the focus, wherever
+ * it covers no icon and no better-ranked label. Then each relationship
  * label, in its other end's rank order, takes the first stop along its line
  * that clears every icon and label placed so far, or is left out.
  */
 export function planLabels(input: LabelPlanInput): LabelPlan {
-  const byId = new Map(input.entities.map((label) => [label.id, label]));
+  // Each label's possible boxes, made once, so a kept box tells its side.
+  const sideOf = new Map<LabelBox, LabelSide>();
+  const boxesOf = new Map<string, LabelBox[]>();
+  for (const label of input.entities) {
+    const sides: LabelSide[] =
+      label.outward === null
+        ? ["below", "above"]
+        : ["below", "above", "outside"];
+    boxesOf.set(
+      label.id,
+      sides.map((side) => {
+        const box: LabelBox = {
+          id: label.id,
+          ...labelCorner(side, label, label.width, label.height, label.outward),
+          width: label.width,
+          height: label.height,
+        };
+        sideOf.set(box, side);
+        return box;
+      }),
+    );
+  }
   const ordered: LabelBox[] = [];
   for (const id of input.ranked) {
-    const label = byId.get(id);
-    if (!label) continue;
-    ordered.push({
-      id,
-      x: label.x - label.width / 2,
-      y: label.below,
-      width: label.width,
-      height: label.height,
-    });
+    const boxes = boxesOf.get(id);
+    if (boxes) ordered.push(boxes[0]!);
   }
-  const kept = placeLabels(ordered, input.viewport, input.icons, (box) => {
-    const label = byId.get(box.id)!;
-    return { ...box, y: label.above - label.height };
-  });
+  const kept = placeLabels(ordered, input.viewport, input.icons, (box) =>
+    boxesOf.get(box.id)!.slice(1),
+  );
   const entities = kept.map((box): PlacedEntityLabel => ({
     id: box.id,
-    side: box.y === byId.get(box.id)!.below ? "below" : "above",
+    side: sideOf.get(box)!,
     box,
   }));
 
