@@ -1,9 +1,13 @@
 import { act, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
-import { WikiShell, type WikiShellWorld } from "./wiki-shell";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { WikiArticleGrid, WikiShell, type WikiShellWorld } from "./wiki-shell";
+
+const route = vi.hoisted(() => ({
+  pathname: "/worlds/star-wars/relationships",
+}));
 
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/worlds/star-wars/relationships",
+  usePathname: () => route.pathname,
   useSearchParams: () => new URLSearchParams(),
 }));
 
@@ -47,6 +51,10 @@ function pressSlash(alreadyHandled: boolean) {
 }
 
 describe("WikiShell", () => {
+  beforeEach(() => {
+    route.pathname = "/worlds/star-wars/relationships";
+  });
+
   it("opens the wiki search on /", async () => {
     render(<WikiShell world={world}>Article</WikiShell>);
     pressSlash(false);
@@ -69,5 +77,53 @@ describe("WikiShell", () => {
     expect(
       screen.queryByRole("dialog", { name: "Search the wiki" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows the wiki nav and the article column around an article page", () => {
+    route.pathname = "/worlds/star-wars/timeline";
+    const { container } = render(
+      <WikiShell world={world}>
+        <WikiArticleGrid>Article</WikiArticleGrid>
+      </WikiShell>,
+    );
+    expect(
+      screen.getByRole("navigation", { name: "Star Wars wiki" }),
+    ).toBeInTheDocument();
+    expect(container.querySelector("[data-wiki-article]")).toHaveTextContent(
+      "Article",
+    );
+  });
+
+  it("hides the menu and search bar on wide screens beside an article page", () => {
+    route.pathname = "/worlds/star-wars/timeline";
+    render(
+      <WikiShell world={world}>
+        <WikiArticleGrid>Article</WikiArticleGrid>
+      </WikiShell>,
+    );
+    const bar = screen.getByRole("button", {
+      name: "Open wiki menu",
+    }).parentElement;
+    expect(bar).toHaveClass("lg:hidden");
+  });
+
+  it("renders the relationship map without the wiki nav or an article column", () => {
+    const { container } = render(<WikiShell world={world}>Map</WikiShell>);
+    expect(
+      screen.queryByRole("navigation", { name: "Star Wars wiki" }),
+    ).not.toBeInTheDocument();
+    expect(container.querySelector("[data-wiki-article]")).toBeNull();
+    expect(container).toHaveTextContent("Map");
+  });
+
+  it("keeps the menu and search bar at every width on the relationship map", () => {
+    render(<WikiShell world={world}>Map</WikiShell>);
+    const bar = screen.getByRole("button", {
+      name: "Open wiki menu",
+    }).parentElement;
+    expect(bar).not.toHaveClass("lg:hidden");
+    expect(
+      screen.getByRole("button", { name: "Search this world" }),
+    ).toBeInTheDocument();
   });
 });

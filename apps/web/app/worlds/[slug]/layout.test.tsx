@@ -1,6 +1,8 @@
+import { readdirSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import WorldLayout from "./layout";
+import WikiArticleLayout from "./(article)/layout";
 
 vi.mock("@/lib/wiki-api", () => ({
   wikiGet: async (path: string) =>
@@ -27,7 +29,18 @@ vi.mock("@/lib/wiki-api", () => ({
 
 vi.mock("@/components/wiki/wiki-shell", () => ({
   WikiShell: ({ children }: { children: React.ReactNode }) => children,
+  WikiArticleGrid: ({ children }: { children: React.ReactNode }) => (
+    <div data-article-grid="">{children}</div>
+  ),
 }));
+
+/** Every page file under this world's route folder, as paths relative to it. */
+function wikiPageFiles(): string[] {
+  return readdirSync(import.meta.dirname, { recursive: true, encoding: "utf8" })
+    .map((file) => file.replaceAll("\\", "/"))
+    .filter((file) => file === "page.tsx" || file.endsWith("/page.tsx"))
+    .sort();
+}
 
 describe("the wiki's world layout", () => {
   it("renders the world's theme script before the page, with the decoded slug", async () => {
@@ -54,5 +67,31 @@ describe("the wiki's world layout", () => {
     expect(markup).toBe(
       '<script>window.__loreumTheme&&window.__loreumTheme.applyProjectTheme("loreum","ashen")</script><p>wiki</p>',
     );
+  });
+
+  it("wraps article pages in the article grid", () => {
+    const markup = renderToStaticMarkup(
+      <WikiArticleLayout>
+        <p>article</p>
+      </WikiArticleLayout>,
+    );
+    expect(markup).toBe('<div data-article-grid=""><p>article</p></div>');
+  });
+
+  // The relationship map fills the page below the wiki header, so it is the
+  // one wiki page outside the article grid's route group.
+  it("puts every wiki page except the relationship map in the article grid", () => {
+    expect(wikiPageFiles()).toEqual([
+      "(article)/entities/[entitySlug]/page.tsx",
+      "(article)/entities/page.tsx",
+      "(article)/lore/[loreSlug]/page.tsx",
+      "(article)/lore/page.tsx",
+      "(article)/page.tsx",
+      "(article)/storyboard/page.tsx",
+      "(article)/storyboard/plotlines/[plotlineSlug]/page.tsx",
+      "(article)/storyboard/works/[workSlug]/page.tsx",
+      "(article)/timeline/page.tsx",
+      "relationships/page.tsx",
+    ]);
   });
 });

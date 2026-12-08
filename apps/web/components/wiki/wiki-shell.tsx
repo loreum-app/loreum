@@ -1,6 +1,14 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import {
+  createContext,
+  Suspense,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -13,6 +21,7 @@ import {
   OnThisPage,
   SectionSwitcher,
   usePageSections,
+  type PageSection,
 } from "@/components/page-sections";
 import { SearchIndexProvider } from "./search-index";
 import { SearchTrigger } from "./search-trigger";
@@ -176,6 +185,32 @@ function Nav(props: { world: WikiShellWorld; onNavigate?: () => void }) {
   );
 }
 
+interface WikiShellState {
+  world: WikiShellWorld;
+  openSearch: () => void;
+  sections: PageSection[];
+  activeId: string | null;
+}
+
+const WikiShellContext = createContext<WikiShellState | null>(null);
+
+function useWikiShell(): WikiShellState {
+  const shell = useContext(WikiShellContext);
+  if (!shell)
+    throw new Error("WikiArticleGrid must be rendered inside WikiShell");
+  return shell;
+}
+
+/**
+ * The wiki's frame for every page of a world: the search index, the menu and
+ * search bar, the menu sheet, and the search dialog. Article pages add
+ * WikiArticleGrid inside it.
+ *
+ * The relationship map fills the page below the header and has no nav aside,
+ * so on that route the menu and search bar shows at every width; elsewhere
+ * the aside replaces it on wide screens. The rule reads the path because the
+ * world layout that renders this shell can't tell which page is inside it.
+ */
 export function WikiShell({
   world,
   children,
@@ -188,15 +223,22 @@ export function WikiShell({
   const [menuUsed, setMenuUsed] = useState(false);
   const [searchUsed, setSearchUsed] = useState(false);
   const { sections, activeId } = usePageSections("[data-wiki-article]");
+  const pathname = useDecodedPathname();
+  const onRelationshipMap = pathname === `/worlds/${world.slug}/relationships`;
 
   const openMenu = () => {
     setMenuUsed(true);
     setMenuOpen(true);
   };
-  const openSearch = () => {
+  const openSearch = useCallback(() => {
     setSearchUsed(true);
     setSearchOpen(true);
-  };
+  }, []);
+
+  const shell = useMemo(
+    () => ({ world, openSearch, sections, activeId }),
+    [world, openSearch, sections, activeId],
+  );
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -207,19 +249,23 @@ export function WikiShell({
         (event.key === "/" && !isTypingTarget(event.target));
       if (shortcut) {
         event.preventDefault();
-        setSearchUsed(true);
-        setSearchOpen(true);
+        openSearch();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [openSearch]);
 
   return (
     <SearchIndexProvider worldSlug={world.slug}>
-      <div className="mx-auto w-full max-w-[90rem] px-4 sm:px-6 lg:px-8">
-        {/* Mobile: one bar for the menu, the current section, and search. */}
-        <div className="sticky top-14 z-30 -mx-4 flex h-11 items-center gap-3 border-b bg-background/90 px-4 backdrop-blur sm:-mx-6 sm:px-6 lg:hidden">
+      <WikiShellContext.Provider value={shell}>
+        {/* One bar for the menu, the current section, and search. */}
+        <div
+          className={cn(
+            "sticky top-14 z-30 flex h-11 items-center gap-3 border-b bg-background/90 px-4 backdrop-blur sm:px-6 lg:px-8",
+            !onRelationshipMap && "lg:hidden",
+          )}
+        >
           <button
             type="button"
             onClick={openMenu}
@@ -257,38 +303,52 @@ export function WikiShell({
           </WikiMenuSheet>
         )}
 
-        <div className="grid gap-10 lg:grid-cols-[15rem_minmax(0,1fr)] xl:grid-cols-[15rem_minmax(0,1fr)_13rem] xl:gap-12">
-          <aside className="hidden lg:block">
-            <div className="sticky top-14 max-h-[calc(100svh-3.5rem)] overflow-y-auto py-10 pr-2">
-              <Link
-                href={`/worlds/${world.slug}`}
-                className="block font-display text-lg font-semibold tracking-[-0.02em]"
-              >
-                {world.name}
-              </Link>
-              <WorldByline credit={world.credit} className="mt-1.5 text-xs" />
-              <SearchTrigger onOpen={openSearch} className="mt-4" />
-              <div className="mt-7">
-                <Nav world={world} />
-              </div>
-            </div>
-          </aside>
-
-          <div data-wiki-article className="min-w-0 py-8 lg:py-12">
-            {children}
-          </div>
-
-          <aside className="hidden xl:block">
-            <div className="sticky top-14 py-12">
-              <OnThisPage sections={sections} activeId={activeId} />
-            </div>
-          </aside>
-        </div>
-      </div>
+        {children}
+      </WikiShellContext.Provider>
 
       {searchUsed && (
         <WikiSearch open={searchOpen} onOpenChange={setSearchOpen} />
       )}
     </SearchIndexProvider>
+  );
+}
+
+/**
+ * The article layout inside WikiShell: the wiki nav on wide screens, the
+ * article column (whose headings feed the section list), and On this page.
+ */
+export function WikiArticleGrid({ children }: { children: React.ReactNode }) {
+  const { world, openSearch, sections, activeId } = useWikiShell();
+
+  return (
+    <div className="mx-auto w-full max-w-[90rem] px-4 sm:px-6 lg:px-8">
+      <div className="grid gap-10 lg:grid-cols-[15rem_minmax(0,1fr)] xl:grid-cols-[15rem_minmax(0,1fr)_13rem] xl:gap-12">
+        <aside className="hidden lg:block">
+          <div className="sticky top-14 max-h-[calc(100svh-3.5rem)] overflow-y-auto py-10 pr-2">
+            <Link
+              href={`/worlds/${world.slug}`}
+              className="block font-display text-lg font-semibold tracking-[-0.02em]"
+            >
+              {world.name}
+            </Link>
+            <WorldByline credit={world.credit} className="mt-1.5 text-xs" />
+            <SearchTrigger onOpen={openSearch} className="mt-4" />
+            <div className="mt-7">
+              <Nav world={world} />
+            </div>
+          </div>
+        </aside>
+
+        <div data-wiki-article className="min-w-0 py-8 lg:py-12">
+          {children}
+        </div>
+
+        <aside className="hidden xl:block">
+          <div className="sticky top-14 py-12">
+            <OnThisPage sections={sections} activeId={activeId} />
+          </div>
+        </aside>
+      </div>
+    </div>
   );
 }

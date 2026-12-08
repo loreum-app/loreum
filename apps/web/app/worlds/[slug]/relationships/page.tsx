@@ -64,8 +64,10 @@ export default async function RelationshipsPage({ params }: Props) {
     </span>
   );
 
+  // This page is outside the article grid, so the map can fill the page
+  // below the wiki header; the list keeps a centered column of its own.
   return (
-    <>
+    <div className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 lg:px-8 lg:py-12">
       <WikiPageHeader
         trail={[
           { label: world.name, href: `/worlds/${slug}` },
@@ -118,6 +120,6 @@ export default async function RelationshipsPage({ params }: Props) {
           </WikiSection>
         ))
       )}
-    </>
+    </div>
   );
 }
