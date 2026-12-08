@@ -96,7 +96,7 @@ All three support user-defined custom fields (like Items already do with `fieldS
 | ------------------------------------------ | ------- | ---- |
 | Relationships with labels and descriptions | Built   | Free |
 | Bidirectional relationships                | Built   | Free |
-| Visual graph editor (React Flow)           | Built   | Free |
+| 3D relationship map with editing           | Built   | Free |
 | Graph filtering (by entity type, tags)     | Planned | Free |
 | Saved graph views / snapshots              | Planned | Free |
 | Relationship type categories               | Planned | Free |
@@ -564,7 +564,7 @@ Loreum is hosted at `loreum.app`. The codebase is open source, but self-hosting 
 | Payments    | Stripe                        | Subscriptions, PayPal/Shop Pay via Checkout                  |
 | Email       | Resend                        | Transactional email (notifications, invites, receipts)       |
 | AI          | MCP protocol + Claude API     | External tool use + built-in assistant                       |
-| Graph       | React Flow (@xyflow/react)    | Interactive node-edge visualization                          |
+| Graph       | three + React Three Fiber     | 3D relationship map, loaded only on the relationship pages   |
 | Rich Text   | Tiptap (ProseMirror)          | WYSIWYG, JSON doc storage, wiki-linking, collaboration-ready |
 | Collab Sync | Yjs (CRDT)                    | Real-time conflict-free editing via WebSocket                |
 | SSE         | NestJS `@Sse()` (planned)     | One-way real-time events: update notifications               |

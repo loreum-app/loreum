@@ -26,10 +26,21 @@ async function main() {
     },
   });
 
+  // The events, eras, and statuses below are dated in BBY/ABY values, which
+  // only a custom calendar places; a standard calendar reads ISO dates and
+  // would leave every event off the timeline and the relationship map.
+  const starWarsCalendar = {
+    timelineMode: "custom",
+    timelineLabelSuffix: " ABY",
+    timelineBeforeZeroSuffix: " BBY",
+    timelineZeroSide: "after",
+  } as const;
+
   const project = await prisma.project.upsert({
     where: { slug: "star-wars" },
-    update: {},
+    update: starWarsCalendar,
     create: {
+      ...starWarsCalendar,
       name: "Star Wars",
       slug: "star-wars",
       description:

@@ -48,7 +48,7 @@ After changing dependencies, run `pnpm exec prettier --write pnpm-lock.yaml`. pn
 ```
 apps/
   api/          NestJS API (Prisma, BullMQ, OAuth server, MCP endpoint under src/mcp)
-  web/          Next.js frontend (App Router, React Flow)
+  web/          Next.js frontend (App Router, React Three Fiber relationship map)
 packages/
   types/        Shared TypeScript interfaces (@loreum/types)
   ui/           Shared UI primitives (@loreum/ui, shadcn on top of Base UI)

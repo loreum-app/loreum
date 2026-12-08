@@ -408,6 +408,64 @@ describe("RelationshipsPage", () => {
     );
   });
 
+  it("keeps the map and offers Retry when the reload after a change fails", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/projects/p/relationships?focus=luke&year=-19",
+    );
+    const withoutR1 = world(
+      galaxyFixture({
+        relationships: galaxyFixture().relationships.filter(
+          (rel) => rel.id !== "r1",
+        ),
+      }),
+    );
+    let reloadFails = false;
+    let loads = 0;
+    vi.mocked(api).mockImplementation(((url: string) => {
+      if (url === "/projects/p/galaxy") loads += 1;
+      if (reloadFails) return Promise.reject(new Error("The server is down"));
+      const answer = loads > 1 ? withoutR1 : starWars;
+      return Promise.resolve(
+        url === "/projects/p/galaxy" ? answer.payload : answer.list,
+      );
+    }) as typeof api);
+    render(<RelationshipsPage />);
+    await scene();
+
+    // A change is saved, and the reload that follows fails.
+    reloadFails = true;
+    await act(async () => {
+      createDialogProps()?.onCreated?.(listed(starWars, "r2"));
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The relationships couldn't reload. The server is down",
+    );
+    expect(screen.getByTestId("galaxy-scene")).toHaveAttribute(
+      "data-relationships",
+      "r1 r2 r3 r4 r5 r6 r7",
+    );
+    expect(screen.getByTestId("galaxy-scene")).toHaveAttribute(
+      "data-focus",
+      "luke",
+    );
+    expect(slider()).toHaveAttribute("aria-valuenow", "-19");
+
+    reloadFails = false;
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    });
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByTestId("galaxy-scene")).toHaveAttribute(
+      "data-relationships",
+      "r2 r3 r4 r5 r6 r7",
+    );
+    expect(slider()).toHaveAttribute("aria-valuenow", "-19");
+  });
+
   it("shows the empty state with New relationship when the world has no entities", async () => {
     serve(world(galaxyFixture({ entities: [], relationships: [] })));
     render(<RelationshipsPage />);
