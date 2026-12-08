@@ -115,6 +115,30 @@ describe("galaxy layout cache", () => {
     expect(storedKeys()).toEqual(["loreum:galaxy-layout:v1:ws:new", DRAFT_KEY]);
   });
 
+  it("still stores the layout when storage is full and refuses to remove the other layouts", () => {
+    writeCachedLayout({ audience: "workspace", worldSlug: "old" }, layout, 1);
+    const realSetItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem")
+      .mockImplementationOnce(() => {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      })
+      .mockImplementation(function (this: Storage, key, value) {
+        realSetItem.call(this, key, value);
+      });
+    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+      throw new DOMException("The operation is insecure", "SecurityError");
+    });
+    const key = { audience: "workspace", worldSlug: "new" } as const;
+
+    expect(() => writeCachedLayout(key, layout, 2)).not.toThrow();
+
+    expect(parseCachedLayout(readCachedLayoutText(key))).toEqual(layout);
+    expect(storedKeys()).toEqual([
+      "loreum:galaxy-layout:v1:ws:new",
+      "loreum:galaxy-layout:v1:ws:old",
+    ]);
+  });
+
   it("gives up quietly when storage is still full after freeing space", () => {
     window.localStorage.setItem(DRAFT_KEY, "{}");
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {

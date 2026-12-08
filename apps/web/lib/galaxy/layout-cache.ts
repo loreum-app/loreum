@@ -113,6 +113,19 @@ function writtenAt(storage: Storage, key: string): number {
   }
 }
 
+/**
+ * Removes an entry, ignoring a storage that refuses. The caller writes or
+ * prunes layouts, which the next visit can recompute, so a refusal must not
+ * stop it.
+ */
+function removeQuietly(storage: Storage, key: string): void {
+  try {
+    storage.removeItem(key);
+  } catch {
+    // Nothing to do: the entry stays until a later write or sign-out.
+  }
+}
+
 const listeners = new Set<() => void>();
 
 /** Calls back when a layout is written here or in another tab. */
@@ -156,7 +169,7 @@ export function writeCachedLayout(
     // Most likely the quota. Layouts can be recomputed and drafts cannot, so
     // free the space the other layouts hold and try once more.
     for (const other of galaxyKeys(storage)) {
-      if (other !== own) storage.removeItem(other);
+      if (other !== own) removeQuietly(storage, other);
     }
     try {
       storage.setItem(own, text);
@@ -169,7 +182,7 @@ export function writeCachedLayout(
     .map((k) => ({ key: k, at: writtenAt(storage, k) }))
     .sort((a, b) => b.at - a.at);
   for (const { key: stale } of othersByAge.slice(MAX_CACHED_LAYOUTS - 1)) {
-    storage.removeItem(stale);
+    removeQuietly(storage, stale);
   }
   for (const listener of listeners) listener();
 }
