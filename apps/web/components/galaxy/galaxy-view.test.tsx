@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GalaxySceneProps } from "./scene/galaxy-scene";
 import { galaxyFixture } from "@/lib/galaxy/test-fixtures";
@@ -423,5 +423,40 @@ describe("GalaxyView", () => {
       "data-focus",
       "leia",
     );
+  });
+  it("shows the world overview in the details panel until an entity is focused", async () => {
+    render(<GalaxyView {...props} />);
+    await screen.findByTestId("galaxy-scene");
+    const details = screen.getByRole("region", { name: "Details" });
+    expect(
+      within(details).getByRole("heading", { level: 2 }),
+    ).toHaveTextContent("Star Wars");
+
+    fireEvent.click(screen.getByRole("button", { name: "Pick Luke" }));
+    expect(
+      within(details).getByRole("heading", { level: 2 }),
+    ).toHaveTextContent("Luke Skywalker");
+  });
+
+  it("focuses the map on a connection clicked in the details", async () => {
+    window.history.replaceState(null, "", "/x?focus=luke&year=0");
+    render(<GalaxyView {...props} />);
+    await screen.findByTestId("galaxy-scene");
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Leia Organa · from Birth of the twins",
+      }),
+    );
+
+    expect(screen.getByTestId("galaxy-scene")).toHaveAttribute(
+      "data-focus",
+      "leia",
+    );
+    expect(
+      within(
+        screen.getByRole("navigation", { name: "Focus history" }),
+      ).getByRole("button", { name: "Luke Skywalker" }),
+    ).toBeInTheDocument();
   });
 });

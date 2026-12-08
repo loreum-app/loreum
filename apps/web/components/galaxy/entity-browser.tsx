@@ -1,6 +1,13 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import Link from "next/link";
 import { ArrowUpRight, ChevronRight, Crosshair, Search } from "lucide-react";
 import type { EntityType, GalaxyEntity } from "@loreum/types";
@@ -27,15 +34,14 @@ import {
 } from "@/lib/galaxy/browse";
 import { GALAXY_SCENE_LIMIT } from "@/lib/galaxy/depth";
 import { activeDegree, type GalaxyModel } from "@/lib/galaxy/model";
-import { initialOf, nodeColor } from "@/lib/galaxy/scene-style";
+import { nodeColor } from "@/lib/galaxy/scene-style";
 import type { GalaxyAction, GalaxyState } from "@/lib/galaxy/state";
 import { entityTypeLabel } from "@/lib/entity-label";
-import { cropStyle } from "@/lib/image-crop";
-import { responsiveImage } from "@/lib/images";
-import { sceneTheme } from "@/lib/themes/scene";
+import { sceneTheme, type SceneTheme } from "@/lib/themes/scene";
 import { useProjectTheme } from "@/lib/themes/use-project-theme";
 import { cn } from "@/lib/utils";
 import { DepthControl } from "./depth-control";
+import { EntityPortrait } from "./entity-portrait";
 
 /** The browser's search field carries this attribute; the view's `/` focuses it. */
 export const GALAXY_SEARCH_ATTRIBUTE = "data-galaxy-search";
@@ -123,6 +129,12 @@ export function EntityBrowser({
   );
   // The search stays in view, so the compact count leaves it out.
   const foldedFilters = activeFilters - (filters.query.trim() ? 1 : 0);
+  // What the list depends on: the year changes it only through Connected now.
+  const listKey = JSON.stringify([
+    filters,
+    sort,
+    filters.connectedNow ? year : null,
+  ]);
 
   return (
     <div className="space-y-3 p-3">
@@ -179,8 +191,7 @@ export function EntityBrowser({
       )}
 
       <EntityCards
-        // New filters or a new sort start again from the first page.
-        key={JSON.stringify([filters, sort])}
+        listKey={listKey}
         model={model}
         state={state}
         entities={entities}
@@ -324,12 +335,15 @@ function FilterControls({
 }
 
 function EntityCards({
+  listKey,
   model,
   state,
   entities,
   dispatch,
   entityHref,
 }: {
+  /** Changes whenever the list does; a new list starts from the first page. */
+  listKey: string;
   model: GalaxyModel;
   state: GalaxyState;
   entities: GalaxyEntity[];
@@ -338,7 +352,41 @@ function EntityCards({
 }) {
   const { theme, mode } = useProjectTheme();
   const scene = sceneTheme(theme, mode);
-  const [shown, setShown] = useState(CARD_PAGE_SIZE);
+  const [paging, setPaging] = useState({ listKey, shown: CARD_PAGE_SIZE });
+  const shown = paging.listKey === listKey ? paging.shown : CARD_PAGE_SIZE;
+
+  const page = entities.slice(0, shown);
+  // A focused entity further down the list is shown after the page, so the
+  // reader can always see which card is focused.
+  const focusIndex = entities.findIndex(
+    (entity) => entity.id === state.focusId,
+  );
+  const pinned = focusIndex >= shown ? entities[focusIndex]! : null;
+
+  // A card leaving the list doesn't fire pointerleave, so the highlight of
+  // the card under the pointer is cleared here when it is filtered out or
+  // the browser closes. Event handlers set the ref; effects read it.
+  const pointerOn = useRef<string | null>(null);
+  const renderedIds = new Set(page.map((entity) => entity.id));
+  if (pinned) renderedIds.add(pinned.id);
+  useEffect(() => {
+    const id = pointerOn.current;
+    if (id === null || renderedIds.has(id)) return;
+    pointerOn.current = null;
+    dispatch({ type: "hover", id: null });
+  });
+  const latestDispatch = useRef(dispatch);
+  useLayoutEffect(() => {
+    latestDispatch.current = dispatch;
+  });
+  useEffect(
+    () => () => {
+      if (pointerOn.current !== null) {
+        latestDispatch.current({ type: "hover", id: null });
+      }
+    },
+    [],
+  );
 
   if (entities.length === 0) {
     return (
@@ -348,89 +396,33 @@ function EntityCards({
     );
   }
   const more = Math.min(CARD_PAGE_SIZE, entities.length - shown);
+  const card = (entity: GalaxyEntity, className?: string) => (
+    <EntityCard
+      key={entity.id}
+      entity={entity}
+      model={model}
+      state={state}
+      scene={scene}
+      dispatch={dispatch}
+      entityHref={entityHref}
+      onPointerChange={(id) => {
+        pointerOn.current = id;
+      }}
+      className={className}
+    />
+  );
   return (
     <>
       <ul aria-label="Entities" className="-mx-1 space-y-0.5">
-        {entities.slice(0, shown).map((entity) => {
-          const active = activeDegree(model, entity.id, state.year);
-          const total = model.degree.get(entity.id) ?? 0;
-          return (
-            <li
-              key={entity.id}
-              className={cn(
-                "flex items-center gap-0.5 rounded-lg pr-1 hover:bg-muted/60",
-                entity.id === state.focusId && "bg-muted",
-              )}
-            >
-              <button
-                type="button"
-                data-entity-card
-                aria-current={entity.id === state.focusId ? "true" : undefined}
-                className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg px-1 py-1.5 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-                onClick={() => dispatch({ type: "pick", id: entity.id })}
-                onPointerEnter={(event) => {
-                  // Touch has no hover; a tap picks instead.
-                  if (event.pointerType !== "touch") {
-                    dispatch({ type: "hover", id: entity.id });
-                  }
-                }}
-                onPointerLeave={(event) => {
-                  if (event.pointerType !== "touch") {
-                    dispatch({ type: "hover", id: null });
-                  }
-                }}
-              >
-                <CardPortrait
-                  entity={entity}
-                  color={nodeColor(scene, entity)}
-                />
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-sm font-medium">
-                    {entity.name}
-                  </span>{" "}
-                  <span className="truncate text-xs text-muted-foreground">
-                    {entityTypeLabel({
-                      type: entity.type,
-                      item: { itemType: entity.itemType },
-                    })}
-                  </span>
-                </span>{" "}
-                <span
-                  title={`${active} of ${total} relationships active at this year`}
-                  className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums"
-                >
-                  {active}/{total}
-                </span>
-              </button>
-              <Button
-                variant="ghost"
-                size="icon"
-                className={iconButton}
-                aria-label={`Locate ${entity.name}`}
-                onClick={() => dispatch({ type: "locate", id: entity.id })}
-              >
-                <Crosshair />
-              </Button>
-              <Link
-                href={entityHref(entity)}
-                aria-label={`Open ${entity.name}`}
-                className={cn(
-                  buttonVariants({ variant: "ghost", size: "icon" }),
-                  iconButton,
-                )}
-              >
-                <ArrowUpRight aria-hidden />
-              </Link>
-            </li>
-          );
-        })}
+        {page.map((entity) => card(entity))}
+        {pinned && card(pinned, "mt-1 border-t pt-1")}
       </ul>
       {more > 0 && (
         <Button
           variant="outline"
           size="sm"
           className="w-full pointer-coarse:h-11"
-          onClick={() => setShown((count) => count + CARD_PAGE_SIZE)}
+          onClick={() => setPaging({ listKey, shown: shown + CARD_PAGE_SIZE })}
         >
           Show {more} more
         </Button>
@@ -439,33 +431,93 @@ function EntityCards({
   );
 }
 
-/** The entity's portrait, or its initial in the type's scene color. */
-function CardPortrait({
+function EntityCard({
   entity,
-  color,
+  model,
+  state,
+  scene,
+  dispatch,
+  entityHref,
+  onPointerChange,
+  className,
 }: {
   entity: GalaxyEntity;
-  color: string;
+  model: GalaxyModel;
+  state: GalaxyState;
+  scene: SceneTheme;
+  dispatch: (action: GalaxyAction) => void;
+  entityHref: (entity: GalaxyEntity) => string;
+  /** The card under a mouse or pen, or null when it leaves. */
+  onPointerChange: (id: string | null) => void;
+  className?: string;
 }) {
+  const active = activeDegree(model, entity.id, state.year);
+  const total = model.degree.get(entity.id) ?? 0;
+  const focused = entity.id === state.focusId;
   return (
-    <span
-      aria-hidden
-      className="relative grid size-9 shrink-0 place-items-center overflow-hidden rounded-full border-2 font-display text-sm font-semibold"
-      style={{ borderColor: color, color }}
-    >
-      {entity.imageUrl ? (
-        // eslint-disable-next-line @next/next/no-img-element -- the API serves stored sizes; see responsiveImage
-        <img
-          {...responsiveImage(entity.imageUrl, 160, "36px")}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          className="absolute inset-0 size-full object-cover"
-          style={cropStyle(entity.imageCrop)}
-        />
-      ) : (
-        initialOf(entity.name)
+    <li
+      className={cn(
+        "flex items-center gap-0.5 rounded-lg pr-1 hover:bg-muted/60",
+        focused && "bg-muted",
+        className,
       )}
-    </span>
+    >
+      <button
+        type="button"
+        data-entity-card
+        aria-current={focused ? "true" : undefined}
+        className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg px-1 py-1.5 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        onClick={() => dispatch({ type: "pick", id: entity.id })}
+        onPointerEnter={(event) => {
+          // Touch has no hover; a tap picks instead.
+          if (event.pointerType !== "touch") {
+            onPointerChange(entity.id);
+            dispatch({ type: "hover", id: entity.id });
+          }
+        }}
+        onPointerLeave={(event) => {
+          if (event.pointerType !== "touch") {
+            onPointerChange(null);
+            dispatch({ type: "hover", id: null });
+          }
+        }}
+      >
+        <EntityPortrait entity={entity} color={nodeColor(scene, entity)} />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-sm font-medium">{entity.name}</span>{" "}
+          <span className="truncate text-xs text-muted-foreground">
+            {entityTypeLabel({
+              type: entity.type,
+              item: { itemType: entity.itemType },
+            })}
+          </span>
+        </span>{" "}
+        <span
+          title={`${active} of ${total} relationships active at this year`}
+          className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums"
+        >
+          {active}/{total}
+        </span>
+      </button>
+      <Button
+        variant="ghost"
+        size="icon"
+        className={iconButton}
+        aria-label={`Locate ${entity.name}`}
+        onClick={() => dispatch({ type: "locate", id: entity.id })}
+      >
+        <Crosshair />
+      </Button>
+      <Link
+        href={entityHref(entity)}
+        aria-label={`Open ${entity.name}`}
+        className={cn(
+          buttonVariants({ variant: "ghost", size: "icon" }),
+          iconButton,
+        )}
+      >
+        <ArrowUpRight aria-hidden />
+      </Link>
+    </li>
   );
 }

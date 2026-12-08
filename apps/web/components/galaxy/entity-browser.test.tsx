@@ -1,7 +1,11 @@
 import { useReducer } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { GalaxyEntity, GalaxyPayload } from "@loreum/types";
+import type {
+  GalaxyEntity,
+  GalaxyPayload,
+  GalaxyRelationship,
+} from "@loreum/types";
 import { EMPTY_FILTERS, type GalaxyFilters } from "@/lib/galaxy/browse";
 import { buildGalaxyModel } from "@/lib/galaxy/model";
 import {
@@ -34,6 +38,9 @@ function renderBrowser({
     editable: true,
   });
   const dispatch = vi.fn<(action: GalaxyAction) => void>();
+  // The harness's own dispatch, so a test can change state the way another
+  // panel would, without recording the change as the browser's.
+  let sendFromOutside: (action: GalaxyAction) => void = () => {};
   function Harness() {
     const [current, send] = useReducer(reducer, null, () => ({
       ...initialGalaxyState(
@@ -43,6 +50,7 @@ function renderBrowser({
       ),
       ...state,
     }));
+    sendFromOutside = send;
     return (
       <EntityBrowser
         model={model}
@@ -56,22 +64,28 @@ function renderBrowser({
       />
     );
   }
-  render(<Harness />);
-  return { dispatch };
+  const { unmount } = render(<Harness />);
+  return {
+    dispatch,
+    unmount,
+    send: (action: GalaxyAction) => act(() => sendFromOutside(action)),
+  };
 }
 
-/** Each card's accessible text, top to bottom. */
-function cards(): string[] {
-  const names: string[] = [];
-  const list = screen.queryByRole("list", { name: "Entities" });
-  if (!list) return names;
-  within(list).queryAllByRole("button", {
-    name: (name, element) => {
-      if (element.hasAttribute("data-entity-card")) names.push(name);
-      return false;
-    },
+/** The text a screen reader announces: decorative, aria-hidden parts left out. */
+function readableText(element: Element): string {
+  const copy = element.cloneNode(true) as Element;
+  copy.querySelectorAll("[aria-hidden='true']").forEach((part) => {
+    part.remove();
   });
-  return names;
+  return (copy.textContent ?? "").replace(/\s+/g, " ").trim();
+}
+
+/** Each card's readable text, top to bottom. */
+function cards(): string[] {
+  const list = screen.queryByRole("list", { name: "Entities" });
+  if (!list) return [];
+  return [...list.querySelectorAll("[data-entity-card]")].map(readableText);
 }
 
 const card = (name: string) =>
@@ -82,7 +96,10 @@ const chip = (label: string) =>
     name: new RegExp(`^${label} `),
   });
 
-function generatedWorld(count: number): GalaxyPayload {
+function generatedWorld(
+  count: number,
+  { pairedUp = false }: { pairedUp?: boolean } = {},
+): GalaxyPayload {
   const entities: GalaxyEntity[] = Array.from({ length: count }, (_, i) => ({
     id: `place-${i}`,
     slug: `place-${i}`,
@@ -99,7 +116,22 @@ function generatedWorld(count: number): GalaxyPayload {
     life: { start: null, end: null, endDate: null },
     statuses: [],
   }));
-  return galaxyFixture({ entities, relationships: [], events: [] });
+  // Paired up, each even place has a timeless relationship with the next one.
+  const template = galaxyFixture().relationships[0]!;
+  const relationships: GalaxyRelationship[] = pairedUp
+    ? Array.from({ length: Math.floor(count / 2) }, (_, i) => ({
+        ...template,
+        id: `pair-${i}`,
+        sourceEntityId: `place-${2 * i}`,
+        targetEntityId: `place-${2 * i + 1}`,
+        start: null,
+        end: null,
+        period: { start: null, end: null },
+        sourceAge: null,
+        targetAge: null,
+      }))
+    : [];
+  return galaxyFixture({ entities, relationships, events: [] });
 }
 
 describe("EntityBrowser", () => {
@@ -322,5 +354,68 @@ describe("EntityBrowser", () => {
   it("leaves out the Steps from focus slider in a world at the scene limit", () => {
     renderBrowser({ payload: generatedWorld(500) });
     expect(screen.queryByLabelText("Steps from focus")).not.toBeInTheDocument();
+  });
+  it("starts again from the first page when the year moves while Connected now is on", () => {
+    const { send } = renderBrowser({
+      payload: generatedWorld(150, { pairedUp: true }),
+    });
+    fireEvent.click(screen.getByRole("switch", { name: "Connected now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show 50 more" }));
+    expect(cards()).toHaveLength(150);
+
+    send({ type: "setYear", year: -10 });
+    expect(cards()).toHaveLength(100);
+  });
+
+  it("keeps the cards shown when the year moves without Connected now", () => {
+    const { send } = renderBrowser({ payload: generatedWorld(150) });
+    fireEvent.click(screen.getByRole("button", { name: "Show 50 more" }));
+
+    send({ type: "setYear", year: -10 });
+    expect(cards()).toHaveLength(150);
+  });
+
+  it("shows the focused entity's card after the first page when it sorts further down", () => {
+    // Names sort as text, so "Place 99" comes last of the 150.
+    renderBrowser({
+      payload: generatedWorld(150),
+      state: { focusId: "place-99" },
+    });
+    expect(cards()).toHaveLength(101);
+    expect(cards().slice(100)).toEqual(["Place 99 Location 0/0"]);
+    expect(screen.getByRole("button", { name: /^Place 99 / })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Show 50 more" }));
+    expect(cards()).toHaveLength(150);
+    expect(cards().at(-1)).toBe("Place 99 Location 0/0");
+  });
+
+  it("clears the highlight when the hovered card is filtered out", () => {
+    const { dispatch } = renderBrowser();
+    fireEvent.pointerEnter(card("Luke Skywalker"));
+    fireEvent.change(search(), { target: { value: "leia" } });
+    expect(dispatch.mock.calls).toEqual([
+      [{ type: "hover", id: "luke" }],
+      [
+        {
+          type: "setFilters",
+          filters: { ...EMPTY_FILTERS, query: "leia" },
+        },
+      ],
+      [{ type: "hover", id: null }],
+    ]);
+  });
+
+  it("clears the highlight when the browser closes under the pointer", () => {
+    const { dispatch, unmount } = renderBrowser();
+    fireEvent.pointerEnter(card("Luke Skywalker"));
+    unmount();
+    expect(dispatch.mock.calls).toEqual([
+      [{ type: "hover", id: "luke" }],
+      [{ type: "hover", id: null }],
+    ]);
   });
 });

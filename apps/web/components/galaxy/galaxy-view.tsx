@@ -13,7 +13,6 @@ import {
   type ReactNode,
 } from "react";
 import dynamic from "next/dynamic";
-import Link from "next/link";
 import { X } from "lucide-react";
 import type { GalaxyEntity, GalaxyPayload } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
@@ -39,6 +38,7 @@ import { detectWebGL } from "@/lib/galaxy/webgl";
 import { readThemeFont, sceneTheme } from "@/lib/themes/scene";
 import { useProjectTheme } from "@/lib/themes/use-project-theme";
 import { formatEraBound } from "@/lib/timeline-dates";
+import { DetailCard, type GalaxyEditing } from "./detail-card";
 import { EntityBrowser, GALAXY_SEARCH_ATTRIBUTE } from "./entity-browser";
 import { GalaxyFallbackNote } from "./galaxy-fallback-note";
 import { GalaxyTopBar } from "./galaxy-top-bar";
@@ -59,11 +59,7 @@ export interface GalaxyViewProps {
   /** The page's relationship list, shown when the map can't be drawn. */
   list: ReactNode;
   /** Workspace only: the page's create, edit, and delete dialogs. */
-  editing?: {
-    onAdd: (sourceSlug: string, targetSlug?: string) => void;
-    onEdit: (relationshipId: string) => void;
-    onDelete: (relationshipId: string) => void;
-  };
+  editing?: GalaxyEditing;
   /** Page actions shown in the top bar. */
   toolbar?: ReactNode;
 }
@@ -447,12 +443,14 @@ function GalaxyStage({
     state.focusId === null ? null : (model.byId.get(state.focusId) ?? null);
   const { cinema, panels, sheet } = state;
   const showBrowser = !mobile && !cinema && panels.browser;
-  const showDetail = !mobile && !cinema && focused !== null && panels.detail;
+  // On a desktop the details panel shows the world overview while nothing
+  // is focused; the phone's drawer opens only for a focused entity.
+  const showDetail = !mobile && !cinema && panels.detail;
   const collapsedPanels: GalaxyPanel[] = mobile
     ? []
     : [
         ...(panels.browser ? [] : (["browser"] as const)),
-        ...(focused !== null && !panels.detail ? (["detail"] as const) : []),
+        ...(panels.detail ? [] : (["detail"] as const)),
       ];
   const mobileSheet =
     mobile && !cinema && sheet !== null
@@ -482,7 +480,7 @@ function GalaxyStage({
       />
     </GalaxyPanelFrame>
   );
-  const detailPanel = focused && (
+  const detailPanel = (
     <GalaxyPanelFrame
       label="Details"
       closeLabel={mobile ? "Close details" : "Hide details"}
@@ -494,18 +492,13 @@ function GalaxyStage({
         )
       }
     >
-      <div className="space-y-2 p-4">
-        <h2 className="font-display text-lg font-semibold">{focused.name}</h2>
-        {focused.summary && (
-          <p className="text-sm text-muted-foreground">{focused.summary}</p>
-        )}
-        <Link
-          href={entityHref(focused)}
-          className="inline-block text-sm text-link underline-offset-4 hover:underline"
-        >
-          Open {focused.name}
-        </Link>
-      </div>
+      <DetailCard
+        model={model}
+        state={state}
+        dispatch={dispatch}
+        entityHref={entityHref}
+        editing={editing}
+      />
     </GalaxyPanelFrame>
   );
 

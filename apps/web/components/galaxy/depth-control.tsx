@@ -2,6 +2,7 @@
 
 import { Slider } from "@loreum/ui/slider";
 import type { GalaxyDepth } from "@/lib/galaxy/depth";
+import { cn } from "@/lib/utils";
 
 // The slider moves over positions 1 to 4; the last position is "all".
 const STOPS: readonly GalaxyDepth[] = [1, 2, 3, "all"];
@@ -30,11 +31,8 @@ export function DepthControl({
   return (
     <div className="space-y-2">
       {/* The thumb carries the name and value for assistive technology. */}
-      <div aria-hidden className="flex items-baseline justify-between text-xs">
-        <span className="font-medium">Steps from focus</span>
-        <span className="font-mono text-muted-foreground tabular-nums">
-          {stopLabel(value)}
-        </span>
+      <div aria-hidden className="text-xs font-medium">
+        Steps from focus
       </div>
       <Slider
         value={STOPS.indexOf(value) + 1}
@@ -53,12 +51,18 @@ export function DepthControl({
         }}
         className="pointer-coarse:py-4"
       />
+      {/* The stop labels show the value; the chosen one is marked. */}
       <div
         aria-hidden
         className="flex justify-between font-mono text-[10px] text-muted-foreground"
       >
         {STOPS.map((stop) => (
-          <span key={stop}>{stopLabel(stop)}</span>
+          <span
+            key={stop}
+            className={cn(stop === value && "font-semibold text-foreground")}
+          >
+            {stopLabel(stop)}
+          </span>
         ))}
       </div>
     </div>
