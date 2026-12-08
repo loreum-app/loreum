@@ -534,10 +534,38 @@ describe("browsing and layout", () => {
     expect(reduce(open, { type: "closeSheet" })).toEqual(initial);
   });
 
+  it("moves an open drawer to a new snap point", () => {
+    const open = reduce(initial, {
+      type: "openSheet",
+      which: "details",
+      snap: "part",
+    });
+    expect(reduce(open, { type: "snapSheet", snap: "full" }).sheet).toEqual({
+      which: "details",
+      snap: "full",
+    });
+  });
+
+  it("keeps a drawer closed when a snap point change arrives after it closed", () => {
+    expect(reduce(initial, { type: "snapSheet", snap: "part" })).toBe(initial);
+  });
+
   it("highlights and clears the located entity", () => {
     const located = reduce(initial, { type: "locate", id: "tatooine" });
     expect(located).toEqual({ ...initial, locateId: "tatooine" });
     expect(reduce(located, { type: "locate", id: null })).toEqual(initial);
+  });
+
+  it("lowers an open browse drawer part way when an entity is located, so the map shows it", () => {
+    const browsing: GalaxyState = {
+      ...initial,
+      sheet: { which: "browse", snap: "full" },
+    };
+    expect(reduce(browsing, { type: "locate", id: "tatooine" })).toEqual({
+      ...initial,
+      locateId: "tatooine",
+      sheet: { which: "browse", snap: "part" },
+    });
   });
 });
 

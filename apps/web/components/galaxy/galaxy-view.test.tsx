@@ -397,25 +397,6 @@ describe("GalaxyView", () => {
     );
   });
 
-  it("opens the details drawer on a phone after an entity is focused", async () => {
-    mobile = true;
-    installMatchMedia();
-    render(<GalaxyView {...props} />);
-    await screen.findByTestId("galaxy-scene");
-    expect(
-      screen.queryByRole("region", { name: "Details" }),
-    ).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Pick Luke" }));
-
-    expect(screen.getByRole("region", { name: "Details" })).toHaveTextContent(
-      "Luke Skywalker",
-    );
-    expect(
-      screen.queryByRole("region", { name: "Entity browser" }),
-    ).not.toBeInTheDocument();
-  });
-
   it("asks the page to create a relationship after a connection target is picked", async () => {
     const onAdd = vi.fn();
     window.history.replaceState(null, "", "/x?focus=luke");

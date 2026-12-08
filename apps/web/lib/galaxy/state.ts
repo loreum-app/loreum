@@ -90,6 +90,8 @@ export type GalaxyAction =
       snap: GalaxySheet["snap"];
     }
   | { type: "closeSheet" }
+  /** Moves the open drawer to a snap point; ignored with no drawer open. */
+  | { type: "snapSheet"; snap: GalaxySheet["snap"] }
   | { type: "escape" }
   | { type: "setArrangement"; arrangement: FocusArrangement }
   /** Turns the camera to face the disc; ignored unless a focus is shown as a disc. */
@@ -317,7 +319,16 @@ export function galaxyReducer(
       case "hover":
         return { ...state, hoverId: action.id };
       case "locate":
-        return { ...state, locateId: action.id };
+        // On a phone the browse drawer lowers part way, so the highlighted
+        // entity shows on the map above it.
+        return {
+          ...state,
+          locateId: action.id,
+          sheet:
+            action.id !== null && state.sheet?.which === "browse"
+              ? { which: "browse", snap: "part" }
+              : state.sheet,
+        };
       case "setYear":
         return setYear(model, state, action.year);
       case "step": {
@@ -378,6 +389,10 @@ export function galaxyReducer(
         return { ...state, sheet: { which: action.which, snap: action.snap } };
       case "closeSheet":
         return { ...state, sheet: null };
+      case "snapSheet":
+        return state.sheet === null || state.sheet.snap === action.snap
+          ? state
+          : { ...state, sheet: { ...state.sheet, snap: action.snap } };
       case "escape":
         if (state.connect) return { ...state, connect: null };
         if (state.cinema) return { ...state, cinema: false };

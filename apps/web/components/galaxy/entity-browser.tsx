@@ -85,6 +85,13 @@ export interface EntityBrowserProps {
   entityHref: (entity: GalaxyEntity) => string;
   /** The phone drawer's layout: filters fold behind a Filters button. */
   compact?: boolean;
+  /**
+   * Set when the reader asked for the search, such as with `/`. The browser
+   * focuses its search once it is shown, which on a phone is after the
+   * drawer opens, and then calls onSearchFocused.
+   */
+  searchFocusRequested?: boolean;
+  onSearchFocused?: () => void;
 }
 
 /**
@@ -99,8 +106,16 @@ export function EntityBrowser({
   dispatch,
   entityHref,
   compact = false,
+  searchFocusRequested = false,
+  onSearchFocused,
 }: EntityBrowserProps) {
   const { filters, sort, year } = state;
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!searchFocusRequested || !search.current) return;
+    search.current.focus();
+    onSearchFocused?.();
+  }, [searchFocusRequested, onSearchFocused]);
   const entities = useMemo(
     () => browseEntities(model, filters, sort, year),
     [model, filters, sort, year],
@@ -140,6 +155,7 @@ export function EntityBrowser({
           <Search aria-hidden />
         </InputGroupAddon>
         <InputGroupInput
+          ref={search}
           {...SEARCH_MARKER}
           type="text"
           aria-label="Search entities"

@@ -7,24 +7,25 @@ import {
   PanelLeftOpen,
   PanelRightOpen,
   RotateCcw,
-  Search,
 } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@loreum/ui/toggle-group";
 import type { FocusArrangement } from "@/lib/galaxy/layout";
 import type { GalaxyAction, GalaxyPanel } from "@/lib/galaxy/state";
+import { cn } from "@/lib/utils";
 
 export interface GalaxyTopBarProps {
   focused: boolean;
   arrangement: FocusArrangement;
-  legend: boolean;
+  /** Whether the legend shows; omitted on phones, where the dock toggles it. */
+  legend?: boolean;
   /** Collapsed panels, each shown as a button that opens it again. */
   collapsedPanels: GalaxyPanel[];
-  /** Opens the entity browser drawer; given only on phones. */
-  onBrowse?: () => void;
   /** The page's own actions, shown at the end of the bar. */
   toolbar?: ReactNode;
   dispatch: (action: GalaxyAction) => void;
+  /** Overrides the bar's placement, which is over the top of the scene. */
+  className?: string;
 }
 
 const PANEL_TABS: Record<GalaxyPanel, { label: string; icon: ReactNode }> = {
@@ -44,28 +45,20 @@ export function GalaxyTopBar({
   arrangement,
   legend,
   collapsedPanels,
-  onBrowse,
   toolbar,
   dispatch,
+  className,
 }: GalaxyTopBarProps) {
   return (
     <div
       role="toolbar"
       aria-label="Map controls"
       data-galaxy-panel="top"
-      className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-wrap items-center gap-2 p-2 *:pointer-events-auto"
-    >
-      {onBrowse && (
-        <Button
-          variant="outline"
-          size="icon"
-          className={iconButton}
-          aria-label="Browse entities"
-          onClick={onBrowse}
-        >
-          <Search />
-        </Button>
+      className={cn(
+        "pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-wrap items-center gap-2 p-2 *:pointer-events-auto",
+        className,
       )}
+    >
       {collapsedPanels.map((panel) => (
         <Button
           key={panel}
@@ -121,16 +114,18 @@ export function GalaxyTopBar({
       )}
       <div className="ml-auto flex items-center gap-2">
         {toolbar}
-        <Button
-          variant="outline"
-          size="icon"
-          className={iconButton}
-          aria-label="Legend"
-          aria-pressed={legend}
-          onClick={() => dispatch({ type: "toggleLegend" })}
-        >
-          <BookOpen />
-        </Button>
+        {legend !== undefined && (
+          <Button
+            variant="outline"
+            size="icon"
+            className={iconButton}
+            aria-label="Legend"
+            aria-pressed={legend}
+            onClick={() => dispatch({ type: "toggleLegend" })}
+          >
+            <BookOpen />
+          </Button>
+        )}
         <Button
           variant="outline"
           size="icon"

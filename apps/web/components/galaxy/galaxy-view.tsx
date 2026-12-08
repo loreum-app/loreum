@@ -42,6 +42,7 @@ import { DetailCard, type GalaxyEditing } from "./detail-card";
 import { EntityBrowser, GALAXY_SEARCH_ATTRIBUTE } from "./entity-browser";
 import { GalaxyFallbackNote } from "./galaxy-fallback-note";
 import { GalaxyLegend } from "./galaxy-legend";
+import { DRAWER_PANEL, GalaxyMobile } from "./galaxy-mobile";
 import { GalaxyTimeline } from "./galaxy-timeline";
 import { GalaxyTopBar } from "./galaxy-top-bar";
 import type { GalaxySceneProps } from "./scene/galaxy-scene";
@@ -271,7 +272,9 @@ function GalaxyStage({
   const container = useRef<HTMLDivElement>(null);
   // The area the panels leave free. The camera rig measures it every frame to
   // center the view in it, so the view follows panels as they open, close, or
-  // resize; it also sizes each new view's framing to it.
+  // resize; it also sizes each new view's framing to it. A phone's drawer
+  // counts at its resting height, the fraction of its area it covers once it
+  // has slid into place.
   const freeRect = useCallback(() => {
     const element = container.current;
     if (!element) return { left: 0, top: 0, right: 0, bottom: 0 };
@@ -293,18 +296,23 @@ function GalaxyStage({
         case "bottom":
           free.bottom = Math.min(free.bottom, rect.top - box.top);
           break;
+        case DRAWER_PANEL: {
+          const rest = Number(panel.dataset.galaxyDrawerRest ?? 0);
+          free.bottom = Math.min(
+            free.bottom,
+            rect.bottom - box.top - rect.height * rest,
+          );
+          break;
+        }
       }
     }
     return free;
   }, []);
 
-  const [searchFocusRequest, setSearchFocusRequest] = useState(0);
-  useEffect(() => {
-    if (searchFocusRequest === 0) return;
-    container.current
-      ?.querySelector<HTMLElement>(`[${GALAXY_SEARCH_ATTRIBUTE}]`)
-      ?.focus();
-  }, [searchFocusRequest]);
+  // `/` asks the entity browser to focus its search. The request waits until
+  // the browser is shown, since a phone's drawer mounts it after opening.
+  const [searchFocusRequested, setSearchFocusRequested] = useState(false);
+  const onSearchFocused = useCallback(() => setSearchFocusRequested(false), []);
 
   // Keys go through keyToAction from one capture-phase listener, so the map
   // sees them before the page (the wiki's own `/` shortcut skips keys the
@@ -342,7 +350,7 @@ function GalaxyStage({
         if (mobile) {
           dispatch({ type: "openSheet", which: "browse", snap: "full" });
         }
-        setSearchFocusRequest((count) => count + 1);
+        setSearchFocusRequested(true);
         return;
       }
       // A key that changes nothing, such as Escape with nothing to close,
@@ -469,7 +477,7 @@ function GalaxyStage({
 
   const focused =
     state.focusId === null ? null : (model.byId.get(state.focusId) ?? null);
-  const { cinema, panels, sheet } = state;
+  const { cinema, panels } = state;
   const showBrowser = !mobile && !cinema && panels.browser;
   // On a desktop the details panel shows the world overview while nothing
   // is focused; the phone's drawer opens only for a focused entity.
@@ -480,103 +488,111 @@ function GalaxyStage({
         ...(panels.browser ? [] : (["browser"] as const)),
         ...(panels.detail ? [] : (["detail"] as const)),
       ];
-  const mobileSheet =
-    mobile && !cinema && sheet !== null
-      ? sheet.which === "details" && focused === null
-        ? null
-        : sheet.which
-      : null;
-  // On a phone the legend gives way to an open drawer.
-  const showLegend =
-    state.legend &&
-    !cinema &&
-    displayFont !== null &&
-    (!mobile || mobileSheet === null);
 
-  const browserPanel = (
-    <GalaxyPanelFrame
-      label="Entity browser"
-      closeLabel={mobile ? "Close entity browser" : "Hide entity browser"}
-      onClose={() =>
-        dispatch(
-          mobile
-            ? { type: "closeSheet" }
-            : { type: "togglePanel", panel: "browser" },
-        )
-      }
-    >
-      <EntityBrowser
-        model={model}
-        state={state}
-        dispatch={dispatch}
-        entityHref={entityHref}
-        compact={mobile}
-      />
-    </GalaxyPanelFrame>
+  const map = (
+    <GalaxyMap
+      model={model}
+      state={state}
+      audience={audience}
+      worldSlug={payload.world.slug}
+      scene={scene}
+      displayFont={displayFont}
+      reducedMotion={reducedMotion}
+      freeRect={freeRect}
+      dispatch={dispatch}
+      onContextLost={onContextLost}
+    />
   );
-  const detailPanel = (
-    <GalaxyPanelFrame
-      label="Details"
-      closeLabel={mobile ? "Close details" : "Hide details"}
-      onClose={() =>
-        dispatch(
-          mobile
-            ? { type: "closeSheet" }
-            : { type: "togglePanel", panel: "detail" },
-        )
-      }
-    >
-      <DetailCard
-        model={model}
-        state={state}
-        dispatch={dispatch}
-        entityHref={entityHref}
-        editing={editing}
-      />
-    </GalaxyPanelFrame>
+  const timeline = (
+    <GalaxyTimeline
+      model={model}
+      state={state}
+      dispatch={dispatch}
+      compact={mobile}
+    />
   );
+  const browser = (
+    <EntityBrowser
+      model={model}
+      state={state}
+      dispatch={dispatch}
+      entityHref={entityHref}
+      compact={mobile}
+      searchFocusRequested={searchFocusRequested}
+      onSearchFocused={onSearchFocused}
+    />
+  );
+  const details = (
+    <DetailCard
+      model={model}
+      state={state}
+      dispatch={dispatch}
+      entityHref={entityHref}
+      editing={editing}
+    />
+  );
+  const legend =
+    state.legend && !cinema && displayFont !== null ? (
+      <GalaxyLegend scene={scene} displayFont={displayFont} mobile={mobile} />
+    ) : null;
+  const exitCinema = (
+    <Button
+      variant="outline"
+      className="pointer-coarse:h-11"
+      onClick={() => dispatch({ type: "toggleCinema" })}
+    >
+      Exit cinema mode
+    </Button>
+  );
+  const containerStyle = {
+    [BROWSER_WIDTH_VARIABLE]: BROWSER_WIDTH,
+  } as CSSProperties;
 
-  return (
-    <div
-      ref={container}
-      className={CONTAINER}
-      style={{ [BROWSER_WIDTH_VARIABLE]: BROWSER_WIDTH } as CSSProperties}
-    >
-      <div className="absolute inset-0">
-        <GalaxyMap
-          model={model}
+  if (mobile) {
+    return (
+      <div ref={container} className={CONTAINER} style={containerStyle}>
+        <GalaxyMobile
           state={state}
-          audience={audience}
-          worldSlug={payload.world.slug}
-          scene={scene}
-          displayFont={displayFont}
-          reducedMotion={reducedMotion}
-          freeRect={freeRect}
           dispatch={dispatch}
-          onContextLost={onContextLost}
+          focused={focused !== null}
+          topBar={
+            cinema ? (
+              <div className="flex justify-end p-2">{exitCinema}</div>
+            ) : (
+              <GalaxyTopBar
+                className="relative"
+                focused={focused !== null}
+                arrangement={state.arrangement}
+                collapsedPanels={collapsedPanels}
+                toolbar={toolbar}
+                dispatch={dispatch}
+              />
+            )
+          }
+          timeline={timeline}
+          map={map}
+          browser={browser}
+          details={details}
+          legend={legend}
         />
       </div>
+    );
+  }
+
+  return (
+    <div ref={container} className={CONTAINER} style={containerStyle}>
+      <section aria-label="Map" className="absolute inset-0">
+        {map}
+      </section>
 
       {cinema ? (
-        <Button
-          variant="outline"
-          className="absolute top-2 right-2 z-20 pointer-coarse:h-11"
-          onClick={() => dispatch({ type: "toggleCinema" })}
-        >
-          Exit cinema mode
-        </Button>
+        <div className="absolute top-2 right-2 z-20">{exitCinema}</div>
       ) : (
         <GalaxyTopBar
           focused={focused !== null}
           arrangement={state.arrangement}
           legend={state.legend}
           collapsedPanels={collapsedPanels}
-          onBrowse={
-            mobile
-              ? () =>
-                  dispatch({ type: "openSheet", which: "browse", snap: "part" })
-              : undefined
-          }
           toolbar={toolbar}
           dispatch={dispatch}
         />
@@ -587,7 +603,13 @@ function GalaxyStage({
           data-galaxy-panel="left"
           className="absolute top-16 bottom-24 left-2 z-10 w-(--galaxy-browser-width)"
         >
-          {browserPanel}
+          <GalaxyPanelFrame
+            label="Entity browser"
+            closeLabel="Hide entity browser"
+            onClose={() => dispatch({ type: "togglePanel", panel: "browser" })}
+          >
+            {browser}
+          </GalaxyPanelFrame>
         </div>
       )}
       {showDetail && (
@@ -595,34 +617,26 @@ function GalaxyStage({
           data-galaxy-panel="right"
           className="absolute top-16 right-2 bottom-24 z-10 w-80"
         >
-          {detailPanel}
-        </div>
-      )}
-      {mobileSheet && (
-        <div
-          data-galaxy-panel="bottom"
-          className="absolute inset-x-2 bottom-32 z-10 max-h-[50%] overflow-y-auto"
-        >
-          {mobileSheet === "browse" ? browserPanel : detailPanel}
+          <GalaxyPanelFrame
+            label="Details"
+            closeLabel="Hide details"
+            onClose={() => dispatch({ type: "togglePanel", panel: "detail" })}
+          >
+            {details}
+          </GalaxyPanelFrame>
         </div>
       )}
 
-      {showLegend && (
+      {legend && (
         <div
           className={cn(
-            "absolute z-10",
-            mobile
-              ? "right-2 bottom-32"
-              : showBrowser
-                ? "bottom-24 left-[calc(var(--galaxy-browser-width)+1rem)]"
-                : "bottom-24 left-2",
+            "absolute bottom-24 z-10",
+            showBrowser
+              ? "left-[calc(var(--galaxy-browser-width)+1rem)]"
+              : "left-2",
           )}
         >
-          <GalaxyLegend
-            scene={scene}
-            displayFont={displayFont}
-            mobile={mobile}
-          />
+          {legend}
         </div>
       )}
 
@@ -630,12 +644,7 @@ function GalaxyStage({
         data-galaxy-panel="bottom"
         className="absolute inset-x-0 bottom-0 z-20 border-t bg-background/85 backdrop-blur"
       >
-        <GalaxyTimeline
-          model={model}
-          state={state}
-          dispatch={dispatch}
-          compact={mobile}
-        />
+        {timeline}
       </div>
     </div>
   );
