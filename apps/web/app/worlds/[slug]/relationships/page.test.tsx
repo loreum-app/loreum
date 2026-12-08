@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -23,10 +24,15 @@ const { detectWebGL } = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/galaxy/webgl", () => ({ detectWebGL }));
 
-// The real scene needs WebGL, which jsdom lacks. The stub stands in for it.
+// The real scene needs WebGL, which jsdom lacks. The stub stands in for it
+// and can report a lost context, as the scene would.
 vi.mock("@/components/galaxy/scene/galaxy-scene", () => ({
   GalaxyScene: (props: GalaxySceneProps) => (
-    <div data-testid="galaxy-scene" data-focus={props.focusId ?? ""} />
+    <div data-testid="galaxy-scene" data-focus={props.focusId ?? ""}>
+      <button type="button" onClick={() => props.onContextLost()}>
+        Lose the WebGL context
+      </button>
+    </div>
   ),
 }));
 
@@ -207,6 +213,59 @@ describe("Wiki relationships page", () => {
       "true",
     );
     expect(listSections(container)).toEqual(expectedSections);
+  });
+
+  it("switches the server's map view to the list after hydrating when the address asks for the list", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/worlds/star-wars/relationships?view=list",
+    );
+    const tree = await page();
+    const container = document.createElement("div");
+    container.innerHTML = renderToString(tree);
+    document.body.append(container);
+    expect(within(container).getByRole("status")).toHaveTextContent(
+      "Loading the relationship map",
+    );
+
+    const recoverableErrors: unknown[] = [];
+    let root: ReturnType<typeof hydrateRoot> | undefined;
+    await act(async () => {
+      root = hydrateRoot(container, tree, {
+        onRecoverableError: (error) => recoverableErrors.push(error),
+      });
+    });
+
+    expect(recoverableErrors).toEqual([]);
+    expect(within(container).queryByRole("status")).not.toBeInTheDocument();
+    expect(
+      within(container).getByRole("button", { name: "List" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(listSections(container)).toEqual(expectedSections);
+    act(() => root?.unmount());
+    container.remove();
+  });
+
+  it("replaces a map that lost its WebGL context for good with the note and the list", async () => {
+    const { container } = render(await page());
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Lose the WebGL context" }),
+    );
+
+    expect(screen.queryByTestId("galaxy-scene")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("note")).toHaveLength(1);
+    expect(
+      screen.queryByRole("group", { name: "View" }),
+    ).not.toBeInTheDocument();
+    expect(listSections(container)).toEqual(expectedSections);
+    // The list is the page's article, as on a device without WebGL.
+    expect(
+      Array.from(
+        container.querySelectorAll("[data-wiki-article] h2[id]"),
+        (heading) => heading.textContent,
+      ),
+    ).toEqual(["Father of", "Mentor of"]);
   });
 
   it("gives the list view's sections to the wiki menu bar, so a phone reader can jump between them", async () => {

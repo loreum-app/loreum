@@ -38,6 +38,13 @@ const world: WikiShellWorld = {
   credit: null,
 };
 
+/** The sticky menu and search bar, the menu button's outermost container. */
+function menuBar() {
+  return screen
+    .getByRole("button", { name: "Open wiki menu" })
+    .closest(".sticky");
+}
+
 function pressSlash(alreadyHandled: boolean) {
   const event = new KeyboardEvent("keydown", {
     key: "/",
@@ -101,9 +108,7 @@ describe("WikiShell", () => {
         <WikiArticleGrid>Article</WikiArticleGrid>
       </WikiShell>,
     );
-    const bar = screen.getByRole("button", {
-      name: "Open wiki menu",
-    }).parentElement;
+    const bar = menuBar();
     expect(bar).toHaveClass("lg:hidden");
   });
 
@@ -118,9 +123,7 @@ describe("WikiShell", () => {
 
   it("keeps the menu and search bar at every width on the relationship map", () => {
     render(<WikiShell world={world}>Map</WikiShell>);
-    const bar = screen.getByRole("button", {
-      name: "Open wiki menu",
-    }).parentElement;
+    const bar = menuBar();
     expect(bar).not.toHaveClass("lg:hidden");
     expect(
       screen.getByRole("button", { name: "Search this world" }),
@@ -136,9 +139,7 @@ describe("WikiShell", () => {
         Map
       </WikiShell>,
     );
-    const bar = screen.getByRole("button", {
-      name: "Open wiki menu",
-    }).parentElement;
+    const bar = menuBar();
     expect(bar).not.toHaveClass("lg:hidden");
   });
 
@@ -151,9 +152,16 @@ describe("WikiShell", () => {
   ])("hides the menu and search bar on wide screens on %s", (_case, path) => {
     route.pathname = path;
     render(<WikiShell world={world}>Page</WikiShell>);
-    const bar = screen.getByRole("button", {
+    const bar = menuBar();
+    expect(bar).toHaveClass("lg:hidden");
+  });
+
+  it("lines the map's menu bar up with the site header's container", () => {
+    render(<WikiShell world={world}>Map</WikiShell>);
+    const content = screen.getByRole("button", {
       name: "Open wiki menu",
     }).parentElement;
-    expect(bar).toHaveClass("lg:hidden");
+    // The same container classes as the site header's content row.
+    expect(content).toHaveClass("mx-auto", "max-w-7xl", "px-4");
   });
 });

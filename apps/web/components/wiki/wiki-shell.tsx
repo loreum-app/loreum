@@ -265,34 +265,48 @@ export function WikiShell({
         {/* One bar for the menu, the current section, and search. */}
         <div
           className={cn(
-            "sticky top-14 z-30 flex h-11 items-center gap-3 border-b bg-background/90 px-4 backdrop-blur sm:px-6 lg:px-8",
+            "sticky top-(--app-bar-height) z-30 h-(--wiki-bar-height) border-b bg-background/90 backdrop-blur",
             !onRelationshipMap && "lg:hidden",
           )}
         >
-          <button
-            type="button"
-            onClick={openMenu}
-            aria-label="Open wiki menu"
-            className="flex shrink-0 items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
-          >
-            <Menu className="size-4" />
-          </button>
-          <span aria-hidden className="h-4 w-px shrink-0 bg-border" />
-          <div className="min-w-0 flex-1">
-            {sections.length > 0 ? (
-              <SectionSwitcher sections={sections} activeId={activeId} />
-            ) : (
-              <span className="truncate text-sm font-medium">{world.name}</span>
+          <div
+            className={cn(
+              "flex h-full items-center gap-3",
+              // Beside the map the bar shows on wide screens too, so its ends
+              // line up with the site header's logo and actions, using the
+              // header's own container. Elsewhere it lines up with the article.
+              onRelationshipMap
+                ? "mx-auto max-w-7xl px-4"
+                : "px-4 sm:px-6 lg:px-8",
             )}
-          </div>
-          <button
-            type="button"
-            onClick={openSearch}
-            aria-label="Search this world"
-            className="shrink-0 text-muted-foreground hover:text-foreground"
           >
-            <Search className="size-4" />
-          </button>
+            <button
+              type="button"
+              onClick={openMenu}
+              aria-label="Open wiki menu"
+              className="flex shrink-0 items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
+            >
+              <Menu className="size-4" />
+            </button>
+            <span aria-hidden className="h-4 w-px shrink-0 bg-border" />
+            <div className="min-w-0 flex-1">
+              {sections.length > 0 ? (
+                <SectionSwitcher sections={sections} activeId={activeId} />
+              ) : (
+                <span className="truncate text-sm font-medium">
+                  {world.name}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={openSearch}
+              aria-label="Search this world"
+              className="shrink-0 text-muted-foreground hover:text-foreground"
+            >
+              <Search className="size-4" />
+            </button>
+          </div>
         </div>
 
         {menuUsed && (
@@ -327,7 +341,7 @@ export function WikiArticleGrid({ children }: { children: React.ReactNode }) {
     <div className="mx-auto w-full max-w-[90rem] px-4 sm:px-6 lg:px-8">
       <div className="grid gap-10 lg:grid-cols-[15rem_minmax(0,1fr)] xl:grid-cols-[15rem_minmax(0,1fr)_13rem] xl:gap-12">
         <aside className="hidden lg:block">
-          <div className="sticky top-14 max-h-[calc(100svh-3.5rem)] overflow-y-auto py-10 pr-2">
+          <div className="sticky top-(--app-bar-height) max-h-[calc(100svh-var(--app-bar-height))] overflow-y-auto py-10 pr-2">
             <Link
               href={`/worlds/${world.slug}`}
               className="block font-display text-lg font-semibold tracking-[-0.02em]"
@@ -347,7 +361,7 @@ export function WikiArticleGrid({ children }: { children: React.ReactNode }) {
         </div>
 
         <aside className="hidden xl:block">
-          <div className="sticky top-14 py-12">
+          <div className="sticky top-(--app-bar-height) py-12">
             <OnThisPage sections={sections} activeId={activeId} />
           </div>
         </aside>

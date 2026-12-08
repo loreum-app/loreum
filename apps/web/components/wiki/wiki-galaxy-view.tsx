@@ -2,7 +2,6 @@
 
 import { useCallback, useState, useSyncExternalStore } from "react";
 import type { GalaxyEntity, GalaxyPayload } from "@loreum/types";
-import { Button } from "@loreum/ui/button";
 import { GalaxyFallbackNote } from "@/components/galaxy/galaxy-fallback-note";
 import { GalaxyView } from "@/components/galaxy/galaxy-view";
 import {
@@ -22,8 +21,9 @@ const serverWebGL = () => true;
 
 /**
  * The wiki's relationships page below the wiki header: the full-screen map
- * with the list after it, or the list alone with `?view=list` or on a device
- * without WebGL. The page is cached and served to every reader, so the view
+ * with the list after it, or the list alone with `?view=list`. On a device
+ * without WebGL, or once the map has lost its WebGL context for good, the
+ * list shows with a note. The page is cached and served to every reader, so the view
  * is read from the address in the browser, never on the server.
  *
  * In list view the list is the page's article, so the wiki menu bar offers
@@ -47,6 +47,8 @@ export function WikiGalaxyView({
   );
   const webgl = useSyncExternalStore(noSubscription, detectWebGL, serverWebGL);
   const [chosenView, setChosenView] = useState<GalaxyViewName | null>(null);
+  // Set when the scene loses its WebGL context for good.
+  const [mapLost, setMapLost] = useState(false);
   const view = chosenView ?? addressView;
 
   // A server page can't hand a function to a client component, so the
@@ -63,7 +65,7 @@ export function WikiGalaxyView({
   const toggle = <GalaxyViewToggle view={view} onChange={showView} />;
   const listSection = <section aria-label="Relationship list">{list}</section>;
 
-  if (!webgl) {
+  if (!webgl || mapLost) {
     return (
       <WikiPageColumn>
         <GalaxyFallbackNote />
@@ -85,20 +87,17 @@ export function WikiGalaxyView({
 
   return (
     <>
-      {/* The site header (3.5 rem) and the wiki menu bar (2.75 rem) stay above the map. */}
-      <div className="h-[calc(100svh-6.25rem)]">
+      {/* The map fills the viewport below the site's app bar and the wiki menu bar. */}
+      <div className="h-[calc(100svh-var(--app-bar-height)-var(--wiki-bar-height))]">
         <GalaxyView
           payload={payload}
           audience="wiki"
           entityHref={entityHref}
-          list={
-            // Shown only when the scene loses its WebGL context for good; the
-            // list already follows the map, so this offers the list view.
-            <Button variant="outline" onClick={() => showView("list")}>
-              Show the list
-            </Button>
-          }
+          // The list already follows the map, and when the map is lost for
+          // good this page shows the list with the note itself.
+          list={null}
           toolbar={toggle}
+          onMapLost={() => setMapLost(true)}
         />
       </div>
       <WikiPageColumn>{listSection}</WikiPageColumn>

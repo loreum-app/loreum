@@ -163,3 +163,13 @@ body.workspace-shell main {
 body.workspace-shell .group\/sidebar-wrapper {
   min-height: 0;
 }
+
+/*
+ * Heights of the sticky bars above a page: the site's app bar and the wiki's
+ * menu bar. Full-screen pages, such as the wiki's relationship map, size
+ * themselves from these.
+ */
+:root {
+  --app-bar-height: 3.5rem;
+  --wiki-bar-height: 2.75rem;
+}

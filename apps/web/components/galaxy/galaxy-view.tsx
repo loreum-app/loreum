@@ -65,6 +65,11 @@ export interface GalaxyViewProps {
   editing?: GalaxyEditing;
   /** Page actions shown in the top bar. */
   toolbar?: ReactNode;
+  /**
+   * Called when the scene has lost its WebGL context for good, before the
+   * list replaces the map, so the page can lay the list out itself.
+   */
+  onMapLost?: () => void;
 }
 
 const CONTAINER = "relative h-full overflow-hidden";
@@ -231,6 +236,7 @@ function GalaxyStage({
   list,
   editing,
   toolbar,
+  onMapLost,
 }: StageProps) {
   const mobile = useIsMobile();
   const reducedMotion = useMediaQuery(REDUCED_MOTION);
@@ -261,7 +267,10 @@ function GalaxyStage({
 
   const [webgl] = useState(detectWebGL);
   const [contextLost, setContextLost] = useState(false);
-  const onContextLost = useCallback(() => setContextLost(true), []);
+  const onContextLost = useCallback(() => {
+    setContextLost(true);
+    onMapLost?.();
+  }, [onMapLost]);
   const mapShown = webgl && !contextLost;
 
   const latest = useRef({ state, reducer, model, editing, mobile });
