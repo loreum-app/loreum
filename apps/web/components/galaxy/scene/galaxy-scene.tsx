@@ -1,6 +1,5 @@
 "use client";
 
-import { PerformanceMonitor } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
 import {
   Component,
@@ -18,7 +17,7 @@ import type { Vec3 } from "@/lib/galaxy/layout";
 import type { GalaxyModel } from "@/lib/galaxy/model";
 import type { SceneTheme } from "@/lib/themes/scene";
 import { Backdrop } from "./backdrop";
-import { BloomPass } from "./bloom-pass";
+import { BloomFrameRateCutoff, BloomPass } from "./bloom-pass";
 import { CameraRig } from "./camera-rig";
 import { EdgeLines } from "./edge-lines";
 import { LabelLayer } from "./label-layer";
@@ -91,7 +90,6 @@ export function GalaxyScene(props: GalaxySceneProps): JSX.Element {
           )}
           <fogExp2 attach="fog" args={[scene.fog.color, scene.fog.density]} />
           <ContextLossWatcher onLost={reportContextLost} />
-          <PerformanceMonitor onDecline={() => setBloomAllowed(false)} />
           <Backdrop extras={scene.extras} reducedMotion={props.reducedMotion} />
           <CameraRig
             focusId={props.focusId}
@@ -140,7 +138,10 @@ export function GalaxyScene(props: GalaxySceneProps): JSX.Element {
             runtime={runtime}
           />
           {bloomAllowed && scene.bloom > 0 && (
-            <BloomPass strength={scene.bloom} />
+            <>
+              <BloomPass strength={scene.bloom} />
+              <BloomFrameRateCutoff onDecline={() => setBloomAllowed(false)} />
+            </>
           )}
         </Canvas>
         <div

@@ -32,6 +32,14 @@ const DESIGN_SIZE = 256;
 const CENTRE = 128;
 const RADIUS = 92;
 
+/**
+ * How far a node drawing reaches from its centre, as a share of its sprite's
+ * width: the shape's radius plus its outline and the heraldic seal's edge.
+ */
+export const NODE_EXTENT = (RADIUS + 10) / DESIGN_SIZE;
+/** How far a focus or hover ring drawing reaches, as a share of its sprite's width. */
+export const RING_EXTENT = 124 / DESIGN_SIZE;
+
 /** The portrait width requested from the image API. */
 export const PORTRAIT_WIDTH = 160;
 

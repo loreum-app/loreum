@@ -1,5 +1,4 @@
 import {
-  orderLabelCandidates,
   placeEdgeLabel,
   placeLabels,
   type LabelBox,
@@ -11,11 +10,15 @@ import {
  * numbers and it runs in tests without either.
  */
 
-/** An entity label: centred on x, its top edge at y, in px. */
+/**
+ * An entity label, centred on x. It goes below its node's icon (top edge at
+ * `below`) or, when that is blocked, above it (bottom edge at `above`).
+ */
 export interface EntityLabelCandidate {
   id: string;
   x: number;
-  y: number;
+  below: number;
+  above: number;
   width: number;
   height: number;
 }
@@ -31,13 +34,22 @@ export interface EdgeLabelCandidate {
 
 export interface LabelPlanInput {
   entities: EntityLabelCandidate[];
+  /**
+   * Entity ids in the order their labels claim space (orderLabelCandidates).
+   * It orders the relationship labels too, by their other ends; an entity
+   * label whose id is not listed is not shown.
+   */
+  ranked: readonly string[];
+  /** The node icons (and rings) on screen; labels never cover them. */
+  icons: LabelBox[];
   edges: EdgeLabelCandidate[];
-  focusId: string | null;
-  hoverId: string | null;
-  connectionIds: Set<string>;
-  degree: Map<string, number>;
-  nameOf: (id: string) => string;
   viewport: { width: number; height: number };
+}
+
+export interface PlacedEntityLabel {
+  id: string;
+  side: "below" | "above";
+  box: LabelBox;
 }
 
 export interface PlacedEdgeLabel {
@@ -51,71 +63,57 @@ export interface PlacedEdgeLabel {
 
 export interface LabelPlan {
   /** The entity labels shown, in rank order. */
-  entities: LabelBox[];
+  entities: PlacedEntityLabel[];
   /** The relationship labels shown, in rank order of their other ends. */
   edges: PlacedEdgeLabel[];
 }
 
 /**
- * Ranks the entity labels (focus, its connections, the hovered entity, then
- * the rest by connection count and name) and keeps each one that does not
- * overlap a better-ranked label. Then each relationship label, in its other
- * end's rank order, takes the first stop along its line that clears every
- * label placed so far, or is left out.
+ * Keeps each entity label, in rank order, below its node or else above it,
+ * where it covers no icon and no better-ranked label. Then each relationship
+ * label, in its other end's rank order, takes the first stop along its line
+ * that clears every icon and label placed so far, or is left out.
  */
 export function planLabels(input: LabelPlanInput): LabelPlan {
   const byId = new Map(input.entities.map((label) => [label.id, label]));
-  const ranked = orderLabelCandidates([...byId.keys()], {
-    focusId: input.focusId,
-    connectionIds: input.connectionIds,
-    hoverId: input.hoverId,
-    degree: input.degree,
-    nameOf: input.nameOf,
+  const ordered: LabelBox[] = [];
+  for (const id of input.ranked) {
+    const label = byId.get(id);
+    if (!label) continue;
+    ordered.push({
+      id,
+      x: label.x - label.width / 2,
+      y: label.below,
+      width: label.width,
+      height: label.height,
+    });
+  }
+  const kept = placeLabels(ordered, input.viewport, input.icons, (box) => {
+    const label = byId.get(box.id)!;
+    return { ...box, y: label.above - label.height };
   });
-  const entities = placeLabels(
-    ranked.map((id) => {
-      const label = byId.get(id)!;
-      return {
-        id,
-        x: label.x - label.width / 2,
-        y: label.y,
-        width: label.width,
-        height: label.height,
-      };
-    }),
-    input.viewport,
-  );
+  const entities = kept.map((box): PlacedEntityLabel => ({
+    id: box.id,
+    side: box.y === byId.get(box.id)!.below ? "below" : "above",
+    box,
+  }));
 
-  const edgeOrder = orderLabelCandidates(
-    input.edges.map((edge) => edge.otherId),
-    {
-      focusId: input.focusId,
-      connectionIds: input.connectionIds,
-      hoverId: input.hoverId,
-      degree: input.degree,
-      nameOf: input.nameOf,
-    },
-  );
-  const edgeById = new Map(input.edges.map((edge) => [edge.otherId, edge]));
-  const placed = [...entities];
-  const edges: PlacedEdgeLabel[] = [];
-  for (const otherId of edgeOrder) {
-    const edge = edgeById.get(otherId)!;
-    // placeEdgeLabel stops at the first clear stop, so the last t it asked
-    // for is the one it chose.
-    let t = 0;
-    const spot = placeEdgeLabel(
-      (stop) => {
-        t = stop;
-        return edge.pointAt(stop);
-      },
-      edge,
-      placed,
-      input.viewport,
+  const rank = new Map(input.ranked.map((id, index) => [id, index]));
+  const edgeOrder = input.edges
+    .map((edge, index) => ({ edge, index }))
+    .sort(
+      (a, b) =>
+        (rank.get(a.edge.otherId) ?? Number.POSITIVE_INFINITY) -
+          (rank.get(b.edge.otherId) ?? Number.POSITIVE_INFINITY) ||
+        a.index - b.index,
     );
+  const placed = [...input.icons, ...kept];
+  const edges: PlacedEdgeLabel[] = [];
+  for (const { edge } of edgeOrder) {
+    const spot = placeEdgeLabel(edge.pointAt, edge, placed, input.viewport);
     if (!spot) continue;
     placed.push(spot.box);
-    edges.push({ otherId, t, x: spot.x, y: spot.y, box: spot.box });
+    edges.push({ otherId: edge.otherId, ...spot });
   }
   return { entities, edges };
 }

@@ -1,7 +1,8 @@
 "use client";
 
+import { PerformanceMonitor } from "@react-three/drei";
 import { useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Vector2 } from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
@@ -65,4 +66,23 @@ export function BloomPass({ strength }: { strength: number }): null {
   }, 1);
 
   return null;
+}
+
+// How long the scene gets to settle (node art drawn, portraits and fonts
+// loaded, the layout's first flight) before its frame rate counts.
+const SETTLE_MS = 2500;
+
+/**
+ * Watches the frame rate while bloom is on and calls `onDecline` when it
+ * stays low. It starts watching only once the scene has settled, so a slow
+ * first few seconds do not turn bloom off for the whole visit. Mount it
+ * alongside BloomPass.
+ */
+export function BloomFrameRateCutoff({ onDecline }: { onDecline: () => void }) {
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(true), SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return settled ? <PerformanceMonitor onDecline={onDecline} /> : null;
 }

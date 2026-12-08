@@ -497,6 +497,44 @@ html[data-mode-lock] [data-mode-switch] {
   letter-spacing: 0.02em;
 }
 
+/* Galaxy labels: italic, with a wider halo and an upright focus (label-layer.tsx). */
+[data-project-theme="fantasy"]
+  [data-slot="galaxy-label"]:not(
+    [data-project-theme="fantasy"]
+      [data-project-theme]:not([data-project-theme="fantasy"])
+      *
+  ) {
+  font-style: italic;
+  font-size: 13px;
+  line-height: 1.1;
+  color: var(--foreground);
+  text-shadow:
+    0 0 3px var(--galaxy-label-halo),
+    0 0 6px var(--galaxy-label-halo);
+}
+
+[data-project-theme="fantasy"]
+  [data-slot="galaxy-label"][data-kind="focus"]:not(
+    [data-project-theme="fantasy"]
+      [data-project-theme]:not([data-project-theme="fantasy"])
+      *
+  ) {
+  font-style: normal;
+  font-size: 17px;
+  letter-spacing: 0.04em;
+}
+
+[data-project-theme="fantasy"]
+  [data-slot="galaxy-label"][data-kind="relationship"]:not(
+    [data-project-theme="fantasy"]
+      [data-project-theme]:not([data-project-theme="fantasy"])
+      *
+  ) {
+  font-size: 13.5px;
+  line-height: 1;
+  color: var(--signal-text);
+}
+
 /* Console */
 /* Each corner draws its two sides at --signal-corner-width (signal-panel.tsx). */
 [data-project-theme="console"]
@@ -548,4 +586,58 @@ html[data-mode-lock] [data-mode-switch] {
   ) {
   text-transform: uppercase;
   letter-spacing: 0.06em;
+}
+
+/* Galaxy labels: spaced mono capitals, an accent focus, and amber relationship pills (label-layer.tsx). */
+[data-project-theme="console"]
+  [data-slot="galaxy-label"]:not(
+    [data-project-theme="console"]
+      [data-project-theme]:not([data-project-theme="console"])
+      *
+  ) {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.1;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+[data-project-theme="console"]
+  [data-slot="galaxy-label"]:is(
+    [data-kind="connection"],
+    [data-kind="hover"]
+  ):not(
+    [data-project-theme="console"]
+      [data-project-theme]:not([data-project-theme="console"])
+      *
+  ) {
+  color: var(--foreground);
+}
+
+[data-project-theme="console"]
+  [data-slot="galaxy-label"][data-kind="focus"]:not(
+    [data-project-theme="console"]
+      [data-project-theme]:not([data-project-theme="console"])
+      *
+  ) {
+  font-family: var(--font-heading);
+  font-size: 14px;
+  letter-spacing: 0.1em;
+  color: var(--signal);
+}
+
+[data-project-theme="console"]
+  [data-slot="galaxy-label"][data-kind="relationship"]:not(
+    [data-project-theme="console"]
+      [data-project-theme]:not([data-project-theme="console"])
+      *
+  ) {
+  line-height: 1;
+  letter-spacing: 0.08em;
+  color: var(--warning);
+  background: var(--galaxy-label-halo);
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+  padding: 3px 6px;
+  border-radius: 999px;
+  text-shadow: none;
 }

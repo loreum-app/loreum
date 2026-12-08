@@ -6,91 +6,109 @@ const viewport = { width: 400, height: 300 };
 function input(overrides: Partial<LabelPlanInput>): LabelPlanInput {
   return {
     entities: [],
+    ranked: [],
+    icons: [],
     edges: [],
-    focusId: null,
-    hoverId: null,
-    connectionIds: new Set(),
-    degree: new Map(),
-    nameOf: (id) => id,
     viewport,
     ...overrides,
   };
 }
 
 describe("planLabels", () => {
-  it("gives the focus and its connections their places ahead of a better-connected entity", () => {
+  it("drops a lower-ranked label that overlaps a better-ranked one", () => {
     const plan = planLabels(
       input({
         entities: [
-          { id: "stranger", x: 100, y: 100, width: 60, height: 14 },
-          { id: "luke", x: 110, y: 105, width: 40, height: 16 },
-          { id: "han", x: 300, y: 50, width: 30, height: 14 },
+          {
+            id: "stranger",
+            x: 100,
+            below: 100,
+            above: 60,
+            width: 60,
+            height: 14,
+          },
+          { id: "luke", x: 110, below: 105, above: 20, width: 40, height: 16 },
+          { id: "han", x: 300, below: 50, above: 30, width: 30, height: 14 },
         ],
-        focusId: "luke",
-        connectionIds: new Set(["han"]),
-        degree: new Map([
-          ["stranger", 9],
-          ["luke", 3],
-          ["han", 1],
-        ]),
+        ranked: ["luke", "han", "stranger"],
       }),
     );
     expect(plan).toEqual({
       entities: [
-        { id: "luke", x: 90, y: 105, width: 40, height: 16 },
-        { id: "han", x: 285, y: 50, width: 30, height: 14 },
+        {
+          id: "luke",
+          side: "below",
+          box: { id: "luke", x: 90, y: 105, width: 40, height: 16 },
+        },
+        {
+          id: "han",
+          side: "below",
+          box: { id: "han", x: 285, y: 50, width: 30, height: 14 },
+        },
+        {
+          id: "stranger",
+          side: "above",
+          box: { id: "stranger", x: 70, y: 46, width: 60, height: 14 },
+        },
       ],
       edges: [],
     });
   });
 
-  it("keeps the alphabetically first of two equally connected overlapping labels", () => {
+  it("moves a label above its node when the space below covers another entity's icon", () => {
     const plan = planLabels(
       input({
         entities: [
-          { id: "wedge", x: 100, y: 100, width: 50, height: 14 },
-          { id: "biggs", x: 110, y: 104, width: 50, height: 14 },
+          { id: "yoda", x: 200, below: 120, above: 90, width: 30, height: 14 },
         ],
-        degree: new Map([
-          ["wedge", 2],
-          ["biggs", 2],
-        ]),
-        nameOf: (id) =>
-          id === "wedge" ? "Wedge Antilles" : "Biggs Darklighter",
+        ranked: ["yoda"],
+        icons: [
+          { id: "yoda", x: 190, y: 94, width: 20, height: 22 },
+          { id: "dagobah", x: 190, y: 125, width: 20, height: 20 },
+        ],
       }),
     );
     expect(plan.entities).toEqual([
-      { id: "biggs", x: 85, y: 104, width: 50, height: 14 },
+      {
+        id: "yoda",
+        side: "above",
+        box: { id: "yoda", x: 185, y: 76, width: 30, height: 14 },
+      },
     ]);
   });
 
-  it("moves a relationship label along its line until it clears the entity labels and earlier relationship labels", () => {
+  it("hides a label when both its places would cover other entities' icons", () => {
+    const plan = planLabels(
+      input({
+        entities: [
+          { id: "yoda", x: 200, below: 120, above: 90, width: 30, height: 14 },
+        ],
+        ranked: ["yoda"],
+        icons: [
+          { id: "dagobah", x: 190, y: 125, width: 20, height: 20 },
+          { id: "r2", x: 195, y: 70, width: 20, height: 10 },
+        ],
+      }),
+    );
+    expect(plan.entities).toEqual([]);
+  });
+
+  it("moves a relationship label along its line until it clears entity labels and earlier relationship labels", () => {
     // Luke's label covers y 100 to 116 at x 180 to 220.
-    const luke = { id: "luke", x: 200, y: 100, width: 40, height: 16 };
     const downward = (t: number) => ({ x: 200, y: 116 + 200 * t });
     const throughLuke = (t: number) => ({ x: 200, y: 216 * t });
     const plan = planLabels(
       input({
-        entities: [luke],
+        entities: [
+          { id: "luke", x: 200, below: 100, above: 40, width: 40, height: 16 },
+        ],
+        ranked: ["luke", "han", "leia", "obi-wan"],
         edges: [
           // Listed out of rank order: Leia's label is placed after Han's.
           { otherId: "leia", width: 50, height: 12, pointAt: downward },
           { otherId: "han", width: 50, height: 12, pointAt: downward },
           { otherId: "obi-wan", width: 40, height: 12, pointAt: throughLuke },
         ],
-        focusId: "luke",
-        connectionIds: new Set(["han", "leia", "obi-wan"]),
-        degree: new Map([
-          ["han", 2],
-          ["leia", 2],
-          ["obi-wan", 1],
-        ]),
-        nameOf: (id) =>
-          ({
-            han: "Han Solo",
-            leia: "Leia Organa",
-            "obi-wan": "Obi-Wan Kenobi",
-          })[id] ?? id,
       }),
     );
     expect(plan.edges).toEqual([
@@ -118,10 +136,36 @@ describe("planLabels", () => {
     ]);
   });
 
+  it("slides a relationship label off another entity's icon", () => {
+    const plan = planLabels(
+      input({
+        ranked: ["han"],
+        icons: [{ id: "chewie", x: 190, y: 140, width: 20, height: 20 }],
+        edges: [
+          {
+            otherId: "han",
+            width: 40,
+            height: 12,
+            pointAt: (t) => ({ x: 200, y: 300 * t }),
+          },
+        ],
+      }),
+    );
+    expect(plan.edges).toEqual([
+      {
+        otherId: "han",
+        t: 0.42,
+        x: 200,
+        y: 126,
+        box: { id: "edge-label", x: 180, y: 120, width: 40, height: 12 },
+      },
+    ]);
+  });
+
   it("leaves out a relationship label that has no clear place on screen", () => {
     const plan = planLabels(
       input({
-        entities: [{ id: "luke", x: 200, y: 100, width: 40, height: 16 }],
+        ranked: ["han"],
         edges: [
           {
             otherId: "han",
@@ -130,8 +174,6 @@ describe("planLabels", () => {
             pointAt: (t) => ({ x: -500 - t, y: 100 }),
           },
         ],
-        focusId: "luke",
-        connectionIds: new Set(["han"]),
       }),
     );
     expect(plan.edges).toEqual([]);

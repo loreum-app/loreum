@@ -64,6 +64,40 @@ describe("theme touches", () => {
     }).toEqual({ padding: "0", borderRadius: "", fontWeight: "normal" });
   });
 
+  it("sets galaxy labels on a Fantasy page in italic, except the upright focus label", () => {
+    renderInTheme(
+      "fantasy",
+      `<div data-slot="galaxy-label" data-kind="entity" id="entity">Tatooine</div>` +
+        `<div data-slot="galaxy-label" data-kind="focus" id="focus">Luke Skywalker</div>`,
+    );
+    expect({
+      entity: style("#entity").fontStyle,
+      focus: style("#focus").fontStyle,
+    }).toEqual({ entity: "italic", focus: "normal" });
+  });
+
+  it("sets galaxy labels on a Console page in spaced capitals, with relationship labels as pills", () => {
+    renderInTheme(
+      "console",
+      `<div data-slot="galaxy-label" data-kind="entity" id="entity">Tatooine</div>` +
+        `<div data-slot="galaxy-label" data-kind="relationship" id="relationship">Son of</div>`,
+    );
+    // The letter spacing is 0.06em at the 10.5px label size.
+    expect({
+      textTransform: style("#entity").textTransform,
+      letterSpacing: style("#entity").letterSpacing,
+    }).toEqual({ textTransform: "uppercase", letterSpacing: "0.63px" });
+    expect({
+      textTransform: style("#relationship").textTransform,
+      borderRadius: style("#relationship").borderRadius,
+      padding: style("#relationship").padding,
+    }).toEqual({
+      textTransform: "uppercase",
+      borderRadius: "999px",
+      padding: "3px 6px",
+    });
+  });
+
   it("gives a Fantasy preview inside a Console page Fantasy's touches", () => {
     renderInTheme(
       "console",

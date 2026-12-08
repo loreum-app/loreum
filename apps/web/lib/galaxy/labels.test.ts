@@ -99,6 +99,17 @@ describe("placeLabels", () => {
     ).toEqual(["b"]);
   });
 
+  it("places a blocked label at its alternative position when that is clear", () => {
+    const pinned = [box("icon", 50, 30, 20, 20)];
+    const below = box("luke", 40, 42, 40, 16);
+    const kept = placeLabels([below], vp, pinned, () => null);
+    expect(kept).toEqual([]);
+    const moved = placeLabels([below], vp, pinned, (label) =>
+      label.id === "luke" ? box("luke", 40, 0, 40, 16) : null,
+    );
+    expect(moved).toEqual([box("luke", 40, 0, 40, 16)]);
+  });
+
   it("hides overlaps between large boxes that span several grid cells", () => {
     const boxes = [
       box("wide", 0, 0, 400, 200),
@@ -140,7 +151,8 @@ describe("placeEdgeLabel", () => {
 
   it("moves to the next stop when the 0.42 stop is also blocked", () => {
     const blocked = [box("a", 300, 292, 1, 16), box("b", 240, 292, 20, 16)];
-    expect(placeEdgeLabel(line, size, blocked, vp)?.x).toBe(332);
+    const spot = placeEdgeLabel(line, size, blocked, vp);
+    expect({ t: spot?.t, x: spot?.x }).toEqual({ t: 0.58, x: 332 });
   });
 
   it("rejects stops that fall outside the viewport", () => {
@@ -151,6 +163,7 @@ describe("placeEdgeLabel", () => {
   it("moves an edge label off a placed node label and returns its box", () => {
     const nodes = placeLabels([box("node", 270, 292, 60, 16)], vp);
     expect(placeEdgeLabel(line, size, nodes, vp)).toEqual({
+      t: 0.34,
       x: 236,
       y: 300,
       box: { id: "edge-label", x: 206, y: 293, width: 60, height: 14 },
@@ -161,6 +174,7 @@ describe("placeEdgeLabel", () => {
     expect(
       placeEdgeLabel(line, size, [box("mid", 300, 292, 40, 16)], vp),
     ).toEqual({
+      t: 0.42,
       x: 268,
       y: 300,
       box: { id: "edge-label", x: 238, y: 293, width: 60, height: 14 },

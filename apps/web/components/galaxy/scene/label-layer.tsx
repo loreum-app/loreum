@@ -9,12 +9,17 @@ import {
   type RefObject,
 } from "react";
 import { Vector3, type Camera } from "three";
-import { pairLabelText } from "@/lib/galaxy/labels";
+import {
+  orderLabelCandidates,
+  pairLabelText,
+  type LabelBox,
+} from "@/lib/galaxy/labels";
 import { focusNeighbors } from "@/lib/galaxy/layout";
 import type { GalaxyModel } from "@/lib/galaxy/model";
 import { sliderSteps } from "@/lib/galaxy/time";
-import { readThemeFont, type SceneTheme } from "@/lib/themes/scene";
+import type { SceneTheme } from "@/lib/themes/scene";
 import { curvePoint } from "./frame-rules";
+import { NODE_EXTENT, RING_EXTENT } from "./node-art";
 import {
   planLabels,
   yearStepFor,
@@ -38,9 +43,17 @@ export interface LabelLayerProps {
 }
 
 type LabelKind = "entity" | "connection" | "hover" | "focus" | "relationship";
+const LABEL_KINDS: readonly LabelKind[] = [
+  "entity",
+  "connection",
+  "hover",
+  "focus",
+  "relationship",
+];
 
 // The halo is the theme's labelHalo, set on the overlay as --galaxy-label-halo.
-// Flat draws labels as pills instead (themes.css, "Theme touches").
+// Flat, Fantasy, and Console restyle labels by data-kind in themes.css
+// ("Theme touches").
 const BASE =
   "absolute left-0 top-0 whitespace-nowrap will-change-transform [text-shadow:0_0_4px_var(--galaxy-label-halo),0_0_2px_var(--galaxy-label-halo),0_0_1px_var(--galaxy-label-halo)]";
 const KIND_CLASS: Record<LabelKind, string> = {
@@ -59,8 +72,16 @@ const PLACEMENT_INTERVAL = 0.15;
 // places and opacities for about this long, so placement keeps rerunning
 // (throttled) until they settle.
 const SETTLE_SECONDS = 1.5;
-// Gap between a node's lower edge and its label, in px.
+// Gap between a node's icon and its label, in px.
 const LABEL_GAP = 4;
+// The focus and hover rings' size relative to their node (node-sprites.tsx),
+// with room for the focus ring's pulse.
+const FOCUS_RING_SCALE = 1.35;
+const HOVER_RING_SCALE = 1.3;
+// How far each icon reaches from its centre, as a share of its node's sprite width.
+const NODE_REACH = NODE_EXTENT;
+const FOCUS_REACH = Math.max(NODE_EXTENT, FOCUS_RING_SCALE * RING_EXTENT);
+const HOVER_REACH = Math.max(NODE_EXTENT, HOVER_RING_SCALE * RING_EXTENT);
 // Smallest change worth a style write, in px and in opacity.
 const MOVE_EPSILON = 0.05;
 const OPACITY_EPSILON = 0.01;
@@ -77,6 +98,11 @@ interface Label {
   x: number;
   y: number;
   opacity: number;
+}
+
+interface EntityLabel extends Label {
+  /** Whether the label sits below or above its node's icon. */
+  side: "below" | "above";
 }
 
 interface EdgeLabel extends Label {
@@ -99,33 +125,59 @@ interface PlacementInputs {
   viewEndVersion: number;
 }
 
+type FontStatus = "unloaded" | "loading" | "loaded";
+
 interface PlacementState {
   inputs: PlacementInputs;
-  /** The theme whose fonts have loaded; labels wait until it is the current one. */
+  /** The theme the label fonts were loaded for, and how far that got. */
   fontsFor: SceneTheme | null;
+  fonts: FontStatus;
+  /** A font load failed, so faces that arrive later trigger a new measurement. */
+  fontsFailed: boolean;
+  /** Set when sizes must be measured again (a late font arrived). */
+  dirty: boolean;
   viewVersion: number;
   lastAt: number;
   settleUntil: number;
 }
 
+/** The ranked label order, kept while its inputs are unchanged. */
+interface RankCache {
+  model: GalaxyModel | null;
+  focusId: string | null;
+  hoveredId: string | null;
+  /** The label-visible entities it was ranked for, in runtime order. */
+  ids: string[];
+  ranked: string[];
+}
+
 /**
- * Entity and relationship labels in a DOM overlay over the canvas. Placement
- * (ranking, measuring, and dropping overlapping labels) reruns when the
- * focus, hover, slider step, visible set, or canvas size changes, at most
- * every 150 ms while the view moves, and once when the user lets go. Each
- * frame only moves the placed labels to their nodes' projected positions.
- * Relationship labels show only for the focused entity, read from its side.
+ * Entity and relationship labels in a DOM overlay over the canvas. Labels
+ * never cover a node's icon or the focus ring: each goes below its node, or
+ * above it when that is blocked, or is hidden. Placement (ranking, measuring,
+ * and dropping overlapping labels) reruns when the focus, hover, slider step,
+ * visible set, or canvas size changes, at most every 150 ms while the view
+ * moves, and once when the user lets go. Each frame only moves the placed
+ * labels to their nodes' projected positions. Relationship labels show only
+ * for the focused entity, read from its side.
  */
 export function LabelLayer(props: LabelLayerProps): null {
-  const { scene, runtime, container } = props;
+  const { runtime, container } = props;
   const latest = useRef(props);
   useLayoutEffect(() => {
     latest.current = props;
   });
 
-  const labels = useRef(new Map<string, Label>());
+  const labels = useRef(new Map<string, EntityLabel>());
   const edgeLabels = useRef<EdgeLabel[]>([]);
   const sizes = useRef(new Map<string, { width: number; height: number }>());
+  const rankCache = useRef<RankCache>({
+    model: null,
+    focusId: null,
+    hoveredId: null,
+    ids: [],
+    ranked: [],
+  });
   const placement = useRef<PlacementState>({
     inputs: {
       model: null,
@@ -140,39 +192,37 @@ export function LabelLayer(props: LabelLayerProps): null {
       viewEndVersion: 0,
     },
     fontsFor: null,
+    fonts: "unloaded",
+    fontsFailed: false,
+    dirty: false,
     viewVersion: 0,
     lastAt: Number.NEGATIVE_INFINITY,
     settleUntil: 0,
   });
-  const scratch = useMemo(
-    () => ({ point: new Vector3(), curve: new Float32Array(3) }),
+  const scratch = useMemo<Scratch>(
+    () => ({
+      point: new Vector3(),
+      rim: new Vector3(),
+      right: new Vector3(),
+      curve: new Float32Array(3),
+      icon: { x: 0, y: 0, radius: 0 },
+    }),
     [],
   );
 
-  // Fonts load lazily (preload: false), so labels are measured only once
-  // the theme's faces are in. A failed load still shows labels, measured in
-  // the fallback face.
+  // After a failed font load, a face that arrives later changes label sizes,
+  // so they are measured again.
   useEffect(() => {
-    let cancelled = false;
-    const body = readThemeFont("body");
-    const display = readThemeFont("display");
-    Promise.all([
-      document.fonts.load(`500 12px ${body}`),
-      document.fonts.load(`600 12px ${body}`),
-      document.fonts.load(`${scene.labelWeight} 15px ${display}`),
-    ])
-      .catch((error: unknown) => {
-        console.warn("Galaxy label fonts did not load:", error);
-      })
-      .then(() => {
-        if (cancelled) return;
-        sizes.current.clear();
-        placement.current.fontsFor = scene;
-      });
-    return () => {
-      cancelled = true;
+    const status = placement.current;
+    const measureAgain = () => {
+      if (!status.fontsFailed) return;
+      sizes.current.clear();
+      status.dirty = true;
     };
-  }, [scene]);
+    document.fonts.addEventListener("loadingdone", measureAgain);
+    return () =>
+      document.fonts.removeEventListener("loadingdone", measureAgain);
+  }, []);
 
   // Removes every label element when the layer unmounts.
   useEffect(() => {
@@ -195,10 +245,13 @@ export function LabelLayer(props: LabelLayerProps): null {
     const root = container.current;
     const current = latest.current;
     const status = placement.current;
-    if (!root || status.fontsFor !== current.scene) {
+    if (!root) return;
+    if (status.fontsFor !== current.scene) {
       hideAll(labels.current, edgeLabels.current);
-      return;
+      loadLabelFonts(root, current.scene, status, sizes.current);
     }
+    if (status.fonts !== "loaded") return;
+
     const { camera, size } = state;
     const now = state.clock.elapsedTime;
     camera.updateMatrixWorld();
@@ -206,13 +259,16 @@ export function LabelLayer(props: LabelLayerProps): null {
     const inputs = status.inputs;
     const hoveredId = current.locateId ?? current.hoverId;
     const yearStep = yearStepFor(current.year, yearStepSize);
-    const changed =
-      inputs.model !== current.model ||
-      inputs.visibleIds !== current.visibleIds ||
-      inputs.matchIds !== current.matchIds ||
+    const moved =
       inputs.focusId !== current.focusId ||
       inputs.hoveredId !== hoveredId ||
       inputs.yearStep !== yearStep ||
+      inputs.visibleIds !== current.visibleIds ||
+      inputs.matchIds !== current.matchIds ||
+      inputs.model !== current.model;
+    const changed =
+      moved ||
+      status.dirty ||
       inputs.width !== size.width ||
       inputs.height !== size.height ||
       inputs.scene !== current.scene ||
@@ -220,17 +276,9 @@ export function LabelLayer(props: LabelLayerProps): null {
     const viewMoved = status.viewVersion !== runtime.viewVersion;
     const due = now - status.lastAt >= PLACEMENT_INTERVAL;
 
+    if (moved) status.settleUntil = now + SETTLE_SECONDS;
     if (changed) {
-      if (
-        inputs.focusId !== current.focusId ||
-        inputs.hoveredId !== hoveredId ||
-        inputs.yearStep !== yearStep ||
-        inputs.visibleIds !== current.visibleIds ||
-        inputs.matchIds !== current.matchIds ||
-        inputs.model !== current.model
-      ) {
-        status.settleUntil = now + SETTLE_SECONDS;
-      }
+      status.dirty = false;
       inputs.model = current.model;
       inputs.visibleIds = current.visibleIds;
       inputs.matchIds = current.matchIds;
@@ -254,10 +302,19 @@ export function LabelLayer(props: LabelLayerProps): null {
         labels.current,
         edgeLabels.current,
         sizes.current,
+        rankCache.current,
         scratch,
       );
     }
-    follow(current, camera, size, labels.current, edgeLabels.current, scratch);
+    follow(
+      current,
+      hoveredId,
+      camera,
+      size,
+      labels.current,
+      edgeLabels.current,
+      scratch,
+    );
   });
 
   return null;
@@ -265,12 +322,61 @@ export function LabelLayer(props: LabelLayerProps): null {
 
 interface Scratch {
   point: Vector3;
+  rim: Vector3;
+  right: Vector3;
   curve: Float32Array;
+  /** A node's projected centre and drawn radius, in px. */
+  icon: { x: number; y: number; radius: number };
 }
 
 interface ScreenSize {
   width: number;
   height: number;
+}
+
+/**
+ * Loads every face the labels use for this theme, read from probe labels of
+ * each kind so theme touches (Console's mono, Fantasy's italic) are covered,
+ * then clears the size cache. Fonts load lazily (preload: false), so labels
+ * are measured only once this finishes. A failed load still shows labels in
+ * the fallback face; the loadingdone listener measures them again if the
+ * face arrives later.
+ */
+function loadLabelFonts(
+  root: HTMLDivElement,
+  scene: SceneTheme,
+  status: PlacementState,
+  sizes: Map<string, { width: number; height: number }>,
+): void {
+  status.fontsFor = scene;
+  status.fonts = "loading";
+  status.fontsFailed = false;
+  const probes = LABEL_KINDS.map((kind) => {
+    const probe = createLabel(root);
+    applyKind(probe, kind, scene);
+    probe.element.textContent = "Ag";
+    probe.element.style.display = "";
+    probe.element.style.visibility = "hidden";
+    return probe.element;
+  });
+  const fonts = new Set(
+    probes.map((probe) => {
+      const style = getComputedStyle(probe);
+      return `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    }),
+  );
+  for (const probe of probes) probe.remove();
+  Promise.all([...fonts].map((font) => document.fonts.load(font)))
+    .catch((error: unknown) => {
+      console.warn("Galaxy label fonts did not load:", error);
+      if (status.fontsFor === scene) status.fontsFailed = true;
+    })
+    .then(() => {
+      if (status.fontsFor !== scene) return;
+      sizes.clear();
+      status.fonts = "loaded";
+      status.dirty = true;
+    });
 }
 
 function labelVisible(node: NodeRuntime | undefined): node is NodeRuntime {
@@ -279,29 +385,52 @@ function labelVisible(node: NodeRuntime | undefined): node is NodeRuntime {
   );
 }
 
+/** How far a node's icon, with its ring if it has one, reaches from its centre. */
+function iconReach(
+  id: string,
+  focusId: string | null,
+  hoveredId: string | null,
+): number {
+  return id === focusId
+    ? FOCUS_REACH
+    : id === hoveredId
+      ? HOVER_REACH
+      : NODE_REACH;
+}
+
 /**
- * Projects the point just below a node, where its label's top edge goes.
- * Returns false when the point is behind the camera or past the far plane.
+ * Projects a node's icon (its ring, when it has one) to the screen, writing
+ * its centre and radius in px to scratch.icon. `reach` is the icon's radius
+ * as a share of the sprite's width. Returns false when the node is behind
+ * the camera or past the far plane.
  */
-function projectAnchor(
+function projectIcon(
   node: NodeRuntime,
+  reach: number,
   camera: Camera,
   size: ScreenSize,
-  out: Vector3,
+  scratch: Scratch,
 ): boolean {
-  out.copy(node.sprite.position);
-  out.y -= node.sprite.scale.x * 0.52;
-  out.project(camera);
-  if (out.z < -1 || out.z > 1) return false;
-  out.set(
-    ((out.x + 1) / 2) * size.width,
-    ((1 - out.y) / 2) * size.height + LABEL_GAP,
-    out.z,
+  const centre = scratch.point.copy(node.sprite.position).project(camera);
+  if (centre.z < -1 || centre.z > 1) return false;
+  scratch.right.setFromMatrixColumn(camera.matrixWorld, 0);
+  const rim = scratch.rim
+    .copy(scratch.right)
+    .multiplyScalar(node.sprite.scale.x * reach)
+    .add(node.sprite.position)
+    .project(camera);
+  const x = ((centre.x + 1) / 2) * size.width;
+  const y = ((1 - centre.y) / 2) * size.height;
+  scratch.icon.x = x;
+  scratch.icon.y = y;
+  scratch.icon.radius = Math.hypot(
+    ((rim.x + 1) / 2) * size.width - x,
+    ((1 - rim.y) / 2) * size.height - y,
   );
   return true;
 }
 
-/** Projects the point at `t` along the curve from node a to node b. */
+/** Projects the point at `t` along the curve from node a to node b into scratch.point. */
 function projectCurve(
   a: NodeRuntime,
   b: NodeRuntime,
@@ -339,6 +468,14 @@ function createLabel(root: HTMLDivElement): Label {
   };
 }
 
+function applyKind(label: Label, kind: LabelKind, scene: SceneTheme): void {
+  label.element.className = KIND_CLASS[kind];
+  label.element.dataset.kind = kind;
+  label.element.style.fontWeight =
+    kind === "focus" ? String(scene.labelWeight) : "";
+  label.kind = kind;
+}
+
 /** Writes a label's text and kind; returns true when its size is not cached yet. */
 function prepare(
   label: Label,
@@ -351,13 +488,7 @@ function prepare(
     label.element.textContent = text;
     label.text = text;
   }
-  if (label.kind !== kind) {
-    label.element.className = KIND_CLASS[kind];
-    label.element.dataset.kind = kind;
-    label.element.style.fontWeight =
-      kind === "focus" ? String(scene.labelWeight) : "";
-    label.kind = kind;
-  }
+  if (label.kind !== kind) applyKind(label, kind, scene);
   const cached = sizes.get(sizeKey(kind, text));
   if (cached) {
     label.width = cached.width;
@@ -403,9 +534,49 @@ function hide(label: Label): void {
   label.opacity = Number.NaN;
 }
 
-function hideAll(labels: Map<string, Label>, edges: EdgeLabel[]): void {
+function hideAll(labels: Map<string, EntityLabel>, edges: EdgeLabel[]): void {
   for (const label of labels.values()) if (label.shown) hide(label);
   for (const label of edges) if (label.shown) hide(label);
+}
+
+function sameIds(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+/**
+ * The label-visible entities in rank order, reused until the model, focus,
+ * hover, or set of label-visible entities changes.
+ */
+function rankedIds(
+  cache: RankCache,
+  model: GalaxyModel,
+  focusId: string | null,
+  hoveredId: string | null,
+  ids: string[],
+  connectionIds: Set<string>,
+): string[] {
+  if (
+    cache.model === model &&
+    cache.focusId === focusId &&
+    cache.hoveredId === hoveredId &&
+    sameIds(cache.ids, ids)
+  ) {
+    return cache.ranked;
+  }
+  cache.model = model;
+  cache.focusId = focusId;
+  cache.hoveredId = hoveredId;
+  cache.ids = ids;
+  cache.ranked = orderLabelCandidates(ids, {
+    focusId,
+    connectionIds,
+    hoverId: hoveredId,
+    degree: model.degree,
+    nameOf: (id) => model.byId.get(id)?.name ?? id,
+  });
+  return cache.ranked;
 }
 
 /**
@@ -419,9 +590,10 @@ function place(
   hoveredId: string | null,
   camera: Camera,
   size: ScreenSize,
-  labels: Map<string, Label>,
+  labels: Map<string, EntityLabel>,
   edges: EdgeLabel[],
   sizes: Map<string, { width: number; height: number }>,
+  rankCache: RankCache,
   scratch: Scratch,
 ): void {
   const { model, focusId, year, scene, runtime } = props;
@@ -430,15 +602,27 @@ function place(
     focusId === null ? null : focusNeighbors(model, focusId, year);
   const connectionIds = new Set(neighbors?.keys());
 
-  // Entity labels.
+  // Entity labels and the icons they must not cover.
+  const visible: string[] = [];
   const anchors: EntityLabelCandidate[] = [];
+  const icons: LabelBox[] = [];
   const toMeasure: Label[] = [];
   for (const [id, node] of nodes) {
     if (!labelVisible(node)) continue;
-    if (!projectAnchor(node, camera, size, scratch.point)) continue;
+    visible.push(id);
+    const reach = iconReach(id, focusId, hoveredId);
+    if (!projectIcon(node, reach, camera, size, scratch)) continue;
+    const { x, y, radius } = scratch.icon;
+    icons.push({
+      id,
+      x: x - radius,
+      y: y - radius,
+      width: radius * 2,
+      height: radius * 2,
+    });
     let label = labels.get(id);
     if (!label) {
-      label = createLabel(root);
+      label = { ...createLabel(root), side: "below" };
       labels.set(id, label);
     }
     const kind: LabelKind =
@@ -453,8 +637,9 @@ function place(
     if (prepare(label, name, kind, scene, sizes)) toMeasure.push(label);
     anchors.push({
       id,
-      x: scratch.point.x,
-      y: scratch.point.y,
+      x,
+      below: y + radius + LABEL_GAP,
+      above: y - radius - LABEL_GAP,
       width: 0,
       height: 0,
     });
@@ -469,13 +654,13 @@ function place(
 
   // Relationship labels for the focus's connections, read from its side.
   const focusNode = focusId === null ? undefined : nodes.get(focusId);
-  const edgeTexts: { otherId: string; label: EdgeLabel }[] = [];
+  const edgeCandidates: { otherId: string; label: EdgeLabel }[] = [];
   if (focusId !== null && neighbors && labelVisible(focusNode)) {
     for (const otherId of neighbors.keys()) {
       if (!labelVisible(nodes.get(otherId))) continue;
       const text = pairLabelText(model, focusId, otherId, year);
       if (text === null) continue;
-      const label = (edges[edgeTexts.length] ??= {
+      const label = (edges[edgeCandidates.length] ??= {
         ...createLabel(root),
         otherId,
         t: 0.5,
@@ -484,7 +669,7 @@ function place(
       if (prepare(label, text, "relationship", scene, sizes)) {
         toMeasure.push(label);
       }
-      edgeTexts.push({ otherId, label });
+      edgeCandidates.push({ otherId, label });
     }
   }
 
@@ -498,7 +683,16 @@ function place(
   }
   const plan = planLabels({
     entities: anchors,
-    edges: edgeTexts.map(({ otherId, label }): EdgeLabelCandidate => ({
+    ranked: rankedIds(
+      rankCache,
+      model,
+      focusId,
+      hoveredId,
+      visible,
+      connectionIds,
+    ),
+    icons,
+    edges: edgeCandidates.map(({ otherId, label }): EdgeLabelCandidate => ({
       otherId,
       width: label.width,
       height: label.height,
@@ -511,23 +705,24 @@ function place(
         return { x: scratch.point.x, y: scratch.point.y };
       },
     })),
-    focusId,
-    hoverId: hoveredId,
-    connectionIds,
-    degree: model.degree,
-    nameOf: (id) => model.byId.get(id)?.name ?? id,
     viewport: size,
   });
 
-  const shownIds = new Set(plan.entities.map((box) => box.id));
+  const sides = new Map(plan.entities.map((placed) => [placed.id, placed]));
   for (const [id, label] of labels) {
-    if (shownIds.has(id)) show(label);
-    else hide(label);
+    const placed = sides.get(id);
+    if (placed) {
+      label.side = placed.side;
+      show(label);
+    } else {
+      hide(label);
+    }
   }
   const placedEdges = new Map(plan.edges.map((edge) => [edge.otherId, edge]));
   for (let i = 0; i < edges.length; i++) {
     const label = edges[i]!;
-    const spot = i < edgeTexts.length ? placedEdges.get(label.otherId) : null;
+    const spot =
+      i < edgeCandidates.length ? placedEdges.get(label.otherId) : null;
     if (spot) {
       label.t = spot.t;
       show(label);
@@ -540,32 +735,42 @@ function place(
 /** Moves each shown label to its node's (or its line's) current position on screen. */
 function follow(
   props: LabelLayerProps,
+  hoveredId: string | null,
   camera: Camera,
   size: ScreenSize,
-  labels: Map<string, Label>,
+  labels: Map<string, EntityLabel>,
   edges: EdgeLabel[],
   scratch: Scratch,
 ): void {
+  const { focusId } = props;
   const nodes = props.runtime.nodes;
   for (const [id, label] of labels) {
     if (!label.shown) continue;
     const node = nodes.get(id);
     if (
       !labelVisible(node) ||
-      !projectAnchor(node, camera, size, scratch.point)
+      !projectIcon(
+        node,
+        iconReach(id, focusId, hoveredId),
+        camera,
+        size,
+        scratch,
+      )
     ) {
       hide(label);
       continue;
     }
+    const { x, y, radius } = scratch.icon;
     write(
       label,
-      scratch.point.x - label.width / 2,
-      scratch.point.y,
+      x - label.width / 2,
+      label.side === "below"
+        ? y + radius + LABEL_GAP
+        : y - radius - LABEL_GAP - label.height,
       Math.min(1, node.opacity * 1.1),
     );
   }
-  const focusNode =
-    props.focusId === null ? undefined : nodes.get(props.focusId);
+  const focusNode = focusId === null ? undefined : nodes.get(focusId);
   for (const label of edges) {
     if (!label.shown) continue;
     const other = nodes.get(label.otherId);

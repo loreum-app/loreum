@@ -172,7 +172,7 @@ const SCENE_VALUES: Record<
       signal: "#eef0f3",
       labelHalo: "rgb(26 29 35 / 95%)",
       bloom: 0,
-      extras: [{ kind: "flatgrid", color: "#eef0f3", opacity: 0.06 }],
+      extras: [{ kind: "flatgrid", color: "#eef0f3", opacity: 0.03 }],
       labelWeight: 700,
       nodeArtwork: "flat",
     },

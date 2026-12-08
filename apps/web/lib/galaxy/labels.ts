@@ -128,22 +128,32 @@ class BoxGrid {
 
 /**
  * Places boxes greedily in the given order and drops any box that overlaps an
- * earlier one or lies wholly outside the viewport. `placed` holds boxes that
- * already claim space; they are never returned. Returns the kept boxes in
- * input order.
+ * earlier one or lies wholly outside the viewport. When a box is blocked and
+ * `alternative` gives another box for it (a second anchor, for example), that
+ * box is tried before the label is dropped. `placed` holds boxes that already
+ * claim space, such as node icons; they are never returned. Returns the kept
+ * boxes, each at the position it was kept at, in input order.
  */
 export function placeLabels(
   ordered: LabelBox[],
   viewport: Viewport,
   placed: LabelBox[] = [],
+  alternative: (box: LabelBox) => LabelBox | null = () => null,
 ): LabelBox[] {
   const grid = new BoxGrid(viewport);
   for (const box of placed) grid.add(box);
+  const fits = (box: LabelBox) =>
+    intersectsViewport(box, viewport) && !grid.hits(box);
   const kept: LabelBox[] = [];
   for (const box of ordered) {
-    if (!intersectsViewport(box, viewport) || grid.hits(box)) continue;
-    grid.add(box);
-    kept.push(box);
+    let chosen: LabelBox | null = box;
+    if (!fits(box)) {
+      const other = alternative(box);
+      chosen = other && fits(other) ? other : null;
+    }
+    if (!chosen) continue;
+    grid.add(chosen);
+    kept.push(chosen);
   }
   return kept;
 }
@@ -151,8 +161,8 @@ export function placeLabels(
 /**
  * Finds the first stop along a relationship line where a label of the given
  * size, centered on that point, clears every placed box and touches the
- * viewport. Returns the center and the placed box, or null when no stop is
- * clear. Call it after the node labels are placed, then append the returned
+ * viewport. Returns the stop chosen (t), its center, and the placed box, or
+ * null when no stop is clear. Call it after the node labels are placed, then append the returned
  * box to `placed` before the next edge label so edge labels avoid each other
  * and the node labels.
  */
@@ -161,7 +171,7 @@ export function placeEdgeLabel(
   size: { width: number; height: number },
   placed: LabelBox[],
   viewport: Viewport,
-): { x: number; y: number; box: LabelBox } | null {
+): { t: number; x: number; y: number; box: LabelBox } | null {
   for (const t of EDGE_LABEL_STOPS) {
     const center = pointAt(t);
     const box: LabelBox = {
@@ -175,7 +185,7 @@ export function placeEdgeLabel(
       intersectsViewport(box, viewport) &&
       !placed.some((other) => overlaps(box, other))
     ) {
-      return { ...center, box };
+      return { t, x: center.x, y: center.y, box };
     }
   }
   return null;
