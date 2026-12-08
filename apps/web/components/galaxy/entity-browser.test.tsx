@@ -345,7 +345,7 @@ describe("EntityBrowser", () => {
   });
 
   it("shows the Steps from focus slider only in worlds above the scene limit", () => {
-    const { dispatch } = renderBrowser({ payload: generatedWorld(501) });
+    const { dispatch } = renderBrowser({ payload: generatedWorld(301) });
     // Base UI hides the thumb in jsdom, which has no layout, so the slider is
     // found by its label rather than its role.
     const depth = screen.getByLabelText("Steps from focus");
@@ -364,7 +364,7 @@ describe("EntityBrowser", () => {
   });
 
   it("leaves out the Steps from focus slider in a world at the scene limit", () => {
-    renderBrowser({ payload: generatedWorld(500) });
+    renderBrowser({ payload: generatedWorld(300) });
     expect(screen.queryByLabelText("Steps from focus")).not.toBeInTheDocument();
   });
   it("keeps the expanded cards while the year moves with Connected now on", () => {

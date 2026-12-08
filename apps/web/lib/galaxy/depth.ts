@@ -4,8 +4,39 @@ import { otherEnd, type GalaxyModel } from "./model";
 /** Steps out from the focused entity to show; "all" is its whole connected component. */
 export type GalaxyDepth = 1 | 2 | 3 | "all";
 
-/** Largest world the scene draws in full; Task 20 tunes it. */
-export const GALAXY_SCENE_LIMIT = 500;
+/*
+ * Tuned on the enlarged Star Wars test world (789 entities, 1,591
+ * relationships; apps/api/scripts/galaxy-stress-world.ts, seed 7) in the
+ * production build on Chromium 158, desktop window 1440 x 900 at DPR 1,
+ * WebGL renderer "ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 Direct3D11)". The
+ * GPU is far above a mid-range laptop's, so the CPU was throttled 2x to
+ * stand in for a mid-range laptop and 4x for a phone. Frames per second
+ * with nothing focused, the camera turning (sphere / disc):
+ *
+ *   drawn   workspace 2x   wiki 2x    workspace 4x   wiki 4x
+ *   300     79 / 76        53 / 49    35 / 34        23 / 24
+ *   500     61 / 61        43 / 45    26 / 25        17 / 18
+ *   600     57 / 56        42 / 34
+ *   700     38 / 44        37 / 38    19 / 20        15 / 16
+ *   789     41 / 38        36 / 37    19 / 19        16 / 15
+ *
+ * Unthrottled, every case held 77 fps or more. Focused on the largest hub
+ * (58 relationships), its two-step neighborhood draws 354 entities and holds
+ * 86 to 98 fps at 2x (71 on the wiki) and 46 at 4x (28 to 31 on the wiki);
+ * three steps reach about 700. Labels stay readable at 300, with about 40
+ * placed in the overview; at 789 the middle of the overview is a mass of
+ * icons.
+ *
+ * The laptop target of 50 fps holds to 500 in the workspace, and the scene
+ * limit is 60% of that for phones. The phone figures are estimates from the
+ * 4x throttle; measurements on real phones are still to be taken. The wiki
+ * runs slower than the workspace at every size because its page holds the
+ * full relationship list after the map.
+ */
+
+/** Largest world the scene draws in full. */
+export const GALAXY_SCENE_LIMIT = 300;
+/** Two steps keep the largest hub's neighborhood near the limit, where a focused scene still holds the target. */
 export const GALAXY_DEFAULT_DEPTH: GalaxyDepth = 2;
 
 /**
