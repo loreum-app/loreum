@@ -1,11 +1,17 @@
-import { act, render, renderHook, screen } from "@testing-library/react";
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { Component, type ReactNode } from "react";
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runLayoutRequest } from "@/lib/galaxy/force-layout";
 import {
   layoutSignature,
-  runLayoutRequest,
   type LayoutRequest,
   type LayoutResponse,
   type Vec3,
@@ -14,8 +20,9 @@ import { buildGalaxyModel } from "@/lib/galaxy/model";
 import { galaxyFixture } from "@/lib/galaxy/test-fixtures";
 import { useGalaxyLayout } from "./use-galaxy-layout";
 
-vi.mock("@/lib/galaxy/layout", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/galaxy/layout")>();
+vi.mock("@/lib/galaxy/force-layout", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/lib/galaxy/force-layout")>();
   return { ...actual, runLayoutRequest: vi.fn(actual.runLayoutRequest) };
 });
 
@@ -58,6 +65,20 @@ const model = buildGalaxyModel(base);
 const grown = buildGalaxyModel(
   galaxyFixture({
     entities: [...base.entities, { ...base.entities[0]!, id: "yoda" }],
+  }),
+);
+// Padmé and Tatooine become connected: a new pair, with no new entity.
+const newPair = buildGalaxyModel(
+  galaxyFixture({
+    relationships: [
+      ...base.relationships,
+      {
+        ...base.relationships[0]!,
+        id: "r8",
+        sourceEntityId: "padme",
+        targetEntityId: "tatooine",
+      },
+    ],
   }),
 );
 const signature = layoutSignature(model);
@@ -208,7 +229,7 @@ describe("useGalaxyLayout", () => {
     });
   });
 
-  it("returns no stale layout when the world changes while mounted, and lays it out again", () => {
+  it("keeps returning the shown positions while a newly connected pair is laid out, then the new layout", () => {
     const { result, rerender } = renderHook(
       ({ world }) => useGalaxyLayout(world, WORKSPACE),
       { initialProps: { world: model } },
@@ -216,17 +237,90 @@ describe("useGalaxyLayout", () => {
     act(() => startedWorker().reply(positions));
     expect(result.current).toEqual(new Map(positions));
 
-    rerender({ world: grown });
+    rerender({ world: newPair });
 
-    expect(result.current).toBeNull();
+    expect(result.current).toEqual(new Map(positions));
     expect(FakeWorker.instances).toHaveLength(2);
     const second = FakeWorker.instances[1]!;
     expect(second.posted).toEqual([
-      { ids: [...ids, "yoda"], links, seed: 7, warmStart: positions },
+      {
+        ids,
+        links: [...links, ["padme", "tatooine"]],
+        seed: 7,
+        warmStart: positions,
+      },
     ]);
-    const relaid: [string, Vec3][] = [...positions, ["yoda", [0, -40, 300]]];
+    const relaid: [string, Vec3][] = [
+      ["anakin", [1, 2, 3]],
+      ["luke", [4, 5, 6]],
+      ["leia", [7, 8, 9]],
+      ["padme", [10, 11, 12]],
+      ["rebels", [13, 14, 15]],
+      ["tatooine", [12, 13, 14]],
+    ];
     act(() => second.reply(relaid));
     expect(result.current).toEqual(new Map(relaid));
+  });
+
+  it("starts a new entity beside its connection while the grown world is laid out", () => {
+    const withYoda = buildGalaxyModel(
+      galaxyFixture({
+        entities: [...base.entities, { ...base.entities[0]!, id: "yoda" }],
+        relationships: [
+          ...base.relationships,
+          {
+            ...base.relationships[0]!,
+            id: "r8",
+            sourceEntityId: "yoda",
+            targetEntityId: "tatooine",
+          },
+        ],
+      }),
+    );
+    const { result, rerender } = renderHook(
+      ({ world }) => useGalaxyLayout(world, WORKSPACE),
+      { initialProps: { world: model } },
+    );
+    act(() =>
+      startedWorker().reply([
+        ["anakin", [1, 2, 3]],
+        ["luke", [4, 5, 6]],
+        ["leia", [7, 8, 9]],
+        ["padme", [10, 11, 12]],
+        ["rebels", [13, 14, 15]],
+        ["tatooine", [0, 0, 200]],
+      ]),
+    );
+
+    rerender({ world: withYoda });
+
+    // One link length (95) outward from Tatooine, its only connection.
+    expect(result.current).toEqual(
+      new Map<string, Vec3>([
+        ["anakin", [1, 2, 3]],
+        ["luke", [4, 5, 6]],
+        ["leia", [7, 8, 9]],
+        ["padme", [10, 11, 12]],
+        ["rebels", [13, 14, 15]],
+        ["tatooine", [0, 0, 200]],
+        ["yoda", [0, 0, 295]],
+      ]),
+    );
+  });
+
+  it("returns no layout for another world until that world is laid out", () => {
+    const { result, rerender } = renderHook(
+      ({ worldSlug }) =>
+        useGalaxyLayout(model, { audience: "workspace", worldSlug }),
+      { initialProps: { worldSlug: "star-wars" } },
+    );
+    act(() => startedWorker().reply(positions));
+
+    rerender({ worldSlug: "dune" });
+
+    expect(result.current).toBeNull();
+    const second = FakeWorker.instances[1]!;
+    expect(second.posted).toEqual([{ ids, links, seed: 7, warmStart: null }]);
   });
 
   it("keeps the running worker when a refetch leaves the entities and connections unchanged", () => {
@@ -267,10 +361,10 @@ describe("useGalaxyLayout", () => {
     expect(startedWorker().terminated).toBe(true);
   });
 
-  it("lays the world out on the page when the worker fails", () => {
+  it("lays the world out on the page when the worker fails", async () => {
     const { result } = renderHook(() => useGalaxyLayout(model, WORKSPACE));
     act(() => startedWorker().fail("out of memory"));
-    expectFiniteLayoutOf(result.current);
+    await waitFor(() => expectFiniteLayoutOf(result.current));
     expect(startedWorker().terminated).toBe(true);
     expect(storedLayout()).toEqual({
       signature,
@@ -279,7 +373,7 @@ describe("useGalaxyLayout", () => {
     });
   });
 
-  it("lays the world out on the page when no worker can start", () => {
+  it("lays the world out on the page when no worker can start", async () => {
     vi.stubGlobal(
       "Worker",
       class {
@@ -289,10 +383,10 @@ describe("useGalaxyLayout", () => {
       },
     );
     const { result } = renderHook(() => useGalaxyLayout(model, WORKSPACE));
-    expectFiniteLayoutOf(result.current);
+    await waitFor(() => expectFiniteLayoutOf(result.current));
   });
 
-  it("reports the failure to the nearest error boundary when the page cannot lay the world out either", () => {
+  it("reports the failure to the nearest error boundary when the page cannot lay the world out either", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.mocked(runLayoutRequest).mockImplementationOnce(() => {
       throw new Error("out of memory");
@@ -303,6 +397,8 @@ describe("useGalaxyLayout", () => {
       </Boundary>,
     );
     act(() => startedWorker().fail("out of memory"));
-    expect(screen.getByText("The galaxy layout failed")).toBeInTheDocument();
+    expect(
+      await screen.findByText("The galaxy layout failed"),
+    ).toBeInTheDocument();
   });
 });

@@ -1,6 +1,15 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { GalaxySceneProps } from "./scene/galaxy-scene";
+import type { LayoutResponse, Vec3 } from "@/lib/galaxy/layout";
 import { galaxyFixture } from "@/lib/galaxy/test-fixtures";
 import { GalaxyView, type GalaxyViewProps } from "./galaxy-view";
 import { readableText } from "./test-helpers";
@@ -10,30 +19,57 @@ const { detectWebGL } = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/galaxy/webgl", () => ({ detectWebGL }));
 
+// Counts the scene's mounts and unmounts and keeps the homes it was given,
+// since an unmount would destroy the real scene's WebGL context.
+const { sceneLife } = vi.hoisted(() => ({
+  sceneLife: {
+    mounts: 0,
+    unmounts: 0,
+    homes: [] as Map<string, [number, number, number]>[],
+  },
+}));
+
 // The real scene needs WebGL, which jsdom lacks. The stub shows the focus and
 // lets a test pick an entity or report a lost context, as the scene would.
-vi.mock("./scene/galaxy-scene", () => ({
-  GalaxyScene: (props: GalaxySceneProps) => (
-    <div
-      data-testid="galaxy-scene"
-      data-focus={props.focusId ?? ""}
-      data-arrangement={props.arrangement}
-      data-face-view-request={props.faceViewRequest}
-      data-year={props.year}
-      data-match={props.matchIds ? [...props.matchIds].sort().join(" ") : ""}
-    >
-      <button type="button" onClick={() => props.onPick("anakin")}>
-        Pick Anakin
-      </button>
-      <button type="button" onClick={() => props.onPick("luke")}>
-        Pick Luke
-      </button>
-      <button type="button" onClick={() => props.onContextLost()}>
-        Lose the WebGL context
-      </button>
-    </div>
-  ),
-}));
+vi.mock("./scene/galaxy-scene", async () => {
+  const { useEffect } = await import("react");
+  function SceneLife({ home }: { home: GalaxySceneProps["home"] }) {
+    useEffect(() => {
+      sceneLife.mounts += 1;
+      return () => {
+        sceneLife.unmounts += 1;
+      };
+    }, []);
+    useEffect(() => {
+      sceneLife.homes.push(home);
+    }, [home]);
+    return null;
+  }
+  return { GalaxyScene: StubScene, SceneLife };
+  function StubScene(props: GalaxySceneProps) {
+    return (
+      <div
+        data-testid="galaxy-scene"
+        data-focus={props.focusId ?? ""}
+        data-arrangement={props.arrangement}
+        data-face-view-request={props.faceViewRequest}
+        data-year={props.year}
+        data-match={props.matchIds ? [...props.matchIds].sort().join(" ") : ""}
+      >
+        <button type="button" onClick={() => props.onPick("anakin")}>
+          Pick Anakin
+        </button>
+        <button type="button" onClick={() => props.onPick("luke")}>
+          Pick Luke
+        </button>
+        <button type="button" onClick={() => props.onContextLost()}>
+          Lose the WebGL context
+        </button>
+        <SceneLife home={props.home} />
+      </div>
+    );
+  }
+});
 
 // Counts how often the entity browser's cards work out their active
 // relationships, which each card does once per render.
@@ -69,7 +105,16 @@ const props: GalaxyViewProps = {
   list: <p>The list</p>,
 };
 
+// The map's interface is a dynamic chunk. Loading it once up front keeps
+// the first test's wait from including the cold import.
+beforeAll(async () => {
+  await import("./galaxy-stage");
+});
+
 beforeEach(() => {
+  sceneLife.mounts = 0;
+  sceneLife.unmounts = 0;
+  sceneLife.homes = [];
   mobile = false;
   installMatchMedia();
   detectWebGL.mockReturnValue(true);
@@ -84,7 +129,24 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
+
+// The layout worker is the boundary for the scene's homes: each test that
+// installs it answers with positions of its own.
+class FakeWorker {
+  static instances: FakeWorker[] = [];
+  onmessage: ((event: MessageEvent<LayoutResponse>) => void) | null = null;
+  onerror: ((event: ErrorEvent) => void) | null = null;
+  constructor() {
+    FakeWorker.instances.push(this);
+  }
+  postMessage() {}
+  terminate() {}
+  reply(positions: [string, Vec3][]) {
+    this.onmessage?.(new MessageEvent("message", { data: { positions } }));
+  }
+}
 
 // Base UI hides the slider thumb until it can measure the track, which jsdom
 // never lays out, and a hidden element has no accessible name. The slider is
@@ -286,6 +348,65 @@ describe("GalaxyView", () => {
     const legend = await screen.findByRole("region", { name: "Legend" });
     expect(legendItems(legend)).toEqual(LEGEND_ITEMS);
     expect(readableText(legend)).not.toContain("search");
+  });
+
+  it("keeps the scene mounted after a save connects a new pair, and moves the entities to the new layout", async () => {
+    FakeWorker.instances = [];
+    vi.stubGlobal("Worker", FakeWorker);
+    const shownPositions: [string, Vec3][] = [
+      ["anakin", [1, 2, 3]],
+      ["luke", [4, 5, 6]],
+      ["leia", [7, 8, 9]],
+      ["padme", [10, 11, 12]],
+      ["rebels", [13, 14, 15]],
+      ["tatooine", [16, 17, 18]],
+    ];
+    const { rerender } = render(<GalaxyView {...props} />);
+    await vi.waitFor(() => expect(FakeWorker.instances).toHaveLength(1));
+    act(() => FakeWorker.instances[0]!.reply(shownPositions));
+    await screen.findByTestId("galaxy-scene");
+
+    const payload = galaxyFixture();
+    rerender(
+      <GalaxyView
+        {...props}
+        payload={{
+          ...payload,
+          relationships: [
+            ...payload.relationships,
+            {
+              ...payload.relationships[0]!,
+              id: "r8",
+              sourceEntityId: "padme",
+              targetEntityId: "tatooine",
+            },
+          ],
+        }}
+      />,
+    );
+    expect(FakeWorker.instances).toHaveLength(2);
+    expect(screen.getByTestId("galaxy-scene")).toBeInTheDocument();
+
+    const relaidPositions: [string, Vec3][] = [
+      ["anakin", [1, 2, 3]],
+      ["luke", [4, 5, 6]],
+      ["leia", [7, 8, 9]],
+      ["padme", [10, 11, 12]],
+      ["rebels", [13, 14, 15]],
+      ["tatooine", [12, 13, 14]],
+    ];
+    act(() => FakeWorker.instances[1]!.reply(relaidPositions));
+
+    expect(sceneLife).toEqual({
+      mounts: 1,
+      unmounts: 0,
+      homes: [
+        new Map(shownPositions),
+        // While the new pair is laid out, the scene keeps the shown positions.
+        new Map(shownPositions),
+        new Map(relaidPositions),
+      ],
+    });
   });
 
   it("clears the focus when the focused entity disappears from a new payload", async () => {

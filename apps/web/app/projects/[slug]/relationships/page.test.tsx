@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   GalaxyPayload,
   GalaxyRelationship,
@@ -152,6 +152,12 @@ const scene = () => screen.findByTestId("galaxy-scene");
 // Base UI hides the slider thumb until it can measure the track, which jsdom
 // never lays out, so the slider is found by its label.
 const slider = () => screen.getByLabelText("Story year");
+
+// The map's interface is a dynamic chunk. Loading it once up front keeps
+// the first test's wait from including the cold import.
+beforeAll(async () => {
+  await import("@/components/galaxy/galaxy-stage");
+});
 
 beforeEach(() => {
   vi.mocked(api).mockReset();

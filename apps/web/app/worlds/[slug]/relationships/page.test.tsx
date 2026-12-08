@@ -1,7 +1,15 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
-import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import {
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import type {
   RelationshipCore,
   WikiEntityRef,
@@ -132,6 +140,12 @@ async function page() {
 }
 
 const scene = () => screen.findByTestId("galaxy-scene");
+
+// The map's interface is a dynamic chunk. Loading it once up front keeps
+// the first test's wait from including the cold import.
+beforeAll(async () => {
+  await import("@/components/galaxy/galaxy-stage");
+});
 
 beforeEach(() => {
   vi.mocked(wikiGet).mockReset();

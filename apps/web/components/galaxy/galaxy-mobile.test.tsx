@@ -7,7 +7,15 @@ import {
   within,
 } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { GalaxySceneProps } from "./scene/galaxy-scene";
 import { galaxyFixture } from "@/lib/galaxy/test-fixtures";
 import { GalaxyView, type GalaxyViewProps } from "./galaxy-view";
@@ -52,6 +60,12 @@ const props: GalaxyViewProps = {
   entityHref: (entity) => `/worlds/star-wars/entities/${entity.slug}`,
   list: <p>The list</p>,
 };
+
+// The map's interface is a dynamic chunk. Loading it once up front keeps
+// the first test's wait from including the cold import.
+beforeAll(async () => {
+  await import("./galaxy-stage");
+});
 
 beforeEach(() => {
   // A phone: every max-width query matches.

@@ -3,7 +3,7 @@ import { nextJsConfig } from "@loreum/eslint-config/next-js";
 const threeMessage =
   "Three.js loads only inside components/galaxy/scene, through the galaxy's dynamic import.";
 const layoutMessage =
-  "d3-force-3d loads only inside lib/galaxy/layout.ts, which the galaxy's dynamic import pulls in.";
+  "d3-force-3d loads only inside lib/galaxy/force-layout.ts, which the layout worker runs and the map imports on demand.";
 
 /** @type {import("eslint").Linter.Config[]} */
 export default [
@@ -34,7 +34,7 @@ export default [
     },
   },
   {
-    files: ["lib/galaxy/layout.ts"],
+    files: ["lib/galaxy/force-layout.ts"],
     rules: {
       "no-restricted-imports": [
         "error",

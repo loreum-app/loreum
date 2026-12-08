@@ -1,19 +1,11 @@
-import {
-  forceCenter,
-  forceLink,
-  forceManyBody,
-  forceSimulation,
-  forceX,
-  forceY,
-  forceZ,
-  type SimulationNodeDatum,
-} from "d3-force-3d";
 import { isActiveAt, otherEnd, pairKey, type GalaxyModel } from "./model";
 
 /*
- * Where each entity sits in the galaxy. This is the only module that imports
- * d3-force-3d (the import-boundary test enforces it), and it runs in a Web
- * Worker through layout.worker.ts so a large world does not block the page.
+ * Where each entity sits in the galaxy: the layout's input and signature,
+ * provisional positions, and the focus arrangements. The force simulation
+ * itself is in force-layout.ts, the only module that imports d3-force-3d, so
+ * this module stays small enough to load with the map. The import-boundary
+ * test enforces the split.
  */
 
 export type Vec3 = [number, number, number];
@@ -24,31 +16,11 @@ export interface LayoutInput {
   links: [string, string][];
 }
 
-export interface LayoutOptions {
-  seed: number;
-  /** Positions from an earlier layout of this world; the simulation starts there and runs briefly. */
-  warmStart?: Map<string, Vec3>;
-}
-
 /** The seed every world's layout uses, so a world looks the same on every visit. */
 export const LAYOUT_SEED = 7;
 
-const COLD_TICKS = 300;
-const WARM_TICKS = 80;
-// Low enough that a reheated layout keeps its shape (entities move a few
-// units), high enough that new entities settle at their link length.
-const WARM_ALPHA = 0.15;
-// The charge, flattening, and gravity were tuned against the prototype's Star
-// Wars data: compared with the prototype's own relaxation, they give a similar
-// spread and link length with a thinner disc.
-const CHARGE = -100;
-const LINK_DISTANCE = 95;
-// Pulls entities toward y = 0, flattening the cloud into a disc as the
-// prototype's damping of vertical velocity does.
-const FLATTEN = 0.08;
-// A weak pull toward the centre axis, standing in for the prototype's central
-// pull, so separate groups of entities do not drift apart.
-const GRAVITY = 0.02;
+/** The length the force layout gives each link, in world units. */
+export const LINK_DISTANCE = 95;
 const BELT_GAP = 80;
 // The least horizontal distance between unconnected entities on the belts.
 const BELT_SPACING = 40;
@@ -111,108 +83,12 @@ function hash53(text: string): string {
     .padStart(14, "0");
 }
 
-interface LayoutNode extends SimulationNodeDatum {
-  id: string;
-  x: number;
-  y: number;
-  z: number;
-}
-
-/**
- * Positions for every id, as a force layout of the connected entities with
- * the unconnected ones on a belt outside it. The result depends only on the
- * input, its order, the seed, and the warm start. With a warm start covering
- * at least half the connected entities, the simulation starts from those
- * positions and runs briefly, so existing entities barely move.
- */
-export function computeLayout(
-  input: LayoutInput,
-  options: LayoutOptions,
-): Map<string, Vec3> {
-  const rand = seededRandom(options.seed);
-  const linkedIds = new Set(input.links.flat());
-  const linked = input.ids.filter((id) => linkedIds.has(id));
-  const loners = input.ids.filter((id) => !linkedIds.has(id));
-
-  const warmStart = options.warmStart ?? new Map<string, Vec3>();
-  const warmCount = linked.filter((id) => warmStart.has(id)).length;
-  const warm = linked.length > 0 && warmCount * 2 >= linked.length;
-
-  const nodes = placeStart(linked, input.links, warm ? warmStart : null, rand);
-  const simulation = forceSimulation<LayoutNode>(nodes, 3)
-    .randomSource(rand)
-    .force("charge", forceManyBody<LayoutNode>().strength(CHARGE))
-    .force(
-      "link",
-      forceLink<LayoutNode, { source: string; target: string }>(
-        input.links.map(([source, target]) => ({ source, target })),
-      )
-        .id((node) => node.id)
-        .distance(LINK_DISTANCE),
-    )
-    .force("flatten", forceY<LayoutNode>().strength(FLATTEN))
-    .force("gravityX", forceX<LayoutNode>().strength(GRAVITY))
-    .force("gravityZ", forceZ<LayoutNode>().strength(GRAVITY))
-    .stop();
-
-  if (warm) {
-    simulation
-      .alpha(WARM_ALPHA)
-      .alphaDecay(
-        1 - Math.pow(simulation.alphaMin() / WARM_ALPHA, 1 / WARM_TICKS),
-      )
-      .tick(WARM_TICKS);
-    // A warm run skips the centring force, which would shift the whole
-    // layout whenever an entity is added, and translates the result so the
-    // entities already placed keep their average position.
-    anchorTo(nodes, warmStart);
-  } else {
-    simulation.force("center", forceCenter<LayoutNode>()).tick(COLD_TICKS);
-  }
-
-  const positions = new Map<string, Vec3>(
-    nodes.map((n) => [n.id, [n.x, n.y, n.z]]),
-  );
-  placeOnBelt(loners, positions);
-  return new Map(input.ids.map((id) => [id, positions.get(id)!]));
-}
-
-function placeStart(
-  linked: string[],
-  links: [string, string][],
-  warmStart: Map<string, Vec3> | null,
-  rand: () => number,
-): LayoutNode[] {
-  const neighbours = new Map<string, string[]>();
-  const addNeighbour = (from: string, to: string) => {
-    const list = neighbours.get(from);
-    if (list) list.push(to);
-    else neighbours.set(from, [to]);
-  };
-  for (const [a, b] of links) {
-    addNeighbour(a, b);
-    addNeighbour(b, a);
-  }
-  return linked.map((id) => {
-    // Draw the cold start for every node, used or not, so the random sequence
-    // and therefore the layout do not depend on which ids were cached.
-    const cold: Vec3 = [
-      (rand() - 0.5) * 300,
-      (rand() - 0.5) * 120,
-      (rand() - 0.5) * 300,
-    ];
-    const start = warmStart ? warmPosition(id, neighbours, warmStart) : null;
-    const [x, y, z] = start ?? cold;
-    return { id, x, y, z };
-  });
-}
-
 /**
  * An entity's cached position or, for a new entity, one link length outward
  * from the cached entities it connects to, where it pushes them least. Null
  * when none of its connections were cached either.
  */
-function warmPosition(
+export function warmPosition(
   id: string,
   neighbours: Map<string, string[]>,
   warmStart: Map<string, Vec3>,
@@ -236,7 +112,22 @@ function warmPosition(
   ];
 }
 
-function mean(points: Vec3[]): Vec3 {
+/** Each entity's connected entities, from the layout's links. */
+export function neighbourMap(links: [string, string][]): Map<string, string[]> {
+  const neighbours = new Map<string, string[]>();
+  const addNeighbour = (from: string, to: string) => {
+    const list = neighbours.get(from);
+    if (list) list.push(to);
+    else neighbours.set(from, [to]);
+  };
+  for (const [a, b] of links) {
+    addNeighbour(a, b);
+    addNeighbour(b, a);
+  }
+  return neighbours;
+}
+
+export function mean(points: Vec3[]): Vec3 {
   const sum: Vec3 = [0, 0, 0];
   for (const p of points) {
     sum[0] += p[0];
@@ -248,17 +139,6 @@ function mean(points: Vec3[]): Vec3 {
     sum[1] / points.length,
     sum[2] / points.length,
   ];
-}
-
-function anchorTo(nodes: LayoutNode[], warmStart: Map<string, Vec3>): void {
-  const kept = nodes.filter((n) => warmStart.has(n.id));
-  const before = mean(kept.map((n) => warmStart.get(n.id)!));
-  const after = mean(kept.map((n): Vec3 => [n.x, n.y, n.z]));
-  for (const n of nodes) {
-    n.x += before[0] - after[0];
-    n.y += before[1] - after[1];
-    n.z += before[2] - after[2];
-  }
 }
 
 /** How many entities fit on a belt of this radius at least BELT_SPACING apart. */
@@ -276,7 +156,10 @@ function beltCapacity(radius: number): number {
  * outermost connected entity; when it is full, the rest go on further belts
  * BELT_STEP apart, so many unconnected entities widen the galaxy slowly.
  */
-function placeOnBelt(loners: string[], positions: Map<string, Vec3>): void {
+export function placeOnBelt(
+  loners: string[],
+  positions: Map<string, Vec3>,
+): void {
   let maxLinkedRadius = 0;
   for (const [x, y, z] of positions.values()) {
     maxLinkedRadius = Math.max(maxLinkedRadius, Math.hypot(x, y, z));
@@ -299,6 +182,30 @@ function placeOnBelt(loners: string[], positions: Map<string, Vec3>): void {
   }
 }
 
+/**
+ * Positions to show while a changed world is laid out again: each entity
+ * keeps its previous position, a new entity starts one link length outward
+ * from the previously placed entities it connects to (where the warm-started
+ * layout also starts it), and a new entity with no placed connection goes on
+ * a belt outside them. Entities the input no longer has are dropped. The
+ * result has an entry for every id in the input, in its order.
+ */
+export function provisionalLayout(
+  input: LayoutInput,
+  previous: Map<string, Vec3>,
+): Map<string, Vec3> {
+  const neighbours = neighbourMap(input.links);
+  const positions = new Map<string, Vec3>();
+  const unplaced: string[] = [];
+  for (const id of input.ids) {
+    const position = warmPosition(id, neighbours, previous);
+    if (position) positions.set(id, position);
+    else unplaced.push(id);
+  }
+  placeOnBelt(unplaced, positions);
+  return new Map(input.ids.map((id) => [id, positions.get(id)!]));
+}
+
 /** What the page posts to the layout worker; maps travel as entry arrays. */
 export interface LayoutRequest extends LayoutInput {
   seed: number;
@@ -307,18 +214,6 @@ export interface LayoutRequest extends LayoutInput {
 
 export interface LayoutResponse {
   positions: [string, Vec3][];
-}
-
-/** The layout worker's whole job, kept here so it runs and tests without a worker. */
-export function runLayoutRequest(request: LayoutRequest): LayoutResponse {
-  const positions = computeLayout(
-    { ids: request.ids, links: request.links },
-    {
-      seed: request.seed,
-      warmStart: request.warmStart ? new Map(request.warmStart) : undefined,
-    },
-  );
-  return { positions: [...positions] };
 }
 
 /**

@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { computeLayout } from "./force-layout";
 import {
-  computeLayout,
   focusNeighbors,
   focusTargets,
   layoutInput,
   layoutSignature,
+  provisionalLayout,
   type FocusNeighbor,
   type RingBasis,
   type Vec3,
@@ -142,6 +143,32 @@ describe("computeLayout", () => {
     expect(dist(after, "new", "luke")).toBeLessThan(
       dist(after, "new", "rebels"),
     );
+  });
+});
+
+describe("provisionalLayout", () => {
+  it("keeps previous positions, starts a new entity beside its connection, and puts an unconnected newcomer on the belt", () => {
+    const shown = provisionalLayout(
+      {
+        ids: ["kenobi", "maul", "qui-gon", "yoda"],
+        links: [
+          ["kenobi", "maul"],
+          ["kenobi", "qui-gon"],
+        ],
+      },
+      new Map<string, Vec3>([
+        ["kenobi", [100, 0, 0]],
+        ["maul", [200, 0, 0]],
+        ["deleted", [5, 5, 5]],
+      ]),
+    );
+    expect([...shown.keys()]).toEqual(["kenobi", "maul", "qui-gon", "yoda"]);
+    expectVec(shown.get("kenobi"), [100, 0, 0]);
+    expectVec(shown.get("maul"), [200, 0, 0]);
+    // One link length (95) outward from Kenobi, its only placed connection.
+    expectVec(shown.get("qui-gon"), [195, 0, 0]);
+    // The first belt, 80 beyond the outermost placed entity (Maul at 200).
+    expectVec(shown.get("yoda"), [280, -40, 0]);
   });
 });
 

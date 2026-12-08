@@ -13,7 +13,7 @@ import {
   LAYOUT_SEED,
   layoutInput,
   layoutSignature,
-  runLayoutRequest,
+  provisionalLayout,
   type LayoutInput,
   type LayoutRequest,
   type LayoutResponse,
@@ -31,15 +31,23 @@ import type { GalaxyModel } from "@/lib/galaxy/model";
 const noCachedLayout = () => null;
 
 /**
- * The home position of every entity in the model, or null while the layout
- * runs. A cached layout for the same entities and connections is returned as
- * soon as the page has hydrated; server rendering and the hydrating render
- * return null. Otherwise a Web Worker lays the world out, starting from the
- * stale cached positions when there are any, and the result is cached.
+ * The home position of every entity in the model, or null before the first
+ * layout of this world is ready. A cached layout for the same entities and
+ * connections is returned as soon as the page has hydrated; server rendering
+ * and the hydrating render return null. Otherwise a Web Worker lays the world
+ * out, starting from the positions shown so far or the stale cached ones, and
+ * the result is cached.
  *
- * When the worker cannot start or fails, the layout runs on the main thread.
- * If that fails too, the error is thrown during render for the nearest error
- * boundary. A later change to the world tries again.
+ * When the entities or connections change after a layout was shown (a save
+ * that connects a new pair, or a reload after another tab's change), the hook
+ * keeps returning positions while the worker runs: the previous ones, with
+ * each new entity beside its connections (provisionalLayout). The scene stays
+ * mounted and eases every entity to its new home when the worker answers.
+ *
+ * When the worker cannot start or fails, the layout runs on the main thread,
+ * with the force-layout code loaded on demand. If that fails too, the error
+ * is thrown during render for the nearest error boundary. A later change to
+ * the world tries again.
  */
 export function useGalaxyLayout(
   model: GalaxyModel,
@@ -61,6 +69,7 @@ export function useGalaxyLayout(
   const cached = useMemo(() => parseCachedLayout(cachedText), [cachedText]);
   const current = cached?.signature === signature ? cached.positions : null;
 
+  const worldKey = JSON.stringify([audience, worldSlug]);
   const requestKey = JSON.stringify([audience, worldSlug, signature]);
   const [computed, setComputed] = useState<{
     requestKey: string;
@@ -71,14 +80,42 @@ export function useGalaxyLayout(
     error: Error;
   } | null>(null);
 
-  // The effect reads the latest input through a ref, so a refetch that
-  // leaves the signature unchanged does not restart the worker.
-  const latestInput = useRef<LayoutInput>(input);
-  useLayoutEffect(() => {
-    latestInput.current = input;
-  }, [input]);
+  const settledPositions =
+    current ??
+    (computed?.requestKey === requestKey ? computed.positions : null);
 
-  const settled = current !== null || computed?.requestKey === requestKey;
+  // The last settled layout returned for this world and audience. While a
+  // changed world is laid out again, the hook builds on it.
+  const [shown, setShown] = useState<{
+    worldKey: string;
+    positions: Map<string, Vec3>;
+  } | null>(null);
+  if (
+    settledPositions !== null &&
+    (shown?.positions !== settledPositions || shown.worldKey !== worldKey)
+  ) {
+    setShown({ worldKey, positions: settledPositions });
+  }
+  const previous = shown?.worldKey === worldKey ? shown.positions : null;
+  const provisional = useMemo(
+    () =>
+      settledPositions === null && previous !== null
+        ? provisionalLayout(input, previous)
+        : null,
+    [settledPositions, previous, input],
+  );
+
+  // The effect reads the latest input and shown positions through a ref, so a
+  // refetch that leaves the signature unchanged does not restart the worker.
+  const latest = useRef<{
+    input: LayoutInput;
+    previous: Map<string, Vec3> | null;
+  }>({ input, previous });
+  useLayoutEffect(() => {
+    latest.current = { input, previous };
+  }, [input, previous]);
+
+  const settled = settledPositions !== null;
   useEffect(() => {
     if (settled) return;
     const key = { audience, worldSlug };
@@ -87,10 +124,13 @@ export function useGalaxyLayout(
     const stored = parseCachedLayout(readCachedLayoutText(key));
     if (stored?.signature === signature) return;
 
+    // The positions on screen are the best start: entities that stay keep
+    // their places. Without them, the stale cached layout is the next best.
+    const warmStart = latest.current.previous ?? stored?.positions ?? null;
     const request: LayoutRequest = {
-      ...latestInput.current,
+      ...latest.current.input,
       seed: LAYOUT_SEED,
-      warmStart: stored ? [...stored.positions] : null,
+      warmStart: warmStart ? [...warmStart] : null,
     };
     let cancelled = false;
     const finish = (positions: Map<string, Vec3>) => {
@@ -98,11 +138,15 @@ export function useGalaxyLayout(
       writeCachedLayout(key, { signature, positions }, Date.now());
       setComputed({ requestKey, positions });
     };
-    const runOnMainThread = (workerError: unknown) => {
-      if (cancelled) return;
+    const runOnMainThread = async (workerError: unknown) => {
       try {
+        // Loaded only here, so the page never downloads d3-force-3d unless
+        // the worker can't run it.
+        const { runLayoutRequest } = await import("@/lib/galaxy/force-layout");
+        if (cancelled) return;
         finish(new Map(runLayoutRequest(request).positions));
       } catch (error) {
+        if (cancelled) return;
         setFailure({
           requestKey,
           error: new Error("The galaxy layout failed", {
@@ -122,7 +166,7 @@ export function useGalaxyLayout(
         { type: "module" },
       );
     } catch (error) {
-      runOnMainThread(error);
+      void runOnMainThread(error);
       return () => {
         cancelled = true;
       };
@@ -134,7 +178,7 @@ export function useGalaxyLayout(
     worker.onerror = (event: ErrorEvent) => {
       event.preventDefault();
       worker.terminate();
-      runOnMainThread(new Error(event.message || "Layout worker error"));
+      void runOnMainThread(new Error(event.message || "Layout worker error"));
     };
     worker.postMessage(request);
     return () => {
@@ -144,6 +188,5 @@ export function useGalaxyLayout(
   }, [settled, audience, worldSlug, signature, requestKey]);
 
   if (failure?.requestKey === requestKey) throw failure.error;
-  if (current !== null) return current;
-  return computed?.requestKey === requestKey ? computed.positions : null;
+  return settledPositions ?? provisional;
 }

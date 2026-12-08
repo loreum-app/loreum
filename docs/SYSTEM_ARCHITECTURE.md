@@ -106,7 +106,8 @@ graph TB
 - `three`, `@react-three/fiber`, and `@react-three/drei` render the relationship galaxy. Drei supplies the orbit controls, fat lines, and performance monitor.
 - `d3-force-3d` computes the galaxy's 3D force layout with a Barnes-Hut octree. An O(n²) layout cannot handle worlds at the large-world threshold.
 - All of these packages are pinned to exact versions because the scene code depends on Three.js internals that change between minor versions.
-- They load only on the galaxy page, through a dynamic import. `apps/web/lib/galaxy/import-boundary.test.ts` fails when code outside `components/galaxy/scene` imports Three.js or outside `lib/galaxy/layout.ts` imports `d3-force-3d`, and an ESLint rule gives editor feedback.
+- The relationships pages load the map's interface (`components/galaxy/galaxy-stage.tsx`) as a dynamic chunk after hydration, and only in map view on a device with WebGL. The stage loads the scene, and with it Three.js, through a second dynamic import. `d3-force-3d` runs in the layout Web Worker (`lib/galaxy/layout.worker.ts`), and the page imports `lib/galaxy/force-layout.ts` on demand only when no worker can run. The list view and the no-WebGL fallback download none of these.
+- `apps/web/lib/galaxy/import-boundary.test.ts` follows static imports from file to file and fails when any file outside `components/galaxy/scene` reaches Three.js, any file other than the force layout and its worker reaches `d3-force-3d`, or any file reaches the stage without a dynamic import. An ESLint rule gives editor feedback on direct imports.
 
 ---
 
