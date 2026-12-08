@@ -747,7 +747,8 @@ git commit -F <message file>   # "Galaxy: search, filters, sort, and the large-w
   - `computeLayout(input: { ids: string[]; links: [string, string][] }, options: { seed: number; warmStart?: Map<string, Vec3> }): Map<string, Vec3>`
   - `layoutSignature(model): string`
   - `interface RingBasis { right: Vec3; up: Vec3; back: Vec3 }`
-  - `focusTargets(model, home: Map<string, Vec3>, focusId: string | null, at: number, basis: RingBasis): Map<string, Vec3>`
+  - `type FocusArrangement = "sphere" | "disc"`; `FOCUS_RADIUS = { active: 120, inactive: 185 }`
+  - `focusTargets(model, home: Map<string, Vec3>, focusId: string | null, at: number, basis: RingBasis, neighbors?: Map<string, FocusNeighbor> | null, arrangement?: FocusArrangement, discBasis?: RingBasis): Map<string, Vec3>`
   - `useGalaxyLayout(model, cacheKey: string): Map<string, Vec3> | null` (null while the worker runs)
 
 - [ ] **Step 1: Write the failing tests**
@@ -780,12 +781,11 @@ it("starts from cached positions so existing entities barely move when one is ad
   );
   expect(dist2(before.get("anakin")!, after.get("anakin")!)).toBeLessThan(25);
 });
-it("rings active connections nearer than inactive ones around the focus", () => {
+it("places active connections on a nearer sphere than inactive ones around the focus", () => {
   const t = focusTargets(model, home, "luke", 3.5, IDENTITY_BASIS);
   expect(t.get("luke")).toEqual([0, 0, 0]);
-  // ringRadius(v) = Math.hypot(v[0], v[1] / 0.62), undoing the ring's vertical squash
-  expect(ringRadius(t.get("anakin")!)).toBeCloseTo(120, 5); // r1 and r5 active at 3.5
-  expect(ringRadius(t.get("tatooine")!)).toBeCloseTo(185, 5); // r7 ended at 0
+  expect(radius(t.get("anakin")!)).toBeCloseTo(120, 5); // r1 and r5 active at 3.5
+  expect(radius(t.get("tatooine")!)).toBeCloseTo(185, 5); // r7 ended at 0
   expect(radius(t.get("rebels")!)).toBeGreaterThan(400); // not connected to Luke
 });
 ```
@@ -799,7 +799,7 @@ Expected: FAIL, module not found.
 
 `forceSimulation(nodes, 3)` from d3-force-3d with `randomSource` set to a seeded mulberry32 (the prototype's `rand`), `forceManyBody().strength(-60)`, `forceLink(links).distance(95)`, `forceCenter()`, `forceY().strength(0.2)` to flatten the disc as the prototype's `vel.y *= 0.8` does; `stop()` then `tick(300)`, or `tick(80)` when every id but the new ones has a warm start. Loners go on a belt at `maxLinkedRadius + 80`, angle `i / n · 2π`, y `-40 + sin(i · 2.3) · 14`. Tune the force constants by eye on the prototype's Star Wars data; the tests fix only the properties above.
 
-- [ ] **Step 4: Implement `focusTargets`** by porting the prototype's `targets()` (galaxy-v5.html lines 1063 to 1078): active ring radius 120 with the 0.62 vertical squash, inactive ring 185, others pushed out to `460 + 0.5 · distance` and back 200 along the basis.
+- [ ] **Step 4: Implement `focusTargets`.** User decision 2026-12-07: the map is 3D, so connections go on two Fibonacci-lattice spheres around the focus (active at radius 120, inactive at 185), oriented by the basis captured when the focus is set. The `disc` arrangement places them on two rings in the plane facing the camera when the arrangement is switched on. Either way the layout stays fixed in world space and rotates with the camera; nothing re-faces the camera. Others are pushed out to `460 + 0.5 · distance` and back 200 along the basis, as the prototype's `targets()` does. Built in 6cacd36, 1aefc02, and b8c566c, which also added the occluder fade, focus framing from the radius and FOV (`focusFrameDistance`), and the least-occluded start direction (`leastOccludedDirection`) in `components/galaxy/scene/focus-view.ts`.
 
 - [ ] **Step 5: Implement the worker and hook**
 
@@ -1233,7 +1233,7 @@ export interface GalaxyViewProps {
 export function GalaxyView(props: GalaxyViewProps): JSX.Element;
 ```
 
-`GalaxyView` loads the scene with `next/dynamic(() => import("./scene/galaxy-scene").then((m) => m.GalaxyScene), { ssr: false })`, owns the reducer, mirrors focus to the URL with `window.history.pushState` and the year with `replaceState` (debounced 300 ms) so the wiki's server page isn't refetched, follows `popstate`, takes `{ theme, mode }` from `useProjectTheme()` and passes `sceneTheme(theme, mode)` to the scene, and dispatches `reconcile` when `payload` changes. The container is `relative h-full overflow-hidden`; panels are absolutely positioned inside it, and `freeRect` is measured from the container and panel rects.
+`GalaxyView` loads the scene with `next/dynamic(() => import("./scene/galaxy-scene").then((m) => m.GalaxyScene), { ssr: false })`, owns the reducer, mirrors focus to the URL with `window.history.pushState` and the year with `replaceState` (debounced 300 ms) so the wiki's server page isn't refetched, follows `popstate`, takes `{ theme, mode }` from `useProjectTheme()` and passes `sceneTheme(theme, mode)` to the scene, and dispatches `reconcile` when `payload` changes. The top bar also carries the arrangement control (user decision 2026-12-07): a shadcn toggle group labeled Sphere and Disc that dispatches `setArrangement`, shown while an entity is focused, and a Face view button that dispatches `faceView`, enabled only in the disc arrangement. The arrangement goes to the URL as `arr=disc` through `url-state.ts` with the rest of the state. The container is `relative h-full overflow-hidden`; panels are absolutely positioned inside it, and `freeRect` is measured from the container and panel rects.
 
 The wiki renders `GalaxyView` on the server, so nothing browser-only runs during render. The part that owns the reducer renders only after mount, so its `useReducer` lazy initializer can call `initialGalaxyState(model, readGalaxyUrl(new URLSearchParams(window.location.search), model), { mobile })` in the browser; an effect sets `webgl` state from `detectWebGL()`. The display font is state too: an effect keyed on `theme` and `mode` reads `readThemeFont("display")`, awaits `document.fonts.load(\`${scene.labelWeight} 64px ${family}\`)`(fonts use`preload: false`, so canvas text drawn earlier would use a fallback face), and then stores the family unless the effect was cleaned up. Until the URL, WebGL check, and font are known, the view renders its panels and a loading state in place of the scene; the scene and the legend's node icons (Task 15) mount only with a loaded `displayFont`.
 
