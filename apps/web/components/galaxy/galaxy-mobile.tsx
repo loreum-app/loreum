@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { BookOpen, Info, List, X } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 import {
@@ -55,6 +55,11 @@ export interface GalaxyMobileProps {
   details: ReactNode;
   /** The legend, or null while it is hidden; it gives way to an open drawer. */
   legend: ReactNode | null;
+  /**
+   * Set while `/` waits for the browser's search to take focus. The drawer
+   * then leaves focus alone when it opens, so the search can take it.
+   */
+  searchFocusRequested: boolean;
 }
 
 /**
@@ -74,12 +79,10 @@ export function GalaxyMobile({
   browser,
   details,
   legend,
+  searchFocusRequested,
 }: GalaxyMobileProps) {
   const { cinema, sheet } = state;
-  const open =
-    cinema || sheet === null || (sheet.which === "details" && !focused)
-      ? null
-      : sheet;
+  const open = cinema ? null : sheet;
   // The drawer keeps its last content while it slides away.
   const [shown, setShown] = useState<GalaxySheet["which"]>(
     open?.which ?? "browse",
@@ -89,6 +92,46 @@ export function GalaxyMobile({
   // its snap points are fractions of that area and the view's keys and
   // search lookup, which are scoped to the view, reach into it.
   const [drawerArea, setDrawerArea] = useState<HTMLDivElement | null>(null);
+  const popup = useRef<HTMLDivElement>(null);
+  const browseButton = useRef<HTMLButtonElement>(null);
+  const detailsButton = useRef<HTMLButtonElement>(null);
+
+  // When the drawer swaps its content, such as after a card in the browser
+  // focuses its entity, the focused element goes away with the old content.
+  // Focus then moves to the drawer, so the reader stays in it.
+  const drawerOpen = open !== null;
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (drawerOpen && (active === null || active === document.body)) {
+      popup.current?.focus();
+    }
+  }, [shown, drawerOpen]);
+
+  // Focus inside the drawer, or lost with its content, returns to the dock
+  // button that opens it. Focus the reader moved elsewhere, such as onto the
+  // map, stays where it is.
+  const returnFocus = () => {
+    const active = document.activeElement;
+    const inDrawer =
+      active === null ||
+      active === document.body ||
+      (popup.current?.contains(active) ?? false);
+    if (!inDrawer) return false;
+    const opener = shown === "browse" ? browseButton : detailsButton;
+    return opener.current ?? true;
+  };
+
+  // The Legend button shows whether the legend is on screen; an open drawer
+  // hides it, so pressing the button then closes the drawer to show it.
+  const legendVisible = state.legend && open === null;
+  const pressLegend = () => {
+    if (legendVisible) {
+      dispatch({ type: "toggleLegend" });
+      return;
+    }
+    if (!state.legend) dispatch({ type: "toggleLegend" });
+    if (open !== null) dispatch({ type: "closeSheet" });
+  };
 
   const toggle = (
     which: GalaxySheet["which"],
@@ -170,8 +213,10 @@ export function GalaxyMobile({
             // padding matches the hidden part, so the list scrolls within
             // what shows.
             className="h-full pb-(--drawer-snap-point-offset)"
-            initialFocus={false}
-            finalFocus={false}
+            ref={popup}
+            // Base UI focuses the popup itself by default.
+            initialFocus={searchFocusRequested ? false : undefined}
+            finalFocus={returnFocus}
           >
             <DrawerHeader className="pr-2">
               <DrawerTitle className="eyebrow flex items-center gap-2 text-muted-foreground">
@@ -202,6 +247,7 @@ export function GalaxyMobile({
           className="relative z-20 flex gap-1.5 border-t bg-background/85 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur"
         >
           <Button
+            ref={browseButton}
             variant="outline"
             className={cn(dockButton, "flex-1")}
             aria-pressed={open?.which === "browse"}
@@ -211,6 +257,7 @@ export function GalaxyMobile({
             Browse
           </Button>
           <Button
+            ref={detailsButton}
             variant="outline"
             className={cn(dockButton, "flex-1")}
             aria-pressed={open?.which === "details"}
@@ -225,8 +272,8 @@ export function GalaxyMobile({
             size="icon"
             className={dockButton}
             aria-label="Legend"
-            aria-pressed={state.legend}
-            onClick={() => dispatch({ type: "toggleLegend" })}
+            aria-pressed={legendVisible}
+            onClick={pressLegend}
           >
             <BookOpen aria-hidden />
           </Button>

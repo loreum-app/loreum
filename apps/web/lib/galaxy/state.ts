@@ -47,7 +47,7 @@ export interface GalaxyState {
   connect: { sourceId: string } | null;
   /** A target picked in connect mode, waiting for the view to open the create dialog. */
   pendingConnection: { sourceId: string; targetId: string } | null;
-  /** The open mobile drawer. */
+  /** The open mobile drawer; the details drawer only while an entity is focused. */
   sheet: GalaxySheet | null;
   /** How the focus's connections are arranged around it. */
   arrangement: FocusArrangement;
@@ -190,7 +190,16 @@ function focusOn(
     hoverId: null,
     locateId: null,
     connect: null,
+    sheet: keepSheet(state.sheet, id),
   };
+}
+
+/** The details drawer shows the focused entity, so it closes with no focus. */
+function keepSheet(
+  sheet: GalaxySheet | null,
+  focusId: string | null,
+): GalaxySheet | null {
+  return focusId === null && sheet?.which === "details" ? null : sheet;
 }
 
 function setYear(model: GalaxyModel, state: GalaxyState, year: number) {
@@ -256,6 +265,7 @@ function reconcile(next: GalaxyModel, state: GalaxyState): GalaxyState {
     playBeat: next.range !== null ? state.playBeat : 0,
     connect: focusId !== null ? state.connect : null,
     pendingConnection: keepsPending ? pending : null,
+    sheet: keepSheet(state.sheet, focusId),
   };
 }
 

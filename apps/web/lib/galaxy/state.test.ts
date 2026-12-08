@@ -249,16 +249,22 @@ describe("pick", () => {
     expect(s).toEqual(initial);
   });
 
-  it("keeps the details drawer open when empty space is picked", () => {
+  it("closes the details drawer when the focus clears, since it has nothing to show", () => {
     const s = reduce(
       { ...initial, sheet: { which: "details", snap: "part" } },
       { type: "focus", id: "luke" },
       { type: "pick", id: null },
     );
-    expect(s).toEqual({
-      ...initial,
-      sheet: { which: "details", snap: "part" },
-    });
+    expect(s).toEqual(initial);
+  });
+
+  it("keeps the browse drawer open when the focus clears by Escape", () => {
+    const s = reduce(
+      { ...initial, sheet: { which: "browse", snap: "full" } },
+      { type: "focus", id: "luke" },
+      { type: "escape" },
+    );
+    expect(s).toEqual({ ...initial, sheet: { which: "browse", snap: "full" } });
   });
 });
 
@@ -635,6 +641,25 @@ describe("reconcile", () => {
       { type: "reconcile", model: reloaded },
     );
     expect(s).toEqual({ ...initial, year: -5 });
+  });
+
+  it("closes the details drawer when a reload removes the focused entity", () => {
+    const s0: GalaxyState = {
+      ...initial,
+      focusId: "tatooine",
+      sheet: { which: "details", snap: "full" },
+    };
+    const reloaded = buildGalaxyModel(
+      galaxyFixture({
+        entities: fx.entities.filter((e) => e.id !== "tatooine"),
+        relationships: fx.relationships.filter(
+          (r) => r.targetEntityId !== "tatooine",
+        ),
+      }),
+    );
+    expect(
+      reducerFor(reloaded)(s0, { type: "reconcile", model: reloaded }),
+    ).toEqual(initial);
   });
 
   it("keeps the surviving history and drops a proposed connection to a removed entity", () => {

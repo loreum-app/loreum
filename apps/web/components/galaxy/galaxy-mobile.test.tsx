@@ -1,4 +1,11 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GalaxySceneProps } from "./scene/galaxy-scene";
@@ -18,6 +25,9 @@ function SceneStub(props: GalaxySceneProps) {
     <div data-testid="galaxy-scene" data-focus={props.focusId ?? ""}>
       <button type="button" onClick={() => props.onPick("luke")}>
         Pick Luke
+      </button>
+      <button type="button" onClick={() => props.onPick(null)}>
+        Pick empty space
       </button>
       <button
         type="button"
@@ -216,6 +226,90 @@ describe("GalaxyView on a phone", () => {
       "aria-valuenow",
       "-18",
     );
+  });
+
+  it("ignores / in cinema mode, so a later Escape opens no drawer", async () => {
+    await renderPhone();
+    fireEvent.click(screen.getByRole("button", { name: "Cinema mode" }));
+    const slash = new KeyboardEvent("keydown", {
+      key: "/",
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      document.body.dispatchEvent(slash);
+    });
+    expect(slash.defaultPrevented).toBe(false);
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+
+    expect(
+      screen.queryByRole("button", { name: "Exit cinema mode" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("moves focus into the drawer when the dock opens it", async () => {
+    await renderPhone();
+    dockButton("Browse").focus();
+    fireEvent.click(dockButton("Browse"));
+    await waitFor(() =>
+      expect(drawer("Entity browser")).toBe(document.activeElement),
+    );
+  });
+
+  it("returns focus to the dock button when the drawer closes with focus inside it", async () => {
+    await renderPhone();
+    fireEvent.click(dockButton("Browse"));
+    const close = within(drawer("Entity browser")).getByRole("button", {
+      name: "Close entity browser",
+    });
+    close.focus();
+    fireEvent.click(close);
+    await waitFor(() =>
+      expect(dockButton("Browse")).toBe(document.activeElement),
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("leaves focus on the map when a tap there closes the drawer", async () => {
+    await renderPhone();
+    fireEvent.click(dockButton("Browse"));
+    const emptySpace = screen.getByRole("button", { name: "Pick empty space" });
+    emptySpace.focus();
+    fireEvent.click(emptySpace);
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(emptySpace).toBe(document.activeElement);
+  });
+
+  it("keeps focus in the drawer when a card's focus swaps it to the details", async () => {
+    await renderPhone();
+    fireEvent.click(dockButton("Browse"));
+    const card = within(drawer("Entity browser")).getByRole("button", {
+      name: /^Luke Skywalker/,
+    });
+    card.focus();
+    fireEvent.click(card);
+    expect(drawer("Details")).toBe(document.activeElement);
+  });
+
+  it("shows Legend as pressed only while the legend is visible, and closes the drawer to show it", async () => {
+    await renderPhone();
+    fireEvent.click(dockButton("Legend"));
+    expect(dockButton("Legend")).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(dockButton("Browse"));
+    expect(dockButton("Legend")).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(dockButton("Legend"));
+    expect(dockButton("Legend")).toHaveAttribute("aria-pressed", "true");
+    expect(dockButton("Browse")).toHaveAttribute("aria-pressed", "false");
+    expect(
+      await screen.findByRole("region", { name: "Legend" }),
+    ).toBeInTheDocument();
   });
 
   it("hides the legend while a drawer is open", async () => {

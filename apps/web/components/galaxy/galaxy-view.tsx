@@ -312,6 +312,12 @@ function GalaxyStage({
   // `/` asks the entity browser to focus its search. The request waits until
   // the browser is shown, since a phone's drawer mounts it after opening.
   const [searchFocusRequested, setSearchFocusRequested] = useState(false);
+  // A request ends when the browser it waits for is hidden: cinema mode, a
+  // hidden desktop panel, or a phone drawer that closes or shows the details.
+  const browserShown =
+    !state.cinema &&
+    (mobile ? state.sheet?.which === "browse" : state.panels.browser);
+  if (searchFocusRequested && !browserShown) setSearchFocusRequested(false);
   const onSearchFocused = useCallback(() => setSearchFocusRequested(false), []);
 
   // Keys go through keyToAction from one capture-phase listener, so the map
@@ -342,10 +348,12 @@ function GalaxyStage({
       );
       if (action === null) return;
       if (action === "focus-search") {
+        // Cinema mode hides the browser on a phone as on a desktop, so the
+        // key stays with the page.
         const hasSearch = container.current?.querySelector(
           `[${GALAXY_SEARCH_ATTRIBUTE}]`,
         );
-        if (!hasSearch && !mobile) return;
+        if (state.cinema || (!hasSearch && !mobile)) return;
         event.preventDefault();
         if (mobile) {
           dispatch({ type: "openSheet", which: "browse", snap: "full" });
@@ -560,7 +568,7 @@ function GalaxyStage({
               <div className="flex justify-end p-2">{exitCinema}</div>
             ) : (
               <GalaxyTopBar
-                className="relative"
+                className="pointer-events-auto relative bg-background/85 backdrop-blur"
                 focused={focused !== null}
                 arrangement={state.arrangement}
                 collapsedPanels={collapsedPanels}
@@ -574,6 +582,7 @@ function GalaxyStage({
           browser={browser}
           details={details}
           legend={legend}
+          searchFocusRequested={searchFocusRequested}
         />
       </div>
     );
