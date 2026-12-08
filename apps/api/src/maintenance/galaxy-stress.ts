@@ -18,7 +18,7 @@ export function assertGalaxyStressDatabase(url: string | undefined): void {
   const name = url ? databaseNameFromUrl(url) : null;
   if (name !== null && name.endsWith(STRESS_DB_SUFFIX)) return;
   throw new Error(
-    `Refusing to build the stress world in ${name === null ? "an unset or unreadable DATABASE_URL" : `"${name}"`}: ` +
+    `Refusing to build the stress world in ${name !== null ? `"${name}"` : url ? "a DATABASE_URL that doesn't name its database" : "an unset DATABASE_URL"}: ` +
       `the database name must end in "${STRESS_DB_SUFFIX}".`,
   );
 }

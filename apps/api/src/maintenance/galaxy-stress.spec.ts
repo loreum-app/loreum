@@ -39,6 +39,29 @@ describe("assertGalaxyStressDatabase", () => {
   it("refuses a missing database URL", () => {
     expect(() => assertGalaxyStressDatabase(undefined)).toThrow(/_galaxy/);
   });
+
+  it("refuses URLs that pg resolves to another database", () => {
+    for (const url of [
+      // pg drops the fragment and connects to "lorekeeper".
+      "postgresql://u:p@localhost:5432/lorekeeper#_galaxy",
+      // With no database path, pg connects to the user's database.
+      "postgresql://lorekeeper:p@db_galaxy",
+      "postgresql://u:p@localhost:5432/",
+      // pg ignores a database in the query.
+      "postgresql://u:p@localhost:5432/lorekeeper?database=lorekeeper_galaxy",
+    ]) {
+      expect(() => assertGalaxyStressDatabase(url), url).toThrow(/_galaxy/);
+    }
+  });
+
+  it("accepts the galaxy database with query parameters or a fragment", () => {
+    for (const url of [
+      "postgresql://u:p@localhost:5432/lorekeeper_galaxy?schema=public",
+      "postgresql://u:p@localhost:5432/lorekeeper_galaxy#note",
+    ]) {
+      expect(() => assertGalaxyStressDatabase(url), url).not.toThrow();
+    }
+  });
 });
 
 describe("planStressWorld", () => {

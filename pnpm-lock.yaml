@@ -249,6 +249,9 @@ importers:
       pg:
         specifier: ^8.23.0
         version: 8.23.0
+      pg-connection-string:
+        specifier: ^2.14.0
+        version: 2.14.0
       reflect-metadata:
         specifier: ^0.2.2
         version: 0.2.2
