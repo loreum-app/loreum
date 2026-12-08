@@ -95,15 +95,17 @@ const legendItems = (legend: HTMLElement) =>
     .getAllByRole("listitem")
     .map((item) => item.textContent);
 
-const FALLBACK_NOTE =
+const NO_WEBGL_NOTE =
   "The relationship map needs 3D graphics, which this device doesn't support.";
+const LOST_MAP_NOTE =
+  "The relationship map stopped working, so the list is shown instead.";
 
 describe("GalaxyView", () => {
   it("shows the list with a note when the device can't draw 3D graphics", () => {
     detectWebGL.mockReturnValue(false);
     render(<GalaxyView {...props} />);
     expect(screen.getByText("The list")).toBeInTheDocument();
-    expect(screen.getByRole("note")).toHaveTextContent(FALLBACK_NOTE);
+    expect(screen.getByRole("note")).toHaveTextContent(NO_WEBGL_NOTE);
     expect(screen.queryByTestId("galaxy-scene")).not.toBeInTheDocument();
   });
 
@@ -114,7 +116,7 @@ describe("GalaxyView", () => {
       screen.getByRole("button", { name: "Lose the WebGL context" }),
     );
     expect(screen.getByText("The list")).toBeInTheDocument();
-    expect(screen.getByRole("note")).toHaveTextContent(FALLBACK_NOTE);
+    expect(screen.getByRole("note")).toHaveTextContent(LOST_MAP_NOTE);
     expect(screen.queryByTestId("galaxy-scene")).not.toBeInTheDocument();
   });
 

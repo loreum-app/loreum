@@ -254,7 +254,9 @@ describe("Wiki relationships page", () => {
     );
 
     expect(screen.queryByTestId("galaxy-scene")).not.toBeInTheDocument();
-    expect(screen.getAllByRole("note")).toHaveLength(1);
+    expect(screen.getAllByRole("note").map((note) => note.textContent)).toEqual(
+      ["The relationship map stopped working, so the list is shown instead."],
+    );
     expect(
       screen.queryByRole("group", { name: "View" }),
     ).not.toBeInTheDocument();

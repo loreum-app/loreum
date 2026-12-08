@@ -68,7 +68,7 @@ export function WikiGalaxyView({
   if (!webgl || mapLost) {
     return (
       <WikiPageColumn>
-        <GalaxyFallbackNote />
+        <GalaxyFallbackNote reason={webgl ? "lost" : "unsupported"} />
         <div data-wiki-article className="mt-6">
           {listSection}
         </div>

@@ -486,7 +486,7 @@ function GalaxyStage({
   if (!mapShown) {
     return (
       <div className="space-y-4">
-        <GalaxyFallbackNote />
+        <GalaxyFallbackNote reason={webgl ? "lost" : "unsupported"} />
         {list}
       </div>
     );

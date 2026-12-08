@@ -4,7 +4,6 @@ import { Canvas, useThree } from "@react-three/fiber";
 import {
   Component,
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -19,6 +18,7 @@ import type { SceneTheme } from "@/lib/themes/scene";
 import { Backdrop } from "./backdrop";
 import { BloomFrameRateCutoff, BloomPass } from "./bloom-pass";
 import { CameraRig } from "./camera-rig";
+import { useLostContextReport } from "./context-loss";
 import { EdgeLines } from "./edge-lines";
 import { LabelLayer } from "./label-layer";
 import { NodeSprites } from "./node-sprites";
@@ -50,9 +50,6 @@ export interface GalaxySceneProps {
   /** Called once when WebGL fails or its context is lost and not restored. */
   onContextLost: () => void;
 }
-
-/** How long a lost WebGL context has to come back before the scene gives up. */
-const RESTORE_TIMEOUT_MS = 5000;
 
 /**
  * The 3D relationship galaxy with its theme backdrop, bloom where the theme
@@ -166,31 +163,10 @@ export function GalaxyScene(props: GalaxySceneProps): JSX.Element {
   );
 }
 
-/**
- * Keeps the scene through a brief context loss. Three.js restores its state
- * when the browser gives the context back; if that does not happen within
- * RESTORE_TIMEOUT_MS, the scene reports the loss.
- */
+/** Reports a context loss that the browser doesn't restore in time. */
 function ContextLossWatcher({ onLost }: { onLost: () => void }): null {
   const gl = useThree((state) => state.gl);
-  useEffect(() => {
-    const canvas = gl.domElement;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const lost = (event: Event) => {
-      // Without preventDefault the browser never restores the context.
-      event.preventDefault();
-      clearTimeout(timer);
-      timer = setTimeout(onLost, RESTORE_TIMEOUT_MS);
-    };
-    const restored = () => clearTimeout(timer);
-    canvas.addEventListener("webglcontextlost", lost);
-    canvas.addEventListener("webglcontextrestored", restored);
-    return () => {
-      canvas.removeEventListener("webglcontextlost", lost);
-      canvas.removeEventListener("webglcontextrestored", restored);
-      clearTimeout(timer);
-    };
-  }, [gl, onLost]);
+  useLostContextReport(gl.domElement, onLost);
   return null;
 }
 
