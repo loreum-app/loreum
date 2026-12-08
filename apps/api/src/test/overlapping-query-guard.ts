@@ -8,9 +8,9 @@ import pg from "pg";
  * so the guard tracks each connection's queries itself and the suite fails
  * on every overlap, not only the first.
  *
- * Only the promise form is tracked, which is the form @prisma/adapter-pg
- * uses. pg.Pool.query uses the callback form on a connection it has to
- * itself, so it can't overlap.
+ * The promise and callback forms are tracked. A Submittable (pg.Query, a
+ * cursor, or a stream) has no common completion signal and isn't tracked; no
+ * code in the API sends one.
  */
 interface GuardState {
   overlaps: Error[];
@@ -41,10 +41,19 @@ export function installOverlappingQueryGuard(): void {
     this: pg.Client,
     ...args: unknown[]
   ) {
-    const result: unknown = Reflect.apply(send, this, args);
-    if (!(result instanceof Promise) || isSubmittable(args[0])) return result;
+    if (isSubmittable(args[0])) return Reflect.apply(send, this, args);
 
     const running = runningQueries.get(this) ?? 0;
+    let settled = false;
+    const settle = () => {
+      if (settled) return;
+      settled = true;
+      runningQueries.set(this, (runningQueries.get(this) ?? 1) - 1);
+    };
+    const sendArgs = withSettlingCallbacks(args, settle);
+    // pg's synchronous errors (a null query, for one) send nothing.
+    const result: unknown = Reflect.apply(send, this, sendArgs);
+
     if (running > 0) {
       overlaps.push(
         new Error(
@@ -53,10 +62,7 @@ export function installOverlappingQueryGuard(): void {
       );
     }
     runningQueries.set(this, running + 1);
-    const settle = () => {
-      runningQueries.set(this, (runningQueries.get(this) ?? 1) - 1);
-    };
-    result.then(settle, settle);
+    if (result instanceof Promise) result.then(settle, settle);
     return result;
   } as typeof send;
 }
@@ -64,6 +70,33 @@ export function installOverlappingQueryGuard(): void {
 /** The overlaps recorded since the last call, which it clears. */
 export function takeOverlappingQueries(): Error[] {
   return guardState()?.overlaps.splice(0) ?? [];
+}
+
+/**
+ * The arguments with each callback pg could call wrapped to run `settle`
+ * first. A config object with a callback is copied, not changed.
+ */
+function withSettlingCallbacks(args: unknown[], settle: () => void): unknown[] {
+  type Callback = (...results: unknown[]) => unknown;
+  const wrap =
+    (callback: Callback): Callback =>
+    (...results) => {
+      settle();
+      return callback(...results);
+    };
+  const wrapped = args.map((arg) =>
+    typeof arg === "function" ? wrap(arg as Callback) : arg,
+  );
+  const [first] = wrapped;
+  if (
+    typeof first === "object" &&
+    first !== null &&
+    typeof (first as { callback?: unknown }).callback === "function"
+  ) {
+    const config = first as { callback: Callback };
+    wrapped[0] = { ...config, callback: wrap(config.callback) };
+  }
+  return wrapped;
 }
 
 function isSubmittable(arg: unknown): boolean {

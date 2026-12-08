@@ -5,7 +5,7 @@
  * All other vars use test-safe defaults.
  */
 
-import { afterEach } from "vitest";
+import { afterAll, afterEach } from "vitest";
 import {
   installOverlappingQueryGuard,
   takeOverlappingQueries,
@@ -28,9 +28,14 @@ process.env.BILLING_ENABLED = "false";
 process.env.THROTTLE_DISABLED = "true";
 process.env.OAUTH_CIMD_ALLOW_INSECURE = "true";
 
-// Fails any test that sends a query on a connection still running another.
+// Fails any test, or a file's afterAll hooks, that sends a query on a
+// connection still running another.
 installOverlappingQueryGuard();
-afterEach(() => {
+afterEach(failOnOverlappingQueries);
+// Registered before the file's own hooks, so it runs after all of them.
+afterAll(failOnOverlappingQueries);
+
+function failOnOverlappingQueries(): void {
   const overlaps = takeOverlappingQueries();
   if (overlaps.length > 0) {
     throw new AggregateError(
@@ -38,4 +43,4 @@ afterEach(() => {
       `${overlaps.length} overlapping ${overlaps.length === 1 ? "query" : "queries"} on one database connection:\n${overlaps.map((error) => error.stack).join("\n\n")}`,
     );
   }
-});
+}
