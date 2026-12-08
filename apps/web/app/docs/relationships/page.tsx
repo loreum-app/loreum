@@ -208,10 +208,13 @@ export default function RelationshipsDocsPage() {
         <Ui>Add relationship</Ui>, which opens the relationship dialog with that
         entity filled in, and <Ui>Connect</Ui>, which starts connect mode. In
         connect mode, pick the other entity on the map or in the browser, and
-        Loreum opens the dialog with both entities filled in. Press <Ui>Esc</Ui>{" "}
-        to leave connect mode without creating anything. Each connection in the
-        details panel has a menu with <Ui>Edit relationship</Ui> and{" "}
-        <Ui>Delete relationship</Ui>. You can undo a delete from History.
+        Loreum opens the dialog with both entities filled in. While connect mode
+        is on, the map&apos;s top bar says so. To leave connect mode without
+        creating anything, select <Ui>Cancel</Ui> there, press <Ui>Esc</Ui>, or
+        press <Ui>Connect</Ui> again. Cinema mode also ends connect mode. Each
+        connection in the details panel has a menu with{" "}
+        <Ui>Edit relationship</Ui> and <Ui>Delete relationship</Ui>. You can
+        undo a delete from History.
       </P>
 
       <H3 id="map-cinema">Cinema mode</H3>

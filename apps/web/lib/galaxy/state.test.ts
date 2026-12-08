@@ -367,6 +367,39 @@ describe("connect mode", () => {
     expect(s).toEqual({ ...initial, focusId: "luke" });
   });
 
+  it("ends connect mode when cinema mode starts", () => {
+    const s = reduce(
+      initial,
+      { type: "focus", id: "luke" },
+      { type: "startConnect" },
+      { type: "toggleCinema" },
+    );
+    expect(s).toEqual({ ...initial, focusId: "luke", cinema: true });
+  });
+
+  it("does not enter connect mode in cinema mode", () => {
+    const cinema = reduce(
+      initial,
+      { type: "focus", id: "luke" },
+      { type: "toggleCinema" },
+    );
+    expect(reduce(cinema, { type: "startConnect" })).toBe(cinema);
+  });
+
+  it("stays in connect mode when the details drawer closes, so the owner can pick on the map", () => {
+    const s = reduce(
+      { ...initial, sheet: { which: "details", snap: "part" } },
+      { type: "focus", id: "luke" },
+      { type: "startConnect" },
+      { type: "closeSheet" },
+    );
+    expect(s).toEqual({
+      ...initial,
+      focusId: "luke",
+      connect: { sourceId: "luke" },
+    });
+  });
+
   it("cancels connect mode on request", () => {
     const s = reduce(
       initial,
@@ -379,15 +412,24 @@ describe("connect mode", () => {
 });
 
 describe("escape", () => {
-  it("lets Escape cancel connect mode, then cinema, then focus, in that order", () => {
+  it("lets Escape cancel connect mode, then clear the focus", () => {
+    let s = reduce(
+      initial,
+      { type: "focus", id: "luke" },
+      { type: "startConnect" },
+    );
+    s = reduce(s, { type: "escape" });
+    expect(s).toEqual({ ...initial, focusId: "luke" });
+    s = reduce(s, { type: "escape" });
+    expect(s).toEqual(initial);
+  });
+
+  it("lets Escape leave cinema mode before it clears the focus", () => {
     let s = reduce(
       initial,
       { type: "focus", id: "luke" },
       { type: "toggleCinema" },
-      { type: "startConnect" },
     );
-    s = reduce(s, { type: "escape" });
-    expect(s).toEqual({ ...initial, focusId: "luke", cinema: true });
     s = reduce(s, { type: "escape" });
     expect(s).toEqual({ ...initial, focusId: "luke" });
     s = reduce(s, { type: "escape" });

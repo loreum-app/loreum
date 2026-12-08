@@ -68,10 +68,11 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  // A phone: every max-width query matches.
+  // A phone: every max-width query matches, and the pointer is coarse.
   window.matchMedia = (query: string) =>
     ({
-      matches: query.includes("max-width"),
+      matches:
+        query.includes("max-width") || query.includes("(pointer: coarse)"),
       media: query,
       addEventListener: () => {},
       removeEventListener: () => {},
@@ -350,6 +351,37 @@ describe("GalaxyView on a phone", () => {
     expect(
       screen.queryByRole("region", { name: "Legend" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows connect mode in the top bar after the details drawer closes, and ends it from Cancel", async () => {
+    window.history.replaceState(null, "", "/x?focus=luke");
+    render(
+      <GalaxyView
+        {...props}
+        audience="workspace"
+        editing={{ onAdd: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn() }}
+      />,
+    );
+    await screen.findByTestId("galaxy-scene");
+    fireEvent.click(
+      within(drawer("Details")).getByRole("button", { name: "Connect" }),
+    );
+    fireEvent.click(
+      within(drawer("Details")).getByRole("button", { name: "Close details" }),
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    const controls = screen.getByRole("toolbar", { name: "Map controls" });
+    expect(within(controls).getByRole("status")).toHaveTextContent(
+      "Pick an entity to connect to Luke Skywalker, or tap Cancel",
+    );
+    fireEvent.click(within(controls).getByRole("button", { name: "Cancel" }));
+
+    expect(within(controls).queryByRole("status")).not.toBeInTheDocument();
+    fireEvent.click(dockButton("Details"));
+    expect(
+      within(drawer("Details")).getByRole("button", { name: "Connect" }),
+    ).toHaveAttribute("aria-pressed", "false");
   });
 
   it("frames the map above the drawer's resting height", async () => {

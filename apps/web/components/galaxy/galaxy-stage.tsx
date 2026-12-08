@@ -65,6 +65,7 @@ const GalaxyScene = dynamic(
 const BROWSER_WIDTH_VARIABLE = "--galaxy-browser-width";
 const BROWSER_WIDTH = "18rem";
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
+const COARSE_POINTER = "(pointer: coarse)";
 /** The address keeps the year once the slider has rested this long. */
 const YEAR_URL_DELAY_MS = 300;
 /** How long the locate highlight stays on. */
@@ -184,6 +185,7 @@ export function GalaxyStage({
   const model = useMemo(() => buildGalaxyModel(payload), [payload]);
   const mobile = useIsMobile();
   const reducedMotion = useMediaQuery(REDUCED_MOTION);
+  const touch = useMediaQuery(COARSE_POINTER);
   const editable = editing !== undefined;
   const reducer = useMemo(
     () => galaxyReducer(model, { reducedMotion, editable }),
@@ -452,6 +454,10 @@ export function GalaxyStage({
 
   const focused =
     state.focusId === null ? null : (model.byId.get(state.focusId) ?? null);
+  const connectingFrom =
+    state.connect === null
+      ? null
+      : (model.byId.get(state.connect.sourceId)?.name ?? null);
   const { cinema, panels } = state;
   const showBrowser = !mobile && !cinema && panels.browser;
   // On a desktop the details panel shows the world overview while nothing
@@ -538,6 +544,8 @@ export function GalaxyStage({
               <GalaxyTopBar
                 className="pointer-events-auto relative bg-background/85 backdrop-blur"
                 focused={focused !== null}
+                connectingFrom={connectingFrom}
+                touch={touch}
                 arrangement={state.arrangement}
                 collapsedPanels={collapsedPanels}
                 toolbar={toolbar}
@@ -567,6 +575,8 @@ export function GalaxyStage({
       ) : (
         <GalaxyTopBar
           focused={focused !== null}
+          connectingFrom={connectingFrom}
+          touch={touch}
           arrangement={state.arrangement}
           legend={state.legend}
           collapsedPanels={collapsedPanels}

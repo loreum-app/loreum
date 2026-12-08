@@ -185,33 +185,27 @@ function FocusDetails({
       </div>
 
       {editing && (
-        <div className="space-y-2">
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              className="pointer-coarse:h-11"
-              onClick={() => editing.onAdd(focus.slug)}
-            >
-              <Plus aria-hidden />
-              Add relationship
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="pointer-coarse:h-11"
-              aria-pressed={connecting}
-              onClick={() => dispatch({ type: "startConnect" })}
-            >
-              <Cable aria-hidden />
-              Connect
-            </Button>
-          </div>
-          {connecting && (
-            <p role="status" className="text-sm text-signal-text">
-              Pick an entity to connect, or press Esc
-            </p>
-          )}
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="pointer-coarse:h-11"
+            onClick={() => editing.onAdd(focus.slug)}
+          >
+            <Plus aria-hidden />
+            Add relationship
+          </Button>
+          {/* Connect mode's status and Cancel show in the map's top bar. */}
+          <Button
+            variant="outline"
+            size="sm"
+            className="pointer-coarse:h-11"
+            aria-pressed={connecting}
+            onClick={() => dispatch({ type: "startConnect" })}
+          >
+            <Cable aria-hidden />
+            Connect
+          </Button>
         </div>
       )}
 

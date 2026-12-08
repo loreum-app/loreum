@@ -25,7 +25,8 @@ export type GalaxySheet = {
 /**
  * Invariants the reducer keeps: the history is empty when nothing is focused
  * and never holds the focused entity or a duplicate; connect mode's source is
- * the focused entity; the year is inside the range, and 0 with no range.
+ * the focused entity, and connect mode is off in cinema mode; the year is
+ * inside the range, and 0 with no range.
  */
 export interface GalaxyState {
   focusId: string | null;
@@ -380,12 +381,16 @@ export function galaxyReducer(
           },
         };
       case "toggleCinema":
-        return { ...state, cinema: !state.cinema };
+        // Cinema mode hides the top bar that shows connect mode, so entering
+        // it ends connect mode rather than leaving a mode the owner can't see.
+        return state.cinema
+          ? { ...state, cinema: false }
+          : { ...state, cinema: true, connect: null };
       case "toggleLegend":
         return { ...state, legend: !state.legend };
       case "startConnect":
         if (state.connect) return { ...state, connect: null };
-        if (!editable || state.focusId === null) return state;
+        if (!editable || state.focusId === null || state.cinema) return state;
         return {
           ...state,
           connect: { sourceId: state.focusId },

@@ -87,11 +87,16 @@ vi.mock("./scene/node-art", async (importOriginal) => ({
 }));
 
 let mobile = false;
+let coarsePointer = false;
 
 function installMatchMedia() {
   window.matchMedia = (query: string) =>
     ({
-      matches: query.includes("max-width") ? mobile : false,
+      matches: query.includes("max-width")
+        ? mobile
+        : query.includes("(pointer: coarse)")
+          ? coarsePointer
+          : false,
       media: query,
       addEventListener: () => {},
       removeEventListener: () => {},
@@ -116,6 +121,7 @@ beforeEach(() => {
   sceneLife.unmounts = 0;
   sceneLife.homes = [];
   mobile = false;
+  coarsePointer = false;
   installMatchMedia();
   detectWebGL.mockReturnValue(true);
   // jsdom has no font loading; the theme's fonts count as loaded at once.
@@ -167,6 +173,12 @@ const legendItems = (legend: HTMLElement) =>
   within(legend)
     .getAllByRole("listitem")
     .map((item) => item.textContent);
+
+const editing = () => ({
+  onAdd: vi.fn(),
+  onEdit: vi.fn(),
+  onDelete: vi.fn(),
+});
 
 const NO_WEBGL_NOTE =
   "The relationship map needs 3D graphics, which this device doesn't support.";
@@ -552,6 +564,71 @@ describe("GalaxyView", () => {
       "data-focus",
       "luke",
     );
+  });
+
+  it("shows connect mode in the top bar with a Cancel button that ends it", async () => {
+    window.history.replaceState(null, "", "/x?focus=luke");
+    render(<GalaxyView {...props} audience="workspace" editing={editing()} />);
+    await screen.findByTestId("galaxy-scene");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+
+    const controls = screen.getByRole("toolbar", { name: "Map controls" });
+    expect(within(controls).getByRole("status")).toHaveTextContent(
+      "Pick an entity to connect to Luke Skywalker, or press Esc",
+    );
+    fireEvent.click(within(controls).getByRole("button", { name: "Cancel" }));
+    expect(within(controls).queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Connect" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
+
+  it("tells a touch screen reader to tap Cancel, since it has no Esc key", async () => {
+    coarsePointer = true;
+    window.history.replaceState(null, "", "/x?focus=luke");
+    render(<GalaxyView {...props} audience="workspace" editing={editing()} />);
+    await screen.findByTestId("galaxy-scene");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+
+    expect(
+      within(screen.getByRole("toolbar", { name: "Map controls" })).getByRole(
+        "status",
+      ),
+    ).toHaveTextContent(
+      "Pick an entity to connect to Luke Skywalker, or tap Cancel",
+    );
+  });
+
+  it("ends connect mode when cinema mode starts", async () => {
+    const onAdd = vi.fn();
+    window.history.replaceState(null, "", "/x?focus=luke");
+    render(
+      <GalaxyView
+        {...props}
+        audience="workspace"
+        editing={{ ...editing(), onAdd }}
+      />,
+    );
+    await screen.findByTestId("galaxy-scene");
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Cinema mode" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pick Anakin" }));
+    fireEvent.click(screen.getByRole("button", { name: "Exit cinema mode" }));
+
+    expect(onAdd).not.toHaveBeenCalled();
+    expect(screen.getByTestId("galaxy-scene")).toHaveAttribute(
+      "data-focus",
+      "anakin",
+    );
+    expect(
+      within(screen.getByRole("toolbar", { name: "Map controls" })).queryByRole(
+        "status",
+      ),
+    ).not.toBeInTheDocument();
   });
 
   it("takes a card clicked in the entity browser as the connection target", async () => {

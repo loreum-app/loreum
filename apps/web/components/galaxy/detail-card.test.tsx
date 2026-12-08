@@ -281,9 +281,6 @@ describe("DetailCard", () => {
 
     const connect = screen.getByRole("button", { name: "Connect" });
     expect(connect).toHaveAttribute("aria-pressed", "false");
-    expect(
-      screen.queryByText("Pick an entity to connect, or press Esc"),
-    ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Add relationship" }));
     fireEvent.click(connect);
@@ -291,7 +288,7 @@ describe("DetailCard", () => {
     expect(props.dispatch.mock.calls).toEqual([[{ type: "startConnect" }]]);
   });
 
-  it("marks Connect pressed and says what to do while connect mode is on", () => {
+  it("marks Connect pressed while connect mode is on", () => {
     const editing = { onAdd: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn() };
     render(
       <DetailCard
@@ -305,9 +302,6 @@ describe("DetailCard", () => {
       "aria-pressed",
       "true",
     );
-    expect(
-      screen.getByText("Pick an entity to connect, or press Esc"),
-    ).toBeInTheDocument();
   });
 
   it("edits and deletes a connection from its menu when editing is allowed", async () => {

@@ -16,6 +16,13 @@ import { cn } from "@/lib/utils";
 
 export interface GalaxyTopBarProps {
   focused: boolean;
+  /** The entity connect mode starts from, or null when connect mode is off. */
+  connectingFrom: string | null;
+  /**
+   * The primary pointer is coarse (a touch screen), which usually has no Esc
+   * key, so the status names the Cancel button instead.
+   */
+  touch: boolean;
   arrangement: FocusArrangement;
   /** Whether the legend shows; omitted on phones, where the dock toggles it. */
   legend?: boolean;
@@ -42,6 +49,8 @@ const iconButton = "size-9 pointer-coarse:size-11";
  */
 export function GalaxyTopBar({
   focused,
+  connectingFrom,
+  touch,
   arrangement,
   legend,
   collapsedPanels,
@@ -112,6 +121,13 @@ export function GalaxyTopBar({
           </Button>
         </div>
       )}
+      {connectingFrom !== null && (
+        <ConnectStatus
+          source={connectingFrom}
+          touch={touch}
+          onCancel={() => dispatch({ type: "cancelConnect" })}
+        />
+      )}
       <div className="ml-auto flex items-center gap-2">
         {toolbar}
         {legend !== undefined && (
@@ -136,6 +152,34 @@ export function GalaxyTopBar({
           <Clapperboard />
         </Button>
       </div>
+    </div>
+  );
+}
+
+/** Connect mode's status, shown wherever the map's controls are. */
+function ConnectStatus({
+  source,
+  touch,
+  onCancel,
+}: {
+  source: string;
+  touch: boolean;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-2 rounded-lg border border-signal bg-background/90 py-0.5 pr-0.5 pl-3 backdrop-blur">
+      <p role="status" className="text-sm text-signal-text">
+        Pick an entity to connect to {source}, or{" "}
+        {touch ? "tap Cancel" : "press Esc"}
+      </p>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="pointer-coarse:h-11"
+        onClick={onCancel}
+      >
+        Cancel
+      </Button>
     </div>
   );
 }
