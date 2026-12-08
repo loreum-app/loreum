@@ -2,7 +2,7 @@
   "name": "@loreum/references",
   "version": "1.0.0",
   "private": true,
-  "description": "Parser for [[...]] references in Loreum body text, shared by the API, the app, and the public wiki.",
+  "description": "Shared text rules for Loreum: [[...]] references, word counts, relationship labels, and ages",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {

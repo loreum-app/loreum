@@ -203,7 +203,10 @@ function NavItemList({ items }: { items: NavItem[] }) {
 }
 
 function ThemeToggle() {
-  const { theme, toggleTheme } = useTheme();
+  const { theme, toggleTheme, modeLocked } = useTheme();
+  // Fantasy and Console render in one mode; the person's choice is kept for
+  // when they leave the world.
+  if (modeLocked) return null;
   const label =
     theme === "dark" ? "Switch to light theme" : "Switch to dark theme";
 
@@ -211,6 +214,8 @@ function ThemeToggle() {
     <button
       type="button"
       onClick={toggleTheme}
+      // themes.css hides it under a mode lock before hydration (static wiki).
+      data-mode-switch
       className="rounded-md p-2 text-muted-foreground transition-colors hover:text-foreground"
       aria-label={label}
       title={label}
@@ -248,7 +253,7 @@ export function AppBar() {
 
   return (
     <header className="sticky top-0 z-50 w-full border-b bg-background">
-      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4">
+      <div className="mx-auto flex h-(--app-bar-height) max-w-7xl items-center justify-between px-4">
         <Link href="/" aria-label="Loreum home">
           <Logo />
         </Link>

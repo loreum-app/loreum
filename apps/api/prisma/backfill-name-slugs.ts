@@ -1,6 +1,6 @@
 import { config } from "dotenv";
 import { PrismaClient } from "../generated/prisma/client";
-import { PrismaPg } from "@prisma/adapter-pg";
+import { createPgAdapter } from "../src/prisma/pg-adapter";
 import { backfillNameSlugs } from "../src/maintenance/name-slug-backfill";
 
 config();
@@ -22,7 +22,7 @@ async function main() {
   const apply = args.includes("--apply");
 
   const prisma = new PrismaClient({
-    adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+    adapter: createPgAdapter({ connectionString: process.env.DATABASE_URL }),
   });
   try {
     const changes = await backfillNameSlugs(prisma, { apply });

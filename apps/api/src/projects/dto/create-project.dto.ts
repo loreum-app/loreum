@@ -6,7 +6,12 @@ import {
   MaxLength,
 } from "class-validator";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import type { CreateProjectRequest, ProjectVisibility } from "@loreum/types";
+import type {
+  CreateProjectRequest,
+  ProjectTheme,
+  ProjectVisibility,
+} from "@loreum/types";
+import { PROJECT_THEMES } from "./project-theme";
 
 const VISIBILITY = ["PRIVATE", "PUBLIC", "UNLISTED"] as const;
 
@@ -27,4 +32,9 @@ export class CreateProjectDto implements CreateProjectRequest {
   @IsOptional()
   @IsEnum(VISIBILITY)
   visibility?: ProjectVisibility;
+
+  @ApiPropertyOptional({ enum: PROJECT_THEMES, example: "loreum" })
+  @IsOptional()
+  @IsEnum(PROJECT_THEMES)
+  theme?: ProjectTheme;
 }

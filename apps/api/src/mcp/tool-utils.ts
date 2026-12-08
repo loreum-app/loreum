@@ -411,6 +411,39 @@ export const limitArg = (def: number, max = 200) =>
     .optional()
     .describe(`Max results to return (default ${def}, max ${max})`);
 
+/**
+ * One end of a period, as an event or a date. `holder` finishes the sentence
+ * "Start of the period ...", such as "the name holds for".
+ */
+export const periodBound = (side: "start" | "end", holder: string) =>
+  z
+    .object({
+      eventId: z
+        .string()
+        .optional()
+        .describe(
+          `A timeline event id (get_timeline); the period ${side === "start" ? "starts where the event starts" : "ends where the event ends"}`,
+        ),
+      date: z
+        .string()
+        .max(100)
+        .optional()
+        .describe(
+          "ISO YYYY-MM-DD in standard-calendar worlds; an optional label in custom-calendar worlds (see get_project → timeline.dateGuide)",
+        ),
+      dateValue: z
+        .number()
+        .optional()
+        .describe(
+          "Numeric position; custom-calendar worlds only, required there",
+        ),
+    })
+    .nullable()
+    .optional()
+    .describe(
+      `${side === "start" ? "Start" : "End"} of the period ${holder}: an eventId or a date, not both. Omit or null for a period open at the ${side}.`,
+    );
+
 /** A name or title that references can point at (no [[, ]], |, or line breaks). */
 export const referenceSafeName = (field: "name" | "title", max: number) =>
   z

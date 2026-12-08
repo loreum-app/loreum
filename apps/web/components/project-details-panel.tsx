@@ -14,6 +14,7 @@ import {
 import { RestoredDraftNote } from "@/components/restored-draft-note";
 import { useProject } from "@/lib/project-context";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
+import { usePlainProjectSetting } from "@/lib/use-plain-project-setting";
 import type { Project, ProjectVisibility } from "@loreum/types";
 import {
   VISIBILITY_OPTIONS,
@@ -32,6 +33,7 @@ import {
 } from "@loreum/ui/dialog";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
+import { Switch } from "@loreum/ui/switch";
 import { Textarea } from "@loreum/ui/textarea";
 
 interface DetailsFields {
@@ -77,6 +79,10 @@ export function ProjectDetailsPanel() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // A plain setting, saved as soon as it is switched. Turning it off hides
+  // pronouns and keeps the stored ones.
+  const pronouns = usePlainProjectSetting("usePronouns");
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [confirmName, setConfirmName] = useState("");
@@ -221,6 +227,35 @@ export function ProjectDetailsPanel() {
           )}
         </div>
       </form>
+
+      <div className="flex items-start gap-3">
+        <Switch
+          id="project-use-pronouns"
+          aria-labelledby="project-use-pronouns-label"
+          aria-describedby="project-use-pronouns-hint"
+          className="mt-0.5"
+          checked={project.usePronouns}
+          disabled={pronouns.saving}
+          onCheckedChange={(checked) => void pronouns.save(checked)}
+        />
+        <div className="space-y-0.5">
+          <Label id="project-use-pronouns-label" htmlFor="project-use-pronouns">
+            Use pronouns
+          </Label>
+          <p
+            id="project-use-pronouns-hint"
+            className="text-xs text-muted-foreground"
+          >
+            Show a pronouns field on characters, on the public wiki, and to AI
+            clients.
+          </p>
+          {pronouns.error && (
+            <p role="alert" className="text-sm text-destructive">
+              {pronouns.error}
+            </p>
+          )}
+        </div>
+      </div>
 
       <div className="rounded-lg border border-destructive/40 p-4">
         <h3 className="font-medium">Delete project</h3>

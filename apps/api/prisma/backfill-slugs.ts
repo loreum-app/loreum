@@ -1,6 +1,6 @@
 import { config } from "dotenv";
 import { PrismaClient } from "../generated/prisma/client";
-import { PrismaPg } from "@prisma/adapter-pg";
+import { createPgAdapter } from "../src/prisma/pg-adapter";
 import { backfillSlugs } from "../src/maintenance/slug-backfill";
 
 config();
@@ -28,7 +28,7 @@ async function main() {
   const includeAccented = args.includes("--include-accented");
 
   const prisma = new PrismaClient({
-    adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+    adapter: createPgAdapter({ connectionString: process.env.DATABASE_URL }),
   });
   try {
     const changes = await backfillSlugs(prisma, { apply, includeAccented });

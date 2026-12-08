@@ -84,11 +84,14 @@ describe("Public wiki (integration)", () => {
         organization: { create: { ideology: "Knowledge in trust" } },
       },
     });
-    await prisma.orgMember.create({
+    await prisma.relationship.create({
       data: {
-        characterId: ilsa.id,
-        organizationId: guild.id,
-        role: "Apprentice",
+        projectId: p,
+        sourceEntityId: ilsa.id,
+        targetEntityId: guild.id,
+        kind: "membership",
+        label: "Apprentice",
+        targetLabel: "Has member",
       },
     });
     const saltmere = await prisma.entity.create({
@@ -517,6 +520,16 @@ describe("Public wiki (integration)", () => {
   });
 
   describe("GET /worlds/:slug", () => {
+    it("reports the world's theme so the wiki renders in it", async () => {
+      const project = await seedWorld("PUBLIC");
+      await prisma.project.update({
+        where: { id: project.id },
+        data: { theme: "console" },
+      });
+      const res = await get("/worlds/ashen-reach").expect(200);
+      expect(res.body.theme).toBe("console");
+    });
+
     it("reports the world's calendar so the wiki can label dates before zero", async () => {
       const project = await seedWorld("PUBLIC");
       await prisma.project.update({
@@ -535,6 +548,8 @@ describe("Public wiki (integration)", () => {
         beforeZeroPrefix: null,
         beforeZeroSuffix: " BBY",
         zeroSide: "after",
+        start: null,
+        end: null,
       });
     });
 
@@ -557,6 +572,33 @@ describe("Public wiki (integration)", () => {
         beforeZeroPrefix: null,
         beforeZeroSuffix: " BBY",
         zeroSide: "before",
+        start: null,
+        end: null,
+      });
+    });
+
+    it("reports the world's timeline range so the wiki can chart relationships across it", async () => {
+      const project = await seedWorld("PUBLIC");
+      await prisma.project.update({
+        where: { id: project.id },
+        data: {
+          timelineMode: "custom",
+          timelineStart: -32,
+          timelineEnd: 35,
+          timelineLabelSuffix: " ABY",
+          timelineBeforeZeroSuffix: " BBY",
+        },
+      });
+      const res = await get("/worlds/ashen-reach").expect(200);
+      expect(res.body.calendar).toEqual({
+        mode: "custom",
+        prefix: null,
+        suffix: " ABY",
+        beforeZeroPrefix: null,
+        beforeZeroSuffix: " BBY",
+        zeroSide: "after",
+        start: -32,
+        end: 35,
       });
     });
 
@@ -573,7 +615,8 @@ describe("Public wiki (integration)", () => {
           lore: 1,
           events: 1,
           eras: 0,
-          relationships: 1,
+          // Ilsa's membership in the guild and her general relationship to it.
+          relationships: 2,
           plotlines: 1,
           works: 1,
         },
@@ -724,21 +767,18 @@ describe("Public wiki (integration)", () => {
       expect(res.body.character).toMatchObject({
         role: "Protagonist",
         customFields: { rank: "Journeyman" },
-        orgMemberships: [
-          {
-            role: "Apprentice",
-            organization: {
-              entity: expect.objectContaining({ slug: "cartographers-guild" }),
-            },
-          },
-        ],
       });
       expect(
-        res.body.sourceRelationships.map(
-          (r: { label: string; targetEntity: { slug: string } }) =>
-            `${r.label}:${r.targetEntity.slug}`,
-        ),
-      ).toEqual(["member of:cartographers-guild"]);
+        res.body.sourceRelationships
+          .map(
+            (r: { label: string; targetEntity: { slug: string } }) =>
+              `${r.label}:${r.targetEntity.slug}`,
+          )
+          .sort(),
+      ).toEqual([
+        "Apprentice:cartographers-guild",
+        "member of:cartographers-guild",
+      ]);
       expect(res.body.loreArticleEntities).toEqual([
         {
           loreArticle: {

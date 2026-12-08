@@ -30,6 +30,8 @@ export interface DescribeContext {
   fieldSchemas: ReadonlyMap<string, FieldDefinition[]>;
   /** Entity names by id, for entity_ref custom field values. */
   entityNames: ReadonlyMap<string, string>;
+  /** The world's "Use pronouns" setting; while off, pronoun values are not reported. */
+  usePronouns: boolean;
 }
 
 export interface EntryDescription {
@@ -145,6 +147,10 @@ const CREDIT_KIND: Options = {
   PROFILE: "Your public profile",
   CUSTOM: "Custom name",
 };
+const RELATIONSHIP_KIND: Options = {
+  general: "General",
+  membership: "Membership",
+};
 const TIMELINE_MODE: Options = { standard: "Standard", custom: "Custom" };
 
 const short = (
@@ -187,6 +193,8 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     ),
     species: short("Species", CHARACTER_SPECIES),
     age: short("Age"),
+    gender: short("Gender"),
+    pronouns: short("Pronouns"),
     role: short("Narrative Role", CHARACTER_ROLE),
     region: short("Region"),
     condition: short("Condition", LOCATION_CONDITION),
@@ -217,6 +225,10 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     sourceEntity: ref("From", "entity"),
     label: short("Label"),
     targetEntity: ref("To", "entity"),
+    kind: short("Kind", RELATIONSHIP_KIND),
+    targetLabel: short("Label (other side)"),
+    period: short("Period"),
+    // Views recorded before 0.9.0 still carry the old flag.
     bidirectional: { type: "boolean", label: "Two-way" },
     description: long("Description"),
     metadata: {
@@ -702,6 +714,18 @@ function diffField(
   context: DescribeContext,
 ): Found[] {
   if (!spec) return diffUnknown(key, humanize(key), before[key], after[key]);
+  if (key === "pronouns" && !context.usePronouns) {
+    return [
+      {
+        change: {
+          kind: "other",
+          field: key,
+          label: "Pronouns",
+          summary: "Changed Pronouns",
+        },
+      },
+    ];
+  }
   switch (spec.type) {
     case "hidden":
       return [];

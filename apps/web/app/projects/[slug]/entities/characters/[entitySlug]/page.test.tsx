@@ -40,6 +40,8 @@ const mara = {
     status: null,
     species: null,
     age: null,
+    gender: "Female",
+    pronouns: null,
     role: null,
     voiceNotes: null,
   },
@@ -57,6 +59,8 @@ const project: Project = {
   description: null,
   visibility: "PRIVATE",
   ownerId: "user-1",
+  usePronouns: false,
+  theme: "loreum",
   creditKind: "NONE",
   creditName: null,
   creditUrl: null,
@@ -77,7 +81,30 @@ beforeEach(() => {
   }) as typeof api);
 });
 
+function renderPage() {
+  return render(
+    <ProjectProvider value={{ project, setProject: () => {} }}>
+      <BuiltInTypeColorsValueProvider
+        value={{ colors: null, error: null, setColor: () => {} }}
+      >
+        <CharacterPage />
+      </BuiltInTypeColorsValueProvider>
+    </ProjectProvider>,
+  );
+}
+
 describe("character page", () => {
+  it("shows the character's gender in its own section", async () => {
+    renderPage();
+    await screen.findByRole("heading", { level: 1, name: "Mara Vell" });
+
+    expect(
+      screen.getByRole("button", { name: "Edit gender" }),
+    ).toBeInTheDocument();
+    const term = screen.getByText("Gender", { selector: "dt" });
+    expect(term.nextElementSibling).toHaveTextContent("Female");
+  });
+
   it("removes the character's drafts when it is deleted, and keeps other records' drafts", async () => {
     window.localStorage.setItem(
       "loreum:section-draft:project-1/entity-1/secrets",
@@ -87,15 +114,7 @@ describe("character page", () => {
       "loreum:section-draft:project-1/entity-2/secrets",
       JSON.stringify({ values: "Another character's secret" }),
     );
-    render(
-      <ProjectProvider value={{ project, setProject: () => {} }}>
-        <BuiltInTypeColorsValueProvider
-          value={{ colors: null, error: null, setColor: () => {} }}
-        >
-          <CharacterPage />
-        </BuiltInTypeColorsValueProvider>
-      </ProjectProvider>,
-    );
+    renderPage();
     await screen.findByRole("heading", { level: 1, name: "Mara Vell" });
 
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));

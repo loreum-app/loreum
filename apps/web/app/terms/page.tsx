@@ -222,7 +222,7 @@ export default function TermsPage() {
               className="scroll-mt-24 py-8"
             >
               <h2 className="text-xl tracking-[-0.02em]">
-                <span className="eyebrow mr-3 align-middle text-signal">
+                <span className="eyebrow mr-3 align-middle text-signal-text">
                   {String(i + 1).padStart(2, "0")}
                 </span>
                 {section.title}

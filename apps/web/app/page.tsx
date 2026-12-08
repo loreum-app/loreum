@@ -29,11 +29,11 @@ const features = [
     n: "01",
     label: "Knowledge graph",
     title: "Every alliance, rivalry, and blood tie, mapped.",
-    body: "Relationships are records of their own, with a label, a direction, and a description. Loreum lays them out as a graph you can rearrange, so you see who is connected to whom before your readers do.",
+    body: "Relationships are records of their own, with a label, a direction, and a description. Loreum draws them as a 3D map with a timeline you can scrub, so you see who is connected to whom, and when, before your readers do.",
     points: [
-      "Labelled one-way or two-way relationships between any entities",
-      "Drag from one entity to another to connect them",
-      "Arrange the graph once and the layout is saved with the project",
+      "Relationships between any entities, with a label for each side",
+      "Focus an entity to see its connections, then connect it to another",
+      "The same map on your public wiki, read-only for readers",
     ],
     Panel: GraphHud,
   },
@@ -147,7 +147,7 @@ function SectionHeading({
   return (
     <div className={className}>
       <p className="eyebrow text-muted-foreground">
-        {n && <span className="mr-3 text-signal">{n}</span>}
+        {n && <span className="mr-3 text-signal-text">{n}</span>}
         {eyebrow}
       </p>
       <h2 className="mt-4 max-w-[22ch] text-[clamp(1.9rem,3.6vw,3rem)] leading-[1.08] tracking-[-0.03em]">
@@ -231,7 +231,7 @@ export default function Home() {
           >
             {index.map((item) => (
               <a key={item.href} href={item.href} className="group py-5 pr-4">
-                <span className="eyebrow text-signal">{item.n}</span>
+                <span className="eyebrow text-signal-text">{item.n}</span>
                 <span className="mt-1 block font-display text-[0.95rem] font-medium text-foreground/80 transition-colors group-hover:text-foreground">
                   {item.label}
                 </span>
@@ -317,7 +317,7 @@ export default function Home() {
         <ol className="relative mx-auto mt-20 grid max-w-7xl gap-x-10 gap-y-10 px-4 sm:grid-cols-2 sm:px-6 lg:grid-cols-3">
           {aiUses.map((use, i) => (
             <li key={use.title} className="border-t pt-5">
-              <span className="eyebrow text-signal">
+              <span className="eyebrow text-signal-text">
                 {String(i + 1).padStart(2, "0")}
               </span>
               <h3 className="mt-2 text-lg tracking-[-0.02em]">{use.title}</h3>

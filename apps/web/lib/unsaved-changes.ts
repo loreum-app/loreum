@@ -313,11 +313,13 @@ export function useDialogCloseGuard(
  * `onDirtyChange` (and false when it unmounts); the returned `onOpenChange`
  * goes to the Dialog, and asks before Escape, the close button, or a click
  * outside closes it while there are changes. The form's own Cancel and its
- * close after saving call the caller's onOpenChange directly.
+ * close after saving call the caller's onOpenChange directly. `onDiscard`
+ * runs on Discard, before the dialog closes; use it to clear a stored draft.
  */
 export function useDialogUnsavedChanges(
   open: boolean,
   onOpenChange: (open: boolean) => void,
+  onDiscard?: () => void,
 ): {
   onDirtyChange: (dirty: boolean) => void;
   onOpenChange: (open: boolean) => void;
@@ -325,6 +327,6 @@ export function useDialogUnsavedChanges(
   const [dirty, setDirty] = useState(false);
   return {
     onDirtyChange: setDirty,
-    onOpenChange: useDialogCloseGuard(open, dirty, onOpenChange),
+    onOpenChange: useDialogCloseGuard(open, dirty, onOpenChange, onDiscard),
   };
 }

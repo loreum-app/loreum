@@ -57,7 +57,7 @@ const engineeringPoints = [
 ];
 
 const stack = [
-  ["Frontend", "Next.js 16, React 19, shadcn/ui, Tailwind, and React Flow"],
+  ["Frontend", "Next.js 16, React 19, shadcn/ui, Tailwind, and Three.js"],
   ["API", "NestJS, Prisma 7, PostgreSQL 18, Redis 7, and BullMQ"],
   ["Auth", "OAuth2 and JWT with token rotation, CSRF, and httpOnly cookies"],
   ["AI", "An MCP server that works with Claude and any MCP client"],
@@ -77,7 +77,7 @@ function SectionTitle({
   return (
     <div>
       <p className="eyebrow text-muted-foreground">
-        <span className="mr-3 text-signal">{n}</span>
+        <span className="mr-3 text-signal-text">{n}</span>
         {eyebrow}
       </p>
       <h2 className="mt-4 text-[clamp(1.75rem,3vw,2.5rem)] leading-[1.1] tracking-[-0.03em]">

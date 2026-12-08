@@ -67,21 +67,8 @@ export class PublicWikiController {
 
   @Get("relationships")
   @ApiOperation({ summary: "List public relationships" })
-  async listRelationships(@Param("slug") slug: string) {
-    const project = await this.projectsService.findPublicBySlug(slug);
-    const relationships = await this.prisma.relationship.findMany({
-      where: { projectId: project.id },
-      orderBy: { label: "asc" },
-      select: {
-        id: true,
-        label: true,
-        description: true,
-        bidirectional: true,
-        sourceEntity: { select: entityRef },
-        targetEntity: { select: entityRef },
-      },
-    });
-    return this.imageUrls.resolve(relationships);
+  listRelationships(@Param("slug") slug: string) {
+    return this.wiki.listRelationships(slug);
   }
 
   @Get("timeline")

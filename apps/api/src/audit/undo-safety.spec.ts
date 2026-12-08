@@ -386,5 +386,23 @@ describe("Undo safety (integration)", () => {
         visibility: stored.visibility,
       }).toEqual({ description: null, visibility: "PRIVATE" });
     });
+
+    it("keeps the current theme when undoing an earlier project edit", async () => {
+      await call("patch", "", { description: "A drowned world" }).expect(200);
+      await call("patch", "", { theme: "fantasy" }).expect(200);
+      const project = await prisma.project.findUniqueOrThrow({
+        where: { slug: projectSlug },
+      });
+
+      await undo(await latestEntryId("Project", project.id)).expect(200);
+
+      const stored = await prisma.project.findUniqueOrThrow({
+        where: { id: project.id },
+      });
+      expect({ description: stored.description, theme: stored.theme }).toEqual({
+        description: null,
+        theme: "fantasy",
+      });
+    });
   });
 });

@@ -10,6 +10,7 @@ import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import { CreateProjectDto } from "./dto/create-project.dto";
 import { UpdateProjectDto } from "./dto/update-project.dto";
+import { PLAIN_PROJECT_SETTINGS } from "./plain-settings";
 import { UpdateWorldCreditDto } from "./dto/update-world-credit.dto";
 import { generateUniqueProjectSlug } from "../common/utils/slug";
 import {
@@ -109,6 +110,7 @@ export class ProjectsService {
           slug,
           description: dto.description?.trim() || null,
           visibility: dto.visibility,
+          theme: dto.theme,
           ownerId: userId,
         },
       });
@@ -155,6 +157,7 @@ export class ProjectsService {
       slug: project.slug,
       description: project.description,
       visibility: project.visibility,
+      theme: project.theme,
       timeline: {
         mode: project.timelineMode,
         start: project.timelineStart,
@@ -246,6 +249,18 @@ export class ProjectsService {
       );
     }
 
+    const plain: Record<string, unknown> = {};
+    for (const key of PLAIN_PROJECT_SETTINGS) {
+      if (dto[key] !== undefined) plain[key] = dto[key];
+    }
+    // A plain setting alone writes no history entry.
+    if (Object.keys(plain).length > 0 && Object.keys(data).length === 0) {
+      return this.prisma.project.update({
+        where: { id: project.id },
+        data: plain,
+      });
+    }
+
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const before = await ledger.capture(
         project.id,
@@ -255,7 +270,7 @@ export class ProjectsService {
       );
       const updated = await tx.project.update({
         where: { id: project.id },
-        data,
+        data: { ...data, ...plain },
       });
 
       await ledger.record({
@@ -394,20 +409,6 @@ export class ProjectsService {
         url: updated.creditUrl,
       };
     });
-  }
-
-  async patchGraphLayout(
-    slug: string,
-    userId: string,
-    patch: Record<string, { x: number; y: number }>,
-  ) {
-    const project = await this.findBySlug(slug, userId);
-    await this.prisma.$executeRaw`
-      UPDATE projects
-      SET "graphLayout" = COALESCE("graphLayout", '{}') || ${JSON.stringify(patch)}::jsonb
-      WHERE id = ${project.id}
-    `;
-    return patch; // $executeRaw returns an affected row count, not the updated record, which is why we return patch directly instead of the updated project.
   }
 
   private assertOwner(ownerId: string, userId: string) {

@@ -332,6 +332,7 @@ describe("Entity types (integration)", () => {
           sourceEntitySlug: frodo.body.slug,
           targetEntitySlug: sting.body.slug,
           label: "carries",
+          targetLabel: "carried by",
         })
         .expect(201);
 

@@ -173,7 +173,7 @@ export function WorldDirectory() {
   return (
     <>
       <p className="eyebrow text-muted-foreground">
-        <span className="mr-3 text-signal">02</span>
+        <span className="mr-3 text-signal-text">02</span>
         {query ? `Results for "${query}"` : "All worlds"}
       </p>
       <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">

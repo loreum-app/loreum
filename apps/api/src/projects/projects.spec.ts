@@ -112,6 +112,44 @@ describe("Projects (integration)", () => {
         .expect(400);
     });
 
+    it("starts a new project on the Loreum theme when none is chosen", async () => {
+      const res = await request(app.getHttpServer())
+        .post("/v1/projects")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ name: "Middle Earth" })
+        .expect(201);
+
+      expect(res.body.theme).toBe("loreum");
+    });
+
+    it("creates a project with the chosen theme", async () => {
+      const res = await request(app.getHttpServer())
+        .post("/v1/projects")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ name: "Middle Earth", theme: "fantasy" })
+        .expect(201);
+
+      expect(res.body.theme).toBe("fantasy");
+      const stored = await prisma.project.findUniqueOrThrow({
+        where: { id: res.body.id },
+      });
+      expect(stored.theme).toBe("fantasy");
+    });
+
+    it("rejects a theme outside the four themes", async () => {
+      const res = await request(app.getHttpServer())
+        .post("/v1/projects")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ name: "Neon World", theme: "neon" })
+        .expect(400);
+
+      expect(JSON.stringify(res.body.message)).toContain("theme");
+      expect(await prisma.project.count()).toBe(0);
+    });
+
     it("generates unique slugs for duplicate names", async () => {
       await request(app.getHttpServer())
         .post("/v1/projects")
@@ -300,6 +338,7 @@ describe("Projects (integration)", () => {
         sourceEntitySlug: "ilsa-vane",
         targetEntitySlug: "corvin-hale",
         label: "apprentice of",
+        targetLabel: "master of",
       });
 
       const res = await request(app.getHttpServer())
@@ -400,6 +439,161 @@ describe("Projects (integration)", () => {
         .expect(200);
 
       expect(res.body.description).toBeNull();
+    });
+
+    it("changes the theme without writing a history entry", async () => {
+      const created = await request(app.getHttpServer())
+        .post("/v1/projects")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ name: "Themed" });
+      const projectId = created.body.id;
+      const before = await prisma.ledgerEntry.count({ where: { projectId } });
+
+      const res = await request(app.getHttpServer())
+        .patch("/v1/projects/themed")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ theme: "console" })
+        .expect(200);
+
+      expect(res.body.theme).toBe("console");
+      expect(await prisma.ledgerEntry.count({ where: { projectId } })).toBe(
+        before,
+      );
+    });
+
+    it("rejects a theme outside the four themes when updating", async () => {
+      const created = await request(app.getHttpServer())
+        .post("/v1/projects")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ name: "Steady", theme: "fantasy" });
+
+      const res = await request(app.getHttpServer())
+        .patch("/v1/projects/steady")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ theme: "neon" })
+        .expect(400);
+
+      expect(JSON.stringify(res.body.message)).toContain("theme");
+      const stored = await prisma.project.findUniqueOrThrow({
+        where: { id: created.body.id },
+      });
+      expect(stored.theme).toBe("fantasy");
+    });
+
+    it("records a rename sent with a theme change, without the theme", async () => {
+      const created = await request(app.getHttpServer())
+        .post("/v1/projects")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ name: "Middle Earth" });
+      const projectId = created.body.id;
+      const before = await prisma.ledgerEntry.count({ where: { projectId } });
+
+      await request(app.getHttpServer())
+        .patch("/v1/projects/middle-earth")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ name: "Arda", theme: "flat" })
+        .expect(200);
+
+      const entries = await prisma.ledgerEntry.findMany({
+        where: { projectId },
+        orderBy: { createdAt: "desc" },
+      });
+      expect(entries).toHaveLength(before + 1);
+      const entry = entries[0]!;
+      expect([
+        JSON.stringify(entry.beforeData).includes('"theme"'),
+        JSON.stringify(entry.afterData).includes('"theme"'),
+      ]).toEqual([false, false]);
+      const stored = await prisma.project.findUniqueOrThrow({
+        where: { id: projectId },
+      });
+      expect({ name: stored.name, theme: stored.theme }).toEqual({
+        name: "Arda",
+        theme: "flat",
+      });
+    });
+  });
+
+  describe("removed graph layout", () => {
+    it("no longer serves the graph layout routes", async () => {
+      await request(app.getHttpServer())
+        .post("/v1/projects")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ name: "Layout World" })
+        .expect(201);
+
+      await request(app.getHttpServer())
+        .get("/v1/projects/layout-world/graph-layout")
+        .set("Cookie", authCookie)
+        .expect(404);
+      await request(app.getHttpServer())
+        .patch("/v1/projects/layout-world/graph-layout")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ a: { x: 1, y: 2 } })
+        .expect(404);
+    });
+
+    it("undoes a project settings change recorded with a graph layout in its snapshot", async () => {
+      const created = await request(app.getHttpServer())
+        .post("/v1/projects")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ name: "Old Entry", description: "old" })
+        .expect(201);
+      const projectId = created.body.id;
+      await request(app.getHttpServer())
+        .patch("/v1/projects/old-entry")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ description: "new" })
+        .expect(200);
+      const entry = await prisma.ledgerEntry.findFirstOrThrow({
+        where: { projectId, targetModel: "Project", operation: "UPDATE" },
+        orderBy: { sequence: "desc" },
+      });
+      // Entries recorded before the column was dropped carry the saved layout.
+      const restore = entry.restoreData as {
+        rows: { project: Record<string, unknown>[] };
+      };
+      restore.rows.project[0]!.graphLayout = { a: { x: 1, y: 2 } };
+      await prisma.ledgerEntry.update({
+        where: { id: entry.id },
+        data: { restoreData: JSON.parse(JSON.stringify(restore)) },
+      });
+
+      await request(app.getHttpServer())
+        .post(`/v1/projects/old-entry/history/${entry.id}/undo`)
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .expect(200);
+
+      const stored = await prisma.project.findUniqueOrThrow({
+        where: { id: projectId },
+      });
+      // The undo restores the description and leaves the rest of the row as
+      // it was, with no trace of the dropped layout.
+      expect(stored).toMatchObject({
+        id: projectId,
+        name: "Old Entry",
+        slug: "old-entry",
+        description: "old",
+        visibility: "PRIVATE",
+        theme: "loreum",
+        usePronouns: false,
+        timelineMode: "standard",
+        timelineStart: null,
+        timelineEnd: null,
+        creditKind: "NONE",
+      });
+      expect(stored).not.toHaveProperty("graphLayout");
     });
   });
 

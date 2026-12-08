@@ -12,8 +12,10 @@ import {
   MAX_STATUS_LENGTH,
 } from "../../entities/entity-statuses";
 import { auditContextFromMcp } from "../../audit/audit.types";
+import { relationshipFromSide } from "./entity-relationships";
 import {
   ToolRegistrar,
+  periodBound,
   slugArg,
   textResult,
   referenceSafeName,
@@ -90,6 +92,22 @@ const characterFields = z
       ),
     species: z.string().optional(),
     age: z.string().optional(),
+    gender: z
+      .string()
+      .max(60)
+      .nullable()
+      .optional()
+      .describe(
+        'Free text, e.g. "Male", "Female", "Nonbinary", or anything the world needs. Null or empty clears it. Changing it to another of male, female, or neutral lists the relationships whose labels could change (update_entity returns relabelSuggestions); apply them with the relationships tool.',
+      ),
+    pronouns: z
+      .string()
+      .max(60)
+      .nullable()
+      .optional()
+      .describe(
+        'Free text, e.g. "she/her", "he/him", "they/them". Refused while the world has "Use pronouns" off; turn it on with the world tool (project.usePronouns). Null or empty clears it.',
+      ),
     role: z
       .string()
       .optional()
@@ -147,33 +165,7 @@ const itemFields = z
   .describe("Item-only fields (type ITEM)");
 
 const nameBound = (side: "start" | "end") =>
-  z
-    .object({
-      eventId: z
-        .string()
-        .optional()
-        .describe(
-          `A timeline event id (get_timeline); the period ${side === "start" ? "starts where the event starts" : "ends where the event ends"}`,
-        ),
-      date: z
-        .string()
-        .max(100)
-        .optional()
-        .describe(
-          "ISO YYYY-MM-DD in standard-calendar worlds; an optional label in custom-calendar worlds (see get_project → timeline.dateGuide)",
-        ),
-      dateValue: z
-        .number()
-        .optional()
-        .describe(
-          "Numeric position; custom-calendar worlds only, required there",
-        ),
-    })
-    .nullable()
-    .optional()
-    .describe(
-      `${side === "start" ? "Start" : "End"} of the period the name holds for: an eventId or a date, not both. Omit or null for a period open at the ${side}.`,
-    );
+  periodBound(side, "the name holds for");
 
 const namesField = z
   .array(
@@ -269,35 +261,24 @@ const contentFields = {
   item: itemFields,
 };
 
+/**
+ * Leaves the character's pronouns key out entirely while the world doesn't
+ * use pronouns, so a client can't mistake their absence for "none set".
+ */
+function withoutHiddenPronouns<
+  T extends { character?: { pronouns?: string | null } | null },
+>(entity: T, usePronouns: boolean): T {
+  if (usePronouns || !entity.character) return entity;
+  const { pronouns: _hidden, ...character } = entity.character;
+  return { ...entity, character };
+}
+
 /** Flatten join tables so the model sees tags as names, not nested rows. */
 function shapeEntity<T extends { entityTags?: { tag: { name: string } }[] }>(
   e: T,
 ) {
   const { entityTags, ...rest } = e;
   return { ...rest, tags: entityTags?.map((t) => t.tag.name) ?? [] };
-}
-
-/** An organization and its members by name, for the membership tools. */
-function shapeMembers(org: {
-  slug: string;
-  name: string;
-  organization: {
-    members: {
-      role: string | null;
-      character: { entity: { slug: string; name: string } };
-    }[];
-  } | null;
-}) {
-  return {
-    organization: { slug: org.slug, name: org.name },
-    members: (org.organization?.members ?? [])
-      .map((m) => ({
-        slug: m.character.entity.slug,
-        name: m.character.entity.name,
-        role: m.role,
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name)),
-  };
 }
 
 const CONFIGURABLE_ENTITY_TYPES = [
@@ -332,7 +313,10 @@ export function registerEntityTools(
     },
     async ({ type, q }) => {
       const rows = await entities.findAllByProject(ctx.projectId, { type, q });
-      return rows.map(shapeEntity);
+      const usePronouns = await entities.usesPronouns(ctx.projectId);
+      return rows.map((row) =>
+        withoutHiddenPronouns(shapeEntity(row), usePronouns),
+      );
     },
   );
 
@@ -341,7 +325,7 @@ export function registerEntityTools(
     {
       title: "Get entity",
       description:
-        "Everything about one entity: all text fields (including secrets and notes), other names (names: name, secret, and the start and end of the period each holds for, as an event or a date), status changes in timeline order (statuses: id, status, secret, eventId, eventName, eventDate, and needsEvent, which is true when the change's event was deleted and eventDate is the date it kept), relationships in both directions, timeline events it appears in, linked lore articles, tags, organization membership, and its image gallery (gallery: imageId, url, label, caption, position, isProfile, crop, and size per image in display order, for the gallery tools; imageUrl is the profile image's url; image URLs of private worlds need the owner's session or an API key to open). fieldValues lists its custom or item type field values in display order with label, section, unit, a readable display string, and the entity an entity_ref points at; retired: true marks a value whose field was removed from the schema. A slug the entity had before a rename, or the slug form of an other name no other entity has, also finds it; slug in the result is the current one. formerSlugs lists the old slugs that still lead to this entity, each with the name it had then and public, which is true when the public wiki follows the slug too; it does not while that name is one of the entity's secret names.",
+        "Everything about one entity: all text fields (including secrets and notes), a character's gender and pronouns (pronouns only while the world uses them), other names (names: name, secret, and the start and end of the period each holds for, as an event or a date), status changes in timeline order (statuses: id, status, secret, eventId, eventName, eventDate, and needsEvent, which is true when the change's event was deleted and eventDate is the date it kept), relationships in both directions read from this entity's side (relationships: id, kind, direction, label for this entity's side, which is absent on the target side of an older relationship saved with only the source's label, otherSideLabel, the deprecated bidirectional, description, start, end, period, age with ageText for this entity's age at the start when it is a character or organization with a life start such as Born or Founded, and other; memberships are relationships with kind membership), timeline events it appears in, linked lore articles, tags, and its image gallery (gallery: imageId, url, label, caption, position, isProfile, crop, and size per image in display order, for the gallery tools; imageUrl is the profile image's url; image URLs of private worlds need the owner's session or an API key to open). fieldValues lists its custom or item type field values in display order with label, section, unit, a readable display string, and the entity an entity_ref points at; retired: true marks a value whose field was removed from the schema. A slug the entity had before a rename, or the slug form of an other name no other entity has, also finds it; slug in the result is the current one. formerSlugs lists the old slugs that still lead to this entity, each with the name it had then and public, which is true when the public wiki follows the slug too; it does not while that name is one of the entity's secret names. Keys whose value is null are left out, so a missing key means the entity has no value there.",
       access: "read",
       linkedFrom: "Entity",
       input: z.object({ entitySlug: slugArg("entity") }),
@@ -357,34 +341,27 @@ export function registerEntityTools(
         entityTags,
         ...rest
       } = e;
-      return {
-        ...rest,
-        tags: entityTags.map((t) => t.tag.name),
-        relationships: [
-          ...sourceRelationships.map((r) => ({
-            id: r.id,
-            direction: "outgoing",
-            label: r.label,
-            description: r.description,
-            bidirectional: r.bidirectional,
-            other: r.targetEntity,
+      return withoutHiddenPronouns(
+        {
+          ...rest,
+          tags: entityTags.map((t) => t.tag.name),
+          relationships: [
+            ...sourceRelationships.map(({ targetEntity, ...r }) =>
+              relationshipFromSide(r, "source", targetEntity),
+            ),
+            ...targetRelationships.map(({ sourceEntity, ...r }) =>
+              relationshipFromSide(r, "target", sourceEntity),
+            ),
+          ],
+          timelineEvents: timelineEventEntities.map((t) => ({
+            ...t.timelineEvent,
+            role: t.role,
           })),
-          ...targetRelationships.map((r) => ({
-            id: r.id,
-            direction: "incoming",
-            label: r.label,
-            description: r.description,
-            bidirectional: r.bidirectional,
-            other: r.sourceEntity,
-          })),
-        ],
-        timelineEvents: timelineEventEntities.map((t) => ({
-          ...t.timelineEvent,
-          role: t.role,
-        })),
-        loreArticles: loreArticleEntities.map((l) => l.loreArticle),
-        fieldValues,
-      };
+          loreArticles: loreArticleEntities.map((l) => l.loreArticle),
+          fieldValues,
+        },
+        await entities.usesPronouns(ctx.projectId),
+      );
     },
   );
 
@@ -406,7 +383,10 @@ export function registerEntityTools(
         input as CreateEntityDto,
         auditContextFromMcp(ctx),
       );
-      return shapeEntity(created);
+      return withoutHiddenPronouns(
+        shapeEntity(created),
+        await entities.usesPronouns(ctx.projectId),
+      );
     },
   );
 
@@ -423,6 +403,10 @@ export function registerEntityTools(
       }),
     },
     async ({ entitySlug, ...updates }) => {
+      const before =
+        updates.character?.gender !== undefined
+          ? await entities.findBySlug(ctx.projectId, entitySlug)
+          : null;
       const updated = await entities.update(
         ctx.projectId,
         entitySlug,
@@ -430,7 +414,20 @@ export function registerEntityTools(
         auditContextFromMcp(ctx),
       );
       const { entityTags, ...rest } = updated;
-      return { ...rest, tags: entityTags.map((t) => t.tag.name) };
+      const result = withoutHiddenPronouns(
+        { ...rest, tags: entityTags.map((t) => t.tag.name) },
+        await entities.usesPronouns(ctx.projectId),
+      );
+      if (!before) return result;
+      const relabelSuggestions = await entities.relabelSuggestions(
+        ctx.projectId,
+        updated.id,
+        before.character?.gender ?? null,
+        updated.character?.gender ?? null,
+      );
+      return relabelSuggestions.length > 0
+        ? { ...result, relabelSuggestions }
+        : result;
     },
   );
 
@@ -449,54 +446,6 @@ export function registerEntityTools(
       );
       return textResult(`Deleted entity "${entitySlug}".`);
     },
-  );
-
-  reg.operation(
-    "add_org_member",
-    {
-      description:
-        "Make a character a member of an organization, optionally with a role. Both are addressed by entity slug (list_entities with type ORGANIZATION or CHARACTER). Returns the organization's members.",
-      input: z.object({
-        organizationSlug: slugArg("organization"),
-        characterSlug: slugArg("character"),
-        role: z
-          .string()
-          .max(200)
-          .optional()
-          .describe("Role within the organization, e.g. founder, spy"),
-      }),
-    },
-    async ({ organizationSlug, characterSlug, role }) =>
-      shapeMembers(
-        await entities.addOrgMember(
-          ctx.projectId,
-          organizationSlug,
-          characterSlug,
-          role,
-          auditContextFromMcp(ctx),
-        ),
-      ),
-  );
-
-  reg.operation(
-    "remove_org_member",
-    {
-      description:
-        "Take a character out of an organization. Both entities are kept. The change is recorded in the world's history, and undo_change restores the membership with its role. Confirm with the user before removing. Returns the organization's remaining members.",
-      input: z.object({
-        organizationSlug: slugArg("organization"),
-        characterSlug: slugArg("character"),
-      }),
-    },
-    async ({ organizationSlug, characterSlug }) =>
-      shapeMembers(
-        await entities.removeOrgMember(
-          ctx.projectId,
-          organizationSlug,
-          characterSlug,
-          auditContextFromMcp(ctx),
-        ),
-      ),
   );
 
   // ── Entity field schema tools ──

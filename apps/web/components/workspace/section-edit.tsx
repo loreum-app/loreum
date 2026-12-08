@@ -99,8 +99,12 @@ export function useSectionEdit<T>({
   draftKey: string;
   /** The stored values; the form opens with these. */
   initial: T;
-  /** Saves the values; a rejection keeps the form open with its message. */
-  onSave: (values: T) => Promise<void>;
+  /**
+   * Saves the values. A rejection keeps the form open with its message;
+   * resolving with false keeps it open without one, for a save the author
+   * withdrew, such as Back in a confirmation the save asked for.
+   */
+  onSave: (values: T) => Promise<void | false>;
   /** Returns a message to show instead of saving, or null when valid. */
   validate?: (values: T) => string | null;
 }): SectionEdit<T> {
@@ -192,8 +196,8 @@ export function useSectionEdit<T>({
     setSaving(true);
     setError(null);
     try {
-      await onSave(values);
-      close();
+      const outcome = await onSave(values);
+      if (outcome !== false) close();
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Couldn't save. Try again.",

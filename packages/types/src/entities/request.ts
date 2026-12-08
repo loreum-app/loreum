@@ -5,6 +5,10 @@ export interface CharacterFields {
   status?: string;
   species?: string;
   age?: string;
+  /** Free text; null clears it. */
+  gender?: string | null;
+  /** Refused while the world has "Use pronouns" off. */
+  pronouns?: string | null;
   role?: string;
   voiceNotes?: string;
   customFields?: Record<string, unknown>;
@@ -123,6 +127,30 @@ export interface UpdateEntityRequest {
   location?: LocationFields;
   organization?: OrganizationFields;
   item?: ItemFieldsUpdate;
+  /**
+   * Relabels the author confirmed for a change of the character's gender,
+   * saved with it as one history entry. Refused without such a change.
+   * Omitted or null: none.
+   */
+  relabels?: RelabelInput[] | null;
+  /**
+   * The character's stored gender the relabels were built from, null for
+   * none. When sent with relabels and the stored gender differs, the save is
+   * refused with a 409. Ignored without relabels.
+   */
+  relabelsFromGender?: string | null;
+}
+
+/**
+ * One relationship label to change with a character's gender: the label on
+ * the character's side, with the text the author saw (`from`) and its new
+ * text (`to`). The save is refused when the stored text is no longer `from`.
+ */
+export interface RelabelInput {
+  relationshipId: string;
+  side: "source" | "target";
+  from: string;
+  to: string;
 }
 
 export interface EntityFilterParams {

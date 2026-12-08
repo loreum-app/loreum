@@ -1,0 +1,317 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type {
+  EntityNameBound,
+  EntityNameBoundInput,
+  RelationshipBound,
+  TimelineEvent,
+} from "@loreum/types";
+import { Input } from "@loreum/ui/input";
+import { Label } from "@loreum/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@loreum/ui/select";
+import { api, ApiError } from "@/lib/api";
+import {
+  chartCalendar,
+  hasBeforeZeroLabels,
+  zeroSideLabel,
+  type ChartCalendar,
+} from "@/lib/timeline-chart/calendar";
+import type { TimelineConfig, TimelineMode } from "@/lib/timeline-dates";
+import {
+  CalendarDateField,
+  dateDraftOf,
+  dateDraftValue,
+  type DateDraft,
+} from "@/components/calendar-date-field";
+import { EventPicker } from "./event-picker";
+
+/*
+ * One end of a period, as other names and relationships edit it: open, a
+ * timeline event, or a date in the world's calendar.
+ */
+
+/** One end of a period as the form holds it. */
+export type BoundDraft =
+  | { kind: "open" }
+  | { kind: "event"; eventId: string }
+  | {
+      kind: "date";
+      date: string;
+      dateValue: string;
+      /** Set while the typed text isn't a date; the form can't be saved. */
+      problem?: string;
+    };
+
+export const OPEN: BoundDraft = { kind: "open" };
+
+const BOUND_KINDS = { open: "Open", event: "Event", date: "Date" } as const;
+
+/**
+ * A stored bound as the form holds it. A relationship end whose event was
+ * deleted has no event id and keeps its date, so it opens as a date.
+ */
+export function boundDraft(
+  bound: EntityNameBound | RelationshipBound | null,
+): BoundDraft {
+  if (!bound) return OPEN;
+  if (bound.eventId) return { kind: "event", eventId: bound.eventId };
+  return {
+    kind: "date",
+    date: bound.date ?? "",
+    dateValue: bound.dateValue !== null ? String(bound.dateValue) : "",
+  };
+}
+
+/**
+ * A bound as the API takes it. A custom-calendar date sends its value only;
+ * the API writes the label from the world's prefix and suffix.
+ */
+export function boundInput(
+  bound: BoundDraft,
+  mode: TimelineMode,
+): EntityNameBoundInput | null {
+  switch (bound.kind) {
+    case "open":
+      return null;
+    case "event":
+      return bound.eventId ? { eventId: bound.eventId } : null;
+    case "date":
+      if (mode === "custom") {
+        const value = bound.dateValue.trim();
+        return value ? { dateValue: Number(value) } : null;
+      }
+      return bound.date.trim() ? { date: bound.date.trim() } : null;
+  }
+}
+
+/** The first problem among the bounds, such as a date that isn't one; null when none. */
+export function boundsProblem(bounds: readonly BoundDraft[]): string | null {
+  for (const bound of bounds) {
+    if (bound.kind === "date" && bound.problem) return bound.problem;
+  }
+  return null;
+}
+
+/**
+ * The world's timeline events and calendar, which the period fields need.
+ * They are empty and null until they load; a failed load leaves them so and
+ * returns a message to show.
+ */
+export function usePeriodTimeline(projectSlug: string): {
+  events: TimelineEvent[];
+  calendar: ChartCalendar | null;
+  mode: TimelineMode | null;
+  loadError: string | null;
+} {
+  const [events, setEvents] = useState<TimelineEvent[]>([]);
+  const [calendar, setCalendar] = useState<ChartCalendar | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let stale = false;
+    Promise.all([
+      api<TimelineEvent[]>(`/projects/${projectSlug}/timeline`),
+      api<TimelineConfig>(`/projects/${projectSlug}/timeline-config`),
+    ])
+      .then(([loadedEvents, config]) => {
+        if (stale) return;
+        setEvents(loadedEvents);
+        setCalendar(chartCalendar(config));
+      })
+      .catch((err: unknown) => {
+        if (stale) return;
+        setLoadError(
+          err instanceof ApiError
+            ? `Couldn't load the timeline for periods: ${err.message}`
+            : "Couldn't load the timeline for periods",
+        );
+      });
+    return () => {
+      stale = true;
+    };
+  }, [projectSlug]);
+
+  return { events, calendar, mode: calendar?.mode ?? null, loadError };
+}
+
+/** One end of a period: open, a timeline event, or a date. */
+export function BoundField({
+  id,
+  label,
+  bound,
+  events,
+  calendar,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  bound: BoundDraft;
+  events: TimelineEvent[];
+  /** The world's calendar; null while it loads. */
+  calendar: ChartCalendar | null;
+  onChange: (bound: BoundDraft) => void;
+}) {
+  const setKind = (kind: BoundDraft["kind"]) => {
+    if (kind === bound.kind) return;
+    if (kind === "open") onChange(OPEN);
+    else if (kind === "event") onChange({ kind: "event", eventId: "" });
+    else onChange({ kind: "date", date: "", dateValue: "" });
+  };
+
+  return (
+    <div className="space-y-1">
+      <Label htmlFor={`${id}-kind`} className="text-xs">
+        {label}
+      </Label>
+      <div className="flex gap-2">
+        <Select
+          items={BOUND_KINDS}
+          value={bound.kind}
+          onValueChange={(v) => v && setKind(v as BoundDraft["kind"])}
+        >
+          <SelectTrigger
+            id={`${id}-kind`}
+            aria-label={`${label} kind`}
+            className="w-24 shrink-0"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {Object.entries(BOUND_KINDS).map(([value, text]) => (
+              <SelectItem key={value} value={value}>
+                {text}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {bound.kind === "event" && (
+          <EventPicker
+            id={`${id}-event`}
+            className="min-w-0 flex-1"
+            events={events}
+            value={bound.eventId}
+            onValueChange={(eventId) => onChange({ kind: "event", eventId })}
+          />
+        )}
+        {bound.kind === "date" &&
+          (calendar ? (
+            <BoundDate
+              // A calendar that loads after the field mounted, or one with
+              // other labels, reads the date afresh.
+              key={`${calendar.mode}-${hasBeforeZeroLabels(calendar)}`}
+              id={`${id}-date`}
+              label={label}
+              bound={bound}
+              calendar={calendar}
+              onChange={onChange}
+            />
+          ) : (
+            <Input
+              aria-label={`${label} date`}
+              className="min-w-0 flex-1"
+              disabled
+              placeholder="Loading the calendar..."
+            />
+          ))}
+      </div>
+      {bound.kind === "date" && bound.problem && (
+        <p role="alert" className="text-xs text-destructive">
+          {bound.problem}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A bound's date in the world's calendar, with the same input the timeline
+ * event card uses. The form keeps the date as the API takes it (an ISO date,
+ * or a custom calendar's signed value); this field keeps what the author
+ * typed, so a side of zero chosen before the number, or a number that isn't
+ * one yet, stays on screen.
+ */
+function BoundDate({
+  id,
+  label,
+  bound,
+  calendar,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  bound: Extract<BoundDraft, { kind: "date" }>;
+  calendar: ChartCalendar;
+  onChange: (bound: BoundDraft) => void;
+}) {
+  const [draft, setDraft] = useState<DateDraft>(() =>
+    boundDateDraft(bound, calendar),
+  );
+  const change = (next: DateDraft) => {
+    setDraft(next);
+    if (calendar.mode === "standard") {
+      onChange({ ...bound, date: next.text });
+      return;
+    }
+    const value = dateDraftValue(next, calendar);
+    const text = next.text.trim();
+    if (value === null && text !== "") {
+      // Kept as typed, with the problem that keeps the form from saving: a
+      // number below zero can't be sent as typed, since the side select, not
+      // the sign, says which side of zero it is on.
+      onChange({
+        kind: "date",
+        date: bound.date,
+        dateValue: text,
+        problem: dateProblem(calendar),
+      });
+      return;
+    }
+    onChange({
+      kind: "date",
+      date: bound.date,
+      dateValue: value === null ? "" : String(value),
+    });
+  };
+  return (
+    <div className="min-w-0 flex-1">
+      <CalendarDateField
+        id={id}
+        label={`${label} date`}
+        hideLabel
+        draft={draft}
+        calendar={calendar}
+        onChange={change}
+      />
+    </div>
+  );
+}
+
+function dateProblem(calendar: ChartCalendar): string {
+  if (!hasBeforeZeroLabels(calendar)) return "Enter the date as a number.";
+  const before = zeroSideLabel("before", calendar);
+  const after = zeroSideLabel("after", calendar);
+  return `Enter the years without a minus sign, and choose ${before} or ${after}.`;
+}
+
+function boundDateDraft(
+  bound: Extract<BoundDraft, { kind: "date" }>,
+  calendar: ChartCalendar,
+): DateDraft {
+  if (calendar.mode === "standard") return { text: bound.date, side: "after" };
+  const value = Number(bound.dateValue);
+  if (
+    bound.problem ||
+    bound.dateValue.trim() === "" ||
+    !Number.isFinite(value)
+  ) {
+    return { text: bound.dateValue, side: "after" };
+  }
+  return dateDraftOf(value, calendar);
+}

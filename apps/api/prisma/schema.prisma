@@ -173,6 +173,14 @@ enum WorldCreditKind {
   CUSTOM
 }
 
+/// The look a world takes in the workspace and the public wiki.
+enum ProjectTheme {
+  loreum
+  flat
+  fantasy
+  console
+}
+
 model Project {
   id                String             @id @default(cuid())
   contentReferences ContentReference[]
@@ -180,8 +188,11 @@ model Project {
   slug              String             @unique
   description       String?            @db.Text
   visibility        Visibility         @default(PRIVATE)
+  /// The world's look in the workspace and the public wiki. A plain setting: not recorded in history.
+  theme             ProjectTheme       @default(loreum)
   ownerId           String
-  graphLayout       Json?
+  /// Whether the world shows pronouns on characters.
+  usePronouns       Boolean            @default(false)
 
   timelineMode             String  @default("standard")
   timelineStart            Float?
@@ -417,10 +428,13 @@ model Character {
   age          String?
   role         String? // protagonist, antagonist, deuteragonist, supporting, minor
   voiceNotes   String? @db.Text
+  /// Free text; the pre-fill list (Male, Female, Nonbinary) is only a suggestion.
+  gender       String?
+  /// Free text, such as "she/her".
+  pronouns     String?
   customFields Json    @default("{}")
 
-  entity         Entity      @relation(fields: [entityId], references: [id], onDelete: Cascade)
-  orgMemberships OrgMember[]
+  entity Entity @relation(fields: [entityId], references: [id], onDelete: Cascade)
 
   @@map("characters")
 }
@@ -454,21 +468,8 @@ model Organization {
   entity    Entity         @relation(fields: [entityId], references: [id], onDelete: Cascade)
   parentOrg Organization?  @relation("OrgHierarchy", fields: [parentOrgId], references: [entityId], onDelete: SetNull)
   childOrgs Organization[] @relation("OrgHierarchy")
-  members   OrgMember[]
 
   @@map("organizations")
-}
-
-model OrgMember {
-  characterId    String
-  organizationId String
-  role           String?
-
-  character    Character    @relation(fields: [characterId], references: [entityId], onDelete: Cascade)
-  organization Organization @relation(fields: [organizationId], references: [entityId], onDelete: Cascade)
-
-  @@id([characterId, organizationId])
-  @@map("org_members")
 }
 
 model Item {
@@ -540,6 +541,11 @@ model BuiltInTypeAppearance {
 
 // ── Relationships ──
 
+enum RelationshipKind {
+  general
+  membership
+}
+
 model Relationship {
   id             String  @id @default(cuid())
   projectId      String
@@ -548,16 +554,34 @@ model Relationship {
   label          String
   description    String? @db.Text
   metadata       Json?
-  bidirectional  Boolean @default(false)
+  kind           RelationshipKind @default(general)
+  /// The target side's label; null for a one-way relationship.
+  targetLabel    String?
+  /// A period, with the same rules as EntityName: each end is a timeline
+  /// event or a date in the world's calendar format, and a null end is open.
+  startEventId   String?
+  startDate      String?
+  startDateValue Float?
+  endEventId     String?
+  endDate        String?
+  endDateValue   Float?
+  /// See EntityName.startDetachedEventId.
+  startDetachedEventId String?
+  endDetachedEventId   String?
 
   createdAt DateTime @default(now())
 
-  project      Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  sourceEntity Entity  @relation("SourceEntity", fields: [sourceEntityId], references: [id], onDelete: Cascade)
-  targetEntity Entity  @relation("TargetEntity", fields: [targetEntityId], references: [id], onDelete: Cascade)
+  project      Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  sourceEntity Entity         @relation("SourceEntity", fields: [sourceEntityId], references: [id], onDelete: Cascade)
+  targetEntity Entity         @relation("TargetEntity", fields: [targetEntityId], references: [id], onDelete: Cascade)
+  startEvent   TimelineEvent? @relation("RelationshipStart", fields: [startEventId], references: [id], onDelete: SetNull)
+  endEvent     TimelineEvent? @relation("RelationshipEnd", fields: [endEventId], references: [id], onDelete: SetNull)
 
   @@index([projectId, sourceEntityId])
   @@index([projectId, targetEntityId])
+  @@index([startEventId])
+  @@index([endEventId])
+  @@index([projectId, kind, sourceEntityId, targetEntityId])
   @@map("relationships")
 }
 
@@ -612,6 +636,9 @@ model TimelineEvent {
   // Entity names whose period starts or ends at this event
   nameStarts    EntityName[]   @relation("EntityNameStart")
   nameEnds      EntityName[]   @relation("EntityNameEnd")
+  // Relationships whose period starts or ends at this event
+  relationshipStarts Relationship[] @relation("RelationshipStart")
+  relationshipEnds   Relationship[] @relation("RelationshipEnd")
   // Entity status changes that take effect at this event
   statusChanges EntityStatus[]
 

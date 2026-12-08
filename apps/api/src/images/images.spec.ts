@@ -470,6 +470,7 @@ describe("Image uploads and entity galleries (integration)", () => {
         sourceEntitySlug: anakin,
         targetEntitySlug: ahsoka,
         label: "Mentor of",
+        targetLabel: "Apprentice of",
       }).expect(201);
 
       const res = await call("patch", `/entities/${ahsoka}/images/${profile}`, {
@@ -835,6 +836,7 @@ describe("Image uploads and entity galleries (integration)", () => {
         sourceEntitySlug: anakin,
         targetEntitySlug: ahsoka,
         label: "Mentor of",
+        targetLabel: "Apprentice of",
       }).expect(201);
       await setVisibility("PUBLIC");
 

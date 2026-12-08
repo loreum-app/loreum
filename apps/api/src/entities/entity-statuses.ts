@@ -88,6 +88,16 @@ const calendarSelect = {
   timelineZeroSide: true,
 } as const;
 
+/** A world's calendar from its project row, for callers that already hold it. */
+export function statusCalendarOf(
+  project: Prisma.ProjectGetPayload<{ select: typeof calendarSelect }>,
+): StatusCalendar {
+  return {
+    mode: timelineMode(project.timelineMode),
+    labels: calendarLabels(project),
+  };
+}
+
 export async function loadStatusCalendar(
   db: Tx,
   projectId: string,
@@ -96,10 +106,7 @@ export async function loadStatusCalendar(
     where: { id: projectId },
     select: calendarSelect,
   });
-  return {
-    mode: timelineMode(project.timelineMode),
-    labels: calendarLabels(project),
-  };
+  return statusCalendarOf(project);
 }
 
 /**

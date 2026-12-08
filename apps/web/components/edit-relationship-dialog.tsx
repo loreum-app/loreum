@@ -2,12 +2,17 @@
 
 import { useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import {
+  clearDraft,
+  draftKey,
+  restoreDraftOf,
+  sameValues,
+  useRestoredDraft,
+  useStoredDraft,
+} from "@/lib/drafts";
 import { useDialogUnsavedChanges } from "@/lib/unsaved-changes";
-import type { Relationship } from "@loreum/types";
+import type { Relationship, UpdateRelationshipRequest } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
-import { Input } from "@loreum/ui/input";
-import { Label } from "@loreum/ui/label";
-import { Textarea } from "@loreum/ui/textarea";
 import {
   Dialog,
   DialogContent,
@@ -17,6 +22,19 @@ import {
   DialogTitle,
 } from "@loreum/ui/dialog";
 import { ArrowLeftRight, ArrowRight, TriangleAlert } from "lucide-react";
+import { RestoredDraftNote } from "@/components/restored-draft-note";
+import {
+  labelsComplete,
+  RelationshipFields,
+  relationshipBody,
+  type RelationshipDraft,
+  type RelationshipParty,
+} from "@/components/relationships/relationship-fields";
+import {
+  boundDraft,
+  boundsProblem,
+  usePeriodTimeline,
+} from "@/components/workspace/period-bound-field";
 
 interface EditRelationshipDialogProps {
   open: boolean;
@@ -27,6 +45,21 @@ interface EditRelationshipDialogProps {
   onDeleted: (id: string) => void;
 }
 
+function relationshipDraftKey(relationship: Relationship): string {
+  return draftKey(relationship.projectId, relationship.id, "relationship");
+}
+
+function savedDraft(relationship: Relationship): RelationshipDraft {
+  return {
+    label: relationship.label,
+    targetLabel: relationship.targetLabel ?? "",
+    kind: relationship.kind,
+    description: relationship.description ?? "",
+    start: boundDraft(relationship.start),
+    end: boundDraft(relationship.end),
+  };
+}
+
 export function EditRelationshipDialog({
   open,
   onOpenChange,
@@ -35,10 +68,12 @@ export function EditRelationshipDialog({
   onUpdated,
   onDeleted,
 }: EditRelationshipDialogProps) {
-  const guarded = useDialogUnsavedChanges(open, onOpenChange);
+  const guarded = useDialogUnsavedChanges(open, onOpenChange, () => {
+    if (relationship) clearDraft(relationshipDraftKey(relationship));
+  });
   return (
     <Dialog open={open} onOpenChange={guarded.onOpenChange}>
-      <DialogContent>
+      <DialogContent className="sm:max-w-lg">
         {open && relationship && (
           <RelationshipForm
             key={relationship.id}
@@ -53,6 +88,35 @@ export function EditRelationshipDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+/**
+ * A character's gender for gendered label suggestions; null for other
+ * entities, and while or when it can't be loaded, which leaves the
+ * suggestions in their neutral words.
+ */
+function useParty(
+  projectSlug: string,
+  entity: Relationship["sourceEntity"],
+): RelationshipParty {
+  const [gender, setGender] = useState<string | null>(null);
+  useEffect(() => {
+    if (entity.type !== "CHARACTER") return;
+    let stale = false;
+    api<{ character?: { gender: string | null } | null }>(
+      `/projects/${projectSlug}/entities/${entity.slug}`,
+    )
+      .then((loaded) => {
+        if (!stale) setGender(loaded.character?.gender ?? null);
+      })
+      .catch(() => {
+        // Suggestions stay neutral; nothing else depends on the gender.
+      });
+    return () => {
+      stale = true;
+    };
+  }, [projectSlug, entity.slug, entity.type]);
+  return { name: entity.name, type: entity.type, gender };
 }
 
 interface FormProps {
@@ -73,39 +137,66 @@ function RelationshipForm({
   onDirtyChange,
   close,
 }: FormProps) {
-  const [label, setLabel] = useState(relationship.label);
-  const [description, setDescription] = useState(
-    relationship.description ?? "",
+  const key = relationshipDraftKey(relationship);
+  const saved = savedDraft(relationship);
+  const [restored] = useState(() =>
+    restoreDraftOf<RelationshipDraft>(key, () => savedDraft(relationship)),
   );
+  const [draft, setDraft] = useState<RelationshipDraft>(restored ?? saved);
   const [submitting, setSubmitting] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { events, calendar, mode, loadError } = usePeriodTimeline(projectSlug);
+  const source = useParty(projectSlug, relationship.sourceEntity);
+  const target = useParty(projectSlug, relationship.targetEntity);
 
-  const dirty =
-    label !== relationship.label ||
-    description !== (relationship.description ?? "");
+  const dirty = !sameValues(draft, saved);
+  useStoredDraft(key, draft, dirty);
+  const [showRestored] = useRestoredDraft(dirty, restored !== undefined);
   useEffect(() => {
     onDirtyChange(dirty);
     return () => onDirtyChange(false);
   }, [dirty, onDirtyChange]);
 
+  // Save sends only the fields that differ from the saved relationship, so
+  // an end whose event was deleted keeps its marker unless the author
+  // changes it. A changed date needs the calendar mode to be sent.
+  const changedFields = (
+    Object.keys(draft) as (keyof RelationshipDraft)[]
+  ).filter((field) => !sameValues(draft[field], saved[field]));
+  const needsMode = changedFields.some(
+    (field) =>
+      (field === "start" || field === "end") && draft[field].kind === "date",
+  );
+  // A date that isn't one shows its problem beside it and blocks saving.
+  // An older relationship with only the source's label can't be saved until
+  // its other side has one too.
+  const canSave =
+    labelsComplete(draft) &&
+    !submitting &&
+    (mode !== null || !needsMode) &&
+    boundsProblem([draft.start, draft.end]) === null;
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!label.trim() || submitting) return;
+    if (!canSave) return;
+    if (!dirty) {
+      close();
+      return;
+    }
 
+    const body = relationshipBody(draft, mode ?? "standard");
+    const changes: UpdateRelationshipRequest = Object.fromEntries(
+      changedFields.map((field) => [field, body[field]]),
+    );
     setSubmitting(true);
     setError(null);
     try {
       const updated = await api<Relationship>(
         `/projects/${projectSlug}/relationships/${relationship.id}`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({
-            label: label.trim(),
-            description: description.trim() || null,
-          }),
-        },
+        { method: "PATCH", body: JSON.stringify(changes) },
       );
+      clearDraft(key);
       onUpdated(updated);
       close();
     } catch (err) {
@@ -127,6 +218,7 @@ function RelationshipForm({
       await api(`/projects/${projectSlug}/relationships/${relationship.id}`, {
         method: "DELETE",
       });
+      clearDraft(key);
       onDeleted(relationship.id);
       close();
     } catch (err) {
@@ -139,10 +231,18 @@ function RelationshipForm({
     }
   };
 
+  // PATCH can't swap the ends, and a membership runs from the character.
+  const membershipUnavailable =
+    relationship.sourceEntity.type === "ORGANIZATION" &&
+    relationship.targetEntity.type === "CHARACTER" &&
+    draft.kind !== "membership"
+      ? `A membership runs from the character to the organization. Create it from ${relationship.targetEntity.name}'s side to make it a membership.`
+      : undefined;
+
   const pair = (
     <span className="inline-flex items-center gap-1.5">
       {relationship.sourceEntity.name}
-      {relationship.bidirectional ? (
+      {relationship.targetLabel !== null ? (
         <ArrowLeftRight className="h-3 w-3" />
       ) : (
         <ArrowRight className="h-3 w-3" />
@@ -161,13 +261,15 @@ function RelationshipForm({
         <div className="mt-4 flex gap-3 rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm">
           <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
           <p>
-            <span className="font-semibold text-destructive">
-              This cannot be undone.
-            </span>{" "}
-            Both entities stay; only the connection between them is removed.
+            Both entities stay; only the connection between them is removed. You
+            can undo the delete from History.
           </p>
         </div>
-        {error && <p className="mt-3 text-sm text-destructive">{error}</p>}
+        {error && (
+          <p role="alert" className="mt-3 text-sm text-destructive">
+            {error}
+          </p>
+        )}
         <DialogFooter className="mt-4">
           <Button
             type="button"
@@ -198,27 +300,27 @@ function RelationshipForm({
       </DialogHeader>
 
       <div className="mt-4 space-y-4">
-        <div className="space-y-2">
-          <Label htmlFor="edit-rel-label">Label</Label>
-          <Input
-            id="edit-rel-label"
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
-            placeholder="Mentor, Allied with, At war with..."
-            autoFocus
-          />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="edit-rel-desc">Description</Label>
-          <Textarea
-            id="edit-rel-desc"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Why this relationship exists, how it works..."
-            rows={4}
-          />
-        </div>
-        {error && <p className="text-sm text-destructive">{error}</p>}
+        <RelationshipFields
+          draft={draft}
+          onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+          source={source}
+          target={target}
+          events={events}
+          mode={mode}
+          calendar={calendar}
+          membershipUnavailable={membershipUnavailable}
+        />
+        {showRestored && <RestoredDraftNote />}
+        {loadError && (
+          <p role="alert" className="text-sm text-destructive">
+            {loadError}
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
       </div>
 
       <DialogFooter className="mt-4 sm:justify-between">
@@ -231,7 +333,7 @@ function RelationshipForm({
         >
           Delete
         </Button>
-        <Button type="submit" disabled={submitting || !label.trim()}>
+        <Button type="submit" disabled={!canSave}>
           {submitting ? "Saving..." : "Save"}
         </Button>
       </DialogFooter>

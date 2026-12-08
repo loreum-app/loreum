@@ -49,7 +49,6 @@ describe("backfillSlugs (integration)", () => {
         slug: "star-wars",
         ownerId,
         createdAt: day(3),
-        graphLayout: { "": { x: 1, y: 2 }, "luke-skywalker": { x: 3, y: 4 } },
       },
     });
     const entity = (name: string, slug: string, createdAt: Date) =>
@@ -153,7 +152,7 @@ describe("backfillSlugs (integration)", () => {
     expect(await slugs()).toEqual(before);
   });
 
-  it("writes the new slugs and moves the saved graph position, and a second run changes nothing", async () => {
+  it("writes the new slugs, and a second run changes nothing", async () => {
     const s = await seed();
 
     await backfillSlugs(prisma, { apply: true, includeAccented: false });
@@ -166,15 +165,6 @@ describe("backfillSlugs (integration)", () => {
     expect(after[s.dragon.id]).toBe("untitled-1");
     expect(after[s.lore.id]).toBe("ахч-то");
     expect(after[s.padme.id]).toBe("padm-amidala");
-
-    const galaxy = await prisma.project.findUniqueOrThrow({
-      where: { id: s.galaxy.id },
-      select: { graphLayout: true },
-    });
-    expect(galaxy.graphLayout).toEqual({
-      иван: { x: 1, y: 2 },
-      "luke-skywalker": { x: 3, y: 4 },
-    });
 
     expect(
       await backfillSlugs(prisma, { apply: true, includeAccented: true }),

@@ -9,14 +9,13 @@ import { execSync } from "child_process";
 import path from "path";
 import { config } from "dotenv";
 import pg from "pg";
-import { databaseNameFromUrl, isTestDatabaseUrl } from "./db-guard";
+import {
+  databaseNameFromUrl,
+  testDatabaseUrlFor,
+  withDatabase,
+} from "./db-guard";
 
 const apiRoot = path.resolve(__dirname, "../..");
-
-/** Swap the database name in a Postgres connection URL. */
-function withDatabase(url: string, database: string): string {
-  return url.replace(/\/([^/?]+)(\?|$)/, `/${database}$2`);
-}
 
 async function withAdminClient(
   url: string,
@@ -44,9 +43,7 @@ export default async function globalSetup() {
   if (!configured) return;
 
   // Never reuse the configured database: derive a sibling <name>_test.
-  const testUrl = isTestDatabaseUrl(configured)
-    ? configured
-    : withDatabase(configured, `${databaseNameFromUrl(configured)}_test`);
+  const testUrl = testDatabaseUrlFor(configured);
   const testDb = databaseNameFromUrl(testUrl)!;
   process.env.DATABASE_URL = testUrl;
 

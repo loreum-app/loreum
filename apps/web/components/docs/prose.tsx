@@ -102,7 +102,7 @@ export function Steps({ items }: { items: React.ReactNode[] }) {
     <ol className="mt-5 space-y-4">
       {items.map((item, i) => (
         <li key={i} className="flex gap-4">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-signal/60 font-mono text-xs text-signal shadow-[0_0_16px_-6px_var(--signal)]">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-signal/60 font-mono text-xs text-signal-text shadow-[0_0_16px_-6px_var(--signal)]">
             {String(i + 1).padStart(2, "0")}
           </span>
           <span className="pt-0.5 leading-relaxed text-foreground/80">

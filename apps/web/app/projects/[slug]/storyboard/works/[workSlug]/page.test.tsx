@@ -58,6 +58,8 @@ const project: Project = {
   description: null,
   visibility: "PRIVATE",
   ownerId: "user-1",
+  usePronouns: false,
+  theme: "loreum",
   creditKind: "NONE",
   creditName: null,
   creditUrl: null,

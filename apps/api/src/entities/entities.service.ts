@@ -1,12 +1,16 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import type { FormerSlug } from "@loreum/types";
+import type { EntityLife, FormerSlug, RelabelInput } from "@loreum/types";
 import { EntityType, Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
-import { AuditLedgerService } from "../audit/audit-ledger.service";
+import {
+  AuditLedgerService,
+  type LedgerWriter,
+} from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import { Tx } from "../audit/record-snapshot";
 import {
@@ -20,6 +24,20 @@ import {
 import { CreateEntityDto } from "./dto/create-entity.dto";
 import { UpdateEntityDto } from "./dto/update-entity.dto";
 import { generateUniqueSlug } from "../common/utils/slug";
+import {
+  genderColumn,
+  relabelCandidates,
+  relabelFor,
+} from "@loreum/references";
+import { relabelSide } from "../relationships/relationship-writes";
+import {
+  relationshipCore,
+  relationshipCoreSelect,
+  relationshipEntityIds,
+  type RelationshipCoreRow,
+} from "../relationships/relationship-view";
+import { loadEntityLives } from "./entity-life";
+import { assertPronounsAllowed, visiblePronouns } from "./pronouns";
 import {
   EntityImageUrls,
   effectiveImageCrop,
@@ -67,6 +85,20 @@ const listInclude = {
   statuses: entityStatusesInclude,
 } as const;
 
+const hubEntityRef = { id: true, name: true, slug: true, type: true } as const;
+// Hub items kept these record fields before 0.9.0; released clients may
+// read them, so the hub still returns them next to the core fields.
+const hubRelationshipSelect = {
+  ...relationshipCoreSelect,
+  projectId: true,
+  metadata: true,
+  createdAt: true,
+} as const;
+const hubRelationshipOrder: Prisma.RelationshipOrderByWithRelationInput[] = [
+  { createdAt: "asc" },
+  { id: "asc" },
+];
+
 const hubInclude = {
   character: true,
   location: true,
@@ -75,30 +107,23 @@ const hubInclude = {
       parentOrg: {
         include: { entity: { select: { name: true, slug: true } } },
       },
-      members: {
-        include: {
-          character: {
-            include: {
-              entity: { select: { id: true, name: true, slug: true } },
-            },
-          },
-        },
-      },
     },
   },
   item: { include: { itemType: true } },
   sourceRelationships: {
-    include: {
-      targetEntity: {
-        select: { id: true, name: true, slug: true, type: true },
-      },
+    orderBy: hubRelationshipOrder,
+    select: {
+      ...hubRelationshipSelect,
+      sourceEntity: { select: { type: true } },
+      targetEntity: { select: hubEntityRef },
     },
   },
   targetRelationships: {
-    include: {
-      sourceEntity: {
-        select: { id: true, name: true, slug: true, type: true },
-      },
+    orderBy: hubRelationshipOrder,
+    select: {
+      ...hubRelationshipSelect,
+      sourceEntity: { select: hubEntityRef },
+      targetEntity: { select: { type: true } },
     },
   },
   timelineEventEntities: {
@@ -132,6 +157,26 @@ const hubInclude = {
 
 type HubRow = Prisma.EntityGetPayload<{ include: typeof hubInclude }>;
 
+/** A hub relationship item: the core fields and the record fields. */
+function hubRelationship(
+  row: RelationshipCoreRow & {
+    projectId: string;
+    metadata: Prisma.JsonValue;
+    createdAt: Date;
+  },
+  calendar: StatusCalendar,
+  lives: ReadonlyMap<string, EntityLife>,
+) {
+  return {
+    ...relationshipCore(row, calendar, lives),
+    projectId: row.projectId,
+    sourceEntityId: row.sourceEntityId,
+    targetEntityId: row.targetEntityId,
+    metadata: (row.metadata as Record<string, unknown> | null) ?? null,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
 /**
  * An entity as the record page reads it, for the world's owner. Lore links
  * carry the category name, as they did before categories were records.
@@ -141,10 +186,19 @@ type HubRow = Prisma.EntityGetPayload<{ include: typeof hubInclude }>;
 function toHub(
   entity: HubRow,
   calendar: StatusCalendar,
+  lives: ReadonlyMap<string, EntityLife>,
   formerSlugs: FormerSlug[],
 ) {
   return {
     ...withStatusViews(withNameViews(entity, calendar), calendar),
+    sourceRelationships: entity.sourceRelationships.map((row) => ({
+      ...hubRelationship(row, calendar, lives),
+      targetEntity: row.targetEntity,
+    })),
+    targetRelationships: entity.targetRelationships.map((row) => ({
+      ...hubRelationship(row, calendar, lives),
+      sourceEntity: row.sourceEntity,
+    })),
     formerSlugs,
     loreArticleEntities: entity.loreArticleEntities.map((link) => ({
       ...link,
@@ -154,6 +208,47 @@ function toHub(
       },
     })),
   };
+}
+
+/**
+ * The entity with its character's pronouns hidden unless the world uses them.
+ * The stored pronouns are untouched.
+ */
+function withPronounsView<
+  T extends { character?: { pronouns: string | null } | null },
+>(entity: T, usePronouns: boolean): T {
+  if (usePronouns || !entity.character) return entity;
+  return {
+    ...entity,
+    character: {
+      ...entity.character,
+      pronouns: visiblePronouns(usePronouns, entity.character.pronouns),
+    },
+  };
+}
+
+/** "A location", "An item": the entity type to start an error message. */
+function typePhrase(type: EntityType): string {
+  const word = type.toLowerCase();
+  return `${/^[aeiou]/.test(word) ? "An" : "A"} ${word}`;
+}
+
+/** An update's changes to the entity itself, without relabels. */
+type EntityChanges = Omit<UpdateEntityDto, "relabels" | "relabelsFromGender">;
+
+/** The author's list was built from a gender that is no longer stored. */
+function genderChangedSinceList(name: string, stored: string | null) {
+  return new ConflictException(
+    stored === null
+      ? `${name}'s gender was cleared after the list was loaded. Reload the list and try again.`
+      : `${name}'s gender changed to "${stored}" after the list was loaded. Reload the list and try again.`,
+  );
+}
+
+function relabelsWithoutGenderChange() {
+  return new BadRequestException(
+    "Relabels are saved only together with a change of the character's gender.",
+  );
 }
 
 type ExtensionKey = "character" | "location" | "organization";
@@ -189,14 +284,75 @@ export class EntitiesService {
     };
   }
 
-  /** The record page's view of an entity (see toHub), read through `db`. */
+  /**
+   * The record page's view of an entity (see toHub), read through `db`.
+   * Relationship ages count secret status changes, as the owner sees them.
+   */
   private async hubView(db: Tx, entity: HubRow) {
+    const calendar = await loadStatusCalendar(db, entity.projectId);
+    const lives = await loadEntityLives(
+      db,
+      entity.projectId,
+      relationshipEntityIds([
+        ...entity.sourceRelationships,
+        ...entity.targetRelationships,
+      ]),
+      { includeSecret: true, calendar },
+    );
     return this.withGalleryView(
-      toHub(
-        entity,
-        await loadStatusCalendar(db, entity.projectId),
-        await ownerFormerSlugs(db, entity),
+      withPronounsView(
+        toHub(entity, calendar, lives, await ownerFormerSlugs(db, entity)),
+        await this.usesPronouns(entity.projectId, db),
       ),
+    );
+  }
+
+  /** Whether the world shows pronouns (its "Use pronouns" setting). */
+  async usesPronouns(projectId: string, db: Tx | PrismaService = this.prisma) {
+    const { usePronouns } = await db.project.findUniqueOrThrow({
+      where: { id: projectId },
+      select: { usePronouns: true },
+    });
+    return usePronouns;
+  }
+
+  /**
+   * The relabels to offer when a character's gender moves to another column,
+   * for MCP callers (see relabelCandidates). Nothing is relabeled here.
+   */
+  async relabelSuggestions(
+    projectId: string,
+    entityId: string,
+    oldGender: string | null,
+    newGender: string | null,
+  ) {
+    const relationships = await this.prisma.relationship.findMany({
+      where: {
+        projectId,
+        OR: [{ sourceEntityId: entityId }, { targetEntityId: entityId }],
+      },
+      select: {
+        id: true,
+        sourceEntityId: true,
+        targetEntityId: true,
+        label: true,
+        targetLabel: true,
+        sourceEntity: { select: { name: true, slug: true } },
+        targetEntity: { select: { name: true, slug: true } },
+      },
+      orderBy: { createdAt: "asc" },
+    });
+    const others = new Map(
+      relationships.map((r) => [
+        r.sourceEntityId === entityId ? r.targetEntityId : r.sourceEntityId,
+        r.sourceEntityId === entityId ? r.targetEntity : r.sourceEntity,
+      ]),
+    );
+    return relabelCandidates(entityId, oldGender, newGender, relationships).map(
+      ({ otherEntityId, ...candidate }) => ({
+        ...candidate,
+        other: others.get(otherEntityId)!,
+      }),
     );
   }
 
@@ -212,6 +368,29 @@ export class EntitiesService {
       projectId,
       dto.organization?.parentOrgId,
     );
+  }
+
+  /** Refuses type-specific fields that belong to another entity type. */
+  private assertFieldsMatchType(
+    type: EntityType,
+    dto: CreateEntityDto | UpdateEntityDto,
+  ) {
+    const keys: [
+      "character" | "location" | "organization" | "item",
+      EntityType,
+    ][] = [
+      ["character", "CHARACTER"],
+      ["location", "LOCATION"],
+      ["organization", "ORGANIZATION"],
+      ["item", "ITEM"],
+    ];
+    for (const [key, owner] of keys) {
+      if (dto[key] !== undefined && owner !== type) {
+        throw new BadRequestException(
+          `${typePhrase(type)} can't have ${key} fields.`,
+        );
+      }
+    }
   }
 
   /**
@@ -278,6 +457,37 @@ export class EntitiesService {
   }
 
   /**
+   * Character fields for a create or update: pronouns are refused while the
+   * world doesn't use them, and empty gender or pronoun text is stored as null.
+   */
+  private async characterData(
+    db: Tx,
+    projectId: string,
+    fields: NonNullable<UpdateEntityDto["character"]>,
+    currentCustomFields: unknown,
+  ) {
+    if (fields.pronouns !== undefined) {
+      assertPronounsAllowed(
+        await this.usesPronouns(projectId, db),
+        fields.pronouns,
+      );
+    }
+    const { gender, pronouns, ...rest } = fields;
+    const data = await this.extensionData(
+      db,
+      projectId,
+      "character",
+      rest,
+      currentCustomFields,
+    );
+    return {
+      ...data,
+      ...(gender !== undefined && { gender: gender?.trim() || null }),
+      ...(pronouns !== undefined && { pronouns: pronouns?.trim() || null }),
+    };
+  }
+
+  /**
    * Item field values for a create or update, checked against the schema of
    * the item's custom type and merged over the current values by key, with
    * the same rules as custom fields on built-in types. An untyped item has no
@@ -321,6 +531,7 @@ export class EntitiesService {
   }
 
   async create(projectId: string, dto: CreateEntityDto, audit?: AuditContext) {
+    this.assertFieldsMatchType(dto.type, dto);
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       await this.assertReferences(tx, projectId, dto);
       await this.assertNameAvailable(
@@ -358,10 +569,9 @@ export class EntitiesService {
           await tx.character.create({
             data: {
               entityId: entity.id,
-              ...(await this.extensionData(
+              ...(await this.characterData(
                 tx,
                 projectId,
-                "character",
                 dto.character ?? {},
                 {},
               )),
@@ -432,15 +642,18 @@ export class EntitiesService {
 
       const calendar = await loadStatusCalendar(tx, projectId);
       return this.imageUrls.resolve(
-        withStatusViews(
-          withNameViews(
-            await tx.entity.findUniqueOrThrow({
-              where: { id: entity.id },
-              include: listInclude,
-            }),
+        withPronounsView(
+          withStatusViews(
+            withNameViews(
+              await tx.entity.findUniqueOrThrow({
+                where: { id: entity.id },
+                include: listInclude,
+              }),
+              calendar,
+            ),
             calendar,
           ),
-          calendar,
+          await this.usesPronouns(projectId, tx),
         ),
         tx,
       );
@@ -501,17 +714,21 @@ export class EntitiesService {
       where.OR = [{ name: contains }, { names: { some: { name: contains } } }];
     }
 
-    const [rows, calendar] = await Promise.all([
+    const [rows, calendar, usePronouns] = await Promise.all([
       this.prisma.entity.findMany({
         where,
         orderBy: { name: "asc" },
         include: listInclude,
       }),
       loadStatusCalendar(this.prisma, projectId),
+      this.usesPronouns(projectId),
     ]);
     return this.imageUrls.resolve(
       rows.map((row) =>
-        withStatusViews(withNameViews(row, calendar), calendar),
+        withPronounsView(
+          withStatusViews(withNameViews(row, calendar), calendar),
+          usePronouns,
+        ),
       ),
     );
   }
@@ -623,207 +840,307 @@ export class EntitiesService {
   async update(
     projectId: string,
     slug: string,
-    dto: UpdateEntityDto,
+    dto: EntityChanges,
     audit?: AuditContext,
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const { id } = await this.findBySlug(projectId, slug, tx);
-      const before = await ledger.capture(projectId, "Entity", id, "update", {
-        newName: dto.name,
-      });
-      // Read again under the lock: custom field merging and the name check
-      // must see the latest committed state, not one an undo just replaced.
-      const entity = await tx.entity.findUniqueOrThrow({
-        where: { id },
-        include: listInclude,
-      });
-      await this.assertReferences(tx, projectId, dto);
-
-      const data: Record<string, unknown> = {};
-      if (dto.summary !== undefined) data.summary = dto.summary;
-      if (dto.description !== undefined) data.description = dto.description;
-      if (dto.backstory !== undefined) data.backstory = dto.backstory;
-      if (dto.secrets !== undefined) data.secrets = dto.secrets;
-      if (dto.notes !== undefined) data.notes = dto.notes;
-      if (dto.imageUrl !== undefined) {
-        // Clients may send back the imageUrl they read, which is the profile
-        // image's URL when there is one; that is not a change.
-        const profile = await tx.entityImage.findFirst({
-          where: { entityId: entity.id, isProfile: true },
-          select: { imageId: true },
-        });
-        const shown = effectiveImageUrl(
-          entity.imageUrl,
-          profile?.imageId,
-          (id) => this.imageUrls.urlFor(id),
-        );
-        if (dto.imageUrl !== shown) {
-          // A directly set external URL replaces the profile image as what
-          // the entity shows; the gallery keeps its images.
-          data.imageUrl = dto.imageUrl;
-          await tx.entityImage.updateMany({
-            where: { entityId: entity.id, isProfile: true },
-            data: { isProfile: false },
-          });
-        }
-      }
-
-      // Moving an item to another type can collide there just as a rename
-      // can, so the check runs whenever either side of (name, type) changes.
-      const nextItemTypeId =
-        dto.item?.itemTypeId !== undefined
-          ? dto.item.itemTypeId
-          : (entity.item?.itemTypeId ?? null);
-      const typeChanged =
-        entity.type === "ITEM" &&
-        nextItemTypeId !== (entity.item?.itemTypeId ?? null);
-
-      if (dto.name !== undefined || typeChanged) {
-        await this.assertNameAvailable(
-          tx,
-          projectId,
-          entity.type,
-          dto.name ?? entity.name,
-          nextItemTypeId,
-          entity.id,
-        );
-      }
-
-      const mainName = dto.name ?? entity.name;
-      const names =
-        dto.names !== undefined
-          ? await prepareNames(tx, projectId, mainName, dto.names)
-          : undefined;
-      if (dto.name !== undefined && names === undefined) {
-        assertMainNameNotAnOtherName(dto.name, entity.names);
-      }
-      const statuses =
-        dto.statuses !== undefined
-          ? await prepareStatuses(tx, projectId, entity.id, dto.statuses)
-          : undefined;
-
-      if (dto.name !== undefined) {
-        data.name = dto.name;
-        data.slug = await generateUniqueSlug(
-          tx,
-          "entity",
-          dto.name,
-          projectId,
-          entity.id,
-        );
-      }
-
-      await tx.entity.update({ where: { id: entity.id }, data });
-      if (typeof data.slug === "string") {
-        await recordFormerSlug(tx, {
-          projectId,
-          entityId: entity.id,
-          from: entity.slug,
-          to: data.slug,
-          name: entity.name,
-        });
-      }
-      if (names !== undefined) await writeNames(tx, entity.id, names);
-      if (statuses !== undefined) {
-        await writeStatuses(tx, entity.id, statuses);
-      }
-
-      if (dto.tags !== undefined) {
-        const tagIds = await this.resolveTagNames(tx, projectId, dto.tags);
-        await tx.entityTag.deleteMany({ where: { entityId: entity.id } });
-        if (tagIds.length) {
-          await tx.entityTag.createMany({
-            data: tagIds.map((tagId) => ({ entityId: entity.id, tagId })),
-            skipDuplicates: true,
-          });
-        }
-      }
-
-      if (dto.character) {
-        const charData = await this.extensionData(
-          tx,
-          projectId,
-          "character",
-          dto.character,
-          entity.character?.customFields,
-        );
-        await tx.character.upsert({
-          where: { entityId: entity.id },
-          create: { entityId: entity.id, ...charData },
-          update: charData,
-        });
-      }
-      if (dto.location) {
-        const locData = await this.extensionData(
-          tx,
-          projectId,
-          "location",
-          dto.location,
-          entity.location?.customFields,
-        );
-        await tx.location.upsert({
-          where: { entityId: entity.id },
-          create: { entityId: entity.id, ...locData },
-          update: locData,
-        });
-      }
-      if (dto.organization) {
-        const orgData = await this.extensionData(
-          tx,
-          projectId,
-          "organization",
-          dto.organization,
-          entity.organization?.customFields,
-        );
-        await tx.organization.upsert({
-          where: { entityId: entity.id },
-          create: { entityId: entity.id, ...orgData },
-          update: orgData,
-        });
-      }
-      if (dto.item) {
-        // Values are checked against the type the item has after this update,
-        // so a move and new values for the new type's fields can be one call.
-        const fields =
-          dto.item.fields !== undefined
-            ? await this.itemFieldData(
-                tx,
-                projectId,
-                nextItemTypeId,
-                dto.item.fields ?? {},
-                entity.item?.fields,
-              )
-            : undefined;
-        await tx.item.upsert({
-          where: { entityId: entity.id },
-          create: {
-            entityId: entity.id,
-            itemTypeId: dto.item.itemTypeId,
-            fields: fields ?? {},
-          },
-          update: {
-            itemTypeId: dto.item.itemTypeId,
-            ...(fields !== undefined && { fields }),
-          },
-        });
-      }
-
-      await ledger.record({
-        projectId,
-        operation: "UPDATE",
-        model: "Entity",
-        targetId: entity.id,
-        before,
-      });
-
+      const { id } = await this.applyUpdate(tx, ledger, projectId, slug, dto);
       return this.hubView(
         tx,
         await tx.entity.findUniqueOrThrow({
-          where: { id: entity.id },
+          where: { id },
           include: hubInclude,
         }),
       );
     });
+  }
+
+  /**
+   * Saves a change of a character's gender and the relabels the author
+   * confirmed for it as one batch: one transaction and one history entry,
+   * which one undo reverses whole. The entity is locked first, then each
+   * relationship in id order, the order undo locks them in. Nothing is saved
+   * when the gender doesn't move to another column (male, female, or
+   * neutral), a label isn't the old gender's word, or the gender the list
+   * was built from (`relabelsFromGender`, when sent) or a relationship
+   * changed after the author's list was loaded (see relabelSide).
+   */
+  async updateWithRelabels(
+    projectId: string,
+    slug: string,
+    dto: EntityChanges & {
+      relabels: RelabelInput[];
+      relabelsFromGender?: string | null;
+    },
+    audit: AuditContext,
+  ): ReturnType<EntitiesService["update"]> {
+    const { relabels, relabelsFromGender, ...changes } = dto;
+    if (relabels.length === 0) {
+      return this.update(projectId, slug, changes, audit);
+    }
+    const newGender = changes.character?.gender;
+    if (newGender === undefined) throw relabelsWithoutGenderChange();
+    const sides = new Set(relabels.map((r) => `${r.relationshipId}:${r.side}`));
+    if (sides.size !== relabels.length) {
+      throw new BadRequestException(
+        "A relationship side is listed more than once in the relabels. List each side once.",
+      );
+    }
+    const ordered = [...relabels].sort((a, b) =>
+      a.relationshipId < b.relationshipId
+        ? -1
+        : a.relationshipId > b.relationshipId
+          ? 1
+          : 0,
+    );
+    const { result } = await this.auditLedger.batch(
+      projectId,
+      audit,
+      () =>
+        this.auditLedger.transact(audit, async (tx, ledger) => {
+          const previous = await this.applyUpdate(
+            tx,
+            ledger,
+            projectId,
+            slug,
+            changes,
+          );
+          const oldGender = previous.character?.gender ?? null;
+          // Checked first: a list built from another gender would otherwise
+          // be refused as a bad request the author can't act on.
+          if (
+            relabelsFromGender !== undefined &&
+            (relabelsFromGender?.trim() || null) !== oldGender
+          ) {
+            throw genderChangedSinceList(previous.name, oldGender);
+          }
+          const stored = newGender?.trim() || null;
+          // Only a character gets this far: applyUpdate refuses character
+          // fields on any other type.
+          if (genderColumn(oldGender) === genderColumn(stored)) {
+            throw relabelsWithoutGenderChange();
+          }
+          for (const relabel of ordered) {
+            if (relabelFor(relabel.from, oldGender, stored) === null) {
+              throw new BadRequestException(
+                `The label "${relabel.from}" isn't a word for the character's old gender, so it can't be relabeled.`,
+              );
+            }
+          }
+          for (const relabel of ordered) {
+            await relabelSide(tx, ledger, projectId, previous.id, relabel);
+          }
+          return this.hubView(
+            tx,
+            await tx.entity.findUniqueOrThrow({
+              where: { id: previous.id },
+              include: hubInclude,
+            }),
+          );
+        }),
+      { lockRenames: changes.name !== undefined },
+    );
+    return result;
+  }
+
+  /**
+   * Writes an update and records it. Resolves to the entity as it was
+   * before, read under its lock.
+   */
+  private async applyUpdate(
+    tx: Tx,
+    ledger: LedgerWriter,
+    projectId: string,
+    slug: string,
+    dto: EntityChanges,
+  ) {
+    const { id } = await this.findBySlug(projectId, slug, tx);
+    const before = await ledger.capture(projectId, "Entity", id, "update", {
+      newName: dto.name,
+    });
+    // Read again under the lock: custom field merging and the name check
+    // must see the latest committed state, not one an undo just replaced.
+    const entity = await tx.entity.findUniqueOrThrow({
+      where: { id },
+      include: listInclude,
+    });
+    await this.assertReferences(tx, projectId, dto);
+    this.assertFieldsMatchType(entity.type, dto);
+
+    const data: Record<string, unknown> = {};
+    if (dto.summary !== undefined) data.summary = dto.summary;
+    if (dto.description !== undefined) data.description = dto.description;
+    if (dto.backstory !== undefined) data.backstory = dto.backstory;
+    if (dto.secrets !== undefined) data.secrets = dto.secrets;
+    if (dto.notes !== undefined) data.notes = dto.notes;
+    if (dto.imageUrl !== undefined) {
+      // Clients may send back the imageUrl they read, which is the profile
+      // image's URL when there is one; that is not a change.
+      const profile = await tx.entityImage.findFirst({
+        where: { entityId: entity.id, isProfile: true },
+        select: { imageId: true },
+      });
+      const shown = effectiveImageUrl(entity.imageUrl, profile?.imageId, (id) =>
+        this.imageUrls.urlFor(id),
+      );
+      if (dto.imageUrl !== shown) {
+        // A directly set external URL replaces the profile image as what
+        // the entity shows; the gallery keeps its images.
+        data.imageUrl = dto.imageUrl;
+        await tx.entityImage.updateMany({
+          where: { entityId: entity.id, isProfile: true },
+          data: { isProfile: false },
+        });
+      }
+    }
+
+    // Moving an item to another type can collide there just as a rename
+    // can, so the check runs whenever either side of (name, type) changes.
+    const nextItemTypeId =
+      dto.item?.itemTypeId !== undefined
+        ? dto.item.itemTypeId
+        : (entity.item?.itemTypeId ?? null);
+    const typeChanged =
+      entity.type === "ITEM" &&
+      nextItemTypeId !== (entity.item?.itemTypeId ?? null);
+
+    if (dto.name !== undefined || typeChanged) {
+      await this.assertNameAvailable(
+        tx,
+        projectId,
+        entity.type,
+        dto.name ?? entity.name,
+        nextItemTypeId,
+        entity.id,
+      );
+    }
+
+    const mainName = dto.name ?? entity.name;
+    const names =
+      dto.names !== undefined
+        ? await prepareNames(tx, projectId, mainName, dto.names)
+        : undefined;
+    if (dto.name !== undefined && names === undefined) {
+      assertMainNameNotAnOtherName(dto.name, entity.names);
+    }
+    const statuses =
+      dto.statuses !== undefined
+        ? await prepareStatuses(tx, projectId, entity.id, dto.statuses)
+        : undefined;
+
+    if (dto.name !== undefined) {
+      data.name = dto.name;
+      data.slug = await generateUniqueSlug(
+        tx,
+        "entity",
+        dto.name,
+        projectId,
+        entity.id,
+      );
+    }
+
+    await tx.entity.update({ where: { id: entity.id }, data });
+    if (typeof data.slug === "string") {
+      await recordFormerSlug(tx, {
+        projectId,
+        entityId: entity.id,
+        from: entity.slug,
+        to: data.slug,
+        name: entity.name,
+      });
+    }
+    if (names !== undefined) await writeNames(tx, entity.id, names);
+    if (statuses !== undefined) {
+      await writeStatuses(tx, entity.id, statuses);
+    }
+
+    if (dto.tags !== undefined) {
+      const tagIds = await this.resolveTagNames(tx, projectId, dto.tags);
+      await tx.entityTag.deleteMany({ where: { entityId: entity.id } });
+      if (tagIds.length) {
+        await tx.entityTag.createMany({
+          data: tagIds.map((tagId) => ({ entityId: entity.id, tagId })),
+          skipDuplicates: true,
+        });
+      }
+    }
+
+    if (dto.character) {
+      const charData = await this.characterData(
+        tx,
+        projectId,
+        dto.character,
+        entity.character?.customFields,
+      );
+      await tx.character.upsert({
+        where: { entityId: entity.id },
+        create: { entityId: entity.id, ...charData },
+        update: charData,
+      });
+    }
+    if (dto.location) {
+      const locData = await this.extensionData(
+        tx,
+        projectId,
+        "location",
+        dto.location,
+        entity.location?.customFields,
+      );
+      await tx.location.upsert({
+        where: { entityId: entity.id },
+        create: { entityId: entity.id, ...locData },
+        update: locData,
+      });
+    }
+    if (dto.organization) {
+      const orgData = await this.extensionData(
+        tx,
+        projectId,
+        "organization",
+        dto.organization,
+        entity.organization?.customFields,
+      );
+      await tx.organization.upsert({
+        where: { entityId: entity.id },
+        create: { entityId: entity.id, ...orgData },
+        update: orgData,
+      });
+    }
+    if (dto.item) {
+      // Values are checked against the type the item has after this update,
+      // so a move and new values for the new type's fields can be one call.
+      const fields =
+        dto.item.fields !== undefined
+          ? await this.itemFieldData(
+              tx,
+              projectId,
+              nextItemTypeId,
+              dto.item.fields ?? {},
+              entity.item?.fields,
+            )
+          : undefined;
+      await tx.item.upsert({
+        where: { entityId: entity.id },
+        create: {
+          entityId: entity.id,
+          itemTypeId: dto.item.itemTypeId,
+          fields: fields ?? {},
+        },
+        update: {
+          itemTypeId: dto.item.itemTypeId,
+          ...(fields !== undefined && { fields }),
+        },
+      });
+    }
+
+    await ledger.record({
+      projectId,
+      operation: "UPDATE",
+      model: "Entity",
+      targetId: entity.id,
+      before,
+    });
+    return entity;
   }
 
   async delete(projectId: string, slug: string, audit?: AuditContext) {
@@ -845,146 +1162,6 @@ export class EntitiesService {
         targetId: entity.id,
         before,
       });
-    });
-  }
-
-  private async findMembership(
-    db: Tx,
-    projectId: string,
-    orgSlug: string,
-    characterSlug: string,
-  ) {
-    const org = await this.findBySlug(projectId, orgSlug, db);
-    if (org.type !== "ORGANIZATION") {
-      throw new NotFoundException("Entity is not an organization");
-    }
-
-    const character = await this.findBySlug(projectId, characterSlug, db);
-    if (character.type !== "CHARACTER") {
-      throw new NotFoundException("Entity is not a character");
-    }
-
-    const member = await db.orgMember.findUnique({
-      where: {
-        characterId_organizationId: {
-          characterId: character.id,
-          organizationId: org.id,
-        },
-      },
-    });
-    return { org, character, member };
-  }
-
-  /** Membership is part of the organization's state, recorded as its UPDATE. */
-  async addOrgMember(
-    projectId: string,
-    orgSlug: string,
-    characterSlug: string,
-    role?: string,
-    audit?: AuditContext,
-  ) {
-    return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const { org } = await this.findMembership(
-        tx,
-        projectId,
-        orgSlug,
-        characterSlug,
-      );
-      const before = await ledger.capture(
-        projectId,
-        "Entity",
-        org.id,
-        "update",
-      );
-      const { character, member } = await this.findMembership(
-        tx,
-        projectId,
-        orgSlug,
-        characterSlug,
-      );
-      if (member) {
-        throw new ConflictException("Character is already a member");
-      }
-
-      await tx.orgMember.create({
-        data: {
-          characterId: character.id,
-          organizationId: org.id,
-          role: role || null,
-        },
-      });
-
-      await ledger.record({
-        projectId,
-        operation: "UPDATE",
-        model: "Entity",
-        targetId: org.id,
-        before,
-      });
-
-      return this.hubView(
-        tx,
-        await tx.entity.findUniqueOrThrow({
-          where: { id: org.id },
-          include: hubInclude,
-        }),
-      );
-    });
-  }
-
-  async removeOrgMember(
-    projectId: string,
-    orgSlug: string,
-    characterSlug: string,
-    audit?: AuditContext,
-  ) {
-    return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const { org } = await this.findMembership(
-        tx,
-        projectId,
-        orgSlug,
-        characterSlug,
-      );
-      const before = await ledger.capture(
-        projectId,
-        "Entity",
-        org.id,
-        "update",
-      );
-      const { character, member } = await this.findMembership(
-        tx,
-        projectId,
-        orgSlug,
-        characterSlug,
-      );
-      if (!member) {
-        throw new NotFoundException("Character is not a member");
-      }
-
-      await tx.orgMember.delete({
-        where: {
-          characterId_organizationId: {
-            characterId: character.id,
-            organizationId: org.id,
-          },
-        },
-      });
-
-      await ledger.record({
-        projectId,
-        operation: "UPDATE",
-        model: "Entity",
-        targetId: org.id,
-        before,
-      });
-
-      return this.hubView(
-        tx,
-        await tx.entity.findUniqueOrThrow({
-          where: { id: org.id },
-          include: hubInclude,
-        }),
-      );
     });
   }
 }

@@ -91,17 +91,20 @@ export function WikiSection({
   meta,
   children,
   className,
+  style,
 }: {
   id: string;
   title: string;
   meta?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
+  style?: React.CSSProperties;
 }) {
   return (
     <section
       aria-labelledby={id}
       className={cn("border-b py-10 last:border-b-0", className)}
+      style={style}
     >
       <div className="mb-5 flex items-baseline justify-between gap-4">
         <h2 id={id} className="scroll-mt-28 text-xl tracking-[-0.025em]">

@@ -45,7 +45,7 @@ export default function BlogPage() {
               href={`/blog/${post.slug}`}
               className="group grid gap-3 py-8 sm:grid-cols-[4rem_minmax(0,1fr)_auto] sm:items-start sm:gap-8"
             >
-              <span className="eyebrow text-signal">
+              <span className="eyebrow text-signal-text">
                 {String(i + 1).padStart(2, "0")}
               </span>
               <span>

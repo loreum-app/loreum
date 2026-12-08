@@ -2,6 +2,58 @@
 
 ## Unreleased
 
+## [0.9.0] - 2026-12-08
+
+Relationships have a label for each side and a period on the timeline, the relationship map is a 3D galaxy, and each world can choose a theme.
+
+### Relationships
+
+- Each relationship has a label for each side, so it reads correctly from both entities.
+- New relationships need a label for each side, with a checkbox when both read the same.
+- Older relationships with one label are listed under Other connections.
+- Relationships can start and end at timeline events or dates.
+- Organization membership is a kind of relationship, with periods, history, and undo.
+- Wiki entries chart when each relationship held.
+- Relationships show an entity's age at their start when its birth or founding is on the timeline.
+- The relationship map is now a 3D galaxy with a timeline you can scrub, in the workspace and on the public wiki.
+- Connect two entities from the map with connect mode, which replaces drag-to-connect.
+- A focused entity's connections can be arranged on a sphere or a flat disc, and entities in front of it fade.
+- Point at a line on the relationship map to read its relationship, and click it in the workspace to edit it.
+- The relationship map can go full screen.
+- Saved positions on the old relationship graph are no longer kept.
+
+### Themes
+
+- Worlds can use one of four themes, Loreum, Flat, Fantasy, or Console, in the workspace and on the public wiki.
+- Links and small amber text in Loreum's light mode are slightly darker for readability.
+- Form fields, switches, and focus rings have stronger outlines on every page.
+- AI apps can read and change a world's theme.
+
+### Characters
+
+- Characters have a gender, which suggests the matching relationship labels.
+- Worlds can turn on pronouns for characters.
+- Changing a character's gender offers to update the gendered labels in one change.
+
+### Editing
+
+- Dates for relationship periods and other names are entered in the world's calendar.
+
+### Fixes
+
+- The relationship delete confirmation says the delete can be undone from History.
+
+### API
+
+- Breaking: organization member lists are replaced by membership relationships, and member roles have the same length limit as relationship labels.
+- The two-way flag on relationships is deprecated.
+- Creating or updating an entity with another type's fields is refused.
+- Breaking: the saved graph layout endpoints are removed.
+
+### MCP
+
+- Breaking: the relationship and entity tools changed, including memberships and the role length limit; reconnect AI clients after upgrading.
+
 ## [0.8.1] - 2026-12-06
 
 Custom calendars can count year 0 on the before side, and editing warns about secret names and unsaved changes.

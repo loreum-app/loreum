@@ -42,12 +42,17 @@ export class AuditController {
       200,
     );
     const offset = Math.max(parseInt(offsetStr ?? "0", 10) || 0, 0);
-    return this.auditLedger.findByProject(project.id, {
-      targetModel,
-      targetId,
-      limit,
-      offset,
-    });
+    const { entries, total } = await this.auditLedger.findByProject(
+      project.id,
+      { targetModel, targetId, limit, offset },
+    );
+    return {
+      entries: await this.auditLedger.withoutHiddenPronouns(
+        project.id,
+        entries,
+      ),
+      total,
+    };
   }
 
   @Get(":id")
@@ -58,7 +63,10 @@ export class AuditController {
     @Param("id") id: string,
   ) {
     const project = await this.projectsService.findBySlug(projectSlug, user.id);
-    return this.auditLedger.findById(project.id, id);
+    const [entry] = await this.auditLedger.withoutHiddenPronouns(project.id, [
+      await this.auditLedger.findById(project.id, id),
+    ]);
+    return entry;
   }
 
   @Post(":id/undo")
@@ -70,6 +78,9 @@ export class AuditController {
     @Param("id") id: string,
   ) {
     const project = await this.projectsService.findBySlug(projectSlug, user.id);
-    return this.auditLedger.undo(project.id, id, auditContextFromUser(user));
+    const [entry] = await this.auditLedger.withoutHiddenPronouns(project.id, [
+      await this.auditLedger.undo(project.id, id, auditContextFromUser(user)),
+    ]);
+    return entry;
   }
 }

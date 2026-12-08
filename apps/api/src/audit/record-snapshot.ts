@@ -1,6 +1,7 @@
 import { ConflictException } from "@nestjs/common";
 import { Prisma } from "../../generated/prisma/client";
 import { slugify } from "../common/utils/slug";
+import { PLAIN_PROJECT_SETTINGS } from "../projects/plain-settings";
 
 /**
  * Row-level snapshots of the records the audit ledger tracks, and the
@@ -72,7 +73,6 @@ export type Table =
   | "item"
   | "image"
   | "entityImage"
-  | "orgMember"
   | "relationship"
   | "entityTag"
   | "timelineEvent"
@@ -140,7 +140,6 @@ const INSERT_ORDER: Table[] = [
   "location",
   "organization",
   "item",
-  "orgMember",
   "relationship",
   "entityTag",
   "entityImage",
@@ -178,7 +177,6 @@ const TABLE_KEY: Record<Table, string[]> = {
   item: ["entityId"],
   image: ["id"],
   entityImage: ["entityId", "imageId"],
-  orgMember: ["characterId", "organizationId"],
   relationship: ["id"],
   entityTag: ["entityId", "tagId"],
   timelineEvent: ["id"],
@@ -214,13 +212,11 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
     ["entityId", "entity", "id"],
     ["itemTypeId", "itemType", "id"],
   ],
-  orgMember: [
-    ["characterId", "character", "entityId"],
-    ["organizationId", "organization", "entityId"],
-  ],
   relationship: [
     ["sourceEntityId", "entity", "id"],
     ["targetEntityId", "entity", "id"],
+    ["startEventId", "timelineEvent", "id"],
+    ["endEventId", "timelineEvent", "id"],
   ],
   entityTag: [
     ["entityId", "entity", "id"],
@@ -306,7 +302,6 @@ const NOUN: Record<Table, [string, string]> = {
   item: ["item", "items"],
   image: ["uploaded image", "uploaded images"],
   entityImage: ["gallery image", "gallery images"],
-  orgMember: ["organization membership", "organization memberships"],
   relationship: ["relationship", "relationships"],
   entityTag: ["tag link", "tag links"],
   timelineEvent: ["timeline event", "timeline events"],
@@ -350,6 +345,25 @@ const MAIN_TABLE: Record<LedgerModel, Table> = {
   LoreCategoryOrder: "project",
 };
 
+/**
+ * An organization's memberships that the members migration created, which
+ * carry its `orgm_` id prefix. History recorded before memberships were
+ * relationships stores an organization's member edits as this set (the
+ * history migration rewrote them), so undoing such an entry replaces these
+ * memberships with the recorded ones, as the entry's undo did before the
+ * upgrade. Memberships created since are left alone. Entries recorded since
+ * never capture an organization's relationships, so they never hold this set.
+ */
+export function legacyMembershipSet(
+  organizationId: string,
+): Prisma.RelationshipWhereInput {
+  return {
+    targetEntityId: organizationId,
+    kind: "membership",
+    id: { startsWith: "orgm_" },
+  };
+}
+
 /** Join rows a record owns: an UPDATE reversal replaces the whole set. */
 function ownedSets(
   model: LedgerModel,
@@ -362,7 +376,9 @@ function ownedSets(
         entityImage: { entityId: targetId },
         entityName: { entityId: targetId },
         entityStatus: { entityId: targetId },
-        orgMember: { organizationId: targetId },
+        // History recorded before memberships were relationships stores an
+        // organization's members as this set; see legacyMembershipSet.
+        relationship: legacyMembershipSet(targetId),
       };
     case "LoreArticle":
       return {
@@ -427,6 +443,8 @@ function keyWhere(table: Table, row: Row): Row {
 
 function writable(table: Table, row: Row): Row {
   const data: Row = { ...row };
+  // History entries recorded before 0.9.0 hold the since-dropped graphLayout.
+  if (table === "project") delete data.graphLayout;
   for (const field of NULLABLE_JSON[table] ?? []) {
     if (data[field] === null) data[field] = Prisma.DbNull;
   }
@@ -499,11 +517,6 @@ async function captureOwnRows(
       if (extension) {
         rows[extension] = await rowsWhere(tx, extension, { entityId: id });
       }
-      if (entity.type === "ORGANIZATION") {
-        rows.orgMember = await rowsWhere(tx, "orgMember", {
-          organizationId: id,
-        });
-      }
       return rows;
     }
     case "Relationship":
@@ -561,9 +574,12 @@ async function captureOwnRows(
       });
     case "Project": {
       const rows = await single("project", { id });
-      // The graph layout is unlogged view state; restoring an old project row
-      // must not move the user's nodes back.
-      if (rows) delete rows.project?.[0]?.graphLayout;
+      // The plain settings are unlogged; restoring an old project row must
+      // not move the user's settings back.
+      const row = rows?.project?.[0];
+      if (row) {
+        for (const key of PLAIN_PROJECT_SETTINGS) delete row[key];
+      }
       return rows;
     }
     case "WorkOutline":
@@ -722,11 +738,6 @@ async function captureDependents(
           entityId: id,
         }),
       };
-      if (type === "CHARACTER") {
-        cascade.orgMember = await rowsWhere(tx, "orgMember", {
-          characterId: id,
-        });
-      }
       return {
         cascade,
         pointers: [
@@ -757,6 +768,8 @@ async function captureDependents(
           ...(await pointersTo(tx, "entityName", "startEventId", id)),
           ...(await pointersTo(tx, "entityName", "endEventId", id)),
           ...(await pointersTo(tx, "entityStatus", "eventId", id)),
+          ...(await pointersTo(tx, "relationship", "startEventId", id)),
+          ...(await pointersTo(tx, "relationship", "endEventId", id)),
         ],
       };
     case "Era":
@@ -995,8 +1008,12 @@ function setView(
       return ["names", nameEntryView(snapshot, row)];
     case "entityStatus":
       return ["statuses", statusEntryView(snapshot, row)];
-    case "orgMember":
-      return ["members", withRole(labelOf(snapshot, row.characterId))];
+    case "relationship":
+      // Only a legacy membership set (see legacyMembershipSet) reaches here.
+      return [
+        "members",
+        `${labelOf(snapshot, row.sourceEntityId)} (${String(row.label)})`,
+      ];
     case "loreArticleEntity":
       return ["entities", labelOf(snapshot, row.entityId)];
     case "timelineEventEntity":
@@ -1041,6 +1058,32 @@ function galleryEntryView(row: Row): string {
  */
 function nameEntryView(snapshot: RecordSnapshot, row: Row): string {
   if (row.position === undefined) return "";
+  const notes = [
+    row.secret ? "secret" : null,
+    periodPhrase(snapshot, row),
+  ].filter(Boolean);
+  const suffix = notes.length ? ` (${notes.join(", ")})` : "";
+  return `${Number(row.position) + 1}. ${String(row.name)}${suffix}`;
+}
+
+/** The columns of a period's two ends, on other names and relationships. */
+const PERIOD_COLUMNS = [
+  "startEventId",
+  "startDate",
+  "startDateValue",
+  "startDetachedEventId",
+  "endEventId",
+  "endDate",
+  "endDateValue",
+  "endDetachedEventId",
+];
+
+/**
+ * A row's period for the history view, e.g. `from Fall of the Republic to 4
+ * ABY`, `from X`, or `until X`; null when both ends are open. An end that is
+ * an event shows the event's name; its date columns then hold only a copy.
+ */
+function periodPhrase(snapshot: RecordSnapshot, row: Row): string | null {
   const end = (event: unknown, date: unknown, value: unknown) =>
     event != null
       ? labelOf(snapshot, event)
@@ -1051,17 +1094,10 @@ function nameEntryView(snapshot: RecordSnapshot, row: Row): string {
           : null;
   const from = end(row.startEventId, row.startDate, row.startDateValue);
   const to = end(row.endEventId, row.endDate, row.endDateValue);
-  const period =
-    from && to
-      ? `from ${from} to ${to}`
-      : from
-        ? `from ${from}`
-        : to
-          ? `until ${to}`
-          : null;
-  const notes = [row.secret ? "secret" : null, period].filter(Boolean);
-  const suffix = notes.length ? ` (${notes.join(", ")})` : "";
-  return `${Number(row.position) + 1}. ${String(row.name)}${suffix}`;
+  if (from && to) return `from ${from} to ${to}`;
+  if (from) return `from ${from}`;
+  if (to) return `until ${to}`;
+  return null;
 }
 
 /**
@@ -1119,6 +1155,16 @@ export function viewOf(snapshot: RecordSnapshot | null): Row | null {
   }
 
   for (const [key, values] of lists) view[key] = [...values].sort();
+
+  // A relationship's period reads as one phrase, like an other name's, in
+  // place of its bound columns and the names of its events.
+  if (snapshot.model === "Relationship") {
+    const row = snapshot.rows.relationship?.[0];
+    if (row) view.period = periodPhrase(snapshot, row);
+    for (const field of [...PERIOD_COLUMNS, "startEvent", "endEvent"]) {
+      delete view[field];
+    }
+  }
   return view;
 }
 
@@ -1430,14 +1476,17 @@ async function restorableFormerSlugs(tx: Tx, rows: Row[]): Promise<Row[]> {
   return restorable;
 }
 
-/** A status change's or other name's link to a timeline event. */
+/**
+ * A status change's, other name's, or relationship's link to a timeline
+ * event.
+ */
 interface EventLink {
   field: string;
   date: string;
   dateValue: string;
   /** The event the bound lost to a delete; see EntityStatus.detachedEventId. */
   detached: string;
-  /** The end of a name's period, which keeps an event's end date. */
+  /** The end of a period, which keeps an event's end date. */
   end: boolean;
 }
 
@@ -1467,6 +1516,32 @@ const EVENT_LINKS: Partial<Record<Table, EventLink[]>> = {
       end: true,
     },
   ],
+  relationship: [
+    {
+      field: "startEventId",
+      date: "startDate",
+      dateValue: "startDateValue",
+      detached: "startDetachedEventId",
+      end: false,
+    },
+    {
+      field: "endEventId",
+      date: "endDate",
+      dateValue: "endDateValue",
+      detached: "endDetachedEventId",
+      end: true,
+    },
+  ],
+};
+
+/**
+ * The filter that keeps one project's rows of a table in EVENT_LINKS. Names
+ * and status changes belong to a project through their entity.
+ */
+const EVENT_LINK_SCOPE: Partial<Record<Table, (projectId: string) => Row>> = {
+  entityStatus: (projectId) => ({ entity: { projectId } }),
+  entityName: (projectId) => ({ entity: { projectId } }),
+  relationship: (projectId) => ({ projectId }),
 };
 
 /** The date columns an event delete copies into a row linked by `link`. */
@@ -1507,9 +1582,9 @@ async function removedEvent(
 }
 
 /**
- * Status changes and other names about to be restored, linked to timeline
- * events the way an event delete and its undo leave them, so their events
- * never block an undo:
+ * Status changes, other names, and relationships about to be restored,
+ * linked to timeline events the way an event delete and its undo leave them,
+ * so their events never block an undo:
  * - A row linked to an event that is gone keeps the event's date, taken from
  *   the history entry that removed the event (its delete, or the undo of its
  *   creation), loses the link, and records the event as detached, as the
@@ -1627,8 +1702,8 @@ export async function restoreDeleted(
 
   // A pointer is put back only where the field still holds what the delete
   // left in it, so rows deleted since, or given another value by the author,
-  // stay as they are. Status changes and other names are relinked by their
-  // detached-event marker below instead.
+  // stay as they are. Rows with event links (EVENT_LINKS) are relinked by
+  // their detached-event marker below instead.
   for (const pointer of snapshot.pointers) {
     if (EVENT_LINKS[pointer.table]) continue;
     const keyField = singleKey(pointer.table);
@@ -1646,9 +1721,9 @@ export async function restoreDeleted(
 }
 
 /**
- * Links every status change and other-name bound of the project that is
- * still marked as detached from this event back to it, and clears the
- * marker. This covers rows the event's delete detached and rows that were
+ * Links every status change, other-name bound, and relationship bound of
+ * the project that is still marked as detached from this event back to it,
+ * and clears the marker. This covers rows the event's delete detached and rows that were
  * restored detached later (an entity deleted before the event, then
  * restored), which the delete's pointers can't name. Rows the author moved
  * or linked elsewhere have no marker and stay as they are.
@@ -1659,10 +1734,12 @@ async function relinkDetached(
   eventId: string,
 ): Promise<void> {
   for (const [table, links] of Object.entries(EVENT_LINKS)) {
+    const scope = EVENT_LINK_SCOPE[table as Table];
+    if (!scope) throw new Error(`No project scope for ${table}'s event links`);
     for (const link of links ?? []) {
       await db(tx, table as Table).updateMany({
         where: {
-          entity: { projectId },
+          ...scope(projectId),
           [link.field]: null,
           [link.detached]: eventId,
         },

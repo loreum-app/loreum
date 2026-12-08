@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { api } from "@/lib/api";
+import { rememberProjectThemes } from "@/lib/themes/runtime";
 import type { BillingSummary, Project } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@loreum/ui/card";
@@ -33,6 +34,10 @@ export default function ProjectsPage() {
     ])
       .then(([projectList, summary]) => {
         setProjects(projectList);
+        // So opening a project from the list paints in its theme at once.
+        rememberProjectThemes(
+          projectList.map(({ slug, theme }) => ({ slug, theme })),
+        );
         setBilling(summary);
       })
       .finally(() => setLoading(false));

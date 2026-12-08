@@ -80,7 +80,7 @@ Actor columns are plain ids, not foreign keys. A revoked key or a removed connec
 
 ### Logged models
 
-Everything a user can create or edit inside a world: `Entity` and its extensions (`Character`, `Location`, `Organization`, `Item`), `OrgMember`, `ItemType`, `Relationship`, `Era`, `TimelineEvent`, `TimelineEventEntity`, `LoreArticle`, `LoreArticleEntity`, `Tag`, `EntityTag`, `LoreArticleTag`, `Plotline`, `PlotPoint`, `Work`, `Chapter`, `Scene`, `SceneCharacter`, `Map`, and the editable `Project` fields (name, description, visibility).
+Everything a user can create or edit inside a world: `Entity` and its extensions (`Character`, `Location`, `Organization`, `Item`), `ItemType`, `Relationship`, `Era`, `TimelineEvent`, `TimelineEventEntity`, `LoreArticle`, `LoreArticleEntity`, `Tag`, `EntityTag`, `LoreArticleTag`, `Plotline`, `PlotPoint`, `Work`, `Chapter`, `Scene`, `SceneCharacter`, `Map`, and the editable `Project` fields (name, description, visibility).
 
 **Not logged:** credentials (`ApiKey`, OAuth tables), billing, and account data. Deleting a project is not revertable, and its history goes with it.
 
@@ -103,7 +103,7 @@ The actor comes from the request context: the session user for REST, and the cre
 
 ### Cascading deletes
 
-Deleting an entity also removes its relationships, timeline links, lore mentions, scene appearances, tags, and org memberships through `onDelete: Cascade`. Postgres removes those rows without the application seeing them, so the service must read the whole subtree **before** the delete and record each row as a `DELETE` record in the same event. A test per cascading model should prove that delete-then-revert restores the subtree exactly.
+Deleting an entity also removes its relationships (organization memberships included), timeline links, lore mentions, scene appearances, and tags through `onDelete: Cascade`. Postgres removes those rows without the application seeing them, so the service must read the whole subtree **before** the delete and record each row as a `DELETE` record in the same event. A test per cascading model should prove that delete-then-revert restores the subtree exactly.
 
 ## Revert
 

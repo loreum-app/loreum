@@ -539,6 +539,7 @@ describe("MCP endpoint (integration)", () => {
         sourceEntitySlug: "gandalf",
         targetEntitySlug: "frodo",
         label: "Mentor",
+        targetLabel: "Mentored by",
       });
       expect(rel.ok, rel.text).toBe(true);
 

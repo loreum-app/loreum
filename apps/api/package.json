@@ -1,6 +1,6 @@
 {
   "name": "api",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "private": true,
   "scripts": {
     "dev": "nest start --watch",
@@ -55,6 +55,7 @@
     "passport-google-oauth20": "^2.0.0",
     "passport-jwt": "^4.0.1",
     "pg": "^8.23.0",
+    "pg-connection-string": "^2.14.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "sharp": "0.35.4",

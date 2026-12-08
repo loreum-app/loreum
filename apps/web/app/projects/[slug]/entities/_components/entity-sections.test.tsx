@@ -1,9 +1,19 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Editor } from "@tiptap/core";
-import { api } from "@/lib/api";
+import type {
+  EntityHub,
+  EntityHubRef,
+  EntityHubRelationship,
+  RelationshipBound,
+} from "@loreum/types";
+import { api, ApiError } from "@/lib/api";
 import type { FieldConfig } from "@/components/entity-facts";
-import { FactsPanel, RichTextSection } from "./entity-sections";
+import {
+  FactsPanel,
+  RelationshipsSection,
+  RichTextSection,
+} from "./entity-sections";
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ slug: "reach" }),
@@ -158,5 +168,186 @@ describe("FactsPanel", () => {
     expect(onSave.mock.calls).toEqual([
       [{ region: "Saltmere Coast", climate: null }],
     ]);
+  });
+});
+
+function dateBound(date: string, dateValue: number): RelationshipBound {
+  return {
+    eventId: null,
+    eventName: null,
+    eventDate: null,
+    date,
+    dateValue,
+    needsEvent: false,
+  };
+}
+
+const anakin: EntityHubRef = {
+  id: "anakin",
+  name: "Anakin Skywalker",
+  slug: "anakin-skywalker",
+  type: "CHARACTER",
+};
+const owen: EntityHubRef = {
+  id: "owen",
+  name: "Owen Lars",
+  slug: "owen-lars",
+  type: "CHARACTER",
+};
+
+function hubRelationship(
+  fields: Partial<EntityHubRelationship> &
+    Pick<
+      EntityHubRelationship,
+      "id" | "label" | "sourceEntityId" | "targetEntityId"
+    >,
+): EntityHubRelationship {
+  return {
+    projectId: "project-1",
+    kind: "general",
+    targetLabel: null,
+    bidirectional: false,
+    description: null,
+    metadata: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    start: null,
+    end: null,
+    period: { start: null, end: null },
+    sourceAge: null,
+    targetAge: null,
+    ...fields,
+  };
+}
+
+/** The text of each row of the Relationships section. */
+function relationshipRows(list = "Relationships"): string[] {
+  return within(screen.getByRole("list", { name: list }))
+    .getAllByRole("listitem")
+    .map((item) => item.textContent ?? "");
+}
+
+function renderSection(
+  sourceRelationships: EntityHub["sourceRelationships"],
+  targetRelationships: EntityHub["targetRelationships"],
+) {
+  render(
+    <RelationshipsSection
+      entityName="Luke Skywalker"
+      sourceRelationships={sourceRelationships}
+      targetRelationships={targetRelationships}
+      projectSlug="reach"
+    />,
+  );
+}
+
+describe("RelationshipsSection", () => {
+  it("a character's relationships read from its own side with period and age", () => {
+    renderSection(
+      [],
+      [
+        {
+          ...hubRelationship({
+            id: "fatherhood",
+            label: "Father of",
+            targetLabel: "Son of",
+            sourceEntityId: "anakin",
+            targetEntityId: "luke",
+            start: dateBound("19 BBY", -19),
+            period: { start: -19, end: null },
+            sourceAge: {
+              kind: "character",
+              years: 22,
+              ended: false,
+              endDate: null,
+            },
+            targetAge: {
+              kind: "character",
+              years: 0,
+              ended: false,
+              endDate: null,
+            },
+          }),
+          sourceEntity: anakin,
+        },
+      ],
+    );
+
+    expect(relationshipRows()).toEqual([
+      "Son of Anakin Skywalker, from 19 BBY, under a year old",
+    ]);
+  });
+
+  it("lists a relationship saved with only the other entity's label last, under Other connections, from source to target", () => {
+    renderSection(
+      [],
+      [
+        {
+          ...hubRelationship({
+            id: "guardian",
+            label: "Guardian of",
+            sourceEntityId: "owen",
+            targetEntityId: "luke",
+          }),
+          sourceEntity: owen,
+        },
+        {
+          ...hubRelationship({
+            id: "fatherhood",
+            label: "Father of",
+            targetLabel: "Son of",
+            sourceEntityId: "anakin",
+            targetEntityId: "luke",
+          }),
+          sourceEntity: anakin,
+        },
+      ],
+    );
+
+    expect(relationshipRows()).toEqual(["Son of Anakin Skywalker"]);
+    expect(
+      screen.getByRole("heading", { name: "Other connections" }),
+    ).toBeInTheDocument();
+    expect(relationshipRows("Other connections")).toEqual([
+      "Owen Lars → Guardian of → Luke Skywalker Add the other side's label",
+    ]);
+    expect(
+      within(screen.getByRole("list", { name: "Other connections" })).getByRole(
+        "link",
+        { name: "Owen Lars" },
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows why a relationship couldn't be opened for editing", async () => {
+    vi.mocked(api).mockRejectedValue(
+      new ApiError(404, {}, "Relationship not found"),
+    );
+    renderSection(
+      [],
+      [
+        {
+          ...hubRelationship({
+            id: "guardian",
+            label: "Guardian of",
+            sourceEntityId: "owen",
+            targetEntityId: "luke",
+          }),
+          sourceEntity: owen,
+        },
+      ],
+    );
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Edit relationship with Owen Lars",
+        }),
+      );
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Relationship not found",
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });

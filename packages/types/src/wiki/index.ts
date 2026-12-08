@@ -1,6 +1,8 @@
 import type { EntityType, FieldDefinition } from "../entity-types";
 import type { GalleryImage, ImageCrop } from "../images";
 import type { WorldCredit } from "../profiles";
+import type { ProjectTheme } from "../projects";
+import type { RelationshipCore } from "../relationships";
 
 /*
  * Response shapes of the public wiki API (GET /worlds/:slug/...). Dates are
@@ -54,6 +56,8 @@ export interface WikiOverview {
   slug: string;
   description: string | null;
   visibility: WikiVisibility;
+  /** The world's theme; the wiki renders in it. */
+  theme: ProjectTheme;
   updatedAt: string;
   credit: WorldCredit;
   types: WikiTypeNav[];
@@ -74,6 +78,12 @@ export interface WikiOverview {
     beforeZeroSuffix: string | null;
     /** The side whose labels 0 takes when before-zero labels are set. */
     zeroSide: "before" | "after";
+    /**
+     * The world's timeline range: era years in standard calendars, the
+     * world's own values in custom ones. null when the author hasn't set it.
+     */
+    start: number | null;
+    end: number | null;
   };
 }
 
@@ -138,12 +148,11 @@ export interface WikiEntityArticle extends Omit<
   character: {
     species: string | null;
     age: string | null;
+    gender: string | null;
+    /** Null while the world doesn't use pronouns. */
+    pronouns: string | null;
     role: string | null;
     customFields: Record<string, unknown>;
-    orgMemberships: {
-      role: string | null;
-      organization: { entity: WikiEntityRef };
-    }[];
   } | null;
   location: {
     region: string | null;
@@ -156,7 +165,6 @@ export interface WikiEntityArticle extends Omit<
     customFields: Record<string, unknown>;
     parentOrg: { entity: WikiEntityRef } | null;
     childOrgs: { entity: WikiEntityRef }[];
-    members: { role: string | null; character: { entity: WikiEntityRef } }[];
   } | null;
   item: {
     fields: Record<string, unknown>;
@@ -168,20 +176,9 @@ export interface WikiEntityArticle extends Omit<
       fieldSchema: FieldDefinition[];
     } | null;
   } | null;
-  sourceRelationships: {
-    id: string;
-    label: string;
-    description: string | null;
-    bidirectional: boolean;
-    targetEntity: WikiEntityRef;
-  }[];
-  targetRelationships: {
-    id: string;
-    label: string;
-    description: string | null;
-    bidirectional: boolean;
-    sourceEntity: WikiEntityRef;
-  }[];
+  /** Ages come from public status changes only. */
+  sourceRelationships: (RelationshipCore & { targetEntity: WikiEntityRef })[];
+  targetRelationships: (RelationshipCore & { sourceEntity: WikiEntityRef })[];
   timelineEventEntities: {
     timelineEvent: {
       id: string;
@@ -295,14 +292,11 @@ export interface WikiEra {
   sortOrder: number;
 }
 
-export interface WikiRelationship {
-  id: string;
-  label: string;
-  description: string | null;
-  bidirectional: boolean;
+/** A relationship on the public wiki; ages come from public status changes only. */
+export type WikiRelationship = RelationshipCore & {
   sourceEntity: WikiEntityRef;
   targetEntity: WikiEntityRef;
-}
+};
 
 export interface WikiStoryboard {
   plotlines: {

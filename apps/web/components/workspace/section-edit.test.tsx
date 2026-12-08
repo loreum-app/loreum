@@ -15,7 +15,7 @@ function RegionSection({
   draftKey = DRAFT_KEY,
 }: {
   stored: string;
-  onSave: (region: string) => Promise<void>;
+  onSave: (region: string) => Promise<void | false>;
   draftKey?: string;
 }) {
   const section = useSectionEdit({
@@ -153,6 +153,23 @@ describe("section editing", () => {
     expect(screen.getByRole("textbox", { name: "Region" })).toHaveValue(
       "Saltmere",
     );
+  });
+
+  it("keeps the form open without a message when the save is withdrawn", async () => {
+    const onSave = vi.fn(async (): Promise<false> => false);
+    render(<RegionSection stored="The Reach" onSave={onSave} />);
+
+    openAndType("Saltmere");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+
+    expect(onSave.mock.calls).toEqual([["Saltmere"]]);
+    expect(screen.getByRole("textbox", { name: "Region" })).toHaveValue(
+      "Saltmere",
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
   it("shows the validation message instead of saving an invalid value", async () => {

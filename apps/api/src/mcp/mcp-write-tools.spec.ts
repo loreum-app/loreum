@@ -295,10 +295,10 @@ describe("MCP write, delete, and history tools (integration)", () => {
       ).toEqual([]);
     });
 
-    it("tells clients what deleting a timeline event does to other names and status changes", () => {
+    it("tells clients what deleting a timeline event does to periods and statuses", () => {
       const description = byName("delete").description ?? "";
       expect(description).toContain(
-        "an entity's other name whose period starts or ends at it becomes open-ended at that end; status changes at it keep their date and are marked needsEvent",
+        "other names, statuses, and relationships whose period starts or ends at it keep its date and are marked needsEvent until they get a new event, and undoing the delete links them to it again",
       );
     });
 
@@ -502,6 +502,48 @@ describe("MCP write, delete, and history tools (integration)", () => {
         failed: { list: "project" },
       });
       expect(await prisma.styleGuide.count({ where: { projectId } })).toBe(0);
+    });
+
+    it("changes the world's theme without adding to its history", async () => {
+      const out = await write<Change>("world", {
+        project: { theme: "fantasy" },
+      });
+
+      expect(out).not.toHaveProperty("historyEntryId");
+      expect(
+        (
+          await prisma.project.findUniqueOrThrow({
+            where: { id: projectId },
+            select: { theme: true },
+          })
+        ).theme,
+      ).toBe("fantasy");
+      expect(await prisma.ledgerEntry.count({ where: { projectId } })).toBe(0);
+    });
+
+    it("refuses an unknown theme and saves nothing", async () => {
+      const error = await refused("world", {
+        style_guide: { tone: "Salt-worn" },
+        project: { theme: "neon" },
+      });
+
+      expect(error).toEqual({
+        error:
+          'project failed, so nothing was saved: theme: Invalid option: expected one of "loreum"|"flat"|"fantasy"|"console"',
+        failed: { list: "project" },
+      });
+      expect(await prisma.styleGuide.count({ where: { projectId } })).toBe(0);
+    });
+
+    it("reports the world's theme in get_project", async () => {
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { theme: "console" },
+      });
+
+      const project = await ro.run<{ theme: string }>("get_project");
+
+      expect(project.data.theme).toBe("console");
     });
 
     it("keeps editing world settings after renaming the world in the same call", async () => {
@@ -897,6 +939,7 @@ describe("MCP write, delete, and history tools (integration)", () => {
         sourceEntitySlug: "ilsa",
         targetEntitySlug: "oren",
         label: "Rival of",
+        targetLabel: "Rival of",
       });
       await rw.run("create_tag", { name: "unresolved" });
       return { relationshipId: relationship.data.id };
@@ -971,10 +1014,87 @@ describe("MCP write, delete, and history tools (integration)", () => {
       });
       expect(await prisma.tag.count({ where: { projectId } })).toBe(1);
     });
+  });
+
+  describe("memberships", () => {
+    async function guildWithIlsa() {
+      const ilsa = await rw.run<{ id: string }>("create_entity", {
+        type: "CHARACTER",
+        name: "Ilsa",
+      });
+      const guild = await rw.run<{ id: string }>("create_entity", {
+        type: "ORGANIZATION",
+        name: "Guild",
+      });
+      return { ilsaId: ilsa.data.id, guildId: guild.data.id };
+    }
+
+    const ilsaRef = (id: string) => ({
+      id,
+      name: "Ilsa",
+      slug: "ilsa",
+      type: "CHARACTER",
+    });
+    const guildRef = (id: string) => ({
+      id,
+      name: "Guild",
+      slug: "guild",
+      type: "ORGANIZATION",
+    });
+    // Tool results leave out null fields, createdAt, and projectId.
+    const year10 = { date: "0010-01-01", needsEvent: false };
+
+    it("adds a member as a membership relationship with the role as its label", async () => {
+      const { ilsaId, guildId } = await guildWithIlsa();
+
+      const out = await write<Change<{ add_members: unknown[] }>>("entities", {
+        add_members: [
+          {
+            organizationSlug: "guild",
+            characterSlug: "ilsa",
+            role: "Captain",
+            start: { date: "0010-01-01" },
+          },
+        ],
+      });
+
+      expect(out.results.add_members).toEqual([
+        {
+          id: expect.any(String),
+          sourceEntityId: ilsaId,
+          targetEntityId: guildId,
+          kind: "membership",
+          label: "Captain",
+          targetLabel: "Has member",
+          bidirectional: false,
+          start: year10,
+          period: { start: 10 },
+          sourceEntity: ilsaRef(ilsaId),
+          targetEntity: guildRef(guildId),
+        },
+      ]);
+    });
+
+    it("refuses a second open membership of the same pair", async () => {
+      await guildWithIlsa();
+      const first = await rw.run<{ id: string }>("add_org_member", {
+        organizationSlug: "guild",
+        characterSlug: "ilsa",
+      });
+
+      const error = await refused("entities", {
+        add_members: [{ organizationSlug: "guild", characterSlug: "ilsa" }],
+      });
+
+      expect(error).toEqual({
+        error: `add_members[0] failed, so nothing was saved: This membership of Ilsa in Guild overlaps another one (relationship ${first.data.id}). Memberships of the same pair can't overlap; end one before the other starts.`,
+        failed: { list: "add_members", index: 0 },
+      });
+      expect(await prisma.relationship.count({ where: { projectId } })).toBe(1);
+    });
 
     it("takes a character out of an organization and keeps both entities", async () => {
-      await rw.run("create_entity", { type: "CHARACTER", name: "Ilsa" });
-      await rw.run("create_entity", { type: "ORGANIZATION", name: "Guild" });
+      await guildWithIlsa();
       await rw.run("add_org_member", {
         organizationSlug: "guild",
         characterSlug: "ilsa",
@@ -986,9 +1106,231 @@ describe("MCP write, delete, and history tools (integration)", () => {
       });
 
       expect(out.results).toEqual([
-        { organization: { slug: "guild", name: "Guild" }, members: [] },
+        'Deleted the membership of "ilsa" in "guild".',
       ]);
+      expect(await prisma.relationship.count({ where: { projectId } })).toBe(0);
       expect((await entities()).map((e) => e.slug)).toEqual(["guild", "ilsa"]);
+    });
+
+    it("refuses to take out a character with two memberships, naming both relationship ids", async () => {
+      await guildWithIlsa();
+      const left = await rw.run<{ id: string }>("add_org_member", {
+        organizationSlug: "guild",
+        characterSlug: "ilsa",
+        end: { date: "0010-01-01" },
+      });
+      const rejoined = await rw.run<{ id: string }>("add_org_member", {
+        organizationSlug: "guild",
+        characterSlug: "ilsa",
+        start: { date: "0010-01-01" },
+      });
+      const [firstId, secondId] = [left.data.id, rejoined.data.id].sort();
+
+      const error = await refused("delete", {
+        items: [{ kind: "org_member", slug: "guild", characterSlug: "ilsa" }],
+      });
+
+      expect(error).toEqual({
+        error: `items[0] failed, so nothing was saved: Ilsa has 2 memberships in Guild (relationships ${firstId}, ${secondId}). Delete one by its relationship id instead.`,
+        failed: { list: "items", index: 0 },
+      });
+      expect(await prisma.relationship.count({ where: { projectId } })).toBe(2);
+    });
+
+    it("creates a relationship with a kind, an other-side label, and a start, and reads them back", async () => {
+      const { ilsaId, guildId } = await guildWithIlsa();
+
+      const created = await rw.run<{ id: string }>("create_relationship", {
+        sourceEntitySlug: "ilsa",
+        targetEntitySlug: "guild",
+        kind: "membership",
+        label: "Founder of",
+        targetLabel: "Founded by",
+        start: { date: "0010-01-01" },
+      });
+      const listed = await rw.call<unknown[]>("list_relationships", {});
+
+      expect(listed.data).toEqual([
+        {
+          id: created.data.id,
+          sourceEntityId: ilsaId,
+          targetEntityId: guildId,
+          kind: "membership",
+          label: "Founder of",
+          targetLabel: "Founded by",
+          bidirectional: false,
+          start: year10,
+          period: { start: 10 },
+          sourceEntity: ilsaRef(ilsaId),
+          targetEntity: guildRef(guildId),
+        },
+      ]);
+    });
+
+    it("updates a relationship's kind, other-side label, and end", async () => {
+      const { ilsaId, guildId } = await guildWithIlsa();
+      const created = await rw.run<{ id: string }>("create_relationship", {
+        sourceEntitySlug: "ilsa",
+        targetEntitySlug: "guild",
+        label: "Member of",
+        targetLabel: "Includes",
+      });
+
+      const updated = await rw.run<Record<string, unknown>>(
+        "update_relationship",
+        {
+          relationshipId: created.data.id,
+          kind: "membership",
+          targetLabel: "Has member",
+          end: { date: "0010-01-01" },
+        },
+      );
+
+      expect(updated.data).toEqual({
+        id: created.data.id,
+        sourceEntityId: ilsaId,
+        targetEntityId: guildId,
+        kind: "membership",
+        label: "Member of",
+        targetLabel: "Has member",
+        bidirectional: false,
+        end: year10,
+        period: { end: 10 },
+        sourceEntity: ilsaRef(ilsaId),
+        targetEntity: guildRef(guildId),
+      });
+    });
+  });
+
+  describe("relationship labels", () => {
+    async function ilsaAndOren() {
+      for (const name of ["Ilsa", "Oren"]) {
+        await rw.run("create_entity", { type: "CHARACTER", name });
+      }
+    }
+
+    /** A relationship saved before each side had a label: only the source's. */
+    async function oneLabelRelationship() {
+      await ilsaAndOren();
+      const [ilsa, oren] = await prisma.entity.findMany({
+        where: { projectId },
+        orderBy: { name: "asc" },
+      });
+      const created = await prisma.relationship.create({
+        data: {
+          projectId,
+          sourceEntityId: ilsa!.id,
+          targetEntityId: oren!.id,
+          label: "Rival of",
+        },
+      });
+      return { id: created.id, ilsaId: ilsa!.id, orenId: oren!.id };
+    }
+
+    it("refuses a relationship without the other side's label", async () => {
+      await ilsaAndOren();
+
+      const error = await refused("relationships", {
+        create: [
+          {
+            sourceEntitySlug: "ilsa",
+            targetEntitySlug: "oren",
+            label: "Rival of",
+          },
+        ],
+      });
+
+      expect(error).toEqual({
+        error:
+          "create[0] failed, so nothing was saved: The other-side label can't be empty. When the relationship reads the same both ways, send the label again as the other-side label.",
+        failed: { list: "create", index: 0 },
+      });
+      expect(await prisma.relationship.count({ where: { projectId } })).toBe(0);
+    });
+
+    it("gives both sides the label when an agent sends the deprecated bidirectional", async () => {
+      await ilsaAndOren();
+
+      const out = await write<Change<{ create: { id: string }[] }>>(
+        "relationships",
+        {
+          create: [
+            {
+              sourceEntitySlug: "ilsa",
+              targetEntitySlug: "oren",
+              label: "Married to",
+              bidirectional: true,
+            },
+          ],
+        },
+      );
+
+      const stored = await prisma.relationship.findUniqueOrThrow({
+        where: { id: out.results.create[0]!.id },
+      });
+      expect([stored.label, stored.targetLabel]).toEqual([
+        "Married to",
+        "Married to",
+      ]);
+    });
+
+    it("refuses a label change on an older relationship that has only the source's label", async () => {
+      const { id } = await oneLabelRelationship();
+
+      const error = await refused("relationships", {
+        update: [{ relationshipId: id, label: "Enemy of" }],
+      });
+
+      expect(error).toEqual({
+        error:
+          "update[0] failed, so nothing was saved: The other-side label can't be empty. When the relationship reads the same both ways, send the label again as the other-side label.",
+        failed: { list: "update", index: 0 },
+      });
+      const stored = await prisma.relationship.findUniqueOrThrow({
+        where: { id },
+      });
+      expect([stored.label, stored.targetLabel]).toEqual(["Rival of", null]);
+    });
+
+    it("saves a period on an older relationship that has only the source's label", async () => {
+      const { id, ilsaId, orenId } = await oneLabelRelationship();
+
+      const out = await write<Change<{ update: unknown[] }>>("relationships", {
+        // A client that resends the stored null other-side label still saves.
+        update: [
+          {
+            relationshipId: id,
+            targetLabel: null,
+            start: { date: "0010-01-01" },
+          },
+        ],
+      });
+
+      // Tool results leave out null fields, so the missing targetLabel is absent.
+      expect(out.results.update).toEqual([
+        {
+          id,
+          sourceEntityId: ilsaId,
+          targetEntityId: orenId,
+          kind: "general",
+          label: "Rival of",
+          bidirectional: false,
+          start: { date: "0010-01-01", needsEvent: false },
+          period: { start: 10 },
+          sourceEntity: {
+            id: ilsaId,
+            name: "Ilsa",
+            slug: "ilsa",
+            type: "CHARACTER",
+          },
+          targetEntity: {
+            id: orenId,
+            name: "Oren",
+            slug: "oren",
+            type: "CHARACTER",
+          },
+        },
+      ]);
     });
   });
 

@@ -1,12 +1,20 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "@loreum/types";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { countDrafts, writeDraft } from "@/lib/drafts";
 import { ProjectProvider } from "@/lib/project-context";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
+import { ProjectThemeScope } from "@/lib/themes/project-theme-scope";
+import {
+  installMatchMedia,
+  installThemeRuntime,
+  resetThemeDom,
+  themeSnapshot,
+} from "@/lib/themes/test-support";
 import { ProjectDetailsPanel } from "./project-details-panel";
+import { ProjectThemePanel } from "./project-theme-panel";
 import { WorldCreditPanel } from "./world-credit-panel";
 
 const router = { replace: vi.fn(), push: vi.fn() };
@@ -27,6 +35,8 @@ const REACH: Project = {
   description: null,
   visibility: "PRIVATE",
   ownerId: "user-1",
+  usePronouns: false,
+  theme: "loreum",
   creditKind: "CUSTOM",
   creditName: "Ash",
   creditUrl: null,
@@ -198,5 +208,136 @@ describe("project settings", () => {
     expect(Object.keys({ ...window.localStorage })).toEqual([
       "loreum:section-draft:project-2/entity-9/notes",
     ]);
+  });
+});
+
+const ASHEN: Project = {
+  ...REACH,
+  id: "project-2",
+  name: "Ashen",
+  slug: "ashen",
+  creditKind: "NONE",
+  creditName: null,
+};
+
+/**
+ * The project workspace on the settings page: the layout holds the project,
+ * applies its theme, and renders the plain-setting controls. `current()`
+ * returns the project the layout holds.
+ */
+function renderWorkspace() {
+  let held: Project = ASHEN;
+  function Workspace() {
+    const [project, setProject] = useState(ASHEN);
+    useEffect(() => {
+      held = project;
+    }, [project]);
+    return (
+      <ProjectProvider value={{ project, setProject }}>
+        <ProjectThemeScope slug={project.slug} theme={project.theme} />
+        <ProjectDetailsPanel />
+        <ProjectThemePanel />
+      </ProjectProvider>
+    );
+  }
+  render(<Workspace />);
+  return { current: () => held };
+}
+
+function themeRadio(label: string) {
+  return screen.getByRole("radio", { name: new RegExp(`^${label}`) });
+}
+
+/** A response the test releases when it chooses. */
+function deferred<T>() {
+  let resolve: (value: T) => void = () => {};
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+describe("the theme setting", () => {
+  beforeEach(() => {
+    resetThemeDom();
+    installMatchMedia(false);
+    installThemeRuntime("/projects/ashen/settings");
+    vi.mocked(api).mockReset();
+  });
+
+  it("saves a new theme as soon as it is chosen", async () => {
+    vi.mocked(api).mockResolvedValue({ ...ASHEN, theme: "fantasy" });
+    const workspace = renderWorkspace();
+
+    await act(async () => {
+      fireEvent.click(themeRadio("Fantasy"));
+    });
+
+    expect(vi.mocked(api).mock.calls).toEqual([
+      [
+        "/projects/ashen",
+        { method: "PATCH", body: JSON.stringify({ theme: "fantasy" }) },
+      ],
+    ]);
+    expect(workspace.current()).toEqual({ ...ASHEN, theme: "fantasy" });
+    expect(themeSnapshot()).toEqual({
+      theme: "fantasy",
+      lock: "light",
+      pending: false,
+      dark: false,
+    });
+  });
+
+  it("puts the previous theme back when saving fails", async () => {
+    vi.mocked(api).mockRejectedValue(new ApiError(500, {}, "Server error"));
+    const workspace = renderWorkspace();
+
+    await act(async () => {
+      fireEvent.click(themeRadio("Fantasy"));
+    });
+
+    expect(
+      ["Loreum", "Flat", "Fantasy", "Console"].map((label) =>
+        themeRadio(label).getAttribute("aria-checked"),
+      ),
+    ).toEqual(["true", "false", "false", "false"]);
+    expect(screen.getByRole("alert")).toHaveTextContent("Server error");
+    expect(workspace.current()).toEqual(ASHEN);
+    expect(themeSnapshot().theme).toBe("loreum");
+  });
+
+  it("keeps both settings when two saves answer in reverse order", async () => {
+    const pronounsResponse = deferred<Project>();
+    const themeResponse = deferred<Project>();
+    vi.mocked(api).mockImplementation(((_url: string, init?: RequestInit) =>
+      String(init?.body).includes("usePronouns")
+        ? pronounsResponse.promise
+        : themeResponse.promise) as typeof api);
+    const workspace = renderWorkspace();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("switch", { name: "Use pronouns" }));
+      fireEvent.click(themeRadio("Console"));
+    });
+    // The server saved pronouns first, so the theme answer carries both; the
+    // older pronouns answer arrives last with the old theme.
+    await act(async () => {
+      themeResponse.resolve({ ...ASHEN, usePronouns: true, theme: "console" });
+    });
+    await act(async () => {
+      pronounsResponse.resolve({ ...ASHEN, usePronouns: true });
+    });
+
+    expect(workspace.current()).toEqual({
+      ...ASHEN,
+      usePronouns: true,
+      theme: "console",
+    });
+    expect(themeSnapshot()).toEqual({
+      theme: "console",
+      lock: "dark",
+      pending: false,
+      dark: true,
+    });
   });
 });

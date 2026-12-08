@@ -11,7 +11,7 @@ interface BottomNavProps {
 
 const navItems = [
   { icon: BookOpen, label: "Entities", href: "entities" },
-  { icon: Network, label: "Graph", href: "relationships" },
+  { icon: Network, label: "Relationships", href: "relationships" },
   { icon: Clock, label: "Timeline", href: "timeline" },
   { icon: ScrollText, label: "Lore", href: "lore" },
   { icon: Map, label: "Story", href: "storyboard" },

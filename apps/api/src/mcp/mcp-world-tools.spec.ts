@@ -747,80 +747,64 @@ describe("MCP world editing tools (integration)", () => {
       return org;
     }
 
-    it("adds a character to an organization with a role", async () => {
-      const org = await orgAndCharacter();
+    it("adds a character to an organization as a membership labelled with the role", async () => {
+      await orgAndCharacter();
 
-      const result = await write("add_org_member", {
+      const result = await write<{ id: string }>("add_org_member", {
         organizationSlug: "the-circle",
         characterSlug: "ilsa-vane",
         role: "founder",
       });
 
-      expect(result).toEqual({
-        organization: { slug: "the-circle", name: "The Circle" },
-        members: [{ slug: "ilsa-vane", name: "Ilsa Vane", role: "founder" }],
-      });
-      await recordedOnce("Entity", org.id, "UPDATE");
-    });
-
-    it("refuses to add a character who is already a member", async () => {
-      await orgAndCharacter();
-      await write("add_org_member", {
-        organizationSlug: "the-circle",
-        characterSlug: "ilsa-vane",
-      });
-
       expect(
-        await refused("add_org_member", {
-          organizationSlug: "the-circle",
-          characterSlug: "ilsa-vane",
+        await prisma.relationship.findMany({
+          select: {
+            kind: true,
+            label: true,
+            targetLabel: true,
+            sourceEntity: { select: { slug: true } },
+            targetEntity: { select: { slug: true } },
+          },
         }),
-      ).toBe("Character is already a member");
-      expect(await prisma.orgMember.count()).toBe(1);
+      ).toEqual([
+        {
+          kind: "membership",
+          label: "founder",
+          targetLabel: "Has member",
+          sourceEntity: { slug: "ilsa-vane" },
+          targetEntity: { slug: "the-circle" },
+        },
+      ]);
+      await recordedOnce("Relationship", result.id, "CREATE");
     });
 
     it("removes a member and undo restores the membership with its role", async () => {
-      const org = await orgAndCharacter();
-      await write("add_org_member", {
+      await orgAndCharacter();
+      const added = await write<{ id: string }>("add_org_member", {
         organizationSlug: "the-circle",
         characterSlug: "ilsa-vane",
         role: "spy",
       });
-      const addition = (await entries(org.id, "UPDATE")).map((e) => e.id);
 
       const result = await write("remove_org_member", {
         organizationSlug: "the-circle",
         characterSlug: "ilsa-vane",
       });
 
-      expect(result).toEqual({
-        organization: { slug: "the-circle", name: "The Circle" },
-        members: [],
-      });
+      expect(result).toBe(
+        'Deleted the membership of "ilsa-vane" in "the-circle".',
+      );
       expect(await prisma.entity.count()).toBe(2);
-      const updates = await entries(org.id, "UPDATE");
-      const removal = updates.filter((e) => !addition.includes(e.id));
-      expect(removal).toEqual([
-        {
-          id: expect.any(String),
-          targetModel: "Entity",
-          actorType: "api_key",
-          actorId: keyId,
-        },
-      ]);
+      expect(await prisma.relationship.count()).toBe(0);
+      const removal = await recordedOnce("Relationship", added.id, "DELETE");
 
-      await undo(removal[0]!.id);
+      await undo(removal);
 
       expect(
-        await prisma.orgMember.findMany({
-          select: {
-            role: true,
-            character: { select: { entity: { select: { slug: true } } } },
-          },
+        await prisma.relationship.findMany({
+          select: { id: true, kind: true, label: true },
         }),
-      ).toEqual([
-        { role: "spy", character: { entity: { slug: "ilsa-vane" } } },
-      ]);
+      ).toEqual([{ id: added.id, kind: "membership", label: "spy" }]);
     });
 
     it("reports removing a character who is not a member", async () => {
@@ -831,7 +815,7 @@ describe("MCP world editing tools (integration)", () => {
           organizationSlug: "the-circle",
           characterSlug: "ilsa-vane",
         }),
-      ).toBe("Character is not a member");
+      ).toBe("Ilsa Vane is not a member of The Circle.");
     });
 
     it("refuses an organization slug that names a character", async () => {
@@ -842,7 +826,7 @@ describe("MCP world editing tools (integration)", () => {
           organizationSlug: "ilsa-vane",
           characterSlug: "ilsa-vane",
         }),
-      ).toBe("Entity is not an organization");
+      ).toBe("A membership runs from a character to an organization.");
     });
   });
 

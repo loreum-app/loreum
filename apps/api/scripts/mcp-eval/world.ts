@@ -8,7 +8,7 @@
  */
 import * as crypto from "crypto";
 import { JwtService } from "@nestjs/jwt";
-import { PrismaPg } from "@prisma/adapter-pg";
+import { createPgAdapter } from "../../src/prisma/pg-adapter";
 import { PrismaClient } from "../../generated/prisma/client";
 import { assertEvalDatabaseName, databaseNameFromUrl } from "./config";
 
@@ -50,7 +50,7 @@ export interface SeededWorld {
 export function createPrisma(databaseUrl: string): PrismaClient {
   assertEvalDatabaseName(databaseNameFromUrl(databaseUrl));
   return new PrismaClient({
-    adapter: new PrismaPg({ connectionString: databaseUrl }),
+    adapter: createPgAdapter({ connectionString: databaseUrl }),
   });
 }
 

@@ -5,6 +5,9 @@ import { wikiGet } from "@/lib/wiki-api";
 import { WikiShell } from "@/components/wiki/wiki-shell";
 import { creatorPath } from "@/lib/profile";
 import { decodeRouteParams } from "@/lib/route-params";
+import { toProjectTheme } from "@/lib/themes/project-themes";
+import { ProjectThemeScope } from "@/lib/themes/project-theme-scope";
+import { ProjectThemeScript } from "@/lib/themes/project-theme-script";
 
 /**
  * No worlds are rendered at build time; each page is rendered on its first
@@ -58,17 +61,27 @@ export default async function WorldLayout({
   const world = await wikiGet<WikiOverview>(`/worlds/${slug}`);
   if (!world) notFound();
 
+  // An overview cached before themes were served has no theme; it renders
+  // in Loreum rather than leaving the page waiting for one.
+  const theme = toProjectTheme(world.theme) ?? "loreum";
+
+  // The script paints the first frame in the world's theme; the scope keeps
+  // it applied during client navigation and clears it when the reader leaves.
   return (
-    <WikiShell
-      world={{
-        name: world.name,
-        slug: world.slug,
-        types: world.types,
-        counts: world.counts,
-        credit: world.credit,
-      }}
-    >
-      {children}
-    </WikiShell>
+    <>
+      <ProjectThemeScript slug={world.slug} theme={theme} />
+      <ProjectThemeScope slug={world.slug} theme={theme} />
+      <WikiShell
+        world={{
+          name: world.name,
+          slug: world.slug,
+          types: world.types,
+          counts: world.counts,
+          credit: world.credit,
+        }}
+      >
+        {children}
+      </WikiShell>
+    </>
   );
 }

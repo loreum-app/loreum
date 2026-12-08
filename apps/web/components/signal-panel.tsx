@@ -1,8 +1,9 @@
 import { cn } from "@/lib/utils";
 
 /*
- * The site's signature surfaces: amber corner brackets, an amber status dot,
- * and a soft amber glow beneath. Use SignalPanel for a framed block with a
+ * The site's signature surfaces: corner brackets, a status dot, and a glow
+ * beneath, all in the theme's signal color. Themes restyle them through the
+ * data-slot names in themes.css. Use SignalPanel for a framed block with a
  * labelled header bar, SignalFrame for the same frame around anything, and
  * SignalDot wherever an eyebrow needs a marker.
  */
@@ -11,19 +12,21 @@ export function SignalDot({ className }: { className?: string }) {
   return (
     <span
       aria-hidden
+      data-slot="signal-dot"
       className={cn(
-        "inline-block size-1.5 shrink-0 rounded-full bg-signal shadow-[0_0_8px_var(--signal)]",
+        "inline-block size-1.5 shrink-0 rounded-full bg-signal shadow-[var(--dot-glow)]",
         className,
       )}
     />
   );
 }
 
+// A theme can thicken the brackets by setting --signal-corner-width.
 const corners = [
-  "left-0 top-0 border-l border-t",
-  "right-0 top-0 border-r border-t",
-  "bottom-0 left-0 border-b border-l",
-  "bottom-0 right-0 border-b border-r",
+  "left-0 top-0 border-l-[length:var(--signal-corner-width,1px)] border-t-[length:var(--signal-corner-width,1px)]",
+  "right-0 top-0 border-r-[length:var(--signal-corner-width,1px)] border-t-[length:var(--signal-corner-width,1px)]",
+  "bottom-0 left-0 border-b-[length:var(--signal-corner-width,1px)] border-l-[length:var(--signal-corner-width,1px)]",
+  "bottom-0 right-0 border-b-[length:var(--signal-corner-width,1px)] border-r-[length:var(--signal-corner-width,1px)]",
 ] as const;
 
 export function SignalFrame({
@@ -35,8 +38,9 @@ export function SignalFrame({
 }) {
   return (
     <div
+      data-slot="signal-frame"
       className={cn(
-        "relative rounded-xl border bg-card shadow-[0_24px_60px_-30px_color-mix(in_oklch,var(--signal)_45%,transparent)]",
+        "relative rounded-xl border bg-card shadow-[var(--panel-shadow)]",
         className,
       )}
     >
@@ -44,6 +48,7 @@ export function SignalFrame({
         <span
           key={corner}
           aria-hidden
+          data-slot="signal-corner"
           className={cn(
             "pointer-events-none absolute size-3 border-signal",
             corner,
@@ -74,7 +79,10 @@ export function SignalPanel({
 }) {
   return (
     <SignalFrame className={className}>
-      <div className="flex items-center justify-between gap-4 border-b px-4 py-2.5">
+      <div
+        data-slot="signal-panel-header"
+        className="flex items-center justify-between gap-4 border-b px-4 py-2.5"
+      >
         <span className="eyebrow flex items-center gap-2 text-muted-foreground">
           <SignalDot />
           {label}

@@ -3,6 +3,7 @@ import {
   IsString,
   IsOptional,
   IsArray,
+  IsIn,
   IsObject,
   ValidateIf,
   ValidateNested,
@@ -15,7 +16,7 @@ import { MAX_ENTITY_NAMES } from "../entity-names";
 import { EntityStatusDto } from "./entity-status.dto";
 import { MAX_ENTITY_STATUSES } from "../entity-statuses";
 import { ApiPropertyOptional } from "@nestjs/swagger";
-import type { UpdateEntityRequest } from "@loreum/types";
+import type { RelabelInput, UpdateEntityRequest } from "@loreum/types";
 
 class CharacterFieldsDto {
   /** Deprecated: use the entity's `statuses`. Still accepted. */
@@ -28,6 +29,18 @@ class CharacterFieldsDto {
   status?: string;
   @IsOptional() @IsString() species?: string;
   @IsOptional() @IsString() age?: string;
+  /** Free text; null or empty clears it. */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(60)
+  gender?: string | null;
+  /** Refused while the world has "Use pronouns" off. */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(60)
+  pronouns?: string | null;
   @IsOptional() @IsString() role?: string;
   @IsOptional() @IsString() voiceNotes?: string;
   @IsOptional() @IsObject() customFields?: Record<string, unknown>;
@@ -62,6 +75,18 @@ class ItemFieldsDto {
   @IsString()
   itemTypeId?: string | null;
   @IsOptional() @IsObject() fields?: Record<string, unknown>;
+}
+
+/** The most relabels one gender change may carry. */
+const MAX_RELABELS = 100;
+
+class RelabelDto implements RelabelInput {
+  @IsString() relationshipId!: string;
+  @IsIn(["source", "target"]) side!: "source" | "target";
+  /** The label text the author saw. */
+  @IsString() from!: string;
+  /** Trimmed; must be 1 to 100 characters (checked when saved). */
+  @IsString() to!: string;
 }
 
 export class UpdateEntityDto implements UpdateEntityRequest {
@@ -153,4 +178,28 @@ export class UpdateEntityDto implements UpdateEntityRequest {
   @ValidateNested()
   @Type(() => ItemFieldsDto)
   item?: ItemFieldsDto;
+
+  @ApiPropertyOptional({
+    type: [RelabelDto],
+    description:
+      "Relationship labels to change together with a change of the character's gender, in one history entry",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_RELABELS)
+  @ValidateNested({ each: true })
+  @Type(() => RelabelDto)
+  relabels?: RelabelDto[] | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description:
+      "The character's stored gender the relabels were built from. When sent with relabels and the stored gender differs, nothing is saved and the response is 409. Ignored without relabels.",
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(60)
+  relabelsFromGender?: string | null;
 }

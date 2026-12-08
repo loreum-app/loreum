@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { ArrowLeftRight, ArrowRight } from "lucide-react";
-import type { WikiOverview, WikiRelationship } from "@loreum/types";
+import type {
+  GalaxyPayload,
+  WikiOverview,
+  WikiRelationship,
+} from "@loreum/types";
 import { wikiGet } from "@/lib/wiki-api";
-import { EntityLink } from "@/components/wiki/entity-link";
-import { EntityThumb } from "@/components/wiki/entity-image";
-import { WikiPageHeader, WikiSection } from "@/components/wiki/parts";
-import { headingId } from "@/components/wiki/rich-text";
+import { WikiPageHeader } from "@/components/wiki/parts";
+import { WikiGalaxyView } from "@/components/wiki/wiki-galaxy-view";
+import { WikiRelationshipList } from "@/components/wiki/wiki-relationship-list";
 import { decodeRouteParams } from "@/lib/route-params";
 
 type Props = { params: Promise<{ slug: string }> };
@@ -21,89 +23,55 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   };
 }
 
+/**
+ * The galaxy payload, null for a world the wiki doesn't show, or
+ * "unavailable" when the endpoint fails. The list doesn't depend on the map,
+ * so a failure here leaves the list on the page and is logged.
+ */
+async function loadGalaxy(
+  slug: string,
+): Promise<GalaxyPayload | null | "unavailable"> {
+  try {
+    return await wikiGet<GalaxyPayload>(`/worlds/${slug}/galaxy`);
+  } catch (error) {
+    console.error(`The relationship map couldn't load for "${slug}":`, error);
+    return "unavailable";
+  }
+}
+
+/**
+ * The relationship galaxy, full screen below the wiki header, with the list
+ * after it. The list is in the server HTML in both views, for search engines
+ * and readers without WebGL, and stays when the map's data fails to load.
+ * The galaxy endpoint applies the wiki's secrecy rules, and the wiki shows
+ * no editing controls.
+ */
 export default async function RelationshipsPage({ params }: Props) {
   const { slug } = decodeRouteParams(await params);
-  const [world, relationships] = await Promise.all([
+  const [world, payload, relationships] = await Promise.all([
     wikiGet<WikiOverview>(`/worlds/${slug}`),
+    loadGalaxy(slug),
     wikiGet<WikiRelationship[]>(`/worlds/${slug}/relationships`),
   ]);
-  if (!world || !relationships) notFound();
-
-  const byLabel = new Map<string, WikiRelationship[]>();
-  for (const relationship of relationships) {
-    byLabel.set(relationship.label, [
-      ...(byLabel.get(relationship.label) ?? []),
-      relationship,
-    ]);
-  }
-
-  const side = (entity: WikiRelationship["sourceEntity"]) => (
-    <span className="flex min-w-0 items-center gap-2">
-      <EntityThumb
-        imageUrl={entity.imageUrl}
-        imageCrop={entity.imageCrop}
-        type={entity.type}
-        size="xs"
-      />
-      <EntityLink
-        slug={entity.slug}
-        className="truncate font-medium underline decoration-signal/60 underline-offset-[3px]"
-      >
-        {entity.name}
-      </EntityLink>
-    </span>
-  );
+  if (!world || payload === null || !relationships) notFound();
 
   return (
-    <>
-      <WikiPageHeader
-        trail={[
-          { label: world.name, href: `/worlds/${slug}` },
-          { label: "Relationships" },
-        ]}
-        title="Relationships"
-        lede={`${relationships.length} ${relationships.length === 1 ? "connection" : "connections"} between the people, places, and groups of ${world.name}.`}
-      />
-      {relationships.length === 0 ? (
-        <p className="py-10 text-muted-foreground">No relationships yet.</p>
-      ) : (
-        [...byLabel.entries()].map(([label, list]) => (
-          <WikiSection
-            key={label}
-            id={headingId(label)}
-            title={label}
-            meta={`${list.length}`}
-            className="py-7"
-          >
-            <ul className="divide-y">
-              {list.map((relationship) => (
-                <li key={relationship.id} className="py-3">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
-                    {side(relationship.sourceEntity)}
-                    {relationship.bidirectional ? (
-                      <ArrowLeftRight
-                        aria-label="with each other"
-                        className="size-3.5 shrink-0 text-muted-foreground"
-                      />
-                    ) : (
-                      <ArrowRight
-                        aria-label={label}
-                        className="size-3.5 shrink-0 text-muted-foreground"
-                      />
-                    )}
-                    {side(relationship.targetEntity)}
-                  </div>
-                  {relationship.description && (
-                    <p className="mt-1.5 max-w-3xl text-sm text-muted-foreground">
-                      {relationship.description}
-                    </p>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </WikiSection>
-        ))
-      )}
-    </>
+    <WikiGalaxyView
+      payload={payload === "unavailable" ? null : payload}
+      worldSlug={slug}
+      list={
+        <>
+          <WikiPageHeader
+            trail={[
+              { label: world.name, href: `/worlds/${slug}` },
+              { label: "Relationships" },
+            ]}
+            title="Relationships"
+            lede={`${relationships.length} ${relationships.length === 1 ? "connection" : "connections"} between the people, places, and groups of ${world.name}.`}
+          />
+          <WikiRelationshipList relationships={relationships} />
+        </>
+      }
+    />
   );
 }

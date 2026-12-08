@@ -1,0 +1,400 @@
+"use client";
+
+import { useId, useState } from "react";
+import { LABEL_PAIRS, sameLabel, suggestLabels } from "@loreum/references";
+import type {
+  CreateRelationshipRequest,
+  RelationshipKind,
+  TimelineEvent,
+} from "@loreum/types";
+import { Checkbox } from "@loreum/ui/checkbox";
+import { Combobox, type ComboboxOption } from "@loreum/ui/combobox";
+import { Label } from "@loreum/ui/label";
+import { Switch } from "@loreum/ui/switch";
+import { Textarea } from "@loreum/ui/textarea";
+import type { ChartCalendar } from "@/lib/timeline-chart/calendar";
+import { cn } from "@/lib/utils";
+import type { TimelineMode } from "@/lib/timeline-dates";
+import {
+  BoundField,
+  boundInput,
+  type BoundDraft,
+} from "@/components/workspace/period-bound-field";
+
+/** A relationship's editable fields as the create and edit dialogs hold them. */
+export interface RelationshipDraft {
+  label: string;
+  targetLabel: string;
+  kind: RelationshipKind;
+  description: string;
+  start: BoundDraft;
+  end: BoundDraft;
+}
+
+/** One end of the relationship, as the fields need it for suggestions. */
+export interface RelationshipParty {
+  name: string;
+  /** The entity type, such as CHARACTER or ORGANIZATION. */
+  type: string;
+  /** A character's gender; null for other entities or when unset. */
+  gender: string | null;
+}
+
+/** The labels a membership pre-fills, read from the character's side. */
+const MEMBER_LABEL = "Member of";
+const HAS_MEMBER_LABEL = "Has member";
+
+/** Every word of the pair table, once each, in table order. */
+const LABEL_WORDS: readonly string[] = [
+  ...new Set(
+    LABEL_PAIRS.flatMap((pair) => [
+      ...Object.values(pair.source),
+      ...Object.values(pair.target),
+    ]),
+  ),
+];
+
+/** The longest label the API takes. */
+const MAX_LABEL_LENGTH = 100;
+
+/**
+ * The suggestions for a label field. A label the author wrote themselves is
+ * listed too, so the field can show it.
+ */
+function labelOptions(current: string): ComboboxOption[] {
+  const words =
+    current.trim() !== "" && !LABEL_WORDS.includes(current)
+      ? [current, ...LABEL_WORDS]
+      : LABEL_WORDS;
+  return words.map((word) => ({ value: word, label: word }));
+}
+
+/**
+ * The calendar the period fields use: the world's, or, for a caller that
+ * passes only the mode, that mode without before-zero labels.
+ */
+function periodCalendar(
+  calendar: ChartCalendar | null | undefined,
+  mode: TimelineMode | null,
+): ChartCalendar | null {
+  if (calendar) return calendar;
+  if (!mode) return null;
+  return {
+    mode,
+    labels: {
+      timelineLabelPrefix: null,
+      timelineLabelSuffix: null,
+      timelineBeforeZeroPrefix: null,
+      timelineBeforeZeroSuffix: null,
+      timelineZeroSide: "after",
+    },
+  };
+}
+
+/** Whether the two entities can be a membership's ends, in either order. */
+export function canBeMembership(
+  source: Pick<RelationshipParty, "type"> | null,
+  target: Pick<RelationshipParty, "type"> | null,
+): boolean {
+  if (!source || !target) return false;
+  const types = [source.type, target.type].sort().join(" ");
+  return types === "CHARACTER ORGANIZATION";
+}
+
+/**
+ * Whether the draft has a label on each side, which every relationship the
+ * dialogs save needs.
+ */
+export function labelsComplete(draft: RelationshipDraft): boolean {
+  return draft.label.trim() !== "" && draft.targetLabel.trim() !== "";
+}
+
+/**
+ * The draft as the create and update endpoints take it. An empty description
+ * clears it.
+ */
+export function relationshipBody(
+  draft: RelationshipDraft,
+  mode: TimelineMode,
+): Pick<
+  CreateRelationshipRequest,
+  "label" | "targetLabel" | "kind" | "description" | "start" | "end"
+> {
+  return {
+    label: draft.label.trim(),
+    targetLabel: draft.targetLabel.trim(),
+    kind: draft.kind,
+    description: draft.description.trim() || null,
+    start: boundInput(draft.start, mode),
+    end: boundInput(draft.end, mode),
+  };
+}
+
+/**
+ * The fields both relationship dialogs share: each side's label, the
+ * membership switch, the period, and the description.
+ *
+ * Each label is chosen in a combobox that suggests the pair table's words
+ * and takes any typed text with its "Use" row. When the author commits a
+ * label of a known pair, the other side's label is pre-filled with the pair's
+ * word for the target's gender, in view before anything is saved. A label
+ * picked from the suggestions also becomes the word for the source's gender;
+ * a typed one keeps the author's spelling. The pre-fill is plain text, and it
+ * changes only while the other side's label is empty or still holds what the
+ * fields wrote there, so a label the author chose there is kept.
+ *
+ * "Same label both ways" hides the other side's field and writes the label
+ * to both sides. It starts checked when the two labels match, and the fields
+ * check it when a pre-fill gives both sides the same word ("Married to").
+ */
+export function RelationshipFields({
+  draft,
+  onChange,
+  source,
+  target,
+  events,
+  mode,
+  calendar,
+  membershipUnavailable,
+}: {
+  draft: RelationshipDraft;
+  onChange: (patch: Partial<RelationshipDraft>) => void;
+  source: RelationshipParty | null;
+  target: RelationshipParty | null;
+  events: TimelineEvent[];
+  mode: TimelineMode | null;
+  /** The world's calendar, so period dates read as the world writes them. */
+  calendar?: ChartCalendar | null;
+  /**
+   * Why this relationship can't become a membership. When set, the switch is
+   * disabled and this text is its hint.
+   */
+  membershipUnavailable?: string;
+}) {
+  const id = useId();
+  const [sameBothWays, setSameBothWays] = useState(
+    () =>
+      draft.label.trim() !== "" && sameLabel(draft.label, draft.targetLabel),
+  );
+  // Whether the other side's label holds what these fields wrote there (a
+  // pre-fill or the label written both ways) and not text the author chose.
+  const [targetWritten, setTargetWritten] = useState(sameBothWays);
+
+  const sourceGender = source?.gender ?? null;
+  const targetGender = target?.gender ?? null;
+  const targetFollows = draft.targetLabel.trim() === "" || targetWritten;
+
+  const commitLabel = (label: string, picked: boolean) => {
+    if (sameBothWays) {
+      onChange({ label, targetLabel: label });
+      return;
+    }
+    const suggestion = suggestLabels(label, sourceGender, targetGender);
+    if (!suggestion) {
+      onChange({ label });
+      return;
+    }
+    const sourceLabel = picked ? suggestion.label : label;
+    if (!targetFollows) {
+      onChange({ label: sourceLabel });
+      return;
+    }
+    setTargetWritten(true);
+    if (sameLabel(suggestion.label, suggestion.targetLabel)) {
+      setSameBothWays(true);
+      onChange({ label: sourceLabel, targetLabel: sourceLabel });
+    } else {
+      onChange({ label: sourceLabel, targetLabel: suggestion.targetLabel });
+    }
+  };
+
+  const commitTargetLabel = (targetLabel: string) => {
+    setTargetWritten(false);
+    onChange({ targetLabel });
+  };
+
+  // Unchecking keeps the label on the other side, or pre-fills the pair's
+  // word for it, for the author to edit.
+  const changeSameBothWays = (on: boolean) => {
+    setSameBothWays(on);
+    setTargetWritten(true);
+    if (on) {
+      onChange({ targetLabel: draft.label });
+      return;
+    }
+    const suggestion = suggestLabels(draft.label, sourceGender, targetGender);
+    if (suggestion) onChange({ targetLabel: suggestion.targetLabel });
+  };
+
+  const setMembership = (on: boolean) => {
+    if (!on) {
+      onChange({ kind: "general" });
+      return;
+    }
+    if (draft.label.trim() !== "") {
+      onChange({ kind: "membership" });
+      return;
+    }
+    // Read from the source's side: an organization source has members.
+    const fromOrganization = source?.type === "ORGANIZATION";
+    setTargetWritten(true);
+    setSameBothWays(false);
+    onChange({
+      kind: "membership",
+      label: fromOrganization ? HAS_MEMBER_LABEL : MEMBER_LABEL,
+      targetLabel: fromOrganization ? MEMBER_LABEL : HAS_MEMBER_LABEL,
+    });
+  };
+
+  const between =
+    source && target
+      ? sameBothWays
+        ? `How ${source.name} and ${target.name} relate to each other.`
+        : `How ${source.name} relates to ${target.name}.`
+      : null;
+  const back =
+    source && target ? `How ${target.name} relates to ${source.name}.` : null;
+  const targetMissing = draft.targetLabel.trim() === "";
+  const targetHint = [back, targetMissing ? "Required." : null]
+    .filter((part) => part !== null)
+    .join(" ");
+  const showMembership =
+    canBeMembership(source, target) || draft.kind === "membership";
+  const fieldCalendar = periodCalendar(calendar, mode);
+
+  return (
+    <div className="space-y-4">
+      <div className="space-y-2">
+        <Label htmlFor={`${id}-label`}>Label</Label>
+        <Combobox
+          id={`${id}-label`}
+          options={labelOptions(draft.label)}
+          value={draft.label}
+          onValueChange={(label) =>
+            label === ""
+              ? onChange(
+                  sameBothWays ? { label, targetLabel: label } : { label },
+                )
+              : commitLabel(label, LABEL_WORDS.includes(label))
+          }
+          onCreate={(label) => commitLabel(label, false)}
+          createLabel="Use"
+          createNeedsQuery
+          createOnEnter
+          aria-describedby={between ? `${id}-label-hint` : undefined}
+          searchFromValue
+          maxLength={MAX_LABEL_LENGTH}
+          placeholder="Father of, Mentor of, Allied with..."
+          searchPlaceholder="Search or type a label..."
+          emptyMessage="No suggestion matches."
+          clearLabel="Clear label"
+        />
+        {between && (
+          <p id={`${id}-label-hint`} className="text-xs text-muted-foreground">
+            {between}
+          </p>
+        )}
+      </div>
+      <div className="flex items-center gap-2">
+        <Checkbox
+          id={`${id}-same-both-ways`}
+          checked={sameBothWays}
+          onCheckedChange={changeSameBothWays}
+        />
+        <Label htmlFor={`${id}-same-both-ways`} className="font-normal">
+          Same label both ways
+        </Label>
+      </div>
+      {!sameBothWays && (
+        <div className="space-y-2">
+          <Label htmlFor={`${id}-target-label`}>Other side&apos;s label</Label>
+          <Combobox
+            id={`${id}-target-label`}
+            options={labelOptions(draft.targetLabel)}
+            value={draft.targetLabel}
+            onValueChange={commitTargetLabel}
+            onCreate={commitTargetLabel}
+            createLabel="Use"
+            createNeedsQuery
+            createOnEnter
+            aria-describedby={
+              targetHint ? `${id}-target-label-hint` : undefined
+            }
+            searchFromValue
+            maxLength={MAX_LABEL_LENGTH}
+            placeholder="Son of, Mentored by, Allied with..."
+            searchPlaceholder="Search or type a label..."
+            emptyMessage="No suggestion matches."
+            clearLabel="Clear label"
+          />
+          {targetHint && (
+            <p
+              id={`${id}-target-label-hint`}
+              className={cn(
+                "text-xs",
+                targetMissing ? "text-signal-text" : "text-muted-foreground",
+              )}
+            >
+              {targetHint}
+            </p>
+          )}
+        </div>
+      )}
+      {showMembership && (
+        <div className="flex items-start gap-3">
+          <Switch
+            id={`${id}-membership`}
+            aria-labelledby={`${id}-membership-label`}
+            aria-describedby={`${id}-membership-hint`}
+            className="mt-0.5"
+            checked={draft.kind === "membership"}
+            disabled={membershipUnavailable !== undefined}
+            onCheckedChange={setMembership}
+          />
+          <div className="space-y-0.5">
+            <Label id={`${id}-membership-label`} htmlFor={`${id}-membership`}>
+              Membership
+            </Label>
+            <p
+              id={`${id}-membership-hint`}
+              className="text-xs text-muted-foreground"
+            >
+              {membershipUnavailable ??
+                "The character belongs to the organization. Memberships of the same pair can't overlap."}
+            </p>
+          </div>
+        </div>
+      )}
+      {/* One bound per row, so an event's name or a date and its side of
+          zero fit beside the bound's kind. */}
+      <div className="grid gap-3">
+        <BoundField
+          id={`${id}-start`}
+          label="From"
+          bound={draft.start}
+          events={events}
+          calendar={fieldCalendar}
+          onChange={(start) => onChange({ start })}
+        />
+        <BoundField
+          id={`${id}-end`}
+          label="Until"
+          bound={draft.end}
+          events={events}
+          calendar={fieldCalendar}
+          onChange={(end) => onChange({ end })}
+        />
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor={`${id}-description`}>Description</Label>
+        <Textarea
+          id={`${id}-description`}
+          value={draft.description}
+          onChange={(e) => onChange({ description: e.target.value })}
+          placeholder="Why this relationship exists, how it works..."
+          rows={3}
+        />
+      </div>
+    </div>
+  );
+}

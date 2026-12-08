@@ -34,10 +34,17 @@ export function EntityLink({
   slug,
   children,
   className,
+  prefetch,
 }: {
   slug: string;
   children: React.ReactNode;
   className?: string;
+  /**
+   * Passed to Next's Link. A long list turns it off: each prefetching link
+   * is watched for entering the viewport, which thousands of links make
+   * costly on every frame of an animated page.
+   */
+  prefetch?: boolean;
 }) {
   const { worldSlug, load } = useSearchIndex();
   const [preview, setPreview] = useState<EntityEntry | null>(null);
@@ -67,7 +74,7 @@ export function EntityLink({
       <PreviewCardTrigger
         delay={OPEN_DELAY_MS}
         closeDelay={CLOSE_DELAY_MS}
-        render={<Link href={href} className={className} />}
+        render={<Link href={href} className={className} prefetch={prefetch} />}
       >
         {children}
       </PreviewCardTrigger>

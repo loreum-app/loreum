@@ -1,10 +1,10 @@
 import { config } from "dotenv";
 import { PrismaClient } from "../generated/prisma/client";
-import { PrismaPg } from "@prisma/adapter-pg";
+import { createPgAdapter } from "../src/prisma/pg-adapter";
 
 config();
 
-const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
+const adapter = createPgAdapter({ connectionString: process.env.DATABASE_URL });
 const prisma = new PrismaClient({ adapter });
 
 async function main() {
@@ -26,10 +26,21 @@ async function main() {
     },
   });
 
+  // The events, eras, and statuses below are dated in BBY/ABY values, which
+  // only a custom calendar places; a standard calendar reads ISO dates and
+  // would leave every event off the timeline and the relationship map.
+  const starWarsCalendar = {
+    timelineMode: "custom",
+    timelineLabelSuffix: " ABY",
+    timelineBeforeZeroSuffix: " BBY",
+    timelineZeroSide: "after",
+  } as const;
+
   const project = await prisma.project.upsert({
     where: { slug: "star-wars" },
-    update: {},
+    update: starWarsCalendar,
     create: {
+      ...starWarsCalendar,
       name: "Star Wars",
       slug: "star-wars",
       description:
@@ -638,7 +649,6 @@ async function main() {
         label: "Father",
         description:
           'Vader is Luke\'s father — the central revelation of the saga. "I am your father."',
-        bidirectional: false,
       },
       {
         projectId: p,
@@ -655,7 +665,7 @@ async function main() {
         label: "Twin siblings",
         description:
           "Separated at birth to hide them from the Empire. They don't learn the truth until Return of the Jedi.",
-        bidirectional: true,
+        targetLabel: "Twin siblings",
       },
 
       // Mentorship
@@ -700,7 +710,7 @@ async function main() {
         label: "Galactic Civil War",
         description:
           "The central military conflict of the trilogy. A guerrilla uprising against overwhelming military power.",
-        bidirectional: true,
+        targetLabel: "Galactic Civil War",
       },
       {
         projectId: p,
@@ -709,7 +719,7 @@ async function main() {
         label: "Love interest",
         description:
           'They bicker constantly and fall in love. Han\'s carbonite freezing and Leia\'s "I love you" / "I know" is one of cinema\'s great moments.',
-        bidirectional: true,
+        targetLabel: "Love interest",
       },
 
       // Allegiances
@@ -720,7 +730,7 @@ async function main() {
         label: "Co-pilot & life debt",
         description:
           "Chewbacca swore a life debt to Han after Han saved him. They're inseparable.",
-        bidirectional: true,
+        targetLabel: "Co-pilot & life debt",
       },
       {
         projectId: p,

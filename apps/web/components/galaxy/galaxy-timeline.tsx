@@ -1,0 +1,280 @@
+"use client";
+
+import { useEffect, type CSSProperties } from "react";
+import { Pause, Play, StepBack, StepForward } from "lucide-react";
+import { Button } from "@loreum/ui/button";
+import { Slider } from "@loreum/ui/slider";
+import type { GalaxyModel } from "@/lib/galaxy/model";
+import {
+  galaxySteps,
+  type GalaxyAction,
+  type GalaxyState,
+} from "@/lib/galaxy/state";
+import { eraAt, eventsAt } from "@/lib/galaxy/time";
+import { formatEraBound } from "@/lib/timeline-dates";
+import { cn } from "@/lib/utils";
+
+export interface GalaxyTimelineProps {
+  model: GalaxyModel;
+  state: Pick<GalaxyState, "year" | "playing">;
+  dispatch: (action: GalaxyAction) => void;
+  /** The phone's bar under the header: the readout above a full-width track, band names hidden. */
+  compact: boolean;
+}
+
+/**
+ * A frame after a long gap, such as when the page was hidden and the browser
+ * paused animation frames, advances play by at most this much, so the year
+ * doesn't leap to the end on return.
+ */
+const MAX_FRAME_SECONDS = 0.1;
+
+/** A position as a share of the range, as a CSS percentage. */
+function percentOf(range: { start: number; end: number }, at: number): number {
+  const span = range.end - range.start;
+  if (span <= 0) return 0;
+  const clamped = Math.min(range.end, Math.max(range.start, at));
+  // Rounded so float noise such as 28.000000000000004 doesn't reach the style.
+  return Number((((clamped - range.start) / span) * 100).toFixed(3));
+}
+
+/** Advances the year with `tick` on every animation frame while playing. */
+function usePlayLoop(
+  playing: boolean,
+  dispatch: (action: GalaxyAction) => void,
+): void {
+  useEffect(() => {
+    if (!playing) return;
+    let frame = 0;
+    // The first frame only sets the clock, so every tick measures between
+    // two frame timestamps.
+    let last: number | null = null;
+    const advance = (now: number) => {
+      if (last !== null) {
+        const seconds = Math.min(MAX_FRAME_SECONDS, (now - last) / 1000);
+        dispatch({ type: "tick", seconds: Number(seconds.toFixed(6)) });
+      }
+      last = now;
+      frame = requestAnimationFrame(advance);
+    };
+    frame = requestAnimationFrame(advance);
+    return () => cancelAnimationFrame(frame);
+  }, [playing, dispatch]);
+}
+
+/**
+ * The story year bar: play and step controls, the year and its era, the
+ * slider over era bands and event ticks, and the events at the year. In a
+ * world with no timeline range it says so and its controls are disabled.
+ */
+export function GalaxyTimeline({
+  model,
+  state,
+  dispatch,
+  compact,
+}: GalaxyTimelineProps) {
+  const { year, playing } = state;
+  const { range } = model;
+  const { calendar, eras, events } = model.payload;
+  const steps = galaxySteps(model);
+  usePlayLoop(playing, dispatch);
+
+  const era = range ? eraAt(eras, year) : null;
+  // Half a small step either way, as the details panel's events use.
+  const current = range ? eventsAt(events, year, steps.small / 2) : [];
+  const shownEras = range
+    ? eras.filter((e) => e.end > range.start && e.start < range.end)
+    : [];
+
+  const iconButton = "size-9 pointer-coarse:size-11";
+  const controls = (
+    <div className="flex shrink-0 items-center gap-1">
+      <Button
+        variant="ghost"
+        size="icon"
+        className={iconButton}
+        aria-label="Step back"
+        disabled={range === null}
+        onClick={() => dispatch({ type: "step", direction: -1, large: false })}
+      >
+        <StepBack />
+      </Button>
+      <Button
+        variant="outline"
+        size="icon"
+        className="size-10 rounded-full pointer-coarse:size-11"
+        aria-label={playing ? "Pause" : "Play"}
+        disabled={range === null}
+        onClick={() => dispatch({ type: "togglePlay" })}
+      >
+        {playing ? <Pause /> : <Play />}
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon"
+        className={iconButton}
+        aria-label="Step forward"
+        disabled={range === null}
+        onClick={() => dispatch({ type: "step", direction: 1, large: false })}
+      >
+        <StepForward />
+      </Button>
+    </div>
+  );
+
+  const readout = (
+    <div
+      className={cn(
+        "min-w-0",
+        compact ? "flex flex-1 items-baseline gap-2.5" : "w-32 shrink-0",
+      )}
+    >
+      {range ? (
+        <p className="font-display text-xl leading-none font-semibold tabular-nums">
+          {formatEraBound(year, calendar)}
+        </p>
+      ) : (
+        <p className="text-sm text-muted-foreground">No timeline yet</p>
+      )}
+      {range && (
+        <p
+          className={cn(
+            "truncate text-xs text-muted-foreground",
+            !compact && "mt-1",
+          )}
+        >
+          {era ? era.name : "Between eras"}
+        </p>
+      )}
+    </div>
+  );
+
+  // The bands and ticks are inset by half the thumb's width, the distance
+  // the slider keeps its thumb from the track's ends, so they line up with it.
+  // They overlap the slider's touch target, so they let taps through to it.
+  const track = (
+    <div className={cn("relative h-11 min-w-0", compact && "mx-1 basis-full")}>
+      <div
+        aria-hidden
+        data-timeline-layer="ticks"
+        className="pointer-events-none absolute inset-x-1.5 top-0.5 h-2.5"
+      >
+        {range &&
+          events.map((event) => {
+            const critical = event.significance === "critical";
+            return (
+              <span
+                key={event.id}
+                data-event-tick={event.name}
+                data-critical={critical}
+                style={{ left: `${percentOf(range, event.start)}%` }}
+                className={cn(
+                  "absolute w-0.5 -translate-x-px rounded-full",
+                  critical
+                    ? "top-0 h-2.5 bg-signal"
+                    : "top-1 h-1.5 bg-muted-foreground/60",
+                )}
+              />
+            );
+          })}
+      </div>
+      <Slider
+        value={year}
+        min={range?.start ?? 0}
+        max={range?.end ?? 1}
+        step={steps.small}
+        largeStep={steps.large}
+        disabled={range === null}
+        onValueChange={(value) => {
+          if (typeof value === "number") {
+            dispatch({ type: "setYear", year: value });
+          }
+        }}
+        thumbProps={{
+          "aria-label": "Story year",
+          getAriaValueText: (_formatted, value) =>
+            formatEraBound(value, calendar),
+        }}
+        className="absolute inset-x-0 top-3 py-1.5"
+      />
+      <div
+        aria-hidden
+        data-timeline-layer="bands"
+        className={cn(
+          "pointer-events-none absolute inset-x-1.5",
+          compact ? "top-8 h-2.5" : "top-7 h-4",
+        )}
+      >
+        {range &&
+          shownEras.map((band) => {
+            const left = percentOf(range, band.start);
+            const width = Number(
+              (percentOf(range, band.end) - left).toFixed(3),
+            );
+            return (
+              <span
+                key={band.id}
+                data-era-band={band.name}
+                style={
+                  {
+                    left: `${left}%`,
+                    width: `${width}%`,
+                    "--era": band.color ?? "var(--muted-foreground)",
+                  } as CSSProperties
+                }
+                className={cn(
+                  "absolute inset-y-0 overflow-hidden rounded-sm border-l-2 border-(--era) text-[10.5px] leading-4 text-ellipsis whitespace-nowrap",
+                  // The name is drawn by CSS, so it isn't read twice: the
+                  // readout already names the current era.
+                  !compact && "pl-1.5 before:content-[attr(data-era-band)]",
+                  band.id === era?.id
+                    ? "bg-[color-mix(in_oklch,var(--era)_42%,transparent)] text-foreground"
+                    : "bg-[color-mix(in_oklch,var(--era)_26%,transparent)] text-muted-foreground",
+                )}
+              />
+            );
+          })}
+      </div>
+    </div>
+  );
+
+  const eventList = (
+    <ul
+      aria-label="Events at this year"
+      className="min-h-4 truncate text-xs text-muted-foreground"
+    >
+      {current.map((event, index) => (
+        <li key={event.id} className="inline">
+          {index > 0 && ", "}
+          <span className="font-medium text-foreground">{event.name}</span>
+        </li>
+      ))}
+    </ul>
+  );
+
+  if (compact) {
+    return (
+      <section aria-label="Timeline" className="px-2.5 py-1">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+          {readout}
+          {controls}
+          {track}
+        </div>
+        {eventList}
+      </section>
+    );
+  }
+  return (
+    <section
+      aria-label="Timeline"
+      className="flex items-center gap-2.5 px-4 py-2.5"
+    >
+      {controls}
+      {readout}
+      <div className="min-w-0 flex-1">
+        {track}
+        {eventList}
+      </div>
+    </section>
+  );
+}

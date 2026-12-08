@@ -1,0 +1,643 @@
+/*
+ * Project themes. Each theme is a set of tokens selected by a
+ * data-project-theme attribute; :root and .dark carry Loreum, the default.
+ * The selectors match any element, so a theme can render inside another one
+ * (the theme picker's previews). Blocks are ordered Loreum first: a theme block
+ * beats .dark on equal specificity by source order. Fantasy is light only and
+ * Console dark only, so neither has a dark override. A theme picker preview
+ * sets data-preview-mode to the mode the person would see the theme in, and
+ * the preview selectors below outrank the page's .dark on specificity, so a
+ * Loreum preview can be light inside a dark page and dark inside a light one.
+ * themes.test.ts checks that every theme and mode defines every token and
+ * meets WCAG AA contrast.
+ *
+ * Loreum: neutrals have zero chroma, so no surface carries a tint. Extremes are
+ * never paired: the darkest surface is graphite, not black, and text on it is
+ * off-white; the lightest surface (cards) may be white, and text on it is ink,
+ * not black. --signal is the amber accent. Primary buttons use the same bright
+ * amber in both modes with ink text on top. That amber is too light for text
+ * on the light background, so --link (links) and --signal-text (small amber
+ * labels and numerals) keep the hues of --primary and --signal at a lower
+ * lightness that meets 4.5:1 there, with chroma reduced to stay in sRGB.
+ * Dots, rules, glows, and large text keep --primary and --signal. In every
+ * other theme and mode the text tokens equal --primary and --signal.
+ *
+ * --input is the border that identifies a control, so it meets 3:1 on every
+ * surface an input is drawn on. --input-fill is the control fill (dark-mode
+ * field backgrounds, the unchecked switch track, disabled fields); outside
+ * Loreum it is the prototype's toggle track color. --border outlines cards and
+ * dividers and is decorative.
+ */
+:root,
+[data-project-theme="loreum"],
+.dark [data-project-theme="loreum"][data-preview-mode="light"] {
+  --background: oklch(0.98 0 0);
+  --foreground: oklch(0.22 0 0);
+  --card: oklch(0.997 0 0);
+  --card-foreground: oklch(0.22 0 0);
+  --popover: oklch(0.997 0 0);
+  --popover-foreground: oklch(0.22 0 0);
+  --primary: oklch(0.76 0.15 58);
+  --primary-foreground: oklch(0.22 0.03 55);
+  --secondary: oklch(0.945 0 0);
+  --secondary-foreground: oklch(0.25 0 0);
+  --muted: oklch(0.945 0 0);
+  --muted-foreground: oklch(0.47 0 0);
+  --accent: oklch(0.935 0 0);
+  --accent-foreground: oklch(0.25 0 0);
+  --destructive: oklch(0.535 0.2 27);
+  --border: oklch(0.885 0 0);
+  --input: oklch(0.625 0 0);
+  --input-fill: oklch(0.87 0 0);
+  --ring: oklch(0.66 0.16 54);
+  --signal: oklch(0.66 0.16 54);
+  --signal-text: oklch(0.565 0.141 54);
+  --link: oklch(0.56 0.134 58);
+  --warning: oklch(0.52 0.12 60);
+  --diff-added: oklch(0.962 0.044 156.743);
+  --diff-added-foreground: oklch(0.393 0.095 152.535);
+  --diff-removed: oklch(0.936 0.032 17.717);
+  --diff-removed-foreground: oklch(0.396 0.141 25.723);
+  --chart-1: oklch(0.66 0.16 54);
+  --chart-2: oklch(0.55 0.1 205);
+  --chart-3: oklch(0.55 0.12 150);
+  --chart-4: oklch(0.52 0.17 20);
+  --chart-5: oklch(0.47 0.12 300);
+  --radius: 0.625rem;
+  --sidebar: oklch(0.98 0 0);
+  --sidebar-foreground: oklch(0.22 0 0);
+  --sidebar-primary: oklch(0.76 0.15 58);
+  --sidebar-primary-foreground: oklch(0.22 0.03 55);
+  --sidebar-accent: oklch(0.93 0 0);
+  --sidebar-accent-foreground: oklch(0.22 0 0);
+  --sidebar-border: oklch(0.885 0 0);
+  --sidebar-ring: oklch(0.66 0.16 54);
+  --scrim: #121212;
+  --scrim-foreground: #f5f5f5;
+  --grid-line: color-mix(in oklch, var(--border) 55%, transparent);
+  --glow:
+    0 0 0 1px var(--signal),
+    0 0 14px -2px color-mix(in oklch, var(--signal) 70%, transparent);
+  --panel-shadow: 0 24px 60px -30px
+    color-mix(in oklch, var(--signal) 45%, transparent);
+  --dot-glow: 0 0 8px var(--signal);
+  --font-heading: var(--font-sora);
+  --font-sans: var(--font-onest);
+  --font-mono: var(--font-jetbrains-mono);
+}
+
+.dark,
+.dark [data-project-theme="loreum"],
+[data-project-theme="loreum"][data-preview-mode="dark"] {
+  --background: oklch(0.165 0 0);
+  --foreground: oklch(0.92 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.92 0 0);
+  --popover: oklch(0.215 0 0);
+  --popover-foreground: oklch(0.92 0 0);
+  --primary: oklch(0.76 0.15 58);
+  --primary-foreground: oklch(0.2 0.02 55);
+  --secondary: oklch(0.25 0 0);
+  --secondary-foreground: oklch(0.9 0 0);
+  --muted: oklch(0.245 0 0);
+  --muted-foreground: oklch(0.68 0 0);
+  --accent: oklch(0.27 0 0);
+  --accent-foreground: oklch(0.92 0 0);
+  --destructive: oklch(0.7 0.18 25);
+  --border: oklch(0.92 0 0 / 10%);
+  --input: oklch(0.53 0 0);
+  --input-fill: oklch(0.92 0 0 / 14%);
+  --ring: oklch(0.76 0.15 58);
+  --signal: oklch(0.76 0.15 58);
+  --signal-text: oklch(0.76 0.15 58);
+  --link: oklch(0.76 0.15 58);
+  --warning: oklch(0.82 0.15 80);
+  --diff-added: oklch(0.266 0.065 152.934 / 60%);
+  --diff-added-foreground: oklch(0.925 0.084 155.995);
+  --diff-removed: oklch(0.258 0.092 26.042 / 60%);
+  --diff-removed-foreground: oklch(0.885 0.062 18.334);
+  --chart-1: oklch(0.76 0.15 58);
+  --chart-2: oklch(0.75 0.11 205);
+  --chart-3: oklch(0.74 0.12 150);
+  --chart-4: oklch(0.68 0.17 20);
+  --chart-5: oklch(0.68 0.12 300);
+  --sidebar: oklch(0.165 0 0);
+  --sidebar-foreground: oklch(0.92 0 0);
+  --sidebar-primary: oklch(0.76 0.15 58);
+  --sidebar-primary-foreground: oklch(0.2 0.02 55);
+  --sidebar-accent: oklch(0.25 0 0);
+  --sidebar-accent-foreground: oklch(0.92 0 0);
+  --sidebar-border: oklch(0.92 0 0 / 10%);
+  --sidebar-ring: oklch(0.76 0.15 58);
+}
+
+/* Flat: a clean diagram look with solid shapes and crisp lines. */
+[data-project-theme="flat"],
+.dark [data-project-theme="flat"][data-preview-mode="light"] {
+  --background: #eef0f3;
+  --foreground: #14181f;
+  --card: #ffffff;
+  --card-foreground: #14181f;
+  --popover: #ffffff;
+  --popover-foreground: #14181f;
+  --primary: #14181f;
+  --primary-foreground: #ffffff;
+  --secondary: #e4e8ee;
+  --secondary-foreground: #14181f;
+  --muted: #e4e8ee;
+  --muted-foreground: #556070;
+  --accent: #e4e8ee;
+  --accent-foreground: #14181f;
+  --destructive: #bb2335;
+  --border: #dde1e7;
+  --input: #7c8491;
+  --input-fill: #c4cad3;
+  --ring: #2e60ee;
+  --signal: #2e60ee;
+  --signal-text: #2e60ee;
+  --link: #14181f;
+  --warning: #8a5a00;
+  --diff-added: oklch(0.962 0.044 156.743);
+  --diff-added-foreground: oklch(0.393 0.095 152.535);
+  --diff-removed: oklch(0.936 0.032 17.717);
+  --diff-removed-foreground: oklch(0.396 0.141 25.723);
+  --chart-1: #2e60ee;
+  --chart-2: #0f9d76;
+  --chart-3: #e67505;
+  --chart-4: #d63e6c;
+  --chart-5: #7c5cd6;
+  --radius: 0.625rem;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #14181f;
+  --sidebar-primary: #14181f;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #e4e8ee;
+  --sidebar-accent-foreground: #14181f;
+  --sidebar-border: #dde1e7;
+  --sidebar-ring: #2e60ee;
+  --scrim: #0f1115;
+  --scrim-foreground: #eef0f3;
+  --grid-line: rgb(20 24 31 / 7%);
+  --glow: none;
+  --panel-shadow: 0 1px 2px rgb(20 24 31 / 6%), 0 4px 16px rgb(20 24 31 / 6%);
+  --dot-glow: none;
+  --font-heading: var(--font-ibm-plex-sans);
+  --font-sans: var(--font-ibm-plex-sans);
+  --font-mono: var(--font-ibm-plex-mono);
+}
+
+.dark[data-project-theme="flat"],
+.dark [data-project-theme="flat"],
+[data-project-theme="flat"][data-preview-mode="dark"] {
+  --background: #1a1d23;
+  --foreground: #eef0f3;
+  --card: #23272f;
+  --card-foreground: #eef0f3;
+  --popover: #23272f;
+  --popover-foreground: #eef0f3;
+  --primary: #eef0f3;
+  --primary-foreground: #14181f;
+  --secondary: #2c313b;
+  --secondary-foreground: #eef0f3;
+  --muted: #2c313b;
+  --muted-foreground: #a8b1bf;
+  --accent: #2c313b;
+  --accent-foreground: #eef0f3;
+  --destructive: #ff6e6e;
+  --border: #333a45;
+  --input: #717b8b;
+  --input-fill: #46505e;
+  --ring: #6f95ff;
+  --signal: #6f95ff;
+  --signal-text: #6f95ff;
+  --link: #eef0f3;
+  --warning: #f5b83d;
+  --diff-added: oklch(0.266 0.065 152.934 / 60%);
+  --diff-added-foreground: oklch(0.925 0.084 155.995);
+  --diff-removed: oklch(0.258 0.092 26.042 / 60%);
+  --diff-removed-foreground: oklch(0.885 0.062 18.334);
+  --chart-1: #6f95ff;
+  --chart-2: #2fc79a;
+  --chart-3: #ff9a40;
+  --chart-4: #ff6b95;
+  --chart-5: #b39dff;
+  --sidebar: #1f2329;
+  --sidebar-foreground: #eef0f3;
+  --sidebar-primary: #eef0f3;
+  --sidebar-primary-foreground: #14181f;
+  --sidebar-accent: #2c313b;
+  --sidebar-accent-foreground: #eef0f3;
+  --sidebar-border: #333a45;
+  --sidebar-ring: #6f95ff;
+  --grid-line: rgb(238 240 243 / 6%);
+  --panel-shadow: 0 1px 2px rgb(0 0 0 / 30%);
+}
+
+/* Fantasy: parchment and ink with a serif display face. Always light. */
+[data-project-theme="fantasy"] {
+  --background: #e6d6b2;
+  --foreground: #2e2216;
+  --card: #f1e6cb;
+  --card-foreground: #2e2216;
+  --popover: #f1e6cb;
+  --popover-foreground: #2e2216;
+  --primary: #8e1b1b;
+  --primary-foreground: #f6ead0;
+  --secondary: #dbcba9;
+  --secondary-foreground: #2e2216;
+  --muted: #dbcba9;
+  --muted-foreground: #5b4631;
+  --accent: #e0c9a7;
+  --accent-foreground: #2e2216;
+  --destructive: #9e2717;
+  --border: rgb(46 34 22 / 22%);
+  --input: rgb(46 34 22 / 55%);
+  --input-fill: rgb(46 34 22 / 55%);
+  --ring: #8e1b1b;
+  --signal: #8e1b1b;
+  --signal-text: #8e1b1b;
+  --link: #8e1b1b;
+  --warning: #7a4a0c;
+  --diff-added: rgb(63 107 58 / 18%);
+  --diff-added-foreground: #2a4a26;
+  --diff-removed: rgb(158 39 23 / 16%);
+  --diff-removed-foreground: #6b1a0f;
+  --chart-1: #8e1b1b;
+  --chart-2: #3f6b3a;
+  --chart-3: #2b4a7d;
+  --chart-4: #a9781f;
+  --chart-5: #5b4631;
+  --radius: 0.1875rem;
+  --sidebar: #efe3c6;
+  --sidebar-foreground: #2e2216;
+  --sidebar-primary: #8e1b1b;
+  --sidebar-primary-foreground: #f6ead0;
+  --sidebar-accent: #e0c9a7;
+  --sidebar-accent-foreground: #2e2216;
+  --sidebar-border: rgb(46 34 22 / 22%);
+  --sidebar-ring: #8e1b1b;
+  --scrim: #1f160d;
+  --scrim-foreground: #f1e6cb;
+  --grid-line: rgb(91 70 49 / 10%);
+  --glow: none;
+  --panel-shadow:
+    inset 0 0 0 4px var(--card), inset 0 0 0 5px var(--input),
+    0 10px 30px -12px rgb(60 36 12 / 45%);
+  --dot-glow: none;
+  --font-heading: var(--font-cinzel);
+  --font-sans: var(--font-eb-garamond);
+  --font-mono: var(--font-eb-garamond);
+}
+
+/* Console: a sci-fi tactical display, mint on near-black. Always dark. */
+[data-project-theme="console"] {
+  --background: #060b10;
+  --foreground: #d8f6ee;
+  --card: #071118;
+  --card-foreground: #d8f6ee;
+  --popover: #071118;
+  --popover-foreground: #d8f6ee;
+  --primary: #59f0c8;
+  --primary-foreground: #04140f;
+  --secondary: #0c1b1d;
+  --secondary-foreground: #d8f6ee;
+  --muted: #0c1b1d;
+  --muted-foreground: #8fb5ad;
+  --accent: #0d1d1f;
+  --accent-foreground: #d8f6ee;
+  --destructive: #ff6f86;
+  --border: rgb(89 240 200 / 16%);
+  --input: rgb(89 240 200 / 42%);
+  --input-fill: rgb(89 240 200 / 42%);
+  --ring: #59f0c8;
+  --signal: #59f0c8;
+  --signal-text: #59f0c8;
+  --link: #59f0c8;
+  --warning: #ffc94a;
+  --diff-added: rgb(89 240 200 / 14%);
+  --diff-added-foreground: #a8f7e2;
+  --diff-removed: rgb(255 111 134 / 16%);
+  --diff-removed-foreground: #ffb3c0;
+  --chart-1: #59f0c8;
+  --chart-2: #7aa7ff;
+  --chart-3: #ffc94a;
+  --chart-4: #ff6f86;
+  --chart-5: #b48cff;
+  --radius: 0.25rem;
+  --sidebar: #071118;
+  --sidebar-foreground: #d8f6ee;
+  --sidebar-primary: #59f0c8;
+  --sidebar-primary-foreground: #04140f;
+  --sidebar-accent: #0d1d1f;
+  --sidebar-accent-foreground: #d8f6ee;
+  --sidebar-border: rgb(89 240 200 / 16%);
+  --sidebar-ring: #59f0c8;
+  --scrim: #03070a;
+  --scrim-foreground: #d8f6ee;
+  --grid-line: rgb(47 143 120 / 12%);
+  --glow:
+    0 0 0 1px var(--signal),
+    0 0 12px color-mix(in oklch, var(--signal) 50%, transparent);
+  --panel-shadow: inset 0 0 40px rgb(89 240 200 / 4%);
+  --dot-glow: 0 0 10px var(--signal);
+  --font-heading: var(--font-chakra-petch);
+  --font-sans: var(--font-chakra-petch);
+  --font-mono: var(--font-ibm-plex-mono);
+}
+
+/* The theme runtime (lib/themes/boot-script.ts) sets this while a world's
+   theme is still unknown, so the page is never painted in the wrong theme. */
+html[data-project-theme-pending] body {
+  visibility: hidden;
+}
+
+/* The light/dark switch is in the server HTML; inside a world whose theme
+   locks the mode it is hidden before first paint, not only after hydration. */
+html[data-mode-lock] [data-mode-switch] {
+  display: none;
+}
+
+/*
+ * Theme touches: styling a theme adds beyond its tokens. Every rule is keyed
+ * on the theme attribute, so components carry no theme names. These rules
+ * are unlayered, so they override Tailwind utilities on the same element.
+ * Loreum has none: its brackets and glow come from its token values.
+ *
+ * The nearest theme wins. Each target carries a guard,
+ * :not([data-project-theme="X"] [data-project-theme]:not([data-project-theme="X"]) *),
+ * which skips anything inside a different theme nested in theme X, such as a
+ * Loreum preview in the theme picker on a Fantasy page. @scope would say this
+ * directly, but the app supports browsers without it. The guard also gives
+ * every rule the specificity of four attribute or class selectors, so a touch
+ * outranks component stylesheets that load later, such as markdown.css and
+ * wiki-prose.css styling hr.
+ */
+
+/* Flat */
+[data-project-theme="flat"]
+  [data-slot="signal-corner"]:not(
+    [data-project-theme="flat"]
+      [data-project-theme]:not([data-project-theme="flat"])
+      *
+  ) {
+  display: none;
+}
+
+[data-project-theme="flat"]
+  .eyebrow:not(
+    [data-project-theme="flat"]
+      [data-project-theme]:not([data-project-theme="flat"])
+      *
+  ) {
+  text-transform: none;
+  letter-spacing: 0.02em;
+  /* The shorthand resets line-height, so it restates the eyebrow's 1rem. */
+  font: 600 0.75rem/1rem var(--font-sans);
+}
+
+/* Galaxy labels are pills on the label halo, with no glow (label-layer.tsx). */
+[data-project-theme="flat"]
+  [data-slot="galaxy-label"]:not(
+    [data-project-theme="flat"]
+      [data-project-theme]:not([data-project-theme="flat"])
+      *
+  ) {
+  text-shadow: none;
+  font-weight: 600;
+  color: var(--foreground);
+  background: var(--galaxy-label-halo);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+[data-project-theme="flat"]
+  [data-slot="galaxy-label"][data-kind="focus"]:not(
+    [data-project-theme="flat"]
+      [data-project-theme]:not([data-project-theme="flat"])
+      *
+  ) {
+  background: var(--foreground);
+  color: var(--background);
+  padding: 3px 8px;
+}
+
+[data-project-theme="flat"]
+  [data-slot="galaxy-label"][data-kind="relationship"]:not(
+    [data-project-theme="flat"]
+      [data-project-theme]:not([data-project-theme="flat"])
+      *
+  ) {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  padding: 3px 6px;
+}
+
+/* Fantasy */
+[data-project-theme="fantasy"]
+  [data-slot="signal-corner"]:not(
+    [data-project-theme="fantasy"]
+      [data-project-theme]:not([data-project-theme="fantasy"])
+      *
+  ) {
+  display: none;
+}
+
+/* A drop cap on the first paragraph of a lore article. */
+[data-project-theme="fantasy"]
+  .wiki-article
+  > p:first-of-type:not(
+    [data-project-theme="fantasy"]
+      [data-project-theme]:not([data-project-theme="fantasy"])
+      *
+  )::first-letter {
+  float: left;
+  font: 700 2.6em/0.8 var(--font-heading);
+  margin: 4px 6px 0 0;
+  color: var(--primary);
+}
+
+/* Ink rules. */
+[data-project-theme="fantasy"]
+  hr:not(
+    [data-project-theme="fantasy"]
+      [data-project-theme]:not([data-project-theme="fantasy"])
+      *
+  ) {
+  border-top: 3px double var(--input);
+}
+
+[data-project-theme="fantasy"]
+  .wiki-article
+  h2:not(
+    [data-project-theme="fantasy"]
+      [data-project-theme]:not([data-project-theme="fantasy"])
+      *
+  ) {
+  border-bottom: 3px double var(--input);
+}
+
+[data-project-theme="fantasy"]
+  .eyebrow:not(
+    [data-project-theme="fantasy"]
+      [data-project-theme]:not([data-project-theme="fantasy"])
+      *
+  ) {
+  font-family: var(--font-heading);
+  text-transform: none;
+  letter-spacing: 0.1em;
+  color: var(--signal-text);
+}
+
+[data-project-theme="fantasy"]
+  :is(h1, h2, h3, h4, h5, h6):not(
+    [data-project-theme="fantasy"]
+      [data-project-theme]:not([data-project-theme="fantasy"])
+      *
+  ) {
+  letter-spacing: 0.02em;
+}
+
+/* Galaxy labels: italic, with a wider halo and an upright focus (label-layer.tsx). */
+[data-project-theme="fantasy"]
+  [data-slot="galaxy-label"]:not(
+    [data-project-theme="fantasy"]
+      [data-project-theme]:not([data-project-theme="fantasy"])
+      *
+  ) {
+  font-style: italic;
+  font-size: 13px;
+  line-height: 1.1;
+  color: var(--foreground);
+  text-shadow:
+    0 0 3px var(--galaxy-label-halo),
+    0 0 6px var(--galaxy-label-halo);
+}
+
+[data-project-theme="fantasy"]
+  [data-slot="galaxy-label"][data-kind="focus"]:not(
+    [data-project-theme="fantasy"]
+      [data-project-theme]:not([data-project-theme="fantasy"])
+      *
+  ) {
+  font-style: normal;
+  font-size: 17px;
+  letter-spacing: 0.04em;
+}
+
+[data-project-theme="fantasy"]
+  [data-slot="galaxy-label"][data-kind="relationship"]:not(
+    [data-project-theme="fantasy"]
+      [data-project-theme]:not([data-project-theme="fantasy"])
+      *
+  ) {
+  font-size: 13.5px;
+  line-height: 1;
+  color: var(--signal-text);
+}
+
+/* Console */
+/* Each corner draws its two sides at --signal-corner-width (signal-panel.tsx). */
+[data-project-theme="console"]
+  [data-slot="signal-corner"]:not(
+    [data-project-theme="console"]
+      [data-project-theme]:not([data-project-theme="console"])
+      *
+  ) {
+  --signal-corner-width: 3px;
+  width: 18px;
+  height: 18px;
+  border-color: var(--primary);
+}
+
+/* Striped headers. */
+[data-project-theme="console"]
+  [data-slot="signal-panel-header"]:not(
+    [data-project-theme="console"]
+      [data-project-theme]:not([data-project-theme="console"])
+      *
+  ),
+[data-project-theme="console"]
+  [data-slot="card-header"]:not(
+    [data-project-theme="console"]
+      [data-project-theme]:not([data-project-theme="console"])
+      *
+  ) {
+  background: repeating-linear-gradient(
+    90deg,
+    rgb(89 240 200 / 7%) 0 2px,
+    transparent 2px 8px
+  );
+}
+
+[data-project-theme="console"]
+  .eyebrow:not(
+    [data-project-theme="console"]
+      [data-project-theme]:not([data-project-theme="console"])
+      *
+  ) {
+  color: var(--signal-text);
+}
+
+[data-project-theme="console"]
+  :is(h1, h2):not(
+    [data-project-theme="console"]
+      [data-project-theme]:not([data-project-theme="console"])
+      *
+  ) {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* Galaxy labels: spaced mono capitals, an accent focus, and amber relationship pills (label-layer.tsx). */
+[data-project-theme="console"]
+  [data-slot="galaxy-label"]:not(
+    [data-project-theme="console"]
+      [data-project-theme]:not([data-project-theme="console"])
+      *
+  ) {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.1;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+[data-project-theme="console"]
+  [data-slot="galaxy-label"]:is(
+    [data-kind="connection"],
+    [data-kind="hover"]
+  ):not(
+    [data-project-theme="console"]
+      [data-project-theme]:not([data-project-theme="console"])
+      *
+  ) {
+  color: var(--foreground);
+}
+
+[data-project-theme="console"]
+  [data-slot="galaxy-label"][data-kind="focus"]:not(
+    [data-project-theme="console"]
+      [data-project-theme]:not([data-project-theme="console"])
+      *
+  ) {
+  font-family: var(--font-heading);
+  font-size: 14px;
+  letter-spacing: 0.1em;
+  color: var(--signal);
+}
+
+[data-project-theme="console"]
+  [data-slot="galaxy-label"][data-kind="relationship"]:not(
+    [data-project-theme="console"]
+      [data-project-theme]:not([data-project-theme="console"])
+      *
+  ) {
+  line-height: 1;
+  letter-spacing: 0.08em;
+  color: var(--warning);
+  background: var(--galaxy-label-halo);
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+  padding: 3px 6px;
+  border-radius: 999px;
+  text-shadow: none;
+}

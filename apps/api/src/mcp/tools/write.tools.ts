@@ -93,7 +93,7 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
     name: "entities",
     title: "Create and edit entities",
     description:
-      "Create and edit the characters, locations, organizations, and items of this world, including their other names, statuses over time, tags, custom field values, and organization memberships. Check with search_project before creating, to avoid duplicates. To remove an entity or a membership, use the delete tool.",
+      "Create and edit the characters, locations, organizations, and items of this world, including their other names, statuses over time, a character's gender and pronouns (pronouns need the world setting Use pronouns, and a gender change returns relationships you may want to relabel), tags, custom field values, and organization memberships (add_members creates membership relationships). Check with search_project before creating, to avoid duplicates. To remove an entity or a membership, use the delete tool.",
     steps: [
       { key: "create", operation: "create_entity" },
       {
@@ -116,7 +116,7 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
     name: "relationships",
     title: "Create and edit relationships",
     description:
-      "Create and edit the labelled relationships between entities (the knowledge graph's edges). Entities are addressed by slug; list_relationships gives relationship ids. To remove a relationship, use the delete tool.",
+      "Create and edit the relationships between entities (the knowledge graph's edges): label and targetLabel, the label read from each side, both required (the same text in each when it reads the same both ways); kind, general or membership; and start and end, the period it holds for. Entities are addressed by slug; list_relationships gives relationship ids. To remove a relationship, use the delete tool.",
     steps: [
       { key: "create", operation: "create_relationship" },
       { key: "update", operation: "update_relationship" },
@@ -317,7 +317,7 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
     name: "world",
     title: "Edit world settings",
     description:
-      "Change this world's settings: its name, description, and visibility, the writing style guide, the timeline calendar, and the credit on its public pages. Each is one object, not a list.",
+      "Change this world's settings: its name, description, visibility, theme, and whether characters use pronouns, the writing style guide, the timeline calendar, and the credit on its public pages. Each is one object, not a list.",
     steps: [
       { key: "project", operation: "update_project", single: true },
       { key: "style_guide", operation: "update_style_guide", single: true },
@@ -350,7 +350,7 @@ interface DeleteKind {
 
 /**
  * Everything the delete tool removes. Taking a character out of an
- * organization is here too: it discards the membership and its role, and
+ * organization is here too: it deletes a membership relationship, and
  * keeping every removal in this one destructive tool means a client that
  * confirms destructive calls confirms all of them.
  */
@@ -455,9 +455,9 @@ const DELETE_DESCRIPTION = `Delete records of any kind, 1 to ${MAX_ITEMS} in one
 - entity_type (slug): a custom type. If it still holds entities, set entities to "move" with moveTo (another type's slug), or to "delete" to delete them too; check get_entity_type_deletion_impact first.
 - tag (name): removed from every entity and article that has it.
 - relationship (id).
-- org_member (slug of the organization, characterSlug): takes a character out of an organization; both entities are kept.
+- org_member (slug of the organization, characterSlug): deletes the character's membership in the organization; both entities are kept. Refused when the pair has more than one membership: the error lists their relationship ids, and you delete one as a relationship (id) instead.
 - gallery_image (slug of the entity, id of the image): the first remaining image becomes the profile image if this was it.
-- timeline_event (id): linked scenes and plot points are kept but unlinked; an entity's other name whose period starts or ends at it becomes open-ended at that end; status changes at it keep their date and are marked needsEvent until they get a new event.
+- timeline_event (id): linked scenes and plot points are kept but unlinked; other names, statuses, and relationships whose period starts or ends at it keep its date and are marked needsEvent until they get a new event, and undoing the delete links them to it again.
 - era (slug): its events are kept with their dates.
 - lore_article (slug): sub-articles become top-level.
 - lore_category (name): its articles become uncategorized.

@@ -143,6 +143,53 @@ describe("signing out", () => {
     expect(Object.keys({ ...window.localStorage })).toEqual(["loreum-theme"]);
   });
 
+  it("forgets the worlds this browser visited, expiring each workspace's theme cookie at its own path", async () => {
+    window.localStorage.setItem("loreum-theme", "dark");
+    window.localStorage.setItem(
+      "loreum-project-themes",
+      JSON.stringify({ ashen: "console", "black sea": "fantasy" }),
+    );
+    const cookieWrites: string[] = [];
+    Object.defineProperty(document, "cookie", {
+      configurable: true,
+      get: () => "",
+      set: (value: string) => cookieWrites.push(value),
+    });
+    try {
+      await renderSignedIn();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Sign out of Loreum" }),
+      );
+      expect(await screen.findByText("Signed out")).toBeInTheDocument();
+    } finally {
+      delete (document as { cookie?: string }).cookie;
+    }
+
+    expect(cookieWrites).toEqual([
+      "loreum-project-theme=; Path=/projects/ashen; Max-Age=0; SameSite=Lax",
+      "loreum-project-theme=; Path=/projects/black%20sea; Max-Age=0; SameSite=Lax",
+    ]);
+    expect(Object.keys({ ...window.localStorage })).toEqual(["loreum-theme"]);
+  });
+
+  it("forgets the cached galaxy layouts, which name the worlds this browser visited", async () => {
+    window.localStorage.setItem("loreum-theme", "dark");
+    window.localStorage.setItem(
+      "loreum:galaxy-layout:v1:ws:secret-world",
+      JSON.stringify({ signature: "s", positions: [], at: 1 }),
+    );
+    window.localStorage.setItem(
+      "loreum:galaxy-layout:v1:wiki:star-wars",
+      JSON.stringify({ signature: "s", positions: [], at: 2 }),
+    );
+    await renderSignedIn();
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign out of Loreum" }));
+
+    expect(await screen.findByText("Signed out")).toBeInTheDocument();
+    expect(Object.keys({ ...window.localStorage })).toEqual(["loreum-theme"]);
+  });
+
   it("signs out at once without asking when there are no drafts", async () => {
     window.localStorage.setItem("loreum-theme", "dark");
     await renderSignedIn();

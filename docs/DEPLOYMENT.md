@@ -95,13 +95,13 @@ Some releases add an index over existing content and ask for a one-off backfill
 after migrating. Each backfill is idempotent, so running it twice, or on a
 fresh database, is harmless.
 
-| Release                           | Command                                            | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| --------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| References (`content_references`) | `pnpm --filter api db:backfill-references`         | Indexes `[[...]]` references in existing entities, lore, events, and storyboard text so backlinks and rename rewriting cover content written before the release.                                                                                                                                                                                                                                                                                                       |
-| Manuscripts (`scene_manuscript`)  | `pnpm --filter api db:backfill-word-counts`        | Stores the word count of scene prose written before the release, so scene, chapter, and work totals include it.                                                                                                                                                                                                                                                                                                                                                        |
-| Image sizes (`image_variants`)    | `pnpm --filter api images:backfill-variants`       | Generates the 160, 640, and 1600 pixel WebP copies of images uploaded before the release. Reads and writes R2, so it needs the R2 variables; until an image is processed, every size request gets its original. Exits non-zero and names any image it could not process; run it again to retry them.                                                                                                                                                                   |
-| Native-script slugs               | `pnpm --filter api db:backfill-slugs --apply`      | Gives records whose slug is empty or starts with "-" (names the old slug rules emptied, such as "Фортуна") a slug from the current rules, and moves their saved graph positions. Without `--apply` it prints the changes and writes nothing. `--include-accented` also re-slugs names with accented Latin letters whose slug lost the letter ("padm-amidala" becomes "padme-amidala"); old addresses of re-slugged records stop working. It writes no history entries. |
-| Other-name slugs (`name_slugs`)   | `pnpm --filter api db:backfill-name-slugs --apply` | Stores the slug form of other names saved before the release, so their addresses lead to their entities again. Until it runs, an address made from an older other name returns 404. Without `--apply` it prints the changes and writes nothing.                                                                                                                                                                                                                        |
+| Release                           | Command                                            | What it does                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| --------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| References (`content_references`) | `pnpm --filter api db:backfill-references`         | Indexes `[[...]]` references in existing entities, lore, events, and storyboard text so backlinks and rename rewriting cover content written before the release.                                                                                                                                                                                                                                                                |
+| Manuscripts (`scene_manuscript`)  | `pnpm --filter api db:backfill-word-counts`        | Stores the word count of scene prose written before the release, so scene, chapter, and work totals include it.                                                                                                                                                                                                                                                                                                                 |
+| Image sizes (`image_variants`)    | `pnpm --filter api images:backfill-variants`       | Generates the 160, 640, and 1600 pixel WebP copies of images uploaded before the release. Reads and writes R2, so it needs the R2 variables; until an image is processed, every size request gets its original. Exits non-zero and names any image it could not process; run it again to retry them.                                                                                                                            |
+| Native-script slugs               | `pnpm --filter api db:backfill-slugs --apply`      | Gives records whose slug is empty or starts with "-" (names the old slug rules emptied, such as "Фортуна") a slug from the current rules. Without `--apply` it prints the changes and writes nothing. `--include-accented` also re-slugs names with accented Latin letters whose slug lost the letter ("padm-amidala" becomes "padme-amidala"); old addresses of re-slugged records stop working. It writes no history entries. |
+| Other-name slugs (`name_slugs`)   | `pnpm --filter api db:backfill-name-slugs --apply` | Stores the slug form of other names saved before the release, so their addresses lead to their entities again. Until it runs, an address made from an older other name returns 404. Without `--apply` it prints the changes and writes nothing.                                                                                                                                                                                 |
 
 The references migration also creates `ledger_entries_operationId_idx` with a
 plain `CREATE INDEX`, which blocks writes to `ledger_entries` while it builds.
@@ -112,6 +112,79 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 
 `prisma migrate deploy` applies every migration listed here. The other steps
 are manual.
+
+- **0.9.0:** This note covers every 0.9.0 migration. The relationship
+  migrations move organization members into relationships and drop the old
+  table, the theme migration adds the project theme, and the last migration
+  drops the old graph layout. They run in this order:
+  - `20261215000000_relationship_columns` adds `kind`, `targetLabel`, and
+    the period columns to `relationships`, copies the label of each two-way
+    relationship into `targetLabel`, and drops `bidirectional`.
+  - `20261215000100_character_gender_and_pronouns` adds `gender` and
+    `pronouns` to `characters`, and `usePronouns` (default false) to
+    `projects`.
+  - `20261215000200_org_members_to_relationships` copies each
+    `org_members` row into a membership relationship from the character to
+    the organization. The role, trimmed, becomes the character's label
+    ("Member of" when empty), and the organization's label is "Has member".
+  - `20261215000300_history_membership_snapshots` rewrites the restore data
+    of existing history entries, so undoing an entry recorded before the
+    upgrade restores the same relationships and memberships. It writes no
+    history entries.
+  - `20261215000400_drop_org_members` drops `org_members`. Rolling back
+    means restoring the backup.
+  - `20261215000500_project_theme` adds `theme` to `projects`, with every
+    world on Loreum. It does not rewrite the table.
+  - `20261215000600_drop_graph_layout` drops `graphLayout` from `projects`,
+    discarding saved relationship graph positions; history entries that
+    contain it still undo, because the history reader ignores the field.
+    The drop is irreversible, and the pre-release backup is the only way to
+    get the positions back.
+
+  Existing relationships have no period, so they read as "throughout the
+  story" until authors enter one. The shared types changed, and the API
+  and web app import new modules from `@loreum/references`, so build every
+  package.
+
+  Before deploying, count the organization roles longer than 100
+  characters:
+
+  ```sql
+  SELECT count(*) FROM org_members WHERE length(btrim(role, E' \t\r\n')) > 100;
+  ```
+
+  The query trims spaces, tabs, and line breaks as the migration does. The
+  migration copies each role whole as a label and never truncates it.
+  The 100-character limit applies only when a label is changed, so these
+  labels keep working; the count tells authors how many labels they will
+  have to shorten when they next edit them.
+
+  Stop the API, including the MCP endpoint, before migrating. Rows the
+  0.8.1 API writes while the migrations run would be lost, and its
+  relationship writes fail once `bidirectional` is dropped. Back up after
+  stopping it, so a restore loses nothing written before the migrations.
+  Build first to keep the downtime short. Deploy in this order:
+
+  ```sh
+  # 1. Build every package. Nothing here touches the database.
+  git pull
+  pnpm install --frozen-lockfile
+  pnpm --filter api exec prisma generate
+  pnpm build
+
+  # 2. Stop the API and web processes with the host's process manager.
+
+  # 3. Back up the database.
+  pg_dump --format=custom --file=loreum-pre-0.9.0.dump "$DATABASE_URL"
+
+  # 4. Migrate.
+  pnpm --filter api exec prisma migrate deploy
+
+  # 5. Start the API and web processes.
+  ```
+
+  The MCP tool schemas changed, so after deploying, tell users to reconnect
+  or refresh their Loreum connector in their AI clients.
 
 - **0.8.1:** Migration `20261214000000_timeline_zero_side`
   adds `timelineZeroSide` to `projects`, a text column that defaults to

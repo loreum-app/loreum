@@ -1,5 +1,6 @@
+import { visiblePronouns } from "../entities/pronouns";
 import { Injectable, NotFoundException } from "@nestjs/common";
-import type { EntityType } from "../../generated/prisma/client";
+import type { EntityType, Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { ancestorsOf } from "../lore/lore.service";
 import { infoboxOf } from "../lore/infobox";
@@ -21,6 +22,12 @@ import {
   publicStatusChangeViews,
 } from "../entities/entity-statuses";
 import { resolveEntitySlug } from "../entities/entity-slugs";
+import { loadEntityLives } from "../entities/entity-life";
+import {
+  relationshipCore,
+  relationshipCoreSelect,
+  relationshipEntityIds,
+} from "../relationships/relationship-view";
 import { calendarLabels, timelineMode } from "../timeline/era-calendar";
 
 /*
@@ -47,6 +54,11 @@ const entityRef = {
   summary: true,
   imageUrl: true,
 } as const;
+
+const relationshipOrder: Prisma.RelationshipOrderByWithRelationInput[] = [
+  { createdAt: "asc" },
+  { id: "asc" },
+];
 
 const entityListSelect = {
   ...entityRef,
@@ -108,14 +120,10 @@ const entityArticleSelect = {
     select: {
       species: true,
       age: true,
+      gender: true,
+      pronouns: true,
       role: true,
       customFields: true,
-      orgMemberships: {
-        select: {
-          role: true,
-          organization: { select: { entity: { select: entityRef } } },
-        },
-      },
     },
   },
   location: {
@@ -128,12 +136,6 @@ const entityArticleSelect = {
       customFields: true,
       parentOrg: { select: { entity: { select: entityRef } } },
       childOrgs: { select: { entity: { select: entityRef } } },
-      members: {
-        select: {
-          role: true,
-          character: { select: { entity: { select: entityRef } } },
-        },
-      },
     },
   },
   item: {
@@ -151,21 +153,19 @@ const entityArticleSelect = {
     },
   },
   sourceRelationships: {
+    orderBy: relationshipOrder,
     select: {
-      id: true,
-      label: true,
-      description: true,
-      bidirectional: true,
+      ...relationshipCoreSelect,
+      sourceEntity: { select: { type: true } },
       targetEntity: { select: entityRef },
     },
   },
   targetRelationships: {
+    orderBy: relationshipOrder,
     select: {
-      id: true,
-      label: true,
-      description: true,
-      bidirectional: true,
+      ...relationshipCoreSelect,
       sourceEntity: { select: entityRef },
+      targetEntity: { select: { type: true } },
     },
   },
   timelineEventEntities: {
@@ -341,6 +341,7 @@ export class PublicWikiService {
       slug: project.slug,
       description: project.description,
       visibility: project.visibility,
+      theme: project.theme,
       updatedAt: project.updatedAt,
       credit: worldCredit(creditSource, (id) => this.imageUrls.urlFor(id)),
       types,
@@ -350,6 +351,8 @@ export class PublicWikiService {
       calendar: {
         mode: timelineMode(project.timelineMode),
         ...calendarLabels(project),
+        start: project.timelineStart,
+        end: project.timelineEnd,
       },
     };
   }
@@ -425,10 +428,31 @@ export class PublicWikiService {
         })
       : [];
 
-    const { gallery, names, statuses, ...rest } = entity;
+    const {
+      gallery,
+      names,
+      statuses,
+      sourceRelationships,
+      targetRelationships,
+      ...rest
+    } = entity;
     const calendar = await loadStatusCalendar(this.prisma, project.id);
+    const lives = await loadEntityLives(
+      this.prisma,
+      project.id,
+      relationshipEntityIds([...sourceRelationships, ...targetRelationships]),
+      { includeSecret: false, calendar },
+    );
     return this.imageUrls.resolve({
       ...rest,
+      sourceRelationships: sourceRelationships.map((row) => ({
+        ...relationshipCore(row, calendar, lives),
+        targetEntity: row.targetEntity,
+      })),
+      targetRelationships: targetRelationships.map((row) => ({
+        ...relationshipCore(row, calendar, lives),
+        sourceEntity: row.sourceEntity,
+      })),
       names: names.map((row) => publicEntityNameView(row, calendar)),
       statuses: publicStatusChangeViews(statuses, calendar),
       gallery: gallery.map(({ image, cropX, cropY, ...entry }) => ({
@@ -446,6 +470,10 @@ export class PublicWikiService {
       })),
       character: entity.character && {
         ...entity.character,
+        pronouns: visiblePronouns(
+          project.usePronouns,
+          entity.character.pronouns,
+        ),
         customFields: jsonObject(entity.character.customFields),
       },
       location: entity.location && {
@@ -463,6 +491,37 @@ export class PublicWikiService {
       fieldSchema,
       fieldEntities,
     });
+  }
+
+  /**
+   * A world's relationships by label, with ages from public status changes
+   * only.
+   */
+  async listRelationships(slug: string) {
+    const project = await this.projects.findPublicBySlug(slug);
+    const rows = await this.prisma.relationship.findMany({
+      where: { projectId: project.id },
+      orderBy: [{ label: "asc" }, { id: "asc" }],
+      select: {
+        ...relationshipCoreSelect,
+        sourceEntity: { select: entityRef },
+        targetEntity: { select: entityRef },
+      },
+    });
+    // Every relationship's entities, so the world's lives in one read
+    // rather than a list of ids as long as the world.
+    const calendar = await loadStatusCalendar(this.prisma, project.id);
+    const lives = await loadEntityLives(this.prisma, project.id, "all", {
+      includeSecret: false,
+      calendar,
+    });
+    return this.imageUrls.resolve(
+      rows.map((row) => ({
+        ...relationshipCore(row, calendar, lives),
+        sourceEntity: row.sourceEntity,
+        targetEntity: row.targetEntity,
+      })),
+    );
   }
 
   async listLore(slug: string) {

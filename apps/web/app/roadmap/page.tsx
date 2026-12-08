@@ -35,7 +35,7 @@ const phases: RoadmapPhase[] = [
       },
       {
         title: "Knowledge graph",
-        description: "A visual relationship editor",
+        description: "Relationships between entities, shown on a map",
         status: "done",
       },
       {
@@ -247,7 +247,51 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "v0.5",
+    version: "v0.9",
+    name: "Relationships and themes",
+    description:
+      "Relationships that change over time, a 3D relationship map, and a theme for each world.",
+    items: [
+      {
+        title: "Relationship periods and ages",
+        description:
+          "Give each relationship a label for each side and a start and end on the timeline, and see each entity's age when it began.",
+        status: "done",
+      },
+      {
+        title: "Memberships as relationships",
+        description:
+          "Organization membership is a relationship with its own period, history, and undo.",
+        status: "done",
+      },
+      {
+        title: "3D relationship map",
+        description:
+          "Explore relationships as a 3D galaxy with a timeline you can scrub, in the workspace and on the public wiki, and connect entities from the map.",
+        status: "done",
+      },
+      {
+        title: "World themes",
+        description:
+          "Choose Loreum, Flat, Fantasy, or Console for a world's workspace and public wiki.",
+        status: "done",
+      },
+      {
+        title: "Gender and pronouns",
+        description:
+          "Characters have a gender that suggests relationship labels, and each world can turn on pronouns.",
+        status: "done",
+      },
+      {
+        title: "Relationship map refinements",
+        description:
+          "A design pass on the 3D relationship map to make it easier to read and navigate.",
+        status: "planned",
+      },
+    ],
+  },
+  {
+    version: "v0.10",
     name: "Pro and billing",
     description:
       "Paid plans for more worlds, storage, and history, and more sign-in options.",
@@ -282,7 +326,7 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "v0.6",
+    version: "v0.11",
     name: "Collaboration",
     description: "The Team plan: shared worlds with collaborators.",
     items: [
@@ -305,7 +349,7 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "v0.7",
+    version: "v0.12",
     name: "Game design",
     description: "Tools for RPG designers and game masters.",
     items: [
@@ -335,7 +379,7 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "v0.8",
+    version: "v0.13",
     name: "AI and advanced",
     description: "AI-powered features for Pro.",
     items: [
@@ -382,7 +426,7 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "v0.9",
+    version: "v0.14",
     name: "Platform",
     description: "Desktop support, webhooks, and an ecosystem.",
     items: [
@@ -462,7 +506,9 @@ export default function RoadmapPage() {
               <div className="lg:col-span-4">
                 <div className="lg:sticky lg:top-24">
                   <p className="eyebrow text-muted-foreground">
-                    <span className="mr-3 text-signal">{phase.version}</span>
+                    <span className="mr-3 text-signal-text">
+                      {phase.version}
+                    </span>
                     {shipped ? "Shipped" : "In progress or planned"}
                   </p>
                   <h2 className="mt-3 text-2xl tracking-[-0.03em]">

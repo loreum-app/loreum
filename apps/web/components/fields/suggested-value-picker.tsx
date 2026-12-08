@@ -16,6 +16,10 @@ export function SuggestedValuePicker({
   value,
   onValueChange,
   placeholder,
+  searchPlaceholder,
+  maxLength,
+  typeAhead = false,
+  describedBy,
 }: {
   id?: string;
   /** The field's name, e.g. "Role"; used in the search and clear text. */
@@ -26,6 +30,16 @@ export function SuggestedValuePicker({
   /** Called with the value to store, or "" when cleared. */
   onValueChange: (value: string) => void;
   placeholder?: string;
+  searchPlaceholder?: string;
+  /** The longest value the field stores. */
+  maxLength?: number;
+  /**
+   * Opens the search with the current value so it can be corrected, and
+   * Enter uses the typed text.
+   */
+  typeAhead?: boolean;
+  /** The id of a hint that describes the field. */
+  describedBy?: string;
 }) {
   const listed = options.some((o) => o.value === value);
   const shown =
@@ -47,12 +61,16 @@ export function SuggestedValuePicker({
       value={value}
       onValueChange={onValueChange}
       placeholder={placeholder ?? `Choose or type a ${noun}`}
-      searchPlaceholder={`Search or type a ${noun}...`}
+      searchPlaceholder={searchPlaceholder ?? `Search or type a ${noun}...`}
       emptyMessage="No suggestions match."
       clearLabel={`Clear ${noun}`}
       onCreate={useTyped}
       createLabel="Use"
       createNeedsQuery
+      createOnEnter={typeAhead}
+      searchFromValue={typeAhead}
+      maxLength={maxLength}
+      aria-describedby={describedBy}
     />
   );
 }

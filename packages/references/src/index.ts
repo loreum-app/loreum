@@ -40,6 +40,9 @@ export interface TargetParts {
   name: string;
 }
 
+import { referenceKey } from "./reference-key";
+export { referenceKey };
+
 const OPEN = "[[";
 const CLOSE = "]]";
 const ESCAPED_OPEN = "\\[[";
@@ -196,19 +199,6 @@ export function splitTarget(target: string): TargetParts {
 }
 
 /**
- * The form names are compared in: ASCII whitespace trimmed and collapsed to
- * single spaces, lower-cased, then Unicode NFC. The database side must match
- * step for step; see REFERENCE_KEY_SQL in the API.
- */
-export function referenceKey(name: string): string {
-  return name
-    .replace(/^[ \t\n\r\f\v]+|[ \t\n\r\f\v]+$/g, "")
-    .replace(/[ \t\n\r\f\v]+/g, " ")
-    .toLowerCase()
-    .normalize("NFC");
-}
-
-/**
  * Whether an entity's old address is hidden from the public wiki because the
  * name the entity had at that address is now one of its secret names,
  * compared as references are (case and spacing ignored). `formerName` is null
@@ -261,3 +251,5 @@ export function snippetAround(
   return `${from > 0 ? "…" : ""}${body}${to < text.length ? "…" : ""}`;
 }
 export { countWords } from "./word-count";
+export * from "./relationship-labels";
+export * from "./entity-life";

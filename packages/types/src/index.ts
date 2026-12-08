@@ -10,7 +10,7 @@ export * from "./lore";
 export * from "./tags";
 export * from "./storyboard";
 export * from "./search";
-export * from "./graph";
+export * from "./galaxy";
 export * from "./notifications";
 export * from "./style-guide";
 export * from "./references";

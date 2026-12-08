@@ -46,7 +46,7 @@ function SectionHeading({
   return (
     <div>
       <p className="eyebrow text-muted-foreground">
-        <span className="mr-3 text-signal">{n}</span>
+        <span className="mr-3 text-signal-text">{n}</span>
         {eyebrow}
       </p>
       <h2 className="mt-4 text-[clamp(1.75rem,3vw,2.5rem)] leading-[1.1] tracking-[-0.03em]">

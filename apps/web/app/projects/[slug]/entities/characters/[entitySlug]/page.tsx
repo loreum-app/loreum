@@ -14,7 +14,6 @@ import {
   TimelineSection,
   LoreSection,
   RichTextSection,
-  mergeRelationships,
 } from "../../_components/entity-sections";
 import { CustomFieldsSection } from "../../_components/custom-fields-section";
 import { LoadFailure } from "@/components/load-failure";
@@ -26,12 +25,14 @@ import { GallerySection } from "@/components/workspace/gallery-section";
 import { TagsSection } from "@/components/workspace/tags-section";
 import { NamesSection } from "@/components/workspace/names-section";
 import { StatusSection } from "@/components/workspace/status-section";
+import { GenderSection } from "@/components/workspace/gender-section";
 import { sectionDraftKey } from "@/components/workspace/section-edit";
 import type {
   EntityName,
   EntityStatusChange,
   FormerSlug,
   GalleryImage,
+  EntityHub as EntityHubRecord,
 } from "@loreum/types";
 import { Users } from "lucide-react";
 import { useBuiltInTypeColor } from "@/lib/built-in-type-colors-context";
@@ -63,24 +64,15 @@ interface EntityHub {
     status: string | null;
     species: string | null;
     age: string | null;
+    gender: string | null;
+    /** Null while the world doesn't use pronouns. */
+    pronouns: string | null;
     role: string | null;
     voiceNotes: string | null;
     customFields?: Record<string, unknown>;
   } | null;
-  sourceRelationships: {
-    id: string;
-    label: string;
-    description: string | null;
-    bidirectional: boolean;
-    targetEntity: { id: string; name: string; slug: string; type: string };
-  }[];
-  targetRelationships: {
-    id: string;
-    label: string;
-    description: string | null;
-    bidirectional: boolean;
-    sourceEntity: { id: string; name: string; slug: string; type: string };
-  }[];
+  sourceRelationships: EntityHubRecord["sourceRelationships"];
+  targetRelationships: EntityHubRecord["targetRelationships"];
   timelineEventEntities: {
     timelineEvent: {
       id: string;
@@ -179,6 +171,13 @@ export default function CharacterDetailPage() {
       );
     }
   };
+  const reload = async () => {
+    const data = await api<EntityHub>(
+      `/projects/${params.slug}/entities/${params.entitySlug}`,
+    );
+    setEntity(data);
+    return data;
+  };
   const saveCharacter = (fields: Record<string, unknown>) =>
     patch({ character: fields });
 
@@ -214,11 +213,6 @@ export default function CharacterDetailPage() {
         <p className="text-muted-foreground">Character not found</p>
       </div>
     );
-
-  const allRelationships = mergeRelationships(
-    entity.sourceRelationships,
-    entity.targetRelationships,
-  );
 
   const draftKey = (section: string) =>
     sectionDraftKey(project.id, entity.id, section);
@@ -280,6 +274,13 @@ export default function CharacterDetailPage() {
             draftKey={draftKey("statuses")}
             onSave={(statuses) => patch({ statuses })}
           />
+          <GenderSection
+            entity={entity}
+            usePronouns={project.usePronouns}
+            draftKey={draftKey("gender")}
+            onSave={patch}
+            reload={reload}
+          />
           <FactsPanel
             label="Dossier"
             fields={CHARACTER_FIELDS}
@@ -330,7 +331,9 @@ export default function CharacterDetailPage() {
       />
 
       <RelationshipsSection
-        relationships={allRelationships}
+        entityName={entity.name}
+        sourceRelationships={entity.sourceRelationships}
+        targetRelationships={entity.targetRelationships}
         projectSlug={params.slug}
         onChanged={() => setReloadKey((k) => k + 1)}
       />

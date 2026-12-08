@@ -4,6 +4,9 @@ export interface Character {
   status: string | null;
   species: string | null;
   age: string | null;
+  gender: string | null;
+  /** Always null while the world has "Use pronouns" off. */
+  pronouns: string | null;
   role: string | null;
   customFields?: Record<string, unknown>;
 }
@@ -112,8 +115,14 @@ export interface Entity {
 }
 
 export interface EntityHub extends Entity {
-  relationships: import("../relationships").Relationship[];
-  incomingRelationships: import("../relationships").Relationship[];
+  /** Relationships where this entity is the source, with the other entity. */
+  sourceRelationships: (EntityHubRelationship & {
+    targetEntity: EntityHubRef;
+  })[];
+  /** Relationships where this entity is the target, with the other entity. */
+  targetRelationships: (EntityHubRelationship & {
+    sourceEntity: EntityHubRef;
+  })[];
   scenes: import("../storyboard").SceneSummary[];
   loreArticles: import("../lore").LoreArticleSummary[];
   timelineEvents: import("../timeline").TimelineEvent[];
@@ -125,6 +134,26 @@ export interface EntityHub extends Entity {
    * order. Only the world's owner receives this.
    */
   formerSlugs: FormerSlug[];
+}
+
+/** A relationship on an entity's record page: the core fields and the record fields. */
+export type EntityHubRelationship =
+  import("../relationships").RelationshipCore &
+    Pick<
+      import("../relationships").Relationship,
+      | "projectId"
+      | "sourceEntityId"
+      | "targetEntityId"
+      | "metadata"
+      | "createdAt"
+    >;
+
+/** The other entity of a relationship on an entity's record page. */
+export interface EntityHubRef {
+  id: string;
+  name: string;
+  slug: string;
+  type: EntityType;
 }
 
 /** A slug an entity had before a rename that still leads to it. */

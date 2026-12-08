@@ -15,7 +15,7 @@ Six model groups and their cross-group connections:
 | Group                | Models                                                                                                                                            | Purpose                                                     |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
 | **Auth & Users**     | User, Account, Session, UserProfile, UserPreferences, Subscription*, ApiKey*                                                                      | Identity, authentication, billing                           |
-| **World & Entities** | Project, Entity, Character, Location, Organization, OrgMember, Item, EntitySchema, Relationship, Tag, EntityTag                                   | The core world objects and how they connect                 |
+| **World & Entities** | Project, Entity, Character, Location, Organization, Item, EntitySchema, Relationship, Tag, EntityTag                                              | The core world objects and how they connect                 |
 | **Content**          | LoreArticle, LoreArticleEntity, LoreArticleTag, StyleGuide, TimelineEvent, TimelineEventEntity, Era, Timeline*, CalendarSystem*, Map, MediaFile\* | Wiki articles, style guide, temporal structure, maps, media |
 | **Storyboard**       | Plotline, PlotPoint, Work, Chapter, Scene, SceneEntity                                                                                            | Narrative planning and story structure                      |
 | **Collaboration**    | ProjectMember*, EntityVersion*, Comment*, PendingSuggestion*, ActivityEvent\*                                                                     | Teams, history, review, audit                               |
@@ -203,7 +203,6 @@ A worldbuilding project. The top-level container for all world data.
 | `description`              | String? (Text)  |                                                                                  |
 | `visibility`               | Visibility enum | `PRIVATE`, `PUBLIC`, `UNLISTED`                                                  |
 | `ownerId`                  | String          | FK -> User                                                                       |
-| `graphLayout`              | Json?           | Saved node positions for knowledge graph                                         |
 | `timelineMode`             | String          | `"standard"` (calendar) or `"custom"` (numeric)                                  |
 | `timelineStart`            | Float?          | Viewport/range start                                                             |
 | `timelineEnd`              | Float?          | Viewport/range end                                                               |
@@ -212,13 +211,15 @@ A worldbuilding project. The top-level container for all world data.
 | `timelineBeforeZeroPrefix` | String?         | Custom calendars: prefix for values below zero                                   |
 | `timelineBeforeZeroSuffix` | String?         | Custom calendars: suffix for values below zero, e.g. " BBY"                      |
 | `timelineZeroSide`         | String          | Custom calendars: `"before"` labels 0 as "0 BBY", `"after"` (default) as "0 ABY" |
+| `usePronouns`              | Boolean         | `false` default. The "Use pronouns" setting; while false, pronouns are hidden    |
+| `theme`                    | ProjectTheme    | `loreum` (default), `flat`, `fantasy`, `console`; the world's look               |
 | `createdAt`                | DateTime        |                                                                                  |
 | `updatedAt`                | DateTime        |                                                                                  |
 
 **Relations:** Entity[], EntitySchema[], Relationship[], TimelineEvent[], LoreArticle[], Tag[], Era[], Map[], Plotline[], Work[]
 **Indexes:** `ownerId`
 
-**Design rationale:** Timeline config lives on Project (not a separate table) because each project has exactly one timeline configuration. The `graphLayout` Json field stores `{entitySlug: {x, y}}` positions - lightweight and doesn't justify a separate table.
+**Design rationale:** Timeline config lives on Project (not a separate table) because each project has exactly one timeline configuration.
 
 ---
 
@@ -262,10 +263,10 @@ Extension fields for CHARACTER entities. 1:1 with Entity.
 | `status`     | String?        | alive, deceased, unknown, dormant, distributed                                                                |
 | `species`    | String?        | human, synth, ai, hybrid (or custom)                                                                          |
 | `age`        | String?        | String to support "~200 years", "ageless", etc.                                                               |
+| `gender`     | String?        | Free text. The app reads it as male, female, or neutral to suggest gendered relationship labels               |
+| `pronouns`   | String?        | Free text, e.g. "she/her". Hidden while the project's `usePronouns` is false                                  |
 | `role`       | String?        | protagonist, antagonist, deuteragonist, supporting, minor                                                     |
 | `voiceNotes` | String? (Text) | Speech patterns, verbal tics, vocabulary, dialect. Used by AI to write consistent dialogue for this character |
-
-**Relations:** OrgMember[]
 
 ---
 
@@ -286,7 +287,7 @@ Extension fields for LOCATION entities. 1:1 with Entity. Optionally pinned on a 
 
 ### Organization `organizations` - Built
 
-Extension fields for ORGANIZATION entities. Supports hierarchy (parent/child orgs) and membership roster.
+Extension fields for ORGANIZATION entities. Supports hierarchy (parent/child orgs). Members are membership relationships (see Relationship).
 
 | Field         | Type           | Notes                                                    |
 | ------------- | -------------- | -------------------------------------------------------- |
@@ -296,19 +297,7 @@ Extension fields for ORGANIZATION entities. Supports hierarchy (parent/child org
 | `territory`   | String?        |                                                          |
 | `status`      | String?        | active, dissolved, underground, emerging                 |
 
-**Relations:** parentOrg?, childOrgs[], members (OrgMember[])
-
----
-
-### OrgMember `org_members` - Built
-
-Join table: which Characters belong to which Organizations, and in what role.
-
-| Field            | Type    | Notes                              |
-| ---------------- | ------- | ---------------------------------- |
-| `characterId`    | String  | PK (composite), FK -> Character    |
-| `organizationId` | String  | PK (composite), FK -> Organization |
-| `role`           | String? | e.g. "Commander", "Spy", "Founder" |
+**Relations:** parentOrg?, childOrgs[]
 
 ---
 
@@ -370,23 +359,32 @@ Defines the attribute schema, display icon, and color for an entity type within 
 
 ### Relationship `relationships` - Built
 
-A labeled, directed (or bidirectional) connection between two entities. The edges in the knowledge graph.
+A labeled, directed connection between two entities, with a label for each side and an optional period. The edges in the knowledge graph.
 
-| Field            | Type           | Notes                                           |
-| ---------------- | -------------- | ----------------------------------------------- |
-| `id`             | String (cuid)  | PK                                              |
-| `projectId`      | String         | FK -> Project                                   |
-| `sourceEntityId` | String         | FK -> Entity                                    |
-| `targetEntityId` | String         | FK -> Entity                                    |
-| `label`          | String         | e.g. "Father", "Ally", "Located in"             |
-| `description`    | String? (Text) |                                                 |
-| `metadata`       | Json?          | Arbitrary extra data                            |
-| `bidirectional`  | Boolean        | `false` default. If true, renders without arrow |
-| `createdAt`      | DateTime       |                                                 |
+| Field                  | Type                  | Notes                                                                               |
+| ---------------------- | --------------------- | ----------------------------------------------------------------------------------- |
+| `id`                   | String (cuid)         | PK                                                                                  |
+| `projectId`            | String                | FK -> Project                                                                       |
+| `sourceEntityId`       | String                | FK -> Entity                                                                        |
+| `targetEntityId`       | String                | FK -> Entity                                                                        |
+| `label`                | String                | Read from the source side, e.g. "Father of"                                         |
+| `targetLabel`          | String?               | Read from the target side, e.g. "Son of"; null on older one-label relationships     |
+| `kind`                 | RelationshipKind enum | `general` (default) or `membership`, which runs from a character to an organization |
+| `description`          | String? (Text)        |                                                                                     |
+| `metadata`             | Json?                 | Arbitrary extra data                                                                |
+| `startEventId`         | String?               | FK -> TimelineEvent (SetNull on delete). The period's start, when it is an event    |
+| `startDate`            | String?               | The start as a date: ISO in a standard calendar, a label in a custom one            |
+| `startDateValue`       | Float?                | The start's position in a custom calendar                                           |
+| `startDetachedEventId` | String?               | The event the start lost to a delete, so undoing the delete links it again          |
+| `endEventId`           | String?               | FK -> TimelineEvent (SetNull on delete). The period's end, when it is an event      |
+| `endDate`              | String?               | As `startDate`, for the end                                                         |
+| `endDateValue`         | Float?                | As `startDateValue`, for the end                                                    |
+| `endDetachedEventId`   | String?               | As `startDetachedEventId`, for the end                                              |
+| `createdAt`            | DateTime              |                                                                                     |
 
-**Indexes:** `[projectId, sourceEntityId]`, `[projectId, targetEntityId]`
+**Indexes:** `[projectId, sourceEntityId]`, `[projectId, targetEntityId]`, `startEventId`, `endEventId`, `[projectId, kind, sourceEntityId, targetEntityId]`
 
-**Design rationale:** Relationships are their own model (not embedded in entities) so they can carry metadata, support bidirectional display, and be independently queried for graph rendering.
+**Design rationale:** Relationships are their own model (not embedded in entities) so they can carry metadata and periods and be independently queried for graph rendering. Organization membership is a relationship of kind `membership` with the role as its label, which gives memberships periods, history, and undo; it replaced the `org_members` join table in 0.9.0. The period columns follow the same rules as an other name's period (`entity_names`). A relationship with neither end holds throughout the story.
 
 ---
 
@@ -971,15 +969,15 @@ How the current schema evolves to the full schema.
 
 ## 8. Conventions
 
-| Convention           | Rule                                                                                                                        |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| **Primary keys**     | `cuid()` strings everywhere                                                                                                 |
-| **Timestamps**       | `createdAt` + `updatedAt` on all models (except join tables and append-only logs)                                           |
-| **Slugs**            | Unique within project scope: `@@unique([projectId, slug])`                                                                  |
-| **Soft deletes**     | Not used. Hard deletes with `onDelete: Cascade` for owned data, `onDelete: SetNull` for optional references                 |
-| **Enums**            | Used sparingly (EntityType, Visibility, Role). Most categorical fields are strings for flexibility                          |
-| **JSON fields**      | Used for flexible/user-defined data (fieldSchema, fields, graphLayout, notification data). Not for data that needs querying |
-| **Join tables**      | Composite PK `@@id([fkA, fkB])`, no separate `id` column                                                                    |
-| **Table names**      | Snake_case via `@@map()` - Prisma models are PascalCase, DB tables are snake_case                                           |
-| **Text fields**      | `@db.Text` for any field likely to exceed 255 chars                                                                         |
-| **Full-text search** | `tsvector` columns on Entity and LoreArticle, maintained via triggers                                                       |
+| Convention           | Rule                                                                                                           |
+| -------------------- | -------------------------------------------------------------------------------------------------------------- |
+| **Primary keys**     | `cuid()` strings everywhere                                                                                    |
+| **Timestamps**       | `createdAt` + `updatedAt` on all models (except join tables and append-only logs)                              |
+| **Slugs**            | Unique within project scope: `@@unique([projectId, slug])`                                                     |
+| **Soft deletes**     | Not used. Hard deletes with `onDelete: Cascade` for owned data, `onDelete: SetNull` for optional references    |
+| **Enums**            | Used sparingly (EntityType, Visibility, Role). Most categorical fields are strings for flexibility             |
+| **JSON fields**      | Used for flexible/user-defined data (fieldSchema, fields, notification data). Not for data that needs querying |
+| **Join tables**      | Composite PK `@@id([fkA, fkB])`, no separate `id` column                                                       |
+| **Table names**      | Snake_case via `@@map()` - Prisma models are PascalCase, DB tables are snake_case                              |
+| **Text fields**      | `@db.Text` for any field likely to exceed 255 chars                                                            |
+| **Full-text search** | `tsvector` columns on Entity and LoreArticle, maintained via triggers                                          |

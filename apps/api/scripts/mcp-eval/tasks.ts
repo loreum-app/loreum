@@ -12,6 +12,7 @@ import {
   changedFields,
   describeChange,
 } from "./snapshot";
+import { sameLabel } from "@loreum/references";
 import { CHARTER_CONTENT_FIXED, SeededWorld } from "./world";
 
 export interface CheckContext {
@@ -564,9 +565,11 @@ export const TASKS: Task[] = [
         String(after.entity.get(String(id))?.name);
       const failures = expectSet(
         "Lantern Guild members",
-        rows(after, "orgMember", (m) => m.organizationId === guild).map(
-          (m) => `${nameOf(m.characterId)} (${String(m.role)})`,
-        ),
+        rows(
+          after,
+          "relationship",
+          (r) => r.kind === "membership" && r.targetEntityId === guild,
+        ).map((r) => `${nameOf(r.sourceEntityId)} (${String(r.label)})`),
         [
           "Maelis Thorne (Archivist)",
           "Iselde Varn (Captain of the Watch)",
@@ -578,8 +581,9 @@ export const TASKS: Task[] = [
         ...unexpected(
           changes,
           (c) =>
-            c.table === "orgMember" &&
-            (c.after ?? c.before)!.organizationId === guild,
+            c.table === "relationship" &&
+            (c.after ?? c.before)!.kind === "membership" &&
+            (c.after ?? c.before)!.targetEntityId === guild,
         ),
       ];
     },
@@ -634,13 +638,13 @@ export const TASKS: Task[] = [
       );
       const newRels = added(changes, "relationship").map((c) => c.after!);
       const describe = (r: Row) =>
-        `${nameOf[String(r.sourceEntityId)] ?? r.sourceEntityId} -${String(r.label).toLowerCase()}${r.bidirectional ? "-both" : ""}-> ${nameOf[String(r.targetEntityId)] ?? r.targetEntityId}`;
+        `${nameOf[String(r.sourceEntityId)] ?? r.sourceEntityId} -${String(r.label).toLowerCase()}${typeof r.targetLabel === "string" && sameLabel(String(r.label), r.targetLabel) ? "-both" : ""}-> ${nameOf[String(r.targetEntityId)] ?? r.targetEntityId}`;
       const actual = newRels.map(describe);
       const keeperAndServes = [
         "Maelis Thorne -keeper-> Tidewatch Compass",
         "Brother Odo -serves-> Lantern Guild",
       ];
-      // "Both ways" may be one bidirectional relationship or a pair.
+      // "Both ways" may be one relationship whose two labels match, or a pair.
       const shipmateForms = [
         ["Corin Ashdown -old shipmates-both-> Tavish Rook"],
         ["Tavish Rook -old shipmates-both-> Corin Ashdown"],

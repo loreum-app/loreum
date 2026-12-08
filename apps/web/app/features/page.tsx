@@ -42,7 +42,7 @@ export default function FeaturesPage() {
                 <span className="flex size-10 items-center justify-center rounded-lg border bg-background text-muted-foreground transition-[color,box-shadow] group-hover:text-foreground group-hover:shadow-[0_0_18px_-6px_var(--signal)]">
                   <feature.icon className="size-4" />
                 </span>
-                <span className="eyebrow text-signal">
+                <span className="eyebrow text-signal-text">
                   {String(i + 1).padStart(2, "0")}
                 </span>
               </div>

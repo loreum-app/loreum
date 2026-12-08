@@ -1,0 +1,89 @@
+"use client";
+
+import * as React from "react";
+import { Drawer as DrawerPrimitive } from "@base-ui/react/drawer";
+
+import { cn } from "./lib/utils";
+
+/**
+ * A drawer that rises from the bottom and can rest at snap points: fractions
+ * of the viewport's height (0 to 1), pixel values, or `px`/`rem` strings. It
+ * is non-modal by default, so the page behind it stays usable; pass `modal`
+ * to trap focus and block the page.
+ */
+function Drawer({ modal = false, ...props }: DrawerPrimitive.Root.Props) {
+  return <DrawerPrimitive.Root data-slot="drawer" modal={modal} {...props} />;
+}
+
+/**
+ * The drawer's popup inside its portal and viewport. The viewport fills the
+ * screen by default; give `viewportClassName` and `container` to place the
+ * drawer inside an element instead, where snap points are fractions of the
+ * viewport's height. The viewport lets pointer events through, so only the
+ * popup blocks the page behind it.
+ */
+function DrawerContent({
+  className,
+  children,
+  container,
+  viewportClassName,
+  ...props
+}: DrawerPrimitive.Popup.Props & {
+  container?: DrawerPrimitive.Portal.Props["container"];
+  viewportClassName?: string;
+}) {
+  return (
+    <DrawerPrimitive.Portal data-slot="drawer-portal" container={container}>
+      <DrawerPrimitive.Viewport
+        data-slot="drawer-viewport"
+        className={cn(
+          "pointer-events-none fixed inset-0 z-50 flex flex-col justify-end",
+          viewportClassName,
+        )}
+      >
+        <DrawerPrimitive.Popup
+          data-slot="drawer-content"
+          className={cn(
+            // Base UI sets the snap offset and the swipe movement; the popup
+            // starts and ends below the viewport.
+            "pointer-events-auto flex flex-col rounded-t-xl border-t bg-popover text-sm text-popover-foreground shadow-lg",
+            "[transform:translateY(calc(var(--drawer-snap-point-offset,0px)+var(--drawer-swipe-movement-y,0px)))]",
+            "transition-transform duration-300 ease-[cubic-bezier(0.2,0.7,0.2,1)] data-swiping:duration-0 motion-reduce:transition-none",
+            "data-ending-style:[transform:translateY(100%)] data-starting-style:[transform:translateY(100%)]",
+            className,
+          )}
+          {...props}
+        >
+          <div
+            aria-hidden
+            data-slot="drawer-handle"
+            className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-muted-foreground/40"
+          />
+          {children}
+        </DrawerPrimitive.Popup>
+      </DrawerPrimitive.Viewport>
+    </DrawerPrimitive.Portal>
+  );
+}
+
+function DrawerHeader({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="drawer-header"
+      className={cn("flex items-center justify-between gap-2 px-4", className)}
+      {...props}
+    />
+  );
+}
+
+function DrawerTitle({ className, ...props }: DrawerPrimitive.Title.Props) {
+  return (
+    <DrawerPrimitive.Title
+      data-slot="drawer-title"
+      className={cn("text-base font-medium text-foreground", className)}
+      {...props}
+    />
+  );
+}
+
+export { Drawer, DrawerContent, DrawerHeader, DrawerTitle };

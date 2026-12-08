@@ -4,6 +4,20 @@ import { SignalDot } from "@/components/signal-panel";
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.9.0",
+    date: "December 2026",
+    title: "A 3D relationship map, relationship periods, and world themes",
+    highlights: [
+      "Explore a world's relationships on a 3D map in the workspace and on the public wiki, and scrub its timeline to see who was connected when",
+      "Connect two entities from the map in connect mode, which replaces drag-to-connect",
+      "Give each relationship a label for each side and a start and end at timeline events or dates, and see each entity's age when it began",
+      "Organization membership is a kind of relationship, with periods, history, and undo",
+      "Choose one of four themes for a world: Loreum, Flat, Fantasy, or Console",
+      "Give characters a gender that suggests matching relationship labels, and turn on pronouns for a world",
+      "Reconnect your Loreum connector in each AI client after this update, because the relationship and entity tools changed",
+    ],
+  },
+  {
     version: "0.8.1",
     date: "December 2026",
     title: "Year 0 setting and editing fixes",
@@ -214,7 +228,7 @@ export default function WhatsNewPage() {
               }
             />
             <div className="lg:col-span-3">
-              <p className="font-mono text-sm text-signal">
+              <p className="font-mono text-sm text-signal-text">
                 v{release.version}
               </p>
               <p className="mt-1 text-sm text-muted-foreground">

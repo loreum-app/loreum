@@ -11,8 +11,6 @@ import {
   UseGuards,
   HttpCode,
   HttpStatus,
-  UsePipes,
-  ValidationPipe,
 } from "@nestjs/common";
 import { ApiTags, ApiOperation, ApiCookieAuth } from "@nestjs/swagger";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
@@ -83,13 +81,6 @@ export class ProjectsController {
     return { ...result, query: q };
   }
 
-  @Get(":slug/graph-layout")
-  @ApiOperation({ summary: "Get graph layout for a project" })
-  async getGraphLayout(@Param("slug") slug: string, @User() user: AuthUser) {
-    const project = await this.projectsService.findBySlug(slug, user.id);
-    return project.graphLayout ?? {};
-  }
-
   @Get(":slug/timeline-config")
   @ApiOperation({ summary: "Get timeline config for a project" })
   async getTimelineConfig(@Param("slug") slug: string, @User() user: AuthUser) {
@@ -155,17 +146,6 @@ export class ProjectsController {
       dto,
       auditContextFromUser(user),
     );
-  }
-
-  @Patch(":slug/graph-layout")
-  @ApiOperation({ summary: "Patch graph layout positions" })
-  @UsePipes(new ValidationPipe({ transform: false, whitelist: false }))
-  async patchGraphLayout(
-    @Param("slug") slug: string,
-    @User() user: AuthUser,
-    @Body() patch: Record<string, { x: number; y: number }>,
-  ) {
-    return this.projectsService.patchGraphLayout(slug, user.id, patch);
   }
 
   @Get(":slug/summary")
