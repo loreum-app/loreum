@@ -7,7 +7,7 @@
  *   pnpm --filter api images:backfill-variants
  */
 import "dotenv/config";
-import { PrismaPg } from "@prisma/adapter-pg";
+import { createPgAdapter } from "../src/prisma/pg-adapter";
 import { PrismaClient } from "../generated/prisma/client";
 import { R2ImageStorage, r2SettingsFromEnv } from "../src/images/image-storage";
 import { backfillImageVariants } from "../src/images/variant-backfill";
@@ -15,7 +15,7 @@ import { backfillImageVariants } from "../src/images/variant-backfill";
 async function main() {
   const storage = new R2ImageStorage(r2SettingsFromEnv(process.env));
   const prisma = new PrismaClient({
-    adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+    adapter: createPgAdapter({ connectionString: process.env.DATABASE_URL }),
   });
   try {
     const { generated, failed } = await backfillImageVariants(

@@ -15,7 +15,7 @@
  */
 import "dotenv/config";
 import { randomUUID } from "node:crypto";
-import { PrismaPg } from "@prisma/adapter-pg";
+import { createPgAdapter } from "../src/prisma/pg-adapter";
 import { type EntityType, PrismaClient } from "../generated/prisma/client";
 import {
   assertGalaxyStressDatabase,
@@ -70,7 +70,7 @@ async function main() {
   const { seed, counts } = readArgs(process.argv.slice(2));
 
   const prisma = new PrismaClient({
-    adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+    adapter: createPgAdapter({ connectionString: process.env.DATABASE_URL }),
   });
   try {
     const project = await prisma.project.findUnique({

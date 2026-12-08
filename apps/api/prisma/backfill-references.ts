@@ -1,6 +1,6 @@
 import { config } from "dotenv";
 import { PrismaClient } from "../generated/prisma/client";
-import { PrismaPg } from "@prisma/adapter-pg";
+import { createPgAdapter } from "../src/prisma/pg-adapter";
 import { backfillReferences } from "../src/references/backfill";
 
 config();
@@ -11,7 +11,7 @@ config();
  */
 async function main() {
   const prisma = new PrismaClient({
-    adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+    adapter: createPgAdapter({ connectionString: process.env.DATABASE_URL }),
   });
   try {
     const indexed = await backfillReferences(prisma);

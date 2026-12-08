@@ -5,6 +5,12 @@
  * All other vars use test-safe defaults.
  */
 
+import { afterEach } from "vitest";
+import {
+  installOverlappingQueryGuard,
+  takeOverlappingQueries,
+} from "./overlapping-query-guard";
+
 process.env.NODE_ENV = "test";
 process.env.JWT_SECRET = "test-jwt-secret-at-least-32-characters-long";
 process.env.JWT_ACCESS_TTL = "2h";
@@ -21,3 +27,15 @@ process.env.WEB_URL = "http://localhost:3020";
 process.env.BILLING_ENABLED = "false";
 process.env.THROTTLE_DISABLED = "true";
 process.env.OAUTH_CIMD_ALLOW_INSECURE = "true";
+
+// Fails any test that sends a query on a connection still running another.
+installOverlappingQueryGuard();
+afterEach(() => {
+  const overlaps = takeOverlappingQueries();
+  if (overlaps.length > 0) {
+    throw new AggregateError(
+      overlaps,
+      `${overlaps.length} overlapping ${overlaps.length === 1 ? "query" : "queries"} on one database connection:\n${overlaps.map((error) => error.stack).join("\n\n")}`,
+    );
+  }
+});

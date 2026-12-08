@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Injectable, OnModuleInit, OnModuleDestroy } from "@nestjs/common";
 import { Prisma, PrismaClient } from "../../generated/prisma/client";
-import { PrismaPg } from "@prisma/adapter-pg";
+import { createPgAdapter } from "./pg-adapter";
 
 type Tx = Prisma.TransactionClient;
 
@@ -35,7 +35,7 @@ export class PrismaService
   private readonly shared = new AsyncLocalStorage<Tx>();
 
   constructor() {
-    const adapter = new PrismaPg({
+    const adapter = createPgAdapter({
       connectionString: process.env.DATABASE_URL,
       // Size it so every API process's pool fits in Postgres's
       // max_connections. 10 is pg's own default.
