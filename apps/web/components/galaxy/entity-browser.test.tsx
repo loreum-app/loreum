@@ -355,16 +355,27 @@ describe("EntityBrowser", () => {
     renderBrowser({ payload: generatedWorld(500) });
     expect(screen.queryByLabelText("Steps from focus")).not.toBeInTheDocument();
   });
-  it("starts again from the first page when the year moves while Connected now is on", () => {
-    const { send } = renderBrowser({
-      payload: generatedWorld(150, { pairedUp: true }),
-    });
+  it("keeps the expanded cards while the year moves with Connected now on", () => {
+    // Pairs from the 61st on start at 0 BBY, so at 10 BBY only 120 places
+    // are connected.
+    const payload = generatedWorld(150, { pairedUp: true });
+    for (const rel of payload.relationships.slice(60)) {
+      rel.period = { start: 0, end: null };
+    }
+    const { send } = renderBrowser({ payload, year: 0 });
     fireEvent.click(screen.getByRole("switch", { name: "Connected now" }));
     fireEvent.click(screen.getByRole("button", { name: "Show 50 more" }));
     expect(cards()).toHaveLength(150);
 
     send({ type: "setYear", year: -10 });
-    expect(cards()).toHaveLength(100);
+    expect(cards()).toHaveLength(120);
+    expect(
+      screen.queryByRole("button", { name: /^Show \d+ more$/ }),
+    ).not.toBeInTheDocument();
+
+    send({ type: "togglePlay" });
+    send({ type: "tick", seconds: 5 });
+    expect(cards()).toHaveLength(150);
   });
 
   it("keeps the cards shown when the year moves without Connected now", () => {

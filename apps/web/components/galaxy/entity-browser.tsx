@@ -129,12 +129,9 @@ export function EntityBrowser({
   );
   // The search stays in view, so the compact count leaves it out.
   const foldedFilters = activeFilters - (filters.query.trim() ? 1 : 0);
-  // What the list depends on: the year changes it only through Connected now.
-  const listKey = JSON.stringify([
-    filters,
-    sort,
-    filters.connectedNow ? year : null,
-  ]);
+  // The reader's own choices reset the paging. The year is left out, so
+  // playing the timeline or moving the slider keeps the cards shown.
+  const listKey = JSON.stringify([filters, sort]);
 
   return (
     <div className="space-y-3 p-3">
@@ -342,7 +339,11 @@ function EntityCards({
   dispatch,
   entityHref,
 }: {
-  /** Changes whenever the list does; a new list starts from the first page. */
+  /**
+   * Changes with the reader's filters, search, or sort, which start again
+   * from the first page. A list shorter than the page count shows every card
+   * and keeps the count.
+   */
   listKey: string;
   model: GalaxyModel;
   state: GalaxyState;
