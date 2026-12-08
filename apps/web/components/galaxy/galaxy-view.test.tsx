@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GalaxySceneProps } from "./scene/galaxy-scene";
 import { galaxyFixture } from "@/lib/galaxy/test-fixtures";
 import { GalaxyView, type GalaxyViewProps } from "./galaxy-view";
+import { readableText } from "./test-helpers";
 
 const { detectWebGL } = vi.hoisted(() => ({
   detectWebGL: vi.fn(() => true),
@@ -30,6 +31,12 @@ vi.mock("./scene/galaxy-scene", () => ({
       </button>
     </div>
   ),
+}));
+
+// jsdom has no 2D canvas, so the legend's icons are stand-ins.
+vi.mock("./scene/node-art", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./scene/node-art")>()),
+  drawNode: () => ({ toDataURL: () => "data:image/png;base64,aWNvbg==" }),
 }));
 
 let mobile = false;
@@ -73,6 +80,20 @@ afterEach(() => {
 // found by its label instead.
 const storySlider = () => screen.getByLabelText("Story year");
 const findStorySlider = () => screen.findByLabelText("Story year");
+
+const LEGEND_ITEMS = [
+  "Character",
+  "Location",
+  "Organization",
+  "Item",
+  "Focused",
+  "Active now",
+  "Grey means died or destroyed",
+];
+const legendItems = (legend: HTMLElement) =>
+  within(legend)
+    .getAllByRole("listitem")
+    .map((item) => item.textContent);
 
 const FALLBACK_NOTE =
   "The relationship map needs 3D graphics, which this device doesn't support.";
@@ -220,10 +241,38 @@ describe("GalaxyView", () => {
     expect(
       screen.queryByRole("toolbar", { name: "Map controls" }),
     ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Legend" }),
+    ).not.toBeInTheDocument();
     expect(storySlider()).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Exit cinema mode" }),
     ).toBeInTheDocument();
+  });
+
+  it("shows the legend with the key hints on a desktop until the reader hides it", async () => {
+    render(<GalaxyView {...props} />);
+    const legend = await screen.findByRole("region", { name: "Legend" });
+    expect(legendItems(legend)).toEqual(LEGEND_ITEMS);
+    expect(readableText(legend)).toContain(
+      "Slash search, Escape clear, Left arrow Right arrow year, and Space play",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Legend" }));
+    expect(
+      screen.queryByRole("region", { name: "Legend" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("leaves the key hints out of the legend on a phone", async () => {
+    mobile = true;
+    render(<GalaxyView {...props} />);
+    await screen.findByTestId("galaxy-scene");
+    // The legend starts hidden on a phone.
+    fireEvent.click(screen.getByRole("button", { name: "Legend" }));
+    const legend = await screen.findByRole("region", { name: "Legend" });
+    expect(legendItems(legend)).toEqual(LEGEND_ITEMS);
+    expect(readableText(legend)).not.toContain("search");
   });
 
   it("clears the focus when the focused entity disappears from a new payload", async () => {

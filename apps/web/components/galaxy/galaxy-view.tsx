@@ -16,7 +16,6 @@ import dynamic from "next/dynamic";
 import { X } from "lucide-react";
 import type { GalaxyEntity, GalaxyPayload } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
-import { Slider } from "@loreum/ui/slider";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useMediaQuery } from "@/components/timeline-chart/browser-hooks";
 import { SignalPanel } from "@/components/signal-panel";
@@ -35,12 +34,14 @@ import {
 } from "@/lib/galaxy/state";
 import { readGalaxyUrl, writeGalaxyUrl } from "@/lib/galaxy/url-state";
 import { detectWebGL } from "@/lib/galaxy/webgl";
-import { readThemeFont, sceneTheme } from "@/lib/themes/scene";
+import { cn } from "@/lib/utils";
+import { readThemeFont, sceneTheme, type SceneTheme } from "@/lib/themes/scene";
 import { useProjectTheme } from "@/lib/themes/use-project-theme";
-import { formatEraBound } from "@/lib/timeline-dates";
 import { DetailCard, type GalaxyEditing } from "./detail-card";
 import { EntityBrowser, GALAXY_SEARCH_ATTRIBUTE } from "./entity-browser";
 import { GalaxyFallbackNote } from "./galaxy-fallback-note";
+import { GalaxyLegend } from "./galaxy-legend";
+import { GalaxyTimeline } from "./galaxy-timeline";
 import { GalaxyTopBar } from "./galaxy-top-bar";
 import type { GalaxySceneProps } from "./scene/galaxy-scene";
 import { useGalaxyLayout } from "./use-galaxy-layout";
@@ -182,6 +183,35 @@ function isOnControl(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(CONTROL_SELECTOR) !== null;
 }
 
+/**
+ * The theme's display font family once it has loaded, for canvas text in the
+ * scene and the legend; null until then. Fonts load with preload: false, so
+ * canvas text drawn before the face loads would use a fallback. A theme
+ * change keeps the previous family until the new one has loaded.
+ */
+function useDisplayFont(scene: SceneTheme): string | null {
+  const [displayFont, setDisplayFont] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    const family = readThemeFont("display");
+    document.fonts
+      .load(`${scene.labelWeight} 92px ${family}`)
+      .catch((error: unknown) => {
+        console.warn(
+          "The map's label font didn't load, so labels use a fallback face:",
+          error,
+        );
+      })
+      .then(() => {
+        if (current) setDisplayFont(family);
+      });
+    return () => {
+      current = false;
+    };
+  }, [scene]);
+  return displayFont;
+}
+
 type StageProps = GalaxyViewProps & { model: GalaxyModel };
 
 /** Everything that needs the browser: it renders only after hydration. */
@@ -216,6 +246,10 @@ function GalaxyStage({
     setReconciledModel(model);
     dispatch({ type: "reconcile", model });
   }
+
+  const { theme, mode } = useProjectTheme();
+  const scene = sceneTheme(theme, mode);
+  const displayFont = useDisplayFont(scene);
 
   const [webgl] = useState(detectWebGL);
   const [contextLost, setContextLost] = useState(false);
@@ -417,19 +451,6 @@ function GalaxyStage({
     return () => clearTimeout(timer);
   }, [state.locateId]);
 
-  useEffect(() => {
-    if (!state.playing) return;
-    let frame = 0;
-    let last = performance.now();
-    const advance = (now: number) => {
-      dispatch({ type: "tick", seconds: (now - last) / 1000 });
-      last = now;
-      frame = requestAnimationFrame(advance);
-    };
-    frame = requestAnimationFrame(advance);
-    return () => cancelAnimationFrame(frame);
-  }, [state.playing]);
-
   if (!mapShown) {
     return (
       <div className="space-y-4">
@@ -458,6 +479,12 @@ function GalaxyStage({
         ? null
         : sheet.which
       : null;
+  // On a phone the legend gives way to an open drawer.
+  const showLegend =
+    state.legend &&
+    !cinema &&
+    displayFont !== null &&
+    (!mobile || mobileSheet === null);
 
   const browserPanel = (
     <GalaxyPanelFrame
@@ -510,6 +537,8 @@ function GalaxyStage({
           state={state}
           audience={audience}
           worldSlug={payload.world.slug}
+          scene={scene}
+          displayFont={displayFont}
           reducedMotion={reducedMotion}
           freeRect={freeRect}
           dispatch={dispatch}
@@ -561,13 +590,42 @@ function GalaxyStage({
       {mobileSheet && (
         <div
           data-galaxy-panel="bottom"
-          className="absolute inset-x-2 bottom-20 z-10 max-h-[50%] overflow-y-auto"
+          className="absolute inset-x-2 bottom-32 z-10 max-h-[50%] overflow-y-auto"
         >
           {mobileSheet === "browse" ? browserPanel : detailPanel}
         </div>
       )}
 
-      <GalaxyYearBar model={model} year={state.year} dispatch={dispatch} />
+      {showLegend && (
+        <div
+          className={cn(
+            "absolute z-10",
+            mobile
+              ? "right-2 bottom-32"
+              : showBrowser
+                ? "bottom-24 left-[19rem]"
+                : "bottom-24 left-2",
+          )}
+        >
+          <GalaxyLegend
+            scene={scene}
+            displayFont={displayFont}
+            mobile={mobile}
+          />
+        </div>
+      )}
+
+      <div
+        data-galaxy-panel="bottom"
+        className="absolute inset-x-0 bottom-0 z-20 border-t bg-background/85 backdrop-blur"
+      >
+        <GalaxyTimeline
+          model={model}
+          state={state}
+          dispatch={dispatch}
+          compact={mobile}
+        />
+      </div>
     </div>
   );
 }
@@ -605,49 +663,6 @@ function GalaxyPanelFrame({
   );
 }
 
-/** The story year slider along the bottom of the map. */
-function GalaxyYearBar({
-  model,
-  year,
-  dispatch,
-}: {
-  model: GalaxyModel;
-  year: number;
-  dispatch: (action: GalaxyAction) => void;
-}) {
-  const { range } = model;
-  const { calendar } = model.payload;
-  const steps = galaxySteps(model);
-  return (
-    <div
-      data-galaxy-panel="bottom"
-      className="absolute inset-x-0 bottom-0 z-20 flex items-center gap-4 border-t bg-background/85 px-4 py-3 backdrop-blur"
-    >
-      <span className="w-24 shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
-        {range ? formatEraBound(year, calendar) : "No timeline yet"}
-      </span>
-      <Slider
-        value={year}
-        min={range?.start ?? 0}
-        max={range?.end ?? 1}
-        step={steps.small}
-        largeStep={steps.large}
-        disabled={range === null}
-        onValueChange={(value) => {
-          if (typeof value === "number")
-            dispatch({ type: "setYear", year: value });
-        }}
-        thumbProps={{
-          "aria-label": "Story year",
-          getAriaValueText: (_formatted, value) =>
-            formatEraBound(value, calendar),
-        }}
-        className="pointer-coarse:py-4"
-      />
-    </div>
-  );
-}
-
 /**
  * The scene, once the layout, the theme's label font, and the scene code have
  * loaded; a loading state until then.
@@ -657,6 +672,8 @@ function GalaxyMap({
   state,
   audience,
   worldSlug,
+  scene,
+  displayFont,
   reducedMotion,
   freeRect,
   dispatch,
@@ -666,38 +683,15 @@ function GalaxyMap({
   state: GalaxyState;
   audience: GalaxyAudience;
   worldSlug: string;
+  scene: SceneTheme;
+  /** Null until the theme's display font has loaded. */
+  displayFont: string | null;
   reducedMotion: boolean;
   freeRect: GalaxySceneProps["freeRect"];
   dispatch: (action: GalaxyAction) => void;
   onContextLost: () => void;
 }) {
   const home = useGalaxyLayout(model, { audience, worldSlug });
-  const { theme, mode } = useProjectTheme();
-  const scene = sceneTheme(theme, mode);
-
-  // Fonts load with preload: false, so canvas text drawn before the face
-  // loads would use a fallback. A theme change keeps the previous family
-  // until the new one has loaded.
-  const [displayFont, setDisplayFont] = useState<string | null>(null);
-  useEffect(() => {
-    let current = true;
-    const family = readThemeFont("display");
-    document.fonts
-      .load(`${scene.labelWeight} 92px ${family}`)
-      .catch((error: unknown) => {
-        console.warn(
-          "The map's label font didn't load, so labels use a fallback face:",
-          error,
-        );
-      })
-      .then(() => {
-        if (current) setDisplayFont(family);
-      });
-    return () => {
-      current = false;
-    };
-  }, [scene]);
-
   const { focusId, depth, filters, year } = state;
   const visibleIds = useMemo(
     () =>
