@@ -5,12 +5,14 @@ import { initialOf, nodeColor, nodeShape } from "./scene-style";
 describe("nodeShape", () => {
   it("draws each type in its standard shape, and heraldic shapes for the heraldic artwork", () => {
     const types = ["CHARACTER", "LOCATION", "ORGANIZATION", "ITEM"] as const;
-    expect(types.map((t) => nodeShape("standard", t))).toEqual([
-      "circle",
-      "hex",
-      "square",
-      "diamond",
-    ]);
+    for (const artwork of ["standard", "flat", "console"] as const) {
+      expect(types.map((t) => nodeShape(artwork, t))).toEqual([
+        "circle",
+        "hex",
+        "square",
+        "diamond",
+      ]);
+    }
     expect(types.map((t) => nodeShape("heraldic", t))).toEqual([
       "seal",
       "star",

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   computeLayout,
+  focusNeighbors,
   focusTargets,
   layoutInput,
   layoutSignature,
@@ -142,6 +143,28 @@ describe("computeLayout", () => {
     expect(dist(after, "new", "luke")).toBeLessThan(
       dist(after, "new", "rebels"),
     );
+  });
+});
+
+describe("focusNeighbors", () => {
+  it("lists each connection of the focus once, in relationship order, active when any relationship with it is", () => {
+    // Luke's relationships in payload order: r1 (Anakin), r3 (Leia), r5
+    // (Anakin again), r7 (Tatooine). At 3.5, r1, r3, and r5 are active and
+    // r7 ended at 0.
+    expect([...focusNeighbors(model, "luke", 3.5)]).toEqual([
+      ["anakin", "active"],
+      ["leia", "active"],
+      ["tatooine", "inactive"],
+    ]);
+  });
+
+  it("marks a connection inactive when none of its relationships is active", () => {
+    // At -20 Luke has not been born, so nothing with him is active.
+    expect([...focusNeighbors(model, "luke", -20)]).toEqual([
+      ["anakin", "inactive"],
+      ["leia", "inactive"],
+      ["tatooine", "inactive"],
+    ]);
   });
 });
 

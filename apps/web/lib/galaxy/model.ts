@@ -30,6 +30,8 @@ export interface GalaxyModel {
   range: { start: number; end: number } | null;
   /** Each entity's life as an open-ended period from its start, so isActiveAt allocates nothing. */
   startedFrom: Map<string, Period>;
+  /** Each entity's life up to its end, or null when it has no end, so hasEndedAt allocates nothing. */
+  endedFrom: Map<string, Period | null>;
 }
 
 /** The same key for both orders of a pair of entity ids. */
@@ -130,6 +132,12 @@ export function buildGalaxyModel(payload: GalaxyPayload): GalaxyModel {
     startedFrom: new Map(
       payload.entities.map((e) => [e.id, { start: e.life.start, end: null }]),
     ),
+    endedFrom: new Map(
+      payload.entities.map((e) => [
+        e.id,
+        e.life.end === null ? null : { start: null, end: e.life.end },
+      ]),
+    ),
   };
 }
 
@@ -138,11 +146,24 @@ export function existsAt(entity: GalaxyEntity, at: number): boolean {
   return holdsAt(entity.life, at);
 }
 
-export function hasEndedAt(entity: GalaxyEntity, at: number): boolean {
-  return (
-    entity.life.end !== null &&
-    !holdsAt({ start: null, end: entity.life.end }, at)
-  );
+/** Whether an entity's life has started at the slider year; one with no start always has. */
+export function hasStartedAt(
+  model: GalaxyModel,
+  entityId: string,
+  at: number,
+): boolean {
+  const started = model.startedFrom.get(entityId);
+  return started === undefined || holdsAt(started, at);
+}
+
+/** Whether an entity's life has ended before the slider year; one with no end never has. */
+export function hasEndedAt(
+  model: GalaxyModel,
+  entityId: string,
+  at: number,
+): boolean {
+  const ended = model.endedFrom.get(entityId);
+  return ended != null && !holdsAt(ended, at);
 }
 
 /**

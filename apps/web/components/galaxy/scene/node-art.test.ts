@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { API_URL } from "@/lib/api";
-import { portraitCrossOrigin, squareCrop } from "./node-art";
+import { sceneTheme } from "@/lib/themes/scene";
+import {
+  nodeArtKey,
+  portraitCrossOrigin,
+  ringSpin,
+  squareCrop,
+} from "./node-art";
 
 describe("squareCrop", () => {
   it("takes the centred square of a landscape image when it has no crop", () => {
@@ -31,5 +37,47 @@ describe("portraitCrossOrigin", () => {
       portraitCrossOrigin(`${API_URL}/images/abc?w=160`),
       portraitCrossOrigin("https://example.com/vader.png"),
     ]).toEqual(["use-credentials", "anonymous"]);
+  });
+});
+
+describe("ringSpin", () => {
+  it("turns the reticle only for the console artwork, the hover ring the other way", () => {
+    expect(
+      (["standard", "flat", "heraldic", "console"] as const).map(ringSpin),
+    ).toEqual([
+      { focus: 0, hover: 0 },
+      { focus: 0, hover: 0 },
+      { focus: 0, hover: 0 },
+      { focus: 0.6, hover: -1 },
+    ]);
+  });
+});
+
+describe("nodeArtKey", () => {
+  const font = { family: "Sora", weight: 600 };
+  const flat = sceneTheme("flat", "light");
+  const luke = {
+    name: "Luke Skywalker",
+    shape: "circle",
+    color: "#2e60ee",
+  } as const;
+
+  it("gives nodes drawn alike the same key, so they share one texture", () => {
+    expect(nodeArtKey(flat, font, luke)).toBe(
+      nodeArtKey(flat, font, { ...luke, name: "Lando Calrissian" }),
+    );
+  });
+
+  it("gives a different key when the initial, shape, color, font, or artwork differs", () => {
+    const keys = [
+      nodeArtKey(flat, font, luke),
+      nodeArtKey(flat, font, { ...luke, name: "Han Solo" }),
+      nodeArtKey(flat, font, { ...luke, shape: "hex" }),
+      nodeArtKey(flat, font, { ...luke, color: "#0f9d76" }),
+      nodeArtKey(flat, { family: "Onest", weight: 600 }, luke),
+      nodeArtKey(sceneTheme("console", "dark"), font, luke),
+      nodeArtKey(sceneTheme("flat", "dark"), font, luke),
+    ];
+    expect(new Set(keys).size).toBe(keys.length);
   });
 });

@@ -10,15 +10,14 @@ import {
   SpriteMaterial,
   type Texture,
 } from "three";
-import { holdsAt } from "@loreum/references";
 import type { GalaxyEntity } from "@loreum/types";
-import { focusTargets, type Vec3 } from "@/lib/galaxy/layout";
 import {
-  hasEndedAt,
-  isActiveAt,
-  otherEnd,
-  type GalaxyModel,
-} from "@/lib/galaxy/model";
+  focusNeighbors,
+  focusTargets,
+  type FocusNeighbor,
+  type Vec3,
+} from "@/lib/galaxy/layout";
+import { hasEndedAt, hasStartedAt, type GalaxyModel } from "@/lib/galaxy/model";
 import { nodeColor, nodeShape } from "@/lib/galaxy/scene-style";
 import type { SceneTheme } from "@/lib/themes/scene";
 import {
@@ -27,7 +26,6 @@ import {
   nodeBaseSize,
   nodeOpacityTarget,
   nodeScale,
-  type Neighbor,
   type NodeOpacityInput,
 } from "./frame-rules";
 import {
@@ -35,6 +33,8 @@ import {
   drawRing,
   greyscale,
   loadPortrait,
+  nodeArtKey,
+  ringSpin,
   type NodeArtFont,
 } from "./node-art";
 import type { NodeRuntime, SceneRuntime } from "./scene-runtime";
@@ -54,16 +54,27 @@ export interface NodeSpritesProps {
   runtime: SceneRuntime;
 }
 
+/**
+ * A node drawing and, once an entity using it has ended, its grey copy.
+ * Drawings without a portrait are shared by every node that looks the same;
+ * a portrait drawing belongs to one node.
+ */
+interface NodeArt {
+  /** The nodeArtKey it is shared under, or null for a portrait drawing. */
+  key: string | null;
+  live: Texture;
+  liveCanvas: HTMLCanvasElement;
+  dead: Texture | null;
+  /** How many nodes use it; its textures are disposed when none do. */
+  users: number;
+}
+
 /** The node runtime plus what only this component needs to manage its textures. */
 interface OwnedNode extends NodeRuntime {
   entity: GalaxyEntity;
-  live: Texture;
-  /** Kept only for entities that can end, to draw their grey texture on first death. */
-  liveCanvas: HTMLCanvasElement | null;
-  /** Created the first time the entity is shown as ended. */
-  dead: Texture | null;
+  art: NodeArt;
   showingDead: boolean;
-  /** The theme and font the textures were drawn with. */
+  /** The theme and font the art was drawn with. */
   drawnWith: { scene: SceneTheme; font: string };
 }
 
@@ -74,10 +85,10 @@ interface FocusFrame {
   home: Map<string, Vec3>;
   basisVersion: number;
   year: number;
-  /** Which of the focus's relationships are active, one character each. */
+  /** The neighbour kinds in order, to tell when the rings change. */
   pattern: string;
   targets: Map<string, Vec3>;
-  neighbors: Map<string, Exclude<Neighbor, null>>;
+  neighbors: Map<string, FocusNeighbor>;
 }
 
 const NODE_TEXTURE_SIZE = 160;
@@ -121,34 +132,67 @@ export function NodeSprites(props: NodeSpritesProps) {
     hovered: false,
   });
 
-  // Draws (or redraws) a node's live texture with the current theme, font,
-  // and whatever portrait has loaded, disposing the textures it replaces.
-  const draw = useRef((node: OwnedNode) => {
+  const sharedArt = useRef(new Map<string, NodeArt>());
+
+  // The art for an entity with the current theme, font, and whatever
+  // portrait has loaded: the shared drawing when one looks the same, or a
+  // new drawing. The caller releases it with releaseArt.
+  const acquireArt = useRef((entity: GalaxyEntity): NodeArt => {
     const { scene: theme, displayFont: family } = latest.current;
-    const url = node.entity.imageUrl;
+    const url = entity.imageUrl;
     const portrait = url ? (loadedPortraits.current.get(url) ?? null) : null;
+    const font = artFont(theme, family);
+    const look = {
+      name: entity.name,
+      shape: nodeShape(theme.nodeArtwork, entity.type),
+      color: nodeColor(theme, entity),
+    };
+    const key = portrait ? null : nodeArtKey(theme, font, look);
+    const shared = key === null ? undefined : sharedArt.current.get(key);
+    if (shared) {
+      shared.users++;
+      return shared;
+    }
     const canvas = drawNode(
       theme,
-      artFont(theme, family),
-      {
-        name: node.entity.name,
-        shape: nodeShape(theme.nodeArtwork, node.entity.type),
-        color: nodeColor(theme, node.entity),
-      },
+      font,
+      look,
       portrait,
-      node.entity.imageCrop,
+      entity.imageCrop,
       NODE_TEXTURE_SIZE,
     );
-    const live = canvasTexture(canvas);
-    node.live.dispose();
-    node.dead?.dispose();
-    node.live = live;
-    node.dead = null;
-    node.liveCanvas = node.entity.life.end !== null ? canvas : null;
+    const art: NodeArt = {
+      key,
+      live: canvasTexture(canvas),
+      liveCanvas: canvas,
+      dead: null,
+      users: 1,
+    };
+    if (key !== null) sharedArt.current.set(key, art);
+    return art;
+  });
+
+  const releaseArt = useRef((art: NodeArt) => {
+    art.users--;
+    if (art.users > 0) return;
+    art.live.dispose();
+    art.dead?.dispose();
+    if (art.key !== null) sharedArt.current.delete(art.key);
+  });
+
+  // Gives a node its art for the current theme, font, and portrait,
+  // releasing the art it had.
+  const draw = useRef((node: OwnedNode) => {
+    const previous = node.art;
+    node.art = acquireArt.current(node.entity);
+    releaseArt.current(previous);
     node.showingDead = false;
-    node.material.map = live;
+    node.material.map = node.art.live;
     node.material.needsUpdate = true;
-    node.drawnWith = { scene: theme, font: family };
+    node.drawnWith = {
+      scene: latest.current.scene,
+      font: latest.current.displayFont,
+    };
   });
 
   const requestPortrait = useRef((url: string) => {
@@ -185,8 +229,7 @@ export function NodeSprites(props: NodeSpritesProps) {
             entity.itemType?.color !== node.entity.itemType?.color ||
             entity.imageUrl !== node.entity.imageUrl ||
             entity.imageCrop?.x !== node.entity.imageCrop?.x ||
-            entity.imageCrop?.y !== node.entity.imageCrop?.y ||
-            entity.life.end !== node.entity.life.end;
+            entity.imageCrop?.y !== node.entity.imageCrop?.y;
           node.entity = entity;
           if (entity.imageUrl) requestPortrait.current(entity.imageUrl);
           if (artChanged) draw.current(node);
@@ -196,15 +239,16 @@ export function NodeSprites(props: NodeSpritesProps) {
       }
       group.remove(node.sprite);
       node.material.dispose();
-      node.live.dispose();
-      node.dead?.dispose();
+      releaseArt.current(node.art);
       owned.current.delete(id);
       runtime.nodes.delete(id);
     }
     for (const id of wanted) {
       if (owned.current.has(id)) continue;
       const entity = model.byId.get(id)!;
+      const art = acquireArt.current(entity);
       const material = new SpriteMaterial({
+        map: art.live,
         transparent: true,
         depthWrite: false,
         opacity: 0,
@@ -224,14 +268,13 @@ export function NodeSprites(props: NodeSpritesProps) {
         life: 1,
         hover: 0,
         entity,
-        // Replaced by draw() straight away; an empty texture keeps the type simple.
-        live: new CanvasTexture(document.createElement("canvas")),
-        liveCanvas: null,
-        dead: null,
+        art,
         showingDead: false,
-        drawnWith: { scene: latest.current.scene, font: "" },
+        drawnWith: {
+          scene: latest.current.scene,
+          font: latest.current.displayFont,
+        },
       };
-      draw.current(node);
       if (entity.imageUrl) requestPortrait.current(entity.imageUrl);
       owned.current.set(id, node);
       runtime.nodes.set(id, node);
@@ -256,12 +299,12 @@ export function NodeSprites(props: NodeSpritesProps) {
   useEffect(() => {
     const nodes = owned.current;
     const shared = runtime.nodes;
+    const release = releaseArt.current;
     return () => {
       for (const node of nodes.values()) {
         node.sprite.removeFromParent();
         node.material.dispose();
-        node.live.dispose();
-        node.dead?.dispose();
+        release(node.art);
       }
       nodes.clear();
       shared.clear();
@@ -322,9 +365,11 @@ export function NodeSprites(props: NodeSpritesProps) {
 }
 
 /**
- * The focus frame for the current focus, reusing the last one while the
- * focus, homes, ring basis, and the focus's active connections are unchanged.
- * Null when nothing is focused, so every node heads home.
+ * The focus frame for the current focus. It is recomputed only when the
+ * focus, model, homes, ring basis, or year changes, and while the year
+ * changes (the slider playing) the targets are kept unless one of the
+ * focus's connections becomes active or inactive. Null when nothing is
+ * focused, so every node heads home.
  */
 function currentFocusFrame(
   cache: { current: FocusFrame | null },
@@ -347,22 +392,11 @@ function currentFocusFrame(
     cached.basisVersion === runtime.basisVersion;
   if (sameFocus && cached.year === year) return cached;
 
-  // While the slider plays, the year changes every frame but the ring only
-  // changes when one of the focus's connections starts or ends.
-  let pattern = "";
-  for (const rel of model.relationshipsOf.get(focusId) ?? []) {
-    pattern += isActiveAt(model, rel, year) ? "1" : "0";
-  }
+  const neighbors = focusNeighbors(model, focusId, year);
+  const pattern = [...neighbors.values()].join(",");
   if (sameFocus && cached.pattern === pattern) {
     cached.year = year;
     return cached;
-  }
-
-  const neighbors = new Map<string, Exclude<Neighbor, null>>();
-  for (const rel of model.relationshipsOf.get(focusId) ?? []) {
-    const other = otherEnd(rel, focusId);
-    if (other === focusId || neighbors.get(other) === "active") continue;
-    neighbors.set(other, isActiveAt(model, rel, year) ? "active" : "inactive");
   }
   const frame: FocusFrame = {
     focusId,
@@ -371,7 +405,7 @@ function currentFocusFrame(
     basisVersion: runtime.basisVersion,
     year,
     pattern,
-    targets: focusTargets(model, home, focusId, year, runtime.basis),
+    targets: focusTargets(model, home, focusId, year, runtime.basis, neighbors),
     neighbors,
   };
   cache.current = frame;
@@ -411,24 +445,24 @@ function stepNodes(
       p.z += (target[2] - p.z) * positionStep;
     }
     const isFocus = id === focusId;
-    const startedFrom = model.startedFrom.get(id);
-    input.started = startedFrom ? holdsAt(startedFrom, year) : true;
+    input.started = hasStartedAt(model, id, year);
     input.isFocus = isFocus;
     input.focused = focusId !== null;
     input.neighbor = frame?.neighbors.get(id) ?? null;
     input.matches = matchIds === null || matchIds.has(id);
     input.hovered = id === hovered;
     node.opacity += (nodeOpacityTarget(input) - node.opacity) * opacityStep;
-    const ended = hasEndedAt(node.entity, year);
+    const ended = hasEndedAt(model, id, year);
     node.life += ((ended ? 0 : 1) - node.life) * lifeStep;
     node.hover += ((id === hovered ? 1 : 0) - node.hover) * hoverStep;
 
     const showDead = node.life < 0.5;
     if (showDead !== node.showingDead) {
-      if (showDead && !node.dead && node.liveCanvas) {
-        node.dead = canvasTexture(greyscale(node.liveCanvas));
+      if (showDead && !node.art.dead) {
+        node.art.dead = canvasTexture(greyscale(node.art.liveCanvas));
       }
-      node.material.map = showDead && node.dead ? node.dead : node.live;
+      node.material.map =
+        showDead && node.art.dead ? node.art.dead : node.art.live;
       node.material.needsUpdate = true;
       node.showingDead = showDead;
     }
@@ -448,8 +482,10 @@ function stepRings(
   props: NodeSpritesProps,
   elapsed: number,
 ): void {
-  const { focusId, hoverId, locateId, reducedMotion } = props;
+  const { focusId, hoverId, locateId, reducedMotion, scene } = props;
   const hovered = locateId ?? hoverId;
+  const spin = ringSpin(scene.nodeArtwork);
+  const turned = reducedMotion ? 0 : elapsed;
   const focusNode = focusId === null ? undefined : nodes.get(focusId);
   if (focusRing) {
     focusRing.visible = focusNode !== undefined;
@@ -458,6 +494,7 @@ function stepRings(
       focusRing.position.copy(focusNode.sprite.position);
       focusRing.scale.setScalar(focusNode.sprite.scale.x * (1.32 + pulse));
       focusRing.material.opacity = 0.95;
+      focusRing.material.rotation = turned * spin.focus;
     }
   }
   const hoverNode =
@@ -468,6 +505,7 @@ function stepRings(
       hoverRing.position.copy(hoverNode.sprite.position);
       hoverRing.scale.setScalar(hoverNode.sprite.scale.x * 1.3);
       hoverRing.material.opacity = 0.55 * hoverNode.hover;
+      hoverRing.material.rotation = turned * spin.hover;
     }
   }
 }

@@ -3,14 +3,7 @@
 import { OrbitControls } from "@react-three/drei";
 import { useFrame, useThree, type RootState } from "@react-three/fiber";
 import { useEffect, useLayoutEffect, useRef, type ComponentRef } from "react";
-import {
-  FogExp2,
-  PerspectiveCamera,
-  Raycaster,
-  Vector2,
-  Vector3,
-  type Sprite,
-} from "three";
+import { FogExp2, PerspectiveCamera, Vector3 } from "three";
 import {
   EASE,
   easeFactor,
@@ -18,6 +11,8 @@ import {
   flightEase,
   frameDistance,
   isTap,
+  pickNearest,
+  type PickCandidate,
   viewOffsetTarget,
 } from "./frame-rules";
 import type { SceneRuntime } from "./scene-runtime";
@@ -179,29 +174,54 @@ export function CameraRig(props: CameraRigProps) {
   useEffect(() => {
     const { gl } = get();
     const canvas = gl.domElement;
-    const raycaster = new Raycaster();
-    const pointer = new Vector2();
+    // Reused on every pointer event, so hovering allocates nothing.
+    const candidates: PickCandidate[] = [];
+    const centre = new Vector3();
+    const rim = new Vector3();
+    const right = new Vector3();
     const pressed = new Map<number, { x: number; y: number }>();
     let gesturePointers = 0;
     let hovered: string | null = null;
 
+    // The entity under the pointer, by each node's projected centre and
+    // drawn radius on screen (pickNearest gives small nodes a fingertip's
+    // reach).
     const entityAt = (event: PointerEvent): string | null => {
       const rect = canvas.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) return null;
-      pointer.set(
-        ((event.clientX - rect.left) / rect.width) * 2 - 1,
-        -((event.clientY - rect.top) / rect.height) * 2 + 1,
-      );
-      raycaster.setFromCamera(pointer, get().camera);
-      const candidates: Sprite[] = [];
-      for (const node of runtime.nodes.values()) {
-        if (node.sprite.visible && node.opacity > PICKABLE_OPACITY) {
-          candidates.push(node.sprite);
-        }
+      const camera = get().camera;
+      right.setFromMatrixColumn(camera.matrixWorld, 0);
+      const toScreenX = (ndc: number) => ((ndc + 1) / 2) * rect.width;
+      const toScreenY = (ndc: number) => ((1 - ndc) / 2) * rect.height;
+      let count = 0;
+      for (const [id, node] of runtime.nodes) {
+        if (!node.sprite.visible || node.opacity <= PICKABLE_OPACITY) continue;
+        centre.copy(node.sprite.position).project(camera);
+        // Behind the camera or past the far plane.
+        if (centre.z < -1 || centre.z > 1) continue;
+        rim
+          .copy(right)
+          .multiplyScalar(node.sprite.scale.x / 2)
+          .add(node.sprite.position)
+          .project(camera);
+        const x = toScreenX(centre.x);
+        const y = toScreenY(centre.y);
+        const candidate = (candidates[count] ??= { id, x, y, radius: 0 });
+        candidate.id = id;
+        candidate.x = x;
+        candidate.y = y;
+        candidate.radius = Math.hypot(
+          toScreenX(rim.x) - x,
+          toScreenY(rim.y) - y,
+        );
+        count++;
       }
-      const hit = raycaster.intersectObjects(candidates, false)[0];
-      const id: unknown = hit?.object.userData.entityId;
-      return typeof id === "string" ? id : null;
+      return pickNearest(
+        event.clientX - rect.left,
+        event.clientY - rect.top,
+        candidates,
+        count,
+      );
     };
     const setHovered = (id: string | null) => {
       if (id === hovered) return;
@@ -235,12 +255,16 @@ export function CameraRig(props: CameraRigProps) {
     canvas.addEventListener("pointerdown", onDown);
     canvas.addEventListener("pointerup", onUp);
     canvas.addEventListener("pointercancel", onCancel);
+    // A pointer whose capture is lost may never send pointerup; forgetting it
+    // keeps it from turning the next tap into a "pinch".
+    canvas.addEventListener("lostpointercapture", onCancel);
     canvas.addEventListener("pointermove", onMove);
     canvas.addEventListener("pointerleave", onLeave);
     return () => {
       canvas.removeEventListener("pointerdown", onDown);
       canvas.removeEventListener("pointerup", onUp);
       canvas.removeEventListener("pointercancel", onCancel);
+      canvas.removeEventListener("lostpointercapture", onCancel);
       canvas.removeEventListener("pointermove", onMove);
       canvas.removeEventListener("pointerleave", onLeave);
       canvas.style.cursor = "";

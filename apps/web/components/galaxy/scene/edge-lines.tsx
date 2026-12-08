@@ -41,6 +41,8 @@ type FatLine = ComponentRef<typeof Line>;
 /** Straight segments per curve, from the prototype's `bez` sampling. */
 const SEGMENTS = 12;
 const HIDDEN_OPACITY = 0.005;
+// Highlight lines at least this opaque are drawn fully opaque.
+const SOLID_OPACITY = 0.9;
 // drei's Line builds its geometry from these once; the frame loop then
 // rewrites the buffer in place. One shared array serves every highlight line.
 const HIGHLIGHT_POINTS: [number, number, number][] = Array.from(
@@ -58,9 +60,11 @@ function segmentBuffer(line: FatLine, name: string) {
 
 /**
  * Relationship lines, one curve per connected pair. Pairs that include the
- * focused or hovered entity are drawn as wide lines in the signal color; all
- * other pairs share one segments object whose buffers are rewritten each
- * frame, with each pair's opacity in its vertex colors.
+ * focused or hovered entity are drawn as wide lines, in the signal color
+ * except for a hovered entity's other connections while something is
+ * focused, which keep the edge color. All other pairs share one segments
+ * object whose buffers are rewritten each frame, with each pair's opacity in
+ * its vertex colors.
  */
 export function EdgeLines(props: EdgeLinesProps) {
   const { model, focusId, hoverId, locateId, scene, runtime } = props;
@@ -136,6 +140,13 @@ export function EdgeLines(props: EdgeLinesProps) {
 
   const background = useRef<FatLine>(null);
   const point = useMemo(() => new Float32Array(6), []);
+  const highlightColors = useMemo(
+    () => ({
+      signal: new Color(scene.signal),
+      edge: new Color(scene.edge.color),
+    }),
+    [scene],
+  );
 
   useFrame((_, delta) => {
     const {
@@ -197,8 +208,25 @@ export function EdgeLines(props: EdgeLinesProps) {
         const line = highlightLines.current.get(i);
         if (!line) continue;
         line.visible = op > HIDDEN_OPACITY;
-        line.material.opacity = op;
         if (!line.visible) continue;
+        // Nearly opaque lines are drawn opaque: blending a translucent line
+        // doubles up where its round segment caps overlap, beading the joints.
+        const material = line.material;
+        const solid = op >= SOLID_OPACITY;
+        // Depth writes stay off, so the node sprites still draw over the line ends.
+        if (material.transparent === solid) {
+          material.transparent = !solid;
+          material.needsUpdate = true;
+        }
+        material.opacity = solid ? 1 : op;
+        // The focus's connections are in the signal color; while something
+        // is focused, the hovered entity's other connections keep the edge
+        // color at the focus width.
+        material.color.copy(
+          mine || focus === null
+            ? highlightColors.signal
+            : highlightColors.edge,
+        );
         const array = segmentBuffer(line, "instanceStart");
         writeCurve(pa, pb, array.array as Float32Array, 0, point);
         array.needsUpdate = true;
@@ -237,8 +265,8 @@ export function EdgeLines(props: EdgeLinesProps) {
     scene.edge.blending === "additive" ? AdditiveBlending : NormalBlending;
 
   // drei's Line applies its props to the line and to its material alike, so
-  // visibility is set only from the frame loop: a `visible` prop would also
-  // hide the material for good.
+  // visibility (and, for highlight lines, transparency) is set only from the
+  // frame loop: a `visible` prop would also hide the material for good.
   return (
     <group>
       {pairs.length > 0 && (
@@ -264,13 +292,10 @@ export function EdgeLines(props: EdgeLinesProps) {
             else highlightLines.current.delete(index);
           }}
           points={HIGHLIGHT_POINTS}
-          color={scene.signal}
           lineWidth={scene.edge.focusWidth}
-          transparent
           opacity={0}
           depthWrite={false}
           fog
-          blending={blending}
           frustumCulled={false}
           renderOrder={1}
         />

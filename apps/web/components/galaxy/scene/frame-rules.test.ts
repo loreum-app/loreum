@@ -9,6 +9,8 @@ import {
   nodeBaseSize,
   nodeOpacityTarget,
   nodeScale,
+  pickNearest,
+  type PickCandidate,
   viewOffsetTarget,
   type NodeOpacityInput,
 } from "./frame-rules";
@@ -203,5 +205,54 @@ describe("isTap", () => {
       isTap({ x: 0, y: 0 }, { x: 6, y: 0 }),
       isTap({ x: 0, y: 0 }, { x: 5, y: 4 }),
     ]).toEqual([true, false]);
+  });
+});
+
+describe("pickNearest", () => {
+  const node = (
+    id: string,
+    x: number,
+    y: number,
+    radius: number,
+  ): PickCandidate => ({
+    id,
+    x,
+    y,
+    radius,
+  });
+
+  it("picks a node drawn smaller than a fingertip from up to 22 px away", () => {
+    expect(pickNearest(100, 100, [node("tiny", 121, 100, 4)], 1)).toBe("tiny");
+    expect(pickNearest(100, 100, [node("tiny", 123, 100, 4)], 1)).toBeNull();
+  });
+
+  it("picks anywhere inside a node drawn larger than 22 px", () => {
+    expect(pickNearest(100, 100, [node("big", 139, 100, 40)], 1)).toBe("big");
+  });
+
+  it("picks the node whose centre is nearest when several are in reach", () => {
+    expect(
+      pickNearest(
+        100,
+        100,
+        [
+          node("far", 115, 100, 6),
+          node("near", 92, 104, 6),
+          node("out", 200, 200, 6),
+        ],
+        3,
+      ),
+    ).toBe("near");
+  });
+
+  it("ignores pooled candidates past the count", () => {
+    expect(
+      pickNearest(
+        100,
+        100,
+        [node("a", 150, 100, 4), node("stale", 100, 100, 4)],
+        1,
+      ),
+    ).toBeNull();
   });
 });

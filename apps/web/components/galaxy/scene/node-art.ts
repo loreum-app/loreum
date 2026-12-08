@@ -11,9 +11,9 @@ import type { SceneTheme } from "@/lib/themes/scene";
  * the scene's lazily loaded chunk.
  *
  * The drawing is laid out on a 256-unit square and scaled to the requested
- * size. Every color comes from the SceneTheme and the node, and the artwork
- * set (`scene.nodeArtwork`) chooses between the two drawing styles, so no
- * code here branches on a theme name.
+ * size. Every color comes from the SceneTheme and the node, and
+ * `scene.nodeArtwork` chooses the drawing style, so no code here branches on
+ * a theme name.
  */
 
 export interface NodeArtFont {
@@ -200,9 +200,60 @@ export function drawNode(
   const { canvas, ctx } = newCanvas(size);
   ctx.scale(size / DESIGN_SIZE, size / DESIGN_SIZE);
   const art: NodeArtContext = { ctx, scene, font, node, image, crop };
-  if (scene.nodeArtwork === "heraldic") drawHeraldic(art);
-  else drawStandard(art);
+  switch (scene.nodeArtwork) {
+    case "standard":
+      drawStandard(art);
+      break;
+    case "flat":
+      drawFlat(art);
+      break;
+    case "console":
+      drawConsole(art);
+      break;
+    case "heraldic":
+      drawHeraldic(art);
+      break;
+  }
   return canvas;
+}
+
+/**
+ * Identifies a node drawing without a portrait: nodes with the same key look
+ * the same, so the scene draws one texture for all of them. It covers every
+ * SceneTheme value and node field drawNode reads.
+ */
+export function nodeArtKey(
+  scene: SceneTheme,
+  font: NodeArtFont,
+  node: NodeArtNode,
+): string {
+  return JSON.stringify([
+    scene.nodeArtwork,
+    scene.node.card,
+    scene.node.ink,
+    font.family,
+    font.weight,
+    node.shape,
+    node.color,
+    initialOf(node.name),
+  ]);
+}
+
+export interface RingSpin {
+  readonly focus: number;
+  readonly hover: number;
+}
+
+// Shared constants, so the scene reads them every frame without allocating.
+const NO_SPIN: RingSpin = { focus: 0, hover: 0 };
+const RETICLE_SPIN: RingSpin = { focus: 0.6, hover: -1 };
+
+/**
+ * How fast the focus and hover rings turn, in radians per second. Only the
+ * console reticle turns, the hover ring against the focus ring.
+ */
+export function ringSpin(artwork: SceneTheme["nodeArtwork"]): RingSpin {
+  return artwork === "console" ? RETICLE_SPIN : NO_SPIN;
 }
 
 interface NodeArtContext {
@@ -247,7 +298,7 @@ function drawPortrait({ ctx, image, crop }: NodeArtContext, r: number): void {
   );
 }
 
-/** A card in the theme's card color, ringed in the node's color, glowing on dark cards. */
+/** A card in the theme's card color, ringed in the node's color, glowing on a dark card. */
 function drawStandard(art: NodeArtContext): void {
   const { ctx, scene, node, image } = art;
   ctx.save();
@@ -278,6 +329,78 @@ function drawStandard(art: NodeArtContext): void {
   ctx.lineWidth = 8;
   ctx.strokeStyle = node.color;
   ctx.stroke();
+}
+
+/** A solid shape in the node's color, outlined in the card color, with a white initial. */
+function drawFlat(art: NodeArtContext): void {
+  const { ctx, scene, node, image } = art;
+  shapePath(ctx, node.shape, CENTRE, CENTRE, RADIUS);
+  ctx.fillStyle = node.color;
+  ctx.fill();
+  if (image) {
+    ctx.save();
+    shapePath(ctx, node.shape, CENTRE, CENTRE, RADIUS - 16);
+    ctx.clip();
+    drawPortrait(art, RADIUS - 16);
+    ctx.restore();
+  } else {
+    drawInitial(art, "#ffffff", 88, 6);
+  }
+  shapePath(ctx, node.shape, CENTRE, CENTRE, RADIUS);
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = scene.node.card;
+  ctx.stroke();
+}
+
+/**
+ * A dark plate outlined in the node's color with four corner ticks; a
+ * portrait is shown in grey, tinted with the node's color, under scan lines.
+ */
+function drawConsole(art: NodeArtContext): void {
+  const { ctx, scene, node, image } = art;
+  shapePath(ctx, node.shape, CENTRE, CENTRE, RADIUS);
+  ctx.fillStyle = rgba(scene.node.card, 0.92);
+  ctx.fill();
+  if (image) {
+    ctx.save();
+    shapePath(ctx, node.shape, CENTRE, CENTRE, RADIUS - 16);
+    ctx.clip();
+    ctx.filter = "grayscale(1) contrast(1.25) brightness(1.7)";
+    drawPortrait(art, RADIUS);
+    ctx.filter = "none";
+    ctx.globalCompositeOperation = "multiply";
+    ctx.fillStyle = node.color;
+    ctx.fillRect(0, 0, DESIGN_SIZE, DESIGN_SIZE);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = "rgb(0 0 0 / 0.22)";
+    for (let y = 0; y < DESIGN_SIZE; y += 5) ctx.fillRect(0, y, DESIGN_SIZE, 2);
+    ctx.restore();
+  } else {
+    drawInitial(art, node.color, 76, 6);
+  }
+  shapePath(ctx, node.shape, CENTRE, CENTRE, RADIUS);
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = node.color;
+  ctx.stroke();
+  shapePath(ctx, node.shape, CENTRE, CENTRE, RADIUS - 12);
+  ctx.lineWidth = 1.5;
+  ctx.globalAlpha = 0.5;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  ctx.lineWidth = 5;
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2 + Math.PI / 4;
+    ctx.beginPath();
+    ctx.moveTo(
+      CENTRE + Math.cos(a) * (RADIUS + 8),
+      CENTRE + Math.sin(a) * (RADIUS + 8),
+    );
+    ctx.lineTo(
+      CENTRE + Math.cos(a) * (RADIUS + 24),
+      CENTRE + Math.sin(a) * (RADIUS + 24),
+    );
+    ctx.stroke();
+  }
 }
 
 /** Wax seals for characters and inked parchment charges for the other shapes. */
@@ -387,7 +510,9 @@ function drawHeraldic(art: NodeArtContext): void {
 /**
  * The marker drawn around the focused or hovered entity, in the theme's
  * signal color: corner brackets around a faint circle for the standard
- * artwork, and a hand-inked double ring for the heraldic one.
+ * artwork, a thick ring for flat, a segmented reticle with four pointers for
+ * console (the scene turns it, see ringSpin), and a hand-inked double ring
+ * for heraldic.
  */
 export function drawRing(scene: SceneTheme): HTMLCanvasElement {
   const { canvas, ctx } = newCanvas(DESIGN_SIZE);
@@ -410,6 +535,41 @@ export function drawRing(scene: SceneTheme): HTMLCanvasElement {
         Math.PI * 2 + 0.05,
       );
       ctx.stroke();
+    }
+    return canvas;
+  }
+  if (scene.nodeArtwork === "flat") {
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.arc(CENTRE, CENTRE, 112, 0, Math.PI * 2);
+    ctx.stroke();
+    return canvas;
+  }
+  if (scene.nodeArtwork === "console") {
+    ctx.lineWidth = 6;
+    for (let i = 0; i < 8; i++) {
+      ctx.beginPath();
+      ctx.arc(
+        CENTRE,
+        CENTRE,
+        112,
+        (i / 8) * Math.PI * 2 + 0.08,
+        ((i + 1) / 8) * Math.PI * 2 - 0.08,
+      );
+      ctx.stroke();
+    }
+    ctx.fillStyle = scene.signal;
+    for (let i = 0; i < 4; i++) {
+      ctx.save();
+      ctx.translate(CENTRE, CENTRE);
+      ctx.rotate((i * Math.PI) / 2);
+      ctx.beginPath();
+      ctx.moveTo(0, -100);
+      ctx.lineTo(-8, -122);
+      ctx.lineTo(8, -122);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
     }
     return canvas;
   }

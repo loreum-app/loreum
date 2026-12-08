@@ -346,12 +346,35 @@ function combine(basis: RingBasis, r: number, u: number, b: number): Vec3 {
   ];
 }
 
+/** How an entity connected to the focus relates to it at the slider year. */
+export type FocusNeighbor = "active" | "inactive";
+
+/**
+ * Every entity connected to the focus, once each in relationship order,
+ * "active" when any of its relationships with the focus is active at the
+ * slider year. Self-relationships are left out.
+ */
+export function focusNeighbors(
+  model: GalaxyModel,
+  focusId: string,
+  at: number,
+): Map<string, FocusNeighbor> {
+  const neighbors = new Map<string, FocusNeighbor>();
+  for (const rel of model.relationshipsOf.get(focusId) ?? []) {
+    const other = otherEnd(rel, focusId);
+    if (other === focusId || neighbors.get(other) === "active") continue;
+    neighbors.set(other, isActiveAt(model, rel, at) ? "active" : "inactive");
+  }
+  return neighbors;
+}
+
 /**
  * Where each entity moves while one is focused: the focus at the origin, its
  * connections on two rings in the plane of the basis (active ones at the
  * slider year on the inner ring), and every other entity pushed out along
  * its direction from the focus and back from the camera. With no focus, or
- * a focus that has no position, every entity stays at home.
+ * a focus that has no position, every entity stays at home. `neighbors`,
+ * when given, is focusNeighbors(model, focusId, at) already computed.
  */
 export function focusTargets(
   model: GalaxyModel,
@@ -359,24 +382,21 @@ export function focusTargets(
   focusId: string | null,
   at: number,
   basis: RingBasis,
+  neighbors: Map<string, FocusNeighbor> | null = null,
 ): Map<string, Vec3> {
   const focusHome = focusId === null ? undefined : home.get(focusId);
   if (focusId === null || focusHome === undefined) return new Map(home);
 
-  // Each connected entity once, in relationship order; active when any of
-  // its relationships with the focus is active at the slider year.
-  const ring = new Map<string, boolean>();
-  for (const rel of model.relationshipsOf.get(focusId) ?? []) {
-    const other = otherEnd(rel, focusId);
-    if (other === focusId || !home.has(other)) continue;
-    ring.set(other, ring.get(other) === true || isActiveAt(model, rel, at));
-  }
-  const activeRing = [...ring].filter(([, active]) => active);
-  const inactiveRing = [...ring].filter(([, active]) => !active);
+  // Connections without a position (outside the layout) stay off the rings.
+  const ring = [...(neighbors ?? focusNeighbors(model, focusId, at))].filter(
+    ([id]) => home.has(id),
+  );
+  const activeRing = ring.filter(([, kind]) => kind === "active");
+  const inactiveRing = ring.filter(([, kind]) => kind === "inactive");
 
   const targets = new Map<string, Vec3>([[focusId, [0, 0, 0]]]);
   const placeRing = (
-    members: [string, boolean][],
+    members: [string, FocusNeighbor][],
     radius: number,
     offset: number,
   ) => {

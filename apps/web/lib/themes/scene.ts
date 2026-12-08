@@ -43,8 +43,13 @@ export interface SceneTheme {
   readonly extras: readonly SceneExtra[];
   /** Node and edge label weight; the family is the theme's display font (readThemeFont("display")). */
   readonly labelWeight: 600 | 700;
-  /** Which node artwork set to draw: "heraldic" uses seal/star/shield/diamond. */
-  readonly nodeArtwork: "standard" | "heraldic";
+  /**
+   * Which node artwork to draw: "standard" is a card ringed in the type color,
+   * "flat" a solid shape in the type color, "console" a dark plate with
+   * corner ticks and a turning reticle, and "heraldic" uses
+   * seal/star/shield/diamond.
+   */
+  readonly nodeArtwork: "standard" | "flat" | "console" | "heraldic";
 }
 
 /*
@@ -144,7 +149,7 @@ const SCENE_VALUES: Record<
       bloom: 0,
       extras: [{ kind: "flatgrid", color: "#14181f", opacity: 0.07 }],
       labelWeight: 700,
-      nodeArtwork: "standard",
+      nodeArtwork: "flat",
     },
     dark: {
       background: "#1a1d23",
@@ -169,7 +174,7 @@ const SCENE_VALUES: Record<
       bloom: 0,
       extras: [{ kind: "flatgrid", color: "#eef0f3", opacity: 0.06 }],
       labelWeight: 700,
-      nodeArtwork: "standard",
+      nodeArtwork: "flat",
     },
   },
   fantasy: {
@@ -226,7 +231,7 @@ const SCENE_VALUES: Record<
         { kind: "sweep", color: "#59f0c8", opacity: 0.012 },
       ],
       labelWeight: 600,
-      nodeArtwork: "standard",
+      nodeArtwork: "console",
     },
   },
 };

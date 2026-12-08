@@ -180,6 +180,42 @@ export function curvePoint(
   out[offset + 2] = a * az + c * cz + b * bz;
 }
 
+/** A node as the picker sees it: its centre and drawn radius on screen, in px. */
+export interface PickCandidate {
+  id: string;
+  x: number;
+  y: number;
+  radius: number;
+}
+
+// Half of the 44 px minimum tap target, so a node drawn smaller still picks.
+const MIN_PICK_RADIUS = 22;
+
+/**
+ * The node a tap at (x, y) picks: the one whose centre is nearest among those
+ * within max(drawn radius, 22 px). Reads the first `count` candidates, so the
+ * caller can reuse a pooled array. Null when none is in reach.
+ */
+export function pickNearest(
+  x: number,
+  y: number,
+  candidates: readonly PickCandidate[],
+  count: number,
+): string | null {
+  let best: string | null = null;
+  let bestDistance = Infinity;
+  for (let i = 0; i < count; i++) {
+    const candidate = candidates[i]!;
+    const distance = Math.hypot(candidate.x - x, candidate.y - y);
+    if (distance > Math.max(candidate.radius, MIN_PICK_RADIUS)) continue;
+    if (distance < bestDistance) {
+      best = candidate.id;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
 // A pointer that moves further than this between down and up is a drag.
 const TAP_SLOP = 6;
 

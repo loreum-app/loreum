@@ -6,6 +6,7 @@ import {
   connectionState,
   existsAt,
   hasEndedAt,
+  hasStartedAt,
   isActiveAt,
   otherEnd,
   pairKey,
@@ -216,12 +217,19 @@ describe("entity existence", () => {
   });
 
   it("marks an entity as ended only after its end", () => {
-    expect([3, 4, 5].map((y) => hasEndedAt(entity("anakin"), y))).toEqual([
+    expect([3, 4, 5].map((y) => hasEndedAt(model, "anakin", y))).toEqual([
       false,
       false,
       true,
     ]);
-    expect(hasEndedAt(entity("luke"), 1000)).toBe(false);
+    expect(hasEndedAt(model, "luke", 1000)).toBe(false);
+  });
+
+  it("marks an entity as started from its start, inclusive, and always when it has no start", () => {
+    expect([-42, -41, 30].map((y) => hasStartedAt(model, "anakin", y))).toEqual(
+      [false, true, true],
+    );
+    expect(hasStartedAt(model, "tatooine", -1000)).toBe(true);
   });
 });
 

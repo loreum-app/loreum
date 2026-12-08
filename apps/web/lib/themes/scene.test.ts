@@ -30,7 +30,7 @@ describe("sceneTheme", () => {
         { kind: "sweep", color: "#59f0c8", opacity: 0.012 },
       ],
       labelWeight: 600,
-      nodeArtwork: "standard",
+      nodeArtwork: "console",
     };
     expect(sceneTheme("console", "dark")).toEqual(expected);
   });
@@ -94,7 +94,7 @@ describe("sceneTheme", () => {
     });
   });
 
-  it("draws heraldic artwork only in Fantasy", () => {
+  it("draws each theme's own node artwork, the same in both modes", () => {
     const artwork = PROJECT_THEMES.flatMap((theme) =>
       supportedModes(theme).map(
         (mode) =>
@@ -104,10 +104,10 @@ describe("sceneTheme", () => {
     expect(Object.fromEntries(artwork)).toEqual({
       "loreum/light": "standard",
       "loreum/dark": "standard",
-      "flat/light": "standard",
-      "flat/dark": "standard",
+      "flat/light": "flat",
+      "flat/dark": "flat",
       "fantasy/light": "heraldic",
-      "console/dark": "standard",
+      "console/dark": "console",
     });
   });
 

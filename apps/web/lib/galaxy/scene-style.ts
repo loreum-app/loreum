@@ -4,16 +4,21 @@ import type { SceneTheme } from "@/lib/themes/scene";
 export type NodeShape =
   "circle" | "hex" | "square" | "diamond" | "seal" | "star" | "shield";
 
+// The prototype gives Loreum, Flat, and Console the same shapes per type.
+const GEOMETRIC: Record<EntityType, NodeShape> = {
+  CHARACTER: "circle",
+  LOCATION: "hex",
+  ORGANIZATION: "square",
+  ITEM: "diamond",
+};
+
 const SHAPES: Record<
   SceneTheme["nodeArtwork"],
   Record<EntityType, NodeShape>
 > = {
-  standard: {
-    CHARACTER: "circle",
-    LOCATION: "hex",
-    ORGANIZATION: "square",
-    ITEM: "diamond",
-  },
+  standard: GEOMETRIC,
+  flat: GEOMETRIC,
+  console: GEOMETRIC,
   heraldic: {
     CHARACTER: "seal",
     LOCATION: "star",
