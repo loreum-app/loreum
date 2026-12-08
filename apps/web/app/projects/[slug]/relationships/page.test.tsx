@@ -16,6 +16,7 @@ import type { GalaxySceneProps } from "@/components/galaxy/scene/galaxy-scene";
 import { api, ApiError } from "@/lib/api";
 import { galaxyFixture } from "@/lib/galaxy/test-fixtures";
 import { readableText } from "@/components/galaxy/test-helpers";
+import { warmUpGalaxyMap } from "@/components/galaxy/test-warm-up";
 import RelationshipsPage from "./page";
 
 vi.mock("next/navigation", () => ({
@@ -160,11 +161,8 @@ const scene = () => screen.findByTestId("galaxy-scene");
 // never lays out, so the slider is found by its label.
 const slider = () => screen.getByLabelText("Story year");
 
-// The map's interface is a dynamic chunk. Loading it once up front keeps
-// the first test's wait from including the cold import.
-beforeAll(async () => {
-  await import("@/components/galaxy/galaxy-stage");
-});
+// The first map in a worker pays one-time loading costs; see warmUpGalaxyMap.
+beforeAll(warmUpGalaxyMap);
 
 beforeEach(() => {
   vi.mocked(api).mockReset();

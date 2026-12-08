@@ -20,6 +20,7 @@ import type { GalaxySceneProps } from "@/components/galaxy/scene/galaxy-scene";
 import { galaxyFixture } from "@/lib/galaxy/test-fixtures";
 import { wikiGet } from "@/lib/wiki-api";
 import { SearchIndexProvider } from "@/components/wiki/search-index";
+import { warmUpGalaxyMap } from "@/components/galaxy/test-warm-up";
 import RelationshipsPage from "./page";
 
 vi.mock("@/lib/wiki-api", async (importOriginal) => ({
@@ -141,11 +142,8 @@ async function page() {
 
 const scene = () => screen.findByTestId("galaxy-scene");
 
-// The map's interface is a dynamic chunk. Loading it once up front keeps
-// the first test's wait from including the cold import.
-beforeAll(async () => {
-  await import("@/components/galaxy/galaxy-stage");
-});
+// The first map in a worker pays one-time loading costs; see warmUpGalaxyMap.
+beforeAll(warmUpGalaxyMap);
 
 beforeEach(() => {
   vi.mocked(wikiGet).mockReset();

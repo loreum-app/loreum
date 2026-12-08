@@ -77,12 +77,18 @@ afterEach(() => {
 });
 
 async function renderManuscript(): Promise<Editor> {
-  render(
-    <ProjectProvider value={{ project, setProject: () => {} }}>
-      <WriteScenePage />
-    </ProjectProvider>,
-  );
-  const box = await screen.findByRole("textbox", {
+  // The page requests the scene, then mounts the editor in an effect. The
+  // async act waits for the mocked request and every render it causes, so
+  // the test doesn't poll against a timeout that the first render of the
+  // editor in a busy worker can outlast.
+  await act(async () => {
+    render(
+      <ProjectProvider value={{ project, setProject: () => {} }}>
+        <WriteScenePage />
+      </ProjectProvider>,
+    );
+  });
+  const box = screen.getByRole("textbox", {
     name: "Manuscript of The Bell",
   });
   const editor = (box as HTMLElement & { editor?: Editor }).editor;

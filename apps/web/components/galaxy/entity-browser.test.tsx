@@ -73,16 +73,34 @@ function renderBrowser({
   };
 }
 
-/** Each card's readable text, top to bottom. */
+/**
+ * Each card's readable text, top to bottom. It walks the list's items rather
+ * than querying for the cards, since a role or selector query over 150 cards
+ * takes tens to hundreds of milliseconds in jsdom.
+ */
 function cards(): string[] {
-  const list = screen.queryByRole("list", { name: "Entities" });
+  const list = document.querySelector('ul[aria-label="Entities"]');
   if (!list) return [];
-  return [...list.querySelectorAll("[data-entity-card]")].map(readableText);
+  return [...list.children]
+    .flatMap((item) =>
+      [...item.children].filter((part) =>
+        part.hasAttribute("data-entity-card"),
+      ),
+    )
+    .map(readableText);
 }
 
 const card = (name: string) =>
   screen.getByRole("button", { name: new RegExp(`^${name} `) });
 const search = () => screen.getByRole("textbox", { name: "Search entities" });
+// With 150 cards on screen, a role query by name computes the accessible name
+// of every card's three controls. After each change to the list that took
+// over a second in jsdom, and up to five times as long when the whole suite
+// runs, so the paging tests find these buttons by their text instead.
+const showMore = (count: number) =>
+  screen.getByText(`Show ${count} more`, { selector: "button" });
+const anyShowMore = () =>
+  screen.queryByText(/^Show \d+ more$/, { selector: "button" });
 const chip = (label: string) =>
   within(screen.getByRole("group", { name: "Types" })).getByRole("button", {
     name: new RegExp(`^${label} `),
@@ -286,23 +304,21 @@ describe("EntityBrowser", () => {
     renderBrowser({ payload: generatedWorld(150) });
     expect(cards()).toHaveLength(100);
 
-    fireEvent.click(screen.getByRole("button", { name: "Show 50 more" }));
+    fireEvent.click(showMore(50));
     expect(cards()).toHaveLength(150);
-    expect(
-      screen.queryByRole("button", { name: /^Show \d+ more$/ }),
-    ).not.toBeInTheDocument();
+    expect(anyShowMore()).not.toBeInTheDocument();
   });
 
   it("starts again from the first page when the search changes", () => {
     renderBrowser({ payload: generatedWorld(150) });
-    fireEvent.click(screen.getByRole("button", { name: "Show 50 more" }));
+    fireEvent.click(showMore(50));
     fireEvent.change(search(), { target: { value: "place" } });
     expect(cards()).toHaveLength(100);
   });
 
   it("starts again from the first page when the search is cleared after Show more", () => {
     renderBrowser({ payload: generatedWorld(150) });
-    fireEvent.click(screen.getByRole("button", { name: "Show 50 more" }));
+    fireEvent.click(showMore(50));
     fireEvent.change(search(), { target: { value: "l" } });
     fireEvent.change(search(), { target: { value: "" } });
     expect(cards()).toHaveLength(100);
@@ -310,7 +326,7 @@ describe("EntityBrowser", () => {
 
   it("starts again from the first page when the sort changes", () => {
     renderBrowser({ payload: generatedWorld(150) });
-    fireEvent.click(screen.getByRole("button", { name: "Show 50 more" }));
+    fireEvent.click(showMore(50));
     fireEvent.click(
       within(screen.getByRole("group", { name: "Sort by" })).getByRole(
         "button",
@@ -376,14 +392,12 @@ describe("EntityBrowser", () => {
     }
     const { send } = renderBrowser({ payload, year: 0 });
     fireEvent.click(screen.getByRole("switch", { name: "Connected now" }));
-    fireEvent.click(screen.getByRole("button", { name: "Show 50 more" }));
+    fireEvent.click(showMore(50));
     expect(cards()).toHaveLength(150);
 
     send({ type: "setYear", year: -10 });
     expect(cards()).toHaveLength(120);
-    expect(
-      screen.queryByRole("button", { name: /^Show \d+ more$/ }),
-    ).not.toBeInTheDocument();
+    expect(anyShowMore()).not.toBeInTheDocument();
 
     send({ type: "togglePlay" });
     send({ type: "tick", seconds: 5 });
@@ -392,7 +406,7 @@ describe("EntityBrowser", () => {
 
   it("keeps the cards shown when the year moves without Connected now", () => {
     const { send } = renderBrowser({ payload: generatedWorld(150) });
-    fireEvent.click(screen.getByRole("button", { name: "Show 50 more" }));
+    fireEvent.click(showMore(50));
 
     send({ type: "setYear", year: -10 });
     expect(cards()).toHaveLength(150);
@@ -406,12 +420,11 @@ describe("EntityBrowser", () => {
     });
     expect(cards()).toHaveLength(101);
     expect(cards().slice(100)).toEqual(["Place 99 Location 0/0"]);
-    expect(screen.getByRole("button", { name: /^Place 99 / })).toHaveAttribute(
-      "aria-current",
-      "true",
-    );
+    expect(
+      screen.getByText("Place 99").closest("[data-entity-card]"),
+    ).toHaveAttribute("aria-current", "true");
 
-    fireEvent.click(screen.getByRole("button", { name: "Show 50 more" }));
+    fireEvent.click(showMore(50));
     expect(cards()).toHaveLength(150);
     expect(cards().at(-1)).toBe("Place 99 Location 0/0");
   });

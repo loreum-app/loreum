@@ -13,6 +13,7 @@ import type { LayoutResponse, Vec3 } from "@/lib/galaxy/layout";
 import { galaxyFixture } from "@/lib/galaxy/test-fixtures";
 import { GalaxyView, type GalaxyViewProps } from "./galaxy-view";
 import { readableText } from "./test-helpers";
+import { warmUpGalaxyMap } from "./test-warm-up";
 
 const { detectWebGL } = vi.hoisted(() => ({
   detectWebGL: vi.fn(() => true),
@@ -131,11 +132,8 @@ const props: GalaxyViewProps = {
   list: <p>The list</p>,
 };
 
-// The map's interface is a dynamic chunk. Loading it once up front keeps
-// the first test's wait from including the cold import.
-beforeAll(async () => {
-  await import("./galaxy-stage");
-});
+// The first map in a worker pays one-time loading costs; see warmUpGalaxyMap.
+beforeAll(warmUpGalaxyMap);
 
 beforeEach(() => {
   sceneLife.mounts = 0;
