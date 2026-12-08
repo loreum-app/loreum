@@ -22,9 +22,8 @@ import {
  * transaction; a dry run does the same work and rolls it back, so it reports
  * exactly what an applied run would change. Running it again changes nothing.
  *
- * Saved relationship-graph positions are keyed by entity slug, so an entity's
- * saved position moves to its new slug. No other stored data holds slugs:
- * references are indexed by name and record id.
+ * No other stored data holds slugs: references are indexed by name and
+ * record id.
  *
  * The script writes no history entries: history entries are attributed to a
  * person or a connected app, and undoing one would restore a broken address.
@@ -166,21 +165,6 @@ function needsNewSlug(row: SluggedRow, includeAccented: boolean): boolean {
   );
 }
 
-/** Moves an entity's saved graph position from its old slug to its new one. */
-async function moveGraphPosition(
-  tx: Tx,
-  projectId: string,
-  from: string,
-  to: string,
-) {
-  await tx.$executeRaw`
-    UPDATE projects
-    SET "graphLayout" = ("graphLayout" - ${from}::text)
-      || jsonb_build_object(${to}::text, "graphLayout" -> ${from}::text)
-    WHERE id = ${projectId} AND jsonb_exists("graphLayout", ${from}::text)
-  `;
-}
-
 class DryRunRollback extends Error {}
 
 const TABLES: readonly SlugTable[] = [
@@ -219,9 +203,6 @@ export async function backfillSlugs(
                   );
             if (to === row.slug) continue;
             await writeSlug(tx, table, row.id, to);
-            if (table === "entity" && row.projectId) {
-              await moveGraphPosition(tx, row.projectId, row.slug, to);
-            }
             tableChanges.push({
               table,
               id: row.id,

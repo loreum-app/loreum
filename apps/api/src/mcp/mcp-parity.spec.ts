@@ -100,8 +100,6 @@ const EXCLUDED_ROUTES: Record<string, string> = {
     "Creates a world. An MCP connection belongs to one existing world.",
   "DELETE projects/:slug":
     "Deletes a whole world with its history; the owner does this in the web app.",
-  "PATCH projects/:slug/graph-layout":
-    "Saves where the owner dragged nodes in the graph view. It is display state, not world content, and is not recorded in history.",
   "POST projects/:projectSlug/api-keys":
     "Credential management: a connection must not mint credentials.",
   "DELETE projects/:projectSlug/api-keys/:keyId":

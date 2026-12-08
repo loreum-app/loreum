@@ -191,7 +191,6 @@ model Project {
   /// The world's look in the workspace and the public wiki. A plain setting: not recorded in history.
   theme             ProjectTheme       @default(loreum)
   ownerId           String
-  graphLayout       Json?
   /// Whether the world shows pronouns on characters.
   usePronouns       Boolean            @default(false)
 

@@ -113,11 +113,10 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 `prisma migrate deploy` applies every migration listed here. The other steps
 are manual.
 
-- **0.9.0:** This note covers the relationship and theme migrations so far.
-  The relationship migrations move organization members into relationships
-  and drop the old table, and the theme migration adds the project theme.
-  The galaxy's `20261215000600_drop_graph_layout` still follows. The
-  relationship and theme migrations run in this order:
+- **0.9.0:** This note covers every 0.9.0 migration. The relationship
+  migrations move organization members into relationships and drop the old
+  table, the theme migration adds the project theme, and the last migration
+  drops the old graph layout. They run in this order:
   - `20261215000000_relationship_columns` adds `kind`, `targetLabel`, and
     the period columns to `relationships`, copies the label of each two-way
     relationship into `targetLabel`, and drops `bidirectional`.
@@ -136,6 +135,11 @@ are manual.
     means restoring the backup.
   - `20261215000500_project_theme` adds `theme` to `projects`, with every
     world on Loreum. It does not rewrite the table.
+  - `20261215000600_drop_graph_layout` drops `graphLayout` from `projects`,
+    which held the saved node positions of the old relationship graph. The
+    drop is irreversible, and the pre-release backup is the only way to get
+    the positions back. History entries recorded before the upgrade that
+    contain a graph layout still undo normally.
 
   Existing relationships have no period, so they read as "throughout the
   story" until authors enter one. The shared types changed, and the API

@@ -443,6 +443,8 @@ function keyWhere(table: Table, row: Row): Row {
 
 function writable(table: Table, row: Row): Row {
   const data: Row = { ...row };
+  // History entries recorded before 0.9.0 hold the since-dropped graphLayout.
+  if (table === "project") delete data.graphLayout;
   for (const field of NULLABLE_JSON[table] ?? []) {
     if (data[field] === null) data[field] = Prisma.DbNull;
   }
@@ -572,11 +574,10 @@ async function captureOwnRows(
       });
     case "Project": {
       const rows = await single("project", { id });
-      // The graph layout and the plain settings are unlogged; restoring an
-      // old project row must not move the user's nodes or settings back.
+      // The plain settings are unlogged; restoring an old project row must
+      // not move the user's settings back.
       const row = rows?.project?.[0];
       if (row) {
-        delete row.graphLayout;
         for (const key of PLAIN_PROJECT_SETTINGS) delete row[key];
       }
       return rows;

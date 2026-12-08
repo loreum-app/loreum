@@ -411,20 +411,6 @@ export class ProjectsService {
     });
   }
 
-  async patchGraphLayout(
-    slug: string,
-    userId: string,
-    patch: Record<string, { x: number; y: number }>,
-  ) {
-    const project = await this.findBySlug(slug, userId);
-    await this.prisma.$executeRaw`
-      UPDATE projects
-      SET "graphLayout" = COALESCE("graphLayout", '{}') || ${JSON.stringify(patch)}::jsonb
-      WHERE id = ${project.id}
-    `;
-    return patch; // $executeRaw returns an affected row count, not the updated record, which is why we return patch directly instead of the updated project.
-  }
-
   private assertOwner(ownerId: string, userId: string) {
     if (ownerId !== userId) {
       throw new ForbiddenException("You do not own this project");

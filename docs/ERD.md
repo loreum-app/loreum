@@ -203,7 +203,6 @@ A worldbuilding project. The top-level container for all world data.
 | `description`              | String? (Text)  |                                                                                  |
 | `visibility`               | Visibility enum | `PRIVATE`, `PUBLIC`, `UNLISTED`                                                  |
 | `ownerId`                  | String          | FK -> User                                                                       |
-| `graphLayout`              | Json?           | Saved node positions for knowledge graph                                         |
 | `timelineMode`             | String          | `"standard"` (calendar) or `"custom"` (numeric)                                  |
 | `timelineStart`            | Float?          | Viewport/range start                                                             |
 | `timelineEnd`              | Float?          | Viewport/range end                                                               |
@@ -220,7 +219,7 @@ A worldbuilding project. The top-level container for all world data.
 **Relations:** Entity[], EntitySchema[], Relationship[], TimelineEvent[], LoreArticle[], Tag[], Era[], Map[], Plotline[], Work[]
 **Indexes:** `ownerId`
 
-**Design rationale:** Timeline config lives on Project (not a separate table) because each project has exactly one timeline configuration. The `graphLayout` Json field stores `{entitySlug: {x, y}}` positions - lightweight and doesn't justify a separate table.
+**Design rationale:** Timeline config lives on Project (not a separate table) because each project has exactly one timeline configuration.
 
 ---
 
@@ -970,15 +969,15 @@ How the current schema evolves to the full schema.
 
 ## 8. Conventions
 
-| Convention           | Rule                                                                                                                        |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| **Primary keys**     | `cuid()` strings everywhere                                                                                                 |
-| **Timestamps**       | `createdAt` + `updatedAt` on all models (except join tables and append-only logs)                                           |
-| **Slugs**            | Unique within project scope: `@@unique([projectId, slug])`                                                                  |
-| **Soft deletes**     | Not used. Hard deletes with `onDelete: Cascade` for owned data, `onDelete: SetNull` for optional references                 |
-| **Enums**            | Used sparingly (EntityType, Visibility, Role). Most categorical fields are strings for flexibility                          |
-| **JSON fields**      | Used for flexible/user-defined data (fieldSchema, fields, graphLayout, notification data). Not for data that needs querying |
-| **Join tables**      | Composite PK `@@id([fkA, fkB])`, no separate `id` column                                                                    |
-| **Table names**      | Snake_case via `@@map()` - Prisma models are PascalCase, DB tables are snake_case                                           |
-| **Text fields**      | `@db.Text` for any field likely to exceed 255 chars                                                                         |
-| **Full-text search** | `tsvector` columns on Entity and LoreArticle, maintained via triggers                                                       |
+| Convention           | Rule                                                                                                           |
+| -------------------- | -------------------------------------------------------------------------------------------------------------- |
+| **Primary keys**     | `cuid()` strings everywhere                                                                                    |
+| **Timestamps**       | `createdAt` + `updatedAt` on all models (except join tables and append-only logs)                              |
+| **Slugs**            | Unique within project scope: `@@unique([projectId, slug])`                                                     |
+| **Soft deletes**     | Not used. Hard deletes with `onDelete: Cascade` for owned data, `onDelete: SetNull` for optional references    |
+| **Enums**            | Used sparingly (EntityType, Visibility, Role). Most categorical fields are strings for flexibility             |
+| **JSON fields**      | Used for flexible/user-defined data (fieldSchema, fields, notification data). Not for data that needs querying |
+| **Join tables**      | Composite PK `@@id([fkA, fkB])`, no separate `id` column                                                       |
+| **Table names**      | Snake_case via `@@map()` - Prisma models are PascalCase, DB tables are snake_case                              |
+| **Text fields**      | `@db.Text` for any field likely to exceed 255 chars                                                            |
+| **Full-text search** | `tsvector` columns on Entity and LoreArticle, maintained via triggers                                          |

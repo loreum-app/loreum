@@ -213,18 +213,6 @@ Delete a project and all nested resources.
 
 **Response:** 204 No Content
 
-#### `GET /projects/:slug/graph-layout` - Built
-
-Get saved node positions for the knowledge graph.
-
-**Response:** `{ [entitySlug]: { x: number, y: number } }`
-
-#### `PATCH /projects/:slug/graph-layout` - Built
-
-Update graph layout positions.
-
-**Body:** `{ [entitySlug]: { x: number, y: number } }`
-
 #### `GET /projects/:slug/timeline-config` - Built
 
 Get timeline configuration for a project.

@@ -519,6 +519,66 @@ describe("Projects (integration)", () => {
     });
   });
 
+  describe("removed graph layout", () => {
+    it("no longer serves the graph layout routes", async () => {
+      await request(app.getHttpServer())
+        .post("/v1/projects")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ name: "Layout World" });
+
+      await request(app.getHttpServer())
+        .get("/v1/projects/layout-world/graph-layout")
+        .set("Cookie", authCookie)
+        .expect(404);
+      await request(app.getHttpServer())
+        .patch("/v1/projects/layout-world/graph-layout")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ a: { x: 1, y: 2 } })
+        .expect(404);
+    });
+
+    it("undoes a project settings change recorded with a graph layout in its snapshot", async () => {
+      const created = await request(app.getHttpServer())
+        .post("/v1/projects")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ name: "Old Entry", description: "old" });
+      const projectId = created.body.id;
+      await request(app.getHttpServer())
+        .patch("/v1/projects/old-entry")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ description: "new" })
+        .expect(200);
+      const entry = await prisma.ledgerEntry.findFirstOrThrow({
+        where: { projectId, targetModel: "Project", operation: "UPDATE" },
+        orderBy: { sequence: "desc" },
+      });
+      // Entries recorded before the column was dropped carry the saved layout.
+      const restore = entry.restoreData as {
+        rows: { project: Record<string, unknown>[] };
+      };
+      restore.rows.project[0]!.graphLayout = { a: { x: 1, y: 2 } };
+      await prisma.ledgerEntry.update({
+        where: { id: entry.id },
+        data: { restoreData: JSON.parse(JSON.stringify(restore)) },
+      });
+
+      await request(app.getHttpServer())
+        .post(`/v1/projects/old-entry/history/${entry.id}/undo`)
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .expect(200);
+
+      const stored = await prisma.project.findUniqueOrThrow({
+        where: { id: projectId },
+      });
+      expect(stored.description).toBe("old");
+    });
+  });
+
   // -------------------------------------------------------------------------
   // DELETE
   // -------------------------------------------------------------------------
