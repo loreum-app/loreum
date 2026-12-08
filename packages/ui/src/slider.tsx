@@ -9,9 +9,6 @@ type SliderThumbProps = Pick<
   "aria-label" | "getAriaLabel" | "getAriaValueText"
 >;
 
-// The thumb is drawn 12 px wide. Its hit area reaches 8 px past it, and
-// 16 px on touch screens, for a 44 px tap target.
-
 /**
  * A slider with one thumb per value. `thumbProps` names each thumb for
  * assistive technology, since the thumbs carry the slider role.
@@ -55,6 +52,8 @@ function Slider({
             className="bg-primary select-none data-[orientation=horizontal]:h-full data-[orientation=vertical]:w-full"
           />
         </SliderPrimitive.Track>
+        {/* The thumb is drawn 12 px wide. Its hit area (::after) reaches 8 px
+            past it, and 16 px on touch screens, for a 44 px tap target. */}
         {values.map((_, index) => (
           <SliderPrimitive.Thumb
             data-slot="slider-thumb"

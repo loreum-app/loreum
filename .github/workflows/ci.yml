@@ -36,6 +36,7 @@ jobs:
       - run: pnpm --filter api db:generate
       - run: pnpm --filter api test:unit
       - run: pnpm --filter web test
+      - run: pnpm --filter @loreum/ui test
 
   integration-tests:
     name: Integration Tests

@@ -151,9 +151,14 @@ export function GalaxyTimeline({
 
   // The bands and ticks are inset by half the thumb's width, the distance
   // the slider keeps its thumb from the track's ends, so they line up with it.
+  // They overlap the slider's touch target, so they let taps through to it.
   const track = (
     <div className={cn("relative h-11 min-w-0", compact && "mx-1 basis-full")}>
-      <div aria-hidden className="absolute inset-x-1.5 top-0.5 h-2.5">
+      <div
+        aria-hidden
+        data-timeline-layer="ticks"
+        className="pointer-events-none absolute inset-x-1.5 top-0.5 h-2.5"
+      >
         {range &&
           events.map((event) => {
             const critical = event.significance === "critical";
@@ -194,8 +199,9 @@ export function GalaxyTimeline({
       />
       <div
         aria-hidden
+        data-timeline-layer="bands"
         className={cn(
-          "absolute inset-x-1.5",
+          "pointer-events-none absolute inset-x-1.5",
           compact ? "top-8 h-2.5" : "top-7 h-4",
         )}
       >

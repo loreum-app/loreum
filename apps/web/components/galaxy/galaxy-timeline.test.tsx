@@ -1,9 +1,13 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { useMemo, useReducer } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GalaxyPayload } from "@loreum/types";
-import { Slider } from "@loreum/ui/slider";
 import { buildGalaxyModel } from "@/lib/galaxy/model";
-import { initialGalaxyState, type GalaxyAction } from "@/lib/galaxy/state";
+import {
+  galaxyReducer,
+  initialGalaxyState,
+  type GalaxyAction,
+} from "@/lib/galaxy/state";
 import { galaxyFixture } from "@/lib/galaxy/test-fixtures";
 import { GalaxyTimeline } from "./galaxy-timeline";
 
@@ -47,6 +51,63 @@ function ticks() {
     left: tick.style.left,
     tall: tick.dataset.critical === "true",
   }));
+}
+
+/**
+ * Holds requested animation frames until the test runs them, and records
+ * which ones the component cancels.
+ */
+function stubAnimationFrames() {
+  let nextId = 0;
+  const queue = new Map<number, FrameRequestCallback>();
+  const cancelled: number[] = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    nextId += 1;
+    queue.set(nextId, callback);
+    return nextId;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+    cancelled.push(id);
+    queue.delete(id);
+  });
+  return {
+    /** Runs the oldest pending frame at the given timestamp. */
+    run(time: number) {
+      const [id, callback] = queue.entries().next().value!;
+      queue.delete(id);
+      act(() => callback(time));
+    },
+    pending: () => [...queue.keys()],
+    cancelled: () => [...cancelled],
+  };
+}
+
+const shownYear = () =>
+  screen.getByLabelText("Story year").getAttribute("aria-valuetext");
+
+/** The timeline driven by the real reducer, playing from 19 BBY. */
+function PlayingTimeline({ reducedMotion }: { reducedMotion: boolean }) {
+  const model = useMemo(() => buildGalaxyModel(galaxyFixture()), []);
+  const reducer = useMemo(
+    () => galaxyReducer(model, { reducedMotion, editable: false }),
+    [model, reducedMotion],
+  );
+  const [state, dispatch] = useReducer(reducer, null, () => ({
+    ...initialGalaxyState(
+      model,
+      { focusId: null, year: -19 },
+      { mobile: false },
+    ),
+    playing: true,
+  }));
+  return (
+    <GalaxyTimeline
+      model={model}
+      state={state}
+      dispatch={dispatch}
+      compact={false}
+    />
+  );
 }
 
 afterEach(() => {
@@ -123,18 +184,13 @@ describe("GalaxyTimeline", () => {
   });
 
   it("advances the year by the time between animation frames while playing", () => {
-    const frames: FrameRequestCallback[] = [];
-    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-      frames.push(callback);
-      return frames.length;
-    });
-    vi.stubGlobal("cancelAnimationFrame", () => {});
+    const frames = stubAnimationFrames();
     const props = at(-19, { playing: true });
     render(<GalaxyTimeline {...props} />);
 
-    act(() => frames.shift()!(1000));
-    act(() => frames.shift()!(1050));
-    act(() => frames.shift()!(1066));
+    frames.run(1000);
+    frames.run(1050);
+    frames.run(1066);
 
     expect(props.dispatch.mock.calls).toEqual([
       [{ type: "tick", seconds: 0.05 }],
@@ -143,17 +199,12 @@ describe("GalaxyTimeline", () => {
   });
 
   it("advances at most a tenth of a second after the page was hidden", () => {
-    const frames: FrameRequestCallback[] = [];
-    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-      frames.push(callback);
-      return frames.length;
-    });
-    vi.stubGlobal("cancelAnimationFrame", () => {});
+    const frames = stubAnimationFrames();
     const props = at(-19, { playing: true });
     render(<GalaxyTimeline {...props} />);
 
-    act(() => frames.shift()!(1000));
-    act(() => frames.shift()!(61_000));
+    frames.run(1000);
+    frames.run(61_000);
 
     expect(props.dispatch.mock.calls).toEqual([
       [{ type: "tick", seconds: 0.1 }],
@@ -161,22 +212,79 @@ describe("GalaxyTimeline", () => {
   });
 
   it("requests no animation frames while paused", () => {
-    const requestAnimationFrame = vi.fn(() => 1);
-    vi.stubGlobal("requestAnimationFrame", requestAnimationFrame);
+    const frames = stubAnimationFrames();
     render(<GalaxyTimeline {...at(-19)} />);
-    expect(requestAnimationFrame).not.toHaveBeenCalled();
+    expect(frames.pending()).toEqual([]);
   });
-});
 
-describe("Slider", () => {
-  // jsdom does no layout, so the class contract stands in for a measurement:
-  // the 12 px thumb (size-3) gets a hit area 16 px larger on every side
-  // (after:-inset-4) on touch screens, 12 + 2 × 16 = 44 px.
-  it("gives its thumb a touch target of at least 44 px", () => {
-    render(<Slider value={1} thumbProps={{ "aria-label": "Year" }} />);
-    const thumb = document.querySelector('[data-slot="slider-thumb"]')!;
-    expect(thumb.className.split(" ")).toEqual(
-      expect.arrayContaining(["size-3", "pointer-coarse:after:-inset-4"]),
+  it("cancels its pending frame when play pauses", () => {
+    const frames = stubAnimationFrames();
+    const { rerender } = render(
+      <GalaxyTimeline {...at(-19, { playing: true })} />,
     );
+    frames.run(1000);
+    const [pending] = frames.pending();
+
+    rerender(<GalaxyTimeline {...at(-19)} />);
+
+    expect(frames.cancelled()).toEqual([pending]);
+    expect(frames.pending()).toEqual([]);
+  });
+
+  it("cancels its pending frame when it unmounts while playing", () => {
+    const frames = stubAnimationFrames();
+    const { unmount } = render(
+      <GalaxyTimeline {...at(-19, { playing: true })} />,
+    );
+    frames.run(1000);
+    const [pending] = frames.pending();
+
+    unmount();
+
+    expect(frames.cancelled()).toEqual([pending]);
+    expect(frames.pending()).toEqual([]);
+  });
+
+  it("steps one year per half second with reduced motion, holding the year between beats", () => {
+    const frames = stubAnimationFrames();
+    render(<PlayingTimeline reducedMotion />);
+    const shownYears: (string | null)[] = [];
+    // A frame every 0.1 s: the first sets the clock, then five ticks make one beat.
+    for (const time of [1000, 1100, 1200, 1300, 1400, 1500]) {
+      frames.run(time);
+      shownYears.push(shownYear());
+    }
+    expect(shownYears).toEqual([
+      "19 BBY",
+      "19 BBY",
+      "19 BBY",
+      "19 BBY",
+      "19 BBY",
+      "18 BBY",
+    ]);
+  });
+
+  it("moves the year smoothly without reduced motion", () => {
+    const frames = stubAnimationFrames();
+    render(<PlayingTimeline reducedMotion={false} />);
+    frames.run(1000);
+    frames.run(1100);
+    frames.run(1200);
+    // The 50-year range plays in 20 s: 2.5 years a second.
+    expect(shownYear()).toBe("18.5 BBY");
+  });
+
+  it("lets taps on the era bands and event ticks through to the slider beneath", () => {
+    render(<GalaxyTimeline {...at(-19)} />);
+    const layers = Array.from(
+      document.querySelectorAll<HTMLElement>("[data-timeline-layer]"),
+    ).map((layer) => ({
+      layer: layer.dataset.timelineLayer,
+      passesTaps: layer.classList.contains("pointer-events-none"),
+    }));
+    expect(layers).toEqual([
+      { layer: "ticks", passesTaps: true },
+      { layer: "bands", passesTaps: true },
+    ]);
   });
 });

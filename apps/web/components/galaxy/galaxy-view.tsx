@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
   type JSX,
   type ReactNode,
 } from "react";
@@ -66,6 +67,12 @@ export interface GalaxyViewProps {
 }
 
 const CONTAINER = "relative h-full overflow-hidden";
+/**
+ * The desktop entity browser's width. The legend beside it is placed from the
+ * same value: the browser's 0.5 rem inset, its width, and a 0.5 rem gap.
+ */
+const BROWSER_WIDTH_VARIABLE = "--galaxy-browser-width";
+const BROWSER_WIDTH = "18rem";
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 /** The address keeps the year once the slider has rested this long. */
 const YEAR_URL_DELAY_MS = 300;
@@ -530,7 +537,11 @@ function GalaxyStage({
   );
 
   return (
-    <div ref={container} className={CONTAINER}>
+    <div
+      ref={container}
+      className={CONTAINER}
+      style={{ [BROWSER_WIDTH_VARIABLE]: BROWSER_WIDTH } as CSSProperties}
+    >
       <div className="absolute inset-0">
         <GalaxyMap
           model={model}
@@ -574,7 +585,7 @@ function GalaxyStage({
       {showBrowser && (
         <div
           data-galaxy-panel="left"
-          className="absolute top-16 bottom-24 left-2 z-10 w-72"
+          className="absolute top-16 bottom-24 left-2 z-10 w-(--galaxy-browser-width)"
         >
           {browserPanel}
         </div>
@@ -603,7 +614,7 @@ function GalaxyStage({
             mobile
               ? "right-2 bottom-32"
               : showBrowser
-                ? "bottom-24 left-[19rem]"
+                ? "bottom-24 left-[calc(var(--galaxy-browser-width)+1rem)]"
                 : "bottom-24 left-2",
           )}
         >
