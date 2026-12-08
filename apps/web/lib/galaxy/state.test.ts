@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EMPTY_FILTERS } from "./browse";
-import { buildGalaxyModel, type GalaxyModel } from "./model";
+import { buildGalaxyModel, pairKey, type GalaxyModel } from "./model";
 import {
   galaxyReducer,
   initialGalaxyState,
@@ -45,6 +45,7 @@ describe("initialGalaxyState", () => {
       focusId: null,
       history: [],
       hoverId: null,
+      hoverLine: null,
       locateId: null,
       year: 4,
       playing: false,
@@ -53,7 +54,7 @@ describe("initialGalaxyState", () => {
       sort: "connections",
       depth: 2,
       panels: { browser: true, detail: true },
-      cinema: false,
+      fullScreen: false,
       legend: true,
       connect: null,
       pendingConnection: null,
@@ -118,6 +119,29 @@ describe("focus and history", () => {
       { type: "focus", id: "luke" },
     );
     expect(s).toEqual({ ...initial, focusId: "luke" });
+  });
+
+  it("clears the hovered relationship line when the focus changes", () => {
+    const s = reduce(
+      initial,
+      { type: "hoverLine", key: pairKey("luke", "leia") },
+      { type: "focus", id: "luke" },
+    );
+    expect(s).toEqual({ ...initial, focusId: "luke" });
+  });
+
+  it("ignores a hovered line that is already the hovered one", () => {
+    const hovering = reduce(initial, {
+      type: "hoverLine",
+      key: pairKey("luke", "leia"),
+    });
+    expect(hovering).toEqual({
+      ...initial,
+      hoverLine: pairKey("luke", "leia"),
+    });
+    expect(
+      reduce(hovering, { type: "hoverLine", key: pairKey("luke", "leia") }),
+    ).toBe(hovering);
   });
 
   it("keeps each entity once in the history, most recent last", () => {
@@ -367,23 +391,23 @@ describe("connect mode", () => {
     expect(s).toEqual({ ...initial, focusId: "luke" });
   });
 
-  it("ends connect mode when cinema mode starts", () => {
+  it("ends connect mode when full screen starts", () => {
     const s = reduce(
       initial,
       { type: "focus", id: "luke" },
       { type: "startConnect" },
-      { type: "toggleCinema" },
+      { type: "toggleFullScreen" },
     );
-    expect(s).toEqual({ ...initial, focusId: "luke", cinema: true });
+    expect(s).toEqual({ ...initial, focusId: "luke", fullScreen: true });
   });
 
-  it("does not enter connect mode in cinema mode", () => {
-    const cinema = reduce(
+  it("does not enter connect mode in full screen", () => {
+    const fullScreen = reduce(
       initial,
       { type: "focus", id: "luke" },
-      { type: "toggleCinema" },
+      { type: "toggleFullScreen" },
     );
-    expect(reduce(cinema, { type: "startConnect" })).toBe(cinema);
+    expect(reduce(fullScreen, { type: "startConnect" })).toBe(fullScreen);
   });
 
   it("stays in connect mode when the details drawer closes, so the owner can pick on the map", () => {
@@ -424,11 +448,11 @@ describe("escape", () => {
     expect(s).toEqual(initial);
   });
 
-  it("lets Escape leave cinema mode before it clears the focus", () => {
+  it("lets Escape leave full screen before it clears the focus", () => {
     let s = reduce(
       initial,
       { type: "focus", id: "luke" },
-      { type: "toggleCinema" },
+      { type: "toggleFullScreen" },
     );
     s = reduce(s, { type: "escape" });
     expect(s).toEqual({ ...initial, focusId: "luke" });
@@ -557,19 +581,29 @@ describe("browsing and layout", () => {
     });
   });
 
-  it("toggles each panel, cinema mode, and the legend", () => {
+  it("toggles each panel, full screen, and the legend", () => {
     const s = reduce(
       initial,
       { type: "togglePanel", panel: "browser" },
-      { type: "toggleCinema" },
+      { type: "toggleFullScreen" },
       { type: "toggleLegend" },
     );
     expect(s).toEqual({
       ...initial,
       panels: { browser: false, detail: true },
-      cinema: true,
+      fullScreen: true,
       legend: false,
     });
+  });
+
+  it("leaves full screen when the browser does, and ignores a second exit", () => {
+    const left = reduce(
+      initial,
+      { type: "toggleFullScreen" },
+      { type: "exitFullScreen" },
+    );
+    expect(left).toEqual(initial);
+    expect(reduce(left, { type: "exitFullScreen" })).toBe(left);
   });
 
   it("opens and closes a drawer", () => {
@@ -734,6 +768,34 @@ describe("reconcile", () => {
     expect(s).toEqual({ ...initial, focusId: "leia", history: ["anakin"] });
   });
 
+  it("drops the hovered line when a reload removes the pair's relationships, and keeps it otherwise", () => {
+    const withoutTatooine = buildGalaxyModel(
+      galaxyFixture({
+        relationships: fx.relationships.filter(
+          (r) => r.targetEntityId !== "tatooine",
+        ),
+      }),
+    );
+    const hoveringTatooine: GalaxyState = {
+      ...initial,
+      hoverLine: pairKey("luke", "tatooine"),
+    };
+    const hoveringTwins: GalaxyState = {
+      ...initial,
+      hoverLine: pairKey("luke", "leia"),
+    };
+    const reconcile = reducerFor(withoutTatooine);
+    expect(
+      reconcile(hoveringTatooine, {
+        type: "reconcile",
+        model: withoutTatooine,
+      }),
+    ).toEqual(initial);
+    expect(
+      reconcile(hoveringTwins, { type: "reconcile", model: withoutTatooine }),
+    ).toEqual(hoveringTwins);
+  });
+
   it("clamps the year into a shorter range and stops play when the timeline goes away", () => {
     const shorter = buildGalaxyModel(
       galaxyFixture({ range: { start: -46, end: 0 } }),
@@ -813,7 +875,7 @@ describe("keyToAction", () => {
       { type: "step", direction: -1, large: false },
       { type: "step", direction: 1, large: true },
       { type: "togglePlay" },
-      { type: "toggleCinema" },
+      { type: "toggleFullScreen" },
       { type: "back" },
       { type: "startConnect" },
     ]);
@@ -823,7 +885,7 @@ describe("keyToAction", () => {
     expect([
       press("F", { shiftKey: true }),
       press("C", { shiftKey: true }),
-    ]).toEqual([{ type: "toggleCinema" }, { type: "startConnect" }]);
+    ]).toEqual([{ type: "toggleFullScreen" }, { type: "startConnect" }]);
   });
 
   it("ignores keys typed into a text field except Escape", () => {
@@ -858,7 +920,7 @@ describe("keyToAction", () => {
     expect([
       press("f", { onControl: true }),
       press("Backspace", { onControl: true }),
-    ]).toEqual([{ type: "toggleCinema" }, { type: "back" }]);
+    ]).toEqual([{ type: "toggleFullScreen" }, { type: "back" }]);
   });
 
   it("leaves shortcuts held with Control, Alt, or Meta to the browser", () => {

@@ -107,29 +107,29 @@ async function renderPhone(url = "/x") {
 }
 
 describe("GalaxyView on a phone", () => {
-  it("puts the timeline at the top and Browse, Details, and Legend in the bottom dock", async () => {
+  it("puts the timeline at the top and Browse and Details in the bottom dock", async () => {
     await renderPhone();
     expect(region("Timeline").compareDocumentPosition(region("Map"))).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
-    expect(dockButtons()).toEqual(["Browse", "Details", "Legend"]);
+    expect(dockButtons()).toEqual(["Browse", "Details"]);
   });
 
-  it("leaves Browse and Legend out of the top bar, since the dock has them", async () => {
+  it("leaves Browse out of the top bar, since the dock has it", async () => {
     await renderPhone();
     const topBar = screen.getByRole("toolbar", { name: "Map controls" });
     expect(
       within(topBar)
         .getAllByRole("button")
         .map((button) => button.getAttribute("aria-label")),
-    ).toEqual(["Reset view", "Cinema mode"]);
+    ).toEqual(["Reset view", "Full screen"]);
   });
 
   it("keeps dock buttons at least 44 px", async () => {
     // jsdom does no layout, so the class contract stands in for a
     // measurement: min-h-11 and min-w-11 are 44 px.
     await renderPhone();
-    for (const name of ["Browse", "Details", "Legend"]) {
+    for (const name of ["Browse", "Details"]) {
       expect(dockButton(name).className.split(" ")).toEqual(
         expect.arrayContaining(["min-h-11", "min-w-11"]),
       );
@@ -243,9 +243,9 @@ describe("GalaxyView on a phone", () => {
     );
   });
 
-  it("ignores / in cinema mode, so a later Escape opens no drawer", async () => {
+  it("ignores / in full screen, so a later Escape opens no drawer", async () => {
     await renderPhone();
-    fireEvent.click(screen.getByRole("button", { name: "Cinema mode" }));
+    fireEvent.click(screen.getByRole("button", { name: "Full screen" }));
     const slash = new KeyboardEvent("keydown", {
       key: "/",
       bubbles: true,
@@ -259,7 +259,7 @@ describe("GalaxyView on a phone", () => {
     fireEvent.keyDown(document.body, { key: "Escape" });
 
     expect(
-      screen.queryByRole("button", { name: "Exit cinema mode" }),
+      screen.queryByRole("button", { name: "Exit full screen" }),
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(document.activeElement).toBe(document.body);
@@ -324,25 +324,29 @@ describe("GalaxyView on a phone", () => {
     expect(drawer("Details")).toBe(document.activeElement);
   });
 
-  it("shows Legend as pressed only while the legend is visible, and closes the drawer to show it", async () => {
+  it("opens the legend from its corner button and collapses it back with its X", async () => {
     await renderPhone();
-    fireEvent.click(dockButton("Legend"));
-    expect(dockButton("Legend")).toHaveAttribute("aria-pressed", "true");
-
-    fireEvent.click(dockButton("Browse"));
-    expect(dockButton("Legend")).toHaveAttribute("aria-pressed", "false");
-
-    fireEvent.click(dockButton("Legend"));
-    expect(dockButton("Legend")).toHaveAttribute("aria-pressed", "true");
-    expect(dockButton("Browse")).toHaveAttribute("aria-pressed", "false");
+    // The legend starts collapsed on a phone.
+    fireEvent.click(screen.getByRole("button", { name: "Show legend" }));
+    const legend = await screen.findByRole("region", { name: "Legend" });
     expect(
-      await screen.findByRole("region", { name: "Legend" }),
+      screen.queryByRole("button", { name: "Show legend" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(
+      within(legend).getByRole("button", { name: "Hide legend" }),
+    );
+    expect(
+      screen.queryByRole("region", { name: "Legend" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Show legend" }),
     ).toBeInTheDocument();
   });
 
-  it("hides the legend while a drawer is open", async () => {
+  it("hides the legend while a drawer is open and shows it again once the drawer closes", async () => {
     await renderPhone();
-    fireEvent.click(dockButton("Legend"));
+    fireEvent.click(screen.getByRole("button", { name: "Show legend" }));
     expect(
       await screen.findByRole("region", { name: "Legend" }),
     ).toBeInTheDocument();
@@ -351,6 +355,11 @@ describe("GalaxyView on a phone", () => {
     expect(
       screen.queryByRole("region", { name: "Legend" }),
     ).not.toBeInTheDocument();
+
+    fireEvent.click(dockButton("Browse"));
+    expect(
+      await screen.findByRole("region", { name: "Legend" }),
+    ).toBeInTheDocument();
   });
 
   it("shows connect mode in the top bar after the details drawer closes, and ends it from Cancel", async () => {

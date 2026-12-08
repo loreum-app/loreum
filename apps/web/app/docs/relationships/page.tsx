@@ -153,9 +153,11 @@ export default function RelationshipsDocsPage() {
         can order the cards by <Ui>Connections</Ui>, <Ui>Name</Ui>, or{" "}
         <Ui>First appearance</Ui>. Use the locate button on a card to highlight
         that entity on the map for a few seconds without focusing it. The legend
-        gives the colour of each type and of focused and active lines. Loreum
-        draws an entity in grey once it has died or been destroyed by the
-        timeline&apos;s current year.
+        gives the colour of each type and of focused and active lines. You can
+        close the legend with its <Ui>Hide legend</Ui> button and open it again
+        with <Ui>Show legend</Ui> in the same corner. Loreum draws an entity in
+        grey once it has died or been destroyed by the timeline&apos;s current
+        year.
       </P>
 
       <H3 id="map-focus">Focusing</H3>
@@ -176,6 +178,13 @@ export default function RelationshipsDocsPage() {
         entity is between you and the focused one, Loreum fades that entity and
         its lines so the focus stays visible, and shows it in full again while
         you point at it.
+      </P>
+      <P>
+        When you point at a relationship&apos;s line, Loreum highlights it and
+        shows the relationship at the middle of the line, read from the focused
+        entity&apos;s side when the line is one of its connections. You can
+        point at faint lines too. When an entity is under the pointer, Loreum
+        highlights the entity rather than a line behind it.
       </P>
       <P>
         The breadcrumb at the top of the details panel names the entities you
@@ -218,18 +227,23 @@ export default function RelationshipsDocsPage() {
         Loreum opens the dialog with both entities filled in. While connect mode
         is on, the map&apos;s top bar says so. To leave connect mode without
         creating anything, select <Ui>Cancel</Ui> there, press <Ui>Esc</Ui>, or
-        press <Ui>Connect</Ui> again. Cinema mode also ends connect mode. Each
-        connection in the details panel has a menu with{" "}
+        press <Ui>Connect</Ui> again. Turning on full screen also ends connect
+        mode. Each connection in the details panel has a menu with{" "}
         <Ui>Edit relationship</Ui> and <Ui>Delete relationship</Ui>. You can
-        undo a delete from History.
+        undo a delete from History. You can also click or tap a line on the map
+        to open its relationship for editing. When two entities have more than
+        one relationship, Loreum asks which one you want to edit.
       </P>
 
-      <H3 id="map-cinema">Cinema mode</H3>
+      <H3 id="map-full-screen">Full screen</H3>
       <P>
-        In cinema mode, Loreum hides the panels, the legend, and the controls
-        above the map, and keeps the timeline. Turn it on with the cinema button
-        or <Ui>F</Ui>, and leave it with <Ui>Exit cinema mode</Ui>, <Ui>F</Ui>,
-        or <Ui>Esc</Ui>.
+        In full screen, Loreum shows the map across the whole screen with only
+        the timeline, and hides the panels, the legend, and the controls above
+        the map. Turn it on with <Ui>Full screen</Ui> or <Ui>F</Ui>, and leave
+        it with <Ui>Exit full screen</Ui>, <Ui>F</Ui>, <Ui>Esc</Ui>, or your
+        browser&apos;s own control. On a browser that can&apos;t show a page
+        full screen, such as Safari on iPhone, Loreum still hides the controls.
+        In full screen, clicking a line doesn&apos;t open it for editing.
       </P>
 
       <H3 id="map-keys">Keyboard</H3>
@@ -243,7 +257,7 @@ export default function RelationshipsDocsPage() {
             "Move the slider one step back or forward; hold Shift for a larger step",
           ],
           ["Space", "Play or pause"],
-          ["F", "Turn cinema mode on or off"],
+          ["F", "Turn full screen on or off"],
           [
             "C",
             "Start or leave connect mode for the focused entity, in the workspace",
@@ -251,7 +265,7 @@ export default function RelationshipsDocsPage() {
           ["Backspace", "Go back to the entity you focused before"],
           [
             "Esc",
-            "Leave connect mode, then cinema mode, then the focus, one per press",
+            "Leave connect mode, then full screen, then the focus, one per press",
           ],
         ]}
       />

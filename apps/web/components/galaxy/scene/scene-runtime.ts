@@ -4,8 +4,9 @@ import type { RingBasis } from "@/lib/galaxy/layout";
 /*
  * Mutable per-frame state the scene's parts share without React renders.
  * NodeSprites owns the nodes and writes their eased values each frame;
- * EdgeLines, CameraRig, and LabelLayer read them. CameraRig owns the shell
- * and disc bases and the view counters.
+ * EdgeLines, CameraRig, and LabelLayer read them. EdgeLines owns the lines,
+ * which CameraRig reads to pick them. CameraRig owns the shell and disc bases
+ * and the view counters.
  */
 
 export interface NodeRuntime {
@@ -29,9 +30,21 @@ export interface NodeRuntime {
   faded: boolean;
 }
 
+/** One relationship line: a connected pair of entities. */
+export interface LineRuntime {
+  /** The pair's key (pairKey). */
+  key: string;
+  a: string;
+  b: string;
+  /** The line is drawn, however faintly, so the pointer can hover and pick it (linePickable). */
+  pickable: boolean;
+}
+
 export interface SceneRuntime {
   /** The nodes on screen, by entity id. */
   nodes: Map<string, NodeRuntime>;
+  /** Every relationship line; EdgeLines owns it and updates `pickable` each frame. */
+  lines: LineRuntime[];
   /** Camera-relative axes for the focus shells, set when a flight starts. */
   basis: RingBasis;
   /**
@@ -54,6 +67,7 @@ export interface SceneRuntime {
 export function createSceneRuntime(): SceneRuntime {
   return {
     nodes: new Map(),
+    lines: [],
     basis: { right: [1, 0, 0], up: [0, 1, 0], back: [0, 0, 1] },
     discBasis: { right: [1, 0, 0], up: [0, 1, 0], back: [0, 0, 1] },
     basisVersion: 0,

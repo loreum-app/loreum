@@ -30,6 +30,8 @@ export interface GalaxySceneProps {
   visibleIds: Set<string> | null;
   focusId: string | null;
   hoverId: string | null;
+  /** The pair key of the relationship line under the pointer (GalaxyState.hoverLine). */
+  hoverLine: string | null;
   locateId: string | null;
   year: number;
   /** Null when no filter is active. */
@@ -47,6 +49,13 @@ export interface GalaxySceneProps {
   reducedMotion: boolean;
   onPick: (id: string | null) => void;
   onHover: (id: string | null) => void;
+  onHoverLine: (key: string | null) => void;
+  /**
+   * Called for a click or tap on a relationship line, with the pointer's
+   * place in the viewport. Leave it out where lines don't respond to clicks;
+   * a click on a line then counts as a click on empty space.
+   */
+  onPickLine?: (key: string, at: { x: number; y: number }) => void;
   /** Called once when WebGL fails or its context is lost and not restored. */
   onContextLost: () => void;
 }
@@ -103,8 +112,11 @@ export function GalaxyScene(props: GalaxySceneProps): JSX.Element {
             freeRect={props.freeRect}
             fogDensity={scene.fog.density}
             runtime={runtime}
+            hoverLine={props.hoverLine}
             onPick={props.onPick}
             onHover={props.onHover}
+            onHoverLine={props.onHoverLine}
+            onPickLine={props.onPickLine}
           />
           <NodeSprites
             model={props.model}
@@ -125,6 +137,7 @@ export function GalaxyScene(props: GalaxySceneProps): JSX.Element {
             model={props.model}
             focusId={props.focusId}
             hoverId={props.hoverId}
+            hoverLine={props.hoverLine}
             locateId={props.locateId}
             year={props.year}
             matchIds={props.matchIds}
@@ -138,6 +151,7 @@ export function GalaxyScene(props: GalaxySceneProps): JSX.Element {
             visibleIds={props.visibleIds}
             focusId={props.focusId}
             hoverId={props.hoverId}
+            hoverLine={props.hoverLine}
             locateId={props.locateId}
             year={props.year}
             matchIds={props.matchIds}

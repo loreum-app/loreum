@@ -33,6 +33,7 @@ const { sceneLife } = vi.hoisted(() => ({
 // lets a test pick an entity or report a lost context, as the scene would.
 vi.mock("./scene/galaxy-scene", async () => {
   const { useEffect } = await import("react");
+  const { pairKey } = await import("@/lib/galaxy/model");
   function SceneLife({ home }: { home: GalaxySceneProps["home"] }) {
     useEffect(() => {
       sceneLife.mounts += 1;
@@ -62,6 +63,26 @@ vi.mock("./scene/galaxy-scene", async () => {
         <button type="button" onClick={() => props.onPick("luke")}>
           Pick Luke
         </button>
+        {props.onPickLine && (
+          <>
+            <button
+              type="button"
+              onClick={() =>
+                props.onPickLine?.(pairKey("luke", "leia"), { x: 40, y: 60 })
+              }
+            >
+              Pick the Luke and Leia line
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                props.onPickLine?.(pairKey("anakin", "luke"), { x: 40, y: 60 })
+              }
+            >
+              Pick the Anakin and Luke line
+            </button>
+          </>
+        )}
         <button type="button" onClick={() => props.onContextLost()}>
           Lose the WebGL context
         </button>
@@ -320,16 +341,26 @@ describe("GalaxyView", () => {
     expect(slider).toHaveAttribute("aria-valuenow", "-18");
   });
 
-  it("hides both panels and the top bar in cinema mode and keeps the timeline", async () => {
+  it("has a Full screen button and no Legend button in the top bar", async () => {
+    render(<GalaxyView {...props} />);
+    const bar = await screen.findByRole("toolbar", { name: "Map controls" });
+    expect(
+      within(bar)
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Reset view", "Full screen"]);
+  });
+
+  it("hides both panels, the legend, and the top bar in full screen and keeps the timeline", async () => {
     window.history.replaceState(null, "", "/x?focus=luke");
     render(<GalaxyView {...props} />);
-    await screen.findByTestId("galaxy-scene");
+    await screen.findByRole("region", { name: "Legend" });
     expect(
       screen.getByRole("region", { name: "Entity browser" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Details" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Cinema mode" }));
+    fireEvent.click(screen.getByRole("button", { name: "Full screen" }));
 
     expect(
       screen.queryByRole("region", { name: "Entity browser" }),
@@ -343,9 +374,189 @@ describe("GalaxyView", () => {
     expect(
       screen.queryByRole("region", { name: "Legend" }),
     ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Show legend" }),
+    ).not.toBeInTheDocument();
     expect(storySlider()).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Exit cinema mode" }),
+      screen.getByRole("button", { name: "Exit full screen" }),
+    ).toBeInTheDocument();
+  });
+
+  describe("where the browser can show the map full screen", () => {
+    let fullscreenElement: Element | null;
+    const enterFullScreen = (element: Element) => {
+      fullscreenElement = element;
+      document.dispatchEvent(new Event("fullscreenchange"));
+      return Promise.resolve();
+    };
+    const requestFullscreen = vi.fn(function (this: Element) {
+      return enterFullScreen(this);
+    });
+    const exitFullscreen = vi.fn(() => {
+      fullscreenElement = null;
+      document.dispatchEvent(new Event("fullscreenchange"));
+      return Promise.resolve();
+    });
+
+    beforeEach(() => {
+      fullscreenElement = null;
+      requestFullscreen.mockClear();
+      exitFullscreen.mockClear();
+      Object.defineProperty(document, "fullscreenEnabled", {
+        configurable: true,
+        value: true,
+      });
+      Object.defineProperty(document, "fullscreenElement", {
+        configurable: true,
+        get: () => fullscreenElement,
+      });
+      Object.defineProperty(document, "exitFullscreen", {
+        configurable: true,
+        value: exitFullscreen,
+      });
+      Object.defineProperty(HTMLElement.prototype, "requestFullscreen", {
+        configurable: true,
+        value: requestFullscreen,
+      });
+    });
+
+    afterEach(() => {
+      Reflect.deleteProperty(document, "fullscreenEnabled");
+      Reflect.deleteProperty(document, "fullscreenElement");
+      Reflect.deleteProperty(document, "exitFullscreen");
+      Reflect.deleteProperty(HTMLElement.prototype, "requestFullscreen");
+    });
+
+    it("asks the browser to show the map's container full screen", async () => {
+      render(<GalaxyView {...props} />);
+      await screen.findByTestId("galaxy-scene");
+
+      fireEvent.click(screen.getByRole("button", { name: "Full screen" }));
+
+      expect(requestFullscreen).toHaveBeenCalledTimes(1);
+      expect(fullscreenElement).toBe(
+        screen.getByRole("region", { name: "Map" }).parentElement,
+      );
+      expect(
+        screen.queryByRole("toolbar", { name: "Map controls" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("brings the controls back when the browser leaves full screen by itself", async () => {
+      render(<GalaxyView {...props} />);
+      await screen.findByTestId("galaxy-scene");
+      fireEvent.click(screen.getByRole("button", { name: "Full screen" }));
+
+      // The browser's own exit, such as Esc, which the page never sees.
+      act(() => {
+        fullscreenElement = null;
+        document.dispatchEvent(new Event("fullscreenchange"));
+      });
+
+      expect(
+        screen.getByRole("toolbar", { name: "Map controls" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Exit full screen" }),
+      ).not.toBeInTheDocument();
+      expect(exitFullscreen).not.toHaveBeenCalled();
+    });
+
+    it("leaves the browser's full screen from the Exit full screen button", async () => {
+      render(<GalaxyView {...props} />);
+      await screen.findByTestId("galaxy-scene");
+      fireEvent.click(screen.getByRole("button", { name: "Full screen" }));
+
+      fireEvent.click(screen.getByRole("button", { name: "Exit full screen" }));
+
+      expect(exitFullscreen).toHaveBeenCalledTimes(1);
+      expect(fullscreenElement).toBeNull();
+      expect(
+        screen.getByRole("toolbar", { name: "Map controls" }),
+      ).toBeInTheDocument();
+    });
+
+    it("keeps the controls hidden when the browser refuses full screen", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      requestFullscreen.mockImplementationOnce(() =>
+        Promise.reject(new TypeError("Permissions check failed")),
+      );
+      render(<GalaxyView {...props} />);
+      await screen.findByTestId("galaxy-scene");
+
+      fireEvent.click(screen.getByRole("button", { name: "Full screen" }));
+      await act(async () => {});
+
+      expect(
+        screen.queryByRole("toolbar", { name: "Map controls" }),
+      ).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Exit full screen" }));
+      expect(
+        screen.getByRole("toolbar", { name: "Map controls" }),
+      ).toBeInTheDocument();
+      expect(exitFullscreen).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("full screen"),
+        expect.any(TypeError),
+      );
+      warn.mockRestore();
+    });
+
+    it("leaves the browser's full screen when F is pressed again before the browser enters it", async () => {
+      let grant = () => {};
+      requestFullscreen.mockImplementationOnce(function (this: Element) {
+        return new Promise<void>((resolve) => {
+          grant = () => {
+            void enterFullScreen(this);
+            resolve();
+          };
+        });
+      });
+      render(<GalaxyView {...props} />);
+      await screen.findByTestId("galaxy-scene");
+
+      fireEvent.keyDown(document.body, { key: "f" });
+      fireEvent.keyDown(document.body, { key: "f" });
+      expect(
+        screen.getByRole("toolbar", { name: "Map controls" }),
+      ).toBeInTheDocument();
+      await act(async () => grant());
+
+      expect(exitFullscreen).toHaveBeenCalledTimes(1);
+      expect(fullscreenElement).toBeNull();
+      expect(
+        screen.getByRole("toolbar", { name: "Map controls" }),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("hides and restores the controls where the browser has no full screen", async () => {
+    render(<GalaxyView {...props} />);
+    await screen.findByTestId("galaxy-scene");
+
+    fireEvent.click(screen.getByRole("button", { name: "Full screen" }));
+    expect(
+      screen.queryByRole("toolbar", { name: "Map controls" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Exit full screen" }));
+    expect(
+      screen.getByRole("toolbar", { name: "Map controls" }),
+    ).toBeInTheDocument();
+  });
+
+  it("leaves full screen with F as well as with the button", async () => {
+    render(<GalaxyView {...props} />);
+    await screen.findByTestId("galaxy-scene");
+
+    fireEvent.keyDown(document.body, { key: "f" });
+    expect(
+      screen.getByRole("button", { name: "Exit full screen" }),
+    ).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "f" });
+    expect(
+      screen.getByRole("toolbar", { name: "Map controls" }),
     ).toBeInTheDocument();
   });
 
@@ -357,9 +568,17 @@ describe("GalaxyView", () => {
       "Slash search, Escape clear, Left arrow Right arrow year, and Space play",
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Legend" }));
+    fireEvent.click(
+      within(legend).getByRole("button", { name: "Hide legend" }),
+    );
     expect(
       screen.queryByRole("region", { name: "Legend" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show legend" }));
+    expect(screen.getByRole("region", { name: "Legend" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Show legend" }),
     ).not.toBeInTheDocument();
   });
 
@@ -368,10 +587,101 @@ describe("GalaxyView", () => {
     render(<GalaxyView {...props} />);
     await screen.findByTestId("galaxy-scene");
     // The legend starts hidden on a phone.
-    fireEvent.click(screen.getByRole("button", { name: "Legend" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show legend" }));
     const legend = await screen.findByRole("region", { name: "Legend" });
     expect(legendItems(legend)).toEqual(LEGEND_ITEMS);
     expect(readableText(legend)).not.toContain("search");
+  });
+
+  describe("relationship lines", () => {
+    it("opens the edit dialog for a line with one relationship", async () => {
+      const onEdit = vi.fn();
+      render(
+        <GalaxyView
+          {...props}
+          audience="workspace"
+          editing={{ ...editing(), onEdit }}
+        />,
+      );
+      await screen.findByTestId("galaxy-scene");
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Pick the Luke and Leia line" }),
+      );
+
+      expect(onEdit).toHaveBeenCalledExactlyOnceWith("r3");
+    });
+
+    it("asks which relationship to edit when a line has several", async () => {
+      const onEdit = vi.fn();
+      render(
+        <GalaxyView
+          {...props}
+          audience="workspace"
+          editing={{ ...editing(), onEdit }}
+        />,
+      );
+      await screen.findByTestId("galaxy-scene");
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Pick the Anakin and Luke line" }),
+      );
+      const menu = await screen.findByRole("menu", {
+        name: "Edit relationship",
+      });
+      expect(
+        within(menu)
+          .getAllByRole("menuitem")
+          .map((item) => item.textContent),
+      ).toEqual(["Father of Luke Skywalker", "Confronted by Luke Skywalker"]);
+      expect(onEdit).not.toHaveBeenCalled();
+
+      fireEvent.click(
+        within(menu).getByRole("menuitem", {
+          name: "Confronted by Luke Skywalker",
+        }),
+      );
+      expect(onEdit).toHaveBeenCalledExactlyOnceWith("r5");
+    });
+
+    it("reads the line's relationships from the focus's side in the menu", async () => {
+      window.history.replaceState(null, "", "/x?focus=luke");
+      render(
+        <GalaxyView {...props} audience="workspace" editing={editing()} />,
+      );
+      await screen.findByTestId("galaxy-scene");
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Pick the Anakin and Luke line" }),
+      );
+      const menu = await screen.findByRole("menu", {
+        name: "Edit relationship",
+      });
+      expect(
+        within(menu)
+          .getAllByRole("menuitem")
+          .map((item) => item.textContent),
+      ).toEqual(["Son of Anakin Skywalker", "Confronted Anakin Skywalker"]);
+    });
+
+    it("gives the wiki's scene no line clicks", async () => {
+      render(<GalaxyView {...props} />);
+      await screen.findByTestId("galaxy-scene");
+      expect(
+        screen.queryByRole("button", { name: "Pick the Luke and Leia line" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("leaves line clicks off in full screen, where the dialogs can't show", async () => {
+      render(
+        <GalaxyView {...props} audience="workspace" editing={editing()} />,
+      );
+      await screen.findByTestId("galaxy-scene");
+      fireEvent.click(screen.getByRole("button", { name: "Full screen" }));
+      expect(
+        screen.queryByRole("button", { name: "Pick the Luke and Leia line" }),
+      ).not.toBeInTheDocument();
+    });
   });
 
   it("keeps the scene mounted after a save connects a new pair, and moves the entities to the new layout", async () => {
@@ -614,7 +924,7 @@ describe("GalaxyView", () => {
     );
   });
 
-  it("ends connect mode when cinema mode starts", async () => {
+  it("ends connect mode when full screen starts", async () => {
     const onAdd = vi.fn();
     window.history.replaceState(null, "", "/x?focus=luke");
     render(
@@ -627,9 +937,9 @@ describe("GalaxyView", () => {
     await screen.findByTestId("galaxy-scene");
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Cinema mode" }));
+    fireEvent.click(screen.getByRole("button", { name: "Full screen" }));
     fireEvent.click(screen.getByRole("button", { name: "Pick Anakin" }));
-    fireEvent.click(screen.getByRole("button", { name: "Exit cinema mode" }));
+    fireEvent.click(screen.getByRole("button", { name: "Exit full screen" }));
 
     expect(onAdd).not.toHaveBeenCalled();
     expect(screen.getByTestId("galaxy-scene")).toHaveAttribute(

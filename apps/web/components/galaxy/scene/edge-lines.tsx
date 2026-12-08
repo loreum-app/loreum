@@ -13,13 +13,24 @@ import type { GalaxyRelationship } from "@loreum/types";
 import { isActiveAt, type GalaxyModel } from "@/lib/galaxy/model";
 import { nodeColor } from "@/lib/galaxy/scene-style";
 import type { SceneTheme } from "@/lib/themes/scene";
-import { curvePoint, EASE, easeFactor, edgeOpacityTarget } from "./frame-rules";
-import type { SceneRuntime } from "./scene-runtime";
+import {
+  curvePoint,
+  CURVE_SEGMENTS as SEGMENTS,
+  EASE,
+  easeFactor,
+  edgeOpacityTarget,
+  HIDDEN_LINE_OPACITY as HIDDEN_OPACITY,
+  linePickable,
+  pointedLineOpacityTarget,
+} from "./frame-rules";
+import type { LineRuntime, SceneRuntime } from "./scene-runtime";
 
 export interface EdgeLinesProps {
   model: GalaxyModel;
   focusId: string | null;
   hoverId: string | null;
+  /** The pair key of the line under the pointer. */
+  hoverLine: string | null;
   locateId: string | null;
   year: number;
   matchIds: Set<string> | null;
@@ -38,9 +49,6 @@ interface Pair {
 /** A fat line object as drei's Line creates it (Line2, or LineSegments2 with `segments`). */
 type FatLine = ComponentRef<typeof Line>;
 
-/** Straight segments per curve, from the prototype's `bez` sampling. */
-const SEGMENTS = 12;
-const HIDDEN_OPACITY = 0.005;
 // Highlight lines at least this opaque are drawn fully opaque.
 const SOLID_OPACITY = 0.9;
 // drei's Line builds its geometry from these once; the frame loop then
@@ -60,14 +68,16 @@ function segmentBuffer(line: FatLine, name: string) {
 
 /**
  * Relationship lines, one curve per connected pair. Pairs that include the
- * focused or hovered entity are drawn as wide lines, in the signal color
- * except for a hovered entity's other connections while something is
- * focused, which keep the edge color. All other pairs share one segments
- * object whose buffers are rewritten each frame, with each pair's opacity in
- * its vertex colors.
+ * focused or hovered entity, and the line under the pointer, are drawn as
+ * wide lines, in the signal color except for a hovered entity's other
+ * connections while something is focused, which keep the edge color. All
+ * other pairs share one segments object whose buffers are rewritten each
+ * frame, with each pair's opacity in its vertex colors. Each frame also marks
+ * which lines the pointer can pick (runtime.lines).
  */
 export function EdgeLines(props: EdgeLinesProps) {
-  const { model, focusId, hoverId, locateId, scene, runtime } = props;
+  const { model, focusId, hoverId, hoverLine, locateId, scene, runtime } =
+    props;
   const latest = useRef(props);
   useLayoutEffect(() => {
     latest.current = props;
@@ -87,6 +97,22 @@ export function EdgeLines(props: EdgeLinesProps) {
     [model],
   );
   const opacity = useMemo(() => new Float32Array(pairs.length), [pairs]);
+  const lines = useMemo<LineRuntime[]>(
+    () =>
+      pairs.map((pair) => ({
+        key: pair.key,
+        a: pair.a,
+        b: pair.b,
+        pickable: false,
+      })),
+    [pairs],
+  );
+  useLayoutEffect(() => {
+    runtime.lines = lines;
+    return () => {
+      if (runtime.lines === lines) runtime.lines = [];
+    };
+  }, [runtime, lines]);
 
   // Each pair's background color in the renderer's working color space:
   // the theme's edge color, or with mixTypeColors (Flat) its two ends' colors
@@ -132,10 +158,15 @@ export function EdgeLines(props: EdgeLinesProps) {
         : pairs.flatMap((pair, index) =>
             pair.a === id || pair.b === id ? [index] : [],
           );
+    const pointed = pairs.findIndex((pair) => pair.key === hoverLine);
     return [
-      ...new Set([...touching(focusId), ...touching(locateId ?? hoverId)]),
+      ...new Set([
+        ...touching(focusId),
+        ...touching(locateId ?? hoverId),
+        ...(pointed === -1 ? [] : [pointed]),
+      ]),
     ];
-  }, [pairs, focusId, hoverId, locateId]);
+  }, [pairs, focusId, hoverId, hoverLine, locateId]);
   const highlightLines = useRef(new Map<number, FatLine>());
 
   const background = useRef<FatLine>(null);
@@ -152,6 +183,7 @@ export function EdgeLines(props: EdgeLinesProps) {
     const {
       focusId: focus,
       hoverId: hover,
+      hoverLine: pointedLine,
       locateId: locate,
       year,
       matchIds,
@@ -176,8 +208,10 @@ export function EdgeLines(props: EdgeLinesProps) {
       const pair = pairs[i]!;
       const a = nodes.get(pair.a);
       const b = nodes.get(pair.b);
+      const line = lines[i]!;
       if (!a || !b) {
         opacity[i] = 0;
+        line.pickable = false;
         continue;
       }
       let active = false;
@@ -192,28 +226,37 @@ export function EdgeLines(props: EdgeLinesProps) {
         hovered !== null && (pair.a === hovered || pair.b === hovered);
       const endsMatch =
         matchIds === null || (matchIds.has(pair.a) && matchIds.has(pair.b));
-      const want = edgeOpacityTarget(
-        active,
-        focus !== null,
-        mine,
-        endsMatch,
-        focus === null && touchesHover,
-        theme.edge.baseOpacity,
-      );
+      const pointed = pair.key === pointedLine;
+      const want = pointed
+        ? pointedLineOpacityTarget(active)
+        : edgeOpacityTarget(
+            active,
+            focus !== null,
+            mine,
+            endsMatch,
+            focus === null && touchesHover,
+            theme.edge.baseOpacity,
+          );
       opacity[i]! += (want - opacity[i]!) * step;
-      // A line to a node faded for covering the focus dims with it.
-      const op = opacity[i]! * Math.min(a.fade, b.fade);
+      // A line to a node faded for covering the focus dims with it, unless
+      // the pointer is on the line.
+      const op = pointed ? opacity[i]! : opacity[i]! * Math.min(a.fade, b.fade);
+      line.pickable = linePickable(
+        opacity[i]!,
+        a.sprite.visible,
+        b.sprite.visible,
+      );
 
       const pa = a.sprite.position;
       const pb = b.sprite.position;
-      if (mine || touchesHover) {
-        const line = highlightLines.current.get(i);
-        if (!line) continue;
-        line.visible = op > HIDDEN_OPACITY;
-        if (!line.visible) continue;
+      if (mine || touchesHover || pointed) {
+        const highlight = highlightLines.current.get(i);
+        if (!highlight) continue;
+        highlight.visible = op > HIDDEN_OPACITY;
+        if (!highlight.visible) continue;
         // Nearly opaque lines are drawn opaque: blending a translucent line
         // doubles up where its round segment caps overlap, beading the joints.
-        const material = line.material;
+        const material = highlight.material;
         const solid = op >= SOLID_OPACITY;
         // Depth writes stay off, so the node sprites still draw over the line ends.
         if (material.transparent === solid) {
@@ -221,15 +264,15 @@ export function EdgeLines(props: EdgeLinesProps) {
           material.needsUpdate = true;
         }
         material.opacity = solid ? 1 : op;
-        // The focus's connections are in the signal color; while something
-        // is focused, the hovered entity's other connections keep the edge
-        // color at the focus width.
+        // The focus's connections and the line under the pointer are in the
+        // signal color; while something is focused, the hovered entity's
+        // other connections keep the edge color at the focus width.
         material.color.copy(
-          mine || focus === null
+          mine || pointed || focus === null
             ? highlightColors.signal
             : highlightColors.edge,
         );
-        const array = segmentBuffer(line, "instanceStart");
+        const array = segmentBuffer(highlight, "instanceStart");
         writeCurve(pa, pb, array.array as Float32Array, 0, point);
         array.needsUpdate = true;
         continue;

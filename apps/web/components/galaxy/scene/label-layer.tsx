@@ -10,12 +10,13 @@ import {
 } from "react";
 import { Vector3, type Camera } from "three";
 import {
+  lineRelationships,
   orderLabelCandidates,
   pairLabelText,
   type LabelBox,
 } from "@/lib/galaxy/labels";
 import { focusNeighbors, type FocusArrangement } from "@/lib/galaxy/layout";
-import type { GalaxyModel } from "@/lib/galaxy/model";
+import { pairKey, type GalaxyModel } from "@/lib/galaxy/model";
 import { sliderSteps, yearStepFor } from "@/lib/galaxy/time";
 import type { SceneTheme } from "@/lib/themes/scene";
 import { curvePoint } from "./frame-rules";
@@ -43,6 +44,8 @@ export interface LabelLayerProps {
   visibleIds: Set<string> | null;
   focusId: string | null;
   hoverId: string | null;
+  /** The pair key of the relationship line under the pointer. */
+  hoverLine: string | null;
   locateId: string | null;
   year: number;
   matchIds: Set<string> | null;
@@ -73,6 +76,8 @@ const KIND_CLASS: Record<LabelKind, string> = {
   relationship: `${BASE} font-sans text-[11.5px] leading-none font-medium text-signal-text`,
 };
 
+/** The pointed line's label's id among the boxes other labels keep clear of. */
+const LINE_LABEL_ID = "line-label";
 // Entities fainter than this get no label, as in the prototype.
 const LABEL_OPACITY = 0.08;
 // Placement reruns at most this often while the view moves.
@@ -112,8 +117,16 @@ interface EdgeLabel extends Label {
   t: number;
 }
 
+/** The label of the line under the pointer, at the line's midpoint. */
+interface LineLabel extends Label {
+  /** The line's two ends; null while no line is labelled. */
+  a: string | null;
+  b: string | null;
+}
+
 /** What the last placement was made for; a change reruns it at once. */
 interface PlacementInputs extends NodePlacementKey {
+  hoverLine: string | null;
   width: number;
   height: number;
   scene: SceneTheme | null;
@@ -155,8 +168,10 @@ interface RankCache {
  * and dropping overlapping labels) reruns when the focus, hover, slider step,
  * visible set, or canvas size changes, at most every 150 ms while the view
  * moves, and once when the user lets go. Each frame only moves the placed
- * labels to their nodes' projected positions. Relationship labels show only
- * for the focused entity, read from its side.
+ * labels to their nodes' projected positions. Relationship labels show for
+ * the focused entity, read from its side, and for the line under the
+ * pointer, whose label sits at its midpoint and takes priority over the
+ * other labels.
  */
 export function LabelLayer(props: LabelLayerProps): null {
   const { runtime, container } = props;
@@ -167,6 +182,7 @@ export function LabelLayer(props: LabelLayerProps): null {
 
   const labels = useRef(new Map<string, EntityLabel>());
   const edgeLabels = useRef<EdgeLabel[]>([]);
+  const lineLabel = useRef<LineLabel | null>(null);
   const sizes = useRef(new Map<string, { width: number; height: number }>());
   const rankCache = useRef<RankCache>({
     model: null,
@@ -184,6 +200,7 @@ export function LabelLayer(props: LabelLayerProps): null {
       hoveredId: null,
       yearStep: Number.NaN,
       arrangement: "sphere",
+      hoverLine: null,
       width: 0,
       height: 0,
       scene: null,
@@ -238,11 +255,14 @@ export function LabelLayer(props: LabelLayerProps): null {
   useEffect(() => {
     const entityMap = labels.current;
     const edges = edgeLabels.current;
+    const line = lineLabel;
     return () => {
       for (const label of entityMap.values()) label.element.remove();
       for (const label of edges) label.element.remove();
+      line.current?.element.remove();
       entityMap.clear();
       edges.length = 0;
+      line.current = null;
     };
   }, []);
 
@@ -258,6 +278,7 @@ export function LabelLayer(props: LabelLayerProps): null {
     if (!root) return;
     if (status.fontsFor !== current.scene) {
       hideAll(labels.current, edgeLabels.current);
+      if (lineLabel.current?.shown) hide(lineLabel.current);
       loadLabelFonts(root, current.scene, status, sizes.current);
     }
     if (status.fonts !== "loaded") return;
@@ -281,6 +302,7 @@ export function LabelLayer(props: LabelLayerProps): null {
     const changed =
       moved ||
       status.dirty ||
+      inputs.hoverLine !== current.hoverLine ||
       inputs.width !== size.width ||
       inputs.height !== size.height ||
       inputs.scene !== current.scene ||
@@ -294,6 +316,7 @@ export function LabelLayer(props: LabelLayerProps): null {
     if (changed) {
       status.dirty = false;
       Object.assign(inputs, key);
+      inputs.hoverLine = current.hoverLine;
       inputs.width = size.width;
       inputs.height = size.height;
       inputs.scene = current.scene;
@@ -303,6 +326,7 @@ export function LabelLayer(props: LabelLayerProps): null {
       status.viewVersion = runtime.viewVersion;
       status.fadeVersion = runtime.fadeVersion;
       status.lastAt = now;
+      lineLabel.current ??= { ...createLabel(root), a: null, b: null };
       place(
         root,
         current,
@@ -311,6 +335,7 @@ export function LabelLayer(props: LabelLayerProps): null {
         size,
         labels.current,
         edgeLabels.current,
+        lineLabel.current,
         sizes.current,
         rankCache.current,
         scratch,
@@ -323,6 +348,7 @@ export function LabelLayer(props: LabelLayerProps): null {
       size,
       labels.current,
       edgeLabels.current,
+      lineLabel.current,
       scratch,
     );
   });
@@ -584,11 +610,12 @@ function place(
   size: ScreenSize,
   labels: Map<string, EntityLabel>,
   edges: EdgeLabel[],
+  lineLabel: LineLabel,
   sizes: Map<string, { width: number; height: number }>,
   rankCache: RankCache,
   scratch: Scratch,
 ): void {
-  const { model, focusId, year, scene, runtime } = props;
+  const { model, focusId, year, scene, runtime, hoverLine } = props;
   const nodes = runtime.nodes;
   const neighbors =
     focusId === null ? null : focusNeighbors(model, focusId, year);
@@ -659,11 +686,39 @@ function place(
     }
   }
 
+  // The label of the line under the pointer. Its line can be faded, so it
+  // only needs both ends drawn.
+  const pointedEnds =
+    hoverLine === null ? undefined : model.pairs.get(hoverLine)?.[0];
+  // Only what holds at the slider year, as the focus's labels read.
+  const pointedText =
+    hoverLine === null
+      ? ""
+      : lineRelationships(model, hoverLine, focusId, { at: year })
+          .map((relationship) => relationship.text)
+          .join(" · ");
+  lineLabel.a = null;
+  lineLabel.b = null;
+  if (
+    pointedEnds &&
+    pointedText !== "" &&
+    nodes.get(pointedEnds.sourceEntityId)?.sprite.visible &&
+    nodes.get(pointedEnds.targetEntityId)?.sprite.visible
+  ) {
+    lineLabel.a = pointedEnds.sourceEntityId;
+    lineLabel.b = pointedEnds.targetEntityId;
+    if (prepare(lineLabel, pointedText, "relationship", scene, sizes)) {
+      toMeasure.push(lineLabel);
+    }
+  }
+
   // Relationship labels for the focus's connections, read from its side.
+  // The line under the pointer has its own label.
   const edgeCandidates: { otherId: string; label: EdgeLabel }[] = [];
   if (focusId !== null && neighbors && labelVisible(focusNode)) {
     for (const otherId of neighbors.keys()) {
       if (!labelVisible(nodes.get(otherId))) continue;
+      if (hoverLine === pairKey(focusId, otherId)) continue;
       const text = pairLabelText(model, focusId, otherId, year);
       if (text === null) continue;
       const label = (edges[edgeCandidates.length] ??= {
@@ -686,6 +741,30 @@ function place(
     const label = labels.get(anchor.id)!;
     anchor.width = label.width;
     anchor.height = label.height;
+  }
+  // The pointed line's label is placed first, and the others keep clear of it.
+  if (
+    lineLabel.a !== null &&
+    lineLabel.b !== null &&
+    projectCurve(
+      nodes.get(lineLabel.a)!,
+      nodes.get(lineLabel.b)!,
+      0.5,
+      camera,
+      size,
+      scratch,
+    )
+  ) {
+    icons.push({
+      id: LINE_LABEL_ID,
+      x: scratch.point.x - lineLabel.width / 2,
+      y: scratch.point.y - lineLabel.height / 2,
+      width: lineLabel.width,
+      height: lineLabel.height,
+    });
+    show(lineLabel);
+  } else {
+    hide(lineLabel);
   }
   const plan = planLabels({
     entities: anchors,
@@ -746,6 +825,7 @@ function follow(
   size: ScreenSize,
   labels: Map<string, EntityLabel>,
   edges: EdgeLabel[],
+  lineLabel: LineLabel | null,
   scratch: Scratch,
 ): void {
   const { focusId } = props;
@@ -794,6 +874,24 @@ function follow(
       scratch.point.y - label.height / 2,
       Math.min(1, other.opacity),
     );
+  }
+  if (lineLabel?.shown) {
+    const a = lineLabel.a === null ? undefined : nodes.get(lineLabel.a);
+    const b = lineLabel.b === null ? undefined : nodes.get(lineLabel.b);
+    if (
+      !a?.sprite.visible ||
+      !b?.sprite.visible ||
+      !projectCurve(a, b, 0.5, camera, size, scratch)
+    ) {
+      hide(lineLabel);
+    } else {
+      write(
+        lineLabel,
+        scratch.point.x - lineLabel.width / 2,
+        scratch.point.y - lineLabel.height / 2,
+        1,
+      );
+    }
   }
 }
 

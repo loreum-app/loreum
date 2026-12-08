@@ -12,13 +12,21 @@ import {
   type ReactNode,
 } from "react";
 import dynamic from "next/dynamic";
-import { X } from "lucide-react";
+import { Minimize, Pencil, X } from "lucide-react";
 import { Button } from "@loreum/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+} from "@loreum/ui/dropdown-menu";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useMediaQuery } from "@/components/timeline-chart/browser-hooks";
 import { SignalPanel } from "@/components/signal-panel";
 import { filtersActive, matchesFilters } from "@/lib/galaxy/browse";
 import { GALAXY_SCENE_LIMIT, visibleEntityIds } from "@/lib/galaxy/depth";
+import { lineRelationships } from "@/lib/galaxy/labels";
 import type { GalaxyAudience } from "@/lib/galaxy/layout-cache";
 import { buildGalaxyModel, type GalaxyModel } from "@/lib/galaxy/model";
 import {
@@ -36,14 +44,14 @@ import { readGalaxyUrl, writeGalaxyUrl } from "@/lib/galaxy/url-state";
 import { cn } from "@/lib/utils";
 import { readThemeFont, sceneTheme, type SceneTheme } from "@/lib/themes/scene";
 import { useProjectTheme } from "@/lib/themes/use-project-theme";
-import { DetailCard } from "./detail-card";
+import { DetailCard, type GalaxyEditing } from "./detail-card";
 import {
   EntityBrowser,
   GALAXY_SEARCH_ATTRIBUTE,
   type EntityBrowserState,
 } from "./entity-browser";
 import { GalaxyFallbackNote } from "./galaxy-fallback-note";
-import { GalaxyLegend } from "./galaxy-legend";
+import { GalaxyLegend, ShowLegendButton } from "./galaxy-legend";
 import { DRAWER_PANEL, GalaxyMobile } from "./galaxy-mobile";
 import { GalaxyTimeline } from "./galaxy-timeline";
 import { GalaxyTopBar } from "./galaxy-top-bar";
@@ -266,10 +274,10 @@ export function GalaxyStage({
   // `/` asks the entity browser to focus its search. The request waits until
   // the browser is shown, since a phone's drawer mounts it after opening.
   const [searchFocusRequested, setSearchFocusRequested] = useState(false);
-  // A request ends when the browser it waits for is hidden: cinema mode, a
+  // A request ends when the browser it waits for is hidden: full screen, a
   // hidden desktop panel, or a phone drawer that closes or shows the details.
   const browserShown =
-    !state.cinema &&
+    !state.fullScreen &&
     (mobile ? state.sheet?.which === "browse" : state.panels.browser);
   if (searchFocusRequested && !browserShown) setSearchFocusRequested(false);
   const onSearchFocused = useCallback(() => setSearchFocusRequested(false), []);
@@ -302,12 +310,12 @@ export function GalaxyStage({
       );
       if (action === null) return;
       if (action === "focus-search") {
-        // Cinema mode hides the browser on a phone as on a desktop, so the
+        // Full screen hides the browser on a phone as on a desktop, so the
         // key stays with the page.
         const hasSearch = container.current?.querySelector(
           `[${GALAXY_SEARCH_ATTRIBUTE}]`,
         );
-        if (state.cinema || (!hasSearch && !mobile)) return;
+        if (state.fullScreen || (!hasSearch && !mobile)) return;
         event.preventDefault();
         if (mobile) {
           dispatch({ type: "openSheet", which: "browse", snap: "full" });
@@ -337,6 +345,71 @@ export function GalaxyStage({
       window.removeEventListener("keydown", onBubble);
     };
   }, [mapShown]);
+
+  // Full screen asks the browser to show the map's container full screen
+  // where it can. Without the Fullscreen API (iPhone Safari), or when the
+  // browser refuses, full screen still hides the controls. Leaving it from
+  // the map ends the browser's full screen.
+  useEffect(() => {
+    const element = container.current;
+    if (!element) return;
+    if (state.fullScreen) {
+      if (
+        !document.fullscreenEnabled ||
+        typeof element.requestFullscreen !== "function" ||
+        document.fullscreenElement === element
+      ) {
+        return;
+      }
+      element.requestFullscreen().catch((error: unknown) => {
+        console.warn(
+          "The browser didn't show the map full screen, so only the controls are hidden:",
+          error,
+        );
+      });
+    } else if (document.fullscreenElement === element) {
+      document.exitFullscreen().catch((error: unknown) => {
+        console.warn("The browser didn't leave full screen:", error);
+      });
+    }
+  }, [state.fullScreen]);
+
+  // The state follows the browser. Leaving its full screen any other way
+  // (Esc, or the browser's own control) brings the controls back. A request
+  // the browser grants after the map has already left full screen, such as
+  // when F is pressed twice quickly, is undone.
+  useEffect(() => {
+    const onChange = () => {
+      const element = container.current;
+      if (document.fullscreenElement !== element) {
+        dispatch({ type: "exitFullScreen" });
+      } else if (element !== null && !latest.current.state.fullScreen) {
+        document.exitFullscreen().catch((error: unknown) => {
+          console.warn("The browser didn't leave full screen:", error);
+        });
+      }
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
+  // A click on a line with several relationships asks which one to edit.
+  const [lineChoice, setLineChoice] = useState<LineChoice | null>(null);
+  const [lineChoiceOpen, setLineChoiceOpen] = useState(false);
+  const onPickLine = useCallback(
+    (key: string, at: { x: number; y: number }) => {
+      const { model, state, editing } = latest.current;
+      if (!editing) return;
+      const relationships = lineRelationships(model, key, state.focusId);
+      if (relationships.length === 1) {
+        editing.onEdit(relationships[0]!.id);
+      } else if (relationships.length > 1) {
+        setLineChoice({ at, relationships });
+        setLineChoiceOpen(true);
+      }
+    },
+    [],
+  );
 
   // The address mirrors the focus, year, and arrangement. A focus change is a
   // new history entry, so Back returns to the previous view; the year and
@@ -469,11 +542,11 @@ export function GalaxyStage({
     state.connect === null
       ? null
       : (model.byId.get(state.connect.sourceId)?.name ?? null);
-  const { cinema, panels } = state;
-  const showBrowser = !mobile && !cinema && panels.browser;
+  const { fullScreen, panels } = state;
+  const showBrowser = !mobile && !fullScreen && panels.browser;
   // On a desktop the details panel shows the world overview while nothing
   // is focused; the phone's drawer opens only for a focused entity.
-  const showDetail = !mobile && !cinema && panels.detail;
+  const showDetail = !mobile && !fullScreen && panels.detail;
   const collapsedPanels: GalaxyPanel[] = mobile
     ? []
     : [
@@ -493,6 +566,13 @@ export function GalaxyStage({
       reducedMotion={reducedMotion}
       freeRect={freeRect}
       dispatch={dispatch}
+      // The edit dialogs can't show over the browser's full screen, and in
+      // connect mode a click is meant for an entity.
+      onPickLine={
+        editing && !fullScreen && state.connect === null
+          ? onPickLine
+          : undefined
+      }
       onContextLost={onContextLost}
     />
   );
@@ -524,18 +604,35 @@ export function GalaxyStage({
       editing={editing}
     />
   );
-  const legend =
-    state.legend && !cinema && displayFont !== null ? (
-      <GalaxyLegend scene={scene} displayFont={displayFont} mobile={mobile} />
-    ) : null;
-  const exitCinema = (
+  const toggleLegend = () => dispatch({ type: "toggleLegend" });
+  const legend = fullScreen ? null : !state.legend ? (
+    <ShowLegendButton onShow={toggleLegend} />
+  ) : displayFont !== null ? (
+    <GalaxyLegend
+      scene={scene}
+      displayFont={displayFont}
+      mobile={mobile}
+      onHide={toggleLegend}
+    />
+  ) : null;
+  const exitFullScreen = (
     <Button
       variant="outline"
-      className="pointer-coarse:h-11"
-      onClick={() => dispatch({ type: "toggleCinema" })}
+      size="icon"
+      className="size-9 bg-background/80 backdrop-blur pointer-coarse:size-11"
+      aria-label="Exit full screen"
+      onClick={() => dispatch({ type: "toggleFullScreen" })}
     >
-      Exit cinema mode
+      <Minimize />
     </Button>
+  );
+  const lineMenu = editing && lineChoice && (
+    <LineChoiceMenu
+      choice={lineChoice}
+      open={lineChoiceOpen}
+      onOpenChange={setLineChoiceOpen}
+      editing={editing}
+    />
   );
   const containerStyle = {
     [BROWSER_WIDTH_VARIABLE]: BROWSER_WIDTH,
@@ -549,8 +646,8 @@ export function GalaxyStage({
           dispatch={dispatch}
           focused={focused !== null}
           topBar={
-            cinema ? (
-              <div className="flex justify-end p-2">{exitCinema}</div>
+            fullScreen ? (
+              <div className="flex justify-end p-2">{exitFullScreen}</div>
             ) : (
               <GalaxyTopBar
                 className="pointer-events-auto relative bg-background/85 backdrop-blur"
@@ -571,6 +668,7 @@ export function GalaxyStage({
           legend={legend}
           searchFocusRequested={searchFocusRequested}
         />
+        {lineMenu}
       </div>
     );
   }
@@ -581,15 +679,14 @@ export function GalaxyStage({
         {map}
       </section>
 
-      {cinema ? (
-        <div className="absolute top-2 right-2 z-20">{exitCinema}</div>
+      {fullScreen ? (
+        <div className="absolute top-2 right-2 z-20">{exitFullScreen}</div>
       ) : (
         <GalaxyTopBar
           focused={focused !== null}
           connectingFrom={connectingFrom}
           touch={touch}
           arrangement={state.arrangement}
-          legend={state.legend}
           collapsedPanels={collapsedPanels}
           toolbar={toolbar}
           dispatch={dispatch}
@@ -644,7 +741,55 @@ export function GalaxyStage({
       >
         {timeline}
       </div>
+      {lineMenu}
     </div>
+  );
+}
+
+/** A clicked line's relationships, and where the click was in the viewport. */
+interface LineChoice {
+  at: { x: number; y: number };
+  relationships: { id: string; text: string }[];
+}
+
+/** Asks which of a line's relationships to edit, at the point clicked. */
+function LineChoiceMenu({
+  choice,
+  open,
+  onOpenChange,
+  editing,
+}: {
+  choice: LineChoice;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  editing: GalaxyEditing;
+}) {
+  const { x, y } = choice.at;
+  const anchor = useMemo(
+    () => ({ getBoundingClientRect: () => new DOMRect(x, y, 0, 0) }),
+    [x, y],
+  );
+  return (
+    <DropdownMenu open={open} onOpenChange={onOpenChange}>
+      <DropdownMenuContent
+        anchor={anchor}
+        aria-label="Edit relationship"
+        className="w-auto max-w-80"
+      >
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Edit relationship</DropdownMenuLabel>
+          {choice.relationships.map((relationship) => (
+            <DropdownMenuItem
+              key={relationship.id}
+              onClick={() => editing.onEdit(relationship.id)}
+            >
+              <Pencil />
+              {relationship.text}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -696,6 +841,7 @@ function GalaxyMap({
   reducedMotion,
   freeRect,
   dispatch,
+  onPickLine,
   onContextLost,
 }: {
   model: GalaxyModel;
@@ -710,6 +856,7 @@ function GalaxyMap({
   reducedMotion: boolean;
   freeRect: GalaxySceneProps["freeRect"];
   dispatch: (action: GalaxyAction) => void;
+  onPickLine: GalaxySceneProps["onPickLine"];
   onContextLost: () => void;
 }) {
   const home = useGalaxyLayout(model, { audience, worldSlug });
@@ -741,6 +888,10 @@ function GalaxyMap({
     (id: string | null) => dispatch({ type: "hover", id }),
     [dispatch],
   );
+  const onHoverLine = useCallback(
+    (key: string | null) => dispatch({ type: "hoverLine", key }),
+    [dispatch],
+  );
 
   if (home === null || displayFont === null) return <MapLoading />;
   return (
@@ -750,6 +901,7 @@ function GalaxyMap({
       visibleIds={visibleIds}
       focusId={focusId}
       hoverId={state.hoverId}
+      hoverLine={state.hoverLine}
       locateId={state.locateId}
       year={year}
       matchIds={matchIds}
@@ -761,6 +913,8 @@ function GalaxyMap({
       reducedMotion={reducedMotion}
       onPick={onPick}
       onHover={onHover}
+      onHoverLine={onHoverLine}
+      onPickLine={onPickLine}
       onContextLost={onContextLost}
     />
   );

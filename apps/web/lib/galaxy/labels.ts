@@ -235,3 +235,41 @@ export function pairLabelText(
     });
   return texts.length > 0 ? texts.join(" · ") : null;
 }
+
+/**
+ * Every relationship on one line (a pair of entities, by pairKey), in payload
+ * order, each with the sentence the details panel's connection menu gives it.
+ * A line of the focus reads from the focus's side; any other line reads from
+ * its first relationship's source, so all of a line's sentences share one
+ * subject. With `at`, only the relationships that hold at that year are
+ * kept, as pairLabelText keeps them. Empty when none is left.
+ */
+export function lineRelationships(
+  model: GalaxyModel,
+  key: string,
+  focusId: string | null,
+  options: { at?: number } = {},
+): { id: string; text: string }[] {
+  const all = model.pairs.get(key) ?? [];
+  const first = all[0];
+  if (!first) return [];
+  const viewer =
+    focusId === first.sourceEntityId || focusId === first.targetEntityId
+      ? focusId
+      : first.sourceEntityId;
+  const rows = model.rowsOf.get(viewer) ?? [];
+  const { at } = options;
+  const relationships =
+    at === undefined ? all : all.filter((rel) => isActiveAt(model, rel, at));
+  return relationships.flatMap((rel) => {
+    const row = rows.find((candidate) => candidate.id === rel.id);
+    return row
+      ? [
+          {
+            id: rel.id,
+            text: relationshipSentence(row, { period: false, age: false }),
+          },
+        ]
+      : [];
+  });
+}

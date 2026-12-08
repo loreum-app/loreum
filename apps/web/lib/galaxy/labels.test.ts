@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   orderLabelCandidates,
+  lineRelationships,
   pairLabelText,
   placeEdgeLabel,
   placeLabels,
   type LabelBox,
 } from "./labels";
-import { buildGalaxyModel } from "./model";
+import { buildGalaxyModel, pairKey } from "./model";
 import { galaxyFixture } from "./test-fixtures";
 
 const model = buildGalaxyModel(galaxyFixture());
@@ -218,5 +219,44 @@ describe("pairLabelText", () => {
       pairLabelText(model, "luke", "tatooine", -1),
       pairLabelText(model, "tatooine", "luke", -1),
     ]).toEqual(["Raised on", "Luke Skywalker → Raised on → Tatooine"]);
+  });
+});
+
+describe("lineRelationships", () => {
+  it("reads every relationship on a line from the focus's side when the line is the focus's", () => {
+    expect(lineRelationships(model, pairKey("anakin", "luke"), "luke")).toEqual(
+      [
+        { id: "r1", text: "Son of Anakin Skywalker" },
+        { id: "r5", text: "Confronted Anakin Skywalker" },
+      ],
+    );
+  });
+
+  it("reads a line away from the focus from its first relationship's source", () => {
+    expect(lineRelationships(model, pairKey("luke", "anakin"), null)).toEqual([
+      { id: "r1", text: "Father of Luke Skywalker" },
+      { id: "r5", text: "Confronted by Luke Skywalker" },
+    ]);
+    expect(lineRelationships(model, pairKey("luke", "leia"), "rebels")).toEqual(
+      [{ id: "r3", text: "Twin of Leia Organa" }],
+    );
+  });
+
+  it("keeps only the relationships that hold at the given year", () => {
+    expect(
+      lineRelationships(model, pairKey("anakin", "luke"), "luke", { at: 0 }),
+    ).toEqual([{ id: "r1", text: "Son of Anakin Skywalker" }]);
+    expect(
+      lineRelationships(model, pairKey("anakin", "luke"), "luke", { at: 3.5 }),
+    ).toEqual([
+      { id: "r1", text: "Son of Anakin Skywalker" },
+      { id: "r5", text: "Confronted Anakin Skywalker" },
+    ]);
+  });
+
+  it("has nothing for a pair with no relationships", () => {
+    expect(lineRelationships(model, pairKey("padme", "rebels"), null)).toEqual(
+      [],
+    );
   });
 });

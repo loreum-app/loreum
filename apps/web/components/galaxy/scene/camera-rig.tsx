@@ -19,15 +19,22 @@ import {
   leastOccludedDirection,
 } from "./focus-view";
 import {
+  curveControlPoint,
+  curvePoint,
+  CURVE_SEGMENTS,
   EASE,
   easeFactor,
   FLIGHT_RATE,
   flightEase,
   frameDistance,
   isTap,
+  lineMayBeInReach,
+  lineReach,
   nodeBaseSize,
-  pickNearest,
+  pickPointerTarget,
+  type LineCandidate,
   type PickCandidate,
+  type PointerTarget,
   viewOffsetTarget,
 } from "./frame-rules";
 import { iconReach } from "./label-plan";
@@ -53,8 +60,16 @@ export interface CameraRigProps {
   /** The theme's fog density at the overview distance. */
   fogDensity: number;
   runtime: SceneRuntime;
+  /** The pair key of the line under the pointer (GalaxyState.hoverLine). */
+  hoverLine: string | null;
   onPick: (id: string | null) => void;
   onHover: (id: string | null) => void;
+  onHoverLine: (key: string | null) => void;
+  /**
+   * Called for a click or tap on a relationship line, with the pointer's
+   * place in the viewport. Without it, a line is picked like empty space.
+   */
+  onPickLine?: (key: string, at: { x: number; y: number }) => void;
 }
 
 // How far the camera sits to frame the whole galaxy, and at least how far
@@ -98,7 +113,8 @@ type Controls = ComponentRef<typeof OrbitControls>;
  * Orbit controls, camera flights on focus changes, the view offset that
  * centres the galaxy in the area the panels leave free, fog that thins as the
  * camera backs away, and picking: a tap focuses the entity under the pointer
- * and a mouse move reports the hovered one.
+ * or picks the relationship line under it, and a mouse move reports the
+ * hovered entity or line. An entity wins over a line under it.
  */
 export function CameraRig(props: CameraRigProps) {
   const { focusId, arrangement, reducedMotion, runtime } = props;
@@ -240,6 +256,9 @@ export function CameraRig(props: CameraRigProps) {
     const canvas = gl.domElement;
     // Reused on every pointer event, so hovering allocates nothing.
     const candidates: PickCandidate[] = [];
+    const lineCandidates: LineCandidate[] = [];
+    const curve = new Float32Array(3);
+    const hull = new Float32Array(6);
     const centre = new Vector3();
     const rim = new Vector3();
     const right = new Vector3();
@@ -247,10 +266,10 @@ export function CameraRig(props: CameraRigProps) {
     let gesturePointers = 0;
     let hovered: string | null = null;
 
-    // The entity under the pointer, by each node's projected centre and
-    // drawn radius on screen (pickNearest gives small nodes a fingertip's
-    // reach).
-    const entityAt = (event: PointerEvent): string | null => {
+    // The entity or line under the pointer. Nodes are measured by their
+    // projected centre and drawn radius on screen (pickNearest gives small
+    // nodes a fingertip's reach), lines by their projected curve.
+    const targetAt = (event: PointerEvent): PointerTarget => {
       const rect = canvas.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) return null;
       const camera = get().camera;
@@ -280,18 +299,77 @@ export function CameraRig(props: CameraRigProps) {
         );
         count++;
       }
-      return pickNearest(
-        event.clientX - rect.left,
-        event.clientY - rect.top,
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      const reach = lineReach(event.pointerType);
+      // Projects a point to hull[at], with a NaN x behind the camera.
+      const projectTo = (out: Float32Array, at: number) => {
+        centre.project(camera);
+        const behind = centre.z < -1 || centre.z > 1;
+        out[at] = behind ? Number.NaN : toScreenX(centre.x);
+        out[at + 1] = toScreenY(centre.y);
+      };
+      let lineCount = 0;
+      for (const line of runtime.lines) {
+        if (!line.pickable) continue;
+        const a = runtime.nodes.get(line.a)?.sprite.position;
+        const b = runtime.nodes.get(line.b)?.sprite.position;
+        if (!a || !b) continue;
+        // Three projections rule out most lines before the curve's 13.
+        centre.copy(a);
+        projectTo(hull, 0);
+        curveControlPoint(a.x, a.y, a.z, b.x, b.y, b.z, curve, 0);
+        centre.set(curve[0]!, curve[1]!, curve[2]!);
+        projectTo(hull, 2);
+        centre.copy(b);
+        projectTo(hull, 4);
+        if (!lineMayBeInReach(x, y, hull, reach)) continue;
+        const candidate = (lineCandidates[lineCount] ??= {
+          key: line.key,
+          points: new Float32Array((CURVE_SEGMENTS + 1) * 2),
+        });
+        candidate.key = line.key;
+        for (let s = 0; s <= CURVE_SEGMENTS; s++) {
+          curvePoint(
+            a.x,
+            a.y,
+            a.z,
+            b.x,
+            b.y,
+            b.z,
+            s / CURVE_SEGMENTS,
+            curve,
+            0,
+          );
+          centre.set(curve[0]!, curve[1]!, curve[2]!);
+          projectTo(candidate.points, s * 2);
+        }
+        lineCount++;
+      }
+      return pickPointerTarget(
+        x,
+        y,
         candidates,
         count,
+        lineCandidates,
+        lineCount,
+        reach,
       );
     };
-    const setHovered = (id: string | null) => {
-      if (id === hovered) return;
-      hovered = id;
-      canvas.style.cursor = id ? "pointer" : "";
-      latest.current.onHover(id);
+    const setHovered = (target: PointerTarget) => {
+      const id = target?.kind === "entity" ? target.id : null;
+      const line = target?.kind === "line" ? target.key : null;
+      const { hoverLine, onHover, onHoverLine, onPickLine } = latest.current;
+      // Only an editor's lines respond to a click, so only theirs show the
+      // pointer cursor.
+      const cursor =
+        id !== null || (line !== null && onPickLine) ? "pointer" : "";
+      if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
+      if (id !== hovered) {
+        hovered = id;
+        onHover(id);
+      }
+      if (line !== hoverLine) onHoverLine(line);
     };
 
     const onDown = (event: PointerEvent) => {
@@ -305,14 +383,20 @@ export function CameraRig(props: CameraRigProps) {
       // A pinch is not a tap, even when one finger barely moved.
       if (!down || gesturePointers > 1) return;
       if (!isTap(down, { x: event.clientX, y: event.clientY })) return;
-      latest.current.onPick(entityAt(event));
+      const target = targetAt(event);
+      const { onPick, onPickLine } = latest.current;
+      if (target?.kind === "line" && onPickLine) {
+        onPickLine(target.key, { x: event.clientX, y: event.clientY });
+        return;
+      }
+      onPick(target?.kind === "entity" ? target.id : null);
     };
     const onCancel = (event: PointerEvent) => {
       pressed.delete(event.pointerId);
     };
     const onMove = (event: PointerEvent) => {
       if (event.pointerType !== "mouse" || event.buttons !== 0) return;
-      setHovered(entityAt(event));
+      setHovered(targetAt(event));
     };
     const onLeave = () => setHovered(null);
 

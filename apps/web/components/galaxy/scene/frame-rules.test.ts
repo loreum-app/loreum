@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  curveControlPoint,
   curvePoint,
   easeFactor,
   edgeOpacityTarget,
@@ -10,7 +11,13 @@ import {
   nodeOpacityTarget,
   nodeScale,
   occluderFade,
+  lineMayBeInReach,
+  linePickable,
+  lineReach,
   pickNearest,
+  pickPointerTarget,
+  pointedLineOpacityTarget,
+  type LineCandidate,
   type PickCandidate,
   viewOffsetTarget,
   type NodeOpacityInput,
@@ -141,6 +148,36 @@ describe("edgeOpacityTarget", () => {
   });
 });
 
+describe("pointedLineOpacityTarget", () => {
+  it("draws the line under the pointer like the focus's lines while its relationship holds", () => {
+    expect(pointedLineOpacityTarget(true)).toBe(0.95);
+  });
+
+  it("keeps a line whose relationships don't hold at the slider year hidden under the pointer", () => {
+    expect(pointedLineOpacityTarget(false)).toBe(0);
+  });
+});
+
+describe("linePickable", () => {
+  it("lets the pointer pick a drawn line, however faint", () => {
+    expect(linePickable(0.05 * 0.15, true, true)).toBe(true);
+  });
+
+  it("never lets the pointer pick a line that isn't drawn, such as an inactive one", () => {
+    expect([
+      linePickable(0, true, true),
+      linePickable(0.004, true, true),
+    ]).toEqual([false, false]);
+  });
+
+  it("needs both ends drawn", () => {
+    expect([
+      linePickable(0.9, false, true),
+      linePickable(0.9, true, false),
+    ]).toEqual([false, false]);
+  });
+});
+
 describe("easing", () => {
   it("covers the same share of a gap in one second whatever the frame rate", () => {
     const remaining = (fps: number) => {
@@ -215,6 +252,40 @@ describe("curvePoint", () => {
   });
 });
 
+describe("curveControlPoint", () => {
+  it("pushes the midpoint away from the galaxy centre by 18% of the distance plus 4", () => {
+    const out = new Float32Array(3);
+    curveControlPoint(0, 0, 0, 100, 0, 0, out, 0);
+    expect([...out]).toEqual([72, 0, 0]);
+  });
+});
+
+describe("lineMayBeInReach", () => {
+  // A curve's screen points: start, control point, end.
+  const hull = Float32Array.from([0, 0, 100, -40, 200, 0]);
+
+  it("keeps a pointer inside the box around the curve's three points, padded by the reach", () => {
+    expect([
+      lineMayBeInReach(100, -20, hull, 8),
+      lineMayBeInReach(-8, 0, hull, 8),
+      lineMayBeInReach(100, 8, hull, 8),
+    ]).toEqual([true, true, true]);
+  });
+
+  it("rejects a pointer outside that box", () => {
+    expect([
+      lineMayBeInReach(-9, 0, hull, 8),
+      lineMayBeInReach(100, 9, hull, 8),
+      lineMayBeInReach(100, -49, hull, 8),
+    ]).toEqual([false, false, false]);
+  });
+
+  it("keeps a line with a point behind the camera, whose box isn't known", () => {
+    const behind = Float32Array.from([0, 0, Number.NaN, 0, 200, 0]);
+    expect(lineMayBeInReach(100, 500, behind, 8)).toBe(true);
+  });
+});
+
 describe("isTap", () => {
   it("counts a pointer that moved at most 6 px as a tap", () => {
     expect([
@@ -270,5 +341,75 @@ describe("pickNearest", () => {
         1,
       ),
     ).toBeNull();
+  });
+});
+
+describe("pickPointerTarget", () => {
+  const node = (id: string, x: number, y: number): PickCandidate => ({
+    id,
+    x,
+    y,
+    radius: 10,
+  });
+  // A line drawn through the given screen points, in px.
+  const line = (key: string, ...points: [number, number][]): LineCandidate => ({
+    key,
+    points: Float32Array.from(points.flat()),
+  });
+
+  it("picks the line nearest the pointer among those within reach", () => {
+    const lines = [
+      line("upper", [0, 90], [200, 90]),
+      line("lower", [0, 106], [200, 106]),
+    ];
+    expect(pickPointerTarget(100, 100, [], 0, lines, 2, 8)).toEqual({
+      kind: "line",
+      key: "lower",
+    });
+  });
+
+  it("measures to the nearest segment of a bent line, not only its points", () => {
+    const bent = line("bent", [0, 0], [100, 100], [200, 0]);
+    expect(pickPointerTarget(150, 57, [], 0, [bent], 1, 8)).toEqual({
+      kind: "line",
+      key: "bent",
+    });
+  });
+
+  it("picks no line when the nearest is just out of reach", () => {
+    const lines = [line("far", [0, 109], [200, 109])];
+    expect(pickPointerTarget(100, 100, [], 0, lines, 1, 8)).toBeNull();
+    expect(pickPointerTarget(100, 100, [], 0, lines, 1, 9)).toEqual({
+      kind: "line",
+      key: "far",
+    });
+  });
+
+  it("prefers a node over a line under it", () => {
+    const lines = [line("through", [0, 100], [200, 100])];
+    expect(
+      pickPointerTarget(100, 100, [node("luke", 104, 100)], 1, lines, 1, 8),
+    ).toEqual({ kind: "entity", id: "luke" });
+  });
+
+  it("skips the parts of a line that are behind the camera", () => {
+    const behind = line("behind", [0, 100], [Number.NaN, 0], [200, 100]);
+    expect(pickPointerTarget(100, 100, [], 0, [behind], 1, 8)).toBeNull();
+  });
+
+  it("reads only the first `count` lines of a pooled array", () => {
+    const lines = [
+      line("used", [0, 0], [10, 0]),
+      line("stale", [0, 100], [200, 100]),
+    ];
+    expect(pickPointerTarget(100, 100, [], 0, lines, 1, 8)).toBeNull();
+  });
+});
+
+describe("lineReach", () => {
+  it("gives a finger twice the mouse's reach either side of a line", () => {
+    expect([lineReach("mouse"), lineReach("pen"), lineReach("touch")]).toEqual([
+      8, 8, 16,
+    ]);
   });
 });
