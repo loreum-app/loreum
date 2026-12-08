@@ -97,7 +97,7 @@ All three support user-defined custom fields (like Items already do with `fieldS
 | Relationships with labels and descriptions | Built   | Free |
 | Bidirectional relationships                | Built   | Free |
 | 3D relationship map with editing           | Built   | Free |
-| Graph filtering (by entity type, tags)     | Planned | Free |
+| Graph filtering (by entity type, tags)     | Built   | Free |
 | Saved graph views / snapshots              | Planned | Free |
 | Relationship type categories               | Planned | Free |
 
