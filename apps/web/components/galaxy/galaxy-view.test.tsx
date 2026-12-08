@@ -20,6 +20,7 @@ vi.mock("./scene/galaxy-scene", () => ({
       data-arrangement={props.arrangement}
       data-face-view-request={props.faceViewRequest}
       data-year={props.year}
+      data-match={props.matchIds ? [...props.matchIds].sort().join(" ") : ""}
     >
       <button type="button" onClick={() => props.onPick("anakin")}>
         Pick Anakin
@@ -531,5 +532,66 @@ describe("GalaxyView", () => {
     runFrame(260);
     expect(Number(scene.dataset.year)).toBeCloseTo(-45.35, 6);
     expect(activeDegree).toHaveBeenCalledTimes(6);
+  });
+
+  it("keeps the entity browser and the scene in agreement on who is connected after a pause between slider steps", async () => {
+    // Padmé's only relationship, the marriage, ends at 19 BBY. At 18.6 BBY,
+    // between the 19 and 18 BBY steps, both sides read the nearest step.
+    window.history.replaceState(null, "", "/x?year=-19");
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((frame) => {
+      frames.push(frame);
+      return frames.length;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+    const runFrame = (ms: number) =>
+      act(() => {
+        for (const frame of frames.splice(0)) frame(ms);
+      });
+    render(<GalaxyView {...props} />);
+    const scene = await screen.findByTestId("galaxy-scene");
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    // Play covers 2.5 years a second, and a frame advances at most 0.1 s.
+    for (const ms of [0, 100, 160]) runFrame(ms);
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    expect(Number(scene.dataset.year)).toBeCloseTo(-18.6, 6);
+
+    fireEvent.click(screen.getByRole("switch", { name: "Connected now" }));
+
+    const names = new Map(
+      props.payload.entities.map((entity) => [entity.id, entity.name]),
+    );
+    const sceneMatches = (scene.dataset.match ?? "")
+      .split(" ")
+      .map((id) => names.get(id))
+      .sort();
+    const browserCards = [
+      ...screen
+        .getByRole("list", { name: "Entities" })
+        .querySelectorAll("[data-entity-card]"),
+    ]
+      .map(
+        (card) =>
+          props.payload.entities.find((entity) =>
+            readableText(card).startsWith(entity.name),
+          )?.name,
+      )
+      .sort();
+    expect({ sceneMatches, browserCards }).toEqual({
+      sceneMatches: [
+        "Anakin Skywalker",
+        "Leia Organa",
+        "Luke Skywalker",
+        "Padmé Amidala",
+        "Tatooine",
+      ],
+      browserCards: [
+        "Anakin Skywalker",
+        "Leia Organa",
+        "Luke Skywalker",
+        "Padmé Amidala",
+        "Tatooine",
+      ],
+    });
   });
 });

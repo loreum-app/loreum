@@ -25,6 +25,7 @@ import { GALAXY_SCENE_LIMIT, visibleEntityIds } from "@/lib/galaxy/depth";
 import type { GalaxyAudience } from "@/lib/galaxy/layout-cache";
 import { buildGalaxyModel, type GalaxyModel } from "@/lib/galaxy/model";
 import {
+  clampYear,
   galaxyReducer,
   galaxySteps,
   initialGalaxyState,
@@ -488,14 +489,19 @@ function GalaxyStage({
     return () => clearTimeout(timer);
   }, [state.locateId]);
 
-  // The browser's counts need the year only to a slider step. A new object
-  // on every play frame would redraw its cards each frame, which at a few
-  // hundred entities costs more than the scene.
+  // The filters ("Connected now") and the browser's counts read the year to
+  // the nearest slider step, inside the range. The browser and the scene's
+  // filter matches use this same year, so they always agree on who is
+  // connected, and the browser redraws once per step during play rather than
+  // on every frame, which at a few hundred entities cost more than the scene.
   const { filters, sort, depth, focusId } = state;
-  const browserYear = yearStepFor(state.year, galaxySteps(model).small);
+  const filterYear = clampYear(
+    model,
+    yearStepFor(state.year, galaxySteps(model).small),
+  );
   const browserState = useMemo<EntityBrowserState>(
-    () => ({ filters, sort, depth, focusId, year: browserYear }),
-    [filters, sort, depth, focusId, browserYear],
+    () => ({ filters, sort, depth, focusId, year: filterYear }),
+    [filters, sort, depth, focusId, filterYear],
   );
 
   if (!mapShown) {
@@ -527,6 +533,7 @@ function GalaxyStage({
       state={state}
       audience={audience}
       worldSlug={payload.world.slug}
+      filterYear={filterYear}
       scene={scene}
       displayFont={displayFont}
       reducedMotion={reducedMotion}
@@ -725,6 +732,7 @@ function GalaxyMap({
   state,
   audience,
   worldSlug,
+  filterYear,
   scene,
   displayFont,
   reducedMotion,
@@ -736,6 +744,8 @@ function GalaxyMap({
   state: GalaxyState;
   audience: GalaxyAudience;
   worldSlug: string;
+  /** The year the filters read; the entity browser uses the same one. */
+  filterYear: number;
   scene: SceneTheme;
   /** Null until the theme's display font has loaded. */
   displayFont: string | null;
@@ -756,11 +766,13 @@ function GalaxyMap({
       filtersActive(filters)
         ? new Set(
             model.payload.entities
-              .filter((entity) => matchesFilters(model, entity, filters, year))
+              .filter((entity) =>
+                matchesFilters(model, entity, filters, filterYear),
+              )
               .map((entity) => entity.id),
           )
         : null,
-    [model, filters, year],
+    [model, filters, filterYear],
   );
 
   const onPick = useCallback(
