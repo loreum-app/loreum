@@ -114,8 +114,12 @@ export function useGalaxyLayout(
 
     let worker: Worker;
     try {
+      // Turbopack bundles the worker only with `type: "module"`; without it
+      // the build copies layout.worker.ts as a plain asset, the browser can't
+      // run it, and every layout falls back to the main thread.
       worker = new Worker(
         new URL("../../lib/galaxy/layout.worker.ts", import.meta.url),
+        { type: "module" },
       );
     } catch (error) {
       runOnMainThread(error);

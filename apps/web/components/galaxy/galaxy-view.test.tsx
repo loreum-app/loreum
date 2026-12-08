@@ -1,0 +1,398 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { GalaxySceneProps } from "./scene/galaxy-scene";
+import { galaxyFixture } from "@/lib/galaxy/test-fixtures";
+import { GalaxyView, type GalaxyViewProps } from "./galaxy-view";
+
+const { detectWebGL } = vi.hoisted(() => ({
+  detectWebGL: vi.fn(() => true),
+}));
+vi.mock("@/lib/galaxy/webgl", () => ({ detectWebGL }));
+
+// The real scene needs WebGL, which jsdom lacks. The stub shows the focus and
+// lets a test pick an entity or report a lost context, as the scene would.
+vi.mock("./scene/galaxy-scene", () => ({
+  GalaxyScene: (props: GalaxySceneProps) => (
+    <div
+      data-testid="galaxy-scene"
+      data-focus={props.focusId ?? ""}
+      data-arrangement={props.arrangement}
+      data-face-view-request={props.faceViewRequest}
+    >
+      <button type="button" onClick={() => props.onPick("anakin")}>
+        Pick Anakin
+      </button>
+      <button type="button" onClick={() => props.onPick("luke")}>
+        Pick Luke
+      </button>
+      <button type="button" onClick={() => props.onContextLost()}>
+        Lose the WebGL context
+      </button>
+    </div>
+  ),
+}));
+
+let mobile = false;
+
+function installMatchMedia() {
+  window.matchMedia = (query: string) =>
+    ({
+      matches: query.includes("max-width") ? mobile : false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }) as unknown as MediaQueryList;
+}
+
+const props: GalaxyViewProps = {
+  payload: galaxyFixture(),
+  audience: "wiki",
+  entityHref: (entity) => `/worlds/star-wars/entities/${entity.slug}`,
+  list: <p>The list</p>,
+};
+
+beforeEach(() => {
+  mobile = false;
+  installMatchMedia();
+  detectWebGL.mockReturnValue(true);
+  // jsdom has no font loading; the theme's fonts count as loaded at once.
+  Object.defineProperty(document, "fonts", {
+    configurable: true,
+    value: { load: vi.fn(() => Promise.resolve([])) },
+  });
+  window.localStorage.clear();
+  window.history.replaceState(null, "", "/x");
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+// Base UI hides the slider thumb until it can measure the track, which jsdom
+// never lays out, and a hidden element has no accessible name. The slider is
+// found by its label instead.
+const storySlider = () => screen.getByLabelText("Story year");
+const findStorySlider = () => screen.findByLabelText("Story year");
+
+const FALLBACK_NOTE =
+  "The relationship map needs 3D graphics, which this device doesn't support.";
+
+describe("GalaxyView", () => {
+  it("shows the list with a note when the device can't draw 3D graphics", () => {
+    detectWebGL.mockReturnValue(false);
+    render(<GalaxyView {...props} />);
+    expect(screen.getByText("The list")).toBeInTheDocument();
+    expect(screen.getByRole("note")).toHaveTextContent(FALLBACK_NOTE);
+    expect(screen.queryByTestId("galaxy-scene")).not.toBeInTheDocument();
+  });
+
+  it("falls back to the list when the scene reports a lost context", async () => {
+    render(<GalaxyView {...props} />);
+    await screen.findByTestId("galaxy-scene");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Lose the WebGL context" }),
+    );
+    expect(screen.getByText("The list")).toBeInTheDocument();
+    expect(screen.getByRole("note")).toHaveTextContent(FALLBACK_NOTE);
+    expect(screen.queryByTestId("galaxy-scene")).not.toBeInTheDocument();
+  });
+
+  it("opens on the entity and year named in the address", async () => {
+    window.history.replaceState(null, "", "/x?focus=luke&year=-19");
+    render(<GalaxyView {...props} />);
+    expect(await screen.findByTestId("galaxy-scene")).toHaveAttribute(
+      "data-focus",
+      "luke",
+    );
+    expect(storySlider()).toHaveAttribute("aria-valuenow", "-19");
+  });
+
+  it("adds the focus to the address so Back returns to the previous view", async () => {
+    render(<GalaxyView {...props} />);
+    await screen.findByTestId("galaxy-scene");
+    const entriesBefore = window.history.length;
+    fireEvent.click(screen.getByRole("button", { name: "Pick Anakin" }));
+    expect(window.location.search).toBe("?focus=anakin&year=4");
+    expect(window.history.length).toBe(entriesBefore + 1);
+  });
+
+  it("returns to the focus the address names when the reader goes back", async () => {
+    window.history.replaceState(null, "", "/x?focus=luke&year=-19");
+    render(<GalaxyView {...props} />);
+    await screen.findByTestId("galaxy-scene");
+    fireEvent.click(screen.getByRole("button", { name: "Pick Anakin" }));
+    expect(screen.getByTestId("galaxy-scene")).toHaveAttribute(
+      "data-focus",
+      "anakin",
+    );
+
+    // jsdom's history.back() doesn't fire popstate, so the test restores the
+    // previous address and fires the event the browser would.
+    act(() => {
+      window.history.replaceState(null, "", "/x?focus=luke&year=-19");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(screen.getByTestId("galaxy-scene")).toHaveAttribute(
+      "data-focus",
+      "luke",
+    );
+    expect(window.location.search).toBe("?focus=luke&year=-19");
+  });
+
+  it("writes the year to the address once the slider has rested for 300 ms, without a new history entry", async () => {
+    window.history.replaceState(null, "", "/x?year=-19");
+    render(<GalaxyView {...props} />);
+    const slider = await findStorySlider();
+    vi.useFakeTimers();
+    const entriesBefore = window.history.length;
+
+    slider.focus();
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    act(() => vi.advanceTimersByTime(299));
+    expect(window.location.search).toBe("?year=-19");
+
+    act(() => vi.advanceTimersByTime(1));
+    expect(window.location.search).toBe("?year=-18");
+    expect(window.history.length).toBe(entriesBefore);
+  });
+
+  it("moves the year one step when an arrow key reaches the focused slider", async () => {
+    window.history.replaceState(null, "", "/x?year=-19");
+    render(<GalaxyView {...props} />);
+    const slider = await findStorySlider();
+
+    slider.focus();
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    expect(slider).toHaveAttribute("aria-valuenow", "-18");
+  });
+
+  it("leaves the arrow keys to another range slider that has focus", async () => {
+    window.history.replaceState(null, "", "/x?year=-19");
+    render(
+      <GalaxyView
+        {...props}
+        toolbar={<input type="range" aria-label="Depth" />}
+      />,
+    );
+    const storyYear = await findStorySlider();
+    const depth = screen.getByRole("slider", { name: "Depth" });
+
+    depth.focus();
+    const arrow = new KeyboardEvent("keydown", {
+      key: "ArrowRight",
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      depth.dispatchEvent(arrow);
+    });
+
+    expect(storyYear).toHaveAttribute("aria-valuenow", "-19");
+    expect(arrow.defaultPrevented).toBe(false);
+  });
+
+  it("steps the year with the arrow keys when no control has focus", async () => {
+    window.history.replaceState(null, "", "/x?year=-19");
+    render(<GalaxyView {...props} />);
+    const slider = await findStorySlider();
+
+    fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    expect(slider).toHaveAttribute("aria-valuenow", "-18");
+  });
+
+  it("hides both panels and the top bar in cinema mode and keeps the timeline", async () => {
+    window.history.replaceState(null, "", "/x?focus=luke");
+    render(<GalaxyView {...props} />);
+    await screen.findByTestId("galaxy-scene");
+    expect(
+      screen.getByRole("region", { name: "Entity browser" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Details" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cinema mode" }));
+
+    expect(
+      screen.queryByRole("region", { name: "Entity browser" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Details" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("toolbar", { name: "Map controls" }),
+    ).not.toBeInTheDocument();
+    expect(storySlider()).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Exit cinema mode" }),
+    ).toBeInTheDocument();
+  });
+
+  it("clears the focus when the focused entity disappears from a new payload", async () => {
+    window.history.replaceState(null, "", "/x?focus=luke");
+    const { rerender } = render(<GalaxyView {...props} />);
+    expect(await screen.findByTestId("galaxy-scene")).toHaveAttribute(
+      "data-focus",
+      "luke",
+    );
+
+    const payload = galaxyFixture();
+    rerender(
+      <GalaxyView
+        {...props}
+        payload={{
+          ...payload,
+          entities: payload.entities.filter((entity) => entity.id !== "luke"),
+          relationships: payload.relationships.filter(
+            (rel) =>
+              rel.sourceEntityId !== "luke" && rel.targetEntityId !== "luke",
+          ),
+        }}
+      />,
+    );
+
+    expect(await screen.findByTestId("galaxy-scene")).toHaveAttribute(
+      "data-focus",
+      "",
+    );
+  });
+
+  it("shows the arrangement choice only while an entity is focused, and enables Face view only for the disc", async () => {
+    render(<GalaxyView {...props} />);
+    await screen.findByTestId("galaxy-scene");
+    expect(
+      screen.queryByRole("group", { name: "Arrangement" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Pick Anakin" }));
+    expect(screen.getByRole("button", { name: "Face view" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Disc" }));
+    expect(screen.getByTestId("galaxy-scene")).toHaveAttribute(
+      "data-arrangement",
+      "disc",
+    );
+    expect(screen.getByRole("button", { name: "Disc" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Face view" }));
+    expect(screen.getByTestId("galaxy-scene")).toHaveAttribute(
+      "data-face-view-request",
+      "1",
+    );
+  });
+
+  it("opens on the disc arrangement the address names", async () => {
+    window.history.replaceState(null, "", "/x?focus=luke&arr=disc");
+    render(<GalaxyView {...props} />);
+    expect(await screen.findByTestId("galaxy-scene")).toHaveAttribute(
+      "data-arrangement",
+      "disc",
+    );
+    expect(screen.getByRole("button", { name: "Face view" })).toBeEnabled();
+  });
+
+  it("focuses the galaxy search on / and marks the key handled", async () => {
+    render(
+      <GalaxyView
+        {...props}
+        toolbar={<input data-galaxy-search aria-label="Search entities" />}
+      />,
+    );
+    await screen.findByTestId("galaxy-scene");
+
+    const slash = new KeyboardEvent("keydown", {
+      key: "/",
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      document.body.dispatchEvent(slash);
+    });
+
+    expect(screen.getByRole("textbox", { name: "Search entities" })).toBe(
+      document.activeElement,
+    );
+    expect(slash.defaultPrevented).toBe(true);
+  });
+
+  it("lets the search field handle Escape before the map clears the focus", async () => {
+    window.history.replaceState(null, "", "/x?focus=luke");
+    render(
+      <GalaxyView
+        {...props}
+        toolbar={
+          <input
+            data-galaxy-search
+            aria-label="Search entities"
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && event.currentTarget.value) {
+                event.currentTarget.value = "";
+                event.preventDefault();
+              }
+            }}
+          />
+        }
+      />,
+    );
+    await screen.findByTestId("galaxy-scene");
+    const search = screen.getByRole("textbox", { name: "Search entities" });
+    search.focus();
+    fireEvent.change(search, { target: { value: "han" } });
+
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(search).toHaveValue("");
+    expect(screen.getByTestId("galaxy-scene")).toHaveAttribute(
+      "data-focus",
+      "luke",
+    );
+
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(screen.getByTestId("galaxy-scene")).toHaveAttribute(
+      "data-focus",
+      "",
+    );
+  });
+
+  it("opens the details drawer on a phone after an entity is focused", async () => {
+    mobile = true;
+    installMatchMedia();
+    render(<GalaxyView {...props} />);
+    await screen.findByTestId("galaxy-scene");
+    expect(
+      screen.queryByRole("region", { name: "Details" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Pick Luke" }));
+
+    expect(screen.getByRole("region", { name: "Details" })).toHaveTextContent(
+      "Luke Skywalker",
+    );
+    expect(
+      screen.queryByRole("region", { name: "Entity browser" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("asks the page to create a relationship after a connection target is picked", async () => {
+    const onAdd = vi.fn();
+    window.history.replaceState(null, "", "/x?focus=luke");
+    render(
+      <GalaxyView
+        {...props}
+        audience="workspace"
+        editing={{ onAdd, onEdit: vi.fn(), onDelete: vi.fn() }}
+      />,
+    );
+    await screen.findByTestId("galaxy-scene");
+
+    fireEvent.keyDown(document.body, { key: "c" });
+    fireEvent.click(screen.getByRole("button", { name: "Pick Anakin" }));
+
+    expect(onAdd).toHaveBeenCalledTimes(1);
+    expect(onAdd).toHaveBeenCalledWith("luke", "anakin");
+    expect(screen.getByTestId("galaxy-scene")).toHaveAttribute(
+      "data-focus",
+      "luke",
+    );
+  });
+});

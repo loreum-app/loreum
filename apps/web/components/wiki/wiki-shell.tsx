@@ -200,6 +200,8 @@ export function WikiShell({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      // The relationship map handles / itself, to focus its own search.
+      if (event.defaultPrevented) return;
       const shortcut =
         (event.key === "k" && (event.metaKey || event.ctrlKey)) ||
         (event.key === "/" && !isTypingTarget(event.target));
