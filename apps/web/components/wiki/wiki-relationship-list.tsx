@@ -26,6 +26,7 @@ function Side({ entity }: { entity: WikiRelationship["sourceEntity"] }) {
       />
       <EntityLink
         slug={entity.slug}
+        prefetch={false}
         className="truncate font-medium underline decoration-signal/60 underline-offset-[3px]"
       >
         {entity.name}
@@ -34,9 +35,23 @@ function Side({ entity }: { entity: WikiRelationship["sourceEntity"] }) {
   );
 }
 
+/** About the height of a row without a description. */
+const ROW_REM = 3;
+/** About the height of a section's padding and heading. */
+const SECTION_HEAD_REM = 6;
+
 /**
  * The wiki's relationships as a list, one section per source label with a
  * row for each relationship: both sides, both labels, and the period.
+ *
+ * Sections and rows use content-visibility: auto, so the browser skips laying
+ * out and painting the ones off screen. On the wiki's relationships page the
+ * map's labels move on every frame, and each move makes the browser update the
+ * whole page; with a thousand relationships drawn in full that update took
+ * most of each frame. Skipped content stays in the accessibility tree and
+ * find-in-page. Each section's placeholder size is estimated from its row
+ * count until it has been drawn once, and links don't prefetch, since each
+ * prefetching link is watched for entering the viewport.
  */
 export function WikiRelationshipList({
   relationships,
@@ -61,13 +76,19 @@ export function WikiRelationshipList({
       id={headingId(label)}
       title={label}
       meta={`${list.length}`}
-      className="py-7"
+      className="py-7 [content-visibility:auto]"
+      style={{
+        containIntrinsicSize: `auto ${SECTION_HEAD_REM + list.length * ROW_REM}rem`,
+      }}
     >
       <ul className="divide-y">
         {list.map((relationship) => {
           const period = namePeriod(relationship);
           return (
-            <li key={relationship.id} className="py-3">
+            <li
+              key={relationship.id}
+              className="py-3 [contain-intrinsic-size:auto_3rem] [content-visibility:auto]"
+            >
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
                 <Side entity={relationship.sourceEntity} />{" "}
                 <span className="flex items-center gap-2 text-muted-foreground">

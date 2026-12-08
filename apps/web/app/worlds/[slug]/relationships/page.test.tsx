@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type {
   RelationshipCore,
   WikiEntityRef,
@@ -198,48 +198,59 @@ describe("Wiki relationships page", () => {
     expect(listSections(container)).toEqual(expectedSections);
   });
 
-  it("skips drawing the list while it is out of view and draws it once the reader scrolls to it", async () => {
-    // A stand-in observer the test drives, reporting whether its target shows.
-    const observers: {
-      report: (inView: boolean) => void;
-      target: Element | null;
-    }[] = [];
+  it("keeps the list after the map in the accessibility tree, as the map's accessible alternative", async () => {
+    // As with the map alone on screen: every observed element is out of view.
     vi.stubGlobal(
       "IntersectionObserver",
       class {
-        constructor(callback: IntersectionObserverCallback) {
-          observers.push({
-            target: null,
-            report: (inView) =>
-              callback(
-                [{ isIntersecting: inView } as IntersectionObserverEntry],
-                this as unknown as IntersectionObserver,
-              ),
-          });
-        }
+        constructor(private callback: IntersectionObserverCallback) {}
         observe(target: Element) {
-          observers[observers.length - 1]!.target = target;
+          this.callback(
+            [{ target, isIntersecting: false } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          );
         }
+        unobserve() {}
         disconnect() {}
       },
     );
-    try {
-      const { container } = render(await page());
-      await scene();
-      const list = screen.getByRole("region", { name: "Relationship list" });
-      const listObserver = observers.find((o) => o.target === list);
-      expect(listObserver).toBeDefined();
-
-      act(() => listObserver!.report(false));
-      expect(list).toHaveAttribute("data-offscreen");
-      // Skipped drawing leaves the list in the page for search and links.
-      expect(listSections(container)).toEqual(expectedSections);
-
-      act(() => listObserver!.report(true));
-      expect(list).not.toHaveAttribute("data-offscreen");
-    } finally {
+    onTestFinished(() => {
       vi.unstubAllGlobals();
+    });
+    render(await page());
+    await scene();
+    const list = screen.getByRole("region", { name: "Relationship list" });
+
+    // The query skips anything hidden from assistive technology.
+    expect(
+      within(list)
+        .getAllByRole("link")
+        .map((link) => link.textContent),
+    ).toEqual([
+      "Star Wars",
+      "Anakin Skywalker",
+      "Luke Skywalker",
+      "Obi-Wan Kenobi",
+      "Anakin Skywalker",
+    ]);
+    // jsdom doesn't apply content-visibility, so the hiding styles are
+    // checked on the list and everything around it.
+    const hiders: string[] = [];
+    for (
+      let element: HTMLElement | null = within(list).getAllByRole("link")[1]!;
+      element !== null;
+      element = element.parentElement
+    ) {
+      const styles = `${element.className} ${element.getAttribute("style") ?? ""}`;
+      if (
+        element.hidden ||
+        element.getAttribute("aria-hidden") === "true" ||
+        /content-visibility:\s*hidden/.test(styles)
+      ) {
+        hiders.push(element.tagName);
+      }
     }
+    expect(hiders).toEqual([]);
   });
 
   it("shows the list alone when the address asks for it", async () => {

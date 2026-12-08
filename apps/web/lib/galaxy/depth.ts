@@ -14,11 +14,18 @@ export type GalaxyDepth = 1 | 2 | 3 | "all";
  * with nothing focused, the camera turning (sphere / disc):
  *
  *   drawn   workspace 2x   wiki 2x    workspace 4x   wiki 4x
- *   300     79 / 76        53 / 49    35 / 34        23 / 24
+ *   300     79 / 76        51 / 48    35 / 34        24 / 23
  *   500     61 / 61        43 / 45    26 / 25        17 / 18
  *   600     57 / 56        42 / 34
  *   700     38 / 44        37 / 38    19 / 20        15 / 16
  *   789     41 / 38        36 / 37    19 / 19        16 / 15
+ *
+ * The wiki rows above 300 were taken while the wiki skipped drawing its
+ * relationship list out of view. The list now uses content-visibility: auto
+ * so it stays readable to assistive technology, and at 300 that measured
+ * within 2 fps of the earlier version. With the map and the list both on
+ * screen, the wiki at 300 runs at 69 / 65 unthrottled, 27 / 28 at 2x, and
+ * 13 / 13 at 4x.
  *
  * Unthrottled, every case held 77 fps or more. Focused on the largest hub
  * (58 relationships), its two-step neighborhood draws 354 entities and holds
@@ -31,7 +38,8 @@ export type GalaxyDepth = 1 | 2 | 3 | "all";
  * limit is 60% of that for phones. The phone figures are estimates from the
  * 4x throttle; measurements on real phones are still to be taken. The wiki
  * runs slower than the workspace at every size because its page holds the
- * full relationship list after the map.
+ * full relationship list after the map, and at 300 it stays below the
+ * phone target of 30 fps at 4x (24 / 23).
  */
 
 /** Largest world the scene draws in full. */

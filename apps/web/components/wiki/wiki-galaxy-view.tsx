@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import type { GalaxyEntity, GalaxyPayload } from "@loreum/types";
 import { GalaxyFallbackNote } from "@/components/galaxy/galaxy-fallback-note";
 import { GalaxyView } from "@/components/galaxy/galaxy-view";
@@ -18,7 +12,6 @@ import {
 import type { GalaxyView as GalaxyViewName } from "@/lib/galaxy/url-state";
 import { detectWebGL } from "@/lib/galaxy/webgl";
 import { WikiPageColumn } from "./page-column";
-import { cn } from "@/lib/utils";
 
 const noSubscription = () => () => {};
 // The server can't see the address or the device, so it renders the map view
@@ -57,26 +50,6 @@ export function WikiGalaxyView({
   // Set when the scene loses its WebGL context for good.
   const [mapLost, setMapLost] = useState(false);
   const view = chosenView ?? addressView;
-
-  // While the list after the map is out of view, the browser skips drawing
-  // it. The map's labels move on every frame, and each move makes the
-  // browser update the whole page; with a list of a thousand relationships
-  // that update took most of each frame. The list stays in the page with
-  // the height it last had, and is drawn again as it scrolls into view.
-  const mapList = useRef<HTMLElement>(null);
-  const [listOffscreen, setListOffscreen] = useState(false);
-  const mapShown = webgl && !mapLost && view === "map";
-  useEffect(() => {
-    const section = mapList.current;
-    if (!mapShown || !section || typeof IntersectionObserver === "undefined") {
-      return;
-    }
-    const observer = new IntersectionObserver(([entry]) =>
-      setListOffscreen(entry !== undefined && !entry.isIntersecting),
-    );
-    observer.observe(section);
-    return () => observer.disconnect();
-  }, [mapShown]);
 
   // A server page can't hand a function to a client component, so the
   // wrapper builds the article links itself.
@@ -127,19 +100,7 @@ export function WikiGalaxyView({
           onMapLost={() => setMapLost(true)}
         />
       </div>
-      <WikiPageColumn>
-        <section
-          ref={mapList}
-          aria-label="Relationship list"
-          data-offscreen={listOffscreen || undefined}
-          className={cn(
-            "[contain-intrinsic-size:auto_none]",
-            listOffscreen && "[content-visibility:hidden]",
-          )}
-        >
-          {list}
-        </section>
-      </WikiPageColumn>
+      <WikiPageColumn>{listSection}</WikiPageColumn>
     </>
   );
 }
