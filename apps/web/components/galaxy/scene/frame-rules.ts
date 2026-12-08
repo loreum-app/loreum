@@ -1,0 +1,192 @@
+/*
+ * The per-frame rules of the galaxy scene, ported from the approved prototype
+ * (galaxy-v5.html, the frame loop). They take plain numbers so the scene can
+ * call them for every node and edge without allocating, and so they run in
+ * tests without WebGL.
+ */
+
+/**
+ * The share of the remaining gap to close this frame, so an eased value moves
+ * the same way at any frame rate: after one second, `leftAfterOneSecond` of
+ * the original gap remains.
+ */
+export function easeFactor(leftAfterOneSecond: number, dt: number): number {
+  return 1 - Math.pow(leftAfterOneSecond, dt);
+}
+
+/** What is left of each eased value's gap after one second. */
+export const EASE = {
+  position: 0.02,
+  opacity: 0.01,
+  life: 0.01,
+  hover: 0.001,
+  edge: 0.004,
+  viewOffset: 0.002,
+} as const;
+
+/** How an entity relates to the focus: an active or inactive connection, or neither. */
+export type Neighbor = "active" | "inactive" | null;
+
+export interface NodeOpacityInput {
+  /** The entity's life has started at the slider year. */
+  started: boolean;
+  isFocus: boolean;
+  /** Some entity is focused. */
+  focused: boolean;
+  neighbor: Neighbor;
+  /** The entity passes the active filters (true when none are active). */
+  matches: boolean;
+  /** The entity is hovered or being located. */
+  hovered: boolean;
+}
+
+/** The opacity a node eases toward. */
+export function nodeOpacityTarget(input: NodeOpacityInput): number {
+  const { started, isFocus, focused, neighbor, matches, hovered } = input;
+  let want = started || isFocus ? 1 : 0;
+  if (focused && !isFocus) {
+    want *= neighbor === "active" ? 1 : neighbor === "inactive" ? 0.45 : 0.12;
+  }
+  if (!matches && !isFocus) want *= neighbor !== null ? 0.4 : 0.12;
+  if (hovered) want = Math.max(want, 0.95);
+  return want;
+}
+
+/** A node's size before life, visibility, focus, and hover scale it, in world units. */
+export function nodeBaseSize(degree: number): number {
+  return 15 + Math.sqrt(degree) * 6.5;
+}
+
+/**
+ * A node's drawn size. `life` eases from 1 (living) to 0 (ended), `opacity`
+ * is its eased opacity, and `hover` eases from 0 to 1 while it is hovered.
+ */
+export function nodeScale(
+  base: number,
+  life: number,
+  opacity: number,
+  hover: number,
+  isFocus: boolean,
+): number {
+  return (
+    base *
+    (0.7 + 0.3 * life) *
+    (isFocus ? 1.3 : 1) *
+    (0.45 + 0.55 * Math.min(1, opacity)) *
+    (1 + 0.3 * hover)
+  );
+}
+
+/**
+ * The opacity a connected pair's line eases toward. `mine` means the pair
+ * includes the focus, `endsMatch` that both ends pass the filters, and
+ * `hoverTouches` that nothing is focused and the pair includes the hovered
+ * entity.
+ */
+export function edgeOpacityTarget(
+  active: boolean,
+  focused: boolean,
+  mine: boolean,
+  endsMatch: boolean,
+  hoverTouches: boolean,
+  baseOpacity: number,
+): number {
+  if (!active) return 0;
+  let want = focused ? (mine ? 0.95 : 0.05) : baseOpacity;
+  if (!mine && !endsMatch) want *= 0.15;
+  if (hoverTouches) want = 0.9;
+  return want;
+}
+
+/** Cubic ease-out for camera flights, from 0 at the start to 1 on arrival. */
+export function flightEase(t: number): number {
+  return 1 - Math.pow(1 - t, 3);
+}
+
+/** The flight's progress per second, so a flight takes about 0.9 s. */
+export const FLIGHT_RATE = 1.1;
+
+// A free area this small still frames at a finite distance.
+const MIN_FREE_SIZE = 120;
+
+/**
+ * How far the camera must be from its target for a sphere of `radius` to fit
+ * in the free area: across its width, and within 0.75 of the radius across
+ * its height. `viewportHeight` is the canvas height in px.
+ */
+export function frameDistance(
+  radius: number,
+  fovDegrees: number,
+  free: { width: number; height: number },
+  viewportHeight: number,
+): number {
+  const tanHalf = Math.tan(((fovDegrees / 2) * Math.PI) / 180);
+  const width = Math.max(free.width, MIN_FREE_SIZE);
+  const height = Math.max(free.height, MIN_FREE_SIZE);
+  const byWidth = radius / (tanHalf * (width / viewportHeight));
+  const byHeight = (radius * 0.75) / (tanHalf * (height / viewportHeight));
+  return Math.max(byWidth, byHeight);
+}
+
+/**
+ * How far the centre of the free area is from the canvas centre, in px,
+ * written into `out` so the scene can call it every frame.
+ */
+export function viewOffsetTarget(
+  free: { left: number; top: number; right: number; bottom: number },
+  width: number,
+  height: number,
+  out: { x: number; y: number },
+): void {
+  out.x = (free.left + free.right) / 2 - width / 2;
+  out.y = (free.top + free.bottom) / 2 - height / 2;
+}
+
+/**
+ * The point at `k` (0 to 1) along a relationship's curve from a to b, written
+ * to out[offset..offset + 2]. The curve is a quadratic Bézier whose control
+ * point is the midpoint pushed away from the galaxy centre by 18% of the
+ * distance plus 4 units, so lines between neighbours do not lie on top of
+ * each other.
+ */
+export function curvePoint(
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  k: number,
+  out: Float32Array,
+  offset: number,
+): void {
+  const mx = (ax + bx) / 2;
+  const my = (ay + by) / 2;
+  const mz = (az + bz) / 2;
+  const midLength = Math.hypot(mx, my, mz);
+  const push =
+    midLength === 0
+      ? 0
+      : (Math.hypot(bx - ax, by - ay, bz - az) * 0.18 + 4) / midLength;
+  const cx = mx + mx * push;
+  const cy = my + my * push;
+  const cz = mz + mz * push;
+  const u = 1 - k;
+  const a = u * u;
+  const c = 2 * u * k;
+  const b = k * k;
+  out[offset] = a * ax + c * cx + b * bx;
+  out[offset + 1] = a * ay + c * cy + b * by;
+  out[offset + 2] = a * az + c * cz + b * bz;
+}
+
+// A pointer that moves further than this between down and up is a drag.
+const TAP_SLOP = 6;
+
+/** Whether a pointer released at `up` after pressing at `down` was a tap. */
+export function isTap(
+  down: { x: number; y: number },
+  up: { x: number; y: number },
+): boolean {
+  return Math.hypot(up.x - down.x, up.y - down.y) <= TAP_SLOP;
+}

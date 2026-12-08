@@ -1,0 +1,207 @@
+import { describe, expect, it } from "vitest";
+import {
+  curvePoint,
+  easeFactor,
+  edgeOpacityTarget,
+  flightEase,
+  frameDistance,
+  isTap,
+  nodeBaseSize,
+  nodeOpacityTarget,
+  nodeScale,
+  viewOffsetTarget,
+  type NodeOpacityInput,
+} from "./frame-rules";
+
+function node(overrides: Partial<NodeOpacityInput> = {}): NodeOpacityInput {
+  return {
+    started: true,
+    isFocus: false,
+    focused: false,
+    neighbor: null,
+    matches: true,
+    hovered: false,
+    ...overrides,
+  };
+}
+
+describe("nodeOpacityTarget", () => {
+  it("shows an entity that has started when nothing is focused", () => {
+    expect(nodeOpacityTarget(node())).toBe(1);
+  });
+
+  it("hides an entity that has not started yet", () => {
+    expect(nodeOpacityTarget(node({ started: false }))).toBe(0);
+  });
+
+  it("shows the focused entity even before it has started", () => {
+    expect(
+      nodeOpacityTarget(node({ started: false, isFocus: true, focused: true })),
+    ).toBe(1);
+  });
+
+  it("weights entities by their connection to the focus", () => {
+    expect(
+      [
+        node({ focused: true, neighbor: "active" }),
+        node({ focused: true, neighbor: "inactive" }),
+        node({ focused: true, neighbor: null }),
+      ].map(nodeOpacityTarget),
+    ).toEqual([1, 0.45, 0.12]);
+  });
+
+  it("fades entities the filters leave out, less so for the focus's connections", () => {
+    expect(
+      [
+        node({ matches: false }),
+        node({ matches: false, focused: true, neighbor: "active" }),
+      ].map(nodeOpacityTarget),
+    ).toEqual([0.12, 0.4]);
+  });
+
+  it("never fades the focused entity for failing the filters", () => {
+    expect(
+      nodeOpacityTarget(node({ isFocus: true, focused: true, matches: false })),
+    ).toBe(1);
+  });
+
+  it("raises a hovered entity to nearly full opacity, even one not started", () => {
+    expect(nodeOpacityTarget(node({ started: false, hovered: true }))).toBe(
+      0.95,
+    );
+  });
+});
+
+describe("nodeScale", () => {
+  it("sizes nodes by their connection count", () => {
+    expect([0, 4, 9].map(nodeBaseSize)).toEqual([15, 28, 34.5]);
+  });
+
+  it("draws a living, fully visible node at its base size", () => {
+    expect(nodeScale(20, 1, 1, 0, false)).toBe(20);
+  });
+
+  it("enlarges the focus by 30% and a hovered node by up to 30%", () => {
+    expect([
+      nodeScale(20, 1, 1, 0, true),
+      nodeScale(20, 1, 1, 1, false),
+    ]).toEqual([26, 26]);
+  });
+
+  it("shrinks an ended, hidden node to under a third of its base size", () => {
+    expect(nodeScale(20, 0, 0, 0, false)).toBeCloseTo(6.3, 10);
+  });
+});
+
+describe("edgeOpacityTarget", () => {
+  const base = 0.34;
+
+  it("draws an active relationship at the theme's base opacity with nothing focused", () => {
+    expect(edgeOpacityTarget(true, false, false, true, false, base)).toBe(0.34);
+  });
+
+  it("hides a relationship that is not active at the slider year", () => {
+    expect(edgeOpacityTarget(false, true, true, true, true, base)).toBe(0);
+  });
+
+  it("brings the focus's relationships forward and nearly hides the rest", () => {
+    expect([
+      edgeOpacityTarget(true, true, true, true, false, base),
+      edgeOpacityTarget(true, true, false, true, false, base),
+    ]).toEqual([0.95, 0.05]);
+  });
+
+  it("fades a relationship whose end the filters leave out, unless it is the focus's", () => {
+    expect([
+      edgeOpacityTarget(true, false, false, false, false, base),
+      edgeOpacityTarget(true, true, true, false, false, base),
+    ]).toEqual([0.34 * 0.15, 0.95]);
+  });
+
+  it("shows the hovered entity's active relationships when nothing is focused", () => {
+    expect(edgeOpacityTarget(true, false, false, false, true, base)).toBe(0.9);
+  });
+});
+
+describe("easing", () => {
+  it("covers the same share of a gap in one second whatever the frame rate", () => {
+    const remaining = (fps: number) => {
+      let gap = 1;
+      for (let i = 0; i < fps; i++) gap *= 1 - easeFactor(0.02, 1 / fps);
+      return gap;
+    };
+    expect(remaining(30)).toBeCloseTo(0.02, 10);
+    expect(remaining(144)).toBeCloseTo(0.02, 10);
+  });
+
+  it("eases flights out on a cubic curve", () => {
+    expect([0, 0.5, 1].map(flightEase)).toEqual([0, 0.875, 1]);
+  });
+});
+
+describe("frameDistance", () => {
+  it("backs the camera off far enough to fit the radius in the free area's width or height", () => {
+    // 50 degree field of view: tan(25 degrees) = 0.46630765815.
+    // Width bound: 200 / (0.46630765815 * 800 / 800) = 428.901...
+    // Height bound: 150 / (0.46630765815 * 400 / 800) = 643.352...
+    expect(
+      frameDistance(200, 50, { width: 800, height: 400 }, 800),
+    ).toBeCloseTo(643.3524, 3);
+    expect(
+      frameDistance(200, 50, { width: 400, height: 800 }, 800),
+    ).toBeCloseTo(857.803, 3);
+  });
+
+  it("treats a free area under 120 px as 120 px so a squeezed view stays finite", () => {
+    expect(frameDistance(200, 50, { width: 0, height: 0 }, 800)).toBeCloseTo(
+      2859.3426,
+      3,
+    );
+  });
+});
+
+describe("viewOffsetTarget", () => {
+  it("shifts the view centre to the middle of the area the panels leave free", () => {
+    const out = { x: 0, y: 0 };
+    viewOffsetTarget(
+      { left: 300, top: 60, right: 1000, bottom: 700 },
+      1200,
+      800,
+      out,
+    );
+    expect(out).toEqual({ x: 50, y: -20 });
+  });
+});
+
+describe("curvePoint", () => {
+  it("bows a relationship's curve away from the galaxy centre", () => {
+    const out = new Float32Array(3);
+    // Midpoint (50, 0, 0), distance 100: the control point is pushed
+    // 100 * 0.18 + 4 = 22 further out, to (72, 0, 0). Halfway along,
+    // x = 0.25 * 0 + 0.5 * 72 + 0.25 * 100 = 61.
+    curvePoint(0, 0, 0, 100, 0, 0, 0.5, out, 0);
+    expect([...out]).toEqual([61, 0, 0]);
+  });
+
+  it("starts and ends at the two entities", () => {
+    const out = new Float32Array(6);
+    curvePoint(10, 20, 30, -40, 5, 60, 0, out, 0);
+    curvePoint(10, 20, 30, -40, 5, 60, 1, out, 3);
+    expect([...out]).toEqual([10, 20, 30, -40, 5, 60]);
+  });
+
+  it("does not bow a curve whose midpoint is the galaxy centre beyond its straight line", () => {
+    const out = new Float32Array(3);
+    curvePoint(-50, 0, 0, 50, 0, 0, 0.5, out, 0);
+    expect([...out]).toEqual([0, 0, 0]);
+  });
+});
+
+describe("isTap", () => {
+  it("counts a pointer that moved at most 6 px as a tap", () => {
+    expect([
+      isTap({ x: 0, y: 0 }, { x: 6, y: 0 }),
+      isTap({ x: 0, y: 0 }, { x: 5, y: 4 }),
+    ]).toEqual([true, false]);
+  });
+});
