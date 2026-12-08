@@ -117,8 +117,11 @@ export function GalaxyMobile({
       active === document.body ||
       (popup.current?.contains(active) ?? false);
     if (!inDrawer) return false;
+    // Escape in the details clears the focus, which disables Details as the
+    // drawer closes, so focus then goes to Browse.
     const opener = shown === "browse" ? browseButton : detailsButton;
-    return opener.current ?? true;
+    if (opener.current && !opener.current.disabled) return opener.current;
+    return browseButton.current ?? true;
   };
 
   // The Legend button shows whether the legend is on screen; an open drawer

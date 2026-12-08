@@ -273,6 +273,19 @@ describe("GalaxyView on a phone", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("returns focus to Browse when Escape in the details clears the focus and closes the drawer", async () => {
+    await renderPhone("/x?focus=luke");
+    const details = drawer("Details");
+    details.focus();
+    fireEvent.keyDown(details, { key: "Escape" });
+    await waitFor(() =>
+      expect(dockButton("Browse")).toBe(document.activeElement),
+    );
+    expect(scene()).toHaveAttribute("data-focus", "");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(dockButton("Details")).toBeDisabled();
+  });
+
   it("leaves focus on the map when a tap there closes the drawer", async () => {
     await renderPhone();
     fireEvent.click(dockButton("Browse"));

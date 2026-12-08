@@ -396,6 +396,7 @@ export function galaxyReducer(
       case "connectionHandled":
         return { ...state, pendingConnection: null };
       case "openSheet":
+        if (action.which === "details" && state.focusId === null) return state;
         return { ...state, sheet: { which: action.which, snap: action.snap } };
       case "closeSheet":
         return { ...state, sheet: null };

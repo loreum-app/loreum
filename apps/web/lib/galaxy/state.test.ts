@@ -540,14 +540,20 @@ describe("browsing and layout", () => {
     expect(reduce(open, { type: "closeSheet" })).toEqual(initial);
   });
 
+  it("opens no details drawer while nothing is focused", () => {
+    expect(
+      reduce(initial, { type: "openSheet", which: "details", snap: "part" }),
+    ).toBe(initial);
+  });
+
   it("moves an open drawer to a new snap point", () => {
     const open = reduce(initial, {
       type: "openSheet",
-      which: "details",
+      which: "browse",
       snap: "part",
     });
     expect(reduce(open, { type: "snapSheet", snap: "full" }).sheet).toEqual({
-      which: "details",
+      which: "browse",
       snap: "full",
     });
   });
