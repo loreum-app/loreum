@@ -12,6 +12,7 @@ function input(overrides: Partial<LabelPlanInput>): LabelPlanInput {
   return {
     entities: [],
     ranked: [],
+    focusId: null,
     icons: [],
     edges: [],
     viewport,
@@ -34,6 +35,7 @@ describe("planLabels", () => {
             width: 60,
             height: 14,
             outward: null,
+            depth: 0.5,
           },
           {
             id: "luke",
@@ -43,6 +45,7 @@ describe("planLabels", () => {
             width: 40,
             height: 16,
             outward: null,
+            depth: 0.5,
           },
           {
             id: "han",
@@ -52,6 +55,7 @@ describe("planLabels", () => {
             width: 30,
             height: 14,
             outward: null,
+            depth: 0.5,
           },
         ],
         ranked: ["luke", "han", "stranger"],
@@ -91,6 +95,7 @@ describe("planLabels", () => {
             width: 30,
             height: 14,
             outward: null,
+            depth: 0.5,
           },
         ],
         ranked: ["yoda"],
@@ -121,6 +126,7 @@ describe("planLabels", () => {
             width: 30,
             height: 14,
             outward: null,
+            depth: 0.5,
           },
         ],
         ranked: ["yoda"],
@@ -145,6 +151,7 @@ describe("planLabels", () => {
             width: 80,
             height: 14,
             outward: "right",
+            depth: 0.5,
           },
         ],
         ranked: ["anakin"],
@@ -176,6 +183,7 @@ describe("planLabels", () => {
             width: 80,
             height: 14,
             outward: "left",
+            depth: 0.5,
           },
         ],
         ranked: ["lando"],
@@ -194,6 +202,64 @@ describe("planLabels", () => {
     ]);
   });
 
+  it("hides the label of a node behind the focus's icon and keeps those in front of it or beside it", () => {
+    // Depth grows away from the camera. Luke's icon reaches 40 from his
+    // centre; it is left out of the icons so only depth decides.
+    const plan = planLabels(
+      input({
+        focusId: "luke",
+        entities: [
+          {
+            id: "luke",
+            x: 200,
+            y: 150,
+            radius: 40,
+            width: 90,
+            height: 16,
+            outward: null,
+            depth: 0.5,
+          },
+          {
+            id: "biggs",
+            x: 220,
+            y: 140,
+            radius: 10,
+            width: 40,
+            height: 14,
+            outward: "right",
+            depth: 0.7,
+          },
+          {
+            id: "wedge",
+            x: 185,
+            y: 135,
+            radius: 10,
+            width: 40,
+            height: 14,
+            outward: "left",
+            depth: 0.3,
+          },
+          {
+            id: "owen",
+            x: 300,
+            y: 150,
+            radius: 10,
+            width: 40,
+            height: 14,
+            outward: "right",
+            depth: 0.7,
+          },
+        ],
+        ranked: ["luke", "biggs", "wedge", "owen"],
+      }),
+    );
+    expect(plan.entities.map(({ id, side }) => ({ id, side }))).toEqual([
+      { id: "luke", side: "below" },
+      { id: "wedge", side: "below" },
+      { id: "owen", side: "below" },
+    ]);
+  });
+
   it("moves a relationship label along its line until it clears entity labels and earlier relationship labels", () => {
     // Luke's label covers y 100 to 116 at x 180 to 220.
     const downward = (t: number) => ({ x: 200, y: 116 + 200 * t });
@@ -209,6 +275,7 @@ describe("planLabels", () => {
             width: 40,
             height: 16,
             outward: null,
+            depth: 0.5,
           },
         ],
         ranked: ["luke", "han", "leia", "obi-wan"],

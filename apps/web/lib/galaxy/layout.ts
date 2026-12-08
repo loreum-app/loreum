@@ -321,18 +321,22 @@ export function runLayoutRequest(request: LayoutRequest): LayoutResponse {
   return { positions: [...positions] };
 }
 
-/** Camera-relative axes, so the focus ring faces the viewer. */
+/**
+ * Camera-relative axes, fixed when a focus flight starts: right and up across
+ * the screen and back toward where the camera will be. They orient the focus
+ * shells so the view on arrival keeps the focus clear.
+ */
 export interface RingBasis {
   right: Vec3;
   up: Vec3;
   back: Vec3;
 }
 
-const ACTIVE_RING_RADIUS = 120;
-const INACTIVE_RING_RADIUS = 185;
-// Squashes the ring vertically so it reads as a tilted ellipse.
-const RING_SQUASH = 0.62;
-const RING_WAVE = 18;
+const ACTIVE_SHELL_RADIUS = 120;
+const INACTIVE_SHELL_RADIUS = 185;
+// Each shell's lattice is tried at this many turns about the up axis.
+const SHELL_TURNS = 32;
+const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 const PUSHED_OUT_BASE = 460;
 const PUSHED_OUT_PER_DISTANCE = 0.5;
 const PUSHED_BACK = 200;
@@ -344,6 +348,37 @@ function combine(basis: RingBasis, r: number, u: number, b: number): Vec3 {
     right[1] * r + up[1] * u + back[1] * b,
     right[2] * r + up[2] * u + back[2] * b,
   ];
+}
+
+/**
+ * `count` points spread evenly over a unit sphere, as [right, up, back]
+ * coordinates of the basis: a Fibonacci lattice from the top down, turned
+ * about the up axis. Of SHELL_TURNS evenly spaced turns it takes the first
+ * whose point nearest the centre on screen (across right and up) is farthest
+ * from it, so no connection covers the focus when the camera arrives. The
+ * result depends only on `count`.
+ */
+function shellPoints(count: number): Vec3[] {
+  let best: Vec3[] = [];
+  let bestClearance = -1;
+  for (let k = 0; k < SHELL_TURNS; k++) {
+    const turn = (k / SHELL_TURNS) * Math.PI * 2;
+    const points: Vec3[] = [];
+    let clearance = Infinity;
+    for (let i = 0; i < count; i++) {
+      const u = 1 - (2 * i + 1) / count;
+      const across = Math.sqrt(1 - u * u);
+      const angle = turn + i * GOLDEN_ANGLE;
+      const r = across * Math.cos(angle);
+      points.push([r, u, across * Math.sin(angle)]);
+      clearance = Math.min(clearance, Math.hypot(r, u));
+    }
+    if (clearance > bestClearance) {
+      best = points;
+      bestClearance = clearance;
+    }
+  }
+  return best;
 }
 
 /** How an entity connected to the focus relates to it at the slider year. */
@@ -370,11 +405,13 @@ export function focusNeighbors(
 
 /**
  * Where each entity moves while one is focused: the focus at the origin, its
- * connections on two rings in the plane of the basis (active ones at the
- * slider year on the inner ring), and every other entity pushed out along
- * its direction from the focus and back from the camera. With no focus, or
- * a focus that has no position, every entity stays at home. `neighbors`,
- * when given, is focusNeighbors(model, focusId, at) already computed.
+ * connections spread over two spheres around it (active ones at the slider
+ * year on the inner sphere), and every other entity pushed out along its
+ * direction from the focus and back from the camera. The basis orients the
+ * spheres; connections keep their places for the same focus, neighbour
+ * order, and basis. With no focus, or a focus that has no position, every
+ * entity stays at home. `neighbors`, when given, is
+ * focusNeighbors(model, focusId, at) already computed.
  */
 export function focusTargets(
   model: GalaxyModel,
@@ -387,40 +424,21 @@ export function focusTargets(
   const focusHome = focusId === null ? undefined : home.get(focusId);
   if (focusId === null || focusHome === undefined) return new Map(home);
 
-  // Connections without a position (outside the layout) stay off the rings.
-  const ring = [...(neighbors ?? focusNeighbors(model, focusId, at))].filter(
-    ([id]) => home.has(id),
-  );
-  const activeRing = ring.filter(([, kind]) => kind === "active");
-  const inactiveRing = ring.filter(([, kind]) => kind === "inactive");
-
+  // Connections without a position (outside the layout) stay off the shells.
+  const connected = [
+    ...(neighbors ?? focusNeighbors(model, focusId, at)),
+  ].filter(([id]) => home.has(id));
   const targets = new Map<string, Vec3>([[focusId, [0, 0, 0]]]);
-  const placeRing = (
-    members: [string, FocusNeighbor][],
-    radius: number,
-    offset: number,
-  ) => {
-    const count = Math.max(members.length, 1);
+  const placeShell = (kind: FocusNeighbor, radius: number) => {
+    const members = connected.filter(([, k]) => k === kind);
+    const points = shellPoints(members.length);
     members.forEach(([id], i) => {
-      const angle = (i / count) * Math.PI * 2 + offset;
-      targets.set(
-        id,
-        combine(
-          basis,
-          Math.cos(angle) * radius,
-          Math.sin(angle) * radius * RING_SQUASH,
-          Math.sin(angle * 2) * RING_WAVE,
-        ),
-      );
+      const [r, u, b] = points[i]!;
+      targets.set(id, combine(basis, r * radius, u * radius, b * radius));
     });
   };
-  placeRing(activeRing, ACTIVE_RING_RADIUS, 0.3);
-  // Half a step round, so inactive entities sit between the active ones.
-  placeRing(
-    inactiveRing,
-    INACTIVE_RING_RADIUS,
-    0.3 + Math.PI / Math.max(inactiveRing.length, 1),
-  );
+  placeShell("active", ACTIVE_SHELL_RADIUS);
+  placeShell("inactive", INACTIVE_SHELL_RADIUS);
 
   for (const [id, position] of home) {
     if (targets.has(id)) continue;

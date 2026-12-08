@@ -5,6 +5,7 @@ import {
   focusTargets,
   layoutInput,
   layoutSignature,
+  type FocusNeighbor,
   type RingBasis,
   type Vec3,
 } from "./layout";
@@ -29,8 +30,6 @@ const dist2 = (a: Vec3, b: Vec3) =>
   (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
 const dist = (pos: Map<string, Vec3>, a: string, b: string) =>
   Math.sqrt(dist2(pos.get(a)!, pos.get(b)!));
-// Undoes the ring's vertical squash, so both axes measure the ring radius.
-const ringRadius = (v: Vec3) => Math.hypot(v[0], v[1] / 0.62);
 
 function expectVec(actual: Vec3 | undefined, expected: Vec3) {
   expect(actual).toBeDefined();
@@ -169,34 +168,89 @@ describe("focusNeighbors", () => {
 });
 
 describe("focusTargets", () => {
+  // Ten active and eight inactive connections around "hub", as a dense
+  // character like Luke has, with "far" unconnected.
+  const activeIds = Array.from({ length: 10 }, (_, i) => `active-${i}`);
+  const inactiveIds = Array.from({ length: 8 }, (_, i) => `inactive-${i}`);
+  const hubHome = new Map<string, Vec3>(
+    ["hub", ...activeIds, ...inactiveIds, "far"].map((id, i) => [
+      id,
+      [i * 10, 0, 0],
+    ]),
+  );
+  const hubNeighbors = new Map<string, FocusNeighbor>([
+    ...activeIds.map((id): [string, FocusNeighbor] => [id, "active"]),
+    ...inactiveIds.map((id): [string, FocusNeighbor] => [id, "inactive"]),
+  ]);
+  const hubTargets = (basis: RingBasis) =>
+    focusTargets(model, hubHome, "hub", 3.5, basis, hubNeighbors);
+  const positionsOf = (targets: Map<string, Vec3>, ids: string[]) =>
+    ids.map((id) => targets.get(id)!);
+
   it("leaves every entity at home when nothing is focused", () => {
     expect(focusTargets(model, home, null, 3.5, IDENTITY_BASIS)).toEqual(home);
   });
 
-  it("rings active connections nearer than inactive ones around the focus", () => {
+  it("puts the focus at the origin with active connections 120 away and inactive ones 185 away", () => {
     const t = focusTargets(model, home, "luke", 3.5, IDENTITY_BASIS);
     expect(t.get("luke")).toEqual([0, 0, 0]);
-    expect(ringRadius(t.get("anakin")!)).toBeCloseTo(120, 5); // r1 and r5 active at 3.5
-    expect(ringRadius(t.get("tatooine")!)).toBeCloseTo(185, 5); // r7 ended at 0
+    expect(radius(t.get("anakin")!)).toBeCloseTo(120, 9); // r1 and r5 active at 3.5
+    expect(radius(t.get("leia")!)).toBeCloseTo(120, 9);
+    expect(radius(t.get("tatooine")!)).toBeCloseTo(185, 9); // r7 ended at 0
     expect(radius(t.get("rebels")!)).toBeGreaterThan(400); // not connected to Luke
   });
 
-  it("orders the active ring by relationship order and offsets the inactive ring by half a step", () => {
-    const t = focusTargets(model, home, "luke", 3.5, IDENTITY_BASIS);
-    // Angles: anakin 0.3, leia 0.3 + PI, tatooine 0.3 + PI / 1.
-    expectVec(t.get("anakin"), [114.6403787, 21.9867034, 10.1635645]);
-    expectVec(t.get("leia"), [-114.6403787, -21.9867034, 10.1635645]);
-    expectVec(t.get("tatooine"), [-176.7372505, -33.8961677, 10.1635645]);
+  it("spreads many connections over their shells in all three dimensions", () => {
+    const t = hubTargets(IDENTITY_BASIS);
+    const active = positionsOf(t, activeIds);
+    const inactive = positionsOf(t, inactiveIds);
+    for (const p of active) expect(radius(p)).toBeCloseTo(120, 9);
+    for (const p of inactive) expect(radius(p)).toBeCloseTo(185, 9);
+    // Points spread evenly over a sphere have a covariance of r² / 3 along
+    // every axis; a flat ring would have about 0 along one.
+    expect(smallestSpread(active)).toBeGreaterThan(120 ** 2 / 6);
+    expect(smallestSpread(inactive)).toBeGreaterThan(185 ** 2 / 6);
   });
 
-  it("draws the ring in the plane of the given basis", () => {
+  it("keeps connections on the same shell well apart", () => {
+    const t = hubTargets(IDENTITY_BASIS);
+    // Each point's share of a sphere's area, as a square, is 134 across for
+    // 10 points at radius 120 and 232 for 8 at radius 185; the closest pair
+    // keeps at least three quarters of that.
+    expect(closestPair(positionsOf(t, activeIds))).toBeGreaterThan(100);
+    expect(closestPair(positionsOf(t, inactiveIds))).toBeGreaterThan(174);
+  });
+
+  it("keeps every connection clear of the focus on screen when the camera arrives", () => {
+    // The identity basis looks along -z, so x and y are the screen axes. The
+    // focus's ring reaches about 36 and a connection's icon about 10.
+    const t = hubTargets(IDENTITY_BASIS);
+    for (const [x, y] of positionsOf(t, [...activeIds, ...inactiveIds])) {
+      expect(Math.hypot(x, y)).toBeGreaterThan(46);
+    }
+  });
+
+  it("places the same connections in the same places every time", () => {
+    expect(hubTargets(IDENTITY_BASIS)).toEqual(hubTargets(IDENTITY_BASIS));
+    expect(
+      focusTargets(model, hubHome, "hub", 3.5, IDENTITY_BASIS, null),
+    ).toEqual(focusTargets(model, hubHome, "hub", 3.5, IDENTITY_BASIS, null));
+  });
+
+  it("turns the shells with the basis", () => {
     const sideOn: RingBasis = {
       right: [0, 0, 1],
       up: [0, 1, 0],
       back: [-1, 0, 0],
     };
-    const t = focusTargets(model, home, "luke", 3.5, sideOn);
-    expectVec(t.get("anakin"), [-10.1635645, 21.9867034, 114.6403787]);
+    const facing = hubTargets(IDENTITY_BASIS);
+    const turned = hubTargets(sideOn);
+    // right, up, back = [r, u, b] in the identity basis become
+    // r·(0,0,1) + u·(0,1,0) + b·(-1,0,0) = [-b, u, r].
+    for (const id of [...activeIds, ...inactiveIds]) {
+      const [r, u, b] = facing.get(id)!;
+      expectVec(turned.get(id), [-b, u, r]);
+    }
   });
 
   it("pushes unconnected entities out along their direction from the focus and back from the camera", () => {
@@ -216,6 +270,45 @@ describe("focusTargets", () => {
     expect([...t.keys()].sort()).toEqual([...handMade.keys()].sort());
   });
 });
+
+/** The smallest variance of the points along any direction: the covariance's least eigenvalue. */
+function smallestSpread(points: Vec3[]): number {
+  const n = points.length;
+  const mean = [0, 1, 2].map((k) => points.reduce((s, p) => s + p[k]!, 0) / n);
+  const c = [0, 1, 2].map((i) =>
+    [0, 1, 2].map(
+      (j) =>
+        points.reduce(
+          (s, p) => s + (p[i]! - mean[i]!) * (p[j]! - mean[j]!),
+          0,
+        ) / n,
+    ),
+  );
+  // Closed-form eigenvalues of a symmetric 3x3 matrix (Smith, 1961).
+  const q = (c[0]![0]! + c[1]![1]! + c[2]![2]!) / 3;
+  const p1 = c[0]![1]! ** 2 + c[0]![2]! ** 2 + c[1]![2]! ** 2;
+  const p2 =
+    (c[0]![0]! - q) ** 2 + (c[1]![1]! - q) ** 2 + (c[2]![2]! - q) ** 2 + 2 * p1;
+  const p = Math.sqrt(p2 / 6);
+  if (p === 0) return q;
+  const b = c.map((row, i) => row.map((v, j) => (v - (i === j ? q : 0)) / p));
+  const det =
+    b[0]![0]! * (b[1]![1]! * b[2]![2]! - b[1]![2]! * b[2]![1]!) -
+    b[0]![1]! * (b[1]![0]! * b[2]![2]! - b[1]![2]! * b[2]![0]!) +
+    b[0]![2]! * (b[1]![0]! * b[2]![1]! - b[1]![1]! * b[2]![0]!);
+  const phi = Math.acos(Math.min(1, Math.max(-1, det / 2))) / 3;
+  return q + 2 * p * Math.cos(phi + (2 * Math.PI) / 3);
+}
+
+function closestPair(points: Vec3[]): number {
+  let closest = Infinity;
+  points.forEach((a, i) => {
+    for (const b of points.slice(i + 1)) {
+      closest = Math.min(closest, Math.sqrt(dist2(a, b)));
+    }
+  });
+  return closest;
+}
 
 describe("layoutSignature", () => {
   it("is the same for the same entities and connected pairs", () => {

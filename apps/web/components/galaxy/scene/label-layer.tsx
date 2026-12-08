@@ -200,7 +200,7 @@ export function LabelLayer(props: LabelLayerProps): null {
       rim: new Vector3(),
       right: new Vector3(),
       curve: new Float32Array(3),
-      icon: { x: 0, y: 0, radius: 0 },
+      icon: { x: 0, y: 0, radius: 0, depth: 0 },
       corner: { x: 0, y: 0 },
     }),
     [],
@@ -321,8 +321,8 @@ interface Scratch {
   rim: Vector3;
   right: Vector3;
   curve: Float32Array;
-  /** A node's projected centre and drawn radius, in px. */
-  icon: { x: number; y: number; radius: number };
+  /** A node's projected centre and drawn radius, in px, and its centre's normalised device depth. */
+  icon: { x: number; y: number; radius: number; depth: number };
   corner: { x: number; y: number };
 }
 
@@ -384,7 +384,7 @@ function labelVisible(node: NodeRuntime | undefined): node is NodeRuntime {
 
 /**
  * Projects a node's icon (its ring, when it has one) to the screen, writing
- * its centre and radius in px to scratch.icon. `reach` is the icon's radius
+ * its centre and radius in px and its depth to scratch.icon. `reach` is the icon's radius
  * as a share of the sprite's width. Returns false when the node is behind
  * the camera or past the far plane.
  */
@@ -407,6 +407,7 @@ function projectIcon(
   const y = ((1 - centre.y) / 2) * size.height;
   scratch.icon.x = x;
   scratch.icon.y = y;
+  scratch.icon.depth = centre.z;
   scratch.icon.radius = Math.hypot(
     ((rim.x + 1) / 2) * size.width - x,
     ((1 - rim.y) / 2) * size.height - y,
@@ -603,7 +604,7 @@ function place(
     visible.push(id);
     const reach = iconReach(id, focusId, hoveredId);
     if (!projectIcon(node, reach, camera, size, scratch)) continue;
-    const { x, y, radius } = scratch.icon;
+    const { x, y, radius, depth } = scratch.icon;
     icons.push({
       id,
       x: x - radius,
@@ -637,6 +638,7 @@ function place(
       x,
       y,
       radius,
+      depth,
       width: 0,
       height: 0,
       outward: label.outward,
@@ -680,6 +682,7 @@ function place(
   }
   const plan = planLabels({
     entities: anchors,
+    focusId,
     ranked: rankedIds(
       rankCache,
       model,

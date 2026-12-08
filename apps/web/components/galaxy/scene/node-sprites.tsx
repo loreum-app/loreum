@@ -85,7 +85,7 @@ interface FocusFrame {
   home: Map<string, Vec3>;
   basisVersion: number;
   year: number;
-  /** The neighbour kinds in order, to tell when the rings change. */
+  /** The neighbour kinds in order, to tell when the shells change. */
   pattern: string;
   targets: Map<string, Vec3>;
   neighbors: Map<string, FocusNeighbor>;

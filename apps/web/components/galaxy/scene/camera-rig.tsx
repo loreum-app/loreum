@@ -36,7 +36,7 @@ export interface CameraRigProps {
 }
 
 // How far the camera sits to frame the whole galaxy, and to frame a focused
-// entity with its rings.
+// entity with its connections.
 const OVERVIEW_RADIUS = 400;
 const OVERVIEW_MIN_DISTANCE = 560;
 const FOCUS_RADIUS = 195;
@@ -96,7 +96,7 @@ export function CameraRig(props: CameraRigProps) {
   }, [get]);
 
   // Each focus change flies the camera to frame the focus (or the whole
-  // galaxy) and faces the focus ring toward where the camera will end up.
+  // galaxy) and orients the focus shells toward where the camera will end up.
   useEffect(() => {
     const orbit = controls.current;
     const { camera, gl } = get();

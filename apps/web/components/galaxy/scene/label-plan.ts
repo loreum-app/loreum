@@ -74,6 +74,8 @@ export function labelCorner(
  */
 export interface EntityLabelCandidate extends ScreenIcon {
   id: string;
+  /** The node's centre's normalised device depth: larger is farther from the camera. */
+  depth: number;
   width: number;
   height: number;
   outward: "left" | "right" | null;
@@ -90,6 +92,11 @@ export interface EdgeLabelCandidate {
 
 export interface LabelPlanInput {
   entities: EntityLabelCandidate[];
+  /**
+   * The focused entity. A node whose centre is inside the focus's icon and
+   * farther from the camera is hidden behind it, so its label is not shown.
+   */
+  focusId: string | null;
   /**
    * Entity ids in the order their labels claim space (orderLabelCandidates).
    * It orders the relationship labels too, by their other ends; an entity
@@ -125,7 +132,8 @@ export interface LabelPlan {
 }
 
 /**
- * Keeps each entity label, in rank order, below its node, else above it,
+ * Leaves out the labels of nodes hidden behind the focus's icon. Then keeps
+ * each entity label, in rank order, below its node, else above it,
  * else (for the focus's connections) beside it away from the focus, wherever
  * it covers no icon and no better-ranked label. Then each relationship
  * label, in its other end's rank order, takes the first stop along its line
@@ -154,10 +162,23 @@ export function planLabels(input: LabelPlanInput): LabelPlan {
       }),
     );
   }
+  const focus = input.entities.find((label) => label.id === input.focusId);
+  const hidden = new Set(
+    focus === undefined
+      ? []
+      : input.entities
+          .filter(
+            (label) =>
+              label !== focus &&
+              label.depth > focus.depth &&
+              Math.hypot(label.x - focus.x, label.y - focus.y) < focus.radius,
+          )
+          .map((label) => label.id),
+  );
   const ordered: LabelBox[] = [];
   for (const id of input.ranked) {
     const boxes = boxesOf.get(id);
-    if (boxes) ordered.push(boxes[0]!);
+    if (boxes && !hidden.has(id)) ordered.push(boxes[0]!);
   }
   const kept = placeLabels(ordered, input.viewport, input.icons, (box) =>
     boxesOf.get(box.id)!.slice(1),

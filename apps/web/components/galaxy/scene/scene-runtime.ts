@@ -4,7 +4,7 @@ import type { RingBasis } from "@/lib/galaxy/layout";
 /*
  * Mutable per-frame state the scene's parts share without React renders.
  * NodeSprites owns the nodes and writes their eased values each frame;
- * EdgeLines, CameraRig, and LabelLayer read them. CameraRig owns the ring
+ * EdgeLines, CameraRig, and LabelLayer read them. CameraRig owns the shell
  * basis and the view counters.
  */
 
@@ -24,7 +24,7 @@ export interface NodeRuntime {
 export interface SceneRuntime {
   /** The nodes on screen, by entity id. */
   nodes: Map<string, NodeRuntime>;
-  /** Camera-relative axes for the focus ring, set when a flight starts. */
+  /** Camera-relative axes for the focus shells, set when a flight starts. */
   basis: RingBasis;
   /** Bumped whenever `basis` changes, so focus targets are recomputed. */
   basisVersion: number;
