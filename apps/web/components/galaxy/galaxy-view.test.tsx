@@ -183,7 +183,7 @@ const editing = () => ({
 const NO_WEBGL_NOTE =
   "The relationship map needs 3D graphics, which this device doesn't support.";
 const LOST_MAP_NOTE =
-  "The relationship map stopped working, so the list is shown instead.";
+  "The relationship map stopped working, so Loreum shows the list instead.";
 
 describe("GalaxyView", () => {
   it("shows the list with a note when the device can't draw 3D graphics", () => {
@@ -213,6 +213,18 @@ describe("GalaxyView", () => {
       "luke",
     );
     expect(storySlider()).toHaveAttribute("aria-valuenow", "-19");
+  });
+
+  it("drops a focus the world doesn't have from the address without a new history entry", async () => {
+    window.history.replaceState(null, "", "/x?focus=no-such-entity&view=map");
+    const entries = window.history.length;
+    render(<GalaxyView {...props} />);
+    expect(await screen.findByTestId("galaxy-scene")).toHaveAttribute(
+      "data-focus",
+      "",
+    );
+    expect(window.location.search).toBe("?year=4");
+    expect(window.history.length).toBe(entries);
   });
 
   it("adds the focus to the address so Back returns to the previous view", async () => {

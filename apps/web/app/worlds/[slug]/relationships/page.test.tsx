@@ -324,7 +324,9 @@ describe("Wiki relationships page", () => {
 
     expect(screen.queryByTestId("galaxy-scene")).not.toBeInTheDocument();
     expect(screen.getAllByRole("note").map((note) => note.textContent)).toEqual(
-      ["The relationship map stopped working, so the list is shown instead."],
+      [
+        "The relationship map stopped working, so Loreum shows the list instead.",
+      ],
     );
     expect(
       screen.queryByRole("group", { name: "View" }),
@@ -373,6 +375,46 @@ describe("Wiki relationships page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Map" }));
     expect(await scene()).toBeInTheDocument();
     expect(window.location.search).toBe("");
+  });
+
+  it("returns to the map when the reader goes Back from the list", async () => {
+    render(await page());
+    await scene();
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    expect(screen.queryByTestId("galaxy-scene")).not.toBeInTheDocument();
+
+    // Back to the entry before the switch, which had no view in it.
+    window.history.replaceState(null, "", "/worlds/star-wars/relationships");
+    act(() => {
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+
+    expect(await scene()).toBeInTheDocument();
+  });
+
+  it("keeps the list with a note when the map's data fails to load", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => logged.mockRestore());
+    const fetchWorld = vi.mocked(wikiGet).getMockImplementation()!;
+    vi.mocked(wikiGet).mockImplementation(async (path: string) => {
+      if (path === "/worlds/star-wars/galaxy") {
+        throw new Error(
+          "Public wiki API returned 500 for /worlds/star-wars/galaxy",
+        );
+      }
+      return fetchWorld(path);
+    });
+
+    const { container } = render(await page());
+
+    expect(screen.getAllByRole("note").map((note) => note.textContent)).toEqual(
+      [
+        "The relationship map stopped working, so Loreum shows the list instead.",
+      ],
+    );
+    expect(screen.queryByTestId("galaxy-scene")).not.toBeInTheDocument();
+    expect(listSections(container)).toEqual(expectedSections);
+    expect(logged).toHaveBeenCalledTimes(1);
   });
 
   it("shows the list with a note and no view switch when the device has no WebGL", async () => {

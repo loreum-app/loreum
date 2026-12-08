@@ -9,7 +9,7 @@ export type GalaxyFallbackReason = "unsupported" | "lost";
 const MESSAGES: Record<GalaxyFallbackReason, string> = {
   unsupported:
     "The relationship map needs 3D graphics, which this device doesn't support.",
-  lost: "The relationship map stopped working, so the list is shown instead.",
+  lost: "The relationship map stopped working, so Loreum shows the list instead.",
 };
 
 /** Shown above the relationship list when the map can't be drawn. */

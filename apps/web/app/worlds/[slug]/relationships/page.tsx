@@ -24,23 +24,40 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 /**
+ * The galaxy payload, null for a world the wiki doesn't show, or
+ * "unavailable" when the endpoint fails. The list doesn't depend on the map,
+ * so a failure here leaves the list on the page and is logged.
+ */
+async function loadGalaxy(
+  slug: string,
+): Promise<GalaxyPayload | null | "unavailable"> {
+  try {
+    return await wikiGet<GalaxyPayload>(`/worlds/${slug}/galaxy`);
+  } catch (error) {
+    console.error(`The relationship map couldn't load for "${slug}":`, error);
+    return "unavailable";
+  }
+}
+
+/**
  * The relationship galaxy, full screen below the wiki header, with the list
  * after it. The list is in the server HTML in both views, for search engines
- * and readers without WebGL. The galaxy endpoint applies the wiki's secrecy
- * rules, and the wiki shows no editing controls.
+ * and readers without WebGL, and stays when the map's data fails to load.
+ * The galaxy endpoint applies the wiki's secrecy rules, and the wiki shows
+ * no editing controls.
  */
 export default async function RelationshipsPage({ params }: Props) {
   const { slug } = decodeRouteParams(await params);
   const [world, payload, relationships] = await Promise.all([
     wikiGet<WikiOverview>(`/worlds/${slug}`),
-    wikiGet<GalaxyPayload>(`/worlds/${slug}/galaxy`),
+    loadGalaxy(slug),
     wikiGet<WikiRelationship[]>(`/worlds/${slug}/relationships`),
   ]);
-  if (!world || !payload || !relationships) notFound();
+  if (!world || payload === null || !relationships) notFound();
 
   return (
     <WikiGalaxyView
-      payload={payload}
+      payload={payload === "unavailable" ? null : payload}
       worldSlug={slug}
       list={
         <>

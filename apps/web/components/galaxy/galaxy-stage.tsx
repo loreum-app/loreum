@@ -378,6 +378,17 @@ export function GalaxyStage({
     return () => clearTimeout(timer);
   }, [model, state.focusId, state.year, state.arrangement]);
 
+  // A focus the address names but the world doesn't have (deleted, renamed,
+  // or a secret name on the wiki) is ignored. Replacing the entry once drops
+  // it from the address, so a link copied now doesn't keep the dead slug.
+  useEffect(() => {
+    const { model, state } = latest.current;
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("focus") && readGalaxyUrl(params, model).focusId === null) {
+      window.history.replaceState(null, "", urlFor(model, state));
+    }
+  }, []);
+
   useEffect(() => {
     const onPopState = () => {
       const { model, state } = latest.current;

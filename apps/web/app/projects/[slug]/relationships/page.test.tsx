@@ -1,4 +1,11 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   GalaxyPayload,
@@ -297,6 +304,58 @@ describe("RelationshipsPage", () => {
       ["/projects/p/galaxy"],
       ["/projects/p/relationships"],
     ]);
+  });
+
+  it("loads a relationship the list doesn't have yet and opens the edit dialog on it", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/projects/p/relationships?focus=luke",
+    );
+    // An MCP write landed between the two requests: the map has r1 and the
+    // list doesn't.
+    const r1 = listed(starWars, "r1");
+    vi.mocked(api).mockImplementation(((url: string) => {
+      if (url === "/projects/p/galaxy") {
+        return Promise.resolve(starWars.payload);
+      }
+      if (url === "/projects/p/relationships") {
+        return Promise.resolve(starWars.list.filter((rel) => rel.id !== "r1"));
+      }
+      if (url === "/projects/p/relationships/r1") return Promise.resolve(r1);
+      return Promise.reject(new Error(`Unexpected request ${url}`));
+    }) as typeof api);
+    render(<RelationshipsPage />);
+    await scene();
+
+    await openConnectionMenu("Son of Anakin Skywalker");
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Edit relationship" }),
+    );
+
+    await waitFor(() =>
+      expect(editDialogProps()).toMatchObject({ open: true, relationship: r1 }),
+    );
+  });
+
+  it("returns to the map when the reader goes Back from the list", async () => {
+    serve(starWars);
+    render(<RelationshipsPage />);
+    await scene();
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    expect(screen.queryByTestId("galaxy-scene")).not.toBeInTheDocument();
+
+    // Back to the entry before the switch, which had no view in it.
+    window.history.replaceState(null, "", "/projects/p/relationships");
+    act(() => {
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+
+    expect(await scene()).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Map" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
   });
 
   it("shows an error with Retry when the map can't load, and no empty world", async () => {

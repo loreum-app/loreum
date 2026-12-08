@@ -14,6 +14,22 @@ export function readAddressView(): GalaxyViewName {
     : "map";
 }
 
+const viewListeners = new Set<() => void>();
+
+/**
+ * Calls back when the address's view may have changed: the reader went Back
+ * or Forward, or writeAddressView changed it. For useSyncExternalStore with
+ * readAddressView.
+ */
+export function subscribeToAddressView(onChange: () => void): () => void {
+  viewListeners.add(onChange);
+  window.addEventListener("popstate", onChange);
+  return () => {
+    viewListeners.delete(onChange);
+    window.removeEventListener("popstate", onChange);
+  };
+}
+
 /** Keeps the view in the address without a navigation; the map isn't written. */
 export function writeAddressView(view: GalaxyViewName) {
   const params = new URLSearchParams(window.location.search);
@@ -26,6 +42,7 @@ export function writeAddressView(view: GalaxyViewName) {
     "",
     `${pathname}${query ? `?${query}` : ""}${hash}`,
   );
+  for (const listener of viewListeners) listener();
 }
 
 /** The Map and List switch for a relationships page. */

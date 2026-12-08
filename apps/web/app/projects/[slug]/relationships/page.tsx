@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Network, Plus } from "lucide-react";
 import type { GalaxyEntity, GalaxyPayload, Relationship } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
@@ -12,6 +19,7 @@ import { GalaxyView } from "@/components/galaxy/galaxy-view";
 import {
   GalaxyViewToggle,
   readAddressView,
+  subscribeToAddressView,
   writeAddressView,
 } from "@/components/galaxy/galaxy-view-toggle";
 import { LoadFailure } from "@/components/load-failure";
@@ -30,14 +38,20 @@ interface World {
 type Load =
   | { status: "loading" }
   | { status: "failed"; message: string }
-  /** refreshError is set when a reload after a change failed; the last world stays. */
-  | { status: "ready"; world: World; refreshError: string | null };
+  /**
+   * alert describes a failure after the world loaded (a reload, or opening a
+   * relationship for editing); the last world stays.
+   */
+  | { status: "ready"; world: World; alert: string | null };
 
 /** The ends a new relationship opens with. */
 interface CreateRequest {
   sourceSlug?: string;
   targetSlug?: string;
 }
+
+// The server can't see the address; the page reads it after hydrating.
+const serverView = (): GalaxyViewName => "map";
 
 const DELETE_DESCRIPTION =
   "Both entities stay; only the connection between them is removed. You can undo the delete from History.";
@@ -55,8 +69,12 @@ function failureMessage(error: unknown): string {
 export default function RelationshipsPage() {
   const { slug } = useRouteParams<{ slug: string }>();
   const [load, setLoad] = useState<Load>({ status: "loading" });
-  // Null until the first load, when the address is read.
-  const [view, setView] = useState<GalaxyViewName | null>(null);
+  // The address holds the view, so Back and Forward switch it too.
+  const view = useSyncExternalStore(
+    subscribeToAddressView,
+    readAddressView,
+    serverView,
+  );
   const [creating, setCreating] = useState<CreateRequest | null>(null);
   const [editing, setEditing] = useState<Relationship | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -78,16 +96,18 @@ export default function RelationshipsPage() {
         setLoad({
           status: "ready",
           world: { payload, relationships },
-          refreshError: null,
+          alert: null,
         });
-        setView((current) => current ?? readAddressView());
       },
       (error: unknown) => {
         if (request !== latestRequest.current) return;
         const message = failureMessage(error);
         setLoad((current) =>
           current.status === "ready"
-            ? { ...current, refreshError: message }
+            ? {
+                ...current,
+                alert: `The relationships couldn't reload. ${message}`,
+              }
             : { status: "failed", message },
         );
       },
@@ -116,11 +136,38 @@ export default function RelationshipsPage() {
     () => ({
       onAdd: (sourceSlug, targetSlug) =>
         setCreating({ sourceSlug, targetSlug }),
-      onEdit: (id) =>
-        setEditing(relationships?.find((rel) => rel.id === id) ?? null),
+      onEdit: (id) => {
+        const listed = relationships?.find((rel) => rel.id === id);
+        if (listed) {
+          setEditing(listed);
+          return;
+        }
+        // The map and the list are two requests. A write between them (an
+        // MCP client or another tab) leaves the map with a relationship the
+        // list lacks, so the page loads it for the dialog.
+        api<Relationship>(`/projects/${slug}/relationships/${id}`).then(
+          setEditing,
+          (error: unknown) => {
+            // Deleted elsewhere: the reload drops it from the map.
+            if (error instanceof ApiError && error.status === 404) {
+              void reload();
+              return;
+            }
+            const message = failureMessage(error);
+            setLoad((current) =>
+              current.status === "ready"
+                ? {
+                    ...current,
+                    alert: `The relationship couldn't open for editing. ${message}`,
+                  }
+                : current,
+            );
+          },
+        );
+      },
       onDelete: setDeletingId,
     }),
-    [relationships],
+    [relationships, slug, reload],
   );
 
   const entityHref = useCallback(
@@ -128,11 +175,6 @@ export default function RelationshipsPage() {
       entityPath(slug, entity.type, entity.itemType?.slug ?? null, entity.slug),
     [slug],
   );
-
-  const showView = (next: GalaxyViewName) => {
-    setView(next);
-    writeAddressView(next);
-  };
 
   const dialogs = (
     <>
@@ -204,7 +246,7 @@ export default function RelationshipsPage() {
     );
   }
 
-  const { world, refreshError } = load;
+  const { world, alert } = load;
   const newRelationship = (
     <Button className="pointer-coarse:h-11" onClick={() => setCreating({})}>
       <Plus />
@@ -213,16 +255,16 @@ export default function RelationshipsPage() {
   );
   const toolbar = (
     <>
-      <GalaxyViewToggle view={view ?? "map"} onChange={showView} />
+      <GalaxyViewToggle view={view} onChange={writeAddressView} />
       {newRelationship}
     </>
   );
-  const refreshFailure = refreshError !== null && (
+  const alertBanner = alert !== null && (
     <div
       role="alert"
       className="flex items-center justify-between gap-3 border-b px-4 py-2 text-sm text-destructive"
     >
-      <span>The relationships couldn&apos;t reload. {refreshError}</span>
+      <span>{alert}</span>
       <Button variant="outline" size="sm" onClick={retry}>
         Retry
       </Button>
@@ -232,7 +274,7 @@ export default function RelationshipsPage() {
   if (world.payload.entities.length === 0) {
     return (
       <>
-        {refreshFailure}
+        {alertBanner}
         <PageFrame>
           <EmptyWorld onCreate={() => setCreating({})} />
           {dialogs}
@@ -254,7 +296,7 @@ export default function RelationshipsPage() {
   if (view === "list") {
     return (
       <>
-        {refreshFailure}
+        {alertBanner}
         <PageFrame toolbar={toolbar}>
           {list}
           {dialogs}
@@ -266,7 +308,7 @@ export default function RelationshipsPage() {
   // The map fills the area below the project header, without page padding.
   return (
     <div className="flex h-full flex-col">
-      {refreshFailure}
+      {alertBanner}
       <div className="min-h-0 flex-1">
         <GalaxyView
           payload={world.payload}
