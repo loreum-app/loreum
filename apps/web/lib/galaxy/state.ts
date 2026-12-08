@@ -25,7 +25,7 @@ export type GalaxySheet = {
 /**
  * Invariants the reducer keeps: the history is empty when nothing is focused
  * and never holds the focused entity or a duplicate; connect mode's source is
- * the focused entity, and connect mode is off in cinema mode; the year is
+ * the focused entity, and connect mode is off in full screen; the year is
  * inside the range, and 0 with no range.
  */
 export interface GalaxyState {
@@ -33,6 +33,8 @@ export interface GalaxyState {
   /** Earlier focuses, oldest first. */
   history: string[];
   hoverId: string | null;
+  /** The pair key (pairKey) of the relationship line under the pointer. */
+  hoverLine: string | null;
   /** The entity the locate action highlights; the view clears it after 3 s. */
   locateId: string | null;
   year: number;
@@ -43,7 +45,12 @@ export interface GalaxyState {
   sort: GalaxySort;
   depth: GalaxyDepth;
   panels: { browser: boolean; detail: boolean };
-  cinema: boolean;
+  /**
+   * Full screen hides the panels, the legend, and the map controls. The view
+   * also asks the browser to show the map full screen where it can, and
+   * leaves this mode when the browser leaves full screen.
+   */
+  fullScreen: boolean;
   legend: boolean;
   connect: { sourceId: string } | null;
   /** A target picked in connect mode, waiting for the view to open the create dialog. */
@@ -68,6 +75,8 @@ export type GalaxyAction =
   /** -1 is the leading "All" crumb, which clears the focus. */
   | { type: "crumb"; index: number }
   | { type: "hover"; id: string | null }
+  /** The relationship line under the pointer, by pair key, or null for none. */
+  | { type: "hoverLine"; key: string | null }
   | { type: "locate"; id: string | null }
   | { type: "setYear"; year: number }
   | { type: "step"; direction: -1 | 1; large: boolean }
@@ -79,7 +88,9 @@ export type GalaxyAction =
   | { type: "setSort"; sort: GalaxySort }
   | { type: "setDepth"; depth: GalaxyDepth }
   | { type: "togglePanel"; panel: GalaxyPanel }
-  | { type: "toggleCinema" }
+  | { type: "toggleFullScreen" }
+  /** Leaves full screen; sent when the browser leaves full screen by itself. */
+  | { type: "exitFullScreen" }
   | { type: "toggleLegend" }
   /** Enters connect mode, or cancels it when it is already on. */
   | { type: "startConnect" }
@@ -146,6 +157,7 @@ export function initialGalaxyState(
     focusId,
     history: [],
     hoverId: null,
+    hoverLine: null,
     locateId: null,
     year: clampYear(model, url.year ?? model.range?.end ?? 0),
     playing: false,
@@ -154,7 +166,7 @@ export function initialGalaxyState(
     sort: "connections",
     depth: GALAXY_DEFAULT_DEPTH,
     panels: { browser: true, detail: true },
-    cinema: false,
+    fullScreen: false,
     legend: !options.mobile,
     connect: null,
     pendingConnection: null,
@@ -189,6 +201,7 @@ function focusOn(
     focusId: id,
     history,
     hoverId: null,
+    hoverLine: null,
     locateId: null,
     connect: null,
     sheet: keepSheet(state.sheet, id),
@@ -260,6 +273,10 @@ function reconcile(next: GalaxyModel, state: GalaxyState): GalaxyState {
     focusId,
     history: focusId === null ? [] : state.history.filter(exists),
     hoverId: exists(state.hoverId) ? state.hoverId : null,
+    hoverLine:
+      state.hoverLine !== null && next.pairs.has(state.hoverLine)
+        ? state.hoverLine
+        : null,
     locateId: exists(state.locateId) ? state.locateId : null,
     year: clampYear(next, state.year),
     playing: next.range !== null && state.playing,
@@ -329,6 +346,10 @@ export function galaxyReducer(
       }
       case "hover":
         return { ...state, hoverId: action.id };
+      case "hoverLine":
+        return state.hoverLine === action.key
+          ? state
+          : { ...state, hoverLine: action.key };
       case "locate":
         // On a phone the browse drawer lowers part way, so the highlighted
         // entity shows on the map above it.
@@ -380,17 +401,20 @@ export function galaxyReducer(
             [action.panel]: !state.panels[action.panel],
           },
         };
-      case "toggleCinema":
-        // Cinema mode hides the top bar that shows connect mode, so entering
+      case "toggleFullScreen":
+        // Full screen hides the top bar that shows connect mode, so entering
         // it ends connect mode rather than leaving a mode the owner can't see.
-        return state.cinema
-          ? { ...state, cinema: false }
-          : { ...state, cinema: true, connect: null };
+        return state.fullScreen
+          ? { ...state, fullScreen: false }
+          : { ...state, fullScreen: true, connect: null };
+      case "exitFullScreen":
+        return state.fullScreen ? { ...state, fullScreen: false } : state;
       case "toggleLegend":
         return { ...state, legend: !state.legend };
       case "startConnect":
         if (state.connect) return { ...state, connect: null };
-        if (!editable || state.focusId === null || state.cinema) return state;
+        if (!editable || state.focusId === null || state.fullScreen)
+          return state;
         return {
           ...state,
           connect: { sourceId: state.focusId },
@@ -411,7 +435,7 @@ export function galaxyReducer(
           : { ...state, sheet: { ...state.sheet, snap: action.snap } };
       case "escape":
         if (state.connect) return { ...state, connect: null };
-        if (state.cinema) return { ...state, cinema: false };
+        if (state.fullScreen) return { ...state, fullScreen: false };
         if (state.focusId !== null) return focusOn(model, state, null, false);
         if (state.sheet) return { ...state, sheet: null };
         return state;
@@ -470,7 +494,7 @@ export function keyToAction(
       return key.onControl ? null : { type: "togglePlay" };
     case "f":
     case "F":
-      return { type: "toggleCinema" };
+      return { type: "toggleFullScreen" };
     case "Backspace":
       return { type: "back" };
     case "c":

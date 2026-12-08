@@ -160,6 +160,9 @@ export function viewOffsetTarget(
   out.y = (free.top + free.bottom) / 2 - height / 2;
 }
 
+/** Straight segments each relationship curve is drawn and picked with. */
+export const CURVE_SEGMENTS = 12;
+
 /**
  * The point at `k` (0 to 1) along a relationship's curve from a to b, written
  * to out[offset..offset + 2]. The curve is a quadratic Bézier whose control
@@ -232,6 +235,88 @@ export function pickNearest(
     }
   }
   return best;
+}
+
+/**
+ * A relationship line as the picker sees it: its curve on screen as x, y
+ * pairs in px. A point behind the camera has a NaN x, and the segments
+ * touching it are skipped.
+ */
+export interface LineCandidate {
+  key: string;
+  points: Float32Array;
+}
+
+/** What a pointer is over: a node, a relationship line, or nothing. */
+export type PointerTarget =
+  { kind: "entity"; id: string } | { kind: "line"; key: string } | null;
+
+/**
+ * How far from a line, in px either side, a pointer still picks it. Lines are
+ * drawn 1 to 3 px wide, so the reach sets the hit area at every zoom.
+ */
+export function lineReach(pointerType: string): number {
+  return pointerType === "touch" ? 16 : 8;
+}
+
+function segmentDistance(
+  x: number,
+  y: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lengthSq = dx * dx + dy * dy;
+  const t =
+    lengthSq === 0
+      ? 0
+      : Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / lengthSq));
+  return Math.hypot(x - (ax + t * dx), y - (ay + t * dy));
+}
+
+/**
+ * What a pointer at (x, y) is over. A node in reach (pickNearest) wins over
+ * any line under it; otherwise the nearest line within `reach` px. Reads the
+ * first `nodeCount` nodes and `lineCount` lines, so the caller can reuse
+ * pooled arrays.
+ */
+export function pickPointerTarget(
+  x: number,
+  y: number,
+  nodes: readonly PickCandidate[],
+  nodeCount: number,
+  lines: readonly LineCandidate[],
+  lineCount: number,
+  reach: number,
+): PointerTarget {
+  const id = pickNearest(x, y, nodes, nodeCount);
+  if (id !== null) return { kind: "entity", id };
+  let best: string | null = null;
+  let bestDistance = Infinity;
+  for (let i = 0; i < lineCount; i++) {
+    const { key, points } = lines[i]!;
+    for (let p = 2; p + 1 < points.length; p += 2) {
+      const ax = points[p - 2]!;
+      const bx = points[p]!;
+      if (Number.isNaN(ax) || Number.isNaN(bx)) continue;
+      const distance = segmentDistance(
+        x,
+        y,
+        ax,
+        points[p - 1]!,
+        bx,
+        points[p + 1]!,
+      );
+      if (distance <= reach && distance < bestDistance) {
+        best = key;
+        bestDistance = distance;
+      }
+    }
+  }
+  return best === null ? null : { kind: "line", key: best };
 }
 
 // A pointer that moves further than this between down and up is a drag.

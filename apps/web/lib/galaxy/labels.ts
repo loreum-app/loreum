@@ -1,4 +1,5 @@
 import { sideLabel } from "@loreum/references";
+import { relationshipSentence } from "@/components/relationships/relationship-text";
 import { isActiveAt, pairKey, type GalaxyModel } from "./model";
 
 /** A label's screen-space box in pixels; x and y are the top-left corner. */
@@ -228,4 +229,37 @@ export function pairLabelText(
           .text,
     );
   return texts.length > 0 ? texts.join(" · ") : null;
+}
+
+/**
+ * Every relationship on one line (a pair of entities, by pairKey), in payload
+ * order, each with the sentence the details panel's connection menu gives it.
+ * A line of the focus reads from the focus's side; any other line reads from
+ * its first relationship's source, so all of a line's sentences share one
+ * subject. Empty when the pair has no relationships.
+ */
+export function lineRelationships(
+  model: GalaxyModel,
+  key: string,
+  focusId: string | null,
+): { id: string; text: string }[] {
+  const relationships = model.pairs.get(key) ?? [];
+  const first = relationships[0];
+  if (!first) return [];
+  const viewer =
+    focusId === first.sourceEntityId || focusId === first.targetEntityId
+      ? focusId
+      : first.sourceEntityId;
+  const rows = model.rowsOf.get(viewer) ?? [];
+  return relationships.flatMap((rel) => {
+    const row = rows.find((candidate) => candidate.id === rel.id);
+    return row
+      ? [
+          {
+            id: rel.id,
+            text: relationshipSentence(row, { period: false, age: false }),
+          },
+        ]
+      : [];
+  });
 }

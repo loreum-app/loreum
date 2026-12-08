@@ -12,6 +12,8 @@
 - The relationship map is now a 3D galaxy with a timeline you can scrub, in the workspace and on the public wiki.
 - Connect two entities from the map with connect mode, which replaces drag-to-connect.
 - A focused entity's connections can be arranged on a sphere or a flat disc, and entities in front of it fade.
+- Point at a line on the relationship map to read its relationship, and click it in the workspace to edit it.
+- The relationship map can go full screen.
 - Saved positions on the old relationship graph are no longer kept.
 
 ### Themes

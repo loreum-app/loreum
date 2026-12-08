@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   orderLabelCandidates,
+  lineRelationships,
   pairLabelText,
   placeEdgeLabel,
   placeLabels,
   type LabelBox,
 } from "./labels";
-import { buildGalaxyModel } from "./model";
+import { buildGalaxyModel, pairKey } from "./model";
 import { galaxyFixture } from "./test-fixtures";
 
 const model = buildGalaxyModel(galaxyFixture());
@@ -211,5 +212,32 @@ describe("pairLabelText", () => {
     );
     expect(pairLabelText(model, "luke", "anakin", 0)).toBe("Son of");
     expect(pairLabelText(model, "luke", "padme", 0)).toBeNull();
+  });
+});
+
+describe("lineRelationships", () => {
+  it("reads every relationship on a line from the focus's side when the line is the focus's", () => {
+    expect(lineRelationships(model, pairKey("anakin", "luke"), "luke")).toEqual(
+      [
+        { id: "r1", text: "Son of Anakin Skywalker" },
+        { id: "r5", text: "Confronted Anakin Skywalker" },
+      ],
+    );
+  });
+
+  it("reads a line away from the focus from its first relationship's source", () => {
+    expect(lineRelationships(model, pairKey("luke", "anakin"), null)).toEqual([
+      { id: "r1", text: "Father of Luke Skywalker" },
+      { id: "r5", text: "Confronted by Luke Skywalker" },
+    ]);
+    expect(lineRelationships(model, pairKey("luke", "leia"), "rebels")).toEqual(
+      [{ id: "r3", text: "Twin of Leia Organa" }],
+    );
+  });
+
+  it("has nothing for a pair with no relationships", () => {
+    expect(lineRelationships(model, pairKey("padme", "rebels"), null)).toEqual(
+      [],
+    );
   });
 });

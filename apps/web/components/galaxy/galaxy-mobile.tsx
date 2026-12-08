@@ -1,7 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { BookOpen, Info, List, X } from "lucide-react";
+import { Info, List, X } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 import {
   Drawer,
@@ -45,7 +45,7 @@ export interface GalaxyMobileProps {
   dispatch: (action: GalaxyAction) => void;
   /** Whether an entity is focused; the details drawer opens only for one. */
   focused: boolean;
-  /** The map controls, or the button that leaves cinema mode. */
+  /** The map controls, or the button that leaves full screen. */
   topBar: ReactNode;
   /** The compact timeline. */
   timeline: ReactNode;
@@ -53,7 +53,10 @@ export interface GalaxyMobileProps {
   /** The compact entity browser. */
   browser: ReactNode;
   details: ReactNode;
-  /** The legend, or null while it is hidden; it gives way to an open drawer. */
+  /**
+   * The legend, or the button that shows it, in the corner above the dock;
+   * null in full screen. It gives way to an open drawer.
+   */
   legend: ReactNode | null;
   /**
    * Set while `/` waits for the browser's search to take focus. The drawer
@@ -64,8 +67,8 @@ export interface GalaxyMobileProps {
 
 /**
  * The phone layout: the map controls and the timeline at the top, the map
- * behind everything, and a dock at the bottom with Browse, Details, and
- * Legend. The browser and the details open in a drawer that rises from the
+ * behind everything, the legend above the dock, and a dock at the bottom
+ * with Browse and Details. The browser and the details open in a drawer that rises from the
  * dock. The reader swipes it between part way and full height, or down to
  * close it. At full height the drawer ends below the timeline.
  */
@@ -81,8 +84,8 @@ export function GalaxyMobile({
   legend,
   searchFocusRequested,
 }: GalaxyMobileProps) {
-  const { cinema, sheet } = state;
-  const open = cinema ? null : sheet;
+  const { fullScreen, sheet } = state;
+  const open = fullScreen ? null : sheet;
   // The drawer keeps its last content while it slides away.
   const [shown, setShown] = useState<GalaxySheet["which"]>(
     open?.which ?? "browse",
@@ -122,18 +125,6 @@ export function GalaxyMobile({
     const opener = shown === "browse" ? browseButton : detailsButton;
     if (opener.current && !opener.current.disabled) return opener.current;
     return browseButton.current ?? true;
-  };
-
-  // The Legend button shows whether the legend is on screen; an open drawer
-  // hides it, so pressing the button then closes the drawer to show it.
-  const legendVisible = state.legend && open === null;
-  const pressLegend = () => {
-    if (legendVisible) {
-      dispatch({ type: "toggleLegend" });
-      return;
-    }
-    if (!state.legend) dispatch({ type: "toggleLegend" });
-    if (open !== null) dispatch({ type: "closeSheet" });
   };
 
   const toggle = (
@@ -176,7 +167,9 @@ export function GalaxyMobile({
         className="pointer-events-none relative z-10 min-h-0 flex-1 overflow-hidden"
       >
         {legend !== null && open === null && (
-          <div className="absolute right-2 bottom-2">{legend}</div>
+          <div className="pointer-events-auto absolute right-2 bottom-2">
+            {legend}
+          </div>
         )}
       </div>
 
@@ -243,7 +236,7 @@ export function GalaxyMobile({
         </Drawer>
       )}
 
-      {!cinema && (
+      {!fullScreen && (
         <nav
           aria-label="Map panels"
           data-galaxy-panel="bottom"
@@ -269,16 +262,6 @@ export function GalaxyMobile({
           >
             <Info aria-hidden />
             Details
-          </Button>
-          <Button
-            variant="outline"
-            size="icon"
-            className={dockButton}
-            aria-label="Legend"
-            aria-pressed={legendVisible}
-            onClick={pressLegend}
-          >
-            <BookOpen aria-hidden />
           </Button>
         </nav>
       )}

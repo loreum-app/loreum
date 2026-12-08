@@ -2,8 +2,7 @@
 
 import type { ReactNode } from "react";
 import {
-  BookOpen,
-  Clapperboard,
+  Maximize,
   PanelLeftOpen,
   PanelRightOpen,
   RotateCcw,
@@ -24,8 +23,6 @@ export interface GalaxyTopBarProps {
    */
   touch: boolean;
   arrangement: FocusArrangement;
-  /** Whether the legend shows; omitted on phones, where the dock toggles it. */
-  legend?: boolean;
   /** Collapsed panels, each shown as a button that opens it again. */
   collapsedPanels: GalaxyPanel[];
   /** The page's own actions, shown at the end of the bar. */
@@ -52,7 +49,6 @@ export function GalaxyTopBar({
   connectingFrom,
   touch,
   arrangement,
-  legend,
   collapsedPanels,
   toolbar,
   dispatch,
@@ -130,26 +126,14 @@ export function GalaxyTopBar({
       )}
       <div className="ml-auto flex items-center gap-2">
         {toolbar}
-        {legend !== undefined && (
-          <Button
-            variant="outline"
-            size="icon"
-            className={iconButton}
-            aria-label="Legend"
-            aria-pressed={legend}
-            onClick={() => dispatch({ type: "toggleLegend" })}
-          >
-            <BookOpen />
-          </Button>
-        )}
         <Button
           variant="outline"
           size="icon"
           className={iconButton}
-          aria-label="Cinema mode"
-          onClick={() => dispatch({ type: "toggleCinema" })}
+          aria-label="Full screen"
+          onClick={() => dispatch({ type: "toggleFullScreen" })}
         >
-          <Clapperboard />
+          <Maximize />
         </Button>
       </div>
     </div>
