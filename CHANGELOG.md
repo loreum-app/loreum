@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## [0.9.0] - 2026-12-08
+
+Relationships have a label for each side and a period on the timeline, the relationship map is a 3D galaxy, and each world can choose a theme.
+
 ### Relationships
 
 - Each relationship has a label for each side, so it reads correctly from both entities.

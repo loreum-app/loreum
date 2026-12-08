@@ -282,6 +282,12 @@ const phases: RoadmapPhase[] = [
           "Characters have a gender that suggests relationship labels, and each world can turn on pronouns.",
         status: "done",
       },
+      {
+        title: "Relationship map refinements",
+        description:
+          "A design pass on the 3D relationship map to make it easier to read and navigate.",
+        status: "planned",
+      },
     ],
   },
   {
