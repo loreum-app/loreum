@@ -182,6 +182,21 @@ describe("placeEdgeLabel", () => {
     });
   });
 
+  it("keeps clear of another relationship label, so labels on neighbouring lines don't stack into a column", () => {
+    const below = { ...box("edge-label", 270, 307, 60, 14) };
+    expect(placeEdgeLabel(line, size, [below], vp)).toEqual({
+      t: 0.26,
+      x: 204,
+      y: 300,
+      box: { id: "edge-label", x: 174, y: 293, width: 60, height: 14 },
+    });
+  });
+
+  it("still sits right beside a node label", () => {
+    const nodeLabel = box("node", 270, 307, 60, 14);
+    expect(placeEdgeLabel(line, size, [nodeLabel], vp)?.t).toBe(0.5);
+  });
+
   it("hides a relationship label that clears nothing along its line", () => {
     expect(
       placeEdgeLabel(line, size, [box("wall", 0, 280, 1000, 40)], vp),

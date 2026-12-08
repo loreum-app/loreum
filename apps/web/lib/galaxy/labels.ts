@@ -18,6 +18,17 @@ interface Viewport {
 /** Positions along a relationship line to try, nearest the middle first. */
 export const EDGE_LABEL_STOPS = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74];
 
+/** The id placeEdgeLabel gives the boxes it returns. */
+const EDGE_LABEL_ID = "edge-label";
+/**
+ * The least space between two relationship labels, in px: across, and as a
+ * share of the label's height above and below. Around a hub, the lines are
+ * close together, and labels that merely touched stacked into a column that
+ * read as one block, with no telling which line each belonged to.
+ */
+const EDGE_LABEL_GAP_X = 8;
+const EDGE_LABEL_GAP_Y = 0.5;
+
 /**
  * Labels in the order they claim screen space: the focus, its connections, the
  * hovered entity, then everything else. Within each group the entity with more
@@ -160,7 +171,8 @@ export function placeLabels(
  * viewport. Returns the stop chosen (t), its center, and the placed box, or
  * null when no stop is clear. Call it after the node labels are placed, then append the returned
  * box to `placed` before the next edge label so edge labels avoid each other
- * and the node labels.
+ * and the node labels. Relationship labels also keep a gap from each other
+ * (EDGE_LABEL_GAP_X and EDGE_LABEL_GAP_Y).
  */
 export function placeEdgeLabel(
   pointAt: (t: number) => { x: number; y: number },
@@ -171,15 +183,25 @@ export function placeEdgeLabel(
   for (const t of EDGE_LABEL_STOPS) {
     const center = pointAt(t);
     const box: LabelBox = {
-      id: "edge-label",
+      id: EDGE_LABEL_ID,
       x: center.x - size.width / 2,
       y: center.y - size.height / 2,
       width: size.width,
       height: size.height,
     };
+    const gapY = size.height * EDGE_LABEL_GAP_Y;
+    const spaced: LabelBox = {
+      ...box,
+      x: box.x - EDGE_LABEL_GAP_X,
+      y: box.y - gapY,
+      width: box.width + 2 * EDGE_LABEL_GAP_X,
+      height: box.height + 2 * gapY,
+    };
     if (
       intersectsViewport(box, viewport) &&
-      !placed.some((other) => overlaps(box, other))
+      !placed.some((other) =>
+        overlaps(other.id === EDGE_LABEL_ID ? spaced : box, other),
+      )
     ) {
       return { t, x: center.x, y: center.y, box };
     }

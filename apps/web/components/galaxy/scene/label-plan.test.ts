@@ -306,12 +306,14 @@ describe("planLabels", () => {
         y: 216,
         box: { id: "edge-label", x: 175, y: 210, width: 50, height: 12 },
       },
+      // 0.42 and 0.58 would leave less than half a label's height between
+      // Leia's label and Han's.
       {
         otherId: "leia",
-        t: 0.42,
+        t: 0.34,
         x: 200,
-        y: 200,
-        box: { id: "edge-label", x: 175, y: 194, width: 50, height: 12 },
+        y: 184,
+        box: { id: "edge-label", x: 175, y: 178, width: 50, height: 12 },
       },
       {
         otherId: "obi-wan",
