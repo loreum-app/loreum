@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { detectWebGL } from "./webgl";
+import { detectWebGL, resetWebGLDetection } from "./webgl";
 
 /** Stubs canvas creation so getContext answers per context name. */
 function stubCanvas(getContext: (name: string) => unknown) {
@@ -34,6 +34,7 @@ function fakeContext() {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  resetWebGLDetection();
 });
 
 describe("detectWebGL", () => {
@@ -48,10 +49,11 @@ describe("detectWebGL", () => {
   });
 
   it("falls back to WebGL 1 when WebGL 2 is unavailable", () => {
-    const { context } = fakeContext();
+    const { context, loseContext } = fakeContext();
     const requested = stubCanvas((name) => (name === "webgl" ? context : null));
     expect(detectWebGL()).toBe(true);
     expect(requested).toEqual(["webgl2", "webgl"]);
+    expect(loseContext).toHaveBeenCalledTimes(1);
   });
 
   it("reports no WebGL when neither context can be created", () => {
@@ -65,5 +67,18 @@ describe("detectWebGL", () => {
       throw new Error("GPU process unavailable");
     });
     expect(detectWebGL()).toBe(false);
+  });
+
+  it("remembers the answer so later mounts create no more contexts", () => {
+    const { context } = fakeContext();
+    const requested = stubCanvas((name) =>
+      name === "webgl2" ? context : null,
+    );
+    expect([detectWebGL(), detectWebGL(), detectWebGL()]).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect(requested).toEqual(["webgl2"]);
   });
 });

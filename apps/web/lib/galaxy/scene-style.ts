@@ -30,28 +30,48 @@ export function nodeShape(
   return SHAPES[artwork][type];
 }
 
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+
 /**
  * A custom type keeps its owner-chosen color in every theme, since the theme
- * has no color for it. Built-in types, and custom types without a color, use
- * the theme's color so the map matches the theme; a built-in type's workspace
- * appearance color does not apply here.
+ * has no color for it. Built-in types, and custom types without a valid
+ * #rrggbb color, use the theme's color so the map matches the theme; a
+ * built-in type's workspace appearance color does not apply here.
  */
 export function nodeColor(
   scene: SceneTheme,
   entity: Pick<GalaxyEntity, "type" | "itemType">,
 ): string {
-  return entity.itemType?.color ?? scene.typeColors[entity.type];
+  const custom = entity.itemType?.color;
+  return custom && HEX_COLOR.test(custom)
+    ? custom
+    : scene.typeColors[entity.type];
 }
 
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+// Created on first use: Firefox before 125 has no Intl.Segmenter, and building
+// it at module scope would make this module throw on load there.
+let graphemes: Intl.Segmenter | null | undefined;
+
+function firstGrapheme(text: string): string | undefined {
+  if (graphemes === undefined) {
+    graphemes =
+      typeof Intl.Segmenter === "function"
+        ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+        : null;
+  }
+  if (!graphemes) return Array.from(text)[0];
+  const first = graphemes.segment(text)[Symbol.iterator]().next();
+  return first.done ? undefined : first.value.segment;
+}
 
 /**
  * The upper-cased first grapheme of a name, skipping a leading "The " so
  * "The Force" reads as F. Graphemes keep accented letters, combined emoji, and
- * flags whole. Returns "" for a blank name.
+ * flags whole; without Intl.Segmenter it takes the first code point instead.
+ * A name that starts with punctuation uses that punctuation, as the prototype
+ * did. Returns "" for a blank name.
  */
 export function initialOf(name: string): string {
   const trimmed = name.trim().replace(/^The\s+(?=\S)/, "");
-  const first = graphemes.segment(trimmed)[Symbol.iterator]().next();
-  return first.done ? "" : first.value.segment.toUpperCase();
+  return firstGrapheme(trimmed)?.toUpperCase() ?? "";
 }

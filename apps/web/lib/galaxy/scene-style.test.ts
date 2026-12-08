@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { sceneTheme } from "@/lib/themes/scene";
 import { initialOf, nodeColor, nodeShape } from "./scene-style";
 
@@ -36,6 +36,18 @@ describe("nodeColor", () => {
     ]).toEqual(["#59f0c8", "#3366ff", "#ff6f86"]);
   });
 
+  it("uses the theme's color when a custom type's color is not a six-digit hex color", () => {
+    const scene = sceneTheme("console", "dark");
+    expect(
+      ["red", "#36f", "#3366ffaa", "url(x)", ""].map((color) =>
+        nodeColor(scene, {
+          type: "ITEM",
+          itemType: { slug: "relic", name: "Relic", color },
+        }),
+      ),
+    ).toEqual(["#ff6f86", "#ff6f86", "#ff6f86", "#ff6f86", "#ff6f86"]);
+  });
+
   it("follows the theme when the same built-in type is drawn in another theme", () => {
     expect(
       nodeColor(sceneTheme("flat", "light"), {
@@ -47,6 +59,10 @@ describe("nodeColor", () => {
 });
 
 describe("initialOf", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("uses the first letter after a leading article, and whole graphemes", () => {
     expect(
       ["The Force", "Padmé", "フォルトゥナ", "👑 Crown", "luke"].map(initialOf),
@@ -68,5 +84,18 @@ describe("initialOf", () => {
       "N",
       "",
     ]);
+  });
+
+  it("uses leading punctuation as the initial", () => {
+    expect(["(Lost) City", "'Ohana"].map(initialOf)).toEqual(["(", "'"]);
+  });
+
+  it("loads and falls back to the first code point when the browser has no grapheme segmenter", async () => {
+    vi.stubGlobal("Intl", { ...Intl, Segmenter: undefined });
+    vi.resetModules();
+    const fresh = await import("./scene-style");
+    expect(
+      ["The Force", "フォルトゥナ", "👑 Crown"].map(fresh.initialOf),
+    ).toEqual(["F", "フ", "👑"]);
   });
 });
