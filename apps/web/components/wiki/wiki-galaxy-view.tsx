@@ -58,25 +58,23 @@ export function WikiGalaxyView({
   const [mapLost, setMapLost] = useState(false);
   const view = chosenView ?? addressView;
 
-  // While the map fills the view, the browser skips drawing the list after
+  // While the list after the map is out of view, the browser skips drawing
   // it. The map's labels move on every frame, and each move makes the
   // browser update the whole page; with a list of a thousand relationships
-  // that update took most of each frame. The list stays in the page, with
-  // the height it last had, and is drawn again as soon as the reader scrolls.
-  const mapArea = useRef<HTMLDivElement>(null);
-  const [mapFillsView, setMapFillsView] = useState(false);
+  // that update took most of each frame. The list stays in the page with
+  // the height it last had, and is drawn again as it scrolls into view.
+  const mapList = useRef<HTMLElement>(null);
+  const [listOffscreen, setListOffscreen] = useState(false);
   const mapShown = webgl && !mapLost && view === "map";
   useEffect(() => {
-    const area = mapArea.current;
-    if (!mapShown || !area || typeof IntersectionObserver === "undefined") {
-      setMapFillsView(false);
+    const section = mapList.current;
+    if (!mapShown || !section || typeof IntersectionObserver === "undefined") {
       return;
     }
-    const observer = new IntersectionObserver(
-      ([entry]) => setMapFillsView((entry?.intersectionRatio ?? 0) >= 1),
-      { threshold: 1 },
+    const observer = new IntersectionObserver(([entry]) =>
+      setListOffscreen(entry !== undefined && !entry.isIntersecting),
     );
-    observer.observe(area);
+    observer.observe(section);
     return () => observer.disconnect();
   }, [mapShown]);
 
@@ -117,10 +115,7 @@ export function WikiGalaxyView({
   return (
     <>
       {/* The map fills the viewport below the site's app bar and the wiki menu bar. */}
-      <div
-        ref={mapArea}
-        className="h-[calc(100svh-var(--app-bar-height)-var(--wiki-bar-height))]"
-      >
+      <div className="h-[calc(100svh-var(--app-bar-height)-var(--wiki-bar-height))]">
         <GalaxyView
           payload={payload}
           audience="wiki"
@@ -134,11 +129,12 @@ export function WikiGalaxyView({
       </div>
       <WikiPageColumn>
         <section
+          ref={mapList}
           aria-label="Relationship list"
-          data-offscreen={mapFillsView || undefined}
+          data-offscreen={listOffscreen || undefined}
           className={cn(
             "[contain-intrinsic-size:auto_none]",
-            mapFillsView && "[content-visibility:hidden]",
+            listOffscreen && "[content-visibility:hidden]",
           )}
         >
           {list}

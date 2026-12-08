@@ -198,27 +198,21 @@ describe("Wiki relationships page", () => {
     expect(listSections(container)).toEqual(expectedSections);
   });
 
-  it("skips drawing the list while the map fills the view and draws it once the reader scrolls toward it", async () => {
-    // A stand-in observer the test drives, reporting how much of the map shows.
+  it("skips drawing the list while it is out of view and draws it once the reader scrolls to it", async () => {
+    // A stand-in observer the test drives, reporting whether its target shows.
     const observers: {
-      report: (visibleShare: number) => void;
+      report: (inView: boolean) => void;
       target: Element | null;
     }[] = [];
     vi.stubGlobal(
       "IntersectionObserver",
       class {
-        target: Element | null = null;
         constructor(callback: IntersectionObserverCallback) {
           observers.push({
             target: null,
-            report: (visibleShare) =>
+            report: (inView) =>
               callback(
-                [
-                  {
-                    intersectionRatio: visibleShare,
-                    isIntersecting: visibleShare > 0,
-                  } as IntersectionObserverEntry,
-                ],
+                [{ isIntersecting: inView } as IntersectionObserverEntry],
                 this as unknown as IntersectionObserver,
               ),
           });
@@ -233,17 +227,15 @@ describe("Wiki relationships page", () => {
       const { container } = render(await page());
       await scene();
       const list = screen.getByRole("region", { name: "Relationship list" });
-      const mapObserver = observers.find((o) =>
-        o.target?.contains(screen.getByTestId("galaxy-scene")),
-      );
-      expect(mapObserver).toBeDefined();
+      const listObserver = observers.find((o) => o.target === list);
+      expect(listObserver).toBeDefined();
 
-      act(() => mapObserver!.report(1));
+      act(() => listObserver!.report(false));
       expect(list).toHaveAttribute("data-offscreen");
       // Skipped drawing leaves the list in the page for search and links.
       expect(listSections(container)).toEqual(expectedSections);
 
-      act(() => mapObserver!.report(0.9));
+      act(() => listObserver!.report(true));
       expect(list).not.toHaveAttribute("data-offscreen");
     } finally {
       vi.unstubAllGlobals();
