@@ -28,7 +28,7 @@ describe("buildGalaxyModel", () => {
       ["r7", "Raised on", false, "tatooine"],
       ["r1", "Son of", false, "anakin"],
     ]);
-    expect(rows("tatooine")).toEqual([["r7", "Raised on", true, "luke"]]);
+    expect(rows("tatooine")).toEqual([["r7", null, true, "luke"]]);
   });
 
   it("carries the entity's own age on each row", () => {

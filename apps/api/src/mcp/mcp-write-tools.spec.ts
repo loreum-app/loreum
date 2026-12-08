@@ -1242,10 +1242,36 @@ describe("MCP write, delete, and history tools (integration)", () => {
 
       expect(error).toEqual({
         error:
-          "create[0] failed, so nothing was saved: targetLabel: Invalid input: expected string, received undefined",
+          "create[0] failed, so nothing was saved: The other-side label can't be empty. When the relationship reads the same both ways, send the label again as the other-side label.",
         failed: { list: "create", index: 0 },
       });
       expect(await prisma.relationship.count({ where: { projectId } })).toBe(0);
+    });
+
+    it("gives both sides the label when an agent sends the deprecated bidirectional", async () => {
+      await ilsaAndOren();
+
+      const out = await write<Change<{ create: { id: string }[] }>>(
+        "relationships",
+        {
+          create: [
+            {
+              sourceEntitySlug: "ilsa",
+              targetEntitySlug: "oren",
+              label: "Married to",
+              bidirectional: true,
+            },
+          ],
+        },
+      );
+
+      const stored = await prisma.relationship.findUniqueOrThrow({
+        where: { id: out.results.create[0]!.id },
+      });
+      expect([stored.label, stored.targetLabel]).toEqual([
+        "Married to",
+        "Married to",
+      ]);
     });
 
     it("refuses a label change on an older relationship that has only the source's label", async () => {
@@ -1270,7 +1296,14 @@ describe("MCP write, delete, and history tools (integration)", () => {
       const { id, ilsaId, orenId } = await oneLabelRelationship();
 
       const out = await write<Change<{ update: unknown[] }>>("relationships", {
-        update: [{ relationshipId: id, start: { date: "0010-01-01" } }],
+        // A client that resends the stored null other-side label still saves.
+        update: [
+          {
+            relationshipId: id,
+            targetLabel: null,
+            start: { date: "0010-01-01" },
+          },
+        ],
       });
 
       // Tool results leave out null fields, so the missing targetLabel is absent.

@@ -1,4 +1,4 @@
-import { sideLabel } from "@loreum/references";
+import { relationshipSentence } from "@/components/relationships/relationship-text";
 import { isActiveAt, pairKey, type GalaxyModel } from "./model";
 
 /** A label's screen-space box in pixels; x and y are the top-left corner. */
@@ -211,9 +211,10 @@ export function placeEdgeLabel(
 
 /**
  * The labels of every relationship active at `at` between the focus and
- * another entity, read from the focus's side and joined in relationship
- * order. A relationship saved with only the source's label reads "<source> →
- * <label> → <target>" when the focus is its target. Null when none is active.
+ * another entity, read from the focus's side as the details panel reads
+ * them, and joined in relationship order. A relationship saved with only the
+ * source's label reads "<source> → <label> → <target>" when the focus is its
+ * target. Null when none is active.
  */
 export function pairLabelText(
   model: GalaxyModel,
@@ -221,12 +222,16 @@ export function pairLabelText(
   otherId: string,
   at: number,
 ): string | null {
+  const rows = new Map(
+    (model.rowsOf.get(focusId) ?? []).map((row) => [row.id, row]),
+  );
   const texts = (model.pairs.get(pairKey(focusId, otherId)) ?? [])
     .filter((rel) => isActiveAt(model, rel, at))
-    .map(
-      (rel) =>
-        sideLabel(rel, rel.sourceEntityId === focusId ? "source" : "target") ??
-        `${model.byId.get(rel.sourceEntityId)!.name} → ${rel.label} → ${model.byId.get(rel.targetEntityId)!.name}`,
-    );
+    .map((rel) => {
+      const row = rows.get(rel.id)!;
+      return row.oneWay
+        ? relationshipSentence(row, { period: false, age: false })
+        : row.label;
+    });
   return texts.length > 0 ? texts.join(" · ") : null;
 }

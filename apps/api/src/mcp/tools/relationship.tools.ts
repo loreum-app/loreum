@@ -64,11 +64,19 @@ export function registerRelationshipTools(
           .describe(
             "The label read from the source side, e.g. 'Mentor of', 'Rules', 'Member of'",
           ),
-        targetLabel: z.string().min(1).describe(TARGET_LABEL_TEXT),
+        // Optional here so the service's rule, and its message, apply to MCP
+        // as to REST; the deprecated bidirectional can stand in for it.
+        targetLabel: z.string().optional().describe(TARGET_LABEL_TEXT),
         kind: kindArg.optional(),
         description: z.string().optional(),
         start: periodBound("start", RELATIONSHIP_PERIOD),
         end: periodBound("end", RELATIONSHIP_PERIOD),
+        bidirectional: z
+          .boolean()
+          .optional()
+          .describe(
+            "Deprecated; send targetLabel instead. true without a targetLabel gives both sides the same label",
+          ),
         metadata: z
           .record(z.string(), z.unknown())
           .optional()
@@ -96,7 +104,13 @@ export function registerRelationshipTools(
           .describe(
             "The label read from the source side, up to 100 characters",
           ),
-        targetLabel: z.string().min(1).optional().describe(TARGET_LABEL_TEXT),
+        // Null is accepted only where the stored label is null too (an older
+        // relationship); the service applies the rule, as for REST.
+        targetLabel: z
+          .string()
+          .nullable()
+          .optional()
+          .describe(TARGET_LABEL_TEXT),
         kind: kindArg.optional(),
         description: z.string().nullable().optional(),
         start: periodBound("start", RELATIONSHIP_PERIOD),

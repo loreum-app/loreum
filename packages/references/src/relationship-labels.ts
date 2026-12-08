@@ -154,8 +154,9 @@ export interface RelabelCandidate {
 
 /**
  * The relabels to offer when an entity's gender changes: for each
- * relationship, the label on the entity's own side. A one-way relationship
- * has no label on its target side, so it offers nothing there.
+ * relationship, the label on the entity's own side. An older relationship
+ * saved with only the source's label has none on its target side, so it
+ * offers nothing there.
  */
 export function relabelCandidates(
   entityId: string,

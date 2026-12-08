@@ -151,7 +151,7 @@ describe("RelationshipChart", () => {
     render(
       <RelationshipChart
         worldSlug="star-wars"
-        rows={[{ ...son, label: "Father of", oneWay: true }]}
+        rows={[{ ...son, oneWay: true, label: null, sourceLabel: "Father of" }]}
         config={starWars()}
       />,
     );

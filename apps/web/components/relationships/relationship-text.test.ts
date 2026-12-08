@@ -61,12 +61,14 @@ function relationship(
   };
 }
 
-function row(fields: Partial<SideRow> & Pick<SideRow, "label">): SideRow {
+type RowFields = Omit<SideRow, "oneWay" | "label" | "sourceLabel">;
+
+/** A row with this entity's own label. */
+function row(fields: Partial<RowFields> & { label: string }): SideRow {
   return {
     id: "r1",
     side: "source",
     kind: "general",
-    oneWay: false,
     other: luke,
     entityName: "Anakin Skywalker",
     description: null,
@@ -75,6 +77,7 @@ function row(fields: Partial<SideRow> & Pick<SideRow, "label">): SideRow {
     period: { start: null, end: null },
     age: null,
     ...fields,
+    oneWay: false,
   };
 }
 
@@ -95,17 +98,19 @@ describe("relationshipSentence", () => {
 
   it("reads a relationship this entity has no label on from source to target", () => {
     expect(
-      relationshipSentence(
-        row({
+      relationshipSentence({
+        ...row({
           side: "target",
-          label: "Father of",
-          oneWay: true,
+          label: "",
           other: anakin,
           entityName: "Luke Skywalker",
           start: dateBound("19 BBY", -19),
           period: { start: -19, end: null },
         }),
-      ),
+        oneWay: true,
+        label: null,
+        sourceLabel: "Father of",
+      }),
     ).toBe("Anakin Skywalker → Father of → Luke Skywalker, from 19 BBY");
   });
 
@@ -226,8 +231,9 @@ describe("sideRows", () => {
         id: "guardian",
         side: "target",
         kind: "general",
-        label: "Guardian of",
         oneWay: true,
+        label: null,
+        sourceLabel: "Guardian of",
         other: leia,
         entityName: "Anakin Skywalker",
         description: null,

@@ -368,7 +368,7 @@ A labeled, directed connection between two entities, with a label for each side 
 | `sourceEntityId`       | String                | FK -> Entity                                                                        |
 | `targetEntityId`       | String                | FK -> Entity                                                                        |
 | `label`                | String                | Read from the source side, e.g. "Father of"                                         |
-| `targetLabel`          | String?               | Read from the target side, e.g. "Son of"; null for a one-way relationship           |
+| `targetLabel`          | String?               | Read from the target side, e.g. "Son of"; null on older one-label relationships     |
 | `kind`                 | RelationshipKind enum | `general` (default) or `membership`, which runs from a character to an organization |
 | `description`          | String? (Text)        |                                                                                     |
 | `metadata`             | Json?                 | Arbitrary extra data                                                                |

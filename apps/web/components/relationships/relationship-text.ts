@@ -21,20 +21,11 @@ export interface RelatedEntity {
   type: string;
 }
 
-/** A relationship as one entity's page reads it. */
-export interface SideRow<E extends RelatedEntity = RelatedEntity> {
+interface SideRowFields<E extends RelatedEntity> {
   id: string;
   /** Which end of the relationship this entity is. */
   side: "source" | "target";
   kind: RelationshipKind;
-  /** The label on this entity's side, or the source's label when `oneWay`. */
-  label: string;
-  /**
-   * True when this entity is the target of a relationship saved with only the
-   * source's label. This side has no label of its own, so the row reads
-   * "<source> → <label> → <target>" and is listed under OTHER_CONNECTIONS.
-   */
-  oneWay: boolean;
   other: E;
   /** The name of the entity whose side this is. */
   entityName: string;
@@ -45,6 +36,19 @@ export interface SideRow<E extends RelatedEntity = RelatedEntity> {
   /** This entity's own age at the start; never the other side's. */
   age: EntityAge | null;
 }
+
+/**
+ * A relationship as one entity's page reads it. `label` is this entity's own
+ * label. It is null, and `oneWay` true, when this entity is the target of a
+ * relationship saved with only the source's label: that row reads
+ * "<source> → <sourceLabel> → <target>" and is listed under OTHER_CONNECTIONS.
+ */
+export type SideRow<E extends RelatedEntity = RelatedEntity> =
+  SideRowFields<E> &
+    (
+      | { oneWay: false; label: string }
+      | { oneWay: true; label: null; sourceLabel: string }
+    );
 
 /** The heading of the rows whose entity has no label of its own on them. */
 export const OTHER_CONNECTIONS = "Other connections";
@@ -60,8 +64,9 @@ function sideRow<E extends RelatedEntity>(
     id: rel.id,
     side,
     kind: rel.kind,
-    label: own ?? rel.label,
-    oneWay: own === null,
+    ...(own === null
+      ? { oneWay: true, label: null, sourceLabel: rel.label }
+      : { oneWay: false, label: own }),
     other,
     entityName,
     description: rel.description,
@@ -124,7 +129,7 @@ export function sentenceParts(
     ? {
         before: "",
         name: row.other.name,
-        after: ` → ${row.label} → ${row.entityName}${details}`,
+        after: ` → ${row.sourceLabel} → ${row.entityName}${details}`,
       }
     : { before: `${row.label} `, name: row.other.name, after: details };
 }
