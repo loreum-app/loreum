@@ -1,3 +1,4 @@
+import type { FocusArrangement } from "./layout";
 import type { GalaxyModel } from "./model";
 import { clampYear } from "./state";
 
@@ -11,12 +12,18 @@ const DECIMAL = /^-?\d+(\.\d+)?$/;
 /**
  * The galaxy's view from the query string. An unknown focus slug, a year that
  * isn't a plain decimal number, and any year in a world with no timeline read as
- * null; a year outside the range is clamped into it.
+ * null; a year outside the range is clamped into it. `arr=disc` reads as the
+ * disc arrangement and anything else as the sphere.
  */
 export function readGalaxyUrl(
   params: URLSearchParams,
   model: GalaxyModel,
-): { focusId: string | null; year: number | null; view: GalaxyView } {
+): {
+  focusId: string | null;
+  year: number | null;
+  view: GalaxyView;
+  arrangement: FocusArrangement;
+} {
   const slug = params.get("focus");
   const focused =
     slug === null
@@ -34,6 +41,7 @@ export function readGalaxyUrl(
     focusId: focused?.id ?? null,
     year,
     view: params.get("view") === "list" ? "list" : "map",
+    arrangement: params.get("arr") === "disc" ? "disc" : "sphere",
   };
 }
 
@@ -47,12 +55,18 @@ function stepDecimals(step: number): number {
 
 /**
  * The query string for the galaxy's view, keeping every other parameter. The
- * year is rounded to the small step's decimals; the map view is the default
- * and isn't written. The caller's params are not changed.
+ * year is rounded to the small step's decimals; the map view and the sphere
+ * arrangement are the defaults and aren't written. The caller's params are
+ * not changed.
  */
 export function writeGalaxyUrl(
   params: URLSearchParams,
-  state: { focusSlug: string | null; year: number; view: GalaxyView },
+  state: {
+    focusSlug: string | null;
+    year: number;
+    view: GalaxyView;
+    arrangement: FocusArrangement;
+  },
   steps: { small: number; large: number },
 ): string {
   const next = new URLSearchParams(params);
@@ -65,5 +79,7 @@ export function writeGalaxyUrl(
   );
   if (state.view === "list") next.set("view", "list");
   else next.delete("view");
+  if (state.arrangement === "disc") next.set("arr", "disc");
+  else next.delete("arr");
   return next.toString();
 }

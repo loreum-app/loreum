@@ -58,7 +58,18 @@ describe("initialGalaxyState", () => {
       connect: null,
       pendingConnection: null,
       sheet: null,
+      arrangement: "sphere",
+      faceViewRequest: 0,
     });
+  });
+
+  it("starts in the disc arrangement when the URL asks for it", () => {
+    const s = initialGalaxyState(
+      model,
+      { focusId: "luke", year: null, arrangement: "disc" },
+      { mobile: false },
+    );
+    expect(s).toEqual({ ...initial, focusId: "luke", arrangement: "disc" });
   });
 
   it("opens the details drawer part way on mobile when the URL names a focus, and hides the legend", () => {
@@ -527,6 +538,46 @@ describe("browsing and layout", () => {
     const located = reduce(initial, { type: "locate", id: "tatooine" });
     expect(located).toEqual({ ...initial, locateId: "tatooine" });
     expect(reduce(located, { type: "locate", id: null })).toEqual(initial);
+  });
+});
+
+describe("focus arrangement", () => {
+  const focused = reduce(initial, { type: "focus", id: "luke" });
+
+  it("switches between the sphere and the disc and keeps the choice across focus changes", () => {
+    const disc = reduce(focused, {
+      type: "setArrangement",
+      arrangement: "disc",
+    });
+    expect(disc).toEqual({ ...focused, arrangement: "disc" });
+    expect(reduce(disc, { type: "focus", id: "leia" }).arrangement).toBe(
+      "disc",
+    );
+    expect(
+      reduce(disc, { type: "setArrangement", arrangement: "sphere" }),
+    ).toEqual(focused);
+  });
+
+  it("leaves the state unchanged when the arrangement is already the one asked for", () => {
+    expect(
+      reduce(focused, { type: "setArrangement", arrangement: "sphere" }),
+    ).toBe(focused);
+  });
+
+  it("asks the view to face the disc each time, only while a focus is shown as a disc", () => {
+    const disc = reduce(focused, {
+      type: "setArrangement",
+      arrangement: "disc",
+    });
+    expect(
+      reduce(disc, { type: "faceView" }, { type: "faceView" }).faceViewRequest,
+    ).toBe(2);
+    expect(reduce(focused, { type: "faceView" })).toBe(focused);
+    const unfocusedDisc = reduce(initial, {
+      type: "setArrangement",
+      arrangement: "disc",
+    });
+    expect(reduce(unfocusedDisc, { type: "faceView" })).toBe(unfocusedDisc);
   });
 });
 

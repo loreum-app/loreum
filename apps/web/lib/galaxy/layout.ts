@@ -322,9 +322,10 @@ export function runLayoutRequest(request: LayoutRequest): LayoutResponse {
 }
 
 /**
- * Camera-relative axes, fixed when a focus flight starts: right and up across
- * the screen and back toward where the camera will be. They orient the focus
- * shells so the view on arrival keeps the focus clear.
+ * Camera-relative axes, fixed at one moment (a focus flight starting, or the
+ * disc being chosen): right and up across the screen and back toward the
+ * camera. They orient the focus shells or the disc, which then stay fixed in
+ * the world and turn with it as the camera orbits.
  */
 export interface RingBasis {
   right: Vec3;
@@ -332,8 +333,17 @@ export interface RingBasis {
   back: Vec3;
 }
 
-const ACTIVE_SHELL_RADIUS = 120;
-const INACTIVE_SHELL_RADIUS = 185;
+/**
+ * How a focus's connections are arranged around it: on two spheres, or on
+ * two flat rings facing the camera as it was when the disc was chosen.
+ */
+export type FocusArrangement = "sphere" | "disc";
+
+/** The distance of active and inactive connections from the focus, in world units. */
+export const FOCUS_RADIUS = { active: 120, inactive: 185 } as const;
+
+// Where the disc's first connection sits, in radians from the right.
+const DISC_START_ANGLE = 0.3;
 // Each shell's lattice is tried at this many turns about the up axis.
 const SHELL_TURNS = 32;
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
@@ -404,14 +414,38 @@ export function focusNeighbors(
 }
 
 /**
+ * The ids in their given order, except that each one is followed, where
+ * possible, by the next unplaced id it is connected to, so related entities
+ * sit next to each other on a ring.
+ */
+function relatedOrder(model: GalaxyModel, ids: string[]): string[] {
+  const left = [...ids];
+  const order: string[] = [];
+  while (left.length > 0) {
+    const last = order.at(-1);
+    const linked =
+      last === undefined
+        ? -1
+        : left.findIndex((id) => model.pairs.has(pairKey(last, id)));
+    const [next] = left.splice(Math.max(linked, 0), 1);
+    order.push(next!);
+  }
+  return order;
+}
+
+/**
  * Where each entity moves while one is focused: the focus at the origin, its
- * connections spread over two spheres around it (active ones at the slider
- * year on the inner sphere), and every other entity pushed out along its
- * direction from the focus and back from the camera. The basis orients the
- * spheres; connections keep their places for the same focus, neighbour
- * order, and basis. With no focus, or a focus that has no position, every
- * entity stays at home. `neighbors`, when given, is
- * focusNeighbors(model, focusId, at) already computed.
+ * connections around it (active ones at the slider year nearer), and every
+ * other entity pushed out along its direction from the focus and back from
+ * the camera along `basis`.
+ *
+ * As a sphere, the connections are spread over two spheres oriented by
+ * `basis`. As a disc, they are evenly spaced on two rings in the right-up
+ * plane of `discBasis`, with related connections next to each other.
+ * Connections keep their places for the same focus, neighbour order, and
+ * bases. With no focus, or a focus that has no position, every entity stays
+ * at home. `neighbors`, when given, is focusNeighbors(model, focusId, at)
+ * already computed.
  */
 export function focusTargets(
   model: GalaxyModel,
@@ -420,6 +454,8 @@ export function focusTargets(
   at: number,
   basis: RingBasis,
   neighbors: Map<string, FocusNeighbor> | null = null,
+  arrangement: FocusArrangement = "sphere",
+  discBasis: RingBasis = basis,
 ): Map<string, Vec3> {
   const focusHome = focusId === null ? undefined : home.get(focusId);
   if (focusId === null || focusHome === undefined) return new Map(home);
@@ -437,8 +473,37 @@ export function focusTargets(
       targets.set(id, combine(basis, r * radius, u * radius, b * radius));
     });
   };
-  placeShell("active", ACTIVE_SHELL_RADIUS);
-  placeShell("inactive", INACTIVE_SHELL_RADIUS);
+  const placeRing = (kind: FocusNeighbor, radius: number, start: number) => {
+    const members = relatedOrder(
+      model,
+      connected.filter(([, k]) => k === kind).map(([id]) => id),
+    );
+    members.forEach((id, i) => {
+      const angle = start + (i / members.length) * Math.PI * 2;
+      targets.set(
+        id,
+        combine(
+          discBasis,
+          Math.cos(angle) * radius,
+          Math.sin(angle) * radius,
+          0,
+        ),
+      );
+    });
+  };
+  if (arrangement === "sphere") {
+    placeShell("active", FOCUS_RADIUS.active);
+    placeShell("inactive", FOCUS_RADIUS.inactive);
+  } else {
+    placeRing("active", FOCUS_RADIUS.active, DISC_START_ANGLE);
+    // Half a step round, so inactive connections sit between the active ones.
+    const inactiveCount = connected.filter(([, k]) => k === "inactive").length;
+    placeRing(
+      "inactive",
+      FOCUS_RADIUS.inactive,
+      DISC_START_ANGLE + Math.PI / Math.max(inactiveCount, 1),
+    );
+  }
 
   for (const [id, position] of home) {
     if (targets.has(id)) continue;

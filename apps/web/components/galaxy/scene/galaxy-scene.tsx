@@ -13,7 +13,7 @@ import {
   type JSX,
   type ReactNode,
 } from "react";
-import type { Vec3 } from "@/lib/galaxy/layout";
+import type { FocusArrangement, Vec3 } from "@/lib/galaxy/layout";
 import type { GalaxyModel } from "@/lib/galaxy/model";
 import type { SceneTheme } from "@/lib/themes/scene";
 import { Backdrop } from "./backdrop";
@@ -34,6 +34,10 @@ export interface GalaxySceneProps {
   year: number;
   /** Null when no filter is active. */
   matchIds: Set<string> | null;
+  /** How the focus's connections are arranged (GalaxyState.arrangement). */
+  arrangement: FocusArrangement;
+  /** Each increase turns the camera to face the disc (GalaxyState.faceViewRequest). */
+  faceViewRequest: number;
   /** sceneTheme(theme, mode) from useProjectTheme(). */
   scene: SceneTheme;
   /** The display font family, already loaded (document.fonts.load) by the caller. */
@@ -92,7 +96,12 @@ export function GalaxyScene(props: GalaxySceneProps): JSX.Element {
           <ContextLossWatcher onLost={reportContextLost} />
           <Backdrop extras={scene.extras} reducedMotion={props.reducedMotion} />
           <CameraRig
+            model={props.model}
+            home={props.home}
+            year={props.year}
             focusId={props.focusId}
+            arrangement={props.arrangement}
+            faceViewRequest={props.faceViewRequest}
             reducedMotion={props.reducedMotion}
             freeRect={props.freeRect}
             fogDensity={scene.fog.density}
@@ -109,6 +118,7 @@ export function GalaxyScene(props: GalaxySceneProps): JSX.Element {
             locateId={props.locateId}
             year={props.year}
             matchIds={props.matchIds}
+            arrangement={props.arrangement}
             scene={scene}
             displayFont={props.displayFont}
             reducedMotion={props.reducedMotion}

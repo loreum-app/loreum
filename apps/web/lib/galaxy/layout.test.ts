@@ -253,6 +253,92 @@ describe("focusTargets", () => {
     }
   });
 
+  describe("as a disc", () => {
+    const sideOn: RingBasis = {
+      right: [0, 0, 1],
+      up: [0, 1, 0],
+      back: [-1, 0, 0],
+    };
+    const discTargets = (discBasis: RingBasis) =>
+      focusTargets(
+        model,
+        hubHome,
+        "hub",
+        3.5,
+        IDENTITY_BASIS,
+        hubNeighbors,
+        "disc",
+        discBasis,
+      );
+
+    it("rings active connections at 120 and inactive ones at 185, flat in the disc basis's plane", () => {
+      const t = discTargets(sideOn);
+      for (const id of activeIds) {
+        const [x, y, z] = t.get(id)!;
+        expect(x).toBeCloseTo(0, 9);
+        expect(Math.hypot(y, z)).toBeCloseTo(120, 9);
+      }
+      for (const id of inactiveIds) {
+        const [x, y, z] = t.get(id)!;
+        expect(x).toBeCloseTo(0, 9);
+        expect(Math.hypot(y, z)).toBeCloseTo(185, 9);
+      }
+    });
+
+    it("spaces each ring evenly from 0.3 rad, with the inactive ring half a step round", () => {
+      const t = discTargets(IDENTITY_BASIS);
+      // 10 active connections are 36° apart; 8 inactive ones are 45° apart,
+      // starting 22.5° on.
+      expectVec(t.get("active-0"), [114.6403787, 35.4624248, 0]);
+      expectVec(t.get("inactive-0"), [142.3621513, 118.1440557, 0]);
+    });
+
+    it("keeps connections that are related to each other next to each other on the ring", () => {
+      const ids = ["hub", "a", "b", "c", "d"];
+      const related = buildGalaxyModel(
+        galaxyFixture({
+          entities: ids.map((id) => ({ ...entityTemplate, id, slug: id })),
+          relationships: [
+            ...["a", "b", "c", "d"].map((id) => ({
+              ...relationshipTemplate,
+              id: `hub-${id}`,
+              sourceEntityId: "hub",
+              targetEntityId: id,
+            })),
+            {
+              ...relationshipTemplate,
+              id: "a-c",
+              sourceEntityId: "a",
+              targetEntityId: "c",
+            },
+          ],
+        }),
+      );
+      const relatedHome = new Map<string, Vec3>(
+        ids.map((id, i) => [id, [i * 10, 0, 0]]),
+      );
+      const t = focusTargets(
+        related,
+        relatedHome,
+        "hub",
+        3.5,
+        IDENTITY_BASIS,
+        null,
+        "disc",
+      );
+      // C follows A because they are related, then B and D in their order.
+      expectVec(t.get("a"), [114.6403787, 35.4624248, 0]);
+      expectVec(t.get("c"), [-35.4624248, 114.6403787, 0]);
+      expectVec(t.get("b"), [-114.6403787, -35.4624248, 0]);
+      expectVec(t.get("d"), [35.4624248, -114.6403787, 0]);
+    });
+
+    it("pushes unconnected entities out by the shell basis, as the sphere does", () => {
+      const sphere = hubTargets(IDENTITY_BASIS);
+      expect(discTargets(sideOn).get("far")).toEqual(sphere.get("far"));
+    });
+  });
+
   it("pushes unconnected entities out along their direction from the focus and back from the camera", () => {
     const handMade = new Map<string, Vec3>([
       ["anakin", [0, 0, 0]],

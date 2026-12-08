@@ -117,6 +117,8 @@ interface PlacementInputs {
   height: number;
   scene: SceneTheme | null;
   viewEndVersion: number;
+  /** The runtime's basisVersion: the focus shells or disc moved. */
+  basisVersion: number;
 }
 
 type FontStatus = "unloaded" | "loading" | "loaded";
@@ -131,6 +133,7 @@ interface PlacementState {
   /** Set when sizes must be measured again (a late font arrived). */
   dirty: boolean;
   viewVersion: number;
+  fadeVersion: number;
   lastAt: number;
   settleUntil: number;
 }
@@ -185,12 +188,14 @@ export function LabelLayer(props: LabelLayerProps): null {
       height: 0,
       scene: null,
       viewEndVersion: 0,
+      basisVersion: 0,
     },
     fontsFor: null,
     fonts: "unloaded",
     fontsFailed: false,
     dirty: false,
     viewVersion: 0,
+    fadeVersion: 0,
     lastAt: Number.NEGATIVE_INFINITY,
     settleUntil: 0,
   });
@@ -261,7 +266,8 @@ export function LabelLayer(props: LabelLayerProps): null {
       inputs.yearStep !== yearStep ||
       inputs.visibleIds !== current.visibleIds ||
       inputs.matchIds !== current.matchIds ||
-      inputs.model !== current.model;
+      inputs.model !== current.model ||
+      inputs.basisVersion !== runtime.basisVersion;
     const changed =
       moved ||
       status.dirty ||
@@ -269,7 +275,9 @@ export function LabelLayer(props: LabelLayerProps): null {
       inputs.height !== size.height ||
       inputs.scene !== current.scene ||
       inputs.viewEndVersion !== runtime.viewEndVersion;
-    const viewMoved = status.viewVersion !== runtime.viewVersion;
+    const viewMoved =
+      status.viewVersion !== runtime.viewVersion ||
+      status.fadeVersion !== runtime.fadeVersion;
     const due = now - status.lastAt >= PLACEMENT_INTERVAL;
 
     if (moved) status.settleUntil = now + SETTLE_SECONDS;
@@ -285,9 +293,11 @@ export function LabelLayer(props: LabelLayerProps): null {
       inputs.height = size.height;
       inputs.scene = current.scene;
       inputs.viewEndVersion = runtime.viewEndVersion;
+      inputs.basisVersion = runtime.basisVersion;
     }
     if (changed || (due && (viewMoved || now < status.settleUntil))) {
       status.viewVersion = runtime.viewVersion;
+      status.fadeVersion = runtime.fadeVersion;
       status.lastAt = now;
       place(
         root,
@@ -376,9 +386,16 @@ function loadLabelFonts(
     });
 }
 
+/**
+ * Whether a node gets a label and counts as an obstacle for other labels:
+ * it is drawn, not too faint, and not faded for covering the focus.
+ */
 function labelVisible(node: NodeRuntime | undefined): node is NodeRuntime {
   return (
-    node !== undefined && node.sprite.visible && node.opacity >= LABEL_OPACITY
+    node !== undefined &&
+    node.sprite.visible &&
+    node.opacity >= LABEL_OPACITY &&
+    !node.faded
   );
 }
 

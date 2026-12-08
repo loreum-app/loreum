@@ -1,6 +1,6 @@
 "use client";
 
-import { useFrame } from "@react-three/fiber";
+import { useFrame, type RootState } from "@react-three/fiber";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import {
   CanvasTexture,
@@ -8,12 +8,14 @@ import {
   SRGBColorSpace,
   Sprite,
   SpriteMaterial,
+  Vector3,
   type Texture,
 } from "three";
 import type { GalaxyEntity } from "@loreum/types";
 import {
   focusNeighbors,
   focusTargets,
+  type FocusArrangement,
   type FocusNeighbor,
   type Vec3,
 } from "@/lib/galaxy/layout";
@@ -26,11 +28,14 @@ import {
   nodeBaseSize,
   nodeOpacityTarget,
   nodeScale,
+  occluderFade,
   type NodeOpacityInput,
 } from "./frame-rules";
+import { iconReach } from "./label-plan";
 import {
   drawNode,
   drawRing,
+  NODE_EXTENT,
   greyscale,
   loadPortrait,
   nodeArtKey,
@@ -48,6 +53,7 @@ export interface NodeSpritesProps {
   locateId: string | null;
   year: number;
   matchIds: Set<string> | null;
+  arrangement: FocusArrangement;
   scene: SceneTheme;
   displayFont: string;
   reducedMotion: boolean;
@@ -83,6 +89,7 @@ interface FocusFrame {
   focusId: string;
   model: GalaxyModel;
   home: Map<string, Vec3>;
+  arrangement: FocusArrangement;
   basisVersion: number;
   year: number;
   /** The neighbour kinds in order, to tell when the shells change. */
@@ -267,6 +274,8 @@ export function NodeSprites(props: NodeSpritesProps) {
         opacity: 0,
         life: 1,
         hover: 0,
+        fade: 1,
+        faded: false,
         entity,
         art,
         showingDead: false,
@@ -326,23 +335,26 @@ export function NodeSprites(props: NodeSpritesProps) {
     return () => texture.dispose();
   }, [scene]);
 
+  const fadeScratch = useRef<FadeScratch>({
+    centre: new Vector3(),
+    rim: new Vector3(),
+    right: new Vector3(),
+  });
+
   useFrame((state, delta) => {
     const props = latest.current;
+    const dt = Math.min(delta, 0.05);
     const frame = currentFocusFrame(
       focusFrame,
       props.model,
       props.home,
       props.focusId,
       props.year,
+      props.arrangement,
       runtime,
     );
-    stepNodes(
-      owned.current,
-      frame,
-      props,
-      Math.min(delta, 0.05),
-      scratch.current,
-    );
+    stepNodes(owned.current, frame, props, dt, scratch.current);
+    stepFade(owned.current, props, state, dt, runtime, fadeScratch.current);
     stepRings(
       owned.current,
       focusRing.current,
@@ -366,7 +378,7 @@ export function NodeSprites(props: NodeSpritesProps) {
 
 /**
  * The focus frame for the current focus. It is recomputed only when the
- * focus, model, homes, ring basis, or year changes, and while the year
+ * focus, model, homes, arrangement, bases, or year changes, and while the year
  * changes (the slider playing) the targets are kept unless one of the
  * focus's connections becomes active or inactive. Null when nothing is
  * focused, so every node heads home.
@@ -377,6 +389,7 @@ function currentFocusFrame(
   home: Map<string, Vec3>,
   focusId: string | null,
   year: number,
+  arrangement: FocusArrangement,
   runtime: SceneRuntime,
 ): FocusFrame | null {
   if (focusId === null || !home.has(focusId)) {
@@ -389,6 +402,7 @@ function currentFocusFrame(
     cached.focusId === focusId &&
     cached.model === model &&
     cached.home === home &&
+    cached.arrangement === arrangement &&
     cached.basisVersion === runtime.basisVersion;
   if (sameFocus && cached.year === year) return cached;
 
@@ -402,10 +416,20 @@ function currentFocusFrame(
     focusId,
     model,
     home,
+    arrangement,
     basisVersion: runtime.basisVersion,
     year,
     pattern,
-    targets: focusTargets(model, home, focusId, year, runtime.basis, neighbors),
+    targets: focusTargets(
+      model,
+      home,
+      focusId,
+      year,
+      runtime.basis,
+      neighbors,
+      arrangement,
+      runtime.discBasis,
+    ),
     neighbors,
   };
   cache.current = frame;
@@ -466,11 +490,99 @@ function stepNodes(
       node.material.needsUpdate = true;
       node.showingDead = showDead;
     }
-    node.material.opacity = Math.min(1, node.opacity);
+    node.material.opacity = Math.min(1, node.opacity) * node.fade;
     node.sprite.visible = node.opacity > HIDDEN_OPACITY;
     node.sprite.scale.setScalar(
       nodeScale(node.base, node.life, node.opacity, node.hover, isFocus),
     );
+  }
+}
+
+/** Reused vectors for projecting nodes in stepFade. */
+interface FadeScratch {
+  centre: Vector3;
+  rim: Vector3;
+  right: Vector3;
+}
+
+/**
+ * Projects a node's icon to the screen: writes its centre to scratch.centre
+ * (in px in x and y) and returns its radius in px, or -1 when it is behind
+ * the camera.
+ */
+function projectNode(
+  node: NodeRuntime,
+  reach: number,
+  state: RootState,
+  scratch: FadeScratch,
+): number {
+  const { camera, size } = state;
+  const centre = scratch.centre.copy(node.sprite.position).project(camera);
+  if (centre.z < -1 || centre.z > 1) return -1;
+  const rim = scratch.rim
+    .copy(scratch.right)
+    .multiplyScalar(node.sprite.scale.x * reach)
+    .add(node.sprite.position)
+    .project(camera);
+  centre.x = ((centre.x + 1) / 2) * size.width;
+  centre.y = ((1 - centre.y) / 2) * size.height;
+  return Math.hypot(
+    ((rim.x + 1) / 2) * size.width - centre.x,
+    ((1 - rim.y) / 2) * size.height - centre.y,
+  );
+}
+
+/**
+ * Fades every node whose icon overlaps the focus's on screen, unless it is
+ * hovered, and eases each node's fade toward its target. Bumps the runtime's
+ * fadeVersion when a node starts or stops being faded.
+ */
+function stepFade(
+  nodes: Map<string, OwnedNode>,
+  props: NodeSpritesProps,
+  state: RootState,
+  dt: number,
+  runtime: SceneRuntime,
+  scratch: FadeScratch,
+): void {
+  const { focusId, hoverId, locateId, reducedMotion } = props;
+  const hovered = locateId ?? hoverId;
+  const step = reducedMotion ? 1 : easeFactor(EASE.opacity, dt);
+  const focusNode = focusId === null ? undefined : nodes.get(focusId);
+  let focusX = 0;
+  let focusY = 0;
+  let focusRadius = -1;
+  if (focusNode) {
+    state.camera.updateMatrixWorld();
+    scratch.right.setFromMatrixColumn(state.camera.matrixWorld, 0);
+    focusRadius = projectNode(
+      focusNode,
+      iconReach(focusId!, focusId, null),
+      state,
+      scratch,
+    );
+    focusX = scratch.centre.x;
+    focusY = scratch.centre.y;
+  }
+  for (const [id, node] of nodes) {
+    let want = 1;
+    if (focusRadius >= 0 && id !== focusId && node.sprite.visible) {
+      const radius = projectNode(node, NODE_EXTENT, state, scratch);
+      if (radius >= 0) {
+        want = occluderFade(
+          Math.hypot(scratch.centre.x - focusX, scratch.centre.y - focusY),
+          radius,
+          focusRadius,
+          id === hovered,
+        );
+      }
+    }
+    const faded = want < 1;
+    if (faded !== node.faded) {
+      node.faded = faded;
+      runtime.fadeVersion++;
+    }
+    node.fade += (want - node.fade) * step;
   }
 }
 

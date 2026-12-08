@@ -5,6 +5,7 @@ import {
   type GalaxySort,
 } from "./browse";
 import { GALAXY_DEFAULT_DEPTH, type GalaxyDepth } from "./depth";
+import type { FocusArrangement } from "./layout";
 import type { GalaxyModel } from "./model";
 import { sliderSteps } from "./time";
 
@@ -48,6 +49,13 @@ export interface GalaxyState {
   pendingConnection: { sourceId: string; targetId: string } | null;
   /** The open mobile drawer. */
   sheet: GalaxySheet | null;
+  /** How the focus's connections are arranged around it. */
+  arrangement: FocusArrangement;
+  /**
+   * Counts requests to turn the camera to face the disc. The view turns it
+   * each time the count grows.
+   */
+  faceViewRequest: number;
 }
 
 export type GalaxyAction =
@@ -83,6 +91,9 @@ export type GalaxyAction =
     }
   | { type: "closeSheet" }
   | { type: "escape" }
+  | { type: "setArrangement"; arrangement: FocusArrangement }
+  /** Turns the camera to face the disc; ignored unless a focus is shown as a disc. */
+  | { type: "faceView" }
   /** Drops references to entities a reloaded model no longer has. */
   | { type: "reconcile"; model: GalaxyModel };
 
@@ -114,11 +125,16 @@ function nextStep(year: number, size: number, direction: -1 | 1): number {
 /**
  * The state when the galaxy opens. `url` comes from readGalaxyUrl, already
  * validated; without a year the slider starts at the end of the range so
- * every entity that ever existed is placed.
+ * every entity that ever existed is placed, and without an arrangement the
+ * connections form a sphere.
  */
 export function initialGalaxyState(
   model: GalaxyModel,
-  url: { focusId: string | null; year: number | null },
+  url: {
+    focusId: string | null;
+    year: number | null;
+    arrangement?: FocusArrangement;
+  },
   options: { mobile: boolean },
 ): GalaxyState {
   const focusId =
@@ -143,6 +159,8 @@ export function initialGalaxyState(
       options.mobile && focusId !== null
         ? { which: "details", snap: "part" }
         : null,
+    arrangement: url.arrangement ?? "sphere",
+    faceViewRequest: 0,
   };
 }
 
@@ -366,6 +384,14 @@ export function galaxyReducer(
         if (state.focusId !== null) return focusOn(model, state, null, false);
         if (state.sheet) return { ...state, sheet: null };
         return state;
+      case "setArrangement":
+        return state.arrangement === action.arrangement
+          ? state
+          : { ...state, arrangement: action.arrangement };
+      case "faceView":
+        return state.arrangement === "disc" && state.focusId !== null
+          ? { ...state, faceViewRequest: state.faceViewRequest + 1 }
+          : state;
       case "reconcile":
         return reconcile(action.model, state);
     }

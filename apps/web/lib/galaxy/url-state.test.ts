@@ -10,7 +10,12 @@ describe("readGalaxyUrl", () => {
   it("reads focus by slug and a year inside the range", () => {
     expect(
       readGalaxyUrl(new URLSearchParams("focus=luke&year=-19"), model),
-    ).toEqual({ focusId: "luke", year: -19, view: "map" });
+    ).toEqual({
+      focusId: "luke",
+      year: -19,
+      view: "map",
+      arrangement: "sphere",
+    });
   });
 
   it("maps a focus slug to the entity id", () => {
@@ -24,13 +29,23 @@ describe("readGalaxyUrl", () => {
     );
     expect(
       readGalaxyUrl(new URLSearchParams("focus=leia-slug"), sluggish),
-    ).toEqual({ focusId: "leia", year: null, view: "map" });
+    ).toEqual({
+      focusId: "leia",
+      year: null,
+      view: "map",
+      arrangement: "sphere",
+    });
   });
 
   it("ignores an unknown focus and a year that is not a number, and clamps one outside the range", () => {
     expect(
       readGalaxyUrl(new URLSearchParams("focus=han-solo&year=abc"), model),
-    ).toEqual({ focusId: null, year: null, view: "map" });
+    ).toEqual({
+      focusId: null,
+      year: null,
+      view: "map",
+      arrangement: "sphere",
+    });
     expect(readGalaxyUrl(new URLSearchParams("year=900"), model).year).toBe(4);
   });
 
@@ -59,6 +74,13 @@ describe("readGalaxyUrl", () => {
     expect(readGalaxyUrl(new URLSearchParams("year=3"), empty).year).toBe(null);
   });
 
+  it("reads the disc arrangement and treats anything else as the sphere", () => {
+    expect([
+      readGalaxyUrl(new URLSearchParams("arr=disc"), model).arrangement,
+      readGalaxyUrl(new URLSearchParams("arr=ring"), model).arrangement,
+    ]).toEqual(["disc", "sphere"]);
+  });
+
   it("reads the list view and treats anything else as the map", () => {
     expect([
       readGalaxyUrl(new URLSearchParams("view=list"), model).view,
@@ -72,14 +94,14 @@ describe("writeGalaxyUrl", () => {
     expect(
       writeGalaxyUrl(
         new URLSearchParams("tab=x"),
-        { focusSlug: "luke", year: -19.04, view: "map" },
+        { focusSlug: "luke", year: -19.04, view: "map", arrangement: "sphere" },
         { small: 1, large: 5 },
       ),
     ).toBe("tab=x&focus=luke&year=-19");
     expect(
       writeGalaxyUrl(
         new URLSearchParams(),
-        { focusSlug: null, year: 0, view: "list" },
+        { focusSlug: null, year: 0, view: "list", arrangement: "sphere" },
         { small: 1, large: 5 },
       ),
     ).toBe("year=0&view=list");
@@ -89,15 +111,30 @@ describe("writeGalaxyUrl", () => {
     expect([
       writeGalaxyUrl(
         new URLSearchParams(),
-        { focusSlug: null, year: 12.3456, view: "map" },
+        { focusSlug: null, year: 12.3456, view: "map", arrangement: "sphere" },
         { small: 0.05, large: 0.25 },
       ),
       writeGalaxyUrl(
         new URLSearchParams(),
-        { focusSlug: null, year: -0.4, view: "map" },
+        { focusSlug: null, year: -0.4, view: "map", arrangement: "sphere" },
         { small: 1, large: 5 },
       ),
     ]).toEqual(["year=12.35", "year=0"]);
+  });
+
+  it("writes the disc arrangement and leaves the sphere out", () => {
+    expect([
+      writeGalaxyUrl(
+        new URLSearchParams("arr=disc"),
+        { focusSlug: "luke", year: 3, view: "map", arrangement: "disc" },
+        { small: 1, large: 5 },
+      ),
+      writeGalaxyUrl(
+        new URLSearchParams("arr=disc"),
+        { focusSlug: "luke", year: 3, view: "map", arrangement: "sphere" },
+        { small: 1, large: 5 },
+      ),
+    ]).toEqual(["arr=disc&focus=luke&year=3", "focus=luke&year=3"]);
   });
 
   it("removes a focus and list view the state no longer has, without changing the caller's parameters", () => {
@@ -105,7 +142,7 @@ describe("writeGalaxyUrl", () => {
     expect(
       writeGalaxyUrl(
         params,
-        { focusSlug: null, year: -2, view: "map" },
+        { focusSlug: null, year: -2, view: "map", arrangement: "sphere" },
         { small: 1, large: 5 },
       ),
     ).toBe("year=-2&tab=x");

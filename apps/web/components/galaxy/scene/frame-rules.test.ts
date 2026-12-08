@@ -9,6 +9,7 @@ import {
   nodeBaseSize,
   nodeOpacityTarget,
   nodeScale,
+  occluderFade,
   pickNearest,
   type PickCandidate,
   viewOffsetTarget,
@@ -26,6 +27,21 @@ function node(overrides: Partial<NodeOpacityInput> = {}): NodeOpacityInput {
     ...overrides,
   };
 }
+
+describe("occluderFade", () => {
+  it("fades a node whose icon overlaps the focus's icon on screen to a quarter", () => {
+    // Centres 40 px apart; radii 12 and 30 overlap by 2 px.
+    expect(occluderFade(40, 12, 30, false)).toBe(0.25);
+  });
+
+  it("leaves a node clear of the focus's icon at full strength", () => {
+    expect(occluderFade(42, 12, 30, false)).toBe(1);
+  });
+
+  it("restores a faded node while it is hovered", () => {
+    expect(occluderFade(10, 12, 30, true)).toBe(1);
+  });
+});
 
 describe("nodeOpacityTarget", () => {
   it("shows an entity that has started when nothing is focused", () => {

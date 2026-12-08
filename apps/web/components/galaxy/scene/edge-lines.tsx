@@ -200,7 +200,9 @@ export function EdgeLines(props: EdgeLinesProps) {
         focus === null && touchesHover,
         theme.edge.baseOpacity,
       );
-      const op = (opacity[i]! += (want - opacity[i]!) * step);
+      opacity[i]! += (want - opacity[i]!) * step;
+      // A line to a node faded for covering the focus dims with it.
+      const op = opacity[i]! * Math.min(a.fade, b.fade);
 
       const pa = a.sprite.position;
       const pb = b.sprite.position;

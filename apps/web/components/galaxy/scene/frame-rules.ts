@@ -52,6 +52,24 @@ export function nodeOpacityTarget(input: NodeOpacityInput): number {
   return want;
 }
 
+/** The share of its opacity a node covering the focus is drawn with. */
+export const OCCLUDER_FADE = 0.25;
+
+/**
+ * The share of its opacity a node is drawn with while something is focused:
+ * OCCLUDER_FADE when its icon overlaps the focus's icon on screen (their
+ * centres are `distance` px apart, closer than the two radii added) and it
+ * is not hovered, else 1. A faded node still picks and hovers.
+ */
+export function occluderFade(
+  distance: number,
+  radius: number,
+  focusRadius: number,
+  hovered: boolean,
+): number {
+  return !hovered && distance < radius + focusRadius ? OCCLUDER_FADE : 1;
+}
+
 /** A node's size before life, visibility, focus, and hover scale it, in world units. */
 export function nodeBaseSize(degree: number): number {
   return 15 + Math.sqrt(degree) * 6.5;
