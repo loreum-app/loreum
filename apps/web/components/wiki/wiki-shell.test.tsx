@@ -126,4 +126,34 @@ describe("WikiShell", () => {
       screen.getByRole("button", { name: "Search this world" }),
     ).toBeInTheDocument();
   });
+
+  it("keeps the menu and search bar on the relationship map of a world whose slug isn't ASCII", () => {
+    // Next hands the pathname over percent-encoded.
+    route.pathname =
+      "/worlds/%D1%84%D0%BE%D1%80%D1%82%D1%83%D0%BD%D0%B0/relationships";
+    render(
+      <WikiShell world={{ ...world, name: "Фортуна", slug: "фортуна" }}>
+        Map
+      </WikiShell>,
+    );
+    const bar = screen.getByRole("button", {
+      name: "Open wiki menu",
+    }).parentElement;
+    expect(bar).not.toHaveClass("lg:hidden");
+  });
+
+  it.each([
+    [
+      "a page below the relationships path",
+      "/worlds/star-wars/relationships/luke",
+    ],
+    ["another world's relationships path", "/worlds/star-trek/relationships"],
+  ])("hides the menu and search bar on wide screens on %s", (_case, path) => {
+    route.pathname = path;
+    render(<WikiShell world={world}>Page</WikiShell>);
+    const bar = screen.getByRole("button", {
+      name: "Open wiki menu",
+    }).parentElement;
+    expect(bar).toHaveClass("lg:hidden");
+  });
 });

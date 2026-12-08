@@ -1,15 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { List, Map as MapIcon, Network, Plus } from "lucide-react";
+import { Network, Plus } from "lucide-react";
 import type { GalaxyEntity, GalaxyPayload, Relationship } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
-import { ToggleGroup, ToggleGroupItem } from "@loreum/ui/toggle-group";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { CreateRelationshipDialog } from "@/components/dialogs/create-relationship-dialog";
 import { EditRelationshipDialog } from "@/components/edit-relationship-dialog";
 import type { GalaxyEditing } from "@/components/galaxy/detail-card";
 import { GalaxyView } from "@/components/galaxy/galaxy-view";
+import {
+  GalaxyViewToggle,
+  readAddressView,
+  writeAddressView,
+} from "@/components/galaxy/galaxy-view-toggle";
 import { LoadFailure } from "@/components/load-failure";
 import { RelationshipList } from "@/components/relationships/relationship-list";
 import { api, ApiError } from "@/lib/api";
@@ -40,26 +44,6 @@ const DELETE_DESCRIPTION =
 
 function failureMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/** `?view=list` opens the list; the map is the default and isn't written. */
-function readView(): GalaxyViewName {
-  return new URLSearchParams(window.location.search).get("view") === "list"
-    ? "list"
-    : "map";
-}
-
-function writeView(view: GalaxyViewName) {
-  const params = new URLSearchParams(window.location.search);
-  if (view === "list") params.set("view", "list");
-  else params.delete("view");
-  const query = params.toString();
-  const { pathname, hash } = window.location;
-  window.history.replaceState(
-    null,
-    "",
-    `${pathname}${query ? `?${query}` : ""}${hash}`,
-  );
 }
 
 /**
@@ -96,7 +80,7 @@ export default function RelationshipsPage() {
           world: { payload, relationships },
           refreshError: null,
         });
-        setView((current) => current ?? readView());
+        setView((current) => current ?? readAddressView());
       },
       (error: unknown) => {
         if (request !== latestRequest.current) return;
@@ -147,7 +131,7 @@ export default function RelationshipsPage() {
 
   const showView = (next: GalaxyViewName) => {
     setView(next);
-    writeView(next);
+    writeAddressView(next);
   };
 
   const dialogs = (
@@ -229,7 +213,7 @@ export default function RelationshipsPage() {
   );
   const toolbar = (
     <>
-      <ViewToggle view={view ?? "map"} onChange={showView} />
+      <GalaxyViewToggle view={view ?? "map"} onChange={showView} />
       {newRelationship}
     </>
   );
@@ -324,38 +308,6 @@ function PageFrame({
       </div>
       {children}
     </div>
-  );
-}
-
-function ViewToggle({
-  view,
-  onChange,
-}: {
-  view: GalaxyViewName;
-  onChange: (view: GalaxyViewName) => void;
-}) {
-  return (
-    <ToggleGroup
-      aria-label="View"
-      variant="outline"
-      spacing={0}
-      className="bg-background"
-      value={[view]}
-      onValueChange={(value: string[]) => {
-        const next = value[0];
-        // A pressed item stays pressed; the group never empties.
-        if (next === "map" || next === "list") onChange(next);
-      }}
-    >
-      <ToggleGroupItem value="map" className="pointer-coarse:h-11">
-        <MapIcon />
-        <span className="max-sm:sr-only">Map</span>
-      </ToggleGroupItem>
-      <ToggleGroupItem value="list" className="pointer-coarse:h-11">
-        <List />
-        <span className="max-sm:sr-only">List</span>
-      </ToggleGroupItem>
-    </ToggleGroup>
   );
 }
 

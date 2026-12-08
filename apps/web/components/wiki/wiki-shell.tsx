@@ -210,6 +210,9 @@ function useWikiShell(): WikiShellState {
  * so on that route the menu and search bar shows at every width; elsewhere
  * the aside replaces it on wide screens. The rule reads the path because the
  * world layout that renders this shell can't tell which page is inside it.
+ * Comparing with world.slug is safe because the wiki API finds a world only
+ * by its exact slug (worlds have no former slugs), so the address always
+ * spells the slug the way world.slug does.
  */
 export function WikiShell({
   world,

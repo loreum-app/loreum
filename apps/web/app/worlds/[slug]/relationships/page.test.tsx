@@ -1,11 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   RelationshipCore,
   WikiEntityRef,
   WikiOverview,
   WikiRelationship,
 } from "@loreum/types";
+import type { GalaxySceneProps } from "@/components/galaxy/scene/galaxy-scene";
+import { galaxyFixture } from "@/lib/galaxy/test-fixtures";
 import { wikiGet } from "@/lib/wiki-api";
 import { SearchIndexProvider } from "@/components/wiki/search-index";
 import RelationshipsPage from "./page";
@@ -13,6 +16,26 @@ import RelationshipsPage from "./page";
 vi.mock("@/lib/wiki-api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/wiki-api")>()),
   wikiGet: vi.fn(),
+}));
+
+const { detectWebGL } = vi.hoisted(() => ({
+  detectWebGL: vi.fn(() => true),
+}));
+vi.mock("@/lib/galaxy/webgl", () => ({ detectWebGL }));
+
+// The real scene needs WebGL, which jsdom lacks. The stub stands in for it.
+vi.mock("@/components/galaxy/scene/galaxy-scene", () => ({
+  GalaxyScene: (props: GalaxySceneProps) => (
+    <div data-testid="galaxy-scene" data-focus={props.focusId ?? ""} />
+  ),
+}));
+
+// jsdom has no 2D canvas, so the legend's icons are stand-ins.
+vi.mock("@/components/galaxy/scene/node-art", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/components/galaxy/scene/node-art")
+  >()),
+  drawNode: () => ({ toDataURL: () => "data:image/png;base64,aWNvbg==" }),
 }));
 
 function ref(id: string, name: string): WikiEntityRef {
@@ -29,8 +52,6 @@ function ref(id: string, name: string): WikiEntityRef {
 
 const anakin = ref("anakin-skywalker", "Anakin Skywalker");
 const luke = ref("luke-skywalker", "Luke Skywalker");
-const leia = ref("leia-organa", "Leia Organa");
-const han = ref("han-solo", "Han Solo");
 const obiWan = ref("obi-wan-kenobi", "Obi-Wan Kenobi");
 
 function relationship(
@@ -59,29 +80,6 @@ const relationships = [
     targetLabel: "Son of",
     sourceEntity: anakin,
     targetEntity: luke,
-    start: {
-      eventId: null,
-      eventName: null,
-      eventDate: null,
-      date: "19 BBY",
-      dateValue: -19,
-      needsEvent: false,
-    },
-    period: { start: -19, end: null },
-  }),
-  relationship({
-    id: "marriage",
-    label: "Married to",
-    targetLabel: "Married to",
-    bidirectional: true,
-    sourceEntity: han,
-    targetEntity: leia,
-  }),
-  relationship({
-    id: "leia",
-    label: "Father of",
-    sourceEntity: anakin,
-    targetEntity: leia,
   }),
   relationship({
     id: "mentor",
@@ -91,47 +89,224 @@ const relationships = [
   }),
 ];
 
-describe("Wiki relationships list", () => {
-  it("groups relationships by the source label and shows both labels and the period on each row", async () => {
-    vi.mocked(wikiGet).mockImplementation(async (path: string) => {
-      if (path === "/worlds/star-wars") {
-        return { name: "Star Wars", slug: "star-wars" } as WikiOverview;
-      }
-      if (path === "/worlds/star-wars/relationships") return relationships;
-      throw new Error(`unexpected request ${path}`);
-    });
+/** The list's sections as a reader sees them: each heading and its rows. */
+function listSections(container: HTMLElement) {
+  const list = within(container).getByRole("region", {
+    name: "Relationship list",
+  });
+  return within(list)
+    .getAllByRole("region")
+    .map((section) => ({
+      heading: within(section).getByRole("heading").textContent,
+      rows: within(section)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    }));
+}
 
-    render(
-      <SearchIndexProvider worldSlug="star-wars">
-        {await RelationshipsPage({
-          params: Promise.resolve({ slug: "star-wars" }),
-        })}
-      </SearchIndexProvider>,
+const expectedSections = [
+  {
+    heading: "Father of",
+    rows: ["Anakin Skywalker Father of / Son of Luke Skywalker"],
+  },
+  {
+    heading: "Mentor of",
+    rows: ["Obi-Wan Kenobi Mentor of Anakin Skywalker"],
+  },
+];
+
+async function page() {
+  return (
+    <SearchIndexProvider worldSlug="star-wars">
+      {await RelationshipsPage({
+        params: Promise.resolve({ slug: "star-wars" }),
+      })}
+    </SearchIndexProvider>
+  );
+}
+
+const scene = () => screen.findByTestId("galaxy-scene");
+
+beforeEach(() => {
+  vi.mocked(wikiGet).mockReset();
+  vi.mocked(wikiGet).mockImplementation(async (path: string) => {
+    if (path === "/worlds/star-wars") {
+      return { name: "Star Wars", slug: "star-wars" } as WikiOverview;
+    }
+    if (path === "/worlds/star-wars/galaxy") return galaxyFixture();
+    if (path === "/worlds/star-wars/relationships") return relationships;
+    throw new Error(`unexpected request ${path}`);
+  });
+  detectWebGL.mockReturnValue(true);
+  window.matchMedia = (query: string) =>
+    ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }) as unknown as MediaQueryList;
+  // jsdom has no font loading; the theme's fonts count as loaded at once.
+  Object.defineProperty(document, "fonts", {
+    configurable: true,
+    value: { load: vi.fn(() => Promise.resolve([])) },
+  });
+  window.localStorage.clear();
+  window.history.replaceState(null, "", "/worlds/star-wars/relationships");
+});
+
+describe("Wiki relationships page", () => {
+  it("renders the relationship list in the HTML in both views, for search engines and readers without WebGL", async () => {
+    for (const address of [
+      "/worlds/star-wars/relationships",
+      "/worlds/star-wars/relationships?view=list",
+    ]) {
+      window.history.replaceState(null, "", address);
+      const html = document.createElement("div");
+      html.innerHTML = renderToString(await page());
+      // Labels refer to headings by id, which needs the document.
+      document.body.append(html);
+
+      const mapLoading = within(html).getByRole("status");
+      const list = within(html).getByRole("region", {
+        name: "Relationship list",
+      });
+      expect(mapLoading).toHaveTextContent("Loading the relationship map");
+      // The list follows the full-screen map.
+      expect(
+        mapLoading.compareDocumentPosition(list) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(listSections(html)).toEqual(expectedSections);
+      html.remove();
+    }
+  });
+
+  it("opens on the map with the list after it", async () => {
+    const { container } = render(await page());
+
+    expect(await scene()).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Map" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
     );
+    expect(listSections(container)).toEqual(expectedSections);
+  });
+
+  it("shows the list alone when the address asks for it", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/worlds/star-wars/relationships?view=list",
+    );
+    const { container } = render(await page());
+
+    expect(screen.queryByTestId("galaxy-scene")).not.toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "List" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(listSections(container)).toEqual(expectedSections);
+  });
+
+  it("gives the list view's sections to the wiki menu bar, so a phone reader can jump between them", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/worlds/star-wars/relationships?view=list",
+    );
+    const { container } = render(await page());
 
     expect(
-      screen.getAllByRole("region").map((section) => ({
-        heading: within(section).getByRole("heading").textContent,
-        rows: within(section)
-          .getAllByRole("listitem")
-          .map((item) => item.textContent),
-      })),
-    ).toEqual([
-      {
-        heading: "Father of",
-        rows: [
-          "Anakin Skywalker Father of / Son of Luke Skywalker, from 19 BBY",
-          "Anakin Skywalker Father of Leia Organa",
-        ],
-      },
-      {
-        heading: "Married to",
-        rows: ["Han Solo Married to Leia Organa"],
-      },
-      {
-        heading: "Mentor of",
-        rows: ["Obi-Wan Kenobi Mentor of Anakin Skywalker"],
-      },
+      Array.from(
+        container.querySelectorAll("[data-wiki-article] h2[id]"),
+        (heading) => heading.textContent,
+      ),
+    ).toEqual(["Father of", "Mentor of"]);
+  });
+
+  it("keeps the map view's list out of the wiki menu bar", async () => {
+    const { container } = render(await page());
+    await scene();
+
+    expect(container.querySelector("[data-wiki-article]")).toBeNull();
+  });
+
+  it("switches between the map and the list and keeps the choice in the address", async () => {
+    render(await page());
+    await scene();
+
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    expect(screen.queryByTestId("galaxy-scene")).not.toBeInTheDocument();
+    expect(window.location.search).toBe("?view=list");
+
+    fireEvent.click(screen.getByRole("button", { name: "Map" }));
+    expect(await scene()).toBeInTheDocument();
+    expect(window.location.search).toBe("");
+  });
+
+  it("shows the list with a note and no view switch when the device has no WebGL", async () => {
+    detectWebGL.mockReturnValue(false);
+    const { container } = render(await page());
+
+    expect(screen.getByRole("note")).toHaveTextContent(
+      "The relationship map needs 3D graphics, which this device doesn't support.",
+    );
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("group", { name: "View" }),
+    ).not.toBeInTheDocument();
+    expect(listSections(container)).toEqual(expectedSections);
+  });
+
+  it("shows no editing controls on the wiki", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/worlds/star-wars/relationships?focus=luke",
+    );
+    render(await page());
+    await scene();
+    // The focused entity's card is open, so its controls would be showing.
+    expect(
+      screen.getByRole("heading", { name: "Luke Skywalker" }),
+    ).toBeInTheDocument();
+
+    expect(
+      screen.queryByRole("button", { name: "Add relationship" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Connect" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryAllByRole("button", { name: /^Actions for / })).toEqual(
+      [],
+    );
+  });
+
+  it("links entities to their wiki articles", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/worlds/star-wars/relationships?focus=luke",
+    );
+    render(await page());
+    await scene();
+
+    expect(screen.getByRole("link", { name: "Open page" })).toHaveAttribute(
+      "href",
+      "/worlds/star-wars/entities/luke",
+    );
+  });
+
+  it("requests only the overview, the galaxy, and the relationships", async () => {
+    await RelationshipsPage({
+      params: Promise.resolve({ slug: "star-wars" }),
+    });
+
+    expect(vi.mocked(wikiGet).mock.calls).toEqual([
+      ["/worlds/star-wars"],
+      ["/worlds/star-wars/galaxy"],
+      ["/worlds/star-wars/relationships"],
     ]);
   });
 });
