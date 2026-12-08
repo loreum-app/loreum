@@ -12,7 +12,7 @@ import type { GalaxyEditing } from "@/components/galaxy/detail-card";
 import { GalaxyView } from "@/components/galaxy/galaxy-view";
 import { LoadFailure } from "@/components/load-failure";
 import { RelationshipList } from "@/components/relationships/relationship-list";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import type { GalaxyView as GalaxyViewName } from "@/lib/galaxy/url-state";
 import { entityPath } from "@/lib/references";
 import { useRouteParams } from "@/lib/use-route-params";
@@ -78,11 +78,14 @@ export default function RelationshipsPage() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   // Only the newest request may set the world, so a slow earlier load can't
-  // replace a newer one.
+  // replace a newer one. Each reload resolves once the newest load has
+  // settled, so a caller that waits for its change to show (the delete
+  // confirmation) doesn't finish while a newer load is still in flight.
   const latestRequest = useRef(0);
+  const latestReload = useRef<Promise<void>>(Promise.resolve());
   const reload = useCallback((): Promise<void> => {
     const request = ++latestRequest.current;
-    return Promise.all([
+    const settled = Promise.all([
       api<GalaxyPayload>(`/projects/${slug}/galaxy`),
       api<Relationship[]>(`/projects/${slug}/relationships`),
     ]).then(
@@ -105,6 +108,11 @@ export default function RelationshipsPage() {
         );
       },
     );
+    const untilNewest = settled.then(() =>
+      request === latestRequest.current ? undefined : latestReload.current,
+    );
+    latestReload.current = untilNewest;
+    return untilNewest;
   }, [slug]);
 
   useEffect(() => {
@@ -177,9 +185,18 @@ export default function RelationshipsPage() {
         confirmLabel="Delete relationship"
         onConfirm={async () => {
           if (deletingId === null) return;
-          await api(`/projects/${slug}/relationships/${deletingId}`, {
-            method: "DELETE",
-          });
+          try {
+            await api(`/projects/${slug}/relationships/${deletingId}`, {
+              method: "DELETE",
+            });
+          } catch (error) {
+            // Already deleted elsewhere (another tab or an MCP client): show
+            // the error and drop the stale connection from the map.
+            if (error instanceof ApiError && error.status === 404) {
+              await reload();
+            }
+            throw error;
+          }
           // The dialog stays open until the map has the change.
           await reload();
         }}
@@ -230,10 +247,13 @@ export default function RelationshipsPage() {
 
   if (world.payload.entities.length === 0) {
     return (
-      <PageFrame>
-        <EmptyWorld onCreate={() => setCreating({})} />
-        {dialogs}
-      </PageFrame>
+      <>
+        {refreshFailure}
+        <PageFrame>
+          <EmptyWorld onCreate={() => setCreating({})} />
+          {dialogs}
+        </PageFrame>
+      </>
     );
   }
 

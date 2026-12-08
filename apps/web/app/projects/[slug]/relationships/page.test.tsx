@@ -6,8 +6,9 @@ import type {
   Relationship,
 } from "@loreum/types";
 import type { GalaxySceneProps } from "@/components/galaxy/scene/galaxy-scene";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { galaxyFixture } from "@/lib/galaxy/test-fixtures";
+import { readableText } from "@/components/galaxy/test-helpers";
 import RelationshipsPage from "./page";
 
 vi.mock("next/navigation", () => ({
@@ -190,7 +191,19 @@ describe("RelationshipsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "List" }));
 
     const list = screen.getByRole("list", { name: "Relationships" });
-    expect(within(list).getAllByRole("listitem")).toHaveLength(7);
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((item) => readableText(item)),
+    ).toEqual([
+      "Anakin Skywalker Father of / Son of Luke Skywalker from Birth of the twins",
+      "Anakin Skywalker Father of / Daughter of Leia Organa from Birth of the twins",
+      "Luke Skywalker Twin of / Twin of Leia Organa from Birth of the twins",
+      "Leia Organa Leader of / Led by Rebel Alliance from 2 BBY to 4 ABY",
+      "Luke Skywalker Confronted / Confronted by Anakin Skywalker from 3 ABY to 4 ABY",
+      "Anakin Skywalker Married to / Married to Padmé Amidala from 22 BBY to 19 BBY",
+      "Luke Skywalker Raised on Tatooine until 0 BBY Add the other side's label",
+    ]);
     expect(screen.queryByTestId("galaxy-scene")).not.toBeInTheDocument();
     expect(window.location.search).toBe("?view=list");
   });
@@ -402,6 +415,7 @@ describe("RelationshipsPage", () => {
 
     expect(createDialogProps()).toMatchObject({ open: false });
     expect(requests("/projects/p/galaxy")).toHaveLength(2);
+    expect(requests("/projects/p/relationships")).toHaveLength(2);
     expect(await scene()).toHaveAttribute(
       "data-relationships",
       "r8 r1 r2 r3 r4 r5 r6 r7",
@@ -435,6 +449,7 @@ describe("RelationshipsPage", () => {
     await scene();
 
     // A change is saved, and the reload that follows fails.
+    fireEvent.click(screen.getByRole("button", { name: "New relationship" }));
     reloadFails = true;
     await act(async () => {
       createDialogProps()?.onCreated?.(listed(starWars, "r2"));
@@ -464,6 +479,199 @@ describe("RelationshipsPage", () => {
       "r2 r3 r4 r5 r6 r7",
     );
     expect(slider()).toHaveAttribute("aria-valuenow", "-19");
+  });
+
+  it("shows the newest world when two reloads finish out of order", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/projects/p/relationships?focus=luke&year=-19",
+    );
+    const withoutR1 = world(
+      galaxyFixture({
+        relationships: galaxyFixture().relationships.filter(
+          (rel) => rel.id !== "r1",
+        ),
+      }),
+    );
+    const withoutR1R2 = world(
+      galaxyFixture({
+        relationships: galaxyFixture().relationships.filter(
+          (rel) => rel.id !== "r1" && rel.id !== "r2",
+        ),
+      }),
+    );
+    // The first load answers at once; each reload waits until a test releases it.
+    const pending: (() => void)[] = [];
+    let loads = 0;
+    vi.mocked(api).mockImplementation(((url: string) => {
+      const load = url === "/projects/p/galaxy" ? ++loads : loads;
+      const answer = [starWars, withoutR1, withoutR1R2][load - 1] ?? starWars;
+      const body = url === "/projects/p/galaxy" ? answer.payload : answer.list;
+      if (load === 1) return Promise.resolve(body);
+      return new Promise<unknown>((resolve) => {
+        pending.push(() => resolve(body));
+      });
+    }) as typeof api);
+    render(<RelationshipsPage />);
+    await scene();
+
+    fireEvent.click(screen.getByRole("button", { name: "New relationship" }));
+    // Two changes saved in quick succession start two reloads.
+    act(() => {
+      createDialogProps()?.onCreated?.(listed(starWars, "r2"));
+      createDialogProps()?.onCreated?.(listed(starWars, "r3"));
+    });
+    expect(pending).toHaveLength(4);
+
+    // The newer reload (both of its requests) finishes first...
+    await act(async () => {
+      pending[2]?.();
+      pending[3]?.();
+    });
+    // ...then the older one, which must not replace it.
+    await act(async () => {
+      pending[0]?.();
+      pending[1]?.();
+    });
+
+    expect(screen.getByTestId("galaxy-scene")).toHaveAttribute(
+      "data-relationships",
+      "r3 r4 r5 r6 r7",
+    );
+    expect(screen.getByTestId("galaxy-scene")).toHaveAttribute(
+      "data-focus",
+      "luke",
+    );
+    expect(slider()).toHaveAttribute("aria-valuenow", "-19");
+  });
+
+  it("keeps the delete confirmation open until a newer reload has finished", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/projects/p/relationships?focus=luke",
+    );
+    const withoutR1 = world(
+      galaxyFixture({
+        relationships: galaxyFixture().relationships.filter(
+          (rel) => rel.id !== "r1",
+        ),
+      }),
+    );
+    const pending: (() => void)[] = [];
+    let loads = 0;
+    vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) => {
+      if (init?.method === "DELETE") return Promise.resolve(undefined);
+      const load = url === "/projects/p/galaxy" ? ++loads : loads;
+      const answer = load === 1 ? starWars : withoutR1;
+      const body = url === "/projects/p/galaxy" ? answer.payload : answer.list;
+      if (load === 1) return Promise.resolve(body);
+      return new Promise<unknown>((resolve) => {
+        pending.push(() => resolve(body));
+      });
+    }) as typeof api);
+    render(<RelationshipsPage />);
+    await scene();
+
+    await openConnectionMenu("Son of Anakin Skywalker");
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Delete relationship" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Delete relationship" }),
+      );
+    });
+    // Another change saved meanwhile starts a newer reload.
+    act(() => {
+      createDialogProps()?.onCreated?.(listed(starWars, "r2"));
+    });
+    expect(pending).toHaveLength(4);
+
+    // The delete's own reload finishes, but the newer one is still loading.
+    await act(async () => {
+      pending[0]?.();
+      pending[1]?.();
+    });
+    expect(screen.getByRole("dialog")).toHaveTextContent("Deleting...");
+
+    await act(async () => {
+      pending[2]?.();
+      pending[3]?.();
+    });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByTestId("galaxy-scene")).toHaveAttribute(
+      "data-relationships",
+      "r2 r3 r4 r5 r6 r7",
+    );
+  });
+
+  it("drops a connection that was already deleted elsewhere and shows the error", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/projects/p/relationships?focus=luke",
+    );
+    const withoutR1 = world(
+      galaxyFixture({
+        relationships: galaxyFixture().relationships.filter(
+          (rel) => rel.id !== "r1",
+        ),
+      }),
+    );
+    serve(starWars, withoutR1);
+    const answer = vi.mocked(api).getMockImplementation();
+    vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) =>
+      init?.method === "DELETE"
+        ? Promise.reject(new ApiError(404, null, "Relationship not found"))
+        : answer?.(url, init)) as typeof api);
+    render(<RelationshipsPage />);
+    await scene();
+
+    await openConnectionMenu("Son of Anakin Skywalker");
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Delete relationship" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Delete relationship" }),
+      );
+    });
+
+    expect(
+      within(screen.getByRole("dialog")).getByRole("alert"),
+    ).toHaveTextContent("Relationship not found");
+    expect(screen.getByTestId("galaxy-scene")).toHaveAttribute(
+      "data-relationships",
+      "r2 r3 r4 r5 r6 r7",
+    );
+  });
+
+  it("shows a failed reload in a world with no entities", async () => {
+    let reloadFails = false;
+    const empty = world(galaxyFixture({ entities: [], relationships: [] }));
+    vi.mocked(api).mockImplementation(((url: string) =>
+      reloadFails
+        ? Promise.reject(new Error("The server is down"))
+        : Promise.resolve(
+            url === "/projects/p/galaxy" ? empty.payload : empty.list,
+          )) as typeof api);
+    render(<RelationshipsPage />);
+    await screen.findByText("No relationships yet");
+
+    fireEvent.click(screen.getByRole("button", { name: "New relationship" }));
+    reloadFails = true;
+    await act(async () => {
+      createDialogProps()?.onCreated?.(listed(starWars, "r1"));
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The relationships couldn't reload. The server is down",
+    );
+    expect(screen.getByText("No relationships yet")).toBeInTheDocument();
   });
 
   it("shows the empty state with New relationship when the world has no entities", async () => {
