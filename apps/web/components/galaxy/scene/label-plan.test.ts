@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   iconReach,
+  nodesMoving,
   planLabels,
   yearStepFor,
   type LabelPlanInput,
@@ -12,7 +13,6 @@ function input(overrides: Partial<LabelPlanInput>): LabelPlanInput {
   return {
     entities: [],
     ranked: [],
-    focusId: null,
     icons: [],
     edges: [],
     viewport,
@@ -22,6 +22,42 @@ function input(overrides: Partial<LabelPlanInput>): LabelPlanInput {
 
 // Labels sit 4 px from their icon: below at y + radius + 4, above with their
 // bottom at y - radius - 4, and outside at x ± (radius + 4).
+describe("nodesMoving", () => {
+  const settled = {
+    model: null,
+    visibleIds: null,
+    matchIds: null,
+    focusId: "luke",
+    hoveredId: null,
+    yearStep: 3,
+    arrangement: "disc" as const,
+    basisVersion: 4,
+  };
+
+  it("reports nodes moving when the arrangement changes either way", () => {
+    expect([
+      nodesMoving(settled, { ...settled, arrangement: "sphere" }),
+      nodesMoving(
+        { ...settled, arrangement: "sphere" },
+        { ...settled, arrangement: "disc" },
+      ),
+    ]).toEqual([true, true]);
+  });
+
+  it("reports nodes moving when the focus, hover, year step, or bases change", () => {
+    expect([
+      nodesMoving(settled, { ...settled, focusId: "leia" }),
+      nodesMoving(settled, { ...settled, hoveredId: "han" }),
+      nodesMoving(settled, { ...settled, yearStep: 4 }),
+      nodesMoving(settled, { ...settled, basisVersion: 5 }),
+    ]).toEqual([true, true, true, true]);
+  });
+
+  it("reports nodes still when nothing they depend on changed", () => {
+    expect(nodesMoving(settled, { ...settled })).toBe(false);
+  });
+});
+
 describe("planLabels", () => {
   it("drops a lower-ranked label that overlaps a better-ranked one", () => {
     const plan = planLabels(
@@ -35,7 +71,6 @@ describe("planLabels", () => {
             width: 60,
             height: 14,
             outward: null,
-            depth: 0.5,
           },
           {
             id: "luke",
@@ -45,7 +80,6 @@ describe("planLabels", () => {
             width: 40,
             height: 16,
             outward: null,
-            depth: 0.5,
           },
           {
             id: "han",
@@ -55,7 +89,6 @@ describe("planLabels", () => {
             width: 30,
             height: 14,
             outward: null,
-            depth: 0.5,
           },
         ],
         ranked: ["luke", "han", "stranger"],
@@ -95,7 +128,6 @@ describe("planLabels", () => {
             width: 30,
             height: 14,
             outward: null,
-            depth: 0.5,
           },
         ],
         ranked: ["yoda"],
@@ -126,7 +158,6 @@ describe("planLabels", () => {
             width: 30,
             height: 14,
             outward: null,
-            depth: 0.5,
           },
         ],
         ranked: ["yoda"],
@@ -151,7 +182,6 @@ describe("planLabels", () => {
             width: 80,
             height: 14,
             outward: "right",
-            depth: 0.5,
           },
         ],
         ranked: ["anakin"],
@@ -183,7 +213,6 @@ describe("planLabels", () => {
             width: 80,
             height: 14,
             outward: "left",
-            depth: 0.5,
           },
         ],
         ranked: ["lando"],
@@ -202,12 +231,11 @@ describe("planLabels", () => {
     ]);
   });
 
-  it("hides the label of a node behind the focus's icon and keeps those in front of it or beside it", () => {
-    // Depth grows away from the camera. Luke's icon reaches 40 from his
-    // centre; it is left out of the icons so only depth decides.
+  it("names a node behind the focus's icon when its label has room, as when it is hovered", () => {
+    // Biggs's centre is inside Luke's icon, as for a node behind the focus.
+    // A hovered node is never faded, so its label must still be placed.
     const plan = planLabels(
       input({
-        focusId: "luke",
         entities: [
           {
             id: "luke",
@@ -217,7 +245,6 @@ describe("planLabels", () => {
             width: 90,
             height: 16,
             outward: null,
-            depth: 0.5,
           },
           {
             id: "biggs",
@@ -227,36 +254,22 @@ describe("planLabels", () => {
             width: 40,
             height: 14,
             outward: "right",
-            depth: 0.7,
-          },
-          {
-            id: "wedge",
-            x: 185,
-            y: 135,
-            radius: 10,
-            width: 40,
-            height: 14,
-            outward: "left",
-            depth: 0.3,
-          },
-          {
-            id: "owen",
-            x: 300,
-            y: 150,
-            radius: 10,
-            width: 40,
-            height: 14,
-            outward: "right",
-            depth: 0.7,
           },
         ],
-        ranked: ["luke", "biggs", "wedge", "owen"],
+        ranked: ["luke", "biggs"],
       }),
     );
-    expect(plan.entities.map(({ id, side }) => ({ id, side }))).toEqual([
-      { id: "luke", side: "below" },
-      { id: "wedge", side: "below" },
-      { id: "owen", side: "below" },
+    expect(plan.entities).toEqual([
+      {
+        id: "luke",
+        side: "below",
+        box: { id: "luke", x: 155, y: 194, width: 90, height: 16 },
+      },
+      {
+        id: "biggs",
+        side: "below",
+        box: { id: "biggs", x: 200, y: 154, width: 40, height: 14 },
+      },
     ]);
   });
 
@@ -275,7 +288,6 @@ describe("planLabels", () => {
             width: 40,
             height: 16,
             outward: null,
-            depth: 0.5,
           },
         ],
         ranked: ["luke", "han", "leia", "obi-wan"],

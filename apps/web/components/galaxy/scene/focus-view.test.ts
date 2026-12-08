@@ -41,6 +41,17 @@ describe("focusFrameDistance", () => {
     ).toBeCloseTo(473.2403166, 5);
   });
 
+  it("treats a free area or canvas under 120 px as 120 px, so a hidden or squeezed view stays finite", () => {
+    // 200 / sin(atan(tan(25°) · 120 / 800)), and with no canvas 200 / sin(25°).
+    expect(
+      focusFrameDistance(200, 50, { width: 0, height: 0 }, 800),
+    ).toBeCloseTo(2866.3286412, 5);
+    expect(focusFrameDistance(200, 50, { width: 0, height: 0 }, 0)).toBeCloseTo(
+      473.2403166,
+      5,
+    );
+  });
+
   it("fits a sphere in a phone's portrait viewport by its width", () => {
     // 200 / sin(atan(tan(25°) · 390 / 844)).
     expect(

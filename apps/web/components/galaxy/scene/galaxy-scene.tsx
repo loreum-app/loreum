@@ -144,6 +144,7 @@ export function GalaxyScene(props: GalaxySceneProps): JSX.Element {
             locateId={props.locateId}
             year={props.year}
             matchIds={props.matchIds}
+            arrangement={props.arrangement}
             scene={scene}
             runtime={runtime}
           />

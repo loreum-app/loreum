@@ -124,8 +124,8 @@ export function flightEase(t: number): number {
 /** The flight's progress per second, so a flight takes about 0.9 s. */
 export const FLIGHT_RATE = 1.1;
 
-// A free area this small still frames at a finite distance.
-const MIN_FREE_SIZE = 120;
+/** A free area (or canvas) smaller than this, in px, frames as this size, so a hidden view stays finite. */
+export const MIN_FREE_SIZE = 120;
 
 /**
  * How far the camera must be from its target for a sphere of `radius` to fit

@@ -8,7 +8,6 @@ import {
   SRGBColorSpace,
   Sprite,
   SpriteMaterial,
-  Vector3,
   type Texture,
 } from "three";
 import type { GalaxyEntity } from "@loreum/types";
@@ -42,6 +41,11 @@ import {
   ringSpin,
   type NodeArtFont,
 } from "./node-art";
+import {
+  createIconScratch,
+  projectIcon,
+  type IconScratch,
+} from "./project-icon";
 import type { NodeRuntime, SceneRuntime } from "./scene-runtime";
 
 export interface NodeSpritesProps {
@@ -335,11 +339,7 @@ export function NodeSprites(props: NodeSpritesProps) {
     return () => texture.dispose();
   }, [scene]);
 
-  const fadeScratch = useRef<FadeScratch>({
-    centre: new Vector3(),
-    rim: new Vector3(),
-    right: new Vector3(),
-  });
+  const fadeScratch = useRef<IconScratch>(createIconScratch());
 
   useFrame((state, delta) => {
     const props = latest.current;
@@ -498,40 +498,6 @@ function stepNodes(
   }
 }
 
-/** Reused vectors for projecting nodes in stepFade. */
-interface FadeScratch {
-  centre: Vector3;
-  rim: Vector3;
-  right: Vector3;
-}
-
-/**
- * Projects a node's icon to the screen: writes its centre to scratch.centre
- * (in px in x and y) and returns its radius in px, or -1 when it is behind
- * the camera.
- */
-function projectNode(
-  node: NodeRuntime,
-  reach: number,
-  state: RootState,
-  scratch: FadeScratch,
-): number {
-  const { camera, size } = state;
-  const centre = scratch.centre.copy(node.sprite.position).project(camera);
-  if (centre.z < -1 || centre.z > 1) return -1;
-  const rim = scratch.rim
-    .copy(scratch.right)
-    .multiplyScalar(node.sprite.scale.x * reach)
-    .add(node.sprite.position)
-    .project(camera);
-  centre.x = ((centre.x + 1) / 2) * size.width;
-  centre.y = ((1 - centre.y) / 2) * size.height;
-  return Math.hypot(
-    ((rim.x + 1) / 2) * size.width - centre.x,
-    ((1 - rim.y) / 2) * size.height - centre.y,
-  );
-}
-
 /**
  * Fades every node whose icon overlaps the focus's on screen, unless it is
  * hovered, and eases each node's fade toward its target. Bumps the runtime's
@@ -543,7 +509,7 @@ function stepFade(
   state: RootState,
   dt: number,
   runtime: SceneRuntime,
-  scratch: FadeScratch,
+  scratch: IconScratch,
 ): void {
   const { focusId, hoverId, locateId, reducedMotion } = props;
   const hovered = locateId ?? hoverId;
@@ -552,30 +518,43 @@ function stepFade(
   let focusX = 0;
   let focusY = 0;
   let focusRadius = -1;
+  const { camera, size } = state;
   if (focusNode) {
-    state.camera.updateMatrixWorld();
-    scratch.right.setFromMatrixColumn(state.camera.matrixWorld, 0);
-    focusRadius = projectNode(
-      focusNode,
-      iconReach(focusId!, focusId, null),
-      state,
-      scratch,
-    );
-    focusX = scratch.centre.x;
-    focusY = scratch.centre.y;
+    camera.updateMatrixWorld();
+    if (
+      projectIcon(
+        focusNode.sprite.position,
+        focusNode.sprite.scale.x * iconReach(focusId!, focusId, null),
+        camera,
+        size,
+        scratch,
+      )
+    ) {
+      focusX = scratch.icon.x;
+      focusY = scratch.icon.y;
+      focusRadius = scratch.icon.radius;
+    }
   }
   for (const [id, node] of nodes) {
     let want = 1;
-    if (focusRadius >= 0 && id !== focusId && node.sprite.visible) {
-      const radius = projectNode(node, NODE_EXTENT, state, scratch);
-      if (radius >= 0) {
-        want = occluderFade(
-          Math.hypot(scratch.centre.x - focusX, scratch.centre.y - focusY),
-          radius,
-          focusRadius,
-          id === hovered,
-        );
-      }
+    if (
+      focusRadius >= 0 &&
+      id !== focusId &&
+      node.sprite.visible &&
+      projectIcon(
+        node.sprite.position,
+        node.sprite.scale.x * NODE_EXTENT,
+        camera,
+        size,
+        scratch,
+      )
+    ) {
+      want = occluderFade(
+        Math.hypot(scratch.icon.x - focusX, scratch.icon.y - focusY),
+        scratch.icon.radius,
+        focusRadius,
+        id === hovered,
+      );
     }
     const faded = want < 1;
     if (faded !== node.faded) {

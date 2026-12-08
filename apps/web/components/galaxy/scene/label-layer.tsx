@@ -14,7 +14,7 @@ import {
   pairLabelText,
   type LabelBox,
 } from "@/lib/galaxy/labels";
-import { focusNeighbors } from "@/lib/galaxy/layout";
+import { focusNeighbors, type FocusArrangement } from "@/lib/galaxy/layout";
 import type { GalaxyModel } from "@/lib/galaxy/model";
 import { sliderSteps } from "@/lib/galaxy/time";
 import type { SceneTheme } from "@/lib/themes/scene";
@@ -22,12 +22,19 @@ import { curvePoint } from "./frame-rules";
 import {
   iconReach,
   labelCorner,
+  nodesMoving,
   planLabels,
   yearStepFor,
+  type NodePlacementKey,
   type LabelSide,
   type EdgeLabelCandidate,
   type EntityLabelCandidate,
 } from "./label-plan";
+import {
+  createIconScratch,
+  projectIcon,
+  type IconScratch,
+} from "./project-icon";
 import type { NodeRuntime, SceneRuntime } from "./scene-runtime";
 
 export interface LabelLayerProps {
@@ -40,6 +47,7 @@ export interface LabelLayerProps {
   locateId: string | null;
   year: number;
   matchIds: Set<string> | null;
+  arrangement: FocusArrangement;
   scene: SceneTheme;
   runtime: SceneRuntime;
 }
@@ -106,19 +114,11 @@ interface EdgeLabel extends Label {
 }
 
 /** What the last placement was made for; a change reruns it at once. */
-interface PlacementInputs {
-  model: GalaxyModel | null;
-  visibleIds: Set<string> | null;
-  matchIds: Set<string> | null;
-  focusId: string | null;
-  hoveredId: string | null;
-  yearStep: number;
+interface PlacementInputs extends NodePlacementKey {
   width: number;
   height: number;
   scene: SceneTheme | null;
   viewEndVersion: number;
-  /** The runtime's basisVersion: the focus shells or disc moved. */
-  basisVersion: number;
 }
 
 type FontStatus = "unloaded" | "loading" | "loaded";
@@ -184,6 +184,7 @@ export function LabelLayer(props: LabelLayerProps): null {
       focusId: null,
       hoveredId: null,
       yearStep: Number.NaN,
+      arrangement: "sphere",
       width: 0,
       height: 0,
       scene: null,
@@ -201,15 +202,24 @@ export function LabelLayer(props: LabelLayerProps): null {
   });
   const scratch = useMemo<Scratch>(
     () => ({
+      ...createIconScratch(),
       point: new Vector3(),
-      rim: new Vector3(),
-      right: new Vector3(),
       curve: new Float32Array(3),
-      icon: { x: 0, y: 0, radius: 0, depth: 0 },
       corner: { x: 0, y: 0 },
     }),
     [],
   );
+  // What the nodes' places depend on this frame, refilled every frame.
+  const nodeKey = useRef<NodePlacementKey>({
+    model: null,
+    visibleIds: null,
+    matchIds: null,
+    focusId: null,
+    hoveredId: null,
+    yearStep: Number.NaN,
+    arrangement: "sphere",
+    basisVersion: 0,
+  });
 
   // After a failed font load, a face that arrives later changes label sizes,
   // so they are measured again.
@@ -259,15 +269,16 @@ export function LabelLayer(props: LabelLayerProps): null {
 
     const inputs = status.inputs;
     const hoveredId = current.locateId ?? current.hoverId;
-    const yearStep = yearStepFor(current.year, yearStepSize);
-    const moved =
-      inputs.focusId !== current.focusId ||
-      inputs.hoveredId !== hoveredId ||
-      inputs.yearStep !== yearStep ||
-      inputs.visibleIds !== current.visibleIds ||
-      inputs.matchIds !== current.matchIds ||
-      inputs.model !== current.model ||
-      inputs.basisVersion !== runtime.basisVersion;
+    const key = nodeKey.current;
+    key.model = current.model;
+    key.visibleIds = current.visibleIds;
+    key.matchIds = current.matchIds;
+    key.focusId = current.focusId;
+    key.hoveredId = hoveredId;
+    key.yearStep = yearStepFor(current.year, yearStepSize);
+    key.arrangement = current.arrangement;
+    key.basisVersion = runtime.basisVersion;
+    const moved = nodesMoving(inputs, key);
     const changed =
       moved ||
       status.dirty ||
@@ -283,17 +294,11 @@ export function LabelLayer(props: LabelLayerProps): null {
     if (moved) status.settleUntil = now + SETTLE_SECONDS;
     if (changed) {
       status.dirty = false;
-      inputs.model = current.model;
-      inputs.visibleIds = current.visibleIds;
-      inputs.matchIds = current.matchIds;
-      inputs.focusId = current.focusId;
-      inputs.hoveredId = hoveredId;
-      inputs.yearStep = yearStep;
+      Object.assign(inputs, key);
       inputs.width = size.width;
       inputs.height = size.height;
       inputs.scene = current.scene;
       inputs.viewEndVersion = runtime.viewEndVersion;
-      inputs.basisVersion = runtime.basisVersion;
     }
     if (changed || (due && (viewMoved || now < status.settleUntil))) {
       status.viewVersion = runtime.viewVersion;
@@ -326,13 +331,10 @@ export function LabelLayer(props: LabelLayerProps): null {
   return null;
 }
 
-interface Scratch {
+interface Scratch extends IconScratch {
+  /** A projected curve point, in px. */
   point: Vector3;
-  rim: Vector3;
-  right: Vector3;
   curve: Float32Array;
-  /** A node's projected centre and drawn radius, in px, and its centre's normalised device depth. */
-  icon: { x: number; y: number; radius: number; depth: number };
   corner: { x: number; y: number };
 }
 
@@ -401,35 +403,24 @@ function labelVisible(node: NodeRuntime | undefined): node is NodeRuntime {
 
 /**
  * Projects a node's icon (its ring, when it has one) to the screen, writing
- * its centre and radius in px and its depth to scratch.icon. `reach` is the icon's radius
+ * its centre and radius in px to scratch.icon. `reach` is the icon's radius
  * as a share of the sprite's width. Returns false when the node is behind
  * the camera or past the far plane.
  */
-function projectIcon(
+function projectNodeIcon(
   node: NodeRuntime,
   reach: number,
   camera: Camera,
   size: ScreenSize,
   scratch: Scratch,
 ): boolean {
-  const centre = scratch.point.copy(node.sprite.position).project(camera);
-  if (centre.z < -1 || centre.z > 1) return false;
-  scratch.right.setFromMatrixColumn(camera.matrixWorld, 0);
-  const rim = scratch.rim
-    .copy(scratch.right)
-    .multiplyScalar(node.sprite.scale.x * reach)
-    .add(node.sprite.position)
-    .project(camera);
-  const x = ((centre.x + 1) / 2) * size.width;
-  const y = ((1 - centre.y) / 2) * size.height;
-  scratch.icon.x = x;
-  scratch.icon.y = y;
-  scratch.icon.depth = centre.z;
-  scratch.icon.radius = Math.hypot(
-    ((rim.x + 1) / 2) * size.width - x,
-    ((1 - rim.y) / 2) * size.height - y,
+  return projectIcon(
+    node.sprite.position,
+    node.sprite.scale.x * reach,
+    camera,
+    size,
+    scratch,
   );
-  return true;
 }
 
 /** Projects the point at `t` along the curve from node a to node b into scratch.point. */
@@ -607,7 +598,8 @@ function place(
   // The focus's place on screen, to tell which way its connections face.
   const focusNode = focusId === null ? undefined : nodes.get(focusId);
   const focusX =
-    labelVisible(focusNode) && projectIcon(focusNode, 0, camera, size, scratch)
+    labelVisible(focusNode) &&
+    projectNodeIcon(focusNode, 0, camera, size, scratch)
       ? scratch.icon.x
       : null;
 
@@ -620,8 +612,8 @@ function place(
     if (!labelVisible(node)) continue;
     visible.push(id);
     const reach = iconReach(id, focusId, hoveredId);
-    if (!projectIcon(node, reach, camera, size, scratch)) continue;
-    const { x, y, radius, depth } = scratch.icon;
+    if (!projectNodeIcon(node, reach, camera, size, scratch)) continue;
+    const { x, y, radius } = scratch.icon;
     icons.push({
       id,
       x: x - radius,
@@ -655,7 +647,6 @@ function place(
       x,
       y,
       radius,
-      depth,
       width: 0,
       height: 0,
       outward: label.outward,
@@ -699,7 +690,6 @@ function place(
   }
   const plan = planLabels({
     entities: anchors,
-    focusId,
     ranked: rankedIds(
       rankCache,
       model,
@@ -766,7 +756,7 @@ function follow(
     const node = nodes.get(id);
     if (
       !labelVisible(node) ||
-      !projectIcon(
+      !projectNodeIcon(
         node,
         iconReach(id, focusId, hoveredId),
         camera,

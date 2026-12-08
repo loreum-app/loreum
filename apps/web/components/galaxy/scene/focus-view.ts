@@ -1,4 +1,5 @@
 import type { RingBasis, Vec3 } from "@/lib/galaxy/layout";
+import { MIN_FREE_SIZE } from "./frame-rules";
 
 /*
  * Where the camera goes when an entity is focused: how far away it stands
@@ -37,7 +38,8 @@ export function cameraBasis(direction: Vec3): RingBasis {
  * all of it to show in the free area. The sphere's outline spans
  * asin(radius / distance) from the view's centre, which must fit within
  * half the field of view across the free area's narrower side.
- * `viewportHeight` is the canvas height in px.
+ * `viewportHeight` is the canvas height in px. Sizes under MIN_FREE_SIZE
+ * count as MIN_FREE_SIZE, so a hidden or squeezed view stays finite.
  */
 export function focusFrameDistance(
   radius: number,
@@ -46,7 +48,9 @@ export function focusFrameDistance(
   viewportHeight: number,
 ): number {
   const tanHalf = Math.tan(((fovDegrees / 2) * Math.PI) / 180);
-  const narrower = Math.min(free.width, free.height) / viewportHeight;
+  const narrower =
+    Math.max(Math.min(free.width, free.height), MIN_FREE_SIZE) /
+    Math.max(viewportHeight, MIN_FREE_SIZE);
   return radius / Math.sin(Math.atan(tanHalf * narrower));
 }
 

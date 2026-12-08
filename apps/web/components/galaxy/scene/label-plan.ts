@@ -3,6 +3,8 @@ import {
   placeLabels,
   type LabelBox,
 } from "@/lib/galaxy/labels";
+import type { FocusArrangement } from "@/lib/galaxy/layout";
+import type { GalaxyModel } from "@/lib/galaxy/model";
 import { NODE_EXTENT, RING_EXTENT } from "./node-art";
 
 /*
@@ -74,8 +76,6 @@ export function labelCorner(
  */
 export interface EntityLabelCandidate extends ScreenIcon {
   id: string;
-  /** The node's centre's normalised device depth: larger is farther from the camera. */
-  depth: number;
   width: number;
   height: number;
   outward: "left" | "right" | null;
@@ -92,11 +92,6 @@ export interface EdgeLabelCandidate {
 
 export interface LabelPlanInput {
   entities: EntityLabelCandidate[];
-  /**
-   * The focused entity. A node whose centre is inside the focus's icon and
-   * farther from the camera is hidden behind it, so its label is not shown.
-   */
-  focusId: string | null;
   /**
    * Entity ids in the order their labels claim space (orderLabelCandidates).
    * It orders the relationship labels too, by their other ends; an entity
@@ -132,8 +127,7 @@ export interface LabelPlan {
 }
 
 /**
- * Leaves out the labels of nodes hidden behind the focus's icon. Then keeps
- * each entity label, in rank order, below its node, else above it,
+ * Keeps each entity label, in rank order, below its node, else above it,
  * else (for the focus's connections) beside it away from the focus, wherever
  * it covers no icon and no better-ranked label. Then each relationship
  * label, in its other end's rank order, takes the first stop along its line
@@ -162,23 +156,10 @@ export function planLabels(input: LabelPlanInput): LabelPlan {
       }),
     );
   }
-  const focus = input.entities.find((label) => label.id === input.focusId);
-  const hidden = new Set(
-    focus === undefined
-      ? []
-      : input.entities
-          .filter(
-            (label) =>
-              label !== focus &&
-              label.depth > focus.depth &&
-              Math.hypot(label.x - focus.x, label.y - focus.y) < focus.radius,
-          )
-          .map((label) => label.id),
-  );
   const ordered: LabelBox[] = [];
   for (const id of input.ranked) {
     const boxes = boxesOf.get(id);
-    if (boxes && !hidden.has(id)) ordered.push(boxes[0]!);
+    if (boxes) ordered.push(boxes[0]!);
   }
   const kept = placeLabels(ordered, input.viewport, input.icons, (box) =>
     boxesOf.get(box.id)!.slice(1),
@@ -207,6 +188,40 @@ export function planLabels(input: LabelPlanInput): LabelPlan {
     edges.push({ otherId: edge.otherId, ...spot });
   }
   return { entities, edges };
+}
+
+/**
+ * What the nodes' places and opacities depend on. When any of it changes,
+ * nodes ease to new places for a while, so labels are placed again until
+ * they settle.
+ */
+export interface NodePlacementKey {
+  model: GalaxyModel | null;
+  visibleIds: Set<string> | null;
+  matchIds: Set<string> | null;
+  focusId: string | null;
+  hoveredId: string | null;
+  yearStep: number;
+  arrangement: FocusArrangement;
+  /** SceneRuntime.basisVersion: the focus shells or disc were reoriented. */
+  basisVersion: number;
+}
+
+/** Whether anything the nodes' places depend on differs between the two keys. */
+export function nodesMoving(
+  previous: NodePlacementKey,
+  next: NodePlacementKey,
+): boolean {
+  return (
+    previous.model !== next.model ||
+    previous.visibleIds !== next.visibleIds ||
+    previous.matchIds !== next.matchIds ||
+    previous.focusId !== next.focusId ||
+    previous.hoveredId !== next.hoveredId ||
+    previous.yearStep !== next.yearStep ||
+    previous.arrangement !== next.arrangement ||
+    previous.basisVersion !== next.basisVersion
+  );
 }
 
 /** The slider year rounded to the slider's small step, so placement reruns once per step. */
