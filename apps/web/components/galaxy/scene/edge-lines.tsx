@@ -19,6 +19,9 @@ import {
   EASE,
   easeFactor,
   edgeOpacityTarget,
+  HIDDEN_LINE_OPACITY as HIDDEN_OPACITY,
+  linePickable,
+  pointedLineOpacityTarget,
 } from "./frame-rules";
 import type { LineRuntime, SceneRuntime } from "./scene-runtime";
 
@@ -46,9 +49,6 @@ interface Pair {
 /** A fat line object as drei's Line creates it (Line2, or LineSegments2 with `segments`). */
 type FatLine = ComponentRef<typeof Line>;
 
-const HIDDEN_OPACITY = 0.005;
-// A hovered line is drawn like the focus's lines.
-const HOVERED_LINE_OPACITY = 0.95;
 // Highlight lines at least this opaque are drawn fully opaque.
 const SOLID_OPACITY = 0.9;
 // drei's Line builds its geometry from these once; the frame loop then
@@ -228,7 +228,7 @@ export function EdgeLines(props: EdgeLinesProps) {
         matchIds === null || (matchIds.has(pair.a) && matchIds.has(pair.b));
       const pointed = pair.key === pointedLine;
       const want = pointed
-        ? HOVERED_LINE_OPACITY
+        ? pointedLineOpacityTarget(active)
         : edgeOpacityTarget(
             active,
             focus !== null,
@@ -241,12 +241,11 @@ export function EdgeLines(props: EdgeLinesProps) {
       // A line to a node faded for covering the focus dims with it, unless
       // the pointer is on the line.
       const op = pointed ? opacity[i]! : opacity[i]! * Math.min(a.fade, b.fade);
-      // The focus's lines stay pickable at any year, so its inactive
-      // connections on the outer ring can be read too.
-      line.pickable =
-        a.sprite.visible &&
-        b.sprite.visible &&
-        (mine || opacity[i]! > HIDDEN_OPACITY);
+      line.pickable = linePickable(
+        opacity[i]!,
+        a.sprite.visible,
+        b.sprite.visible,
+      );
 
       const pa = a.sprite.position;
       const pb = b.sprite.position;

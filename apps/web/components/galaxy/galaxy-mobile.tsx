@@ -68,9 +68,10 @@ export interface GalaxyMobileProps {
 /**
  * The phone layout: the map controls and the timeline at the top, the map
  * behind everything, the legend above the dock, and a dock at the bottom
- * with Browse and Details. The browser and the details open in a drawer that rises from the
- * dock. The reader swipes it between part way and full height, or down to
- * close it. At full height the drawer ends below the timeline.
+ * with Browse and Details. The browser and the details open in a drawer
+ * that rises from the dock. The reader swipes it between part way and full
+ * height, or down to close it. At full height the drawer ends below the
+ * timeline.
  */
 export function GalaxyMobile({
   state,

@@ -496,7 +496,38 @@ describe("GalaxyView", () => {
         screen.getByRole("toolbar", { name: "Map controls" }),
       ).toBeInTheDocument();
       expect(exitFullscreen).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("full screen"),
+        expect.any(TypeError),
+      );
       warn.mockRestore();
+    });
+
+    it("leaves the browser's full screen when F is pressed again before the browser enters it", async () => {
+      let grant = () => {};
+      requestFullscreen.mockImplementationOnce(function (this: Element) {
+        return new Promise<void>((resolve) => {
+          grant = () => {
+            void enterFullScreen(this);
+            resolve();
+          };
+        });
+      });
+      render(<GalaxyView {...props} />);
+      await screen.findByTestId("galaxy-scene");
+
+      fireEvent.keyDown(document.body, { key: "f" });
+      fireEvent.keyDown(document.body, { key: "f" });
+      expect(
+        screen.getByRole("toolbar", { name: "Map controls" }),
+      ).toBeInTheDocument();
+      await act(async () => grant());
+
+      expect(exitFullscreen).toHaveBeenCalledTimes(1);
+      expect(fullscreenElement).toBeNull();
+      expect(
+        screen.getByRole("toolbar", { name: "Map controls" }),
+      ).toBeInTheDocument();
     });
   });
 

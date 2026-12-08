@@ -36,10 +36,7 @@ export interface LineRuntime {
   key: string;
   a: string;
   b: string;
-  /**
-   * The line is drawn, however faintly, or belongs to the focus, so the
-   * pointer can hover and pick it.
-   */
+  /** The line is drawn, however faintly, so the pointer can hover and pick it (linePickable). */
   pickable: boolean;
 }
 

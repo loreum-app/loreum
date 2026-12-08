@@ -116,6 +116,28 @@ export function edgeOpacityTarget(
   return want;
 }
 
+/** The opacity the line under the pointer eases toward: the focus's 0.95 while a relationship on it holds, and hidden otherwise. */
+export function pointedLineOpacityTarget(active: boolean): number {
+  return active ? 0.95 : 0;
+}
+
+/** Below this opacity a line isn't drawn. */
+export const HIDDEN_LINE_OPACITY = 0.005;
+
+/**
+ * Whether the pointer can hover or pick a line: both its ends are drawn and
+ * so is the line, at its eased opacity before the occluder fade. A line that
+ * isn't drawn, such as one whose relationships don't hold at the slider
+ * year, never responds.
+ */
+export function linePickable(
+  opacity: number,
+  aVisible: boolean,
+  bVisible: boolean,
+): boolean {
+  return aVisible && bVisible && opacity > HIDDEN_LINE_OPACITY;
+}
+
 /** Cubic ease-out for camera flights, from 0 at the start to 1 on arrival. */
 export function flightEase(t: number): number {
   return 1 - Math.pow(1 - t, 3);
@@ -160,6 +182,9 @@ export function viewOffsetTarget(
   out.y = (free.top + free.bottom) / 2 - height / 2;
 }
 
+// Scratch for curvePoint's control point, so drawing allocates nothing.
+const control = new Float32Array(3);
+
 /** Straight segments each relationship curve is drawn and picked with. */
 export const CURVE_SEGMENTS = 12;
 
@@ -181,6 +206,34 @@ export function curvePoint(
   out: Float32Array,
   offset: number,
 ): void {
+  curveControlPoint(ax, ay, az, bx, by, bz, control, 0);
+  const cx = control[0]!;
+  const cy = control[1]!;
+  const cz = control[2]!;
+  const u = 1 - k;
+  const a = u * u;
+  const c = 2 * u * k;
+  const b = k * k;
+  out[offset] = a * ax + c * cx + b * bx;
+  out[offset + 1] = a * ay + c * cy + b * by;
+  out[offset + 2] = a * az + c * cz + b * bz;
+}
+
+/**
+ * The control point of the curve from a to b (see curvePoint), written to
+ * out[offset..offset + 2]. The curve lies inside the triangle of a, b, and
+ * this point.
+ */
+export function curveControlPoint(
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  out: Float32Array,
+  offset: number,
+): void {
   const mx = (ax + bx) / 2;
   const my = (ay + by) / 2;
   const mz = (az + bz) / 2;
@@ -189,16 +242,43 @@ export function curvePoint(
     midLength === 0
       ? 0
       : (Math.hypot(bx - ax, by - ay, bz - az) * 0.18 + 4) / midLength;
-  const cx = mx + mx * push;
-  const cy = my + my * push;
-  const cz = mz + mz * push;
-  const u = 1 - k;
-  const a = u * u;
-  const c = 2 * u * k;
-  const b = k * k;
-  out[offset] = a * ax + c * cx + b * bx;
-  out[offset + 1] = a * ay + c * cy + b * by;
-  out[offset + 2] = a * az + c * cz + b * bz;
+  out[offset] = mx + mx * push;
+  out[offset + 1] = my + my * push;
+  out[offset + 2] = mz + mz * push;
+}
+
+/**
+ * A cheap test before a line's curve is sampled: false when the pointer is
+ * outside the box around the curve's start, control point, and end on screen
+ * (`hull`: x, y pairs in px), padded by `reach`. A curve stays inside the
+ * projection of that triangle, so a rejected line is never in reach. A point
+ * behind the camera (NaN x) leaves the box unknown, so the line is kept.
+ */
+export function lineMayBeInReach(
+  x: number,
+  y: number,
+  hull: Float32Array,
+  reach: number,
+): boolean {
+  let left = Infinity;
+  let right = -Infinity;
+  let top = Infinity;
+  let bottom = -Infinity;
+  for (let i = 0; i + 1 < hull.length; i += 2) {
+    const px = hull[i]!;
+    const py = hull[i + 1]!;
+    if (Number.isNaN(px)) return true;
+    left = Math.min(left, px);
+    right = Math.max(right, px);
+    top = Math.min(top, py);
+    bottom = Math.max(bottom, py);
+  }
+  return (
+    x >= left - reach &&
+    x <= right + reach &&
+    y >= top - reach &&
+    y <= bottom + reach
+  );
 }
 
 /** A node as the picker sees it: its centre and drawn radius on screen, in px. */

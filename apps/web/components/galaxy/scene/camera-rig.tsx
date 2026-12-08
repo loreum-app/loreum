@@ -19,6 +19,7 @@ import {
   leastOccludedDirection,
 } from "./focus-view";
 import {
+  curveControlPoint,
   curvePoint,
   CURVE_SEGMENTS,
   EASE,
@@ -27,6 +28,7 @@ import {
   flightEase,
   frameDistance,
   isTap,
+  lineMayBeInReach,
   lineReach,
   nodeBaseSize,
   pickPointerTarget,
@@ -256,6 +258,7 @@ export function CameraRig(props: CameraRigProps) {
     const candidates: PickCandidate[] = [];
     const lineCandidates: LineCandidate[] = [];
     const curve = new Float32Array(3);
+    const hull = new Float32Array(6);
     const centre = new Vector3();
     const rim = new Vector3();
     const right = new Vector3();
@@ -296,12 +299,31 @@ export function CameraRig(props: CameraRigProps) {
         );
         count++;
       }
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      const reach = lineReach(event.pointerType);
+      // Projects a point to hull[at], with a NaN x behind the camera.
+      const projectTo = (out: Float32Array, at: number) => {
+        centre.project(camera);
+        const behind = centre.z < -1 || centre.z > 1;
+        out[at] = behind ? Number.NaN : toScreenX(centre.x);
+        out[at + 1] = toScreenY(centre.y);
+      };
       let lineCount = 0;
       for (const line of runtime.lines) {
         if (!line.pickable) continue;
         const a = runtime.nodes.get(line.a)?.sprite.position;
         const b = runtime.nodes.get(line.b)?.sprite.position;
         if (!a || !b) continue;
+        // Three projections rule out most lines before the curve's 13.
+        centre.copy(a);
+        projectTo(hull, 0);
+        curveControlPoint(a.x, a.y, a.z, b.x, b.y, b.z, curve, 0);
+        centre.set(curve[0]!, curve[1]!, curve[2]!);
+        projectTo(hull, 2);
+        centre.copy(b);
+        projectTo(hull, 4);
+        if (!lineMayBeInReach(x, y, hull, reach)) continue;
         const candidate = (lineCandidates[lineCount] ??= {
           key: line.key,
           points: new Float32Array((CURVE_SEGMENTS + 1) * 2),
@@ -319,21 +341,19 @@ export function CameraRig(props: CameraRigProps) {
             curve,
             0,
           );
-          centre.set(curve[0]!, curve[1]!, curve[2]!).project(camera);
-          const behind = centre.z < -1 || centre.z > 1;
-          candidate.points[s * 2] = behind ? Number.NaN : toScreenX(centre.x);
-          candidate.points[s * 2 + 1] = toScreenY(centre.y);
+          centre.set(curve[0]!, curve[1]!, curve[2]!);
+          projectTo(candidate.points, s * 2);
         }
         lineCount++;
       }
       return pickPointerTarget(
-        event.clientX - rect.left,
-        event.clientY - rect.top,
+        x,
+        y,
         candidates,
         count,
         lineCandidates,
         lineCount,
-        lineReach(event.pointerType),
+        reach,
       );
     };
     const setHovered = (target: PointerTarget) => {

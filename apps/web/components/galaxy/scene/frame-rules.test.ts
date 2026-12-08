@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  curveControlPoint,
   curvePoint,
   easeFactor,
   edgeOpacityTarget,
@@ -10,9 +11,12 @@ import {
   nodeOpacityTarget,
   nodeScale,
   occluderFade,
+  lineMayBeInReach,
+  linePickable,
   lineReach,
   pickNearest,
   pickPointerTarget,
+  pointedLineOpacityTarget,
   type LineCandidate,
   type PickCandidate,
   viewOffsetTarget,
@@ -144,6 +148,36 @@ describe("edgeOpacityTarget", () => {
   });
 });
 
+describe("pointedLineOpacityTarget", () => {
+  it("draws the line under the pointer like the focus's lines while its relationship holds", () => {
+    expect(pointedLineOpacityTarget(true)).toBe(0.95);
+  });
+
+  it("keeps a line whose relationships don't hold at the slider year hidden under the pointer", () => {
+    expect(pointedLineOpacityTarget(false)).toBe(0);
+  });
+});
+
+describe("linePickable", () => {
+  it("lets the pointer pick a drawn line, however faint", () => {
+    expect(linePickable(0.05 * 0.15, true, true)).toBe(true);
+  });
+
+  it("never lets the pointer pick a line that isn't drawn, such as an inactive one", () => {
+    expect([
+      linePickable(0, true, true),
+      linePickable(0.004, true, true),
+    ]).toEqual([false, false]);
+  });
+
+  it("needs both ends drawn", () => {
+    expect([
+      linePickable(0.9, false, true),
+      linePickable(0.9, true, false),
+    ]).toEqual([false, false]);
+  });
+});
+
 describe("easing", () => {
   it("covers the same share of a gap in one second whatever the frame rate", () => {
     const remaining = (fps: number) => {
@@ -215,6 +249,40 @@ describe("curvePoint", () => {
     const out = new Float32Array(3);
     curvePoint(-50, 0, 0, 50, 0, 0, 0.5, out, 0);
     expect([...out]).toEqual([0, 0, 0]);
+  });
+});
+
+describe("curveControlPoint", () => {
+  it("pushes the midpoint away from the galaxy centre by 18% of the distance plus 4", () => {
+    const out = new Float32Array(3);
+    curveControlPoint(0, 0, 0, 100, 0, 0, out, 0);
+    expect([...out]).toEqual([72, 0, 0]);
+  });
+});
+
+describe("lineMayBeInReach", () => {
+  // A curve's screen points: start, control point, end.
+  const hull = Float32Array.from([0, 0, 100, -40, 200, 0]);
+
+  it("keeps a pointer inside the box around the curve's three points, padded by the reach", () => {
+    expect([
+      lineMayBeInReach(100, -20, hull, 8),
+      lineMayBeInReach(-8, 0, hull, 8),
+      lineMayBeInReach(100, 8, hull, 8),
+    ]).toEqual([true, true, true]);
+  });
+
+  it("rejects a pointer outside that box", () => {
+    expect([
+      lineMayBeInReach(-9, 0, hull, 8),
+      lineMayBeInReach(100, 9, hull, 8),
+      lineMayBeInReach(100, -49, hull, 8),
+    ]).toEqual([false, false, false]);
+  });
+
+  it("keeps a line with a point behind the camera, whose box isn't known", () => {
+    const behind = Float32Array.from([0, 0, Number.NaN, 0, 200, 0]);
+    expect(lineMayBeInReach(100, 500, behind, 8)).toBe(true);
   });
 });
 

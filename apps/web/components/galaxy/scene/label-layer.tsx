@@ -690,20 +690,24 @@ function place(
   // only needs both ends drawn.
   const pointedEnds =
     hoverLine === null ? undefined : model.pairs.get(hoverLine)?.[0];
+  // Only what holds at the slider year, as the focus's labels read.
+  const pointedText =
+    hoverLine === null
+      ? ""
+      : lineRelationships(model, hoverLine, focusId, { at: year })
+          .map((relationship) => relationship.text)
+          .join(" · ");
   lineLabel.a = null;
   lineLabel.b = null;
   if (
-    hoverLine !== null &&
     pointedEnds &&
+    pointedText !== "" &&
     nodes.get(pointedEnds.sourceEntityId)?.sprite.visible &&
     nodes.get(pointedEnds.targetEntityId)?.sprite.visible
   ) {
-    const text = lineRelationships(model, hoverLine, focusId)
-      .map((relationship) => relationship.text)
-      .join(" · ");
     lineLabel.a = pointedEnds.sourceEntityId;
     lineLabel.b = pointedEnds.targetEntityId;
-    if (prepare(lineLabel, text, "relationship", scene, sizes)) {
+    if (prepare(lineLabel, pointedText, "relationship", scene, sizes)) {
       toMeasure.push(lineLabel);
     }
   }

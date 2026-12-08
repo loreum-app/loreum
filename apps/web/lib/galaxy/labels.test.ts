@@ -235,6 +235,18 @@ describe("lineRelationships", () => {
     );
   });
 
+  it("keeps only the relationships that hold at the given year", () => {
+    expect(
+      lineRelationships(model, pairKey("anakin", "luke"), "luke", { at: 0 }),
+    ).toEqual([{ id: "r1", text: "Son of Anakin Skywalker" }]);
+    expect(
+      lineRelationships(model, pairKey("anakin", "luke"), "luke", { at: 3.5 }),
+    ).toEqual([
+      { id: "r1", text: "Son of Anakin Skywalker" },
+      { id: "r5", text: "Confronted Anakin Skywalker" },
+    ]);
+  });
+
   it("has nothing for a pair with no relationships", () => {
     expect(lineRelationships(model, pairKey("padme", "rebels"), null)).toEqual(
       [],

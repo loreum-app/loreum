@@ -374,12 +374,19 @@ export function GalaxyStage({
     }
   }, [state.fullScreen]);
 
-  // Leaving the browser's full screen any other way (Esc, or the browser's
-  // own control) brings the controls back.
+  // The state follows the browser. Leaving its full screen any other way
+  // (Esc, or the browser's own control) brings the controls back. A request
+  // the browser grants after the map has already left full screen, such as
+  // when F is pressed twice quickly, is undone.
   useEffect(() => {
     const onChange = () => {
-      if (document.fullscreenElement !== container.current) {
+      const element = container.current;
+      if (document.fullscreenElement !== element) {
         dispatch({ type: "exitFullScreen" });
+      } else if (element !== null && !latest.current.state.fullScreen) {
+        document.exitFullscreen().catch((error: unknown) => {
+          console.warn("The browser didn't leave full screen:", error);
+        });
       }
     };
     document.addEventListener("fullscreenchange", onChange);
