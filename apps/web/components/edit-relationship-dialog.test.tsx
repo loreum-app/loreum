@@ -5,6 +5,7 @@ import { api, ApiError } from "@/lib/api";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import {
+  labelField,
   labelValue,
   searchLabel,
   typeLabel,
@@ -35,6 +36,13 @@ const MENTOR: Relationship = {
   targetAge: null,
   sourceEntity: { id: "e-1", name: "Mara", slug: "mara", type: "CHARACTER" },
   targetEntity: { id: "e-2", name: "Ilse", slug: "ilse", type: "CHARACTER" },
+};
+
+/** The same mentorship with a label on each side. */
+const MENTORSHIP: Relationship = {
+  ...MENTOR,
+  label: "Mentor of",
+  targetLabel: "Mentored by",
 };
 
 /** A custom calendar that writes years before zero as BBY. */
@@ -181,13 +189,15 @@ describe("EditRelationshipDialog", () => {
   });
 
   it("closes after saving without asking", async () => {
-    mockApi(() => Promise.resolve({ ...MENTOR, label: "Rival of" }));
-    const { onOpenChange, onUpdated } = renderDialog();
+    mockApi(() => Promise.resolve({ ...MENTORSHIP, label: "Rival of" }));
+    const { onOpenChange, onUpdated } = renderDialog(MENTORSHIP);
     typeLabel("Label", "Rival of");
 
     await save();
 
-    expect(onUpdated.mock.calls).toEqual([[{ ...MENTOR, label: "Rival of" }]]);
+    expect(onUpdated.mock.calls).toEqual([
+      [{ ...MENTORSHIP, label: "Rival of" }],
+    ]);
     expect(onOpenChange.mock.calls).toEqual([[false]]);
     expect(
       screen.queryByRole("dialog", { name: "Discard changes?" }),
@@ -234,12 +244,18 @@ describe("EditRelationshipDialog", () => {
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
-  it("renaming a relationship whose labels matched renames the other side too", async () => {
+  it("opens a relationship whose labels match with Same label both ways checked, and renaming saves the new label on both sides", async () => {
     renderDialog({
       ...MENTOR,
       label: "Allied with",
       targetLabel: "Allied with",
     });
+    expect(
+      screen.getByRole("checkbox", { name: "Same label both ways" }),
+    ).toBeChecked();
+    expect(
+      screen.queryByRole("button", { name: "Other side's label" }),
+    ).not.toBeInTheDocument();
 
     typeLabel("Label", "Sworn to");
     await save();
@@ -250,13 +266,13 @@ describe("EditRelationshipDialog", () => {
   });
 
   it("a pair word typed in the label search but not used sends nothing on save", async () => {
-    const { onOpenChange } = renderDialog();
+    const { onOpenChange } = renderDialog(MENTORSHIP);
 
-    searchLabel("Label", "Mentor of");
+    searchLabel("Label", "Father of");
     await save();
 
     expect(patchBodies()).toEqual([]);
-    expect(labelValue("Other side's label")).toBe("");
+    expect(labelValue("Other side's label")).toBe("Mentored by");
     expect(onOpenChange.mock.calls).toEqual([[false]]);
   });
 
@@ -274,13 +290,33 @@ describe("EditRelationshipDialog", () => {
     expect(patchBodies()).toEqual([]);
   });
 
-  it("renaming a one-way relationship sends only the label", async () => {
+  it("opens an older relationship with only the source's label with the other side empty and required, and won't save until it is filled", async () => {
     renderDialog();
+    expect(labelValue("Other side's label")).toBe("");
+    expect(labelField("Other side's label")).toHaveAccessibleDescription(
+      "How Ilse relates to Mara. Required.",
+    );
 
     typeLabel("Label", "Rival of");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    typeLabel("Other side's label", "Rivaled by");
     await save();
 
-    expect(patchBodies()).toEqual([{ label: "Rival of" }]);
+    expect(patchBodies()).toEqual([
+      { label: "Rival of", targetLabel: "Rivaled by" },
+    ]);
+  });
+
+  it("checking Same label both ways on an older relationship saves its label on the other side", async () => {
+    renderDialog();
+
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Same label both ways" }),
+    );
+    await save();
+
+    expect(patchBodies()).toEqual([{ targetLabel: "Mentor" }]);
   });
 
   it("renaming a relationship whose end lost its event sends only the label, so the end keeps its marker", async () => {

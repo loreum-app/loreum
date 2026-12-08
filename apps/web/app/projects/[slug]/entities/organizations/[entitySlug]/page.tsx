@@ -238,6 +238,7 @@ export default function OrganizationDetailPage() {
   const isMembership = (rel: { kind: string }) => rel.kind === "membership";
   const memberships = entity.targetRelationships.filter(isMembership);
   const members = sideRows({
+    name: entity.name,
     sourceRelationships: [],
     targetRelationships: memberships,
   }).sort(compareByStart);
@@ -491,6 +492,7 @@ export default function OrganizationDetailPage() {
       </WorkspaceSection>
 
       <RelationshipsSection
+        entityName={entity.name}
         sourceRelationships={entity.sourceRelationships}
         targetRelationships={entity.targetRelationships.filter(
           (rel) => !isMembership(rel),

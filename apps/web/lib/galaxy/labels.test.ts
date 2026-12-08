@@ -212,4 +212,11 @@ describe("pairLabelText", () => {
     expect(pairLabelText(model, "luke", "anakin", 0)).toBe("Son of");
     expect(pairLabelText(model, "luke", "padme", 0)).toBeNull();
   });
+
+  it("reads a relationship saved with only the source's label from source to target when the focus is its target", () => {
+    expect([
+      pairLabelText(model, "luke", "tatooine", -1),
+      pairLabelText(model, "tatooine", "luke", -1),
+    ]).toEqual(["Raised on", "Luke Skywalker → Raised on → Tatooine"]);
+  });
 });

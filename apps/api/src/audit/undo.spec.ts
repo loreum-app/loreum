@@ -169,6 +169,7 @@ describe("Undo from the change history (integration)", () => {
         sourceEntitySlug: mira.slug,
         targetEntitySlug: kael.slug,
         label: "mentor of",
+        targetLabel: "mentored by",
       }).expect(201);
       const membership = await call("post", `/entities/${guild.slug}/members`, {
         characterSlug: mira.slug,
@@ -249,6 +250,7 @@ describe("Undo from the change history (integration)", () => {
         sourceEntitySlug: mira.slug,
         targetEntitySlug: kael.slug,
         label: "mentor of",
+        targetLabel: "mentored by",
       }).expect(201);
       await call("delete", `/entities/${mira.slug}`).expect(204);
       const miraDeletion = await latestEntry("Entity", mira.id);
@@ -271,6 +273,7 @@ describe("Undo from the change history (integration)", () => {
         sourceEntitySlug: kael.slug,
         targetEntitySlug: mira.slug,
         label: "rival of",
+        targetLabel: "rival of",
       }).expect(201);
       const creation = (
         await call(
@@ -407,6 +410,7 @@ describe("Undo from the change history (integration)", () => {
         sourceEntitySlug: mira.slug,
         targetEntitySlug: kael.slug,
         label: "mentor of",
+        targetLabel: "mentored by",
         metadata: { since: "the war" },
       }).expect(201);
       await call("delete", `/relationships/${rel.body.id}`).expect(204);
@@ -420,11 +424,13 @@ describe("Undo from the change history (integration)", () => {
       ).expect(200);
       expect({
         label: restored.body.label,
+        targetLabel: restored.body.targetLabel,
         metadata: restored.body.metadata,
         source: restored.body.sourceEntity.slug,
         target: restored.body.targetEntity.slug,
       }).toEqual({
         label: "mentor of",
+        targetLabel: "mentored by",
         metadata: { since: "the war" },
         source: "mira",
         target: "kael",

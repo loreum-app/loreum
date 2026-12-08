@@ -19,7 +19,7 @@ export interface RelationshipFromSide {
   id: string;
   kind: RelationshipKind;
   direction: "outgoing" | "incoming";
-  /** This entity's side; null for the target side of a one-way relationship. */
+  /** This entity's side; null for the target side of an older relationship saved with only the source's label. */
   label: string | null;
   otherSideLabel: string | null;
   /** Deprecated: label and otherSideLabel match ignoring case. */
@@ -44,18 +44,12 @@ export function relationshipFromSide(
   other: OtherEntity,
 ): RelationshipFromSide {
   const age = side === "source" ? rel.sourceAge : rel.targetAge;
-  // A one-way relationship has one label, written from the source side; the
-  // target side has none of its own.
-  const labelOn = (from: "source" | "target"): string | null => {
-    const { text, oneWay } = sideLabel(rel, from);
-    return oneWay && from === "target" ? null : text;
-  };
   return {
     id: rel.id,
     kind: rel.kind,
     direction: side === "source" ? "outgoing" : "incoming",
-    label: labelOn(side),
-    otherSideLabel: labelOn(side === "source" ? "target" : "source"),
+    label: sideLabel(rel, side),
+    otherSideLabel: sideLabel(rel, side === "source" ? "target" : "source"),
     bidirectional: rel.bidirectional,
     description: rel.description,
     start: rel.start,
@@ -82,16 +76,20 @@ function boundText(bound: RelationshipBound): string | null {
 }
 
 /**
- * One line of a document's relationship list: "Son of Anakin Skywalker, from
- * Birth of Luke (19 BBY), under a year old". The target side of a one-way
- * relationship reads "Leia Organa: Sister of", since its label is written
- * from the other side.
+ * One line of a document's relationship list, read from the side of the
+ * entity named `entityName`: "Son of Anakin Skywalker, from Birth of Luke
+ * (19 BBY), under a year old". When this side has no label of its own (an
+ * older relationship saved with only the source's label), the line reads
+ * from source to target: "Leia Organa → Sister of → Luke Skywalker".
  */
-export function relationshipLine(rel: RelationshipFromSide): string {
+export function relationshipLine(
+  rel: RelationshipFromSide,
+  entityName: string,
+): string {
   const head =
     rel.label !== null
       ? `${rel.label} ${rel.other.name}`
-      : `${rel.other.name}: ${rel.otherSideLabel}`;
+      : `${rel.other.name} → ${rel.otherSideLabel} → ${entityName}`;
   const from = rel.start && boundText(rel.start);
   return `- ${head}${from ? `, from ${from}` : ""}${rel.ageText ? `, ${rel.ageText}` : ""}`;
 }

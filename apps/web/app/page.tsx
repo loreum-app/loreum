@@ -31,7 +31,7 @@ const features = [
     title: "Every alliance, rivalry, and blood tie, mapped.",
     body: "Relationships are records of their own, with a label, a direction, and a description. Loreum draws them as a 3D map with a timeline you can scrub, so you see who is connected to whom, and when, before your readers do.",
     points: [
-      "Labelled one-way or two-way relationships between any entities",
+      "Relationships between any entities, with a label for each side",
       "Focus an entity to see its connections, then connect it to another",
       "The same map on your public wiki, read-only for readers",
     ],

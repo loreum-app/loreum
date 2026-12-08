@@ -84,6 +84,7 @@ export function buildGalaxyModel(payload: GalaxyPayload): GalaxyModel {
     rowsOf.set(
       entity.id,
       sideRows({
+        name: entity.name,
         sourceRelationships: rels
           .filter((r) => r.sourceEntityId === entity.id)
           .map((r) => ({

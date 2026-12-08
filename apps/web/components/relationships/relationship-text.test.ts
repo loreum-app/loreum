@@ -68,6 +68,7 @@ function row(fields: Partial<SideRow> & Pick<SideRow, "label">): SideRow {
     kind: "general",
     oneWay: false,
     other: luke,
+    entityName: "Anakin Skywalker",
     description: null,
     start: null,
     end: null,
@@ -92,7 +93,7 @@ describe("relationshipSentence", () => {
     ).toBe("Father of Luke Skywalker, from 19 BBY, age 22");
   });
 
-  it("names the other entity first for an incoming one-way relationship", () => {
+  it("reads a relationship this entity has no label on from source to target", () => {
     expect(
       relationshipSentence(
         row({
@@ -100,11 +101,12 @@ describe("relationshipSentence", () => {
           label: "Father of",
           oneWay: true,
           other: anakin,
+          entityName: "Luke Skywalker",
           start: dateBound("19 BBY", -19),
           period: { start: -19, end: null },
         }),
       ),
-    ).toBe("Anakin Skywalker: Father of, from 19 BBY");
+    ).toBe("Anakin Skywalker → Father of → Luke Skywalker, from 19 BBY");
   });
 
   it("gives a membership's end and the member's age on the member's page", () => {
@@ -183,6 +185,7 @@ describe("sideRows", () => {
     const guardian = relationship({ id: "guardian", label: "Guardian of" });
 
     const rows = sideRows({
+      name: "Anakin Skywalker",
       sourceRelationships: [{ ...fatherhood, targetEntity: luke }],
       targetRelationships: [
         { ...siblings, sourceEntity: luke },
@@ -198,6 +201,7 @@ describe("sideRows", () => {
         label: "Father of",
         oneWay: false,
         other: luke,
+        entityName: "Anakin Skywalker",
         description: null,
         start: dateBound("19 BBY", -19),
         end: null,
@@ -211,6 +215,7 @@ describe("sideRows", () => {
         label: "Sister of",
         oneWay: false,
         other: luke,
+        entityName: "Anakin Skywalker",
         description: "Twins",
         start: null,
         end: null,
@@ -224,6 +229,7 @@ describe("sideRows", () => {
         label: "Guardian of",
         oneWay: true,
         other: leia,
+        entityName: "Anakin Skywalker",
         description: null,
         start: null,
         end: null,
@@ -238,6 +244,7 @@ describe("sideRows", () => {
 
     expect(
       sideRows({
+        name: "Anakin Skywalker",
         sourceRelationships: [{ ...reflection, targetEntity: anakin }],
         targetRelationships: [{ ...reflection, sourceEntity: anakin }],
       }),
@@ -249,12 +256,36 @@ describe("sideRows", () => {
         label: "Rival of",
         oneWay: false,
         other: anakin,
+        entityName: "Anakin Skywalker",
         description: null,
         start: null,
         end: null,
         period: { start: null, end: null },
         age: null,
       },
+    ]);
+  });
+
+  it("reads a relationship saved with only the source's label normally from the source and from source to target on the target's side", () => {
+    const guardian = relationship({ id: "guardian", label: "Guardian of" });
+
+    const fromSource = sideRows({
+      name: "Anakin Skywalker",
+      sourceRelationships: [{ ...guardian, targetEntity: luke }],
+      targetRelationships: [],
+    });
+    const fromTarget = sideRows({
+      name: "Luke Skywalker",
+      sourceRelationships: [],
+      targetRelationships: [{ ...guardian, sourceEntity: anakin }],
+    });
+
+    expect([
+      fromSource.map((r) => [r.oneWay, relationshipSentence(r)]),
+      fromTarget.map((r) => [r.oneWay, relationshipSentence(r)]),
+    ]).toEqual([
+      [[false, "Guardian of Luke Skywalker"]],
+      [[true, "Anakin Skywalker → Guardian of → Luke Skywalker"]],
     ]);
   });
 });

@@ -135,7 +135,13 @@ describe("Galaxy payload (integration)", () => {
       sourceEntitySlug: "luke-skywalker",
       targetEntitySlug: "anakin-skywalker",
       label: "Remembers",
+      targetLabel: "Remembered by",
       start: { eventId: thrawn.id },
+    });
+    // Saved before each side had a label, so the target side has none.
+    await prisma.relationship.update({
+      where: { id: remembers.id },
+      data: { targetLabel: null },
     });
   });
 
@@ -639,7 +645,13 @@ describe("GET /worlds/:slug/galaxy", () => {
       sourceEntitySlug: "luke-skywalker",
       targetEntitySlug: "anakin-skywalker",
       label: "Mourns",
+      targetLabel: "Mourned by",
       start: { eventId: thrawn.id },
+    });
+    // Saved before each side had a label, so the target side has none.
+    await prisma.relationship.update({
+      where: { id: mourns.id },
+      data: { targetLabel: null },
     });
   });
 

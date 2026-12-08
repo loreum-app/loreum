@@ -395,12 +395,45 @@ describe("creating a relationship", () => {
     expect(labelValue("Other side's label")).toBe("Has member");
   });
 
+  it("can't create until the other side has a label, and Same label both ways sends the label on both sides", async () => {
+    mockApi(() => Promise.resolve({ id: "rel-1" }));
+    renderCreate();
+    await screen.findByText("How Rebel Alliance relates to Leia.");
+    typeLabel("Label", "Ally of");
+
+    expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
+    expect(
+      screen.getByText("How Leia relates to Rebel Alliance. Required."),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Same label both ways" }),
+    );
+    await create();
+
+    expect(postBodies()).toEqual([
+      {
+        sourceEntitySlug: "rebel-alliance",
+        targetEntitySlug: "leia",
+        label: "Ally of",
+        targetLabel: "Ally of",
+        kind: "general",
+        description: null,
+        start: null,
+        end: null,
+      },
+    ]);
+  });
+
   it("shows the API's refusal in the dialog", async () => {
     const refusal = "The end can't be before the start.";
     mockApi(() => Promise.reject(new ApiError(400, {}, refusal)));
     const { onCreated } = renderCreate();
     await screen.findByText("How Rebel Alliance relates to Leia.");
     typeLabel("Label", "Ally of");
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Same label both ways" }),
+    );
 
     await create();
 

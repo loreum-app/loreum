@@ -22,12 +22,8 @@ const kindArg = z
 
 // Label lengths are checked by the service, which counts the trimmed text and
 // accepts an unchanged stored label longer than the limit.
-const targetLabelArg = z
-  .string()
-  .nullable()
-  .describe(
-    "The label read from the target side, up to 100 characters, e.g. 'Child of' for 'Parent of'. Null or empty makes the relationship one-way",
-  );
+const TARGET_LABEL_TEXT =
+  "The label read from the target side, up to 100 characters, e.g. 'Child of' for 'Parent of'. Every relationship needs both labels; when it reads the same both ways ('Married to', 'Ally of'), send the label again here";
 
 const MEMBERSHIP_OVERLAP_RULE =
   "Two memberships of the same character and organization can't overlap in time; touching ends are allowed, so a character can leave and rejoin at the same event.";
@@ -42,7 +38,7 @@ export function registerRelationshipTools(
     {
       title: "List relationships",
       description:
-        "Relationships between entities (the knowledge graph edges), optionally only those touching one entity. Each has a label read from the source side ('Parent of'), a targetLabel read from the target side ('Child of', or null for a one-way relationship), a kind (general, or membership for a character in an organization), an optional description, and a period: start and end as an event or a date, null when open, with period giving both as timeline positions. bidirectional is deprecated and true when both labels match.",
+        "Relationships between entities (the knowledge graph edges), optionally only those touching one entity. Each has a label read from the source side ('Parent of'), a targetLabel read from the target side ('Child of'; null on older relationships that were saved with only the source's label), a kind (general, or membership for a character in an organization), an optional description, and a period: start and end as an event or a date, null when open, with period giving both as timeline positions. bidirectional is deprecated and true when both labels match.",
       access: "read",
       input: z.object({
         entitySlug: slugArg("entity")
@@ -57,7 +53,7 @@ export function registerRelationshipTools(
   reg.operation(
     "create_relationship",
     {
-      description: `Connect two existing entities with a labelled relationship (source → target). label is read from the source side and targetLabel from the target side ('Parent of' and 'Child of'); leave targetLabel out for a one-way relationship. start and end give the period the relationship holds for; leave them out for one that holds throughout the story. ${MEMBERSHIP_OVERLAP_RULE} bidirectional is deprecated: true without a targetLabel gives both sides the same label.`,
+      description: `Connect two existing entities with a labelled relationship (source → target). label is read from the source side and targetLabel from the target side ('Parent of' and 'Child of'). Both are required; a relationship that reads the same both ways gets the same text in each. start and end give the period the relationship holds for; leave them out for one that holds throughout the story. ${MEMBERSHIP_OVERLAP_RULE}`,
       input: z.object({
         sourceEntitySlug: slugArg("source entity"),
         targetEntitySlug: slugArg("target entity"),
@@ -68,15 +64,11 @@ export function registerRelationshipTools(
           .describe(
             "The label read from the source side, e.g. 'Mentor of', 'Rules', 'Member of'",
           ),
-        targetLabel: targetLabelArg.optional(),
+        targetLabel: z.string().min(1).describe(TARGET_LABEL_TEXT),
         kind: kindArg.optional(),
         description: z.string().optional(),
         start: periodBound("start", RELATIONSHIP_PERIOD),
         end: periodBound("end", RELATIONSHIP_PERIOD),
-        bidirectional: z
-          .boolean()
-          .optional()
-          .describe("Deprecated; send targetLabel instead"),
         metadata: z
           .record(z.string(), z.unknown())
           .optional()
@@ -94,7 +86,7 @@ export function registerRelationshipTools(
   reg.operation(
     "update_relationship",
     {
-      description: `Change the labels, kind, period, description, or metadata of an existing relationship. Fields you leave out keep their values; null for start or end opens that end. ${MEMBERSHIP_OVERLAP_RULE}`,
+      description: `Change the labels, kind, period, description, or metadata of an existing relationship. Fields you leave out keep their values; null for start or end opens that end. A change to either label must leave both labels set, so on an older relationship whose targetLabel is null, send targetLabel with the new label. ${MEMBERSHIP_OVERLAP_RULE}`,
       input: z.object({
         relationshipId: idArg("relationship"),
         label: z
@@ -104,7 +96,7 @@ export function registerRelationshipTools(
           .describe(
             "The label read from the source side, up to 100 characters",
           ),
-        targetLabel: targetLabelArg.optional(),
+        targetLabel: z.string().min(1).optional().describe(TARGET_LABEL_TEXT),
         kind: kindArg.optional(),
         description: z.string().nullable().optional(),
         start: periodBound("start", RELATIONSHIP_PERIOD),

@@ -24,6 +24,7 @@ import {
 import { ArrowLeftRight, ArrowRight, TriangleAlert } from "lucide-react";
 import { RestoredDraftNote } from "@/components/restored-draft-note";
 import {
+  labelsComplete,
   RelationshipFields,
   relationshipBody,
   type RelationshipDraft,
@@ -168,8 +169,10 @@ function RelationshipForm({
       (field === "start" || field === "end") && draft[field].kind === "date",
   );
   // A date that isn't one shows its problem beside it and blocks saving.
+  // An older relationship with only the source's label can't be saved until
+  // its other side has one too.
   const canSave =
-    draft.label.trim() !== "" &&
+    labelsComplete(draft) &&
     !submitting &&
     (mode !== null || !needsMode) &&
     boundsProblem([draft.start, draft.end]) === null;

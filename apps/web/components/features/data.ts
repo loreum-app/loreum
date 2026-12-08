@@ -93,7 +93,7 @@ export const features: Feature[] = [
     capabilities: [
       {
         title: "Labelled, directional relationships",
-        body: 'Connect any two entities with a label such as "apprentice of" or "sworn enemies", one way or both ways, with a description of the bond.',
+        body: 'Connect any two entities with a label for each side, such as "Master of" and "Apprentice of", or one label both ways, such as "Sworn enemy of", with a description of the bond.',
       },
       {
         title: "A timeline you can scrub",

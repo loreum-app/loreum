@@ -89,6 +89,7 @@ describe("Relationship periods (integration)", () => {
       sourceEntitySlug: "anakin-skywalker",
       targetEntitySlug: "luke-skywalker",
       label: "Father of",
+      targetLabel: "Son of",
       ...period,
     }).expect(201);
     return res.body as { id: string };
@@ -131,6 +132,7 @@ describe("Relationship periods (integration)", () => {
       sourceEntitySlug: "anakin-skywalker",
       targetEntitySlug: "luke-skywalker",
       label: "Father of",
+      targetLabel: "Son of",
       start: { date: "0004-05-01" },
       end: { date: "0000-05-25" },
     }).expect(400);

@@ -322,14 +322,15 @@ function infoboxRows() {
 }
 
 describe("Wiki entity article relationships", () => {
-  it("reads each relationship from this entry's side, with the ones without a period under Throughout the story", async () => {
+  it("reads each relationship from this entry's side, with the ones without a period under Throughout the story and one with only the other entity's label under Other connections", async () => {
     await renderArticle(leiaArticle("she/her"));
 
     expect(relationshipLists()).toEqual([
       { heading: null, items: ["Married to Han Solo, from 4 ABY, age 23"] },
+      { heading: "Throughout the story", items: ["Daughter of Bail Organa"] },
       {
-        heading: "Throughout the story",
-        items: ["Daughter of Bail Organa", "Anakin Skywalker: Father of"],
+        heading: "Other connections",
+        items: ["Anakin Skywalker → Father of → Leia Organa"],
       },
     ]);
   });
@@ -342,9 +343,10 @@ describe("Wiki entity article relationships", () => {
     });
 
     expect(relationshipLists()).toEqual([
+      { heading: null, items: ["Daughter of Bail Organa"] },
       {
-        heading: null,
-        items: ["Daughter of Bail Organa", "Anakin Skywalker: Father of"],
+        heading: "Other connections",
+        items: ["Anakin Skywalker → Father of → Leia Organa"],
       },
     ]);
   });
@@ -359,9 +361,10 @@ describe("Wiki entity article relationships", () => {
     });
 
     expect(relationshipLists()).toEqual([
+      { heading: "Throughout the story", items: ["Daughter of Bail Organa"] },
       {
-        heading: "Throughout the story",
-        items: ["Daughter of Bail Organa", "Anakin Skywalker: Father of"],
+        heading: "Other connections",
+        items: ["Anakin Skywalker → Father of → Leia Organa"],
       },
     ]);
   });

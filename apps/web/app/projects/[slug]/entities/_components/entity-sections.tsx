@@ -12,12 +12,15 @@ import { Button } from "@loreum/ui/button";
 import { EditRelationshipDialog } from "@/components/edit-relationship-dialog";
 import { RelationshipFlags } from "@/components/relationships/relationship-list";
 import {
+  OTHER_CONNECTIONS,
   overlappingMembershipIds,
   relationshipFlags,
   sentenceParts,
   sideRows,
+  type SideRow,
 } from "@/components/relationships/relationship-text";
 import { WorkspaceSection } from "@/components/workspace/section";
+import { cn } from "@/lib/utils";
 import { useRouteParams } from "@/lib/use-route-params";
 import { RichTextField } from "@/components/workspace/rich-text-field";
 import {
@@ -121,11 +124,14 @@ export function useRelationshipEditor(
  * repeating the wiring.
  */
 export function RelationshipsSection({
+  entityName,
   sourceRelationships,
   targetRelationships,
   projectSlug,
   onChanged,
 }: {
+  /** The name of the entity whose page this is. */
+  entityName: string;
   sourceRelationships: EntityHub["sourceRelationships"];
   targetRelationships: EntityHub["targetRelationships"];
   projectSlug: string;
@@ -133,7 +139,11 @@ export function RelationshipsSection({
   onChanged?: () => void;
 }) {
   const editor = useRelationshipEditor(projectSlug, onChanged);
-  const rows = sideRows({ sourceRelationships, targetRelationships });
+  const rows = sideRows({
+    name: entityName,
+    sourceRelationships,
+    targetRelationships,
+  });
   if (!rows.length) return null;
 
   const records = new Map<string, EntityHubRelationship>(
@@ -143,6 +153,57 @@ export function RelationshipsSection({
     ]),
   );
   const overlaps = overlappingMembershipIds([...records.values()]);
+  // Rows where this entity has no label of its own come last, under their
+  // own heading.
+  const ownRows = rows.filter((row) => !row.oneWay);
+  const otherRows = rows.filter((row) => row.oneWay);
+
+  const list = (listRows: SideRow[], label: string) => (
+    <ul aria-label={label} className="divide-y rounded-xl border">
+      {listRows.map((row) => {
+        const { before, name, after } = sentenceParts(row);
+        const record = records.get(row.id);
+        return (
+          <li key={row.id} className="flex gap-2 px-4 py-3 text-sm">
+            <div className="min-w-0 flex-1">
+              <p>
+                {before}
+                <Link
+                  href={`/projects/${projectSlug}/${TYPE_ROUTE[row.other.type] ?? "entities"}/${row.other.slug}`}
+                  className="font-medium underline decoration-border underline-offset-4 hover:decoration-signal"
+                >
+                  {name}
+                </Link>
+                <span className="text-muted-foreground">{after}</span>
+              </p>
+              {row.description && (
+                <>
+                  {" "}
+                  <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                    {row.description}
+                  </p>
+                </>
+              )}
+              {record && (
+                <RelationshipFlags
+                  flags={relationshipFlags(record, overlaps)}
+                />
+              )}
+            </div>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-7 shrink-0"
+              aria-label={`Edit relationship with ${row.other.name}`}
+              onClick={() => editor.edit(row.id)}
+            >
+              <Pencil className="size-3.5" />
+            </Button>
+          </li>
+        );
+      })}
+    </ul>
+  );
 
   return (
     <WorkspaceSection title="Relationships" icon={Network} count={rows.length}>
@@ -151,50 +212,20 @@ export function RelationshipsSection({
           {editor.loadError}
         </p>
       )}
-      <ul aria-label="Relationships" className="divide-y rounded-xl border">
-        {rows.map((row) => {
-          const { before, name, after } = sentenceParts(row);
-          const record = records.get(row.id);
-          return (
-            <li key={row.id} className="flex gap-2 px-4 py-3 text-sm">
-              <div className="min-w-0 flex-1">
-                <p>
-                  {before}
-                  <Link
-                    href={`/projects/${projectSlug}/${TYPE_ROUTE[row.other.type] ?? "entities"}/${row.other.slug}`}
-                    className="font-medium underline decoration-border underline-offset-4 hover:decoration-signal"
-                  >
-                    {name}
-                  </Link>
-                  <span className="text-muted-foreground">{after}</span>
-                </p>
-                {row.description && (
-                  <>
-                    {" "}
-                    <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-                      {row.description}
-                    </p>
-                  </>
-                )}
-                {record && (
-                  <RelationshipFlags
-                    flags={relationshipFlags(record, overlaps)}
-                  />
-                )}
-              </div>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="size-7 shrink-0"
-                aria-label={`Edit relationship with ${row.other.name}`}
-                onClick={() => editor.edit(row.id)}
-              >
-                <Pencil className="size-3.5" />
-              </Button>
-            </li>
-          );
-        })}
-      </ul>
+      {ownRows.length > 0 && list(ownRows, "Relationships")}
+      {otherRows.length > 0 && (
+        <>
+          <h3
+            className={cn(
+              "mb-2 text-xs font-medium text-muted-foreground",
+              ownRows.length > 0 && "mt-5",
+            )}
+          >
+            {OTHER_CONNECTIONS}
+          </h3>
+          {list(otherRows, OTHER_CONNECTIONS)}
+        </>
+      )}
       {editor.dialog}
     </WorkspaceSection>
   );

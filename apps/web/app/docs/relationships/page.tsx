@@ -42,10 +42,17 @@ export default function RelationshipsDocsPage() {
       <P>
         Each entity reads a relationship from its own side, so Anakin&apos;s
         page lists <Ui>Father of Luke Skywalker</Ui> and Luke&apos;s page lists{" "}
-        <Ui>Son of Anakin Skywalker</Ui>. Leave the other side&apos;s label
-        empty for a one-way relationship. The target&apos;s page then shows the
-        source&apos;s label with the source&apos;s name, as in{" "}
-        <Ui>Obi-Wan Kenobi: Mentor of</Ui>.
+        <Ui>Son of Anakin Skywalker</Ui>. Every relationship needs both labels.
+        When it reads the same from both sides, such as <Ui>Married to</Ui> or{" "}
+        <Ui>Ally of</Ui>, check <Ui>Same label both ways</Ui> and write the
+        label once.
+      </P>
+      <P>
+        Relationships saved before each side had its own label have only the
+        source&apos;s label. The source&apos;s page reads them as usual. Other
+        pages list them last, under <Ui>Other connections</Ui>, from source to
+        target, as in <Ui>Obi-Wan Kenobi → Mentor of → Luke Skywalker</Ui>. To
+        complete one, open it and give the other side its label.
       </P>
       <P>
         Both label fields suggest common labels, and you can type any label of

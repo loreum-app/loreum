@@ -202,19 +202,15 @@ export function relabelCandidates(
 }
 
 /**
- * The label as read from one side. A one-way relationship (no target label)
- * has a single label that both sides show, and `oneWay` lets the caller mark
- * it as incomplete.
+ * The label on one side of a relationship, or null when that side has none.
+ * Relationships saved before each side had a label have only the source's
+ * label, and their target side never shows it as its own.
  */
 export function sideLabel(
   rel: { label: string; targetLabel: string | null },
   side: "source" | "target",
-): { text: string; oneWay: boolean } {
-  if (rel.targetLabel === null) return { text: rel.label, oneWay: true };
-  return {
-    text: side === "source" ? rel.label : rel.targetLabel,
-    oneWay: false,
-  };
+): string | null {
+  return side === "source" ? rel.label : rel.targetLabel;
 }
 
 /** Whether a label reads as a phrase ("Leader of") rather than a bare word ("Leader"). */

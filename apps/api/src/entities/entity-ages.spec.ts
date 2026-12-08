@@ -176,6 +176,7 @@ describe("Ages at relationship starts (integration)", () => {
     return { id: res.body.id, name, slug: res.body.slug, type };
   }
 
+  /** A relationship with the same label on both sides unless `extra` gives the other side's. */
   async function relate(
     source: Entity,
     target: Entity,
@@ -186,9 +187,20 @@ describe("Ages at relationship starts (integration)", () => {
       sourceEntitySlug: source.slug,
       targetEntitySlug: target.slug,
       label,
+      targetLabel: label,
       ...extra,
     }).expect(201);
     return res.body as { id: string; createdAt: string };
+  }
+
+  /** A relationship saved before each side had a label: only the source's. */
+  async function relateOneLabel(source: Entity, target: Entity, label: string) {
+    const created = await relate(source, target, label);
+    await prisma.relationship.update({
+      where: { id: created.id },
+      data: { targetLabel: null },
+    });
+    return created;
   }
 
   async function agesOf(id: string) {
@@ -442,7 +454,7 @@ describe("Ages at relationship starts (integration)", () => {
       targetLabel: "Son of",
       start: { eventId: lukeBirth.id },
     });
-    await relate(leia, luke, "Sister of");
+    await relateOneLabel(leia, luke, "Sister of");
 
     const res = await mcp.run<{ text: string }>("fetch", {
       id: `entity:${luke.slug}`,
@@ -452,7 +464,7 @@ describe("Ages at relationship starts (integration)", () => {
     expect(res.data.text).toContain(
       "\n## Relationships\n\n" +
         "- Son of Anakin Skywalker, from Birth of Luke (19 BBY), under a year old\n" +
-        "- Leia Organa: Sister of\n",
+        "- Leia Organa → Sister of → Luke Skywalker\n",
     );
   });
 
@@ -490,8 +502,8 @@ describe("Ages at relationship starts (integration)", () => {
     ]);
   });
 
-  it("get_entity gives a one-way relationship's label only on the source side", async () => {
-    const sisterOf = await relate(leia, luke, "Sister of");
+  it("get_entity gives an older one-label relationship's label only on the source side", async () => {
+    const sisterOf = await relateOneLabel(leia, luke, "Sister of");
 
     const fromSource = await mcp.run<{ relationships: unknown[] }>(
       "get_entity",

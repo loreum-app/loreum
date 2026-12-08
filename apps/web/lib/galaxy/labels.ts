@@ -212,7 +212,8 @@ export function placeEdgeLabel(
 /**
  * The labels of every relationship active at `at` between the focus and
  * another entity, read from the focus's side and joined in relationship
- * order. Null when none is active.
+ * order. A relationship saved with only the source's label reads "<source> →
+ * <label> → <target>" when the focus is its target. Null when none is active.
  */
 export function pairLabelText(
   model: GalaxyModel,
@@ -224,8 +225,8 @@ export function pairLabelText(
     .filter((rel) => isActiveAt(model, rel, at))
     .map(
       (rel) =>
-        sideLabel(rel, rel.sourceEntityId === focusId ? "source" : "target")
-          .text,
+        sideLabel(rel, rel.sourceEntityId === focusId ? "source" : "target") ??
+        `${model.byId.get(rel.sourceEntityId)!.name} → ${rel.label} → ${model.byId.get(rel.targetEntityId)!.name}`,
     );
   return texts.length > 0 ? texts.join(" · ") : null;
 }

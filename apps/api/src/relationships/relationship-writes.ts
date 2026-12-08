@@ -57,10 +57,15 @@ function checkLabel(raw: string, what: string): string {
 /**
  * The labels to store for a write. A label the write changes is trimmed and
  * must be 1 to 100 characters; one resent exactly as stored is kept as is.
- * An empty `targetLabel` makes the relationship one-way. Omitted labels keep
- * the stored ones. Older clients that send `bidirectional: true` and no
- * `targetLabel` get the same label on both sides; `bidirectional: false` is
- * ignored, so it never erases a stored other-side label.
+ * Omitted labels keep the stored ones. Older clients that send
+ * `bidirectional: true` and no `targetLabel` get the same label on both
+ * sides; `bidirectional: false` is ignored, so it never erases a stored
+ * other-side label.
+ *
+ * A new relationship needs both labels, and so does a write that changes
+ * either one. Relationships stored before each side had a label can have no
+ * `targetLabel`; a write that leaves both labels as they are (a period or a
+ * description) still saves on one of those.
  */
 export function prepareLabels(
   input: LabelInput,
@@ -80,19 +85,28 @@ export function prepareLabels(
   let targetLabel: string | null;
   if (
     input.targetLabel !== undefined &&
-    input.targetLabel !== null &&
     input.targetLabel === stored?.targetLabel
   ) {
     targetLabel = stored.targetLabel;
   } else if (input.targetLabel !== undefined) {
     targetLabel =
-      input.targetLabel === null || input.targetLabel.trim() === ""
+      input.targetLabel === null
         ? null
         : checkLabel(input.targetLabel, "other-side label");
   } else if (input.bidirectional === true) {
     targetLabel = label;
   } else {
     targetLabel = stored?.targetLabel ?? null;
+  }
+
+  const changed =
+    stored === undefined ||
+    label !== stored.label ||
+    targetLabel !== stored.targetLabel;
+  if (changed && targetLabel === null) {
+    throw new BadRequestException(
+      "The other-side label can't be empty. When the relationship reads the same both ways, send the label again as the other-side label.",
+    );
   }
   return { label, targetLabel };
 }

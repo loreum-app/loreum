@@ -529,7 +529,7 @@ List all entity types for a project.
 
 **Prefix:** `/projects/:projectSlug/relationships`
 
-A relationship links a source entity to a target entity. It has a label for each side, read from that side: `label` from the source ("Father of") and `targetLabel` from the target ("Son of"). A relationship without a `targetLabel` is one-way. Each relationship has a `kind`, `general` or `membership`, and an optional period.
+A relationship links a source entity to a target entity. It has a label for each side, read from that side: `label` from the source ("Father of") and `targetLabel` from the target ("Son of"). Both are required on a new relationship. Relationships saved before each side had a label can have a null `targetLabel`. Each relationship has a `kind`, `general` or `membership`, and an optional period.
 
 Every route returns relationships in this shape:
 
@@ -592,18 +592,18 @@ Every route returns relationships in this shape:
 
 Create a relationship between two entities.
 
-| Field              | Type           | Required | Notes                                                                         |
-| ------------------ | -------------- | -------- | ----------------------------------------------------------------------------- |
-| `sourceEntitySlug` | string         | yes      |                                                                               |
-| `targetEntitySlug` | string         | yes      |                                                                               |
-| `label`            | string         | yes      | The source side's label, 1-100 chars after trimming, e.g. "Mentor of"         |
-| `targetLabel`      | string or null | no       | The target side's label, 1-100 chars; empty or null makes it one-way          |
-| `kind`             | enum           | no       | `general` (default) or `membership`                                           |
-| `description`      | string or null | no       |                                                                               |
-| `metadata`         | object         | no       | Arbitrary JSON                                                                |
-| `start`            | object or null | no       | `{ eventId }`, `{ date }`, or `{ dateValue, date? }`; null or omitted is open |
-| `end`              | object or null | no       | Same as `start`                                                               |
-| `bidirectional`    | boolean        | no       | Deprecated; see below                                                         |
+| Field              | Type           | Required | Notes                                                                                  |
+| ------------------ | -------------- | -------- | -------------------------------------------------------------------------------------- |
+| `sourceEntitySlug` | string         | yes      |                                                                                        |
+| `targetEntitySlug` | string         | yes      |                                                                                        |
+| `label`            | string         | yes      | The source side's label, 1-100 chars after trimming, e.g. "Mentor of"                  |
+| `targetLabel`      | string         | yes      | The target side's label, 1-100 chars; the label again when it reads the same both ways |
+| `kind`             | enum           | no       | `general` (default) or `membership`                                                    |
+| `description`      | string or null | no       |                                                                                        |
+| `metadata`         | object         | no       | Arbitrary JSON                                                                         |
+| `start`            | object or null | no       | `{ eventId }`, `{ date }`, or `{ dateValue, date? }`; null or omitted is open          |
+| `end`              | object or null | no       | Same as `start`                                                                        |
+| `bidirectional`    | boolean        | no       | Deprecated; see below                                                                  |
 
 **Response:** 201, the relationship.
 
@@ -630,10 +630,11 @@ Takes the create fields except the entity slugs, all optional. A field left out 
 A write that breaks one of these rules is rejected with 400 and a message, unless noted:
 
 - A label the write changes is trimmed and must be 1 to 100 characters. A label sent exactly as stored is kept, even when it is longer: organization roles copied by the 0.9.0 migration keep their full length until they are changed.
+- A new relationship needs both `label` and `targetLabel`, and a write that changes either label must leave both set. A write that leaves both labels as they are, such as a new period or description, is accepted on a relationship whose `targetLabel` is null.
 - `start` and `end` follow the period rules of [other names](#other-names): each is an event of the same world or a date that fits the world's calendar, not both, and the period can't end before it starts. When an event that bounds a period is deleted, the end keeps the event's date and `needsEvent` becomes true, and undoing the delete links the event again.
 - A `membership` runs from a character to an organization.
 - Two memberships of the same character and organization can't overlap in time. Ends that touch don't overlap, so a character can leave and rejoin at the same event. An end that can't be placed on the timeline counts as open. A create or update that would overlap another membership, and an undo that would write one back, are refused with 409. Moving an event can still make two memberships overlap, and the workspace flags such pairs.
-- A write with `bidirectional: true` and no `targetLabel` sets `targetLabel` to the label. `bidirectional: false` is ignored, so it never clears a stored `targetLabel`.
+- A write with `bidirectional: true` and no `targetLabel` sets `targetLabel` to the label, which counts as sending it. `bidirectional: false` is ignored, so it never clears a stored `targetLabel`.
 
 Every write is recorded in the world's history, and undo restores the labels, kind, and period.
 

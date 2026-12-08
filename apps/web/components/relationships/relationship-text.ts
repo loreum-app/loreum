@@ -27,14 +27,17 @@ export interface SideRow<E extends RelatedEntity = RelatedEntity> {
   /** Which end of the relationship this entity is. */
   side: "source" | "target";
   kind: RelationshipKind;
-  /** The label from this entity's side, or the source's label when `oneWay`. */
+  /** The label on this entity's side, or the source's label when `oneWay`. */
   label: string;
   /**
-   * True when this entity is the target of a relationship without a target
-   * label, so the label is the other entity's and reads "<other>: <label>".
+   * True when this entity is the target of a relationship saved with only the
+   * source's label. This side has no label of its own, so the row reads
+   * "<source> → <label> → <target>" and is listed under OTHER_CONNECTIONS.
    */
   oneWay: boolean;
   other: E;
+  /** The name of the entity whose side this is. */
+  entityName: string;
   description: string | null;
   start: RelationshipBound | null;
   end: RelationshipBound | null;
@@ -43,19 +46,24 @@ export interface SideRow<E extends RelatedEntity = RelatedEntity> {
   age: EntityAge | null;
 }
 
+/** The heading of the rows whose entity has no label of its own on them. */
+export const OTHER_CONNECTIONS = "Other connections";
+
 function sideRow<E extends RelatedEntity>(
   rel: RelationshipCore,
   side: "source" | "target",
   other: E,
+  entityName: string,
 ): SideRow<E> {
-  const { text, oneWay } = sideLabel(rel, side);
+  const own = sideLabel(rel, side);
   return {
     id: rel.id,
     side,
     kind: rel.kind,
-    label: text,
-    oneWay: side === "target" && oneWay,
+    label: own ?? rel.label,
+    oneWay: own === null,
     other,
+    entityName,
     description: rel.description,
     start: rel.start,
     end: rel.end,
@@ -70,20 +78,24 @@ function sideRow<E extends RelatedEntity>(
  * appears once, from the source side.
  */
 export function sideRows<E extends RelatedEntity>(entity: {
+  name: string;
   sourceRelationships: readonly (RelationshipCore & { targetEntity: E })[];
   targetRelationships: readonly (RelationshipCore & { sourceEntity: E })[];
 }): SideRow<E>[] {
   const outgoing = entity.sourceRelationships.map((rel) =>
-    sideRow(rel, "source", rel.targetEntity),
+    sideRow(rel, "source", rel.targetEntity, entity.name),
   );
   const outgoingIds = new Set(outgoing.map((row) => row.id));
   const incoming = entity.targetRelationships
     .filter((rel) => !outgoingIds.has(rel.id))
-    .map((rel) => sideRow(rel, "target", rel.sourceEntity));
+    .map((rel) => sideRow(rel, "target", rel.sourceEntity, entity.name));
   return [...outgoing, ...incoming];
 }
 
-/** A sentence split around the other entity's name, so pages can link it. */
+/**
+ * A sentence split around the other entity's name, so pages can link it. For
+ * a `oneWay` row the other entity is the source, so its name comes first.
+ */
 export interface SentenceParts {
   before: string;
   name: string;
@@ -109,14 +121,18 @@ export function sentenceParts(
     .map((detail) => `, ${detail}`)
     .join("");
   return row.oneWay
-    ? { before: "", name: row.other.name, after: `: ${row.label}${details}` }
+    ? {
+        before: "",
+        name: row.other.name,
+        after: ` → ${row.label} → ${row.entityName}${details}`,
+      }
     : { before: `${row.label} `, name: row.other.name, after: details };
 }
 
 /**
  * A relationship as one sentence from this entity's side: "Father of Luke
- * Skywalker, from 19 BBY, age 22", or "Anakin Skywalker: Father of, from
- * 19 BBY" when only the other side has a label.
+ * Skywalker, from 19 BBY, age 22", or "Anakin Skywalker → Father of → Luke
+ * Skywalker, from 19 BBY" when this side has no label of its own.
  */
 export function relationshipSentence(
   row: SideRow,

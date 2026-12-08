@@ -54,6 +54,7 @@ const membership: SideRow = {
   kind: "membership",
   label: "Member of",
   oneWay: false,
+  entityName: "Luke Skywalker",
   other: {
     id: "alliance",
     name: "Rebel Alliance",
@@ -72,6 +73,7 @@ const son: SideRow = {
   kind: "general",
   label: "Son of",
   oneWay: false,
+  entityName: "Luke Skywalker",
   other: {
     id: "anakin",
     name: "Anakin Skywalker",
@@ -90,6 +92,7 @@ const apprentice: SideRow = {
   kind: "general",
   label: "Master of",
   oneWay: false,
+  entityName: "Luke Skywalker",
   other: { id: "ben", name: "Ben Solo", slug: "ben-solo", type: "CHARACTER" },
   description: null,
   start: dateBound("4 ABY", 4),
@@ -103,6 +106,7 @@ const twin: SideRow = {
   kind: "general",
   label: "Brother of",
   oneWay: false,
+  entityName: "Luke Skywalker",
   other: {
     id: "leia",
     name: "Leia Organa",
@@ -140,6 +144,27 @@ describe("RelationshipChart", () => {
         "/worlds/star-wars/entities/anakin-skywalker",
       ],
       ["Member of Rebel Alliance", "/worlds/star-wars/entities/rebel-alliance"],
+    ]);
+  });
+
+  it("labels a relationship saved with only the other entity's label from source to target", () => {
+    render(
+      <RelationshipChart
+        worldSlug="star-wars"
+        rows={[{ ...son, label: "Father of", oneWay: true }]}
+        config={starWars()}
+      />,
+    );
+
+    expect(
+      screen
+        .getAllByRole("link")
+        .map((link) => [link.textContent, link.getAttribute("href")]),
+    ).toEqual([
+      [
+        "Anakin Skywalker → Father of → Luke Skywalker",
+        "/worlds/star-wars/entities/anakin-skywalker",
+      ],
     ]);
   });
 

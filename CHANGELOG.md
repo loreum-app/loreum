@@ -5,6 +5,7 @@
 ### Relationships
 
 - Each relationship has a label for each side, so it reads correctly from both entities.
+- New relationships need both labels, with a checkbox for one that reads the same both ways, and older relationships with one label are listed under Other connections.
 - Relationships can start and end at timeline events or dates.
 - Organization membership is a kind of relationship, with periods, history, and undo.
 - Wiki entries chart when each relationship held.

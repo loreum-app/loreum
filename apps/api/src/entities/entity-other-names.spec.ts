@@ -1103,6 +1103,7 @@ describe("Other names for entities (integration)", () => {
         sourceEntitySlug: anakin.slug,
         targetEntitySlug: obiwan.slug,
         label: "apprentice of",
+        targetLabel: "master of",
       }).expect(201);
 
       const responses = await Promise.all(

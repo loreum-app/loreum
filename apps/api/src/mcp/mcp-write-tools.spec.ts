@@ -939,6 +939,7 @@ describe("MCP write, delete, and history tools (integration)", () => {
         sourceEntitySlug: "ilsa",
         targetEntitySlug: "oren",
         label: "Rival of",
+        targetLabel: "Rival of",
       });
       await rw.run("create_tag", { name: "unresolved" });
       return { relationshipId: relationship.data.id };
@@ -1172,6 +1173,7 @@ describe("MCP write, delete, and history tools (integration)", () => {
         sourceEntitySlug: "ilsa",
         targetEntitySlug: "guild",
         label: "Member of",
+        targetLabel: "Includes",
       });
 
       const updated = await rw.run<Record<string, unknown>>(
@@ -1197,6 +1199,105 @@ describe("MCP write, delete, and history tools (integration)", () => {
         sourceEntity: ilsaRef(ilsaId),
         targetEntity: guildRef(guildId),
       });
+    });
+  });
+
+  describe("relationship labels", () => {
+    async function ilsaAndOren() {
+      for (const name of ["Ilsa", "Oren"]) {
+        await rw.run("create_entity", { type: "CHARACTER", name });
+      }
+    }
+
+    /** A relationship saved before each side had a label: only the source's. */
+    async function oneLabelRelationship() {
+      await ilsaAndOren();
+      const [ilsa, oren] = await prisma.entity.findMany({
+        where: { projectId },
+        orderBy: { name: "asc" },
+      });
+      const created = await prisma.relationship.create({
+        data: {
+          projectId,
+          sourceEntityId: ilsa!.id,
+          targetEntityId: oren!.id,
+          label: "Rival of",
+        },
+      });
+      return { id: created.id, ilsaId: ilsa!.id, orenId: oren!.id };
+    }
+
+    it("refuses a relationship without the other side's label", async () => {
+      await ilsaAndOren();
+
+      const error = await refused("relationships", {
+        create: [
+          {
+            sourceEntitySlug: "ilsa",
+            targetEntitySlug: "oren",
+            label: "Rival of",
+          },
+        ],
+      });
+
+      expect(error).toEqual({
+        error:
+          "create[0] failed, so nothing was saved: targetLabel: Invalid input: expected string, received undefined",
+        failed: { list: "create", index: 0 },
+      });
+      expect(await prisma.relationship.count({ where: { projectId } })).toBe(0);
+    });
+
+    it("refuses a label change on an older relationship that has only the source's label", async () => {
+      const { id } = await oneLabelRelationship();
+
+      const error = await refused("relationships", {
+        update: [{ relationshipId: id, label: "Enemy of" }],
+      });
+
+      expect(error).toEqual({
+        error:
+          "update[0] failed, so nothing was saved: The other-side label can't be empty. When the relationship reads the same both ways, send the label again as the other-side label.",
+        failed: { list: "update", index: 0 },
+      });
+      const stored = await prisma.relationship.findUniqueOrThrow({
+        where: { id },
+      });
+      expect([stored.label, stored.targetLabel]).toEqual(["Rival of", null]);
+    });
+
+    it("saves a period on an older relationship that has only the source's label", async () => {
+      const { id, ilsaId, orenId } = await oneLabelRelationship();
+
+      const out = await write<Change<{ update: unknown[] }>>("relationships", {
+        update: [{ relationshipId: id, start: { date: "0010-01-01" } }],
+      });
+
+      // Tool results leave out null fields, so the missing targetLabel is absent.
+      expect(out.results.update).toEqual([
+        {
+          id,
+          sourceEntityId: ilsaId,
+          targetEntityId: orenId,
+          kind: "general",
+          label: "Rival of",
+          bidirectional: false,
+          start: { date: "0010-01-01", needsEvent: false },
+          period: { start: 10 },
+          sourceEntity: {
+            id: ilsaId,
+            name: "Ilsa",
+            slug: "ilsa",
+            type: "CHARACTER",
+          },
+          targetEntity: {
+            id: orenId,
+            name: "Oren",
+            slug: "oren",
+            type: "CHARACTER",
+          },
+        },
+      ]);
     });
   });
 

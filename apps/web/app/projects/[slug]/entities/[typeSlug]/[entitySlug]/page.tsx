@@ -290,6 +290,7 @@ export default function ItemDetailPage() {
         placeholder="Item history..."
       />
       <RelationshipsSection
+        entityName={entity.name}
         sourceRelationships={entity.sourceRelationships}
         targetRelationships={entity.targetRelationships}
         projectSlug={params.slug}

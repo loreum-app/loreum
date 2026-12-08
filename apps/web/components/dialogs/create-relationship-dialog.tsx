@@ -39,6 +39,7 @@ import { RestoredDraftNote } from "@/components/restored-draft-note";
 import {
   RelationshipFields,
   canBeMembership,
+  labelsComplete,
   relationshipBody,
   type RelationshipDraft,
   type RelationshipParty,
@@ -274,7 +275,7 @@ function CreateRelationshipForm({
   const canCreate =
     sourceSlug !== "" &&
     targetSlug !== "" &&
-    draft.label.trim() !== "" &&
+    labelsComplete(draft) &&
     !submitting &&
     (mode !== null || !hasDate) &&
     // A date that isn't one shows its problem beside it and blocks creating.

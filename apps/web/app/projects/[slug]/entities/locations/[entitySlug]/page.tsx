@@ -284,6 +284,7 @@ export default function LocationDetailPage() {
         placeholder="Location history..."
       />
       <RelationshipsSection
+        entityName={entity.name}
         sourceRelationships={entity.sourceRelationships}
         targetRelationships={entity.targetRelationships}
         projectSlug={params.slug}

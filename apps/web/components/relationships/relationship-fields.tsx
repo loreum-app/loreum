@@ -7,11 +7,13 @@ import type {
   RelationshipKind,
   TimelineEvent,
 } from "@loreum/types";
+import { Checkbox } from "@loreum/ui/checkbox";
 import { Combobox, type ComboboxOption } from "@loreum/ui/combobox";
 import { Label } from "@loreum/ui/label";
 import { Switch } from "@loreum/ui/switch";
 import { Textarea } from "@loreum/ui/textarea";
 import type { ChartCalendar } from "@/lib/timeline-chart/calendar";
+import { cn } from "@/lib/utils";
 import type { TimelineMode } from "@/lib/timeline-dates";
 import {
   BoundField,
@@ -100,8 +102,16 @@ export function canBeMembership(
 }
 
 /**
- * The draft as the create and update endpoints take it. An empty other-side
- * label makes the relationship one-way, and an empty description clears it.
+ * Whether the draft has a label on each side, which every relationship the
+ * dialogs save needs.
+ */
+export function labelsComplete(draft: RelationshipDraft): boolean {
+  return draft.label.trim() !== "" && draft.targetLabel.trim() !== "";
+}
+
+/**
+ * The draft as the create and update endpoints take it. An empty description
+ * clears it.
  */
 export function relationshipBody(
   draft: RelationshipDraft,
@@ -112,7 +122,7 @@ export function relationshipBody(
 > {
   return {
     label: draft.label.trim(),
-    targetLabel: draft.targetLabel.trim() || null,
+    targetLabel: draft.targetLabel.trim(),
     kind: draft.kind,
     description: draft.description.trim() || null,
     start: boundInput(draft.start, mode),
@@ -133,10 +143,9 @@ export function relationshipBody(
  * changes only while the other side's label is empty or still holds what the
  * fields wrote there, so a label the author chose there is kept.
  *
- * A relationship that opens with the same label on both sides (one saved as
- * two-way before each side had its own label) keeps the other side in step
- * when the author commits a new label, and says so, until the author edits
- * the other side's label.
+ * "Same label both ways" hides the other side's field and writes the label
+ * to both sides. It starts checked when the two labels match, and the fields
+ * check it when a pre-fill gives both sides the same word ("Married to").
  */
 export function RelationshipFields({
   draft,
@@ -163,40 +172,58 @@ export function RelationshipFields({
   membershipUnavailable?: string;
 }) {
   const id = useId();
-  const [mirror, setMirror] = useState(
+  const [sameBothWays, setSameBothWays] = useState(
     () =>
       draft.label.trim() !== "" && sameLabel(draft.label, draft.targetLabel),
   );
   // Whether the other side's label holds what these fields wrote there (a
-  // pre-fill or a mirrored label) and not text the author chose.
-  const [targetWritten, setTargetWritten] = useState(mirror);
+  // pre-fill or the label written both ways) and not text the author chose.
+  const [targetWritten, setTargetWritten] = useState(sameBothWays);
 
   const sourceGender = source?.gender ?? null;
   const targetGender = target?.gender ?? null;
   const targetFollows = draft.targetLabel.trim() === "" || targetWritten;
 
   const commitLabel = (label: string, picked: boolean) => {
-    const suggestion = suggestLabels(label, sourceGender, targetGender);
-    if (suggestion && targetFollows) {
-      setTargetWritten(true);
-      setMirror(false);
-      onChange({
-        label: picked ? suggestion.label : label,
-        targetLabel: suggestion.targetLabel,
-      });
-    } else if (suggestion) {
-      onChange({ label: picked ? suggestion.label : label });
-    } else if (mirror && targetFollows) {
+    if (sameBothWays) {
       onChange({ label, targetLabel: label });
-    } else {
+      return;
+    }
+    const suggestion = suggestLabels(label, sourceGender, targetGender);
+    if (!suggestion) {
       onChange({ label });
+      return;
+    }
+    const sourceLabel = picked ? suggestion.label : label;
+    if (!targetFollows) {
+      onChange({ label: sourceLabel });
+      return;
+    }
+    setTargetWritten(true);
+    if (sameLabel(suggestion.label, suggestion.targetLabel)) {
+      setSameBothWays(true);
+      onChange({ label: sourceLabel, targetLabel: sourceLabel });
+    } else {
+      onChange({ label: sourceLabel, targetLabel: suggestion.targetLabel });
     }
   };
 
   const commitTargetLabel = (targetLabel: string) => {
     setTargetWritten(false);
-    setMirror(false);
     onChange({ targetLabel });
+  };
+
+  // Unchecking keeps the label on the other side, or pre-fills the pair's
+  // word for it, for the author to edit.
+  const changeSameBothWays = (on: boolean) => {
+    setSameBothWays(on);
+    setTargetWritten(true);
+    if (on) {
+      onChange({ targetLabel: draft.label });
+      return;
+    }
+    const suggestion = suggestLabels(draft.label, sourceGender, targetGender);
+    if (suggestion) onChange({ targetLabel: suggestion.targetLabel });
   };
 
   const setMembership = (on: boolean) => {
@@ -211,7 +238,7 @@ export function RelationshipFields({
     // Read from the source's side: an organization source has members.
     const fromOrganization = source?.type === "ORGANIZATION";
     setTargetWritten(true);
-    setMirror(false);
+    setSameBothWays(false);
     onChange({
       kind: "membership",
       label: fromOrganization ? HAS_MEMBER_LABEL : MEMBER_LABEL,
@@ -220,9 +247,17 @@ export function RelationshipFields({
   };
 
   const between =
-    source && target ? `How ${source.name} relates to ${target.name}.` : null;
+    source && target
+      ? sameBothWays
+        ? `How ${source.name} and ${target.name} relate to each other.`
+        : `How ${source.name} relates to ${target.name}.`
+      : null;
   const back =
-    source && target ? `How ${target.name} relates to ${source.name}. ` : "";
+    source && target ? `How ${target.name} relates to ${source.name}.` : null;
+  const targetMissing = draft.targetLabel.trim() === "";
+  const targetHint = [back, targetMissing ? "Required." : null]
+    .filter((part) => part !== null)
+    .join(" ");
   const showMembership =
     canBeMembership(source, target) || draft.kind === "membership";
   const fieldCalendar = periodCalendar(calendar, mode);
@@ -237,7 +272,9 @@ export function RelationshipFields({
           value={draft.label}
           onValueChange={(label) =>
             label === ""
-              ? onChange({ label })
+              ? onChange(
+                  sameBothWays ? { label, targetLabel: label } : { label },
+                )
               : commitLabel(label, LABEL_WORDS.includes(label))
           }
           onCreate={(label) => commitLabel(label, false)}
@@ -258,34 +295,51 @@ export function RelationshipFields({
           </p>
         )}
       </div>
-      <div className="space-y-2">
-        <Label htmlFor={`${id}-target-label`}>Other side&apos;s label</Label>
-        <Combobox
-          id={`${id}-target-label`}
-          options={labelOptions(draft.targetLabel)}
-          value={draft.targetLabel}
-          onValueChange={commitTargetLabel}
-          onCreate={commitTargetLabel}
-          createLabel="Use"
-          createNeedsQuery
-          createOnEnter
-          aria-describedby={`${id}-target-label-hint`}
-          searchFromValue
-          maxLength={MAX_LABEL_LENGTH}
-          placeholder="Son of, Mentored by, Allied with..."
-          searchPlaceholder="Search or type a label..."
-          emptyMessage="No suggestion matches."
-          clearLabel="Clear label"
+      <div className="flex items-center gap-2">
+        <Checkbox
+          id={`${id}-same-both-ways`}
+          checked={sameBothWays}
+          onCheckedChange={changeSameBothWays}
         />
-        <p
-          id={`${id}-target-label-hint`}
-          className="text-xs text-muted-foreground"
-        >
-          {mirror && targetFollows
-            ? "This label follows the label above until you edit it."
-            : `${back}Leave it empty for a one-way relationship.`}
-        </p>
+        <Label htmlFor={`${id}-same-both-ways`} className="font-normal">
+          Same label both ways
+        </Label>
       </div>
+      {!sameBothWays && (
+        <div className="space-y-2">
+          <Label htmlFor={`${id}-target-label`}>Other side&apos;s label</Label>
+          <Combobox
+            id={`${id}-target-label`}
+            options={labelOptions(draft.targetLabel)}
+            value={draft.targetLabel}
+            onValueChange={commitTargetLabel}
+            onCreate={commitTargetLabel}
+            createLabel="Use"
+            createNeedsQuery
+            createOnEnter
+            aria-describedby={
+              targetHint ? `${id}-target-label-hint` : undefined
+            }
+            searchFromValue
+            maxLength={MAX_LABEL_LENGTH}
+            placeholder="Son of, Mentored by, Allied with..."
+            searchPlaceholder="Search or type a label..."
+            emptyMessage="No suggestion matches."
+            clearLabel="Clear label"
+          />
+          {targetHint && (
+            <p
+              id={`${id}-target-label-hint`}
+              className={cn(
+                "text-xs",
+                targetMissing ? "text-signal-text" : "text-muted-foreground",
+              )}
+            >
+              {targetHint}
+            </p>
+          )}
+        </div>
+      )}
       {showMembership && (
         <div className="flex items-start gap-3">
           <Switch

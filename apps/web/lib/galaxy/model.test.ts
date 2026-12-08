@@ -78,6 +78,7 @@ describe("buildGalaxyModel", () => {
         label: "Haunted by",
         oneWay: false,
         other: withSelf.byId.get("anakin"),
+        entityName: "Anakin Skywalker",
         description: null,
         start: fx.relationships[0]!.start,
         end: null,

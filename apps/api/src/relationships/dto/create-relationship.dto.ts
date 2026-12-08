@@ -29,11 +29,12 @@ export class CreateRelationshipDto implements CreateRelationshipRequest {
   @IsString()
   label!: string;
 
-  @ApiPropertyOptional({
+  // Optional here only for the deprecated `bidirectional`; prepareLabels
+  // refuses a create that ends up without it.
+  @ApiProperty({
     example: "Mentored by",
-    nullable: true,
     description:
-      "The label read from the target side. Empty or null makes the relationship one-way.",
+      "The label read from the target side. Required; send the label again when the relationship reads the same both ways.",
   })
   @IsOptional()
   @ValidateIf((_, value) => value !== null)

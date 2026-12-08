@@ -260,24 +260,18 @@ describe("sameLabel", () => {
 });
 
 describe("sideLabel", () => {
-  it("reads each side of a two-way relationship with its own label", () => {
+  it("reads each side of a relationship with its own label", () => {
     const rel = { label: "Father of", targetLabel: "Son of" };
     assert.deepEqual(
       [sideLabel(rel, "source"), sideLabel(rel, "target")],
-      [
-        { text: "Father of", oneWay: false },
-        { text: "Son of", oneWay: false },
-      ],
+      ["Father of", "Son of"],
     );
   });
-  it("shows the only label from the target side of a one-way relationship", () => {
+  it("gives no label on the target side of a relationship saved with only the source's label", () => {
     const rel = { label: "Father of", targetLabel: null };
     assert.deepEqual(
       [sideLabel(rel, "source"), sideLabel(rel, "target")],
-      [
-        { text: "Father of", oneWay: true },
-        { text: "Father of", oneWay: true },
-      ],
+      ["Father of", null],
     );
   });
 });

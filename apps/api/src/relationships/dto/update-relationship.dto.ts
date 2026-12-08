@@ -26,7 +26,7 @@ export class UpdateRelationshipDto implements UpdateRelationshipRequest {
   @ApiPropertyOptional({
     nullable: true,
     description:
-      "The label read from the target side. Empty or null makes the relationship one-way.",
+      "The label read from the target side. A write that changes either label must leave both non-empty. Null is accepted only on an older relationship that has no other-side label and keeps none.",
   })
   @IsOptional()
   @ValidateIf((_, value) => value !== null)

@@ -132,7 +132,9 @@ export function registerChatGptTools(
             relationshipFromSide(r, "target", sourceEntity),
           ),
         ]
-          .map(relationshipLine)
+          // Relationships without this entity's own label come last.
+          .sort((a, b) => Number(a.label === null) - Number(b.label === null))
+          .map((rel) => relationshipLine(rel, e.name))
           .join("\n");
         const text =
           `# ${e.name}\n\nType: ${e.type}` +

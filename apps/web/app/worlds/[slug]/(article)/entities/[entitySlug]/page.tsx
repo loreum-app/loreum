@@ -23,6 +23,7 @@ import { RelationshipChart } from "@/components/wiki/relationship-chart";
 import {
   compareByStart,
   hasPeriod,
+  OTHER_CONNECTIONS,
   sentenceParts,
   sideRows,
   type SideRow,
@@ -258,10 +259,14 @@ export default async function EntityArticlePage({ params }: Props) {
 
   // Relationships read from this entity's side. Memberships get their own
   // sections; the chart covers every relationship with a period.
+  // Relationships where this entity has no label of its own are listed last,
+  // under Other connections.
   const relationships = sideRows(entity);
   const general = relationships.filter((row) => row.kind === "general");
-  const timedRelationships = general.filter(hasPeriod).sort(compareByStart);
-  const lastingRelationships = general.filter((row) => !hasPeriod(row));
+  const ownGeneral = general.filter((row) => !row.oneWay);
+  const otherConnections = general.filter((row) => row.oneWay);
+  const timedRelationships = ownGeneral.filter(hasPeriod).sort(compareByStart);
+  const lastingRelationships = ownGeneral.filter((row) => !hasPeriod(row));
   const memberships = relationships.filter(
     (row) => row.kind === "membership" && row.side === "source",
   );
@@ -382,6 +387,18 @@ export default async function EntityArticlePage({ params }: Props) {
                 )}
                 <ul className={anyPeriod ? "mt-1 divide-y" : "divide-y"}>
                   {lastingRelationships.map((row) => (
+                    <RelationshipRow key={row.id} row={row} />
+                  ))}
+                </ul>
+              </>
+            )}
+            {otherConnections.length > 0 && (
+              <>
+                <h3 className="eyebrow mt-6 text-muted-foreground first:mt-0">
+                  {OTHER_CONNECTIONS}
+                </h3>
+                <ul className="mt-1 divide-y">
+                  {otherConnections.map((row) => (
                     <RelationshipRow key={row.id} row={row} />
                   ))}
                 </ul>

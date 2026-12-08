@@ -77,6 +77,22 @@ describe("Relationships (integration)", () => {
     type: "CHARACTER",
   });
 
+  /**
+   * A relationship stored before each side had a label: only the source's.
+   * The API no longer creates these, so the row is written directly.
+   */
+  const oneLabelRelationship = async () => {
+    const created = await prisma.relationship.create({
+      data: {
+        projectId: (await prisma.project.findFirstOrThrow()).id,
+        sourceEntityId: gandalf.id,
+        targetEntityId: frodo.id,
+        label: "Mentor of",
+      },
+    });
+    return created.id;
+  };
+
   it("creates a relationship between entities", async () => {
     const res = await request(app.getHttpServer())
       .post(base())
@@ -86,6 +102,7 @@ describe("Relationships (integration)", () => {
         sourceEntitySlug: "gandalf",
         targetEntitySlug: "frodo",
         label: "Mentor",
+        targetLabel: "Mentored by",
         description: "Guides Frodo",
       })
       .expect(201);
@@ -138,17 +155,92 @@ describe("Relationships (integration)", () => {
     ]);
   });
 
-  it("stores an empty other-side label as a one-way relationship", async () => {
-    const res = await call("post", "/relationships", {
+  it("refuses a new relationship without the other side's label", async () => {
+    const missing = await call("post", "/relationships", {
+      sourceEntitySlug: "gandalf",
+      targetEntitySlug: "frodo",
+      label: "Mentor of",
+    }).expect(400);
+    const blank = await call("post", "/relationships", {
       sourceEntitySlug: "gandalf",
       targetEntitySlug: "frodo",
       label: "Mentor of",
       targetLabel: "  ",
+    }).expect(400);
+
+    expect([missing.body.message, blank.body.message]).toEqual([
+      "The other-side label can't be empty. When the relationship reads the same both ways, send the label again as the other-side label.",
+      "The other-side label can't be empty.",
+    ]);
+    expect(await prisma.relationship.count()).toBe(0);
+  });
+
+  it("refuses a label change on an older relationship that has only the source's label", async () => {
+    const id = await oneLabelRelationship();
+
+    const res = await call("patch", `/relationships/${id}`, {
+      label: "Guide of",
+    }).expect(400);
+
+    expect(res.body.message).toBe(
+      "The other-side label can't be empty. When the relationship reads the same both ways, send the label again as the other-side label.",
+    );
+    const stored = await prisma.relationship.findUniqueOrThrow({
+      where: { id },
+    });
+    expect([stored.label, stored.targetLabel]).toEqual(["Mentor of", null]);
+  });
+
+  it("refuses clearing the other side's label", async () => {
+    const created = await call("post", "/relationships", {
+      sourceEntitySlug: "gandalf",
+      targetEntitySlug: "frodo",
+      label: "Mentor of",
+      targetLabel: "Mentored by",
     }).expect(201);
 
-    expect([res.body.targetLabel, res.body.bidirectional]).toEqual([
+    const res = await call("patch", `/relationships/${created.body.id}`, {
+      targetLabel: null,
+    }).expect(400);
+
+    expect(res.body.message).toBe(
+      "The other-side label can't be empty. When the relationship reads the same both ways, send the label again as the other-side label.",
+    );
+  });
+
+  it("saves a period on an older relationship that has only the source's label", async () => {
+    const id = await oneLabelRelationship();
+
+    const res = await call("patch", `/relationships/${id}`, {
+      label: "Mentor of",
+      targetLabel: null,
+      start: { date: "3018-01-01" },
+      description: "Guides him to Rivendell.",
+    }).expect(200);
+
+    expect([
+      res.body.label,
+      res.body.targetLabel,
+      res.body.period,
+      res.body.description,
+    ]).toEqual([
+      "Mentor of",
       null,
-      false,
+      { start: 3018, end: null },
+      "Guides him to Rivendell.",
+    ]);
+  });
+
+  it("completes an older relationship when the other side's label is added", async () => {
+    const id = await oneLabelRelationship();
+
+    const res = await call("patch", `/relationships/${id}`, {
+      targetLabel: "Mentored by",
+    }).expect(200);
+
+    expect([res.body.label, res.body.targetLabel]).toEqual([
+      "Mentor of",
+      "Mentored by",
     ]);
   });
 
@@ -167,6 +259,7 @@ describe("Relationships (integration)", () => {
       sourceEntitySlug: "gandalf",
       targetEntitySlug: "frodo",
       label: "Mentor of",
+      targetLabel: "Mentored by",
     }).expect(201);
     const longLabel = "Guide ".repeat(20).trim();
     const longTargetLabel = "Guided ".repeat(20).trim();
@@ -193,6 +286,7 @@ describe("Relationships (integration)", () => {
       sourceEntitySlug: "gandalf",
       targetEntitySlug: "frodo",
       label: "Mentor of",
+      targetLabel: "Mentored by",
     }).expect(201);
 
     const res = await call("patch", `/relationships/${created.body.id}`, {
@@ -207,6 +301,7 @@ describe("Relationships (integration)", () => {
       sourceEntitySlug: "gandalf",
       targetEntitySlug: "frodo",
       label: "Mentor of",
+      targetLabel: "Mentored by",
     }).expect(201);
 
     const res = await call("patch", `/relationships/${created.body.id}`, {
@@ -289,6 +384,7 @@ describe("Relationships (integration)", () => {
       sourceEntitySlug: "gandalf",
       targetEntitySlug: "frodo",
       label: "Friend of",
+      targetLabel: "Ally of",
     }).expect(201);
 
     const res = await call("patch", `/relationships/${created.body.id}`, {
@@ -303,11 +399,7 @@ describe("Relationships (integration)", () => {
   });
 
   it("records a change of the other-side label in history and restores it on undo", async () => {
-    const created = await call("post", "/relationships", {
-      sourceEntitySlug: "gandalf",
-      targetEntitySlug: "frodo",
-      label: "Mentor of",
-    }).expect(201);
+    const created = { body: { id: await oneLabelRelationship() } };
     await call("patch", `/relationships/${created.body.id}`, {
       targetLabel: "Mentored by",
     }).expect(200);
@@ -344,6 +436,7 @@ describe("Relationships (integration)", () => {
       sourceEntitySlug: "gandalf",
       targetEntitySlug: "frodo",
       label: "Mentor of",
+      targetLabel: "Mentored by",
       start: { date: "3018-01-01" },
       end: { date: "3019-01-01" },
     }).expect(201);
@@ -374,6 +467,7 @@ describe("Relationships (integration)", () => {
       sourceEntitySlug: "gandalf",
       targetEntitySlug: "frodo",
       label: "Mentor of",
+      targetLabel: "Mentored by",
       start: { date: "3019-01-01" },
       end: { date: "3018-01-01" },
     }).expect(400);
@@ -392,6 +486,7 @@ describe("Relationships (integration)", () => {
         sourceEntitySlug: "gandalf",
         targetEntitySlug: "frodo",
         label: "Mentor",
+        targetLabel: "Mentored by",
       });
 
     await request(app.getHttpServer())

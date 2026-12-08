@@ -137,12 +137,39 @@ describe("DetailCard", () => {
     ).toBeInTheDocument();
   });
 
-  it("names the other entity before the label of a one-way connection", () => {
+  it("lists a connection without the focused entity's label under Other connections, from source to target", () => {
     render(<DetailCard {...focused("tatooine", 4)} />);
     expect(connectionGroups()).toEqual([
       {
-        label: "Raised on",
-        rows: ["Luke Skywalker: Raised on · until 0 BBY · Ended"],
+        label: "Other connections",
+        rows: ["Luke Skywalker → Raised on → Tatooine · until 0 BBY · Ended"],
+      },
+    ]);
+  });
+
+  it("heads groups only with the focused entity's own labels, never another entity's", () => {
+    // Saved before each side had a label, as a bare noun from Anakin's side.
+    const fixture = galaxyFixture();
+    const payload = galaxyFixture({
+      relationships: fixture.relationships.map((rel) =>
+        rel.id === "r1" ? { ...rel, label: "Father", targetLabel: null } : rel,
+      ),
+    });
+
+    render(<DetailCard {...focused("luke", 0, { payload })} />);
+
+    expect(connectionGroups()).toEqual([
+      { label: "Raised on", rows: ["Tatooine · until 0 BBY"] },
+      { label: "Twin of", rows: ["Leia Organa · from Birth of the twins"] },
+      {
+        label: "Confronted",
+        rows: ["Anakin Skywalker · from 3 ABY to 4 ABY · Later"],
+      },
+      {
+        label: "Other connections",
+        rows: [
+          "Anakin Skywalker → Father → Luke Skywalker · from Birth of the twins · under a year old",
+        ],
       },
     ]);
   });

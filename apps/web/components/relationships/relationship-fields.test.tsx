@@ -53,7 +53,11 @@ const GALACTIC: ChartCalendar = {
   },
 };
 
-const FOLLOWS_HINT = "This label follows the label above until you edit it.";
+const SAME_BOTH_WAYS = "Same label both ways";
+
+function sameBothWays(): HTMLElement {
+  return screen.getByRole("checkbox", { name: SAME_BOTH_WAYS });
+}
 
 /** The fields with their draft held as a dialog holds it. */
 function Fields({
@@ -167,7 +171,7 @@ describe("RelationshipFields", () => {
       "How Anakin Skywalker relates to Leia Organa.",
     );
     expect(labelField("Other side's label")).toHaveAccessibleDescription(
-      "How Leia Organa relates to Anakin Skywalker. Leave it empty for a one-way relationship.",
+      "How Leia Organa relates to Anakin Skywalker. Required.",
     );
   });
 
@@ -180,7 +184,7 @@ describe("RelationshipFields", () => {
     expect(labelValue("Other side's label")).toBe("Mentored by");
   });
 
-  it("keeps the other side in step when renaming a relationship whose labels matched, and says so", () => {
+  it("starts with Same label both ways checked when both labels match, showing one label field", () => {
     render(
       <Fields
         source={VADER}
@@ -188,27 +192,71 @@ describe("RelationshipFields", () => {
         initial={{ ...EMPTY, label: "Allied with", targetLabel: "Allied with" }}
       />,
     );
-    expect(screen.getByText(FOLLOWS_HINT)).toBeInTheDocument();
 
-    typeLabel("Label", "Sworn to");
-
-    expect(labelValue("Other side's label")).toBe("Sworn to");
+    expect(sameBothWays()).toBeChecked();
+    expect(
+      screen.queryByRole("button", { name: "Other side's label" }),
+    ).not.toBeInTheDocument();
+    expect(labelField("Label")).toHaveAccessibleDescription(
+      "How Anakin Skywalker and Leia Organa relate to each other.",
+    );
   });
 
-  it("stops keeping matching labels in step once the author edits the other side", () => {
+  it("writes a new label to both sides while Same label both ways is checked", () => {
+    const onDraft = vi.fn();
     render(
       <Fields
         source={VADER}
         target={LEIA}
         initial={{ ...EMPTY, label: "Allied with", targetLabel: "Allied with" }}
+        onDraft={onDraft}
       />,
     );
-    typeLabel("Other side's label", "Allied to");
 
     typeLabel("Label", "Sworn to");
 
-    expect(labelValue("Other side's label")).toBe("Allied to");
-    expect(screen.queryByText(FOLLOWS_HINT)).not.toBeInTheDocument();
+    const draft = onDraft.mock.lastCall?.[0] as RelationshipDraft;
+    expect([draft.label, draft.targetLabel]).toEqual(["Sworn to", "Sworn to"]);
+  });
+
+  it("checking Same label both ways copies the label to the other side", () => {
+    const onDraft = vi.fn();
+    render(<Fields source={VADER} target={LEIA} onDraft={onDraft} />);
+    typeLabel("Label", "Rival of");
+    expect(sameBothWays()).not.toBeChecked();
+
+    fireEvent.click(sameBothWays());
+
+    const draft = onDraft.mock.lastCall?.[0] as RelationshipDraft;
+    expect([draft.label, draft.targetLabel]).toEqual(["Rival of", "Rival of"]);
+  });
+
+  it("picking a pair whose two sides are the same word checks Same label both ways", () => {
+    const onDraft = vi.fn();
+    render(<Fields source={VADER} target={LEIA} onDraft={onDraft} />);
+
+    pickLabel("Label", "Married to");
+
+    expect(sameBothWays()).toBeChecked();
+    const draft = onDraft.mock.lastCall?.[0] as RelationshipDraft;
+    expect([draft.label, draft.targetLabel]).toEqual([
+      "Married to",
+      "Married to",
+    ]);
+  });
+
+  it("unchecking Same label both ways pre-fills the pair's word for the other side", () => {
+    render(
+      <Fields
+        source={VADER}
+        target={LEIA}
+        initial={{ ...EMPTY, label: "Father of", targetLabel: "Father of" }}
+      />,
+    );
+
+    fireEvent.click(sameBothWays());
+
+    expect(labelValue("Other side's label")).toBe("Daughter of");
   });
 
   it("the membership switch appears only between a character and an organization, and pre-fills Member of and Has member", () => {
@@ -323,11 +371,11 @@ describe("relationshipBody", () => {
     });
   });
 
-  it("sends an empty other-side label as null for a one-way relationship, and a standard date and an event as given", () => {
+  it("trims both labels and the description, and sends a standard date and an event as given", () => {
     const body = relationshipBody(
       {
         label: " Mentor of ",
-        targetLabel: " ",
+        targetLabel: " Mentored by ",
         kind: "general",
         description: " Taught her the tides. ",
         start: { kind: "event", eventId: "event-1" },
@@ -338,7 +386,7 @@ describe("relationshipBody", () => {
 
     expect(body).toEqual({
       label: "Mentor of",
-      targetLabel: null,
+      targetLabel: "Mentored by",
       kind: "general",
       description: "Taught her the tides.",
       start: { eventId: "event-1" },

@@ -338,6 +338,7 @@ describe("Projects (integration)", () => {
         sourceEntitySlug: "ilsa-vane",
         targetEntitySlug: "corvin-hale",
         label: "apprentice of",
+        targetLabel: "master of",
       });
 
       const res = await request(app.getHttpServer())

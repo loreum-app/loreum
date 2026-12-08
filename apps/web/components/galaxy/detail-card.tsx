@@ -29,8 +29,8 @@ import {
   DropdownMenuTrigger,
 } from "@loreum/ui/dropdown-menu";
 import {
+  OTHER_CONNECTIONS,
   relationshipSentence,
-  sentenceParts,
   type SideRow,
 } from "@/components/relationships/relationship-text";
 import { byConnections } from "@/lib/galaxy/browse";
@@ -318,30 +318,49 @@ interface ConnectionRow {
   state: "active" | "ended" | "later";
 }
 
+interface ConnectionGroupData {
+  heading: string;
+  /** Whether this is the group of connections without the focus's label. */
+  other: boolean;
+  entries: ConnectionRow[];
+}
+
 /**
  * The focus's connections at the slider year, grouped by the label on the
  * focus's side. Groups with an active connection come first, then by label.
+ * Connections where the focus has no label of its own come last, in one
+ * group headed OTHER_CONNECTIONS.
  */
 function groupConnections(
   model: GalaxyModel,
   focusId: string,
   year: number,
-): [string, ConnectionRow[]][] {
-  const groups = new Map<string, ConnectionRow[]>();
+): ConnectionGroupData[] {
+  const byLabel = new Map<string, ConnectionRow[]>();
+  const others: ConnectionRow[] = [];
   for (const row of model.rowsOf.get(focusId) ?? []) {
     const rel = model.relationshipById.get(row.id)!;
     const entry = { row, state: connectionState(model, rel, year) };
-    const group = groups.get(row.label);
+    if (row.oneWay) {
+      others.push(entry);
+      continue;
+    }
+    const group = byLabel.get(row.label);
     if (group) group.push(entry);
-    else groups.set(row.label, [entry]);
+    else byLabel.set(row.label, [entry]);
   }
   const hasActive = (rows: ConnectionRow[]) =>
     rows.some((entry) => entry.state === "active");
-  return [...groups].sort(
-    ([aLabel, aRows], [bLabel, bRows]) =>
-      Number(hasActive(bRows)) - Number(hasActive(aRows)) ||
-      aLabel.localeCompare(bLabel),
-  );
+  const groups = [...byLabel]
+    .sort(
+      ([aLabel, aRows], [bLabel, bRows]) =>
+        Number(hasActive(bRows)) - Number(hasActive(aRows)) ||
+        aLabel.localeCompare(bLabel),
+    )
+    .map(([heading, entries]) => ({ heading, other: false, entries }));
+  return others.length > 0
+    ? [...groups, { heading: OTHER_CONNECTIONS, other: true, entries: others }]
+    : groups;
 }
 
 function Connections({
@@ -361,7 +380,7 @@ function Connections({
 }) {
   const headingId = useId();
   const groups = groupConnections(model, focus.id, year);
-  const rows = groups.flatMap(([, entries]) => entries);
+  const rows = groups.flatMap(({ entries }) => entries);
   const active = rows.filter((entry) => entry.state === "active").length;
 
   return (
@@ -381,10 +400,10 @@ function Connections({
           No relationships recorded yet.
         </p>
       ) : (
-        groups.map(([label, entries]) => (
+        groups.map(({ heading, other, entries }) => (
           <ConnectionGroup
-            key={label}
-            label={label}
+            key={other ? "other" : `label:${heading}`}
+            label={heading}
             entries={entries}
             dispatch={dispatch}
             editing={editing}
@@ -417,9 +436,12 @@ function ConnectionGroup({
       </h4>
       <ul className="-mx-1">
         {entries.map(({ row, state }) => {
-          // A one-way row puts the other entity's name before the label, as
-          // the entity pages word it; the others read as the group's label.
-          const parts = sentenceParts(row, { period: false, age: false });
+          // A row under one of the focus's labels shows the other entity's
+          // name; the group's heading is its label. A row without the focus's
+          // label reads "<source> → <label> → <target>".
+          const text = row.oneWay
+            ? relationshipSentence(row, { period: false, age: false })
+            : row.other.name;
           const details = [
             namePeriod(row),
             row.age ? ageText(row.age) : null,
@@ -440,10 +462,7 @@ function ConnectionGroup({
                   color={nodeColor(scene, row.other)}
                 />
                 <span className="min-w-0 flex-1 text-sm">
-                  <span className="font-medium">
-                    {parts.name}
-                    {parts.after}
-                  </span>
+                  <span className="font-medium">{text}</span>
                   {details && (
                     <>
                       {" "}

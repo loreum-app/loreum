@@ -220,8 +220,8 @@ function hubRelationship(
 }
 
 /** The text of each row of the Relationships section. */
-function relationshipRows(): string[] {
-  return within(screen.getByRole("list", { name: "Relationships" }))
+function relationshipRows(list = "Relationships"): string[] {
+  return within(screen.getByRole("list", { name: list }))
     .getAllByRole("listitem")
     .map((item) => item.textContent ?? "");
 }
@@ -232,6 +232,7 @@ function renderSection(
 ) {
   render(
     <RelationshipsSection
+      entityName="Luke Skywalker"
       sourceRelationships={sourceRelationships}
       targetRelationships={targetRelationships}
       projectSlug="reach"
@@ -276,7 +277,7 @@ describe("RelationshipsSection", () => {
     ]);
   });
 
-  it("a one-way relationship asks for the other side's label", () => {
+  it("lists a relationship saved with only the other entity's label last, under Other connections, from source to target", () => {
     renderSection(
       [],
       [
@@ -289,12 +290,32 @@ describe("RelationshipsSection", () => {
           }),
           sourceEntity: owen,
         },
+        {
+          ...hubRelationship({
+            id: "fatherhood",
+            label: "Father of",
+            targetLabel: "Son of",
+            sourceEntityId: "anakin",
+            targetEntityId: "luke",
+          }),
+          sourceEntity: anakin,
+        },
       ],
     );
 
-    expect(relationshipRows()).toEqual([
-      "Owen Lars: Guardian of Add the other side's label",
+    expect(relationshipRows()).toEqual(["Son of Anakin Skywalker"]);
+    expect(
+      screen.getByRole("heading", { name: "Other connections" }),
+    ).toBeInTheDocument();
+    expect(relationshipRows("Other connections")).toEqual([
+      "Owen Lars → Guardian of → Luke Skywalker Add the other side's label",
     ]);
+    expect(
+      within(screen.getByRole("list", { name: "Other connections" })).getByRole(
+        "link",
+        { name: "Owen Lars" },
+      ),
+    ).toBeInTheDocument();
   });
 
   it("shows why a relationship couldn't be opened for editing", async () => {
