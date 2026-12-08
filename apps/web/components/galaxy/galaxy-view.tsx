@@ -33,13 +33,18 @@ import {
   type GalaxyPanel,
   type GalaxyState,
 } from "@/lib/galaxy/state";
+import { yearStepFor } from "@/lib/galaxy/time";
 import { readGalaxyUrl, writeGalaxyUrl } from "@/lib/galaxy/url-state";
 import { detectWebGL } from "@/lib/galaxy/webgl";
 import { cn } from "@/lib/utils";
 import { readThemeFont, sceneTheme, type SceneTheme } from "@/lib/themes/scene";
 import { useProjectTheme } from "@/lib/themes/use-project-theme";
 import { DetailCard, type GalaxyEditing } from "./detail-card";
-import { EntityBrowser, GALAXY_SEARCH_ATTRIBUTE } from "./entity-browser";
+import {
+  EntityBrowser,
+  GALAXY_SEARCH_ATTRIBUTE,
+  type EntityBrowserState,
+} from "./entity-browser";
 import { GalaxyFallbackNote } from "./galaxy-fallback-note";
 import { GalaxyLegend } from "./galaxy-legend";
 import { DRAWER_PANEL, GalaxyMobile } from "./galaxy-mobile";
@@ -483,6 +488,16 @@ function GalaxyStage({
     return () => clearTimeout(timer);
   }, [state.locateId]);
 
+  // The browser's counts need the year only to a slider step. A new object
+  // on every play frame would redraw its cards each frame, which at a few
+  // hundred entities costs more than the scene.
+  const { filters, sort, depth, focusId } = state;
+  const browserYear = yearStepFor(state.year, galaxySteps(model).small);
+  const browserState = useMemo<EntityBrowserState>(
+    () => ({ filters, sort, depth, focusId, year: browserYear }),
+    [filters, sort, depth, focusId, browserYear],
+  );
+
   if (!mapShown) {
     return (
       <div className="space-y-4">
@@ -531,7 +546,7 @@ function GalaxyStage({
   const browser = (
     <EntityBrowser
       model={model}
-      state={state}
+      state={browserState}
       dispatch={dispatch}
       entityHref={entityHref}
       compact={mobile}

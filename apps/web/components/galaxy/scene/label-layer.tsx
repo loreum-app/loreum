@@ -16,7 +16,7 @@ import {
 } from "@/lib/galaxy/labels";
 import { focusNeighbors, type FocusArrangement } from "@/lib/galaxy/layout";
 import type { GalaxyModel } from "@/lib/galaxy/model";
-import { sliderSteps } from "@/lib/galaxy/time";
+import { sliderSteps, yearStepFor } from "@/lib/galaxy/time";
 import type { SceneTheme } from "@/lib/themes/scene";
 import { curvePoint } from "./frame-rules";
 import {
@@ -24,7 +24,6 @@ import {
   labelCorner,
   nodesMoving,
   planLabels,
-  yearStepFor,
   type NodePlacementKey,
   type LabelSide,
   type EdgeLabelCandidate,

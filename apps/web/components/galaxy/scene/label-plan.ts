@@ -223,8 +223,3 @@ export function nodesMoving(
     previous.basisVersion !== next.basisVersion
   );
 }
-
-/** The slider year rounded to the slider's small step, so placement reruns once per step. */
-export function yearStepFor(year: number, smallStep: number): number {
-  return Math.round(year / smallStep) * smallStep;
-}

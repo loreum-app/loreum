@@ -3,7 +3,6 @@ import {
   iconReach,
   nodesMoving,
   planLabels,
-  yearStepFor,
   type LabelPlanInput,
 } from "./label-plan";
 
@@ -382,13 +381,5 @@ describe("iconReach", () => {
       hovered: expect.closeTo(0.6296875, 10),
       other: expect.closeTo(0.3984375, 10),
     });
-  });
-});
-
-describe("yearStepFor", () => {
-  it("rounds a slider year to the nearest small step", () => {
-    expect(yearStepFor(-19.3, 2)).toBe(-20);
-    expect(yearStepFor(3.4, 5)).toBe(5);
-    expect(yearStepFor(0.26, 0.5)).toBe(0.5);
   });
 });

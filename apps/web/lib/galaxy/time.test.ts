@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { buildGalaxyModel } from "./model";
 import { galaxyFixture } from "./test-fixtures";
-import { eraAt, eventsAt, lifeLine, sliderSteps, statusLine } from "./time";
+import {
+  eraAt,
+  eventsAt,
+  lifeLine,
+  sliderSteps,
+  statusLine,
+  yearStepFor,
+} from "./time";
 
 const fx = galaxyFixture();
 const model = buildGalaxyModel(fx);
@@ -150,5 +157,13 @@ describe("sliderSteps", () => {
 
   it("falls back to whole years for an empty range", () => {
     expect(sliderSteps({ start: 3, end: 3 })).toEqual({ small: 1, large: 5 });
+  });
+});
+
+describe("yearStepFor", () => {
+  it("rounds a slider year to the nearest small step", () => {
+    expect(yearStepFor(-19.3, 2)).toBe(-20);
+    expect(yearStepFor(3.4, 5)).toBe(5);
+    expect(yearStepFor(0.26, 0.5)).toBe(0.5);
   });
 });

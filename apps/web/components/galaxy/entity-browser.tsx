@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  memo,
   useEffect,
   useId,
   useLayoutEffect,
@@ -78,9 +79,19 @@ export const CARD_PAGE_SIZE = 100;
 const iconButton = "size-8 pointer-coarse:size-11";
 const chipItem = "pointer-coarse:h-11";
 
+/**
+ * The parts of the galaxy state the browser shows. The view passes the year
+ * rounded to the slider's small step, so the browser redraws once per step
+ * while the timeline plays rather than on every frame.
+ */
+export type EntityBrowserState = Pick<
+  GalaxyState,
+  "filters" | "sort" | "year" | "depth" | "focusId"
+>;
+
 export interface EntityBrowserProps {
   model: GalaxyModel;
-  state: GalaxyState;
+  state: EntityBrowserState;
   dispatch: (action: GalaxyAction) => void;
   entityHref: (entity: GalaxyEntity) => string;
   /** The phone drawer's layout: filters fold behind a Filters button. */
@@ -100,7 +111,7 @@ export interface EntityBrowserProps {
  * scene does, so connect mode takes it as the target. Filtered-out entities
  * fade in the scene, which the view handles.
  */
-export function EntityBrowser({
+export const EntityBrowser = memo(function EntityBrowser({
   model,
   state,
   dispatch,
@@ -213,7 +224,7 @@ export function EntityBrowser({
       />
     </div>
   );
-}
+});
 
 function FilterControls({
   model,
@@ -222,7 +233,7 @@ function FilterControls({
   dispatch,
 }: {
   model: GalaxyModel;
-  state: GalaxyState;
+  state: EntityBrowserState;
   setFilters: (change: Partial<GalaxyFilters>) => void;
   dispatch: (action: GalaxyAction) => void;
 }) {
@@ -362,7 +373,7 @@ function EntityCards({
    */
   listKey: string;
   model: GalaxyModel;
-  state: GalaxyState;
+  state: EntityBrowserState;
   entities: GalaxyEntity[];
   dispatch: (action: GalaxyAction) => void;
   entityHref: (entity: GalaxyEntity) => string;
@@ -465,7 +476,7 @@ function EntityCard({
 }: {
   entity: GalaxyEntity;
   model: GalaxyModel;
-  state: GalaxyState;
+  state: EntityBrowserState;
   scene: SceneTheme;
   dispatch: (action: GalaxyAction) => void;
   entityHref: (entity: GalaxyEntity) => string;

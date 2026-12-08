@@ -112,3 +112,12 @@ export function sliderSteps(range: { start: number; end: number }): {
     .find((step) => step <= target)!;
   return { small, large: Number((small * 5).toPrecision(12)) };
 }
+
+/**
+ * The slider year rounded to the slider's small step. Work that only needs
+ * the year to a step, such as label placement and the entity browser's
+ * counts, reruns once per step while the timeline plays.
+ */
+export function yearStepFor(year: number, smallStep: number): number {
+  return Math.round(year / smallStep) * smallStep;
+}

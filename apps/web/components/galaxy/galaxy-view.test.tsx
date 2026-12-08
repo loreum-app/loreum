@@ -19,6 +19,7 @@ vi.mock("./scene/galaxy-scene", () => ({
       data-focus={props.focusId ?? ""}
       data-arrangement={props.arrangement}
       data-face-view-request={props.faceViewRequest}
+      data-year={props.year}
     >
       <button type="button" onClick={() => props.onPick("anakin")}>
         Pick Anakin
@@ -32,6 +33,15 @@ vi.mock("./scene/galaxy-scene", () => ({
     </div>
   ),
 }));
+
+// Counts how often the entity browser's cards work out their active
+// relationships, which each card does once per render.
+const { activeDegree } = vi.hoisted(() => ({ activeDegree: vi.fn() }));
+vi.mock("@/lib/galaxy/model", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/galaxy/model")>();
+  activeDegree.mockImplementation(actual.activeDegree);
+  return { ...actual, activeDegree };
+});
 
 // jsdom has no 2D canvas, so the legend's icons are stand-ins.
 vi.mock("./scene/node-art", async (importOriginal) => ({
@@ -490,5 +500,36 @@ describe("GalaxyView", () => {
         screen.getByRole("navigation", { name: "Focus history" }),
       ).getByRole("button", { name: "Luke Skywalker" }),
     ).toBeInTheDocument();
+  });
+
+  it("redraws the entity browser's cards only when the playing year reaches a new slider step", async () => {
+    // The fixture's range is 46 BBY to 4 ABY: the small step is 1 year, and
+    // play covers the 50 years in 20 seconds, 2.5 years a second.
+    window.history.replaceState(null, "", "/x?year=-46");
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((frame) => {
+      frames.push(frame);
+      return frames.length;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+    const runFrame = (ms: number) =>
+      act(() => {
+        for (const frame of frames.splice(0)) frame(ms);
+      });
+    render(<GalaxyView {...props} />);
+    const scene = await screen.findByTestId("galaxy-scene");
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    runFrame(0);
+    activeDegree.mockClear();
+
+    // 0.16 seconds is 0.4 years: the scene moves, and the year stays nearest 46 BBY.
+    for (const ms of [40, 80, 120, 160]) runFrame(ms);
+    expect(Number(scene.dataset.year)).toBeCloseTo(-45.6, 6);
+    expect(activeDegree).not.toHaveBeenCalled();
+
+    // 0.26 seconds is 0.65 years, nearest 45 BBY: each of the six cards redraws once.
+    runFrame(260);
+    expect(Number(scene.dataset.year)).toBeCloseTo(-45.35, 6);
+    expect(activeDegree).toHaveBeenCalledTimes(6);
   });
 });
