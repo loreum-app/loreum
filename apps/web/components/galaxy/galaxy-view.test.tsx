@@ -282,6 +282,21 @@ describe("GalaxyView", () => {
     );
   });
 
+  it("writes the disc arrangement to the address and removes it for the sphere", async () => {
+    window.history.replaceState(null, "", "/x?focus=luke&year=-19");
+    render(<GalaxyView {...props} />);
+    await screen.findByTestId("galaxy-scene");
+    vi.useFakeTimers();
+
+    fireEvent.click(screen.getByRole("button", { name: "Disc" }));
+    act(() => vi.advanceTimersByTime(300));
+    expect(window.location.search).toBe("?focus=luke&year=-19&arr=disc");
+
+    fireEvent.click(screen.getByRole("button", { name: "Sphere" }));
+    act(() => vi.advanceTimersByTime(300));
+    expect(window.location.search).toBe("?focus=luke&year=-19");
+  });
+
   it("opens on the disc arrangement the address names", async () => {
     window.history.replaceState(null, "", "/x?focus=luke&arr=disc");
     render(<GalaxyView {...props} />);
@@ -292,13 +307,8 @@ describe("GalaxyView", () => {
     expect(screen.getByRole("button", { name: "Face view" })).toBeEnabled();
   });
 
-  it("focuses the galaxy search on / and marks the key handled", async () => {
-    render(
-      <GalaxyView
-        {...props}
-        toolbar={<input data-galaxy-search aria-label="Search entities" />}
-      />,
-    );
+  it("focuses the entity browser's search on / and marks the key handled", async () => {
+    render(<GalaxyView {...props} />);
     await screen.findByTestId("galaxy-scene");
 
     const slash = new KeyboardEvent("keydown", {
@@ -316,29 +326,13 @@ describe("GalaxyView", () => {
     expect(slash.defaultPrevented).toBe(true);
   });
 
-  it("lets the search field handle Escape before the map clears the focus", async () => {
+  it("lets the search field clear itself on Escape before the map clears the focus", async () => {
     window.history.replaceState(null, "", "/x?focus=luke");
-    render(
-      <GalaxyView
-        {...props}
-        toolbar={
-          <input
-            data-galaxy-search
-            aria-label="Search entities"
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && event.currentTarget.value) {
-                event.currentTarget.value = "";
-                event.preventDefault();
-              }
-            }}
-          />
-        }
-      />,
-    );
+    render(<GalaxyView {...props} />);
     await screen.findByTestId("galaxy-scene");
     const search = screen.getByRole("textbox", { name: "Search entities" });
     search.focus();
-    fireEvent.change(search, { target: { value: "han" } });
+    fireEvent.change(search, { target: { value: "sky" } });
 
     fireEvent.keyDown(search, { key: "Escape" });
     expect(search).toHaveValue("");
@@ -393,6 +387,41 @@ describe("GalaxyView", () => {
     expect(screen.getByTestId("galaxy-scene")).toHaveAttribute(
       "data-focus",
       "luke",
+    );
+  });
+
+  it("takes a card clicked in the entity browser as the connection target", async () => {
+    const onAdd = vi.fn();
+    window.history.replaceState(null, "", "/x?focus=luke");
+    render(
+      <GalaxyView
+        {...props}
+        audience="workspace"
+        editing={{ onAdd, onEdit: vi.fn(), onDelete: vi.fn() }}
+      />,
+    );
+    await screen.findByTestId("galaxy-scene");
+
+    fireEvent.keyDown(document.body, { key: "c" });
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Rebel Alliance Organization/ }),
+    );
+
+    expect(onAdd).toHaveBeenCalledTimes(1);
+    expect(onAdd).toHaveBeenCalledWith("luke", "rebels");
+  });
+
+  it("focuses an entity when its card in the entity browser is clicked", async () => {
+    render(<GalaxyView {...props} />);
+    await screen.findByTestId("galaxy-scene");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Leia Organa Character/ }),
+    );
+
+    expect(screen.getByTestId("galaxy-scene")).toHaveAttribute(
+      "data-focus",
+      "leia",
     );
   });
 });

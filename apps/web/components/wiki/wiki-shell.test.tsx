@@ -56,11 +56,16 @@ describe("WikiShell", () => {
   });
 
   it("leaves a / alone when the page already handled it", async () => {
+    // The search loads through next/dynamic. Opening it once first loads its
+    // code, after which it renders in the same pass that opens it, so its
+    // absence below is checked without waiting.
+    const first = render(<WikiShell world={world}>Article</WikiShell>);
+    pressSlash(false);
+    await screen.findByRole("dialog", { name: "Search the wiki" });
+    first.unmount();
+
     render(<WikiShell world={world}>Article</WikiShell>);
     pressSlash(true);
-    // The search loads through next/dynamic, so give it the same chance to
-    // appear as the test above before checking that it didn't.
-    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(
       screen.queryByRole("dialog", { name: "Search the wiki" }),
     ).not.toBeInTheDocument();

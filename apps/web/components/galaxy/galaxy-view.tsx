@@ -39,6 +39,7 @@ import { detectWebGL } from "@/lib/galaxy/webgl";
 import { readThemeFont, sceneTheme } from "@/lib/themes/scene";
 import { useProjectTheme } from "@/lib/themes/use-project-theme";
 import { formatEraBound } from "@/lib/timeline-dates";
+import { EntityBrowser, GALAXY_SEARCH_ATTRIBUTE } from "./entity-browser";
 import { GalaxyFallbackNote } from "./galaxy-fallback-note";
 import { GalaxyTopBar } from "./galaxy-top-bar";
 import type { GalaxySceneProps } from "./scene/galaxy-scene";
@@ -66,9 +67,6 @@ export interface GalaxyViewProps {
   /** Page actions shown in the top bar. */
   toolbar?: ReactNode;
 }
-
-/** The galaxy view's search field carries this attribute; `/` focuses it. */
-export const GALAXY_SEARCH_ATTRIBUTE = "data-galaxy-search";
 
 const CONTAINER = "relative h-full overflow-hidden";
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
@@ -234,7 +232,9 @@ function GalaxyStage({
   });
 
   const container = useRef<HTMLDivElement>(null);
-  // The area the panels leave free, measured when the camera frames a view.
+  // The area the panels leave free. The camera rig measures it every frame to
+  // center the view in it, so the view follows panels as they open, close, or
+  // resize; it also sizes each new view's framing to it.
   const freeRect = useCallback(() => {
     const element = container.current;
     if (!element) return { left: 0, top: 0, right: 0, bottom: 0 };
@@ -472,7 +472,15 @@ function GalaxyStage({
             : { type: "togglePanel", panel: "browser" },
         )
       }
-    />
+    >
+      <EntityBrowser
+        model={model}
+        state={state}
+        dispatch={dispatch}
+        entityHref={entityHref}
+        compact={mobile}
+      />
+    </GalaxyPanelFrame>
   );
   const detailPanel = focused && (
     <GalaxyPanelFrame
