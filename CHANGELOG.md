@@ -9,6 +9,10 @@
 - Organization membership is a kind of relationship, with periods, history, and undo.
 - Wiki entries chart when each relationship held.
 - Relationships show an entity's age at their start when its birth or founding is on the timeline.
+- The relationship map is now a 3D galaxy with a timeline you can scrub, in the workspace and on the public wiki.
+- Connect two entities from the map with connect mode, which replaces drag-to-connect.
+- A focused entity's connections can be arranged on a sphere or a flat disc, and entities in front of it fade.
+- Saved positions on the old relationship graph are no longer kept.
 
 ### Themes
 
@@ -36,6 +40,7 @@
 - Breaking: organization member lists are replaced by membership relationships, and member roles have the same length limit as relationship labels.
 - The two-way flag on relationships is deprecated.
 - Creating or updating an entity with another type's fields is refused.
+- Breaking: the saved graph layout endpoints are removed.
 
 ### MCP
 

@@ -34,7 +34,7 @@ export const docSections: DocSection[] = [
       {
         title: "Relationships",
         href: "/docs/relationships",
-        summary: "Labelled links between entities and the relationship graph.",
+        summary: "Labelled links between entities and the 3D relationship map.",
       },
       {
         title: "Timeline",

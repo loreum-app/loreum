@@ -637,6 +637,19 @@ A write that breaks one of these rules is rejected with 400 and a message, unles
 
 Every write is recorded in the world's history, and undo restores the labels, kind, and period.
 
+#### `GET /projects/:projectSlug/galaxy` - Built
+
+Everything the relationship map shows for a world, read in one snapshot: `{ world, calendar, range, entities, relationships, events, eras }`.
+
+- `world` is `{ name, slug, description }`, and `calendar` holds the world's timeline settings as in the [timeline config](#get-projectsslugtimeline-config---built).
+- `range` is `{ start, end }`, the smallest span holding the world's timeline bounds, eras, events, periods, lives, and status changes, widened by 1 each way when it is a single point. It is null when nothing can be placed on the timeline.
+- `entities` are ordered by name. Each has `id`, `slug`, `name`, `type`, `itemType` (`{ slug, name, color }` for a custom type, else null), `summary`, `imageUrl`, `imageCrop`, `tags`, `otherNames`, `gender`, `pronouns` (null while the world doesn't use pronouns), `life` (`{ start, end, endDate }`), and `statuses` (`{ status, position }` for each status change that can be placed, in timeline order).
+- `relationships` are newest first, each with the [relationship](#relationships) fields `id`, `kind`, `label`, `targetLabel`, `bidirectional`, `description`, `start`, `end`, `period`, `sourceAge`, and `targetAge`, plus `sourceEntityId` and `targetEntityId`.
+- `events` holds the events that can be placed, in timeline order, each with `id`, `name`, `start`, `end`, `significance`, `eraId`, and `entityIds` (the entities linked to it or with a status change at it).
+- `eras` are in their set order, each with `id`, `slug`, `name`, `color`, `start`, and `end`.
+
+Positions are era years in a standard calendar and the world's own values in a custom one. The workspace payload includes secret other names and secret status changes.
+
 ---
 
 ### Tags
@@ -1003,6 +1016,10 @@ Get a public entity with relationships, timeline events, lore articles, `names` 
 
 Every relationship of the world, each with the fields above and with `sourceEntity` and `targetEntity`.
 
+#### `GET /worlds/:slug/galaxy` - Built
+
+The relationship map of a public world, in the shape of [`GET /projects/:projectSlug/galaxy`](#get-projectsprojectsluggalaxy---built). Secret other names and secret status changes are left out, so lives, ages, and statuses come only from non-secret status changes, and an event's `entityIds` don't count secret ones.
+
 #### `GET /worlds/:slug/timeline` - Built
 
 Timeline events with era and entity info, in the workspace list's order. Each entity has `displayName`, worked out as in the workspace from non-secret names only. `statusChanges` lists the non-secret status changes at each event, without `secret`.
@@ -1152,7 +1169,7 @@ Write (`READ_WRITE` only). There is one write tool per kind of record, plus `del
 | `world`         | `project`, `style_guide`, `timeline_config`, `credit` (one object each)                                                                                                                                                                                                      |
 | `delete`        | `items`: 1 to 100 `{ kind, slug?, id?, name?, characterSlug?, entities?, moveTo? }`                                                                                                                                                                                          |
 
-Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; entity `create` and `update` accept `names` with the [other names](#other-names) rules and `statuses` with the [status changes](#status-changes) rules, and `update` replaces each list; the `status` field of `character` and `organization` is deprecated; scenes accept `content` prose). A character's `gender` and `pronouns` follow the REST rules, including the "Use pronouns" setting, which `world`'s `project` object sets as `usePronouns`. MCP doesn't relabel: when an entity `update` moves a character's gender to another group, its result adds `relabelSuggestions`, the labels on the character's side that could change, which the client applies with `relationships` `update` after asking the author. `relationships` `create` and `update` take `label`, `targetLabel`, `kind`, `start`, and `end` with the [relationship rules](#relationship-rules), and the deprecated `bidirectional`. `entities` `add_members` takes `organizationSlug`, `characterSlug`, `role` (up to 100 characters), `start`, and `end`, and returns the membership relationship. Every operation calls the same service as its REST route, so it is recorded in history and can be undone. `mcp-parity.spec.ts` maps every REST write route to a tool, a list of a write tool, or a kind of `delete`, or to the reason it has none: creating or deleting a world, the graph view's node positions, credentials, account settings, and the OAuth protocol.
+Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; entity `create` and `update` accept `names` with the [other names](#other-names) rules and `statuses` with the [status changes](#status-changes) rules, and `update` replaces each list; the `status` field of `character` and `organization` is deprecated; scenes accept `content` prose). A character's `gender` and `pronouns` follow the REST rules, including the "Use pronouns" setting, which `world`'s `project` object sets as `usePronouns`. MCP doesn't relabel: when an entity `update` moves a character's gender to another group, its result adds `relabelSuggestions`, the labels on the character's side that could change, which the client applies with `relationships` `update` after asking the author. `relationships` `create` and `update` take `label`, `targetLabel`, `kind`, `start`, and `end` with the [relationship rules](#relationship-rules), and the deprecated `bidirectional`. `entities` `add_members` takes `organizationSlug`, `characterSlug`, `role` (up to 100 characters), `start`, and `end`, and returns the membership relationship. Every operation calls the same service as its REST route, so it is recorded in history and can be undone. `mcp-parity.spec.ts` maps every REST write route to a tool, a list of a write tool, or a kind of `delete`, or to the reason it has none: creating or deleting a world, credentials, account settings, and the OAuth protocol.
 
 `delete` takes items of these kinds: `entity`, `entity_type`, `era`, `lore_article`, `plotline`, and `work` by `slug`; `relationship`, `timeline_event`, `plot_point`, `chapter`, and `scene` by `id`; `tag` and `lore_category` by `name`; `gallery_image` by the entity's `slug` and the image's `id`; and `org_member` by the organization's `slug` and `characterSlug`, which deletes the character's membership relationship and is refused, listing the relationship ids, when the pair has more than one. `entity_type` items also take `entities` (`move` or `delete`) and `moveTo`, as `DELETE .../entity-types/:slug` does. An item with a field its kind doesn't use is refused. Removing an organization member is a `delete` kind because it discards the membership, so every removal goes through the one destructive tool. A call covers one kind of record (or, for `delete`, any kinds), so a change that spans tools, such as new entities and the events that link them, takes one call per tool, each undone on its own; values from one call's results go into the next call.
 

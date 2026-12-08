@@ -1,5 +1,14 @@
 import { PageHeader } from "@/components/page-header";
-import { Code, DocLink, H2, List, P, Ui } from "@/components/docs/prose";
+import {
+  Code,
+  DefinitionTable,
+  DocLink,
+  H2,
+  H3,
+  List,
+  P,
+  Ui,
+} from "@/components/docs/prose";
 
 export const metadata = { title: "Relationships" };
 
@@ -109,21 +118,138 @@ export default function RelationshipsDocsPage() {
         you to review the list again.
       </P>
 
-      <H2 id="graph">The graph</H2>
+      <H2 id="map">The map</H2>
       <P>
-        The <Ui>Relationships</Ui> page opens on an interactive graph of the
-        whole world. You can switch to a list view with the toggle beside{" "}
-        <Ui>New relationship</Ui>. The list shows both labels and each
-        relationship&apos;s period.
+        The <Ui>Relationships</Ui> page opens on a 3D map of the whole world, on
+        which Loreum draws every entity as a point and every relationship as a
+        line between two of them. You can switch to a list of every relationship
+        with <Ui>Map</Ui> and <Ui>List</Ui> beside <Ui>New relationship</Ui>.
+        The list shows both labels and each relationship&apos;s period. The
+        public wiki has the same map and the same switch, and readers can browse
+        the map but can&apos;t edit anything.
       </P>
-      <List
-        items={[
-          "Drag entities to arrange the graph. The layout is saved with the project.",
-          "Drag from one entity to another to create a relationship between them.",
-          "Click a relationship to edit or delete it. You can undo a delete from History.",
-          "Open an entity from its node to see its full page.",
+      <P>
+        You orbit the map by dragging it and zoom with the scroll wheel. On a
+        phone or tablet, you orbit with one finger, zoom with a pinch, and tap
+        an entity to focus it, and you can pull the entity browser and the
+        details up part way or fully. When a device can&apos;t draw 3D graphics,
+        Loreum shows the list with a note that explains why.
+      </P>
+
+      <H3 id="map-browse">Browsing and filters</H3>
+      <P>
+        The entity browser on the left has a card for every entity. You can
+        search by name, choose <Ui>Types</Ui> and <Ui>Tags</Ui>, and turn on{" "}
+        <Ui>Connected now</Ui> to keep only the entities that have a
+        relationship in the timeline&apos;s current year, and Loreum fades the
+        entities on the map that don&apos;t match. Under <Ui>Sort by</Ui>, you
+        can order the cards by <Ui>Connections</Ui>, <Ui>Name</Ui>, or{" "}
+        <Ui>First appearance</Ui>. Use the locate button on a card to highlight
+        that entity on the map for a few seconds without focusing it. The legend
+        gives the colour of each type and of focused and active lines. Loreum
+        draws an entity in grey once it has died or been destroyed by the
+        timeline&apos;s current year.
+      </P>
+
+      <H3 id="map-focus">Focusing</H3>
+      <P>
+        Click an entity on the map, a card in the browser, or a connection in
+        the details panel to focus it. Loreum moves the camera to the entity and
+        arranges its connections around it, with the relationships that hold in
+        the current year closest to it. In the details panel, you see the
+        entity&apos;s connections grouped by label, each with its period and
+        age, the events it takes part in, and <Ui>Open page</Ui>. When you
+        choose one of those events, Loreum moves the timeline to it.
+      </P>
+      <P>
+        While an entity is focused, you can choose <Ui>Sphere</Ui> to spread its
+        connections over two spheres around it, or <Ui>Disc</Ui> to lay them on
+        two flat rings facing you. After you orbit away from a disc, use{" "}
+        <Ui>Face view</Ui> to turn the camera back to face it. When another
+        entity is between you and the focused one, Loreum fades that entity and
+        its lines so the focus stays visible, and shows it in full again while
+        you point at it.
+      </P>
+      <P>
+        The breadcrumb at the top of the details panel names the entities you
+        focused before, and you can go back to any of them. To return to the
+        whole world, choose <Ui>All</Ui> in the breadcrumb, click an empty part
+        of the map, or use <Ui>Reset view</Ui>. With nothing focused, the
+        details panel gives the world&apos;s counts and its most connected
+        entities. In a world with more than 300 entities, Loreum shows the 300
+        most connected until you focus one, and then shows the entities within
+        the number of steps you choose under <Ui>Steps from focus</Ui> in the
+        browser.
+      </P>
+
+      <H3 id="map-timeline">The timeline</H3>
+      <P>
+        You set the year the map shows with the slider along the bottom, and
+        Loreum names the era and the events at that year beside it. Loreum draws
+        the relationships that hold in that year brightly and dims the others.
+        Use <Ui>Play</Ui> to move through the years until you pause, and the
+        step buttons to move one step back or forward. A world with nothing
+        placed on its timeline shows <Ui>No timeline yet</Ui> in place of a
+        usable slider. When your device asks for reduced motion, Loreum cuts the
+        camera to each new view and plays the years without animation.
+      </P>
+
+      <H3 id="map-share">Sharing a view</H3>
+      <P>
+        Loreum keeps the focused entity, the year, and the disc arrangement in
+        the page address, so anyone who opens a copied link sees the same view.
+        Each entity you focus adds a step to your browser&apos;s history, and
+        the browser&apos;s Back button returns you to the previous one.
+      </P>
+
+      <H3 id="map-editing">Editing from the map</H3>
+      <P>
+        In the workspace, the details panel of a focused entity has{" "}
+        <Ui>Add relationship</Ui>, which opens the relationship dialog with that
+        entity filled in, and <Ui>Connect</Ui>, which starts connect mode. In
+        connect mode, pick the other entity on the map or in the browser, and
+        Loreum opens the dialog with both entities filled in. Press <Ui>Esc</Ui>{" "}
+        to leave connect mode without creating anything. Each connection in the
+        details panel has a menu with <Ui>Edit relationship</Ui> and{" "}
+        <Ui>Delete relationship</Ui>. You can undo a delete from History.
+      </P>
+
+      <H3 id="map-cinema">Cinema mode</H3>
+      <P>
+        In cinema mode, Loreum hides the panels, the legend, and the controls
+        above the map, and keeps the timeline. Turn it on with the cinema button
+        or <Ui>F</Ui>, and leave it with <Ui>Exit cinema mode</Ui>, <Ui>F</Ui>,
+        or <Ui>Esc</Ui>.
+      </P>
+
+      <H3 id="map-keys">Keyboard</H3>
+      <DefinitionTable
+        head={["Key", "Action"]}
+        mono
+        rows={[
+          ["/", "Go to the entity search"],
+          [
+            "← and →",
+            "Move the slider one step back or forward; hold Shift for a larger step",
+          ],
+          ["Space", "Play or pause"],
+          ["F", "Turn cinema mode on or off"],
+          [
+            "C",
+            "Start or leave connect mode for the focused entity, in the workspace",
+          ],
+          ["Backspace", "Go back to the entity you focused before"],
+          [
+            "Esc",
+            "Leave connect mode, then cinema mode, then the focus, one per press",
+          ],
         ]}
       />
+      <P>
+        While you type in a text field, only <Ui>Esc</Ui> acts on the map. The
+        arrow keys and <Ui>Space</Ui> keep their usual meaning while a button,
+        link, switch, or slider has the keyboard focus.
+      </P>
 
       <H2 id="entity-pages">On entity pages and the wiki</H2>
       <P>
@@ -136,12 +262,12 @@ export default function RelationshipsDocsPage() {
 
       <H2 id="ai">From an AI client</H2>
       <P>
-        Use <Code>list_relationships</Code> to read the graph, optionally for
-        one entity, <Code>relationships</Code> to create and update
-        relationships, including both labels, the kind, and the period, and{" "}
-        <Code>delete</Code> to remove them. A gender change made by an AI client
-        doesn&apos;t relabel anything; the client gets the labels that could
-        change and asks you first. See the{" "}
+        Use <Code>list_relationships</Code> to read the relationships,
+        optionally for one entity, <Code>relationships</Code> to create and
+        update relationships, including both labels, the kind, and the period,
+        and <Code>delete</Code> to remove them. A gender change made by an AI
+        client doesn&apos;t relabel anything; the client gets the labels that
+        could change and asks you first. See the{" "}
         <DocLink href="/docs/mcp/tools">tool reference</DocLink>.
       </P>
     </>

@@ -136,10 +136,10 @@ are manual.
   - `20261215000500_project_theme` adds `theme` to `projects`, with every
     world on Loreum. It does not rewrite the table.
   - `20261215000600_drop_graph_layout` drops `graphLayout` from `projects`,
-    which held the saved node positions of the old relationship graph. The
-    drop is irreversible, and the pre-release backup is the only way to get
-    the positions back. History entries recorded before the upgrade that
-    contain a graph layout still undo normally.
+    discarding saved relationship graph positions; history entries that
+    contain it still undo, because the history reader ignores the field.
+    The drop is irreversible, and the pre-release backup is the only way to
+    get the positions back.
 
   Existing relationships have no period, so they read as "throughout the
   story" until authors enter one. The shared types changed, and the API

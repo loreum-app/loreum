@@ -33,7 +33,7 @@ AI plugs into all of it. Connect Claude, Cursor, or any MCP-compatible assistant
 ## Features
 
 - **Entities** - Characters, locations, organizations, and custom types with configurable field schemas, backstories, and secrets
-- **Knowledge Graph** - Visual relationship editor showing how everything in your world connects (React Flow)
+- **Knowledge Graph** - A 3D relationship map with a timeline, showing how everything in your world connects and when (Three.js)
 - **Timeline** - Events and eras on an interactive Gantt chart with drag-to-edit and custom calendar support
 - **Lore Wiki** - Canonical world articles with entity mentions, categories, and tags
 - **Storyboard** - Plotlines, works, chapters, and scenes cross-referenced to your world data
@@ -58,7 +58,7 @@ AI plugs into all of it. Connect Claude, Cursor, or any MCP-compatible assistant
 | API      | NestJS, Prisma 7, PostgreSQL 18           |
 | Queue    | BullMQ + Redis 7                          |
 | Auth     | OAuth2 (Google) + JWT with token rotation |
-| Graph    | React Flow (@xyflow/react)                |
+| Graph    | Three.js and React Three Fiber            |
 | AI       | MCP (SDK v2, Streamable HTTP, OAuth 2.1)  |
 | Storage  | Cloudflare R2 (S3-compatible)             |
 | Infra    | Cloudflare CDN + Tunnel                   |
@@ -117,7 +117,7 @@ Self-hosted instances serve the same endpoint at `<PUBLIC_API_URL>/v1/mcp/<proje
 ```
 apps/
   api/          NestJS API (Prisma, BullMQ, MCP endpoint)
-  web/          Next.js frontend (shadcn/ui, React Flow)
+  web/          Next.js frontend (shadcn/ui, Three.js)
 packages/
   types/        Shared TypeScript interfaces
   ui/           Shared UI components

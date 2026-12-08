@@ -48,7 +48,11 @@ export default function PublicWikiDocsPage() {
       <List
         items={[
           "Every entity, with its fields, relationships, and tags",
-          "The relationship graph",
+          <>
+            The 3D{" "}
+            <DocLink href="/docs/relationships#map">relationship map</DocLink>,
+            with its timeline and a list of every relationship
+          </>,
           "The timeline and its eras",
           "Lore articles",
           "The storyboard",
