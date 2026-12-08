@@ -36,6 +36,16 @@ describe("assertGalaxyStressDatabase", () => {
     ).not.toThrow();
   });
 
+  it("names the reason when the database name can't be read as written", () => {
+    expect(() =>
+      assertGalaxyStressDatabase(
+        "postgresql://u:p@localhost:5432/lorekeeper%5Fgalaxy",
+      ),
+    ).toThrow(
+      'Refusing to build the stress world in the database of a URL whose database name is percent-encoded: the database name must end in "_galaxy".',
+    );
+  });
+
   it("refuses a missing database URL", () => {
     expect(() => assertGalaxyStressDatabase(undefined)).toThrow(/_galaxy/);
   });

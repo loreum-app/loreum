@@ -525,7 +525,8 @@ describe("Projects (integration)", () => {
         .post("/v1/projects")
         .set("Cookie", authCookie)
         .set("x-csrf-token", csrfToken)
-        .send({ name: "Layout World" });
+        .send({ name: "Layout World" })
+        .expect(201);
 
       await request(app.getHttpServer())
         .get("/v1/projects/layout-world/graph-layout")
@@ -544,7 +545,8 @@ describe("Projects (integration)", () => {
         .post("/v1/projects")
         .set("Cookie", authCookie)
         .set("x-csrf-token", csrfToken)
-        .send({ name: "Old Entry", description: "old" });
+        .send({ name: "Old Entry", description: "old" })
+        .expect(201);
       const projectId = created.body.id;
       await request(app.getHttpServer())
         .patch("/v1/projects/old-entry")
@@ -575,7 +577,22 @@ describe("Projects (integration)", () => {
       const stored = await prisma.project.findUniqueOrThrow({
         where: { id: projectId },
       });
-      expect(stored.description).toBe("old");
+      // The undo restores the description and leaves the rest of the row as
+      // it was, with no trace of the dropped layout.
+      expect(stored).toMatchObject({
+        id: projectId,
+        name: "Old Entry",
+        slug: "old-entry",
+        description: "old",
+        visibility: "PRIVATE",
+        theme: "loreum",
+        usePronouns: false,
+        timelineMode: "standard",
+        timelineStart: null,
+        timelineEnd: null,
+        creditKind: "NONE",
+      });
+      expect(stored).not.toHaveProperty("graphLayout");
     });
   });
 

@@ -1,3 +1,5 @@
+import { realpathSync } from "node:fs";
+import { createRequire } from "node:module";
 import { describe, it, expect } from "vitest";
 import {
   assertTestDatabase,
@@ -121,6 +123,16 @@ describe("test database guard", () => {
     });
   });
 
+  describe("pg-connection-string", () => {
+    it("is the copy pg itself loads, so the guard reads names as pg does", () => {
+      const requireFromHere = createRequire(__filename);
+      const requireFromPg = createRequire(requireFromHere.resolve("pg"));
+      expect(
+        realpathSync(requireFromHere.resolve("pg-connection-string")),
+      ).toBe(realpathSync(requireFromPg.resolve("pg-connection-string")));
+    });
+  });
+
   describe("assertTestDatabase", () => {
     it("passes for a test database", () => {
       expect(() => assertTestDatabase(TEST_URL)).not.toThrow();
@@ -139,6 +151,16 @@ describe("test database guard", () => {
       expect(() =>
         assertTestDatabase("postgresql://lorekeeper:secret@db_test"),
       ).not.toThrow(/secret/);
+    });
+
+    it("says a refused name is percent-encoded rather than missing", () => {
+      expect(() =>
+        assertTestDatabase(
+          "postgresql://lorekeeper:secret@localhost:15432/lorekeeper%5Ftest",
+        ),
+      ).toThrow(
+        /^Refusing to run destructive test SQL against "\(a URL whose database name is percent-encoded\)"/,
+      );
     });
 
     it("explains how to fix an unset DATABASE_URL", () => {

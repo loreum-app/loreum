@@ -1,5 +1,5 @@
 import type { EntityType } from "@loreum/types";
-import { databaseNameFromUrl } from "../test/db-guard";
+import { databaseNameFromUrl, unreadDatabaseReason } from "../test/db-guard";
 
 /*
  * A seeded plan for an enlarged test world, used to tune the relationship
@@ -18,7 +18,7 @@ export function assertGalaxyStressDatabase(url: string | undefined): void {
   const name = url ? databaseNameFromUrl(url) : null;
   if (name !== null && name.endsWith(STRESS_DB_SUFFIX)) return;
   throw new Error(
-    `Refusing to build the stress world in ${name !== null ? `"${name}"` : url ? "a DATABASE_URL that doesn't name its database" : "an unset DATABASE_URL"}: ` +
+    `Refusing to build the stress world in ${name !== null ? `"${name}"` : url ? `the database of ${unreadDatabaseReason(url)}` : "an unset DATABASE_URL"}: ` +
       `the database name must end in "${STRESS_DB_SUFFIX}".`,
   );
 }

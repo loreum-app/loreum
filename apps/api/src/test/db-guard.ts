@@ -31,6 +31,26 @@ export function databaseNameFromUrl(url: string): string | null {
 }
 
 /**
+ * Why databaseNameFromUrl read no name from a URL, for error messages. It
+ * never includes the URL, which holds the password.
+ */
+export function unreadDatabaseReason(url: string): string {
+  let path: string;
+  let database: string | null | undefined;
+  try {
+    path = new URL(url).pathname.replace(/^\//, "");
+    database = parse(url).database;
+  } catch {
+    return "a URL that can't be parsed";
+  }
+  if (!database || path === "") return "a URL that doesn't name its database";
+  // pg decodes the path ("%5F" reads as "_"). The guards compare the name as
+  // written, so a quote or other character can't slip into the SQL that
+  // creates or drops the database, and they refuse an encoded name.
+  return "a URL whose database name is percent-encoded";
+}
+
+/**
  * The URL with its database replaced and any fragment dropped. Edited as a
  * URL, because the user name can contain the database's name. Throws if the
  * result would not connect to `database`.
@@ -56,8 +76,9 @@ export function testDatabaseUrlFor(configured: string): string {
   const name = databaseNameFromUrl(configured);
   if (name === null) {
     throw new Error(
-      "DATABASE_URL must name its database explicitly (postgresql://user:password@host:port/name), " +
-        "so the test database can be derived from it.",
+      "DATABASE_URL must name its database explicitly, without percent-encoding " +
+        "(postgresql://user:password@host:port/name), so the test database can be " +
+        `derived from it. It is ${unreadDatabaseReason(configured)}.`,
     );
   }
   return withDatabase(configured, `${name}${TEST_DB_SUFFIX}`);
@@ -78,7 +99,7 @@ export function assertTestDatabase(url = process.env.DATABASE_URL): void {
 
   // Never the URL itself, which holds the password.
   const name = url
-    ? (databaseNameFromUrl(url) ?? "(a URL that doesn't name its database)")
+    ? (databaseNameFromUrl(url) ?? `(${unreadDatabaseReason(url)})`)
     : "(DATABASE_URL unset)";
   throw new Error(
     `Refusing to run destructive test SQL against "${name}": the database name ` +
