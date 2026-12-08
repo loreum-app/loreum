@@ -530,13 +530,13 @@ function FocusEvents({
 }) {
   const headingId = useId();
   const events = model.eventsOf.get(focus.id) ?? [];
+  if (events.length === 0) return null;
   // An event counts as now when the slider is within half a step of it.
   const nowIds = new Set(
     eventsAt(events, year, galaxySteps(model).small / 2).map(
       (event) => event.id,
     ),
   );
-  if (events.length === 0) return null;
   const { calendar } = model.payload;
 
   return (
@@ -588,9 +588,9 @@ function WorldOverview({
     [entities, model],
   );
   const stats = [
-    { count: entities.length, label: "Entities" },
-    { count: relationships.length, label: "Relationships" },
-    { count: events.length, label: "Events" },
+    { count: entities.length, one: "Entity", many: "Entities" },
+    { count: relationships.length, one: "Relationship", many: "Relationships" },
+    { count: events.length, one: "Event", many: "Events" },
   ];
 
   return (
@@ -605,12 +605,14 @@ function WorldOverview({
         )}
       </div>
       <ul data-world-stats className="grid grid-cols-3 gap-2">
-        {stats.map(({ count, label }) => (
-          <li key={label} className="rounded-lg border px-2 py-1.5">
+        {stats.map(({ count, one, many }) => (
+          <li key={many} className="rounded-lg border px-2 py-1.5">
             <span className="block font-mono text-lg tabular-nums">
               {count}
             </span>{" "}
-            <span className="text-xs text-muted-foreground">{label}</span>
+            <span className="text-xs text-muted-foreground">
+              {count === 1 ? one : many}
+            </span>
           </li>
         ))}
       </ul>

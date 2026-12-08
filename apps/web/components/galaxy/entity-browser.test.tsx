@@ -16,6 +16,7 @@ import {
 } from "@/lib/galaxy/state";
 import { galaxyFixture } from "@/lib/galaxy/test-fixtures";
 import { EntityBrowser } from "./entity-browser";
+import { readableText } from "./test-helpers";
 
 /**
  * Renders the browser over the real reducer, so typing and clicking change
@@ -70,15 +71,6 @@ function renderBrowser({
     unmount,
     send: (action: GalaxyAction) => act(() => sendFromOutside(action)),
   };
-}
-
-/** The text a screen reader announces: decorative, aria-hidden parts left out. */
-function readableText(element: Element): string {
-  const copy = element.cloneNode(true) as Element;
-  copy.querySelectorAll("[aria-hidden='true']").forEach((part) => {
-    part.remove();
-  });
-  return (copy.textContent ?? "").replace(/\s+/g, " ").trim();
 }
 
 /** Each card's readable text, top to bottom. */
@@ -305,6 +297,26 @@ describe("EntityBrowser", () => {
     renderBrowser({ payload: generatedWorld(150) });
     fireEvent.click(screen.getByRole("button", { name: "Show 50 more" }));
     fireEvent.change(search(), { target: { value: "place" } });
+    expect(cards()).toHaveLength(100);
+  });
+
+  it("starts again from the first page when the search is cleared after Show more", () => {
+    renderBrowser({ payload: generatedWorld(150) });
+    fireEvent.click(screen.getByRole("button", { name: "Show 50 more" }));
+    fireEvent.change(search(), { target: { value: "l" } });
+    fireEvent.change(search(), { target: { value: "" } });
+    expect(cards()).toHaveLength(100);
+  });
+
+  it("starts again from the first page when the sort changes", () => {
+    renderBrowser({ payload: generatedWorld(150) });
+    fireEvent.click(screen.getByRole("button", { name: "Show 50 more" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Sort by" })).getByRole(
+        "button",
+        { name: "Name" },
+      ),
+    );
     expect(cards()).toHaveLength(100);
   });
 

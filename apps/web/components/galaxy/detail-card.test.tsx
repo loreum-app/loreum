@@ -9,6 +9,7 @@ import {
 } from "@/lib/galaxy/state";
 import { galaxyFixture } from "@/lib/galaxy/test-fixtures";
 import { DetailCard, type DetailCardProps } from "./detail-card";
+import { readableText } from "./test-helpers";
 
 /** Props for a card focused on `focusId` (null for the overview) at `year`. */
 function focused(
@@ -35,15 +36,6 @@ function focused(
     entityHref: (entity: { slug: string }) => `/e/${entity.slug}`,
     editing,
   } satisfies DetailCardProps;
-}
-
-/** The text a screen reader announces: decorative, aria-hidden parts left out. */
-function readableText(element: Element): string {
-  const copy = element.cloneNode(true) as Element;
-  copy.querySelectorAll("[aria-hidden='true']").forEach((part) => {
-    part.remove();
-  });
-  return (copy.textContent ?? "").replace(/\s+/g, " ").trim();
 }
 
 /** The focused entity's name and each labelled line under it. */
@@ -244,6 +236,29 @@ describe("DetailCard", () => {
     expect(props.dispatch.mock.calls).toEqual([
       [{ type: "focus", id: "leia" }],
     ]);
+  });
+
+  it("counts a single entity, relationship, and event in the singular", () => {
+    const fixture = galaxyFixture();
+    const payload = galaxyFixture({
+      entities: fixture.entities.filter((entity) => entity.id === "luke"),
+      relationships: [
+        {
+          ...fixture.relationships[0]!,
+          id: "self",
+          sourceEntityId: "luke",
+          targetEntityId: "luke",
+        },
+      ],
+      events: fixture.events.slice(0, 1),
+    });
+    render(<DetailCard {...focused(null, 0, { payload })} />);
+    expect(
+      screen
+        .getAllByRole("listitem")
+        .filter((item) => item.closest("[data-world-stats]"))
+        .map(readableText),
+    ).toEqual(["1 Entity", "1 Relationship", "1 Event"]);
   });
 
   it("offers no editing controls without editing callbacks", () => {

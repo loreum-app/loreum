@@ -354,6 +354,11 @@ function EntityCards({
   const { theme, mode } = useProjectTheme();
   const scene = sceneTheme(theme, mode);
   const [paging, setPaging] = useState({ listKey, shown: CARD_PAGE_SIZE });
+  // A new key stores the reset, so returning to an earlier search or filter
+  // doesn't bring back the cards shown before it.
+  if (paging.listKey !== listKey) {
+    setPaging({ listKey, shown: CARD_PAGE_SIZE });
+  }
   const shown = paging.listKey === listKey ? paging.shown : CARD_PAGE_SIZE;
 
   const page = entities.slice(0, shown);
