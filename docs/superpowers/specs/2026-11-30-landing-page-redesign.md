@@ -4,7 +4,7 @@ The approved visual system for the Loreum marketing site, docs, and app. It repl
 
 ## Direction
 
-Sci-fi, matching the hero illustration (`apps/web/public/images/landing/hero.png`): a figure overlooking a world with holographic panels. Interface surfaces echo those panels with amber corner brackets, an amber status dot, and a soft amber glow.
+Sci-fi, matching the hero illustration (`apps/web/public/images/landing/hero.webp`): a figure overlooking a world with holographic panels. Interface surfaces echo those panels with amber corner brackets, an amber status dot, and a soft amber glow.
 
 ## Tokens (`apps/web/app/globals.css`)
 

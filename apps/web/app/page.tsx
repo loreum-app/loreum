@@ -163,11 +163,13 @@ export default function Home() {
       {/* Hero */}
       <section className="relative isolate overflow-hidden">
         <Image
-          src="/images/landing/hero.png"
+          src="/images/landing/hero.webp"
           alt=""
           fill
           preload
-          sizes="100vw"
+          // object-cover fills the section's height on tall screens, so the
+          // image is drawn up to 1.79 (its aspect ratio) times the height wide.
+          sizes="max(100vw, 170vh)"
           className="-z-20 object-cover object-[64%_35%]"
         />
         <div
@@ -183,7 +185,7 @@ export default function Home() {
           className="absolute inset-0 -z-10 sm:hidden"
           style={{
             background:
-              "linear-gradient(180deg, color-mix(in oklch, var(--background) 25%, transparent) 0%, transparent 22%, color-mix(in oklch, var(--background) 78%, transparent) 52%, var(--background) 78%)",
+              "linear-gradient(180deg, color-mix(in oklch, var(--background) 35%, transparent) 0%, color-mix(in oklch, var(--background) 45%, transparent) 30%, color-mix(in oklch, var(--background) 78%, transparent) 52%, var(--background) 78%)",
           }}
         />
         <div

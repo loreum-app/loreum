@@ -21,10 +21,12 @@ export function AuthShell({
     <div className="grid min-h-[calc(100svh-3.5rem)] lg:grid-cols-[1.1fr_1fr]">
       <div className="relative hidden overflow-hidden lg:block">
         <Image
-          src="/images/landing/hero.png"
+          src="/images/landing/hero.webp"
           alt=""
           fill
-          sizes="55vw"
+          // The column is taller than the art's 1.79 aspect ratio, so
+          // object-cover draws the image at about 1.79 times its height.
+          sizes="max(55vw, 170vh)"
           className="object-cover object-[62%_40%]"
         />
         <div
