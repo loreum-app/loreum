@@ -98,13 +98,41 @@ beforeEach(() => {
   vi.mocked(api).mockResolvedValue({});
 });
 
+/*
+ * The chart's controls are found by their labels. A role query by name
+ * computes the accessible name of every button in the chart, reading the
+ * computed style of each part. One took 40 to 240 ms in jsdom and up to
+ * 350 ms on a loaded machine, and the test made six of them within its 5 s
+ * limit.
+ */
+const searchField = () =>
+  screen.getByLabelText("Find an event or character", {
+    selector: 'input[type="search"]',
+  });
+const editButton = () =>
+  screen.getByLabelText("Edit event", { selector: "button" });
+const nameField = () => screen.getByLabelText("Name", { selector: "input" });
+const nextEventButton = (name: string) =>
+  screen.getByLabelText(`Next event: ${name}`, { selector: "button" });
+
 /** Opens an event's card through the chart's search. */
 function openEvent(name: string) {
-  const search = screen.getByRole("searchbox", {
-    name: "Find an event or character",
-  });
+  const search = searchField();
   fireEvent.change(search, { target: { value: name } });
   fireEvent.keyDown(search, { key: "Enter" });
+}
+
+/**
+ * Moves to the next event, which asks first when the card has unsaved
+ * changes, and returns the question. The dialog names itself after its title
+ * mounts; the async act waits for that, where a findByRole would poll against
+ * a one-second timeout.
+ */
+async function askToLeaveFor(name: string): Promise<HTMLElement> {
+  await act(async () => {
+    fireEvent.click(nextEventButton(name));
+  });
+  return screen.getByRole("dialog", { name: "Discard changes?" });
 }
 
 describe("TimelineChart with an event card in edit mode", () => {
@@ -123,28 +151,16 @@ describe("TimelineChart with an event card in edit mode", () => {
       </>,
     );
     openEvent("Founding");
-    fireEvent.click(screen.getByRole("button", { name: "Edit event" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
-      target: { value: "Saltmere founded" },
-    });
+    fireEvent.click(editButton());
+    fireEvent.change(nameField(), { target: { value: "Saltmere founded" } });
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Next event: The Long Flood" }),
-    );
-    let dialog = await screen.findByRole("dialog", {
-      name: "Discard changes?",
-    });
+    let dialog = await askToLeaveFor("The Long Flood");
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Stay" }));
     });
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(
-      "Saltmere founded",
-    );
+    expect(nameField()).toHaveValue("Saltmere founded");
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Next event: The Long Flood" }),
-    );
-    dialog = await screen.findByRole("dialog", { name: "Discard changes?" });
+    dialog = await askToLeaveFor("The Long Flood");
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Discard" }));
     });
@@ -170,7 +186,7 @@ describe("TimelineChart with an event card in edit mode", () => {
       </>,
     );
     openEvent("Founding");
-    fireEvent.click(screen.getByRole("button", { name: "Edit event" }));
+    fireEvent.click(editButton());
 
     fireEvent.click(screen.getByRole("button", { name: "Close details" }));
 

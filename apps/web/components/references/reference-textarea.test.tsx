@@ -132,6 +132,23 @@ function typeInto(editor: Editor, typed: string) {
   });
 }
 
+/**
+ * Types, then runs the record search's debounce timer at once. The menu
+ * searches 120 ms after the last keystroke; with real timers, a findByRole
+ * had to cover that timer, the request, and the menu's render within one
+ * second, which a busy worker can outlast. Only setTimeout is faked, so the
+ * editor's and the menu's other scheduling stays real.
+ */
+async function typeAndSearch(editor: Editor, typed: string) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    typeInto(editor, typed);
+    await act(() => vi.runOnlyPendingTimersAsync());
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 /** Selects the first occurrence of `fragment` in the document. */
 function select(editor: Editor, fragment: string) {
   let from = -1;
@@ -179,10 +196,10 @@ describe("ReferenceTextarea", () => {
     render(<Harness />);
     const { box, editor } = await editorFor();
 
-    typeInto(editor, "Trained by [[Ka");
+    await typeAndSearch(editor, "Trained by [[Ka");
 
     expect(
-      await screen.findByRole("option", { name: "Kael, Character" }),
+      screen.getByRole("option", { name: "Kael, Character" }),
     ).toBeInTheDocument();
     expect(mockedApi).toHaveBeenCalledWith(
       `/projects/reach-${project}/search?q=Ka&types=entity%2Clore%2Ctimeline&limit=20`,

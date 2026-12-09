@@ -1,6 +1,13 @@
 import { useState } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entity } from "@loreum/types";
 import { Combobox, type ComboboxOption } from "@loreum/ui/combobox";
 import { api } from "@/lib/api";
@@ -85,6 +92,20 @@ function renderInProject(ui: React.ReactElement) {
 }
 
 describe("usePickerCreate", () => {
+  // The first create dialog in a test file runs the code of the picker, the
+  // dialog, its fields, and its editor for the first time. On a loaded
+  // machine, the first test took 4.3 s of its 5 s limit, and the same test
+  // run again took 1.3 s. Opening the dialog once here pays that one-time
+  // cost before any test's timer starts.
+  beforeAll(async () => {
+    renderInProject(<LocationPicker />);
+    fireEvent.click(screen.getByRole("button", { name: "Link a location..." }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "New location" }));
+    });
+    cleanup();
+  });
+
   beforeEach(() => {
     mockedApi.mockReset();
   });
@@ -100,17 +121,25 @@ describe("usePickerCreate", () => {
         target: { value: "Sunken Crown" },
       },
     );
-    fireEvent.click(
-      screen.getByRole("button", { name: "New location “Sunken Crown”" }),
-    );
+    // The async acts wait for the dialog's mount and the mocked request, and
+    // every render they cause, so the test doesn't poll against one-second
+    // timeouts that the first render of the dialog in a busy worker can
+    // outlast.
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "New location “Sunken Crown”" }),
+      );
+    });
 
-    expect(await screen.findByRole("dialog")).toHaveTextContent("New location");
+    expect(screen.getByRole("dialog")).toHaveTextContent("New location");
     expect(screen.getByLabelText("Name")).toHaveValue("Sunken Crown");
 
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    });
 
     expect(
-      await screen.findByRole("button", { name: "Sunken Crown" }),
+      screen.getByRole("button", { name: "Sunken Crown" }),
     ).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
