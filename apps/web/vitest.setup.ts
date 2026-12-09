@@ -16,3 +16,10 @@ const emptyRects = (): DOMRectList => {
 Range.prototype.getClientRects ??= emptyRects;
 Range.prototype.getBoundingClientRect ??= () => new DOMRect();
 document.elementFromPoint ??= () => null;
+
+// jsdom parses its default stylesheet the first time anything reads a
+// computed style, as every role query does to skip hidden elements. That took
+// 0.1 s alone and up to 1 s with the whole suite running, which counted
+// against the first test of each file. Reading one style here pays it before
+// any test's timer starts.
+window.getComputedStyle(document.documentElement);

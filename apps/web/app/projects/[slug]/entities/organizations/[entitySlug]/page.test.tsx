@@ -216,17 +216,38 @@ const hanSecond = membership(han, {
   period: { start: 2, end: 4 },
 });
 
+/**
+ * Renders the page and waits for it to load. The async act waits for the
+ * mocked requests and every render they cause, so the test doesn't poll
+ * against a one-second timeout that a busy worker can outlast.
+ */
 async function renderPage() {
-  render(
-    <ProjectProvider value={{ project, setProject: () => {} }}>
-      <BuiltInTypeColorsValueProvider
-        value={{ colors: null, error: null, setColor: () => {} }}
-      >
-        <OrganizationPage />
-      </BuiltInTypeColorsValueProvider>
-    </ProjectProvider>,
-  );
-  await screen.findByRole("heading", { level: 1, name: "Rebel Alliance" });
+  await act(async () => {
+    render(
+      <ProjectProvider value={{ project, setProject: () => {} }}>
+        <BuiltInTypeColorsValueProvider
+          value={{ colors: null, error: null, setColor: () => {} }}
+        >
+          <OrganizationPage />
+        </BuiltInTypeColorsValueProvider>
+      </ProjectProvider>,
+    );
+  });
+  expect(
+    screen.getByRole("heading", { level: 1, name: "Rebel Alliance" }),
+  ).toBeInTheDocument();
+}
+
+/**
+ * Opens the New relationship dialog with Add member. The dialog requests the
+ * project's entities and names itself after its title mounts; the async act
+ * waits for both, where a findByRole would poll against a one-second timeout.
+ */
+async function openAddMember(): Promise<HTMLElement> {
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Add member" }));
+  });
+  return screen.getByRole("dialog", { name: "New relationship" });
 }
 
 /** The text of each row of the Members list. */
@@ -333,20 +354,15 @@ describe("organization page", () => {
     mockEntity(alliance([]));
     await renderPage();
 
-    fireEvent.click(screen.getByRole("button", { name: "Add member" }));
+    const dialog = await openAddMember();
 
-    const dialog = await screen.findByRole("dialog", {
-      name: "New relationship",
-    });
     expect(
       within(dialog).getByRole("switch", { name: "Membership" }),
     ).toBeChecked();
     expect(labelValue("Label")).toBe("Member of");
     expect(labelValue("Other side's label")).toBe("Has member");
-    await waitFor(() =>
-      expect(within(dialog).getByLabelText("Target entity")).toHaveTextContent(
-        "Rebel Alliance",
-      ),
+    expect(within(dialog).getByLabelText("Target entity")).toHaveTextContent(
+      "Rebel Alliance",
     );
   });
 
@@ -474,10 +490,7 @@ describe("organization page", () => {
     });
     await renderPage();
 
-    fireEvent.click(screen.getByRole("button", { name: "Add member" }));
-    const dialog = await screen.findByRole("dialog", {
-      name: "New relationship",
-    });
+    const dialog = await openAddMember();
     fireEvent.click(within(dialog).getByLabelText("Source entity"));
     fireEvent.click(
       await screen.findByRole("option", { name: /Luke Skywalker/ }),

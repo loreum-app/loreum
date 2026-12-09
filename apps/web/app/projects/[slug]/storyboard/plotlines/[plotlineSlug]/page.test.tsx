@@ -6,7 +6,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Editor } from "@tiptap/core";
 import type { Project } from "@loreum/types";
 import { api } from "@/lib/api";
@@ -107,9 +107,26 @@ async function editorFor(label: string) {
   return editor;
 }
 
+/**
+ * Renders the page and waits for it to load. The page requests the plotline,
+ * then renders it; the async act waits for the mocked request and every
+ * render it causes, so the test doesn't poll against a one-second timeout
+ * that the first render of the page with its plot points can outlast in a
+ * busy worker.
+ */
+async function renderLoaded(ui: React.ReactElement) {
+  let rendered!: ReturnType<typeof render>;
+  await act(async () => {
+    rendered = render(ui);
+  });
+  return rendered;
+}
+
 async function renderPage() {
-  render(<PlotlineDetailPage />);
-  await screen.findByRole("heading", { level: 1, name: "The Tide Debt" });
+  await renderLoaded(<PlotlineDetailPage />);
+  expect(
+    screen.getByRole("heading", { level: 1, name: "The Tide Debt" }),
+  ).toBeInTheDocument();
 }
 
 beforeEach(() => {
@@ -205,7 +222,8 @@ describe("plot point form", () => {
     location: null,
   });
 
-  beforeEach(() => {
+  /** Serves the plotline with two plot points. */
+  function servePlotPoints() {
     const withPoints = {
       ...plotline,
       plotPoints: [
@@ -225,34 +243,62 @@ describe("plot point form", () => {
       }
       return serve(url, init);
     }) as typeof api);
+  }
+
+  beforeEach(servePlotPoints);
+
+  // The first plot point form in a test file runs the code of the row menu,
+  // the form, and its pickers for the first time. On a loaded machine, the
+  // first test here took 4.5 s of its 5 s limit, and the same test run again
+  // took 2.4 s. Opening a form once here pays that one-time cost before any
+  // test's timer starts.
+  beforeAll(async () => {
+    servePlotPoints();
+    await renderLoaded(<PlotlineDetailPage />);
+    await editPoint("The debt is called");
+    cleanup();
+    window.localStorage.clear();
   });
 
+  /**
+   * Opens a plot point's form from its row menu. The async acts wait for the
+   * menu and any question about unsaved edits to open, where findByRole
+   * would poll against a one-second timeout. The menu button is found by its
+   * label: a role query by name computes the accessible name of every button
+   * on the page, which took up to half a second with the whole suite running.
+   */
   async function editPoint(title: string) {
-    fireEvent.click(
-      screen.getByRole("button", { name: `Actions for plot point ${title}` }),
-    );
-    fireEvent.click(
-      await screen.findByRole("menuitem", { name: "Edit plot point" }),
-    );
+    await act(async () => {
+      fireEvent.click(
+        screen.getByLabelText(`Actions for plot point ${title}`, {
+          selector: "button",
+        }),
+      );
+    });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("menuitem", { name: "Edit plot point" }),
+      );
+    });
   }
 
   async function answer(choice: "Stay" | "Discard") {
-    const dialog = await screen.findByRole("dialog", {
-      name: "Discard changes?",
-    });
+    const dialog = screen.getByRole("dialog", { name: "Discard changes?" });
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: choice }));
     });
   }
 
   it("asks before opening another plot point over unsaved edits", async () => {
-    render(
+    await renderLoaded(
       <>
         <PlotlineDetailPage />
         <UnsavedChangesDialog />
       </>,
     );
-    await screen.findByRole("heading", { level: 1, name: "The Tide Debt" });
+    expect(
+      screen.getByRole("heading", { level: 1, name: "The Tide Debt" }),
+    ).toBeInTheDocument();
 
     await editPoint("The debt is called");
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
@@ -273,13 +319,15 @@ describe("plot point form", () => {
   });
 
   it("keeps an unsaved plot point edit through renaming the plotline, and reopens it at the new address", async () => {
-    const first = render(
+    const first = await renderLoaded(
       <>
         <PlotlineDetailPage />
         <UnsavedChangesDialog />
       </>,
     );
-    await screen.findByRole("heading", { level: 1, name: "The Tide Debt" });
+    expect(
+      screen.getByRole("heading", { level: 1, name: "The Tide Debt" }),
+    ).toBeInTheDocument();
     await editPoint("The debt is called");
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
       target: { value: "The debt comes due" },
@@ -298,8 +346,10 @@ describe("plot point form", () => {
     // The new address mounts a new page.
     first.unmount();
     route.plotlineSlug = "the-salt-debt";
-    render(<PlotlineDetailPage />);
-    await screen.findByRole("heading", { level: 1, name: "The Salt Debt" });
+    await renderLoaded(<PlotlineDetailPage />);
+    expect(
+      screen.getByRole("heading", { level: 1, name: "The Salt Debt" }),
+    ).toBeInTheDocument();
 
     expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue(
       "The debt comes due",

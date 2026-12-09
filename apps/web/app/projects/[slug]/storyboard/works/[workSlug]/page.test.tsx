@@ -119,6 +119,20 @@ function patches() {
     .map(([url, init]) => [url, JSON.parse(String(init?.body))]);
 }
 
+/**
+ * Renders and waits for the page to load. The page requests the work, then
+ * renders it; the async act waits for the mocked request and every render it
+ * causes, so the test doesn't poll against a one-second timeout that a busy
+ * worker can outlast.
+ */
+async function renderLoaded(ui: React.ReactElement) {
+  let rendered!: ReturnType<typeof render>;
+  await act(async () => {
+    rendered = render(ui);
+  });
+  return rendered;
+}
+
 async function renderPage() {
   render(<WorkDetailPage />);
   await screen.findByRole("heading", { level: 1, name: "The Drowned Bell" });
@@ -251,32 +265,33 @@ describe("chapter form", () => {
         : serve(url, init)) as typeof api);
   });
 
+  /**
+   * Opens a chapter's form from its row menu. The async acts wait for the
+   * menu and any question about unsaved edits to open, where findByRole
+   * would poll against a one-second timeout. The menu button is found by its
+   * label, since a role query by name computes the accessible name of every
+   * button on the page.
+   */
   async function editChapter(title: string) {
-    fireEvent.click(
-      screen.getByRole("button", { name: `Actions for ${title}` }),
-    );
-    fireEvent.click(
-      await screen.findByRole("menuitem", { name: "Edit chapter" }),
-    );
+    await act(async () => {
+      fireEvent.click(
+        screen.getByLabelText(`Actions for ${title}`, { selector: "button" }),
+      );
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("menuitem", { name: "Edit chapter" }));
+    });
   }
 
   async function answer(choice: "Stay" | "Discard") {
-    const dialog = await screen.findByRole("dialog", {
-      name: "Discard changes?",
-    });
+    const dialog = screen.getByRole("dialog", { name: "Discard changes?" });
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: choice }));
     });
   }
 
   it("asks before opening another chapter over unsaved edits", async () => {
-    render(
-      <>
-        <WorkDetailPage />
-        <UnsavedChangesDialog />
-      </>,
-    );
-    await screen.findByRole("heading", { level: 1, name: "The Drowned Bell" });
+    await renderAt("The Drowned Bell");
 
     await editChapter("Chapter 1: Low Water");
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
@@ -298,13 +313,15 @@ describe("chapter form", () => {
 
   /** The page, and the app's dialog, as the address shows them. */
   async function renderAt(title: string) {
-    const view = render(
+    const view = await renderLoaded(
       <>
         <WorkDetailPage />
         <UnsavedChangesDialog />
       </>,
     );
-    await screen.findByRole("heading", { level: 1, name: title });
+    expect(
+      screen.getByRole("heading", { level: 1, name: title }),
+    ).toBeInTheDocument();
     return view;
   }
 
