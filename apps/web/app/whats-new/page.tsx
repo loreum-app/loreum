@@ -4,6 +4,14 @@ import { SignalDot } from "@/components/signal-panel";
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.9.1",
+    date: "December 2026",
+    title: "New hero art",
+    highlights: [
+      "The landing and sign-in pages have new hero art, which loads sharp on phones and tall screens",
+    ],
+  },
+  {
     version: "0.9.0",
     date: "December 2026",
     title: "A 3D relationship map, relationship periods, and world themes",

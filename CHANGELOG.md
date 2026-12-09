@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## [0.9.1] - 2026-12-09
+
+The landing and sign-in pages have new hero art.
+
 ### Site
 
 - The landing and sign-in pages have new hero art, which loads sharp on phones and tall screens.
