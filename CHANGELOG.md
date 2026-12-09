@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## [0.9.1] - 2026-12-09
+
+The landing and sign-in pages have new hero art.
+
+### Site
+
+- The landing and sign-in pages have new hero art, which loads sharp on phones and tall screens.
+
 ## [0.9.0] - 2026-12-08
 
 Relationships have a label for each side and a period on the timeline, the relationship map is a 3D galaxy, and each world can choose a theme.
