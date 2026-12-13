@@ -2,8 +2,22 @@ import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
 import sharp from "sharp";
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { EventEmitter } from "events";
+import type { Response } from "express";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { PrismaService } from "../prisma/prisma.service";
+import {
+  MAX_CONCURRENT_EXPORTS,
+  ProjectExportService,
+} from "./project-export.service";
 import {
   cleanDatabase,
   createAuthenticatedUser,
@@ -163,6 +177,8 @@ describe("Project export (integration)", () => {
         "format",
         "version",
         "exportedAt",
+        "since",
+        "cursor",
         "project",
         "entities",
         "itemTypes",
@@ -263,6 +279,146 @@ describe("Project export (integration)", () => {
       "If-None-Match": etag,
     }).expect(200);
     expect(changed.headers.etag).not.toBe(etag);
+  });
+
+  describe("incremental export", () => {
+    const entities = `/v1/projects/yavin-world/entities`;
+    const send = (
+      method: "post" | "patch" | "delete",
+      path: string,
+      body?: object,
+    ) =>
+      request(app.getHttpServer())
+        [method](path)
+        .set("Cookie", owner.cookie)
+        .set("x-csrf-token", owner.csrfToken)
+        .send(body);
+    const ids = (rows: { id: string }[]) => rows.map((row) => row.id);
+
+    it("sends only the records changed since the cursor, and lists the deleted ones", async () => {
+      const wedge = (
+        await send("post", entities, {
+          type: "CHARACTER",
+          name: "Wedge",
+        }).expect(201)
+      ).body;
+      const full = await exportOf("yavin-world").expect(200);
+      expect(full.body.since).toBeNull();
+      const leia = full.body.entities.find(
+        (e: { slug: string }) => e.slug === "leia-organa",
+      );
+
+      await send("patch", `${entities}/leia-organa`, {
+        summary: "Princess of Alderaan",
+      }).expect(200);
+      const han = (
+        await send("post", entities, {
+          type: "CHARACTER",
+          name: "Han Solo",
+        }).expect(201)
+      ).body;
+      await send("delete", `${entities}/wedge`).expect(204);
+
+      const changes = await request(app.getHttpServer())
+        .get(`/v1/projects/yavin-world/export`)
+        .query({ since: full.body.cursor })
+        .set("Cookie", owner.cookie)
+        .expect(200);
+
+      expect(changes.body.since).toBe(full.body.exportedAt);
+      expect(ids(changes.body.entities)).toEqual([leia.id, han.id].sort());
+      expect(
+        changes.body.entities.find((e: { id: string }) => e.id === leia.id)
+          .summary,
+      ).toBe("Princess of Alderaan");
+      expect(changes.body.deleted).toEqual([
+        { type: "entities", id: wedge.id },
+      ]);
+      for (const key of [
+        "relationships",
+        "eras",
+        "timelineEvents",
+        "loreArticles",
+        "tags",
+        "works",
+        "chapters",
+        "scenes",
+      ]) {
+        expect(changes.body[key]).toEqual([]);
+      }
+      // Small tables and the image list are always whole.
+      expect(changes.body.project.id).toBe(projectId);
+      expect(ids(changes.body.images)).toEqual([imageId]);
+      expect(changes.body.cursor).not.toBe(full.body.cursor);
+    });
+
+    it("refuses a cursor older than the history the project keeps", async () => {
+      await prisma.ledgerEntry.deleteMany({
+        where: { projectId, targetModel: "Project", operation: "CREATE" },
+      });
+      await send("post", entities, { type: "CHARACTER", name: "Wedge" }).expect(
+        201,
+      );
+      const old = Buffer.from(
+        JSON.stringify({ at: "2020-01-01T00:00:00.000Z" }),
+      ).toString("base64url");
+
+      const res = await exportOf(`yavin-world`)
+        .query({ since: old })
+        .expect(410);
+
+      expect(res.body.message).toBe(
+        "This cursor is older than the history this project keeps. Run a full export (without since) and use its cursor.",
+      );
+    });
+
+    it("refuses a since value that is not an export cursor", async () => {
+      const res = await exportOf("yavin-world")
+        .query({ since: "yesterday" })
+        .expect(400);
+
+      expect(res.body.message).toBe(
+        "since must be the cursor of an earlier export of this project.",
+      );
+    });
+  });
+
+  it("refuses an export while a process already runs as many as it allows, then accepts one", async () => {
+    // Responses that accept the headers and then never drain, standing in
+    // for clients that read slowly.
+    const stalled = Array.from({ length: MAX_CONCURRENT_EXPORTS }, () => {
+      const res = Object.assign(new EventEmitter(), {
+        destroyed: false,
+        headersSent: false,
+        statusCode: 200,
+        setHeader: () => res,
+        status: () => res,
+        write: () => {
+          res.headersSent = true;
+          return false;
+        },
+        end: () => res,
+        destroy: () => {
+          res.destroyed = true;
+          res.emit("close");
+        },
+      });
+      return res;
+    });
+    const service = app.get(ProjectExportService);
+    const running = stalled.map((res) =>
+      service.write(projectId, {}, res as unknown as Response),
+    );
+    await vi.waitFor(() =>
+      expect(stalled.every((res) => res.headersSent)).toBe(true),
+    );
+
+    const refused = await exportOf("yavin-world").expect(503);
+    expect(refused.headers["retry-after"]).toBe("30");
+
+    stalled.forEach((res) => res.destroy());
+    await Promise.all(running);
+    await exportOf("yavin-world").expect(200);
   });
 
   it("refuses someone who does not own the project", async () => {

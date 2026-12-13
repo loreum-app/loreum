@@ -1,173 +1,686 @@
 import { createHash } from "crypto";
-import { Injectable, NotFoundException } from "@nestjs/common";
+import {
+  BadRequestException,
+  GoneException,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from "@nestjs/common";
+import type { Response } from "express";
+import { Prisma } from "../../generated/prisma/client";
+import type { LedgerModel } from "../audit/record-snapshot";
 import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
 
 export const EXPORT_FORMAT = "loreum-export";
 export const EXPORT_VERSION = 1;
 
+/** Exports one API process streams at once; more get 503. */
+export const MAX_CONCURRENT_EXPORTS = 2;
+
+// Rows read per query while streaming.
+const ROW_BATCH = 500;
+// An incremental export re-reads changes from this long before its cursor:
+// a transaction that wrote its history entry just before the previous export
+// read its snapshot can commit just after it. Re-sent records are the same
+// records, so a client that saves by id is unaffected.
+const CHANGE_OVERLAP_MS = 2 * 60_000;
+const EXPORT_TIMEOUT_MS = 10 * 60_000;
+
+type Tx = Prisma.TransactionClient;
+type IdWhere = { id: { gt: string } } | { id: { in: string[] } };
+
+/** One array in the export body, read a page at a time in id order. */
+interface Section {
+  key: string;
+  /** Incremental exports send only changed rows; others always send all. */
+  incremental: boolean;
+  read(tx: Tx, projectId: string, where: IdWhere): Promise<{ id: string }[]>;
+}
+
+const byId = { id: "asc" } as const;
+
+const SECTIONS: Section[] = [
+  {
+    key: "entities",
+    incremental: true,
+    read: (tx, projectId, where) =>
+      tx.entity.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+        include: {
+          character: true,
+          location: true,
+          organization: true,
+          item: true,
+          names: true,
+          statuses: true,
+          formerSlugs: true,
+          gallery: true,
+          entityTags: true,
+        },
+      }),
+  },
+  {
+    key: "itemTypes",
+    incremental: false,
+    read: (tx, projectId, where) =>
+      tx.itemType.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+      }),
+  },
+  {
+    key: "relationships",
+    incremental: true,
+    read: (tx, projectId, where) =>
+      tx.relationship.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+      }),
+  },
+  {
+    key: "eras",
+    incremental: true,
+    read: (tx, projectId, where) =>
+      tx.era.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+      }),
+  },
+  {
+    key: "timelineEvents",
+    incremental: true,
+    read: (tx, projectId, where) =>
+      tx.timelineEvent.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+        include: { entities: true },
+      }),
+  },
+  {
+    key: "loreCategories",
+    incremental: true,
+    read: (tx, projectId, where) =>
+      tx.loreCategory.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+      }),
+  },
+  {
+    key: "loreArticles",
+    incremental: true,
+    read: (tx, projectId, where) =>
+      tx.loreArticle.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+        include: { entities: true, loreArticleTags: true },
+      }),
+  },
+  {
+    key: "tags",
+    incremental: true,
+    read: (tx, projectId, where) =>
+      tx.tag.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+      }),
+  },
+  {
+    key: "plotlines",
+    incremental: true,
+    read: (tx, projectId, where) =>
+      tx.plotline.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+      }),
+  },
+  {
+    key: "plotPoints",
+    incremental: true,
+    read: (tx, projectId, where) =>
+      tx.plotPoint.findMany({
+        where: { plotline: { projectId }, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+        include: { entities: true },
+      }),
+  },
+  {
+    key: "works",
+    incremental: true,
+    read: (tx, projectId, where) =>
+      tx.work.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+      }),
+  },
+  {
+    key: "chapters",
+    incremental: true,
+    read: (tx, projectId, where) =>
+      tx.chapter.findMany({
+        where: { work: { projectId }, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+      }),
+  },
+  {
+    key: "scenes",
+    incremental: true,
+    read: (tx, projectId, where) =>
+      tx.scene.findMany({
+        where: { chapter: { work: { projectId } }, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+        include: { characters: true },
+      }),
+  },
+  {
+    key: "maps",
+    incremental: false,
+    read: (tx, projectId, where) =>
+      tx.map.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+      }),
+  },
+];
+
+/**
+ * Where each kind of history entry points in the export. Kinds mapped to
+ * null are written to small tables that every export sends whole. Outline
+ * kinds record a reorder of a parent's children; see changedIds.
+ */
+const SECTION_OF: Record<LedgerModel, string | null> = {
+  Entity: "entities",
+  Relationship: "relationships",
+  LoreArticle: "loreArticles",
+  LoreCategory: "loreCategories",
+  TimelineEvent: "timelineEvents",
+  Era: "eras",
+  Plotline: "plotlines",
+  PlotPoint: "plotPoints",
+  Work: "works",
+  Chapter: "chapters",
+  Scene: "scenes",
+  Tag: "tags",
+  ItemType: null,
+  StyleGuide: null,
+  EntityFieldSchema: null,
+  BuiltInTypeAppearance: null,
+  Project: null,
+  WorkOutline: null,
+  PlotlineOutline: null,
+  LoreCategoryOrder: null,
+};
+
+/** Thrown when the client goes away mid-stream; ends the transaction. */
+class ClientGone extends Error {}
+
 /**
  * Everything a project holds, as stored: the owner's secrets are included,
  * so only the owner (or a key for this project) may request it. Images are
  * listed, not embedded; each has an immutable id, so a backup job downloads
  * only the ids it does not already have.
+ *
+ * The body is streamed a page at a time from one repeatable-read
+ * transaction, so every table comes from the same snapshot and the export is
+ * never held in memory whole. Its ETag comes from a fingerprint (the newest
+ * history entry plus row counts and last-update times per table), so an
+ * unchanged project answers 304 before any rows are read.
  */
 @Injectable()
 export class ProjectExportService {
+  private readonly logger = new Logger("ProjectExport");
+  private running = 0;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: AppConfig,
   ) {}
 
   /**
-   * The export of one project and an ETag that changes only when its content
-   * does (the export time is left out of it), so a repeating job can ask with
-   * If-None-Match and get a 304 instead of the same bytes.
+   * Writes the export of a project to `res`: 304 when `ifNoneMatch` names the
+   * current ETag, otherwise the JSON body. With `since` (a cursor from an
+   * earlier export) the large tables hold only records changed after it, and
+   * `deleted` lists the ones removed.
    */
-  async exportProject(slug: string) {
-    const project = await this.prisma.project.findUnique({
-      where: { slug },
+  async write(
+    projectId: string,
+    options: { since?: string; ifNoneMatch?: string },
+    res: Response,
+  ): Promise<void> {
+    const since = options.since ? parseCursor(options.since) : null;
+    if (this.running >= MAX_CONCURRENT_EXPORTS) {
+      res.setHeader("Retry-After", "30");
+      throw new ServiceUnavailableException(
+        "Too many exports are running on this server. Try again in a minute.",
+      );
+    }
+    this.running += 1;
+    try {
+      await this.prisma.$transaction(
+        (tx) => this.writeFromSnapshot(tx, projectId, since, options, res),
+        {
+          isolationLevel: "RepeatableRead",
+          timeout: EXPORT_TIMEOUT_MS,
+          maxWait: 10_000,
+        },
+      );
+    } catch (error) {
+      if (!res.headersSent) throw error;
+      // The status line is gone; ending the connection early is the only way
+      // left to tell the client the body is incomplete.
+      if (!(error instanceof ClientGone)) {
+        this.logger.error(
+          `Export of project ${projectId} failed mid-stream: ${(error as Error).message}`,
+        );
+      }
+      res.destroy();
+    } finally {
+      this.running -= 1;
+    }
+  }
+
+  private async writeFromSnapshot(
+    tx: Tx,
+    projectId: string,
+    since: Date | null,
+    options: { ifNoneMatch?: string },
+    res: Response,
+  ) {
+    // The transaction's start time; every row read below is as of then.
+    const [snapshot] = await tx.$queryRaw<{ now: Date }[]>`SELECT now() AS now`;
+    const now = snapshot!.now;
+    const etag = await this.etag(tx, projectId, since);
+    if (options.ifNoneMatch === etag) {
+      res.setHeader("ETag", etag);
+      res.setHeader("Cache-Control", "private, no-cache");
+      res.status(304).end();
+      return;
+    }
+
+    const changed = since ? await this.changedIds(tx, projectId, since) : null;
+    res.setHeader("ETag", etag);
+    res.setHeader("Cache-Control", "private, no-cache");
+    const project = await tx.project.findUniqueOrThrow({
+      where: { id: projectId },
       include: { styleGuide: true },
     });
-    if (!project) throw new NotFoundException("Project not found");
-    const projectId = project.id;
-    const inProject = { projectId };
-    const byCreation = [{ createdAt: "asc" }, { id: "asc" }] as const;
+    const [entityFieldSchemas, builtInTypeAppearances] = [
+      await tx.entityFieldSchema.findMany({ where: { projectId } }),
+      await tx.builtInTypeAppearance.findMany({ where: { projectId } }),
+    ];
 
-    // One transaction at one isolation level, so every table is read from the
-    // same snapshot and a write in the middle cannot tear the export.
-    const [
-      entities,
-      itemTypes,
-      entityFieldSchemas,
-      builtInTypeAppearances,
-      relationships,
-      eras,
-      timelineEvents,
-      loreCategories,
-      loreArticles,
-      tags,
-      plotlines,
-      plotPoints,
-      works,
-      chapters,
-      scenes,
-      maps,
-      images,
-    ] = await this.prisma.$transaction(
-      [
-        this.prisma.entity.findMany({
-          where: inProject,
-          orderBy: [...byCreation],
-          include: {
-            character: true,
-            location: true,
-            organization: true,
-            item: true,
-            names: true,
-            statuses: true,
-            formerSlugs: true,
-            gallery: true,
-            entityTags: true,
-          },
-        }),
-        this.prisma.itemType.findMany({
-          where: inProject,
-          orderBy: [...byCreation],
-        }),
-        this.prisma.entityFieldSchema.findMany({ where: inProject }),
-        this.prisma.builtInTypeAppearance.findMany({ where: inProject }),
-        this.prisma.relationship.findMany({
-          where: inProject,
-          orderBy: [...byCreation],
-        }),
-        this.prisma.era.findMany({
-          where: inProject,
-          orderBy: [...byCreation],
-        }),
-        this.prisma.timelineEvent.findMany({
-          where: inProject,
-          orderBy: [...byCreation],
-          include: { entities: true },
-        }),
-        this.prisma.loreCategory.findMany({
-          where: inProject,
-          orderBy: [...byCreation],
-        }),
-        this.prisma.loreArticle.findMany({
-          where: inProject,
-          orderBy: [...byCreation],
-          include: { entities: true, loreArticleTags: true },
-        }),
-        this.prisma.tag.findMany({ where: inProject, orderBy: { id: "asc" } }),
-        this.prisma.plotline.findMany({
-          where: inProject,
-          orderBy: [...byCreation],
-        }),
-        this.prisma.plotPoint.findMany({
-          where: { plotline: { projectId } },
-          orderBy: [...byCreation],
-          include: { entities: true },
-        }),
-        this.prisma.work.findMany({
-          where: inProject,
-          orderBy: [...byCreation],
-        }),
-        this.prisma.chapter.findMany({
-          where: { work: { projectId } },
-          orderBy: [...byCreation],
-        }),
-        this.prisma.scene.findMany({
-          where: { chapter: { work: { projectId } } },
-          orderBy: [...byCreation],
-          include: { characters: true },
-        }),
-        this.prisma.map.findMany({
-          where: inProject,
-          orderBy: [...byCreation],
-        }),
-        this.prisma.image.findMany({
-          where: inProject,
-          orderBy: [...byCreation],
-          select: {
-            id: true,
-            contentType: true,
-            byteSize: true,
-            width: true,
-            height: true,
-            createdAt: true,
-          },
-        }),
-      ],
-      { isolationLevel: "RepeatableRead" },
+    res.status(200).setHeader("Content-Type", "application/json");
+    const out = new JsonWriter(res);
+    await out.write(
+      `{"format":${JSON.stringify(EXPORT_FORMAT)},"version":${EXPORT_VERSION}` +
+        `,"exportedAt":${JSON.stringify(now.toISOString())}` +
+        `,"since":${JSON.stringify(since?.toISOString() ?? null)}` +
+        `,"cursor":${JSON.stringify(encodeCursor(now))}` +
+        `,"project":${JSON.stringify(project)}` +
+        `,"entityFieldSchemas":${JSON.stringify(entityFieldSchemas)}` +
+        `,"builtInTypeAppearances":${JSON.stringify(builtInTypeAppearances)}`,
     );
 
-    const data = {
-      format: EXPORT_FORMAT,
-      version: EXPORT_VERSION,
-      project,
-      entities,
-      itemTypes,
-      entityFieldSchemas,
-      builtInTypeAppearances,
-      relationships,
-      eras,
-      timelineEvents,
-      loreCategories,
-      loreArticles,
-      tags,
-      plotlines,
-      plotPoints,
-      works,
-      chapters,
-      scenes,
-      maps,
-      images: images.map((image) => ({
-        ...image,
-        url: this.config.imageUrl(image.id),
-      })),
-    };
-    const etag = `"${createHash("sha256").update(JSON.stringify(data)).digest("hex").slice(0, 32)}"`;
-    return { etag, body: { ...data, exportedAt: new Date().toISOString() } };
+    const deleted: { type: string; id: string }[] = [];
+    for (const section of SECTIONS) {
+      const only =
+        changed && section.incremental
+          ? [...(changed.get(section.key) ?? [])].sort()
+          : null;
+      const written = await this.writeSection(
+        tx,
+        projectId,
+        section,
+        only,
+        out,
+      );
+      for (const id of only ?? []) {
+        if (!written.has(id)) deleted.push({ type: section.key, id });
+      }
+    }
+    await this.writeImages(tx, projectId, out);
+    if (changed) await out.write(`,"deleted":${JSON.stringify(deleted)}`);
+    await out.write("}");
+    res.end();
   }
+
+  /** Streams one section; returns the ids it wrote. */
+  private async writeSection(
+    tx: Tx,
+    projectId: string,
+    section: Section,
+    only: string[] | null,
+    out: JsonWriter,
+  ): Promise<Set<string>> {
+    const written = new Set<string>();
+    await out.write(`,${JSON.stringify(section.key)}:[`);
+    const emit = async (rows: { id: string }[]) => {
+      if (!rows.length) return;
+      const prefix = written.size ? "," : "";
+      rows.forEach((row) => written.add(row.id));
+      await out.write(
+        prefix + rows.map((row) => JSON.stringify(row)).join(","),
+      );
+    };
+    if (only) {
+      for (let i = 0; i < only.length; i += ROW_BATCH) {
+        const chunk = only.slice(i, i + ROW_BATCH);
+        await emit(await section.read(tx, projectId, { id: { in: chunk } }));
+      }
+    } else {
+      let after = "";
+      for (;;) {
+        const rows = await section.read(tx, projectId, {
+          id: { gt: after },
+        });
+        await emit(rows);
+        if (rows.length < ROW_BATCH) break;
+        after = rows[rows.length - 1]!.id;
+      }
+    }
+    await out.write("]");
+    return written;
+  }
+
+  private async writeImages(tx: Tx, projectId: string, out: JsonWriter) {
+    await out.write(`,"images":[`);
+    let after = "";
+    let first = true;
+    for (;;) {
+      const rows = await tx.image.findMany({
+        where: { projectId, id: { gt: after } },
+        orderBy: byId,
+        take: ROW_BATCH,
+        select: {
+          id: true,
+          contentType: true,
+          byteSize: true,
+          width: true,
+          height: true,
+          createdAt: true,
+        },
+      });
+      if (rows.length) {
+        await out.write(
+          (first ? "" : ",") +
+            rows
+              .map((image) =>
+                JSON.stringify({
+                  ...image,
+                  url: this.config.imageUrl(image.id),
+                }),
+              )
+              .join(","),
+        );
+        first = false;
+      }
+      if (rows.length < ROW_BATCH) break;
+      after = rows[rows.length - 1]!.id;
+    }
+    await out.write("]");
+  }
+
+  /**
+   * The records each incremental section must send: everything a history
+   * entry since the cursor points at, whether it still exists or not. Refuses
+   * a cursor older than the history the project keeps, since deletions
+   * recorded before that are gone.
+   */
+  private async changedIds(
+    tx: Tx,
+    projectId: string,
+    since: Date,
+  ): Promise<Map<string, Set<string>>> {
+    const from = new Date(since.getTime() - CHANGE_OVERLAP_MS);
+    const oldest = await tx.ledgerEntry.findFirst({
+      where: { projectId },
+      orderBy: [{ createdAt: "asc" }, { sequence: "asc" }],
+      select: { createdAt: true, operation: true, targetModel: true },
+    });
+    const keepsWholeHistory =
+      oldest?.operation === "CREATE" && oldest.targetModel === "Project";
+    if (!keepsWholeHistory && (!oldest || oldest.createdAt > from)) {
+      throw new GoneException(
+        "This cursor is older than the history this project keeps. Run a full export (without since) and use its cursor.",
+      );
+    }
+
+    const entries = await tx.ledgerEntry.findMany({
+      where: { projectId, createdAt: { gte: from } },
+      select: { targetModel: true, targetId: true },
+    });
+    const changed = new Map<string, Set<string>>();
+    const add = (key: string, ids: string[]) => {
+      const set = changed.get(key) ?? new Set<string>();
+      ids.forEach((id) => set.add(id));
+      changed.set(key, set);
+    };
+    const reorderedWorks: string[] = [];
+    const reorderedPlotlines: string[] = [];
+    let categoriesReordered = false;
+
+    for (const { targetModel, targetId } of entries) {
+      if (!(targetModel in SECTION_OF)) {
+        throw new Error(`History entry for unknown model ${targetModel}`);
+      }
+      const model = targetModel as LedgerModel;
+      const key = SECTION_OF[model];
+      if (key) add(key, [targetId]);
+      else if (model === "WorkOutline") reorderedWorks.push(targetId);
+      else if (model === "PlotlineOutline") reorderedPlotlines.push(targetId);
+      else if (model === "LoreCategoryOrder") categoriesReordered = true;
+    }
+
+    // A reorder changes the position of every child, so all of them are sent.
+    if (reorderedWorks.length) {
+      const chapters = await tx.chapter.findMany({
+        where: { workId: { in: reorderedWorks }, work: { projectId } },
+        select: { id: true },
+      });
+      add(
+        "chapters",
+        chapters.map((c) => c.id),
+      );
+      const scenes = await tx.scene.findMany({
+        where: {
+          chapter: { workId: { in: reorderedWorks }, work: { projectId } },
+        },
+        select: { id: true },
+      });
+      add(
+        "scenes",
+        scenes.map((s) => s.id),
+      );
+    }
+    if (reorderedPlotlines.length) {
+      const points = await tx.plotPoint.findMany({
+        where: {
+          plotlineId: { in: reorderedPlotlines },
+          plotline: { projectId },
+        },
+        select: { id: true },
+      });
+      add(
+        "plotPoints",
+        points.map((p) => p.id),
+      );
+    }
+    if (categoriesReordered) {
+      const categories = await tx.loreCategory.findMany({
+        where: { projectId },
+        select: { id: true },
+      });
+      add(
+        "loreCategories",
+        categories.map((c) => c.id),
+      );
+    }
+    return changed;
+  }
+
+  /**
+   * Changes whenever the export's content would: a write recorded in history
+   * moves its head, and the counts and last-update times catch writes that
+   * history does not record, such as image uploads.
+   */
+  private async etag(
+    tx: Tx,
+    projectId: string,
+    since: Date | null,
+  ): Promise<string> {
+    const inProject = { projectId };
+    const head = await tx.ledgerEntry.findFirst({
+      where: inProject,
+      orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
+      select: { id: true },
+    });
+    const project = await tx.project.findUniqueOrThrow({
+      where: { id: projectId },
+      select: { updatedAt: true, styleGuide: { select: { updatedAt: true } } },
+    });
+    const fingerprint = {
+      version: EXPORT_VERSION,
+      since: since?.toISOString() ?? null,
+      head: head?.id ?? null,
+      project,
+      entities: await tx.entity.aggregate({
+        where: inProject,
+        _count: true,
+        _max: { updatedAt: true },
+      }),
+      itemTypes: await tx.itemType.aggregate({
+        where: inProject,
+        _count: true,
+        _max: { updatedAt: true },
+      }),
+      entityFieldSchemas: await tx.entityFieldSchema.aggregate({
+        where: inProject,
+        _count: true,
+        _max: { updatedAt: true },
+      }),
+      builtInTypeAppearances: await tx.builtInTypeAppearance.aggregate({
+        where: inProject,
+        _count: true,
+        _max: { updatedAt: true },
+      }),
+      relationships: await tx.relationship.count({ where: inProject }),
+      eras: await tx.era.aggregate({
+        where: inProject,
+        _count: true,
+        _max: { updatedAt: true },
+      }),
+      timelineEvents: await tx.timelineEvent.count({ where: inProject }),
+      loreCategories: await tx.loreCategory.aggregate({
+        where: inProject,
+        _count: true,
+        _max: { updatedAt: true },
+      }),
+      loreArticles: await tx.loreArticle.aggregate({
+        where: inProject,
+        _count: true,
+        _max: { updatedAt: true },
+      }),
+      tags: await tx.tag.count({ where: inProject }),
+      plotlines: await tx.plotline.aggregate({
+        where: inProject,
+        _count: true,
+        _max: { updatedAt: true },
+      }),
+      plotPoints: await tx.plotPoint.aggregate({
+        where: { plotline: inProject },
+        _count: true,
+        _max: { updatedAt: true },
+      }),
+      works: await tx.work.aggregate({
+        where: inProject,
+        _count: true,
+        _max: { updatedAt: true },
+      }),
+      chapters: await tx.chapter.aggregate({
+        where: { work: inProject },
+        _count: true,
+        _max: { updatedAt: true },
+      }),
+      scenes: await tx.scene.aggregate({
+        where: { chapter: { work: inProject } },
+        _count: true,
+        _max: { updatedAt: true },
+      }),
+      maps: await tx.map.aggregate({
+        where: inProject,
+        _count: true,
+        _max: { updatedAt: true },
+      }),
+      images: await tx.image.aggregate({
+        where: inProject,
+        _count: true,
+        _max: { createdAt: true },
+      }),
+    };
+    const hash = createHash("sha256").update(JSON.stringify(fingerprint));
+    return `"${hash.digest("hex").slice(0, 32)}"`;
+  }
+}
+
+/** Writes to a response, waiting when its buffer is full. */
+class JsonWriter {
+  constructor(private readonly res: Response) {}
+
+  async write(text: string) {
+    if (this.res.destroyed) throw new ClientGone();
+    if (this.res.write(text)) return;
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        this.res.off("drain", done);
+        this.res.off("close", done);
+        resolve();
+      };
+      this.res.on("drain", done);
+      this.res.on("close", done);
+    });
+    if (this.res.destroyed) throw new ClientGone();
+  }
+}
+
+/** An export's cursor: the snapshot time, opaque to clients. */
+export function encodeCursor(at: Date): string {
+  return Buffer.from(JSON.stringify({ at: at.toISOString() })).toString(
+    "base64url",
+  );
+}
+
+function parseCursor(cursor: string): Date {
+  const invalid = new BadRequestException(
+    "since must be the cursor of an earlier export of this project.",
+  );
+  let at: unknown;
+  try {
+    at = (
+      JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as {
+        at?: unknown;
+      }
+    ).at;
+  } catch {
+    throw invalid;
+  }
+  const date = typeof at === "string" ? new Date(at) : null;
+  if (!date || Number.isNaN(date.getTime()) || date.getTime() > Date.now()) {
+    throw invalid;
+  }
+  return date;
 }

@@ -232,7 +232,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Export",
         description:
-          "Full-project JSON export through the API for backups; Markdown export and a download button are planned",
+          "Full and incremental JSON export through the API for backups; Markdown export and a download button are planned",
         status: "in-progress",
       },
       {

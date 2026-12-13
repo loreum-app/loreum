@@ -70,26 +70,24 @@ export class ProjectsController {
   @Throttle(THROTTLE_TIERS.export)
   @ApiOperation({
     summary:
-      "Export everything in a project as JSON, with a list of its images. Send If-None-Match with the previous ETag to get 304 when nothing changed.",
+      "Export everything in a project as JSON, with a list of its images. Send If-None-Match with the previous ETag to get 304 when nothing changed, and since with the previous export's cursor to get only what changed.",
   })
   async exportProject(
     @User() user: AuthUser,
     @Param("slug") slug: string,
+    @Query("since") since: string | undefined,
     @Req() req: Request,
-    @Res({ passthrough: true }) res: Response,
+    @Res() res: Response,
   ) {
-    await this.projectsService.findBySlug(slug, user.id);
+    const project = await this.projectsService.findBySlug(slug, user.id);
     this.metrics.exports.inc();
     void this.abuse.record("export", trackerOf(req));
 
-    const { etag, body } = await this.exportService.exportProject(slug);
-    res.setHeader("ETag", etag);
-    res.setHeader("Cache-Control", "private, no-cache");
-    if (req.headers["if-none-match"] === etag) {
-      res.status(304);
-      return;
-    }
-    return body;
+    await this.exportService.write(
+      project.id,
+      { since, ifNoneMatch: req.headers["if-none-match"] },
+      res,
+    );
   }
 
   @Get(":slug/search")

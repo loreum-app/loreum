@@ -197,13 +197,15 @@ Get a project by slug. The response includes `theme`, one of `loreum` (the defau
 
 Everything in the project as one JSON document, for backups. The project owner can call it, and so can an API key for the project, including a read-only key. Secrets are included.
 
-The response has `format` (`loreum-export`), `version` (`1`), `exportedAt`, `project`, and an array for each kind of record: `entities` (each with its type record, other names, status changes, gallery, tag links, and former slugs), `itemTypes`, `entityFieldSchemas`, `builtInTypeAppearances`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotPoints`, `works`, `chapters`, `scenes`, `maps`, and `images`. All tables are read from one database snapshot.
+The response has `format` (`loreum-export`), `version` (`1`), `exportedAt`, `since`, `cursor`, `project`, and an array for each kind of record: `entities` (each with its type record, other names, status changes, gallery, tag links, and former slugs), `itemTypes`, `entityFieldSchemas`, `builtInTypeAppearances`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotPoints`, `works`, `chapters`, `scenes`, `maps`, and `images`. Records in each array are in id order. All tables are read from one database snapshot, and the body is streamed as it is read.
 
 Images are listed, not embedded. Each entry in `images` has `id`, `contentType`, `byteSize`, `width`, `height`, `createdAt`, and `url`. An image's bytes never change, so a backup job downloads only the ids it does not have yet, from `GET /images/:id` (an API key for the project can read a private project's images).
 
-The response carries an `ETag` that changes only when the project's content does. Send it back as `If-None-Match` to get `304` with no body when nothing changed. The export lists current records only; to find deletions, compare against the previous export. History, API keys, connected apps, and resized image copies are not included.
+The response carries an `ETag` that changes only when the project's content does. Send it back as `If-None-Match` to get `304` with no body when nothing changed; the API answers that before reading any records. History, API keys, connected apps, and resized image copies are not included.
 
-Exports are limited to 10 a minute; see [Rate limits and fair use](#rate-limits-and-fair-use).
+**Incremental exports.** Pass the previous export's `cursor` as `?since=<cursor>` to get only what changed after it. `entities`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotPoints`, `works`, `chapters`, and `scenes` then hold the records created or changed since, and `deleted` lists the ones removed as `{ type, id }`, where `type` is the array's name. Deleting a record also deletes the records that belong to it (an entity's relationships, a work's chapters and scenes) without listing them separately. The other arrays and `project` are always complete. Changes from shortly before the cursor are sent again, so save records by id. The changes come from the project's history; a cursor older than the history the project keeps gets `410 Gone`, and the client runs a full export instead. A malformed `since` gets `400`.
+
+Exports are limited to 10 a minute per client, and each API process streams at most 2 at a time; another request gets `503` with `Retry-After`. See [Rate limits and fair use](#rate-limits-and-fair-use).
 
 #### `PATCH /projects/:slug` - Built
 
@@ -1236,7 +1238,7 @@ Each window starts at a client's first request in it and resets when it ends. If
 Scheduled backups of your own projects are fine. A well-behaved job:
 
 - Uses a read-only API key for the project.
-- Calls `GET /projects/:slug/export` once or a few times a day, with `If-None-Match` set to the last ETag.
+- Calls `GET /projects/:slug/export` once or a few times a day, with `If-None-Match` set to the last ETag and `since` set to the last cursor, and runs a full export after a `410`.
 - Downloads only the image ids missing from its last backup.
 - Waits for `Retry-After` after a `429`, and backs off exponentially after a `5xx`.
 
