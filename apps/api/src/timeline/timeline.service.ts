@@ -33,6 +33,11 @@ interface LockedEra {
 }
 
 export const timelineEventInclude = {
+  // Lore articles about the event, listed with it on the timeline.
+  loreArticles: {
+    orderBy: { title: "asc" as const },
+    select: { id: true, title: true, slug: true },
+  },
   entities: {
     include: {
       entity: {

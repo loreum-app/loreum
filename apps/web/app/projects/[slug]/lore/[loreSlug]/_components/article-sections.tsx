@@ -3,9 +3,11 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import type {
+  Era,
   LoreArticle,
   LoreArticleSummary,
   LoreInfoboxField,
+  TimelineEvent,
 } from "@loreum/types";
 import { Boxes, X } from "lucide-react";
 import { Button } from "@loreum/ui/button";
@@ -70,6 +72,8 @@ function useOptions<T>(url: string, enabled: boolean, what: string) {
 interface InfoboxValues {
   category: string;
   parentSlug: string;
+  timelineEventId: string;
+  eraSlug: string;
   infobox: LoreInfoboxField[];
 }
 
@@ -77,6 +81,8 @@ interface InfoboxValues {
 export interface InfoboxChange {
   category: string | null;
   parentArticleSlug: string | null;
+  timelineEventId: string | null;
+  eraSlug: string | null;
   infobox: LoreInfoboxField[];
 }
 
@@ -107,12 +113,16 @@ export function InfoboxPanel({
     initial: {
       category: article.category ?? "",
       parentSlug: article.parentArticle?.slug ?? "",
+      timelineEventId: article.timelineEvent?.id ?? "",
+      eraSlug: article.era?.slug ?? "",
       infobox: article.infobox,
     },
     onSave: (edited) =>
       onSave({
         category: edited.category.trim() || null,
         parentArticleSlug: edited.parentSlug || null,
+        timelineEventId: edited.timelineEventId || null,
+        eraSlug: edited.eraSlug || null,
         infobox: edited.infobox
           .map((f) => ({ label: f.label.trim(), value: f.value.trim() }))
           .filter((f) => f.label && f.value),
@@ -122,6 +132,17 @@ export function InfoboxPanel({
     `/projects/${projectSlug}/lore`,
     section.editing,
     "articles",
+  );
+
+  const events = useOptions<TimelineEvent>(
+    `/projects/${projectSlug}/timeline`,
+    section.editing,
+    "timeline events",
+  );
+  const eras = useOptions<Era>(
+    `/projects/${projectSlug}/timeline/eras`,
+    section.editing,
+    "eras",
   );
 
   const blockedParents = selfAndDescendants(article.id, articles.options);
@@ -182,6 +203,35 @@ export function InfoboxPanel({
                 </p>
               )}
             </div>
+            <OptionalPicker
+              label="About the event"
+              clearLabel="Clear the event"
+              options={events.options.map((e) => ({
+                value: e.id,
+                label: e.name,
+                sublabel: e.date,
+              }))}
+              value={values.timelineEventId}
+              onValueChange={(timelineEventId) =>
+                setValues((v) => ({ ...v, timelineEventId }))
+              }
+              placeholder="None"
+              searchPlaceholder="Search events..."
+              error={events.error}
+            />
+            <OptionalPicker
+              label="About the era"
+              clearLabel="Clear the era"
+              options={eras.options.map((e) => ({
+                value: e.slug,
+                label: e.name,
+              }))}
+              value={values.eraSlug}
+              onValueChange={(eraSlug) => setValues((v) => ({ ...v, eraSlug }))}
+              placeholder="None"
+              searchPlaceholder="Search eras..."
+              error={eras.error}
+            />
             <div className="space-y-1">
               <Label>Facts</Label>
               <InfoboxEditor
@@ -199,6 +249,58 @@ export function InfoboxPanel({
         />
       )}
     </SignalPanel>
+  );
+}
+
+/** A labelled picker whose value can be cleared, with its load error. */
+function OptionalPicker({
+  label,
+  clearLabel,
+  options,
+  value,
+  onValueChange,
+  placeholder,
+  searchPlaceholder,
+  error,
+}: {
+  label: string;
+  clearLabel: string;
+  options: React.ComponentProps<typeof Combobox>["options"];
+  value: string;
+  onValueChange: (value: string) => void;
+  placeholder: string;
+  searchPlaceholder: string;
+  error: string | null;
+}) {
+  return (
+    <div className="space-y-1">
+      <Label>{label}</Label>
+      <div className="flex items-center gap-1.5">
+        <Combobox
+          options={options}
+          value={value}
+          onValueChange={onValueChange}
+          placeholder={placeholder}
+          searchPlaceholder={searchPlaceholder}
+        />
+        {value && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={clearLabel}
+            onClick={() => onValueChange("")}
+          >
+            <X />
+          </Button>
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }
 

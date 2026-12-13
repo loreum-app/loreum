@@ -95,6 +95,10 @@ export class PublicWikiController {
           select: { id: true, name: true, slug: true, color: true },
         },
         entities: { select: { entity: { select: entityRef } } },
+        loreArticles: {
+          orderBy: { title: "asc" as const },
+          select: { id: true, title: true, slug: true },
+        },
         statusChanges: {
           where: { secret: false },
           orderBy: [{ entity: { name: "asc" } }, { position: "asc" }],
@@ -136,6 +140,10 @@ export class PublicWikiController {
         startDate: true,
         endDate: true,
         sortOrder: true,
+        loreArticles: {
+          orderBy: { title: "asc" as const },
+          select: { id: true, title: true, slug: true },
+        },
       },
     });
   }

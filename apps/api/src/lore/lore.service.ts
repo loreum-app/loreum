@@ -3,6 +3,7 @@ import {
   NotFoundException,
   BadRequestException,
 } from "@nestjs/common";
+import { assertTimelineEventInProject } from "../common/utils/project-refs";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { Tx } from "../audit/record-snapshot";
@@ -37,6 +38,8 @@ const articleInclude = {
   },
   category: { select: { name: true } },
   parentArticle: { select: { id: true, title: true, slug: true } },
+  timelineEvent: { select: { id: true, name: true, date: true } },
+  era: { select: { id: true, name: true, slug: true } },
   childArticles: {
     select: { id: true, title: true, slug: true },
     orderBy: { title: "asc" as const },
@@ -113,6 +116,10 @@ export class LoreService {
         projectId,
         dto.category,
       );
+      await assertTimelineEventInProject(tx, projectId, dto.timelineEventId);
+      const eraId = dto.eraSlug
+        ? await this.eraIdBySlug(tx, projectId, dto.eraSlug)
+        : null;
 
       const created = await tx.loreArticle.create({
         data: {
@@ -122,6 +129,8 @@ export class LoreService {
           content: dto.content,
           categoryId,
           parentArticleId,
+          timelineEventId: dto.timelineEventId || null,
+          eraId,
           ...(dto.infobox && { infobox: infoboxData(dto.infobox) }),
           entities: {
             create: entityIds.map((entityId) => ({ entityId })),
@@ -142,6 +151,17 @@ export class LoreService {
 
       return toArticle(created);
     });
+  }
+
+  private async eraIdBySlug(db: Tx, projectId: string, slug: string) {
+    const era = await db.era.findFirst({
+      where: { projectId, slug },
+      select: { id: true },
+    });
+    if (!era) {
+      throw new BadRequestException(`eraSlug "${slug}" matches no era.`);
+    }
+    return era.id;
   }
 
   private async findParent(db: Tx, projectId: string, slug: string) {
@@ -276,6 +296,16 @@ export class LoreService {
           deleteMany: {},
           create: tagIds.map((tagId) => ({ tagId })),
         };
+      }
+
+      if (dto.timelineEventId !== undefined) {
+        await assertTimelineEventInProject(tx, projectId, dto.timelineEventId);
+        data.timelineEventId = dto.timelineEventId || null;
+      }
+      if (dto.eraSlug !== undefined) {
+        data.eraId = dto.eraSlug
+          ? await this.eraIdBySlug(tx, projectId, dto.eraSlug)
+          : null;
       }
 
       if (dto.parentArticleSlug !== undefined) {

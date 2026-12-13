@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { wikiDateLabel } from "@/lib/wiki-dates";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { WikiLoreArticle, WikiOverview } from "@loreum/types";
@@ -92,6 +93,39 @@ export default async function LoreArticlePage({ params }: Props) {
             )}
             <TagList tags={tags} />
           </div>
+        )}
+        {(article.timelineEvent || article.era) && (
+          <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
+            {article.timelineEvent && (
+              <span>
+                About{" "}
+                <Link
+                  href={`${base}/timeline#event-${article.timelineEvent.id}`}
+                  className="text-foreground underline decoration-signal/60 underline-offset-[3px]"
+                >
+                  {article.timelineEvent.name}
+                </Link>{" "}
+                (
+                {wikiDateLabel(
+                  world.calendar,
+                  article.timelineEvent.date,
+                  article.timelineEvent.dateValue,
+                )}
+                )
+              </span>
+            )}
+            {article.era && (
+              <span>
+                In the era{" "}
+                <Link
+                  href={`${base}/timeline#era-${article.era.slug}`}
+                  className="text-foreground underline decoration-signal/60 underline-offset-[3px]"
+                >
+                  {article.era.name}
+                </Link>
+              </span>
+            )}
+          </p>
         )}
       </WikiPageHeader>
 

@@ -294,6 +294,12 @@ const phases: RoadmapPhase[] = [
           "Events and scenes show each character by the name they go by then, with their age then from their birth and death.",
         status: "done",
       },
+      {
+        title: "Lore on the timeline",
+        description:
+          "A lore article can be about an event or era, and the timeline lists it there, in the workspace and on the public wiki.",
+        status: "done",
+      },
     ],
   },
   {

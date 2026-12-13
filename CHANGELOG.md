@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Timeline events and scenes show each character's age then and the name they go by then.
+- A lore article can be about a timeline event or era, and the timeline lists it there.
 
 ## [0.9.1] - 2026-12-09
 

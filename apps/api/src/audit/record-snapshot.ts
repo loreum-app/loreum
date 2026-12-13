@@ -247,6 +247,8 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
   loreArticle: [
     ["parentArticleId", "loreArticle", "id"],
     ["categoryId", "loreCategory", "id"],
+    ["timelineEventId", "timelineEvent", "id"],
+    ["eraId", "era", "id"],
   ],
   loreArticleEntity: [
     ["loreArticleId", "loreArticle", "id"],
@@ -765,6 +767,7 @@ async function captureDependents(
         pointers: [
           ...(await pointersTo(tx, "scene", "timelineEventId", id)),
           ...(await pointersTo(tx, "plotPoint", "timelineEventId", id)),
+          ...(await pointersTo(tx, "loreArticle", "timelineEventId", id)),
           ...(await pointersTo(tx, "entityName", "startEventId", id)),
           ...(await pointersTo(tx, "entityName", "endEventId", id)),
           ...(await pointersTo(tx, "entityStatus", "eventId", id)),
@@ -775,7 +778,10 @@ async function captureDependents(
     case "Era":
       return {
         cascade: {},
-        pointers: await pointersTo(tx, "timelineEvent", "eraId", id),
+        pointers: [
+          ...(await pointersTo(tx, "timelineEvent", "eraId", id)),
+          ...(await pointersTo(tx, "loreArticle", "eraId", id)),
+        ],
       };
     case "Plotline": {
       const plotPoints = await rowsWhere(tx, "plotPoint", { plotlineId: id });

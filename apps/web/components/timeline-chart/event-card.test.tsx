@@ -162,6 +162,25 @@ describe("EventCard", () => {
     ]);
   });
 
+  it("links the lore articles about the event", () => {
+    renderCard({
+      event: {
+        ...FOUNDING,
+        loreArticles: [
+          {
+            id: "lore-1",
+            title: "The River Charter",
+            slug: "the-river-charter",
+          },
+        ],
+      },
+    });
+
+    expect(
+      screen.getByRole("link", { name: "The River Charter" }),
+    ).toHaveAttribute("href", "/projects/reach/lore/the-river-charter");
+  });
+
   it("sends nothing while you type the name and description", async () => {
     const { save } = renderCard();
     openEditor();
