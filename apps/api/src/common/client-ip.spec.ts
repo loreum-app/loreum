@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { compileProxyTrust, resolveClientIp } from "./client-ip";
+import {
+  CLOUDFLARE_RANGES,
+  checkCloudflareRanges,
+  compileProxyTrust,
+  resolveClientIp,
+} from "./client-ip";
 
 const CLIENT = "198.51.100.23";
 const ATTACKER = "203.0.113.66";
@@ -87,5 +92,52 @@ describe("resolveClientIp", () => {
     expect(resolveClientIp(request(`::ffff:${CLIENT}`), behindNginx)).toBe(
       CLIENT,
     );
+  });
+});
+
+describe("checkCloudflareRanges", () => {
+  const v4 = CLOUDFLARE_RANGES.filter((range) => !range.includes(":"));
+  const v6 = CLOUDFLARE_RANGES.filter((range) => range.includes(":"));
+
+  function serving(lists: { v4: string[]; v6: string[] }) {
+    return async (url: string) =>
+      new Response(
+        (url.includes("v6") ? lists.v6 : lists.v4).join("\n") + "\n",
+      );
+  }
+
+  it("says nothing when the published ranges match the compiled list", async () => {
+    const warnings: string[] = [];
+
+    await checkCloudflareRanges((m) => warnings.push(m), serving({ v4, v6 }));
+
+    expect(warnings).toEqual([]);
+  });
+
+  it("warns with the ranges added and withdrawn", async () => {
+    const warnings: string[] = [];
+    const published = {
+      v4: [...v4.filter((range) => range !== "131.0.72.0/22"), "198.18.0.0/15"],
+      v6,
+    };
+
+    await checkCloudflareRanges((m) => warnings.push(m), serving(published));
+
+    expect(warnings).toEqual([
+      "Cloudflare's published IP ranges differ from CLOUDFLARE_RANGES in common/client-ip.ts. New: 198.18.0.0/15. Withdrawn: 131.0.72.0/22. Requests from new ranges count against the edge's address until the list is updated.",
+    ]);
+  });
+
+  it("warns, without throwing, when the lists cannot be fetched", async () => {
+    const warnings: string[] = [];
+
+    await checkCloudflareRanges(
+      (m) => warnings.push(m),
+      async () => new Response("unavailable", { status: 503 }),
+    );
+
+    expect(warnings).toEqual([
+      "Could not check Cloudflare's published IP ranges: https://www.cloudflare.com/ips-v4/ answered 503",
+    ]);
   });
 });

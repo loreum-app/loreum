@@ -1,6 +1,6 @@
 import { NestFactory } from "@nestjs/core";
 import type { NestExpressApplication } from "@nestjs/platform-express";
-import { RequestMethod, ValidationPipe } from "@nestjs/common";
+import { Logger, RequestMethod, ValidationPipe } from "@nestjs/common";
 import { SwaggerModule, DocumentBuilder } from "@nestjs/swagger";
 import cookieParser from "cookie-parser";
 import helmet from "helmet";
@@ -10,7 +10,7 @@ import { PrismaExceptionFilter } from "./common/filters/prisma-exception.filter"
 import { corsOptionsDelegate } from "./common/cors";
 import { MCP_PATH, mcpJsonBody } from "./mcp/mcp-body-parser";
 import { McpCredentials } from "./mcp/mcp-auth.guard";
-import { installClientIp } from "./common/client-ip";
+import { checkCloudflareRanges, installClientIp } from "./common/client-ip";
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -19,6 +19,10 @@ async function bootstrap() {
   // Behind a reverse proxy every client would otherwise share the proxy's IP
   // and therefore one rate-limit bucket. See docs/DEPLOYMENT.md.
   installClientIp(app, config.trustedProxies);
+  if (config.trustedProxies.includes("cloudflare")) {
+    const logger = new Logger("ClientIp");
+    void checkCloudflareRanges((message) => logger.warn(message));
+  }
 
   // Global prefix. OAuth discovery documents must live at the origin root
   // (RFC 8414 / RFC 9728), so they are excluded.

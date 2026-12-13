@@ -399,7 +399,9 @@ Choose the value from the path a request takes:
 
 The Cloudflare ranges are compiled into the API from
 <https://www.cloudflare.com/ips/>; update `CLOUDFLARE_RANGES` in
-`apps/api/src/common/client-ip.ts` when Cloudflare announces a change. If the
+`apps/api/src/common/client-ip.ts` when Cloudflare announces a change. With `cloudflare` listed, each process fetches the published lists in the
+background at startup and logs a warning if they differ from the compiled
+ones; it never delays startup or changes which ranges are trusted. If the
 origin can be reached without Cloudflare, a client that connects to it
 directly is counted by its own address, which is correct, but it skips
 Cloudflare's own protections; restrict the origin's firewall to Cloudflare's

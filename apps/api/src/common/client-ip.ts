@@ -32,6 +32,55 @@ export const CLOUDFLARE_RANGES = [
   "2c0f:f248::/32",
 ];
 
+const CLOUDFLARE_LISTS = [
+  "https://www.cloudflare.com/ips-v4/",
+  "https://www.cloudflare.com/ips-v6/",
+];
+
+/**
+ * Compares CLOUDFLARE_RANGES with the lists Cloudflare publishes and warns
+ * through `warn` when they differ, so an operator knows to update the
+ * compiled list. Run in the background at startup; it never throws and
+ * never changes which ranges are trusted.
+ */
+export async function checkCloudflareRanges(
+  warn: (message: string) => void,
+  fetchList: (url: string) => Promise<Response> = (url) =>
+    fetch(url, { signal: AbortSignal.timeout(10_000) }),
+): Promise<void> {
+  let published: Set<string>;
+  try {
+    const lists = await Promise.all(
+      CLOUDFLARE_LISTS.map(async (url) => {
+        const response = await fetchList(url);
+        if (!response.ok) throw new Error(`${url} answered ${response.status}`);
+        return response.text();
+      }),
+    );
+    published = new Set(
+      lists
+        .join("\n")
+        .split(/\s+/)
+        .filter((range) => range && isProxyTrustEntry(range)),
+    );
+  } catch (error) {
+    warn(
+      `Could not check Cloudflare's published IP ranges: ${(error as Error).message}`,
+    );
+    return;
+  }
+  const compiled = new Set(CLOUDFLARE_RANGES);
+  const added = [...published].filter((range) => !compiled.has(range));
+  const removed = CLOUDFLARE_RANGES.filter((range) => !published.has(range));
+  if (added.length || removed.length) {
+    warn(
+      `Cloudflare's published IP ranges differ from CLOUDFLARE_RANGES in common/client-ip.ts. ` +
+        `New: ${added.join(", ") || "none"}. Withdrawn: ${removed.join(", ") || "none"}. ` +
+        `Requests from new ranges count against the edge's address until the list is updated.`,
+    );
+  }
+}
+
 const LOOPBACK = ["127.0.0.0/8", "::1/128"];
 
 // A longer chain is not a real deployment; stop reading it.
