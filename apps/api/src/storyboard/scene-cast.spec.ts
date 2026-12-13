@@ -157,28 +157,156 @@ describe("Scene cast over MCP and suggestions from the text (integration)", () =
     ]);
   });
 
-  it("stops suggesting a character once they are in the cast", async () => {
-    await createEntity("CHARACTER", "Leia Organa");
+  async function sceneWith(description: string): Promise<string> {
     const chapterId = await createChapter();
     const scene = await call("post", "/storyboard/scenes", {
       chapterId,
       sequenceNumber: 1,
-      description: "[[Leia Organa]] waits.",
+      description,
     }).expect(201);
+    return scene.body.id;
+  }
 
-    const before = await call(
-      "get",
-      `/storyboard/scenes/${scene.body.id}`,
-    ).expect(200);
-    expect(before.body.castSuggestions).toHaveLength(1);
+  const leiaSuggestion = {
+    id: expect.any(String),
+    name: "Leia Organa",
+    slug: "leia-organa",
+    type: "CHARACTER",
+  };
 
-    await call("patch", `/storyboard/scenes/${scene.body.id}`, {
+  it("stops suggesting a character once they are in the cast, in the update's own response", async () => {
+    await createEntity("CHARACTER", "Leia Organa");
+    const sceneId = await sceneWith("[[Leia Organa]] waits.");
+    const before = await call("get", `/storyboard/scenes/${sceneId}`).expect(
+      200,
+    );
+    expect(before.body.castSuggestions).toEqual([leiaSuggestion]);
+
+    const updated = await call("patch", `/storyboard/scenes/${sceneId}`, {
       characterSlugs: ["leia-organa"],
     }).expect(200);
-    const after = await call(
-      "get",
-      `/storyboard/scenes/${scene.body.id}`,
-    ).expect(200);
-    expect(after.body.castSuggestions).toEqual([]);
+
+    expect(updated.body.castSuggestions).toEqual([]);
+    expect(await cast(sceneId)).toEqual([
+      { slug: "leia-organa", isPov: false },
+    ]);
+  });
+
+  it("returns fresh suggestions after a text save that links someone new", async () => {
+    await createEntity("CHARACTER", "Leia Organa");
+    const sceneId = await sceneWith("A quiet room.");
+
+    const saved = await call("patch", `/storyboard/scenes/${sceneId}`, {
+      content: "[[Leia Organa]] waits.",
+    }).expect(200);
+
+    expect(saved.body.castSuggestions).toEqual([leiaSuggestion]);
+  });
+
+  it("adds to the cast without dropping members another edit added in between", async () => {
+    await createEntity("CHARACTER", "Leia Organa");
+    await createEntity("CHARACTER", "Han Solo");
+    await createEntity("ITEM", "R2-D2");
+    const sceneId = await sceneWith("[[Leia Organa]] and [[Han Solo]].");
+    await call("patch", `/storyboard/scenes/${sceneId}`, {
+      characterSlugs: ["r2-d2"],
+    }).expect(200);
+
+    // Two browsers that both loaded the scene with only R2-D2 in the cast.
+    await Promise.all([
+      call("patch", `/storyboard/scenes/${sceneId}`, {
+        addCharacterSlugs: ["leia-organa"],
+      }).expect(200),
+      call("patch", `/storyboard/scenes/${sceneId}`, {
+        addCharacterSlugs: ["han-solo"],
+      }).expect(200),
+    ]);
+
+    expect(await cast(sceneId)).toEqual([
+      { slug: "han-solo", isPov: false },
+      { slug: "leia-organa", isPov: false },
+      { slug: "r2-d2", isPov: false },
+    ]);
+  });
+
+  it("refuses replacing and adding to the cast in one update", async () => {
+    await createEntity("CHARACTER", "Leia Organa");
+    const sceneId = await sceneWith("A quiet room.");
+
+    const res = await call("patch", `/storyboard/scenes/${sceneId}`, {
+      characterSlugs: [],
+      addCharacterSlugs: ["leia-organa"],
+    }).expect(400);
+
+    expect(res.body.message).toBe(
+      "Send either characterSlugs (replaces the cast) or addCharacterSlugs (adds to it), not both.",
+    );
+  });
+
+  it("clears the non-POV cast with [] over MCP and keeps the POV", async () => {
+    await createEntity("CHARACTER", "Luke Skywalker");
+    await createEntity("CHARACTER", "Han Solo");
+    const chapterId = await createChapter();
+    const created = await mcp.run<{ id: string }>("create_scene", {
+      chapterId,
+      povCharacterSlug: "luke-skywalker",
+      characterSlugs: ["han-solo"],
+    });
+
+    const cleared = await mcp.run("update_scene", {
+      sceneId: created.data.id,
+      characterSlugs: [],
+    });
+
+    expect(cleared.ok, cleared.text).toBe(true);
+    expect(await cast(created.data.id)).toEqual([
+      { slug: "luke-skywalker", isPov: true },
+    ]);
+  });
+
+  it("refuses unknown slugs and slugs from another world over MCP, changing nothing", async () => {
+    await createEntity("CHARACTER", "Han Solo");
+    const chapterId = await createChapter();
+    const created = await mcp.run<{ id: string }>("create_scene", {
+      chapterId,
+      characterSlugs: ["han-solo"],
+    });
+    const otherWorld = await request(app.getHttpServer())
+      .post("/v1/projects")
+      .set("Cookie", authCookie)
+      .set("x-csrf-token", csrfToken)
+      .send({ name: "Other World" })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post(`/v1/projects/${otherWorld.body.slug}/entities`)
+      .set("Cookie", authCookie)
+      .set("x-csrf-token", csrfToken)
+      .send({ type: "CHARACTER", name: "Chewbacca" })
+      .expect(201);
+
+    const unknown = await mcp.run("update_scene", {
+      sceneId: created.data.id,
+      characterSlugs: ["han-solo", "nobody"],
+    });
+    const elsewhere = await mcp.run("update_scene", {
+      sceneId: created.data.id,
+      addCharacterSlugs: ["chewbacca"],
+    });
+
+    expect([unknown.ok, unknown.text]).toEqual([
+      false,
+      expect.stringContaining(
+        'characterSlugs contains unknown entity slug: "nobody".',
+      ),
+    ]);
+    expect([elsewhere.ok, elsewhere.text]).toEqual([
+      false,
+      expect.stringContaining(
+        'addCharacterSlugs contains unknown entity slug: "chewbacca".',
+      ),
+    ]);
+    expect(await cast(created.data.id)).toEqual([
+      { slug: "han-solo", isPov: false },
+    ]);
   });
 });

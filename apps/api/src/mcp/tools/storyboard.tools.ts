@@ -36,6 +36,14 @@ const castSlugs = z
     "Slugs of the other characters on screen (not the POV character; items such as droids are fine). On update this replaces the scene's non-POV cast; send [] to clear it.",
   );
 
+const addCastSlugs = z
+  .array(z.string().min(1))
+  .max(200)
+  .optional()
+  .describe(
+    "Slugs to add to the scene's non-POV cast, keeping everyone already in it (for example from castSuggestions). Not with characterSlugs.",
+  );
+
 const WORK_STATUS = [
   "concept",
   "outlining",
@@ -106,7 +114,7 @@ export function registerStoryboardTools(
     {
       title: "Read a scene's manuscript",
       description:
-        "The prose of one scene (Markdown), a page at a time. A page ends at a paragraph or word break near maxCharacters; while the result has a nextOffset, call again with offset=nextOffset for the rest (the last page has none). Also returns the previous and next scene ids in the work's reading order, so a whole work can be read scene by scene, and castSuggestions: characters and items the scene's text links to with [[...]] that are not in its cast yet, which update_scene can add with characterSlugs.",
+        "The prose of one scene (Markdown), a page at a time. A page ends at a paragraph or word break near maxCharacters; while the result has a nextOffset, call again with offset=nextOffset for the rest (the last page has none). Also returns the previous and next scene ids in the work's reading order, so a whole work can be read scene by scene, and castSuggestions: characters and items the scene's text links to with [[...]] that are not in its cast yet, which update_scene can add with addCharacterSlugs.",
       access: "read",
       input: z.object({
         sceneId: idArg("scene (from list_scenes)"),
@@ -527,6 +535,7 @@ export function registerStoryboardTools(
         plotlineSlug: z.string().nullable().optional(),
         povCharacterSlug: z.string().nullable().optional(),
         characterSlugs: castSlugs,
+        addCharacterSlugs: addCastSlugs,
         locationSlug: z.string().nullable().optional(),
         timelineEventId: z.string().nullable().optional(),
       }),

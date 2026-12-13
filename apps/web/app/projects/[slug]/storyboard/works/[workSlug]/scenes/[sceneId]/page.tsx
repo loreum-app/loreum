@@ -76,6 +76,8 @@ export default function WriteScenePage() {
 
   const [scene, setScene] = useState<SceneDetail | null>(null);
   const [castError, setCastError] = useState<string | null>(null);
+  /** Suggestions being added, whose buttons wait for the server. */
+  const [adding, setAdding] = useState<ReadonlySet<string>>(new Set());
   // Why the scene in the URL failed to load, if it did. Keyed by id, so
   // moving to another scene never shows the previous one's failure.
   const [failure, setFailure] = useState<{
@@ -200,7 +202,14 @@ export default function WriteScenePage() {
       setSavedText(sent);
       setBaseHash(updated.contentHash);
       setScene((prev) =>
-        prev ? { ...prev, wordCount: updated.wordCount } : prev,
+        prev
+          ? {
+              ...prev,
+              wordCount: updated.wordCount,
+              // The saved text can link someone new, or no longer link them.
+              castSuggestions: updated.castSuggestions,
+            }
+          : prev,
       );
       setSaveState({ kind: "idle" });
       setRecovered(null);
@@ -291,24 +300,20 @@ export default function WriteScenePage() {
   async function addToCast(suggestion: SceneCastSuggestion) {
     if (!scene) return;
     setCastError(null);
+    setAdding((prev) => new Set(prev).add(suggestion.id));
     try {
+      // Add-only: the server merges it into the stored cast, so another add
+      // or an MCP edit made since this page loaded is kept.
       const updated = await api<SceneDetail>(`${base}/scenes/${scene.id}`, {
         method: "PATCH",
-        body: JSON.stringify({
-          characterSlugs: [
-            ...others.map((c) => c.entity.slug),
-            suggestion.slug,
-          ],
-        }),
+        body: JSON.stringify({ addCharacterSlugs: [suggestion.slug] }),
       });
       setScene((prev) =>
         prev
           ? {
               ...prev,
               characters: updated.characters,
-              castSuggestions: prev.castSuggestions?.filter(
-                (s) => s.id !== suggestion.id,
-              ),
+              castSuggestions: updated.castSuggestions,
             }
           : prev,
       );
@@ -316,6 +321,12 @@ export default function WriteScenePage() {
       setCastError(
         err instanceof ApiError ? err.message : "Couldn't add to the cast.",
       );
+    } finally {
+      setAdding((prev) => {
+        const next = new Set(prev);
+        next.delete(suggestion.id);
+        return next;
+      });
     }
   }
 
@@ -561,9 +572,12 @@ export default function WriteScenePage() {
                           type="button"
                           size="sm"
                           variant="outline"
+                          disabled={adding.has(s.id)}
                           onClick={() => void addToCast(s)}
                         >
-                          Add {s.name}
+                          {adding.has(s.id)
+                            ? `Adding ${s.name}...`
+                            : `Add ${s.name}`}
                         </Button>
                       ))}
                     </span>

@@ -109,6 +109,8 @@ interface EntityOption {
 export interface ScenePickers {
   plotlines: { id: string; name: string; slug: string }[];
   characters: EntityOption[];
+  /** Who can be in the cast besides the POV: characters and items (droids). */
+  castMembers: EntityOption[];
   locations: EntityOption[];
   timelineEvents: { id: string; name: string; date: string }[];
   createEntity: (
@@ -155,6 +157,9 @@ export function useScenePickers(projectSlug: string) {
   const pickers: ScenePickers = {
     plotlines,
     characters: entities.filter((e) => e.type === "CHARACTER"),
+    castMembers: entities.filter(
+      (e) => e.type === "CHARACTER" || e.type === "ITEM",
+    ),
     locations: entities.filter((e) => e.type === "LOCATION"),
     timelineEvents,
     createEntity: (name, entityType, select) =>
@@ -355,7 +360,7 @@ export function SceneForm({
         <div className="flex flex-wrap items-center gap-1.5">
           {values.characterSlugs.map((slug) => {
             const name =
-              pickers.characters.find((c) => c.slug === slug)?.name ?? slug;
+              pickers.castMembers.find((c) => c.slug === slug)?.name ?? slug;
             return (
               <span
                 key={slug}
@@ -379,7 +384,7 @@ export function SceneForm({
             );
           })}
           <Combobox
-            options={pickers.characters
+            options={pickers.castMembers
               .filter(
                 (c) =>
                   c.slug !== values.povSlug &&
@@ -388,8 +393,8 @@ export function SceneForm({
               .map((c) => ({ value: c.slug, label: c.name }))}
             value=""
             onValueChange={addCharacter}
-            placeholder="Add character..."
-            searchPlaceholder="Search characters..."
+            placeholder="Add character or item..."
+            searchPlaceholder="Search characters and items..."
             createLabel="New character"
             onCreate={(name) =>
               pickers.createEntity(name, "CHARACTER", addCharacter)

@@ -2,6 +2,7 @@ import {
   IsString,
   IsOptional,
   IsInt,
+  ArrayMaxSize,
   IsArray,
   IsEnum,
   Matches,
@@ -65,6 +66,16 @@ export class UpdateSceneDto {
   @IsArray()
   @IsString({ each: true })
   characterSlugs?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      "Entity slugs to add to the non-POV cast, keeping everyone already in it. Not with characterSlugs.",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsString({ each: true })
+  addCharacterSlugs?: string[];
 
   @ApiPropertyOptional()
   @IsOptional()

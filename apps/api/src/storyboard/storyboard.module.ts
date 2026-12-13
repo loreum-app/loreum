@@ -1,7 +1,7 @@
-import { Module } from '@nestjs/common';
-import { ProjectsModule } from '../projects/projects.module';
-import { StoryboardController } from './storyboard.controller';
-import { StoryboardService } from './storyboard.service';
+import { Module } from "@nestjs/common";
+import { ProjectsModule } from "../projects/projects.module";
+import { StoryboardController } from "./storyboard.controller";
+import { StoryboardService } from "./storyboard.service";
 
 @Module({
   imports: [ProjectsModule],
