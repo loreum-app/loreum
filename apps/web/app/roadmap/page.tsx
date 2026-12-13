@@ -141,7 +141,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Wiki-style linking",
         description:
-          "[[Name]] links in any text, with autocomplete, backlinks, automatic updates when something is renamed, and full MCP support.",
+          "[[Name]] links in any text, with autocomplete, backlinks, automatic updates when something is renamed, and full MCP support. Links work in every description, summary, and synopsis on the public wiki.",
         status: "done",
       },
       {

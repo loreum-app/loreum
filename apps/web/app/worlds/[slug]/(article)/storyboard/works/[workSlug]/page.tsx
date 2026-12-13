@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { referenceWords } from "@/lib/article-outline";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { WikiOverview, WikiWorkArticle } from "@loreum/types";
@@ -35,7 +36,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug, workSlug } = decodeRouteParams(await params);
   const [world, work] = await load(slug, workSlug);
   if (!world || !work) return {};
-  const description = work.synopsis ?? `${work.title}, set in ${world.name}.`;
+  const description = work.synopsis
+    ? referenceWords(work.synopsis)
+    : `${work.title}, set in ${world.name}.`;
   return {
     title: work.title,
     description,
@@ -84,7 +87,9 @@ export default async function WorkPage({ params }: Props) {
           { label: work.title },
         ]}
         title={work.title}
-        lede={work.synopsis}
+        lede={
+          work.synopsis && <RichText worldSlug={slug}>{work.synopsis}</RichText>
+        }
       >
         <p className="eyebrow mt-4 flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
           <span>{STATUS[work.status] ?? work.status}</span>

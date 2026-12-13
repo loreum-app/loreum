@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { referenceWords } from "@/lib/article-outline";
 import type {
   EntityType,
   FieldDefinition,
@@ -33,6 +34,9 @@ export const TYPE_SINGULAR: Record<EntityType, string> = {
   ITEM: "Item",
 };
 
+const LEDE_CLASS =
+  "mt-4 max-w-3xl text-lg leading-relaxed text-muted-foreground";
+
 /** Top of every wiki page: trail, title, and an optional lede. */
 export function WikiPageHeader({
   trail,
@@ -45,6 +49,7 @@ export function WikiPageHeader({
   title: React.ReactNode;
   /** A line directly under the title, such as an entity's other names. */
   subtitle?: React.ReactNode;
+  /** Plain text, or a block such as RichText for text with references. */
   lede?: React.ReactNode;
   children?: React.ReactNode;
 }) {
@@ -74,11 +79,12 @@ export function WikiPageHeader({
         {title}
       </h1>
       {subtitle}
-      {lede && (
-        <p className="mt-4 max-w-3xl text-lg leading-relaxed text-muted-foreground">
-          {lede}
-        </p>
-      )}
+      {lede &&
+        (typeof lede === "string" ? (
+          <p className={LEDE_CLASS}>{lede}</p>
+        ) : (
+          <div className={LEDE_CLASS}>{lede}</div>
+        ))}
       {children}
     </header>
   );
@@ -200,7 +206,7 @@ export function EntityRow({
           />
           {entity.summary && (
             <p className="truncate text-sm text-muted-foreground">
-              {entity.summary}
+              {referenceWords(entity.summary)}
             </p>
           )}
         </div>
