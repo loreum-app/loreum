@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Public wiki pages show a change on the next visit instead of up to a minute later.
+
 ## [0.9.1] - 2026-12-09
 
 The landing and sign-in pages have new hero art.

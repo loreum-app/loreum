@@ -8,6 +8,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
+import { WikiRevalidationService } from "../wiki-revalidation/wiki-revalidation.service";
 import { CreateProjectDto } from "./dto/create-project.dto";
 import { UpdateProjectDto } from "./dto/update-project.dto";
 import { PLAIN_PROJECT_SETTINGS } from "./plain-settings";
@@ -86,6 +87,7 @@ export class ProjectsService {
     private entitlements: EntitlementsService,
     private auditLedger: AuditLedgerService,
     private images: ImagesService,
+    private wikiRevalidation: WikiRevalidationService,
   ) {}
 
   async create(userId: string, dto: CreateProjectDto, audit?: AuditContext) {
@@ -253,36 +255,51 @@ export class ProjectsService {
     for (const key of PLAIN_PROJECT_SETTINGS) {
       if (dto[key] !== undefined) plain[key] = dto[key];
     }
+    // The ledger asks the wiki to refresh the project as it is after the
+    // change; pages under the old slug, or of a world that just left the
+    // wiki, need their own request.
+    const refreshFormerWikiPages =
+      project.visibility !== "PRIVATE"
+        ? () => void this.wikiRevalidation.worldChanged(project.slug)
+        : () => {};
+
     // A plain setting alone writes no history entry.
     if (Object.keys(plain).length > 0 && Object.keys(data).length === 0) {
-      return this.prisma.project.update({
+      const updated = await this.prisma.project.update({
         where: { id: project.id },
         data: plain,
       });
+      refreshFormerWikiPages();
+      return updated;
     }
 
-    return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const before = await ledger.capture(
-        project.id,
-        "Project",
-        project.id,
-        "update",
-      );
-      const updated = await tx.project.update({
-        where: { id: project.id },
-        data: { ...data, ...plain },
-      });
+    const updated = await this.auditLedger.transact(
+      audit,
+      async (tx, ledger) => {
+        const before = await ledger.capture(
+          project.id,
+          "Project",
+          project.id,
+          "update",
+        );
+        const updated = await tx.project.update({
+          where: { id: project.id },
+          data: { ...data, ...plain },
+        });
 
-      await ledger.record({
-        projectId: project.id,
-        operation: "UPDATE",
-        model: "Project",
-        targetId: project.id,
-        before,
-      });
+        await ledger.record({
+          projectId: project.id,
+          operation: "UPDATE",
+          model: "Project",
+          targetId: project.id,
+          before,
+        });
 
-      return updated;
-    });
+        return updated;
+      },
+    );
+    refreshFormerWikiPages();
+    return updated;
   }
 
   /**
@@ -299,6 +316,9 @@ export class ProjectsService {
       await tx.project.delete({ where: { id: project.id } });
       return keys;
     });
+    if (project.visibility !== "PRIVATE") {
+      void this.wikiRevalidation.worldChanged(project.slug);
+    }
     await this.images.deleteObjects(objectKeys);
   }
 
