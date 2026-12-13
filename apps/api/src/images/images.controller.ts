@@ -15,6 +15,7 @@ import {
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { Throttle } from "@nestjs/throttler";
+import { THROTTLE_TIERS } from "../throttle/throttle-tiers";
 import {
   ApiBody,
   ApiConsumes,
@@ -30,6 +31,9 @@ import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
 import { ProjectsService } from "../projects/projects.service";
+import { AbuseMonitor } from "../observability/abuse-monitor";
+import { MetricsService } from "../observability/metrics.service";
+import { trackerOf } from "../common/utils/tracker";
 import { MAX_IMAGE_BYTES } from "./image-files";
 import { ImageReadGuard, ImageRequest } from "./image-read.guard";
 import { fileFor, ImagesService } from "./images.service";
@@ -67,6 +71,8 @@ export class ImagesController {
   constructor(
     private images: ImagesService,
     private projects: ProjectsService,
+    private metrics: MetricsService,
+    private abuse: AbuseMonitor,
   ) {}
 
   @Post("projects/:projectSlug/images")
@@ -129,11 +135,7 @@ export class ImagesController {
   @Get("images/:imageId")
   @UseGuards(ImageReadGuard)
   // A page can show dozens of images, so the per-IP limit is higher here.
-  @Throttle({
-    short: { limit: 60, ttl: 1000 },
-    medium: { limit: 300, ttl: 10000 },
-    long: { limit: 1200, ttl: 60000 },
-  })
+  @Throttle(THROTTLE_TIERS.images)
   @ApiQuery({
     name: "w",
     required: false,
@@ -173,6 +175,8 @@ export class ImagesController {
     res.setHeader("Content-Disposition", "inline");
     try {
       await pipeline(body, res);
+      this.metrics.imageBytes.inc(file.byteSize);
+      void this.abuse.record("image_bytes", trackerOf(request), file.byteSize);
     } catch (err) {
       // Headers are sent; the client sees a truncated body and may retry.
       this.logger.warn(

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### API
+
+- Project owners can export everything in a project, with a list of its images, for backups.
+- Rate limits now hold across all API servers, and a refused request says when to retry.
+- Exports have a stricter limit than other requests.
+- Operators can watch request metrics and get an alert when one client floods the API.
+
 ## [0.9.1] - 2026-12-09
 
 The landing and sign-in pages have new hero art.

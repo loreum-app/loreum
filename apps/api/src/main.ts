@@ -1,4 +1,5 @@
 import { NestFactory } from "@nestjs/core";
+import type { NestExpressApplication } from "@nestjs/platform-express";
 import { RequestMethod, ValidationPipe } from "@nestjs/common";
 import { SwaggerModule, DocumentBuilder } from "@nestjs/swagger";
 import cookieParser from "cookie-parser";
@@ -11,8 +12,14 @@ import { MCP_PATH, mcpJsonBody } from "./mcp/mcp-body-parser";
 import { McpCredentials } from "./mcp/mcp-auth.guard";
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
   const config = app.get(AppConfig);
+
+  // Without this, behind a reverse proxy every client shares the proxy's IP
+  // and therefore one rate-limit bucket. See docs/DEPLOYMENT.md.
+  if (config.trustProxy !== undefined) {
+    app.set("trust proxy", config.trustProxy);
+  }
 
   // Global prefix. OAuth discovery documents must live at the origin root
   // (RFC 8414 / RFC 9728), so they are excluded.

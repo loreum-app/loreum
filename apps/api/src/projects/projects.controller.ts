@@ -8,15 +8,24 @@ import {
   Body,
   Param,
   Query,
+  Req,
+  Res,
   UseGuards,
   HttpCode,
   HttpStatus,
 } from "@nestjs/common";
 import { ApiTags, ApiOperation, ApiCookieAuth } from "@nestjs/swagger";
+import { Throttle } from "@nestjs/throttler";
+import type { Request, Response } from "express";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
 import { ProjectsService } from "./projects.service";
+import { ProjectExportService } from "./project-export.service";
+import { AbuseMonitor } from "../observability/abuse-monitor";
+import { MetricsService } from "../observability/metrics.service";
+import { THROTTLE_TIERS } from "../throttle/throttle-tiers";
+import { trackerOf } from "../common/utils/tracker";
 import {
   SEARCH_KINDS,
   SearchKind,
@@ -36,6 +45,9 @@ export class ProjectsController {
   constructor(
     private projectsService: ProjectsService,
     private searchService: SearchService,
+    private exportService: ProjectExportService,
+    private metrics: MetricsService,
+    private abuse: AbuseMonitor,
   ) {}
 
   @Post()
@@ -52,6 +64,32 @@ export class ProjectsController {
   @ApiOperation({ summary: "List all projects for the current user" })
   findAll(@User() user: AuthUser) {
     return this.projectsService.findAllByUser(user.id);
+  }
+
+  @Get(":slug/export")
+  @Throttle(THROTTLE_TIERS.export)
+  @ApiOperation({
+    summary:
+      "Export everything in a project as JSON, with a list of its images. Send If-None-Match with the previous ETag to get 304 when nothing changed.",
+  })
+  async exportProject(
+    @User() user: AuthUser,
+    @Param("slug") slug: string,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    await this.projectsService.findBySlug(slug, user.id);
+    this.metrics.exports.inc();
+    void this.abuse.record("export", trackerOf(req));
+
+    const { etag, body } = await this.exportService.exportProject(slug);
+    res.setHeader("ETag", etag);
+    res.setHeader("Cache-Control", "private, no-cache");
+    if (req.headers["if-none-match"] === etag) {
+      res.status(304);
+      return;
+    }
+    return body;
   }
 
   @Get(":slug/search")

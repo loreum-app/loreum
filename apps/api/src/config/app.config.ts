@@ -190,6 +190,41 @@ export class AppConfig {
     };
   }
 
+  /**
+   * Express's "trust proxy" setting, so req.ip is the client's address and
+   * not the reverse proxy's. A hop count ("1"), "true", "false", or a subnet
+   * list such as "loopback". Unset leaves Express's default (trust nothing).
+   */
+  get trustProxy(): boolean | number | string | undefined {
+    const raw = this.configService.get<string>("TRUST_PROXY")?.trim();
+    if (!raw) return undefined;
+    if (raw === "true") return true;
+    if (raw === "false") return false;
+    return /^\d+$/.test(raw) ? parseInt(raw, 10) : raw;
+  }
+
+  get observability() {
+    const int = (name: string, fallback: number) => {
+      const value = parseInt(this.configService.get(name) ?? "", 10);
+      return Number.isFinite(value) && value > 0 ? value : fallback;
+    };
+    return {
+      /** Bearer token for GET /v1/metrics; the endpoint is off without it. */
+      metricsToken: this.configService.get<string>("METRICS_TOKEN") || null,
+      /** Where abuse alerts are posted; alerts are only logged without it. */
+      alertWebhookUrl:
+        this.configService.get<string>("ALERT_WEBHOOK_URL") || null,
+      abuse: {
+        /** Rate-limit refusals for one client within 5 minutes. */
+        throttledPerFiveMinutes: int("ABUSE_THROTTLED_PER_5_MIN", 100),
+        /** Image bytes served to one client within an hour. */
+        imageBytesPerHour: int("ABUSE_IMAGE_GIB_PER_HOUR", 5) * 1024 ** 3,
+        /** Project exports requested by one client within a day. */
+        exportsPerDay: int("ABUSE_EXPORTS_PER_DAY", 50),
+      },
+    };
+  }
+
   get database() {
     return {
       url: this.configService.getOrThrow<string>("DATABASE_URL"),

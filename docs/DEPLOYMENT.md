@@ -52,6 +52,14 @@ STRIPE_WEBHOOK_SECRET=
 # long a request waits for a lock before it gets a retryable 409.
 DATABASE_POOL_SIZE=10
 DATABASE_LOCK_TIMEOUT_MS=10000
+# Optional. Reverse proxies between clients and the API (a count such as 1,
+# or addresses such as loopback). Without it, every client behind a proxy
+# shares the proxy's IP and one rate-limit bucket.
+TRUST_PROXY=
+# Optional. Turns on GET /v1/metrics for Prometheus; sent as a Bearer token.
+METRICS_TOKEN=
+# Optional. Slack- or Discord-compatible URL that receives abuse alerts.
+ALERT_WEBHOOK_URL=
 ```
 
 `DATABASE_POOL_SIZE` times the number of API processes, plus room for
@@ -112,6 +120,12 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 
 `prisma migrate deploy` applies every migration listed here. The other steps
 are manual.
+
+- **Unreleased:** No migrations or backfills. Run `pnpm install`: the API
+  has a new dependency. Rate limits now keep their counters in Redis, which
+  the API already needs for its job queue. Set `TRUST_PROXY` before relying
+  on per-IP limits (see "Rate limits, metrics, and alerts"). `METRICS_TOKEN`
+  and `ALERT_WEBHOOK_URL` are optional.
 
 - **0.9.0:** This note covers every 0.9.0 migration. The relationship
   migrations move organization members into relationships and drop the old
@@ -355,6 +369,40 @@ Production deployment is handled by a separate private repository that:
 4. Runs database migrations
 
 This separation keeps deployment secrets and infrastructure config out of the open source codebase.
+
+## Rate limits, metrics, and alerts
+
+Limits are listed in [API_REFERENCE.md](API_REFERENCE.md#rate-limits-and-fair-use).
+Their counters live in Redis, so several API processes share them. If Redis is
+down the API allows requests and logs the failure once a minute.
+
+**Client IPs.** Express reports the address of the connection it sees. Behind
+Cloudflare or another reverse proxy that is the proxy's address, and every
+browser request counts against one bucket. Set `TRUST_PROXY` to the number of
+proxies between clients and the API (for example `1`), or to addresses such
+as `loopback`, then restart. Failed and slow requests are logged with
+`ip=`; it must show a client's address, not the proxy's. Requests with a
+bearer token are counted per credential and are not affected.
+
+**Metrics.** Set `METRICS_TOKEN` to turn on `GET /v1/metrics`, which
+Prometheus can scrape with `authorization: { credentials: <token> }`.
+Series: `loreum_http_requests_total` and
+`loreum_http_request_duration_seconds` by method, route pattern, and
+status; `loreum_http_throttled_total` by route and whether the client was a
+credential or an IP; `loreum_image_bytes_served_total`;
+`loreum_project_exports_total`; and Node process metrics. Which client is
+responsible appears in the alerts and logs, not in labels. Counters belong to
+one API process, so scrape each process.
+
+**Alerts.** The API counts, per credential or IP and across processes,
+refused requests (5 minutes), image bytes sent (1 hour), and exports (1 day).
+The first time a client reaches a limit in a window, a message such as
+"Possible abuse: bearer:1a2b3c4d... was refused by the rate limiter
+repeatedly" is logged and, when `ALERT_WEBHOOK_URL` is set, posted to it as
+JSON with `text` (Slack) and `content` (Discord). The credential is
+shortened so the message cannot be used to look it up. Limits are
+`ABUSE_THROTTLED_PER_5_MIN`, `ABUSE_IMAGE_GIB_PER_HOUR`, and
+`ABUSE_EXPORTS_PER_DAY`.
 
 ## Cloudflare and hosted AI clients
 
