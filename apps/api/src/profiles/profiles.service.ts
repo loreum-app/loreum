@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import { WikiRevalidationService } from "../wiki-revalidation/wiki-revalidation.service";
 import type { MyProfile, PublicProfile } from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -46,6 +47,7 @@ export class ProfilesService {
   constructor(
     private prisma: PrismaService,
     private imageUrls: EntityImageUrls,
+    private wikiRevalidation: WikiRevalidationService,
   ) {}
 
   private toMyProfile(profile: StoredProfile | null): MyProfile {
@@ -111,6 +113,7 @@ export class ProfilesService {
         update: data,
         select: myProfileSelect,
       });
+      await this.refreshCreditedWorlds(userId);
       return this.toMyProfile(profile);
     } catch (error) {
       if (
@@ -120,6 +123,24 @@ export class ProfilesService {
         throw new ConflictException("That handle is already taken");
       }
       throw error;
+    }
+  }
+
+  /**
+   * Asks the wiki to refresh the owner's public and unlisted worlds that
+   * credit their profile, whose pages show the profile's name and avatar.
+   */
+  private async refreshCreditedWorlds(userId: string) {
+    const worlds = await this.prisma.project.findMany({
+      where: {
+        ownerId: userId,
+        creditKind: "PROFILE",
+        visibility: { not: "PRIVATE" },
+      },
+      select: { slug: true },
+    });
+    for (const world of worlds) {
+      void this.wikiRevalidation.worldChanged(world.slug);
     }
   }
 

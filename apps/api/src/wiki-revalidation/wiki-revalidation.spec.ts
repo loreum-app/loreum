@@ -71,7 +71,7 @@ describe("Public wiki revalidation after writes (integration)", () => {
     vi.unstubAllGlobals();
   });
 
-  function send(method: "post" | "patch", path: string, body: object) {
+  function send(method: "post" | "patch" | "put", path: string, body: object) {
     return request(app.getHttpServer())
       [method](`/v1${path}`)
       .set("Cookie", cookie)
@@ -161,5 +161,83 @@ describe("Public wiki revalidation after writes (integration)", () => {
 
     expect(res.body.name).toBe("Leia");
     expect(refreshed).toEqual([slug]);
+  });
+
+  it("refreshes the old address when undo reverts a rename", async () => {
+    const slug = await createWorld("Galaxy", "PUBLIC");
+    const renamed = await send("patch", `/projects/${slug}`, {
+      name: "Far Galaxy",
+    }).expect(200);
+    await revalidation.idle();
+    refreshed = [];
+
+    const entry = await prisma.ledgerEntry.findFirstOrThrow({
+      where: {
+        projectId: renamed.body.id,
+        targetModel: "Project",
+        operation: "UPDATE",
+      },
+      orderBy: { createdAt: "desc" },
+      select: { id: true },
+    });
+    await send(
+      "post",
+      `/projects/${renamed.body.slug}/history/${entry.id}/undo`,
+      {},
+    ).expect(200);
+    await revalidation.idle();
+
+    expect(refreshed.sort()).toEqual([renamed.body.slug, slug].sort());
+  });
+
+  it("refreshes a world's pages when undo takes it off the wiki", async () => {
+    const slug = await createWorld("Galaxy", "PRIVATE");
+    const made = await send("patch", `/projects/${slug}`, {
+      visibility: "PUBLIC",
+    }).expect(200);
+    await revalidation.idle();
+    refreshed = [];
+
+    const entry = await prisma.ledgerEntry.findFirstOrThrow({
+      where: {
+        projectId: made.body.id,
+        targetModel: "Project",
+        operation: "UPDATE",
+      },
+      orderBy: { createdAt: "desc" },
+      select: { id: true },
+    });
+    await send("post", `/projects/${slug}/history/${entry.id}/undo`, {}).expect(
+      200,
+    );
+    await revalidation.idle();
+
+    expect(refreshed).toEqual([slug]);
+  });
+
+  it("refreshes the public worlds that credit the owner's profile after a profile change", async () => {
+    const credited = await createWorld("Galaxy", "PUBLIC");
+    await createWorld("Uncredited", "PUBLIC");
+    const hidden = await createWorld("Diary", "PRIVATE");
+    for (const world of [credited, hidden]) {
+      await send("put", `/projects/${world}/credit`, {
+        kind: "PROFILE",
+      }).expect(200);
+    }
+    await revalidation.idle();
+    refreshed = [];
+
+    await send("put", "/me/profile", {
+      handle: "ada",
+      displayName: "Ada Quill",
+      bio: null,
+      links: [],
+      avatarStyle: "NONE",
+      avatarImageId: null,
+      published: true,
+    }).expect(200);
+    await revalidation.idle();
+
+    expect(refreshed).toEqual([credited]);
   });
 });

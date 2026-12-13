@@ -709,6 +709,37 @@ export class AuditLedgerService {
    * reference rewrites); every part is checked before anything changes.
    */
   async undo(projectId: string, entryId: string, actor: AuditContext) {
+    // An undo can rename the world or change its visibility; the wiki pages
+    // of the address it had then need their own refresh (see afterCommit).
+    const wikiBefore = await this.prisma.project.findUnique({
+      where: { id: projectId },
+      select: { slug: true, visibility: true },
+    });
+    const result = await this.undoEntry(projectId, entryId, actor);
+    // An undo writes its entry directly, not through record, so afterCommit
+    // doesn't see it.
+    this.schedulePrune(projectId);
+    this.wikiRevalidation.projectChanged(projectId);
+    if (wikiBefore && wikiBefore.visibility !== "PRIVATE") {
+      const wikiAfter = await this.prisma.project.findUnique({
+        where: { id: projectId },
+        select: { slug: true, visibility: true },
+      });
+      if (
+        wikiAfter?.slug !== wikiBefore.slug ||
+        wikiAfter.visibility !== wikiBefore.visibility
+      ) {
+        void this.wikiRevalidation.worldChanged(wikiBefore.slug);
+      }
+    }
+    return result;
+  }
+
+  private async undoEntry(
+    projectId: string,
+    entryId: string,
+    actor: AuditContext,
+  ) {
     const retained = await this.retainedFilter(projectId);
     return this.transact(actor, async (tx) => {
       const found = await tx.ledgerEntry.findFirst({
