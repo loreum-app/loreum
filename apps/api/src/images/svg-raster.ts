@@ -16,8 +16,11 @@ const SNIFF_BYTES = 4096;
 const SVG_NS = "http://www.w3.org/2000/svg";
 const XLINK_NS = "http://www.w3.org/1999/xlink";
 
-// Bounds on the work one upload can cause. Shapes count once per time a
-// <use> draws them, so nested <use> cannot multiply past MAX_DRAWN_ELEMENTS.
+// Caps on what an upload may contain. They are best-effort and catch obvious
+// abuse early; the bound on rendering cost is the child process that is
+// killed at RENDER_DEADLINE_MS, with at most MAX_PARALLEL_RENDERS at once.
+// Shapes count once per time a reference draws them, so nested references
+// cannot multiply past MAX_DRAWN_ELEMENTS.
 const MAX_ELEMENTS = 10_000;
 const MAX_DRAWN_ELEMENTS = 50_000;
 const MAX_USE_ELEMENTS = 1_000;
@@ -150,6 +153,13 @@ const CSS_LOADING_FUNCTIONS = new Set([
   "-webkit-image-set",
   "cross-fade",
   "element",
+]);
+
+const CSS_TRANSFORM_PROPERTIES = new Set([
+  "transform",
+  "translate",
+  "rotate",
+  "scale",
 ]);
 
 class Rejected extends Error {}
@@ -394,7 +404,7 @@ function sanitize(text: string): string {
     }
     if (BLUR_ELEMENTS.has(tag.name)) {
       blurs = true;
-      checkBlur(tag.attributes.stdDeviation, pixelsPerUnit);
+      checkBlur(tag.name, tag.attributes.stdDeviation, pixelsPerUnit);
     }
     if (enlargesContent(tag.name, tag.attributes, !parent)) enlarges = true;
     const references: string[] = [];
@@ -425,8 +435,6 @@ function sanitize(text: string): string {
     // whole, since a url( can be split between them.
     if (element?.name === "style") {
       const text = element.children.join("");
-      // A CSS transform can enlarge content as the attribute can.
-      if (/transform/i.test(text)) enlarges = true;
       element.children = [cleanCss(text, "stylesheet", element.references)];
     }
   });
@@ -529,6 +537,15 @@ function cleanCss(
           throw new Rejected(LINKS);
         }
         break;
+      case "Declaration":
+        // Checked by name, decoded, so an escaped name is caught too. The
+        // transform attribute is supported; these properties are not.
+        if (CSS_TRANSFORM_PROPERTIES.has(cssName(node.property))) {
+          throw new Rejected(
+            "This SVG uses a CSS transform property, which uploads do not support. Use the transform attribute instead.",
+          );
+        }
+        break;
       case "Atrule":
         // @import, @font-face, and the rest can load resources or change how
         // later rules are read; only conditional @media blocks are kept.
@@ -544,19 +561,27 @@ function cssName(name: string): string {
 }
 
 /**
- * Rendered pixels per user unit: the picture's longer side is
- * SVG_RENDER_SIZE pixels. Without a readable size, the largest plausible
- * scale, so a blur is never under-counted.
+ * Rendered pixels per user unit, at most: the picture's longer side is
+ * SVG_RENDER_SIZE pixels, and dividing by the shorter side gives the larger
+ * of the two axes' scales. Without a readable size, the largest plausible
+ * scale, so a blur is never under-counted. A root preserveAspectRatio other
+ * than the default could stretch one axis further, so it is refused.
  */
 function renderScale(attributes: Record<string, string>): number {
+  const aspect = attributes.preserveAspectRatio?.trim();
+  if (aspect && aspect !== "xMidYMid" && aspect !== "xMidYMid meet") {
+    throw new Rejected(
+      "This SVG sets preserveAspectRatio on its root element, which uploads do not support.",
+    );
+  }
   const viewBox = (attributes.viewBox ?? "")
     .split(/[\s,]+/)
     .filter(Boolean)
     .map(Number);
   const extent =
     viewBox.length === 4
-      ? Math.max(viewBox[2]!, viewBox[3]!)
-      : Math.max(
+      ? Math.min(viewBox[2]!, viewBox[3]!)
+      : Math.min(
           parseFloat(attributes.width ?? ""),
           parseFloat(attributes.height ?? ""),
         );
@@ -565,8 +590,20 @@ function renderScale(attributes: Record<string, string>): number {
     : SVG_RENDER_SIZE;
 }
 
-function checkBlur(stdDeviation: string | undefined, pixelsPerUnit: number) {
-  const radii = (stdDeviation ?? "").split(/[\s,]+/).filter(Boolean);
+// The blur radius a primitive uses when stdDeviation is left out.
+const DEFAULT_BLUR: Record<string, string> = {
+  feGaussianBlur: "0",
+  feDropShadow: "2",
+};
+
+function checkBlur(
+  element: string,
+  stdDeviation: string | undefined,
+  pixelsPerUnit: number,
+) {
+  const radii = (stdDeviation ?? DEFAULT_BLUR[element] ?? "0")
+    .split(/[\s,]+/)
+    .filter(Boolean);
   for (const radius of radii) {
     const pixels = Math.abs(Number(radius)) * pixelsPerUnit;
     if (!Number.isFinite(pixels) || pixels > MAX_BLUR_PIXELS) {
@@ -598,7 +635,6 @@ function enlargesContent(
   ) {
     return true;
   }
-  if (/transform/i.test(attributes.style ?? "")) return true;
   return [attributes.transform, attributes.patternTransform].some(
     (transform) => transform !== undefined && maxScale(transform) > 1 + 1e-9,
   );

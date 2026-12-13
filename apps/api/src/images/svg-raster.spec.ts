@@ -404,6 +404,75 @@ describe("rasterizeSvg", () => {
     expect((await sharp(buffer).metadata()).format).toBe("png");
   });
 
+  it("kills a render that stays within every cap but runs past the deadline", async () => {
+    // 9,000 overlapping translucent gradient circles: under the element cap,
+    // and over a minute of rendering at 2,048 pixels.
+    const circles =
+      '<circle cx="50" cy="50" r="70" fill="url(#g)" opacity="0.5"/>'.repeat(
+        9000,
+      );
+    const heavy = svg(
+      `<defs><radialGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue" stop-opacity="0.3"/></radialGradient></defs>${circles}`,
+      'width="100" height="100"',
+    );
+    const started = Date.now();
+
+    await expect(rasterizeSvg(heavy, { deadlineMs: 1000 })).rejects.toThrow(
+      TOO_COMPLEX,
+    );
+    expect(Date.now() - started).toBeLessThan(4000);
+  });
+
+  it("refuses a CSS transform property, however its name is written", async () => {
+    await expect(
+      rasterizeSvg(
+        svg(
+          '<style>rect { tr\\61nsform: scale(100) }</style><rect width="1" height="1"/>',
+        ),
+      ),
+    ).rejects.toThrow(
+      "This SVG uses a CSS transform property, which uploads do not support. Use the transform attribute instead.",
+    );
+  });
+
+  it("measures a blur against the shorter side of a long, thin viewBox", async () => {
+    // 2,048 pixels across 1,000 units is 2 per unit, but across the
+    // 1-unit side it is 2,048: a 1-unit blur could be 2,048 pixels.
+    await expect(
+      rasterizeSvg(
+        svg(
+          '<filter id="f"><feGaussianBlur stdDeviation="1"/></filter><rect width="1000" height="1" filter="url(#f)"/>',
+          'viewBox="0 0 1000 1"',
+        ),
+      ),
+    ).rejects.toThrow(TOO_COMPLEX);
+  });
+
+  it("refuses a root preserveAspectRatio that stretches one axis", async () => {
+    await expect(
+      rasterizeSvg(
+        svg(
+          '<rect width="1" height="1"/>',
+          'viewBox="0 0 1 1" width="1000" height="1" preserveAspectRatio="none"',
+        ),
+      ),
+    ).rejects.toThrow(
+      "This SVG sets preserveAspectRatio on its root element, which uploads do not support.",
+    );
+  });
+
+  it("measures a drop shadow without stdDeviation at its default radius", async () => {
+    // feDropShadow blurs by 2 units unless told otherwise: 4,096 pixels here.
+    await expect(
+      rasterizeSvg(
+        svg(
+          '<filter id="f"><feDropShadow/></filter><rect width="1" height="1" filter="url(#f)"/>',
+          'viewBox="0 0 1 1"',
+        ),
+      ),
+    ).rejects.toThrow(TOO_COMPLEX);
+  });
+
   it("renders an SVG whose declared size is far larger than the picture it becomes", async () => {
     const { buffer } = await rasterizeSvg(
       svg(
