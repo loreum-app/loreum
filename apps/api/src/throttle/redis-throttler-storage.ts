@@ -1,6 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { ThrottlerStorage } from "@nestjs/throttler";
 import type { ThrottlerStorageRecord } from "@nestjs/throttler/dist/throttler-storage-record.interface";
+import { MetricsService } from "../observability/metrics.service";
 import { SharedRedis } from "../redis/shared-redis";
 
 // One round trip, atomic across API processes. A window starts at the first
@@ -37,7 +38,10 @@ export class RedisThrottlerStorage implements ThrottlerStorage {
   private readonly logger = new Logger("Throttle");
   private lastFailureLog = 0;
 
-  constructor(private readonly redis: SharedRedis) {}
+  constructor(
+    private readonly redis: SharedRedis,
+    private readonly metrics: MetricsService,
+  ) {}
 
   async increment(
     key: string,
@@ -65,6 +69,7 @@ export class RedisThrottlerStorage implements ThrottlerStorage {
         timeToBlockExpire: blocked === 1 ? Math.ceil(blockMs / 1000) : 0,
       };
     } catch (error) {
+      this.metrics.rateLimitStorageFailures.inc();
       this.logFailure(error);
       return {
         totalHits: 0,

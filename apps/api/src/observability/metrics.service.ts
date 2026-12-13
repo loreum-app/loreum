@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import {
   Counter,
+  Gauge,
   Histogram,
   Registry,
   collectDefaultMetrics,
@@ -49,6 +50,18 @@ export class MetricsService {
   readonly exports = new Counter({
     name: "loreum_project_exports_total",
     help: "Project exports served.",
+    registers: [this.registry],
+  });
+
+  readonly redisUp = new Gauge({
+    name: "loreum_redis_up",
+    help: "1 while this process is connected to Redis, 0 otherwise.",
+    registers: [this.registry],
+  });
+
+  readonly rateLimitStorageFailures = new Counter({
+    name: "loreum_rate_limit_storage_failures_total",
+    help: "Rate limit checks that could not reach Redis and allowed the request.",
     registers: [this.registry],
   });
 

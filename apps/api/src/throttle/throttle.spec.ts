@@ -26,7 +26,12 @@ async function storageOn(url: string, waitForConnection = true) {
     new AppConfig(new ConfigService({ REDIS_URL: url })),
   );
   if (waitForConnection) await redis.whenReady(5000);
-  return { redis, storage: new RedisThrottlerStorage(redis) };
+  const metrics = new MetricsService();
+  return {
+    redis,
+    metrics,
+    storage: new RedisThrottlerStorage(redis, metrics),
+  };
 }
 
 describe("RedisThrottlerStorage", () => {
@@ -97,8 +102,11 @@ describe("RedisThrottlerStorage", () => {
     }
   });
 
-  it("allows requests when Redis is unreachable", async () => {
-    const { redis, storage } = await storageOn("redis://127.0.0.1:1", false);
+  it("allows requests when Redis is unreachable, and counts each one it could not check", async () => {
+    const { redis, storage, metrics } = await storageOn(
+      "redis://127.0.0.1:1",
+      false,
+    );
     try {
       const result = await storage.increment(
         randomUUID(),
@@ -114,6 +122,8 @@ describe("RedisThrottlerStorage", () => {
         isBlocked: false,
         timeToBlockExpire: 0,
       });
+      const failures = await metrics.rateLimitStorageFailures.get();
+      expect(failures.values[0]?.value).toBe(1);
     } finally {
       redis.disconnect();
     }

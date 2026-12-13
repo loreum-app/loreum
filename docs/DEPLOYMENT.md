@@ -422,7 +422,10 @@ Series: `loreum_http_requests_total` and
 `loreum_http_request_duration_seconds` by method, route pattern, and
 status; `loreum_http_throttled_total` by route and whether the client was a
 credential or an IP; `loreum_image_bytes_served_total`;
-`loreum_project_exports_total`; and Node process metrics. Which client is
+`loreum_project_exports_total`; `loreum_redis_up` (1 while the process is
+connected to Redis); `loreum_rate_limit_storage_failures_total` (rate limit
+checks that could not reach Redis and allowed the request); and Node process
+metrics. Which client is
 responsible appears in the alerts and logs, not in labels. Counters belong to
 one API process, so scrape each process.
 
@@ -432,7 +435,9 @@ The first time a client reaches a limit in a window, a message such as
 "Possible abuse: bearer:1a2b3c4d... was refused by the rate limiter
 repeatedly" is logged and, when `ALERT_WEBHOOK_URL` is set, posted to it as
 JSON with `text` (Slack) and `content` (Discord). The credential is
-shortened so the message cannot be used to look it up. Limits are
+shortened so the message cannot be used to look it up. When an API process
+loses Redis for 30 seconds it sends one alert that rate limits are off, and
+another when Redis is back; each process alerts for itself. Limits are
 `ABUSE_THROTTLED_PER_5_MIN`, `ABUSE_IMAGE_GIB_PER_HOUR`, and
 `ABUSE_EXPORTS_PER_DAY`.
 

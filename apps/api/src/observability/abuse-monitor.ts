@@ -2,6 +2,7 @@ import { Injectable, Logger } from "@nestjs/common";
 import { AppConfig } from "../config/app.config";
 import { describeTracker } from "../common/utils/tracker";
 import { SharedRedis } from "../redis/shared-redis";
+import { AlertWebhook } from "./alert-webhook";
 
 export type AbuseKind = "throttled" | "image_bytes" | "export";
 
@@ -23,6 +24,7 @@ export class AbuseMonitor {
   constructor(
     private readonly redis: SharedRedis,
     private readonly config: AppConfig,
+    private readonly alerts: AlertWebhook,
   ) {}
 
   /** Counts `amount` of `kind` against `tracker`; alerts on the first crossing. */
@@ -38,7 +40,7 @@ export class AbuseMonitor {
         .exec();
       const total = Number(results?.[0]?.[1] ?? 0);
       if (total >= rule.threshold && total - amount < rule.threshold) {
-        await this.alert(
+        await this.alerts.send(
           `Possible abuse: ${describeTracker(tracker)} ${rule.what} ` +
             `(${total} against a limit of ${rule.threshold} per ${rule.windowSeconds / 60} min)`,
         );
@@ -69,27 +71,6 @@ export class AbuseMonitor {
           threshold: abuse.exportsPerDay,
           what: "requested many project exports",
         };
-    }
-  }
-
-  private async alert(message: string): Promise<void> {
-    this.logger.warn(message);
-    const url = this.config.observability.alertWebhookUrl;
-    if (!url) return;
-    try {
-      // `text` is Slack's field and `content` is Discord's.
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text: message, content: message }),
-        signal: AbortSignal.timeout(5000),
-      });
-      if (!response.ok) {
-        this.logger.error(`Alert webhook answered ${response.status}`);
-      }
-    } catch (error) {
-      // The URL is a secret, so only the error text is logged.
-      this.logger.error(`Alert webhook failed: ${(error as Error).message}`);
     }
   }
 }
