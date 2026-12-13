@@ -357,6 +357,16 @@ export function registerTimelineTools(
           .describe(
             'Which side of zero 0 is labeled on: "after" ("0 ABY") or "before" ("0 BBY")',
           ),
+        publicUntil: z
+          .object({
+            date: z.string().nullable().optional(),
+            dateValue: z.number().nullable().optional(),
+          })
+          .nullable()
+          .optional()
+          .describe(
+            "The date up to which the public wiki shows the story: events, status changes, names, relationships, and lore and scenes tied to events after it are left out of the wiki. date (ISO) in standard-calendar worlds, dateValue in custom ones; null shows everything. The workspace and MCP always see everything.",
+          ),
       }),
     },
     async ({
@@ -368,6 +378,7 @@ export function registerTimelineTools(
       beforeZeroPrefix,
       beforeZeroSuffix,
       zeroSide,
+      publicUntil,
     }) => {
       const current = await deps.projects.findBySlug(
         await deps.projects.currentSlug(ctx.projectId),
@@ -392,6 +403,7 @@ export function registerTimelineTools(
           timelineBeforeZeroPrefix: beforeZeroPrefix,
           timelineBeforeZeroSuffix: beforeZeroSuffix,
           timelineZeroSide: zeroSide,
+          publicUntil,
         },
         auditContextFromMcp(ctx),
       );
@@ -404,6 +416,7 @@ export function registerTimelineTools(
         beforeZeroPrefix: saved.timelineBeforeZeroPrefix,
         beforeZeroSuffix: saved.timelineBeforeZeroSuffix,
         zeroSide: saved.timelineZeroSide,
+        publicUntil: saved.publicUntilDate,
         dateGuide: timelineDateGuide(saved),
       };
     },

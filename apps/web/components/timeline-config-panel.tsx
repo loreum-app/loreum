@@ -40,6 +40,8 @@ interface ConfigFields {
   beforeZeroPrefix: string;
   beforeZeroSuffix: string;
   zeroSide: ZeroSide;
+  /** The wiki's cutoff: an ISO date, or a number in a custom calendar. */
+  publicUntil: string;
 }
 
 function fieldsFrom(config: TimelineConfig): ConfigFields {
@@ -52,6 +54,12 @@ function fieldsFrom(config: TimelineConfig): ConfigFields {
     beforeZeroPrefix: config.timelineBeforeZeroPrefix ?? "",
     beforeZeroSuffix: config.timelineBeforeZeroSuffix ?? "",
     zeroSide: config.timelineZeroSide,
+    publicUntil:
+      timelineMode(config) === "custom"
+        ? config.publicUntilValue != null
+          ? String(config.publicUntilValue)
+          : ""
+        : (config.publicUntilDate ?? ""),
   };
 }
 
@@ -67,6 +75,12 @@ function configRequest(fields: ConfigFields) {
     timelineBeforeZeroPrefix: custom ? fields.beforeZeroPrefix || null : null,
     timelineBeforeZeroSuffix: custom ? fields.beforeZeroSuffix || null : null,
     timelineZeroSide: custom ? fields.zeroSide : "after",
+    // A draft kept before this field existed has none.
+    publicUntil: !(fields.publicUntil ?? "").trim()
+      ? null
+      : custom
+        ? { dateValue: parseFloat(fields.publicUntil) }
+        : { date: (fields.publicUntil ?? "").trim() },
   };
 }
 
@@ -117,6 +131,7 @@ export function TimelineConfigPanel({
     beforeZeroPrefix,
     beforeZeroSuffix,
     zeroSide,
+    publicUntil,
   } = fields;
   const set = (patch: Partial<ConfigFields>) =>
     setFields((current) => ({ ...current, ...patch }));
@@ -370,6 +385,33 @@ export function TimelineConfigPanel({
           </p>
         </>
       )}
+
+      <div className="space-y-1">
+        <Label htmlFor="tl-public-until" className="text-xs">
+          Public wiki shows the story up to
+        </Label>
+        <Input
+          id="tl-public-until"
+          type={mode === "custom" ? "number" : "date"}
+          step="any"
+          value={publicUntil ?? ""}
+          onChange={(e) => set({ publicUntil: e.target.value })}
+          className="w-44 text-sm"
+          aria-describedby="tl-public-until-hint"
+        />
+        <p id="tl-public-until-hint" className="text-xs text-muted-foreground">
+          Leave empty to show everything. With a date, the public wiki leaves
+          out events, status changes, names, relationships, and the lore and
+          scenes tied to events after it, and shows each entity as of that date.
+          Your workspace and AI tools still see everything. Text you write is
+          shown as written, so a page that names a later event still names it.
+          {mode === "custom" &&
+          publicUntil &&
+          !Number.isNaN(parseFloat(publicUntil))
+            ? ` The wiki will show the story up to ${customDateLabel(parseFloat(publicUntil), draftLabels)}.`
+            : ""}
+        </p>
+      </div>
 
       {showRestored && <RestoredDraftNote />}
       {error && (

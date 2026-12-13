@@ -69,6 +69,12 @@ export interface WikiOverview {
     plotlines: number;
     works: number;
   };
+  /**
+   * The date up to which the wiki shows the story, as the world writes
+   * dates, or null when it shows everything. Records dated after it are left
+   * out of every public read.
+   */
+  publicUntil: string | null;
   /** How the world's timeline dates are written; see the timeline-config endpoint. */
   calendar: {
     mode: "standard" | "custom";
@@ -143,6 +149,16 @@ export interface WikiEntityArticle extends Omit<
   fieldSchema: FieldDefinition[];
   /** The entities that entity_ref field values point at, by id. */
   fieldEntities: { id: string; name: string; slug: string; type: EntityType }[];
+  /**
+   * The entity as of the wiki's cutoff: the other name that applies then
+   * (null when the main name does) and its age then. Null when the wiki
+   * shows the whole story.
+   */
+  asOf: {
+    date: string;
+    displayName: string | null;
+    age: import("../relationships").EntityAge | null;
+  } | null;
   /** The entity's images in display order; `imageUrl` is the profile image's url. */
   gallery: WikiGalleryImage[];
   character: {
@@ -313,7 +329,8 @@ export interface WikiEra {
   description: string | null;
   color: string | null;
   startDate: number;
-  endDate: number;
+  /** Null when the era runs past the wiki's cutoff (see WikiOverview). */
+  endDate: number | null;
   sortOrder: number;
   /** Lore articles about the era, by title. */
   loreArticles: WikiTimelineLore[];

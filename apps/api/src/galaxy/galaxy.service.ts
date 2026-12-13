@@ -1,4 +1,9 @@
 import { Injectable } from "@nestjs/common";
+import {
+  hides,
+  loadStoryCutoff,
+  shownRelationships,
+} from "../projects/story-cutoff";
 import type {
   EntityLife,
   GalaxyEntity,
@@ -174,9 +179,20 @@ export class GalaxyService {
         ],
         { isolationLevel: "RepeatableRead" },
       );
+    // The public map shows the story up to the wiki's cutoff, if any.
+    const cutoff = isPublic
+      ? await loadStoryCutoff(this.prisma, projectId)
+      : null;
 
     const lives = new Map<string, EntityLife>();
-    const entities: GalaxyEntity[] = entityRows.map((row) => {
+    const entities: GalaxyEntity[] = entityRows.map((fullRow) => {
+      const row = {
+        ...fullRow,
+        names: fullRow.names.filter((n) => !hides(cutoff, "names", n.id)),
+        statuses: fullRow.statuses.filter(
+          (st) => !hides(cutoff, "statuses", st.id),
+        ),
+      };
       const life = lifeOf(row.statuses, calendar);
       lives.set(row.id, life);
       return {
@@ -206,18 +222,22 @@ export class GalaxyService {
       };
     });
 
-    const relationships = relationshipRows.map((row) => ({
-      ...relationshipCore(row, calendar, lives),
-      sourceEntityId: row.sourceEntityId,
-      targetEntityId: row.targetEntityId,
-    }));
+    const relationships = shownRelationships(relationshipRows, cutoff).map(
+      (row) => ({
+        ...relationshipCore(row, calendar, lives),
+        sourceEntityId: row.sourceEntityId,
+        targetEntityId: row.targetEntityId,
+      }),
+    );
 
     const events: GalaxyEvent[] = sortChronologically(
-      eventRows,
+      eventRows.filter((row) => !hides(cutoff, "events", row.id)),
       calendar.mode,
     ).flatMap((row) => {
       const extent = eventExtent(row, calendar.mode);
       if (!extent) return [];
+      // An event running past the cutoff shows as running up to it.
+      if (cutoff && extent.end > cutoff.at) extent.end = cutoff.at;
       const entityIds = new Set(
         [...row.entities, ...row.statusChanges]
           .map((link) => link.entityId)
@@ -236,14 +256,17 @@ export class GalaxyService {
       ];
     });
 
-    const eras = eraRows.map((row) => ({
-      id: row.id,
-      slug: row.slug,
-      name: row.name,
-      color: row.color,
-      start: row.startDate,
-      end: row.endDate,
-    }));
+    const eras = eraRows
+      .filter((row) => !hides(cutoff, "eras", row.id))
+      .map((row) => ({
+        id: row.id,
+        slug: row.slug,
+        name: row.name,
+        color: row.color,
+        start: row.startDate,
+        // An era running past the cutoff shows as running up to it.
+        end: cutoff ? Math.min(row.endDate, cutoff.at) : row.endDate,
+      }));
 
     const positions: number[] = [];
     if (project.timelineStart !== null) positions.push(project.timelineStart);

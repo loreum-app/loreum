@@ -407,6 +407,8 @@ describe("Timeline (integration)", () => {
       timelineBeforeZeroPrefix: null,
       timelineBeforeZeroSuffix: " BBY",
       timelineZeroSide: "after",
+      publicUntilDate: null,
+      publicUntilValue: null,
     });
     const era = await createEra({
       name: "Rebellion",
@@ -455,6 +457,8 @@ describe("Timeline (integration)", () => {
       timelineBeforeZeroPrefix: null,
       timelineBeforeZeroSuffix: " BBY",
       timelineZeroSide: "before",
+      publicUntilDate: null,
+      publicUntilValue: null,
     });
     const era = await createEra({
       name: "Rebellion",

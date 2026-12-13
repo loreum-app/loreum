@@ -300,6 +300,12 @@ const phases: RoadmapPhase[] = [
           "A lore article can be about an event or era, and the timeline lists it there, in the workspace and on the public wiki.",
         status: "done",
       },
+      {
+        title: "Spoiler-free public wiki",
+        description:
+          "Show the story on the public wiki only up to a date you choose, with each character shown as of then.",
+        status: "done",
+      },
     ],
   },
   {

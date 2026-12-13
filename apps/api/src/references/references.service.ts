@@ -3,13 +3,16 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import { loadStoryCutoff, type StoryCutoff } from "../projects/story-cutoff";
 import {
   parseReferences,
   referenceKey,
   snippetAround,
+  splitTarget,
 } from "@loreum/references";
 import type {
   Backlink,
+  ReferenceTarget,
   ReferenceSource,
   UnresolvedReferenceSource,
 } from "@loreum/types";
@@ -58,12 +61,89 @@ export class ReferencesService {
         `Resolve at most ${MAX_RESOLVE} targets at a time.`,
       );
     }
-    // Previews show each target's image, by the same rule as every read.
-    return this.imageUrls.resolve(
-      Object.fromEntries(
-        await resolveTargets(this.prisma, projectId, unique, visibility),
-      ),
+    const resolved = await resolveTargets(
+      this.prisma,
+      projectId,
+      unique,
+      visibility,
     );
+    // Public callers also get nothing the wiki's cutoff hides.
+    const shown = visibility.includeSecretNames
+      ? resolved
+      : await this.withoutHidden(projectId, resolved);
+    // Previews show each target's image, by the same rule as every read.
+    return this.imageUrls.resolve(Object.fromEntries(shown));
+  }
+
+  /**
+   * Resolutions as the public wiki may show them under the world's cutoff
+   * (see story-cutoff.ts): a hidden event or lore article, or an entity named
+   * only by an other name that starts after the cutoff, resolves to nothing.
+   */
+  private async withoutHidden(
+    projectId: string,
+    resolved: Map<string, Resolution>,
+  ): Promise<Map<string, Resolution>> {
+    const cutoff = await loadStoryCutoff(this.prisma, projectId);
+    if (!cutoff) return resolved;
+    const hiddenNames = cutoff.names.size
+      ? await this.prisma.entityName.findMany({
+          where: { id: { in: [...cutoff.names] } },
+          select: { entityId: true, name: true },
+        })
+      : [];
+    const hiddenKeys = new Set(
+      hiddenNames.map((n) => `${n.entityId}\n${referenceKey(n.name)}`),
+    );
+    const shownNames = await this.prisma.entityName.findMany({
+      where: {
+        entity: { projectId },
+        secret: false,
+        id: { notIn: [...cutoff.names] },
+      },
+      select: { entityId: true, name: true },
+    });
+    const shownKeys = new Set(
+      shownNames.map((n) => `${n.entityId}\n${referenceKey(n.name)}`),
+    );
+    const visible = (written: string, target: ReferenceTarget) => {
+      if (target.model === "TimelineEvent")
+        return !cutoff.events.has(target.id);
+      if (target.model === "LoreArticle") return !cutoff.lore.has(target.id);
+      const key = referenceKey(splitTarget(written).name);
+      const viaHidden = hiddenKeys.has(`${target.id}\n${key}`);
+      const viaShown =
+        referenceKey(target.name) === key ||
+        referenceKey(written) === referenceKey(target.name) ||
+        shownKeys.has(`${target.id}\n${key}`);
+      return !viaHidden || viaShown;
+    };
+    const out = new Map<string, Resolution>();
+    for (const [written, resolution] of resolved) {
+      if (resolution.status === "resolved") {
+        out.set(
+          written,
+          visible(written, resolution.target)
+            ? resolution
+            : { status: "unresolved" },
+        );
+      } else if (resolution.status === "ambiguous") {
+        const candidates = resolution.candidates.filter((c) =>
+          visible(written, c),
+        );
+        out.set(
+          written,
+          candidates.length === 0
+            ? { status: "unresolved" }
+            : candidates.length === 1
+              ? { status: "resolved", target: candidates[0]! }
+              : { status: "ambiguous", candidates },
+        );
+      } else {
+        out.set(written, resolution);
+      }
+    }
+    return out;
   }
 
   /**
@@ -95,12 +175,17 @@ export class ReferencesService {
     });
     if (!refs.length) return [];
 
-    const resolved = await resolveTargets(
+    const all = await resolveTargets(
       this.prisma,
       projectId,
       refs.map((r) => r.target),
       visibility,
     );
+    // The public wiki doesn't count a mention through a name or of a record
+    // its cutoff hides.
+    const resolved = includePrivate
+      ? all
+      : await this.withoutHidden(projectId, all);
     const pointing = refs.filter((r) => {
       const res = resolved.get(r.target);
       const self = r.sourceModel === targetModel && r.sourceId === targetId;
@@ -111,7 +196,13 @@ export class ReferencesService {
         res.target.id === targetId
       );
     });
-    return this.groupWithSnippets(pointing);
+    // The public wiki leaves out mentions in records its cutoff hides.
+    const cutoff = includePrivate
+      ? null
+      : await loadStoryCutoff(this.prisma, projectId);
+    return this.groupWithSnippets(
+      pointing.filter((r) => !hiddenSource(cutoff, r.sourceModel, r.sourceId)),
+    );
   }
 
   /** References in the project that point at nothing, or at more than one thing. */
@@ -455,4 +546,25 @@ export class ReferencesService {
 
 export function isTargetModel(value: string): value is TargetModel {
   return (TARGET_MODELS as string[]).includes(value);
+}
+
+/** Whether the wiki's cutoff hides a record whose text holds references. */
+function hiddenSource(
+  cutoff: StoryCutoff | null,
+  model: string,
+  id: string,
+): boolean {
+  if (!cutoff) return false;
+  switch (model) {
+    case "TimelineEvent":
+      return cutoff.events.has(id);
+    case "LoreArticle":
+      return cutoff.lore.has(id);
+    case "Scene":
+      return cutoff.scenes.has(id);
+    case "PlotPoint":
+      return cutoff.plotPoints.has(id);
+    default:
+      return false;
+  }
 }

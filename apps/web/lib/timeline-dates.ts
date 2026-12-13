@@ -21,6 +21,13 @@ export type ZeroSide = "before" | "after";
 
 export interface TimelineConfig {
   timelineMode: string;
+  /**
+   * The date up to which the public wiki shows the story: an ISO date in a
+   * standard calendar, a value (with its label as the date) in a custom one.
+   * Both null or absent show everything.
+   */
+  publicUntilDate?: string | null;
+  publicUntilValue?: number | null;
   timelineStart: number | null;
   timelineEnd: number | null;
   timelineLabelPrefix: string | null;

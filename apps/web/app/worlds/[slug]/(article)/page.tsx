@@ -74,6 +74,11 @@ export default async function WorldOverviewPage({ params }: Params) {
         lede={world.description}
       >
         <WorldByline credit={world.credit} className="mt-5" />
+        {world.publicUntil && (
+          <p className="mt-3 text-sm text-muted-foreground">
+            This wiki covers the story up to {world.publicUntil}.
+          </p>
+        )}
         {stats.length > 0 && (
           <ul className="mt-8 grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-3 lg:grid-cols-4">
             {stats.map((stat) => (

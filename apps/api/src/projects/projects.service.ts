@@ -4,6 +4,7 @@ import {
   NotFoundException,
   ForbiddenException,
 } from "@nestjs/common";
+import { prepareCutoff } from "./story-cutoff";
 import { PrismaService } from "../prisma/prisma.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
@@ -33,6 +34,8 @@ export const TIMELINE_CONFIG_SELECT = {
   timelineBeforeZeroPrefix: true,
   timelineBeforeZeroSuffix: true,
   timelineZeroSide: true,
+  publicUntilDate: true,
+  publicUntilValue: true,
 } as const;
 
 /**
@@ -316,6 +319,11 @@ export class ProjectsService {
       timelineBeforeZeroSuffix?: string | null;
       /** "before" or "after"; anything else is refused. */
       timelineZeroSide?: string;
+      /**
+       * The date up to which the public wiki shows the story (see
+       * story-cutoff.ts); null shows everything.
+       */
+      publicUntil?: { date?: string | null; dateValue?: number | null } | null;
     },
     audit?: AuditContext,
   ) {
@@ -328,6 +336,19 @@ export class ProjectsService {
       );
     }
     const project = await this.findBySlug(slug, userId);
+    // Checked against the calendar the world has after this change.
+    const cutoff =
+      config.publicUntil === undefined
+        ? undefined
+        : prepareCutoff(
+            {
+              ...project,
+              ...(config.timelineMode !== undefined && {
+                timelineMode: config.timelineMode,
+              }),
+            },
+            config.publicUntil ?? {},
+          );
 
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const before = await ledger.capture(
@@ -339,6 +360,7 @@ export class ProjectsService {
       const updated = await tx.project.update({
         where: { id: project.id },
         data: {
+          ...cutoff,
           ...(config.timelineMode !== undefined && {
             timelineMode: config.timelineMode,
           }),

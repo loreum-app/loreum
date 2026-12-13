@@ -66,7 +66,9 @@ export default async function TimelinePage({ params }: Props) {
   };
   const eraRange = (era: WikiEra) =>
     custom
-      ? `${customDateLabel(era.startDate, labels)} to ${customDateLabel(era.endDate, labels)} · `
+      ? era.endDate === null
+        ? `From ${customDateLabel(era.startDate, labels)} · `
+        : `${customDateLabel(era.startDate, labels)} to ${customDateLabel(era.endDate, labels)} · `
       : "";
 
   const sections = [
