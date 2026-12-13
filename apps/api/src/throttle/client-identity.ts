@@ -10,14 +10,10 @@ const OAUTH_ACCESS_PREFIX = "lrma_";
 
 const VERIFIED_TTL_MS = 60_000;
 const UNVERIFIED_TTL_MS = 30_000;
-const MAX_CACHED_TOKENS = 10_000;
-
-/**
- * Failed token lookups one IP may cause per minute. Past it, that IP's bearer
- * tokens are not looked up at all and count against the IP, so a flood of
- * made-up tokens cannot turn into a flood of database queries.
- */
-const MAX_UNVERIFIED_LOOKUPS_PER_MINUTE = 20;
+const MAX_VERIFIED_TOKENS = 10_000;
+// Smaller than the verified cache: a flood of made-up tokens fills this one
+// and cannot push verified credentials out of the other.
+const MAX_UNVERIFIED_TOKENS = 2_000;
 
 /**
  * Who a request counts against for rate limiting and abuse counting.
@@ -28,21 +24,21 @@ const MAX_UNVERIFIED_LOOKUPS_PER_MINUTE = 20;
  * unknown, malformed, expired, or revoked, counts against the client's IP:
  * a client cannot get a fresh bucket by changing the token it sends.
  *
+ * Tokens are checked whatever the IP has sent before, so one client sending
+ * made-up tokens does not move the valid credentials behind the same IP (a
+ * hosted assistant's egress address, for example) into the IP's bucket. The
+ * made-up tokens themselves count against the IP's bucket, which is what
+ * throttles them.
+ *
  * Only the choice of bucket is decided here; authentication still happens in
- * the route's own guard. Results are cached for a minute, so a revoked key
- * keeps its own bucket for up to that long.
+ * the route's own guard. Results are cached, so a revoked key keeps its own
+ * bucket for up to a minute.
  */
 @Injectable()
 export class ClientIdentity {
   private readonly logger = new Logger("Throttle");
-  private readonly cache = new Map<
-    string,
-    { verified: boolean; until: number }
-  >();
-  private readonly failures = new Map<
-    string,
-    { count: number; resetAt: number }
-  >();
+  private readonly verified = new Map<string, number>();
+  private readonly unverified = new Map<string, number>();
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -65,18 +61,22 @@ export class ClientIdentity {
     if (!kind) return fallback;
 
     const hash = createHash("sha256").update(token).digest("hex");
+    const bucket = `bearer:${hash.slice(0, 32)}`;
     const now = Date.now();
-    const cached = this.cache.get(hash);
-    if (cached && cached.until > now) {
-      return cached.verified ? `bearer:${hash.slice(0, 32)}` : fallback;
+    if ((this.verified.get(hash) ?? 0) > now) return bucket;
+    if ((this.unverified.get(hash) ?? 0) > now) return fallback;
+
+    if (await this.isLive(kind, hash)) {
+      remember(this.verified, hash, now + VERIFIED_TTL_MS, MAX_VERIFIED_TOKENS);
+      return bucket;
     }
-
-    if (this.overFailureBudget(fallback, now)) return fallback;
-
-    const verified = await this.isLive(kind, hash);
-    this.remember(hash, verified, now);
-    if (!verified) this.countFailure(fallback, now);
-    return verified ? `bearer:${hash.slice(0, 32)}` : fallback;
+    remember(
+      this.unverified,
+      hash,
+      now + UNVERIFIED_TTL_MS,
+      MAX_UNVERIFIED_TOKENS,
+    );
+    return fallback;
   }
 
   private async isLive(
@@ -108,38 +108,18 @@ export class ClientIdentity {
       return false;
     }
   }
+}
 
-  private remember(hash: string, verified: boolean, now: number) {
-    if (this.cache.size >= MAX_CACHED_TOKENS) {
-      const oldest = this.cache.keys().next().value;
-      if (oldest !== undefined) this.cache.delete(oldest);
-    }
-    this.cache.delete(hash);
-    this.cache.set(hash, {
-      verified,
-      until: now + (verified ? VERIFIED_TTL_MS : UNVERIFIED_TTL_MS),
-    });
+function remember(
+  cache: Map<string, number>,
+  hash: string,
+  until: number,
+  max: number,
+) {
+  cache.delete(hash);
+  if (cache.size >= max) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
   }
-
-  private overFailureBudget(ip: string, now: number): boolean {
-    const entry = this.failures.get(ip);
-    return (
-      !!entry &&
-      entry.resetAt > now &&
-      entry.count >= MAX_UNVERIFIED_LOOKUPS_PER_MINUTE
-    );
-  }
-
-  private countFailure(ip: string, now: number) {
-    const entry = this.failures.get(ip);
-    if (entry && entry.resetAt > now) {
-      entry.count += 1;
-      return;
-    }
-    if (this.failures.size >= MAX_CACHED_TOKENS) {
-      const oldest = this.failures.keys().next().value;
-      if (oldest !== undefined) this.failures.delete(oldest);
-    }
-    this.failures.set(ip, { count: 1, resetAt: now + 60_000 });
-  }
+  cache.set(hash, until);
 }

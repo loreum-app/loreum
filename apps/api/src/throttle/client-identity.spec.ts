@@ -2,7 +2,15 @@ import { createHash, randomBytes, randomUUID } from "crypto";
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
 import type { Request } from "express";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { ConnectionsService } from "../oauth/connections.service";
 import { PrismaService } from "../prisma/prisma.service";
 import {
@@ -163,22 +171,40 @@ describe("ClientIdentity (integration)", () => {
     );
   });
 
-  it("stops looking up tokens from an IP that keeps sending made-up ones, so a flood costs no queries", async () => {
+  it("keeps a valid key in its own bucket after its IP has sent many made-up tokens", async () => {
+    const key = await apiKey();
+    await identity.trackerOf(requestFrom("203.0.113.1", `Bearer ${key}`));
     for (let i = 0; i < 25; i++) {
       await identity.trackerOf(
         requestFrom("203.0.113.1", `Bearer lrm_${randomUUID()}`),
       );
     }
-    const key = await apiKey();
+    const laterKey = await apiKey();
 
-    const fromFlooder = await identity.trackerOf(
+    const cached = await identity.trackerOf(
       requestFrom("203.0.113.1", `Bearer ${key}`),
     );
-    const fromElsewhere = await identity.trackerOf(
-      requestFrom("198.51.100.9", `Bearer ${key}`),
+    const notYetSeen = await identity.trackerOf(
+      requestFrom("203.0.113.1", `Bearer ${laterKey}`),
+    );
+    const madeUp = await identity.trackerOf(
+      requestFrom("203.0.113.1", `Bearer lrm_${randomUUID()}`),
     );
 
-    expect(fromFlooder).toBe("203.0.113.1");
-    expect(fromElsewhere).toBe(`bearer:${sha256(key).slice(0, 32)}`);
+    expect(cached).toBe(`bearer:${sha256(key).slice(0, 32)}`);
+    expect(notYetSeen).toBe(`bearer:${sha256(laterKey).slice(0, 32)}`);
+    expect(madeUp).toBe("203.0.113.1");
+  });
+
+  it("looks a repeated made-up token up once", async () => {
+    const spy = vi.spyOn(prisma.apiKey, "findUnique");
+    const token = `lrm_${randomUUID()}`;
+
+    for (let i = 0; i < 5; i++) {
+      await identity.trackerOf(requestFrom("203.0.113.1", `Bearer ${token}`));
+    }
+
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
   });
 });

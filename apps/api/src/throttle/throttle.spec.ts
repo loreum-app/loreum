@@ -216,4 +216,28 @@ describe("Rate limiting (integration)", () => {
       results.filter((r) => r.status === 429).length,
     ).toBeGreaterThanOrEqual(10);
   });
+
+  it("keeps serving a valid key from an IP whose bucket is exhausted by invalid tokens", async () => {
+    const valid = await apiKey();
+    const ip = "198.51.100.77";
+    const send = (authorization: string) =>
+      request(app.getHttpServer())
+        .get("/v1/health")
+        .set("X-Forwarded-For", ip)
+        .set("Authorization", authorization);
+    await app.getHttpAdapter().getInstance().set("trust proxy", true);
+    try {
+      await Promise.all(
+        Array.from({ length: 40 }, () => send(`Bearer lrm_${randomUUID()}`)),
+      );
+
+      const invalid = await send(`Bearer lrm_${randomUUID()}`);
+      const real = await send(valid.authorization);
+
+      expect(invalid.status).toBe(429);
+      expect(real.status).toBe(200);
+    } finally {
+      await app.getHttpAdapter().getInstance().set("trust proxy", false);
+    }
+  });
 });
