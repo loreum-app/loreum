@@ -34,10 +34,18 @@ export interface EntityAge {
 export interface EntityLife {
   /** Position of its earliest life-start status change; null when none resolves. */
   start: number | null;
-  /** Position of its earliest life-end change after the start; null when none. */
+  /** Position of the life end that holds (one no later return undid); null when none. */
   end: number | null;
   /** The end's date as the world writes dates; null when end is null. */
   endDate: string | null;
+  /**
+   * Every life end after the start, in timeline order: where it is, its date
+   * as the world writes dates, and `until`, where a later life-start change
+   * (a return, such as "Alive" after "Deceased") undid it, or null for an
+   * end that holds. The age stops at an end until its `until`, then counts
+   * on from the start. Absent in lives built before returns were read.
+   */
+  deaths?: { at: number; date: string | null; until: number | null }[];
 }
 
 /** Fields every relationship response carries. */

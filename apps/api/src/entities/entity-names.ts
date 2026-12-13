@@ -157,22 +157,27 @@ export function periodOf(
 }
 
 /**
- * The name that applies at a position: the first name, in the author's
- * order, whose period contains it. Both ends are inclusive. Names without a
- * period never apply here; they are other names for the whole timeline, not
- * a replacement for the main name. Null when no period contains the position.
+ * The name that applies at a position: of the names whose period contains
+ * it, the one whose period started last, so a later title takes over from an
+ * earlier one that hasn't ended ("Lord Vader" from the Duel over "Darth
+ * Vader" from the Fall). An open start counts as the earliest; ties go to
+ * the author's order. Both ends are inclusive. Names without a period never
+ * apply here; they are other names for the whole timeline, not a replacement
+ * for the main name. Null when no period contains the position.
  */
 export function nameAt(
   names: readonly { name: string; period: Period | null }[],
   at: number,
 ): string | null {
+  let best: { name: string; start: number } | null = null;
   for (const { name, period } of names) {
     if (!period) continue;
     if (period.start !== null && at < period.start) continue;
     if (period.end !== null && at > period.end) continue;
-    return name;
+    const start = period.start ?? Number.NEGATIVE_INFINITY;
+    if (best === null || start > best.start) best = { name, start };
   }
-  return null;
+  return best?.name ?? null;
 }
 
 // ── Writes ────────────────────────────────────────────────────────────────
