@@ -173,7 +173,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Image uploads",
         description:
-          "Galleries for every entity with a chosen profile image and focus position, images inside any text, and uploads from AI clients, stored on Cloudflare R2.",
+          "Galleries for every entity with a chosen profile image and focus position, images inside any text, SVG uploads stored as PNG pictures, and uploads from AI clients several at a time, stored on Cloudflare R2.",
         status: "done",
       },
       {

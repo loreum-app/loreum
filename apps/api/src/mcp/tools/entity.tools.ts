@@ -24,7 +24,7 @@ import {
 const ENTITY_TYPES = ["CHARACTER", "LOCATION", "ORGANIZATION", "ITEM"] as const;
 
 const FIELD_VALUE_RULES =
-  'Values must match the field type exactly: number fields take JSON numbers within the field min and max (the string "172" is rejected), boolean fields true/false, multi_select a list of its options, select one of its options, entity_ref the id of an entity in this world, others text. On update, only the keys you send change; send null for a key to remove it, including keys no longer in the schema.';
+  'Values must match the field type exactly: number fields take JSON numbers within the field min and max (the string "172" is rejected), boolean fields true/false, multi_select a list of its options, select one of its options, entity_ref the slug or id of an entity in this world (stored as its id, so it survives renames), others text. On update, only the keys you send change; send null for a key to remove it, including keys no longer in the schema.';
 
 const customFieldsSchema = z
   .record(z.string(), z.unknown())
@@ -142,7 +142,7 @@ const organizationFields = z
     parentOrgId: z
       .string()
       .optional()
-      .describe("Entity id of the parent organization"),
+      .describe("Slug or id of the parent organization (stored as its id)"),
     customFields: customFieldsSchema,
   })
   .optional()

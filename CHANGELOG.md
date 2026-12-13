@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Images
+
+- SVG images can be uploaded; they are stored as PNG pictures.
+- AI clients can upload several images in one request.
+
+### Entities
+
+- AI clients and the API can name a parent organization or an entity reference field's value by the entity's slug.
+
 ## [0.9.1] - 2026-12-09
 
 The landing and sign-in pages have new hero art.

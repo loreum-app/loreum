@@ -394,8 +394,18 @@ describe("Custom type fields (integration)", () => {
       }).expect(400);
 
       expect(res.body.message).toBe(
-        'Invalid custom fields: no entity in this world has the id "no-such-entity".',
+        'Invalid custom fields: no entity in this world has the id or slug "no-such-entity".',
       );
+    });
+
+    it("stores an entity reference given as a slug as the entity's id", async () => {
+      const res = await call("post", "/entities", {
+        type: "ITEM",
+        name: "Tern",
+        item: { itemTypeId: typeId, fields: { captain: "ilsa-vane" } },
+      }).expect(201);
+
+      expect(res.body.item.fields).toEqual({ captain: captainId });
     });
 
     it("keeps legacy string values and retired fields when another field is edited", async () => {

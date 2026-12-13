@@ -237,23 +237,23 @@ In a custom calendar, a value is labeled `prefix + value + suffix`, with whole v
 
 Create an entity.
 
-| Field          | Type     | Required | Notes                                                                            |
-| -------------- | -------- | -------- | -------------------------------------------------------------------------------- |
-| `type`         | enum     | yes      | `CHARACTER`, `LOCATION`, `ORGANIZATION`, `ITEM`                                  |
-| `name`         | string   | yes      | 1-100 chars. Slug auto-generated                                                 |
-| `summary`      | string   | no       | Short description                                                                |
-| `description`  | string   | no       | Full description                                                                 |
-| `backstory`    | string   | no       | History/origin                                                                   |
-| `secrets`      | string   | no       | Never shown in public wiki                                                       |
-| `notes`        | string   | no       | Author's private notes                                                           |
-| `imageUrl`     | string   | no       | External image URL; replaces the profile image                                   |
-| `tags`         | string[] | no       | Tag names (created if they don't exist)                                          |
-| `names`        | object[] | no       | Other names in order; see [Other names](#other-names)                            |
-| `statuses`     | object[] | no       | Status changes; see [Status changes](#status-changes)                            |
-| `character`    | object   | no       | `{ status?, species?, age?, gender?, pronouns?, role? }`; `status` is deprecated |
-| `location`     | object   | no       | `{ region?, condition?, mapId? }`                                                |
-| `organization` | object   | no       | `{ ideology?, territory?, status?, parentOrgId? }`; `status` too                 |
-| `item`         | object   | no       | `{ itemTypeId?, fields? }`                                                       |
+| Field          | Type     | Required | Notes                                                                                                                                 |
+| -------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `type`         | enum     | yes      | `CHARACTER`, `LOCATION`, `ORGANIZATION`, `ITEM`                                                                                       |
+| `name`         | string   | yes      | 1-100 chars. Slug auto-generated                                                                                                      |
+| `summary`      | string   | no       | Short description                                                                                                                     |
+| `description`  | string   | no       | Full description                                                                                                                      |
+| `backstory`    | string   | no       | History/origin                                                                                                                        |
+| `secrets`      | string   | no       | Never shown in public wiki                                                                                                            |
+| `notes`        | string   | no       | Author's private notes                                                                                                                |
+| `imageUrl`     | string   | no       | External image URL; replaces the profile image                                                                                        |
+| `tags`         | string[] | no       | Tag names (created if they don't exist)                                                                                               |
+| `names`        | object[] | no       | Other names in order; see [Other names](#other-names)                                                                                 |
+| `statuses`     | object[] | no       | Status changes; see [Status changes](#status-changes)                                                                                 |
+| `character`    | object   | no       | `{ status?, species?, age?, gender?, pronouns?, role? }`; `status` is deprecated                                                      |
+| `location`     | object   | no       | `{ region?, condition?, mapId? }`                                                                                                     |
+| `organization` | object   | no       | `{ ideology?, territory?, status?, parentOrgId? }`; `parentOrgId` takes the parent's slug or id and is stored as its id; `status` too |
+| `item`         | object   | no       | `{ itemTypeId?, fields? }`                                                                                                            |
 
 **Response:** 201, entity object.
 
@@ -511,7 +511,7 @@ Field types: `text`, `textarea`, `number`, `boolean`, `select`, `multi_select`, 
 - `entityTypeId` (for `entity_ref`) narrows the web picker to a built-in type (`CHARACTER`, `LOCATION`, `ORGANIZATION`) or a custom type, by the type's id, so renaming the type keeps it. A new target must be a type in the project; a stored target whose type was deleted is kept, and the picker then offers any entity. The older `entityTypeSlug` (`characters`, `locations`, `organizations`, or a custom type slug) is still accepted and converted to `entityTypeId` on save; stored slugs were converted by migration `20261202000000_entity_ref_target_ids`.
 - New keys must be lowercase letters, digits, and single underscores. Keys already stored keep their spelling.
 
-Field values are stored as typed JSON keyed by field key: numbers as JSON numbers, booleans as `true`/`false`, `multi_select` as a list of options, `entity_ref` as the referenced entity's id, and the rest as strings. `item.fields` on `POST`/`PATCH /entities` is checked against the item's type: on update only the keys sent change, `null` removes a key, and values stored before typed storage (for example `"240"` in a number field) stay as they are until replaced.
+Field values are stored as typed JSON keyed by field key: numbers as JSON numbers, booleans as `true`/`false`, `multi_select` as a list of options, `entity_ref` as the referenced entity's id (a write may give the entity's current slug instead, which is stored as its id), and the rest as strings. `item.fields` on `POST`/`PATCH /entities` is checked against the item's type: on update only the keys sent change, `null` removes a key, and values stored before typed storage (for example `"240"` in a number field) stay as they are until replaced.
 
 #### `GET /projects/:projectSlug/entity-types` - Built
 
