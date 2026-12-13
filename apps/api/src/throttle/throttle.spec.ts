@@ -1,9 +1,10 @@
-import { createHash, randomBytes, randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { ConfigService } from "@nestjs/config";
 import { INestApplication } from "@nestjs/common";
 import request from "supertest";
 import { TestingModule } from "@nestjs/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ApiKeysService } from "../api-keys/api-keys.service";
 import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
 import { MetricsService } from "../observability/metrics.service";
@@ -134,17 +135,10 @@ describe("Rate limiting (integration)", () => {
   });
 
   async function apiKey(): Promise<{ authorization: string; tracker: string }> {
-    const raw = `lrm_${randomBytes(24).toString("hex")}`;
+    const { key: raw } = await app
+      .get(ApiKeysService)
+      .create(projectId, userId, { name: "Key", permissions: "READ_ONLY" });
     const hash = createHash("sha256").update(raw).digest("hex");
-    await prisma.apiKey.create({
-      data: {
-        projectId,
-        userId,
-        name: "Key",
-        keyHash: hash,
-        permissions: "READ_ONLY",
-      },
-    });
     return {
       authorization: `Bearer ${raw}`,
       tracker: `bearer:${hash.slice(0, 32)}`,
@@ -217,8 +211,7 @@ describe("Rate limiting (integration)", () => {
     ).toBeGreaterThanOrEqual(10);
   });
 
-  it("keeps serving an already verified key from an IP whose bucket is exhausted by invalid tokens", async () => {
-    const valid = await apiKey();
+  it("serves a key issued while its IP's bucket is exhausted by invalid tokens", async () => {
     const ip = "198.51.100.77";
     const send = (authorization: string) =>
       request(app.getHttpServer())
@@ -227,10 +220,10 @@ describe("Rate limiting (integration)", () => {
         .set("Authorization", authorization);
     await app.getHttpAdapter().getInstance().set("trust proxy", true);
     try {
-      expect((await send(valid.authorization)).status).toBe(200);
       await Promise.all(
         Array.from({ length: 40 }, () => send(`Bearer lrm_${randomUUID()}`)),
       );
+      const valid = await apiKey();
 
       const invalid = await send(`Bearer lrm_${randomUUID()}`);
       const real = await send(valid.authorization);

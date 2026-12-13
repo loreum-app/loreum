@@ -382,15 +382,15 @@ browser request counts against one bucket. Set `TRUST_PROXY` to the number of
 proxies between clients and the API (for example `1`), or to addresses such
 as `loopback`, then restart. Failed and slow requests are logged with
 `ip=`; it must show a client's address, not the proxy's. Requests with a
-valid credential are counted per credential and are not affected. The API
-checks a bearer token against the API key and OAuth token tables to decide
-which bucket it belongs in, and remembers the answer for a minute, so a key
-revoked in the last minute can keep its own bucket until then. Each IP
-may cause a few of these lookups a second; past that, its unchecked tokens
-count against the IP for that request. Credentials already checked keep their
-own buckets, so valid credentials behind a shared address are not affected by
-another client's invalid tokens. A new user behind a flooded address can wait
-about a second for their own bucket.
+valid credential are counted per credential and are not affected. To decide which
+bucket a bearer token belongs in, the API checks its hash against a set of
+live API key and OAuth access token hashes kept in Redis
+(`credentials:live`), so made-up tokens cost no database query and count
+against the sender's IP. Issuing and revoking a credential updates the set
+immediately. Every five minutes, one API process
+rebuilds the set from the database, which picks up changes the set missed,
+such as credentials removed when a project or user is deleted. The set only
+chooses the bucket; the route's auth check still verifies every token.
 
 **Metrics.** Set `METRICS_TOKEN` to turn on `GET /v1/metrics`, which
 Prometheus can scrape with `authorization: { credentials: <token> }`.
