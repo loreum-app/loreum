@@ -85,7 +85,7 @@ export class ProjectsController {
 
     await this.exportService.write(
       project.id,
-      { since, ifNoneMatch: req.headers["if-none-match"] },
+      { caller: user.id, since, ifNoneMatch: req.headers["if-none-match"] },
       res,
     );
   }

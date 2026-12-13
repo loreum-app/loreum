@@ -205,7 +205,7 @@ The response carries an `ETag` that changes only when the project's content does
 
 **Incremental exports.** Pass the previous export's `cursor` as `?since=<cursor>` to get only what changed after it. `entities`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotPoints`, `works`, `chapters`, and `scenes` then hold the records created or changed since, and `deleted` lists the ones removed as `{ type, id }`, where `type` is the array's name. Deleting a record also deletes the records that belong to it (an entity's relationships, a work's chapters and scenes) without listing them separately. The other arrays and `project` are always complete. Changes from shortly before the cursor are sent again, so save records by id. The changes come from the project's history; a cursor older than the history the project keeps gets `410 Gone`, and the client runs a full export instead. A malformed `since` gets `400`.
 
-Exports are limited to 10 a minute per client, and each API process streams at most 2 at a time; another request gets `503` with `Retry-After`. See [Rate limits and fair use](#rate-limits-and-fair-use).
+Exports are limited to 10 a minute per client. Each user and each project has one export running at a time (another request gets `429` with `Retry-After`), and each API process streams at most 2 at a time (`503` with `Retry-After`). An export that runs for 10 minutes, or whose client reads nothing for a minute, is closed. See [Rate limits and fair use](#rate-limits-and-fair-use).
 
 #### `PATCH /projects/:slug` - Built
 

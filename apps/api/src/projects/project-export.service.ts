@@ -2,6 +2,8 @@ import { createHash } from "crypto";
 import {
   BadRequestException,
   GoneException,
+  HttpException,
+  HttpStatus,
   Injectable,
   Logger,
   ServiceUnavailableException,
@@ -17,6 +19,8 @@ export const EXPORT_VERSION = 1;
 
 /** Exports one API process streams at once; more get 503. */
 export const MAX_CONCURRENT_EXPORTS = 2;
+// A caller, or a project, has one export running at a time, so one caller
+// cannot take every slot.
 
 // Rows read per query while streaming.
 const ROW_BATCH = 500;
@@ -25,7 +29,11 @@ const ROW_BATCH = 500;
 // read its snapshot can commit just after it. Re-sent records are the same
 // records, so a client that saves by id is unaffected.
 const CHANGE_OVERLAP_MS = 2 * 60_000;
+// Wall-clock limit for a whole export, including time waiting on a slow
+// reader; past it the connection is closed and the slot freed.
 const EXPORT_TIMEOUT_MS = 10 * 60_000;
+// A connection that accepts no bytes for this long is closed.
+const EXPORT_IDLE_MS = 60_000;
 
 type Tx = Prisma.TransactionClient;
 type IdWhere = { id: { gt: string } } | { id: { in: string[] } };
@@ -226,8 +234,12 @@ const SECTION_OF: Record<LedgerModel, string | null> = {
   LoreCategoryOrder: null,
 };
 
-/** Thrown when the client goes away mid-stream; ends the transaction. */
-class ClientGone extends Error {}
+/** Ends an export mid-stream: the client left, or time ran out. */
+class ExportStopped extends Error {
+  constructor(readonly reason: "client-gone" | "deadline") {
+    super(reason);
+  }
+}
 
 /**
  * Everything a project holds, as stored: the owner's secrets are included,
@@ -245,6 +257,8 @@ class ClientGone extends Error {}
 export class ProjectExportService {
   private readonly logger = new Logger("ProjectExport");
   private running = 0;
+  private readonly callers = new Set<string>();
+  private readonly projects = new Set<string>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -255,14 +269,29 @@ export class ProjectExportService {
    * Writes the export of a project to `res`: 304 when `ifNoneMatch` names the
    * current ETag, otherwise the JSON body. With `since` (a cursor from an
    * earlier export) the large tables hold only records changed after it, and
-   * `deleted` lists the ones removed.
+   * `deleted` lists the ones removed. `caller` identifies who asked (a user
+   * id); `deadlineMs` overrides the wall-clock limit.
    */
   async write(
     projectId: string,
-    options: { since?: string; ifNoneMatch?: string },
+    options: {
+      caller: string;
+      since?: string;
+      ifNoneMatch?: string;
+      deadlineMs?: number;
+    },
     res: Response,
   ): Promise<void> {
     const since = options.since ? parseCursor(options.since) : null;
+    if (this.callers.has(options.caller) || this.projects.has(projectId)) {
+      res.setHeader("Retry-After", "30");
+      throw new HttpException(
+        this.callers.has(options.caller)
+          ? "One of your exports is still running. Wait for it to finish, then try again."
+          : "An export of this project is still running. Wait for it to finish, then try again.",
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
     if (this.running >= MAX_CONCURRENT_EXPORTS) {
       res.setHeader("Retry-After", "30");
       throw new ServiceUnavailableException(
@@ -270,12 +299,18 @@ export class ProjectExportService {
       );
     }
     this.running += 1;
+    this.callers.add(options.caller);
+    this.projects.add(projectId);
+    const limitMs = options.deadlineMs ?? EXPORT_TIMEOUT_MS;
+    const deadline = Date.now() + limitMs;
+    res.setTimeout(EXPORT_IDLE_MS, () => res.destroy());
     try {
       await this.prisma.$transaction(
-        (tx) => this.writeFromSnapshot(tx, projectId, since, options, res),
+        (tx) =>
+          this.writeFromSnapshot(tx, projectId, since, options, res, deadline),
         {
           isolationLevel: "RepeatableRead",
-          timeout: EXPORT_TIMEOUT_MS,
+          timeout: limitMs + 5_000,
           maxWait: 10_000,
         },
       );
@@ -283,7 +318,13 @@ export class ProjectExportService {
       if (!res.headersSent) throw error;
       // The status line is gone; ending the connection early is the only way
       // left to tell the client the body is incomplete.
-      if (!(error instanceof ClientGone)) {
+      if (error instanceof ExportStopped) {
+        if (error.reason === "deadline") {
+          this.logger.warn(
+            `Export of project ${projectId} stopped at its time limit`,
+          );
+        }
+      } else {
         this.logger.error(
           `Export of project ${projectId} failed mid-stream: ${(error as Error).message}`,
         );
@@ -291,6 +332,8 @@ export class ProjectExportService {
       res.destroy();
     } finally {
       this.running -= 1;
+      this.callers.delete(options.caller);
+      this.projects.delete(projectId);
     }
   }
 
@@ -300,6 +343,7 @@ export class ProjectExportService {
     since: Date | null,
     options: { ifNoneMatch?: string },
     res: Response,
+    deadline: number,
   ) {
     // The transaction's start time; every row read below is as of then.
     const [snapshot] = await tx.$queryRaw<{ now: Date }[]>`SELECT now() AS now`;
@@ -325,7 +369,7 @@ export class ProjectExportService {
     ];
 
     res.status(200).setHeader("Content-Type", "application/json");
-    const out = new JsonWriter(res);
+    const out = new JsonWriter(res, deadline);
     await out.write(
       `{"format":${JSON.stringify(EXPORT_FORMAT)},"version":${EXPORT_VERSION}` +
         `,"exportedAt":${JSON.stringify(now.toISOString())}` +
@@ -637,23 +681,40 @@ export class ProjectExportService {
   }
 }
 
-/** Writes to a response, waiting when its buffer is full. */
+/**
+ * Writes to a response, waiting when its buffer is full, but never past the
+ * export's deadline: a client that stops reading would otherwise hold an
+ * export slot forever.
+ */
 class JsonWriter {
-  constructor(private readonly res: Response) {}
+  constructor(
+    private readonly res: Response,
+    private readonly deadline: number,
+  ) {}
 
   async write(text: string) {
-    if (this.res.destroyed) throw new ClientGone();
+    this.check();
     if (this.res.write(text)) return;
     await new Promise<void>((resolve) => {
       const done = () => {
+        clearTimeout(timer);
         this.res.off("drain", done);
         this.res.off("close", done);
         resolve();
       };
+      const timer = setTimeout(done, Math.max(0, this.deadline - Date.now()));
       this.res.on("drain", done);
       this.res.on("close", done);
     });
-    if (this.res.destroyed) throw new ClientGone();
+    this.check();
+  }
+
+  private check() {
+    if (this.res.destroyed) throw new ExportStopped("client-gone");
+    if (Date.now() >= this.deadline) {
+      this.res.destroy();
+      throw new ExportStopped("deadline");
+    }
   }
 }
 

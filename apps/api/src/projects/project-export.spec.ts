@@ -383,15 +383,18 @@ describe("Project export (integration)", () => {
     });
   });
 
-  it("refuses an export while a process already runs as many as it allows, then accepts one", async () => {
-    // Responses that accept the headers and then never drain, standing in
-    // for clients that read slowly.
-    const stalled = Array.from({ length: MAX_CONCURRENT_EXPORTS }, () => {
+  describe("running exports", () => {
+    /**
+     * A response that accepts the headers and then never drains, standing
+     * in for a client that stops reading.
+     */
+    function stalledResponse() {
       const res = Object.assign(new EventEmitter(), {
         destroyed: false,
         headersSent: false,
         statusCode: 200,
         setHeader: () => res,
+        setTimeout: () => res,
         status: () => res,
         write: () => {
           res.headersSent = true;
@@ -399,26 +402,80 @@ describe("Project export (integration)", () => {
         },
         end: () => res,
         destroy: () => {
+          if (res.destroyed) return;
           res.destroyed = true;
           res.emit("close");
         },
       });
       return res;
+    }
+
+    function startStalled(
+      project: string,
+      caller: string,
+      deadlineMs?: number,
+    ) {
+      const res = stalledResponse();
+      const done = app
+        .get(ProjectExportService)
+        .write(project, { caller, deadlineMs }, res as unknown as Response);
+      return { res, done };
+    }
+
+    it("refuses an export while a process already runs as many as it allows, then accepts one", async () => {
+      const others = [
+        await createProject(owner, "Hoth World"),
+        await createProject(owner, "Endor World"),
+      ];
+      const stalled = others
+        .slice(0, MAX_CONCURRENT_EXPORTS)
+        .map((project, i) => startStalled(project.id, `caller-${i}`));
+      await vi.waitFor(() =>
+        expect(stalled.every(({ res }) => res.headersSent)).toBe(true),
+      );
+
+      const refused = await exportOf("yavin-world").expect(503);
+      expect(refused.headers["retry-after"]).toBe("30");
+
+      stalled.forEach(({ res }) => res.destroy());
+      await Promise.all(stalled.map(({ done }) => done));
+      await exportOf("yavin-world").expect(200);
     });
-    const service = app.get(ProjectExportService);
-    const running = stalled.map((res) =>
-      service.write(projectId, {}, res as unknown as Response),
-    );
-    await vi.waitFor(() =>
-      expect(stalled.every((res) => res.headersSent)).toBe(true),
-    );
 
-    const refused = await exportOf("yavin-world").expect(503);
-    expect(refused.headers["retry-after"]).toBe("30");
+    it("closes an export whose client stops reading once its time limit passes, and frees its slot", async () => {
+      const others = [
+        await createProject(owner, "Hoth World"),
+        await createProject(owner, "Endor World"),
+      ];
+      const stalled = others
+        .slice(0, MAX_CONCURRENT_EXPORTS)
+        .map((project, i) => startStalled(project.id, `caller-${i}`, 300));
+      const started = Date.now();
 
-    stalled.forEach((res) => res.destroy());
-    await Promise.all(running);
-    await exportOf("yavin-world").expect(200);
+      await Promise.all(stalled.map(({ done }) => done));
+
+      expect(Date.now() - started).toBeLessThan(5000);
+      expect(stalled.map(({ res }) => res.destroyed)).toEqual(
+        stalled.map(() => true),
+      );
+      await exportOf("yavin-world").expect(200);
+    });
+
+    it("refuses a second export from the same caller while one is running", async () => {
+      const other = await createProject(owner, "Hoth World");
+      const first = startStalled(other.id, owner.userId);
+      await vi.waitFor(() => expect(first.res.headersSent).toBe(true));
+
+      const refused = await exportOf("yavin-world").expect(429);
+
+      expect(refused.body.message).toBe(
+        "One of your exports is still running. Wait for it to finish, then try again.",
+      );
+      expect(refused.headers["retry-after"]).toBe("30");
+      first.res.destroy();
+      await first.done;
+      await exportOf("yavin-world").expect(200);
+    });
   });
 
   it("refuses someone who does not own the project", async () => {
