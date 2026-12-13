@@ -1229,6 +1229,7 @@ A valid API key or OAuth access token is counted on its own, so many users behin
 | MCP             | 40         | 200            | 1,000      |
 | Image downloads | 60         | 300            | 1,200      |
 | Project export  | 2          | 5              | 10         |
+| Metrics scrape  | 2          | 10             | 30         |
 
 Each window starts at a client's first request in it and resets when it ends. If Redis is unavailable, the API allows requests instead of refusing them.
 
@@ -1264,28 +1265,28 @@ A project with thousands of entities and images fits these limits: the data is o
 
 ### Optional Environment Variables
 
-| Variable                          | Default                  | Description                                                                                                                                             |
-| --------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `JWT_ACCESS_TTL`                  | `2h`                     | JWT expiration                                                                                                                                          |
-| `TOKEN_ROTATION_MINUTES`          | `100`                    | Token rotation interval                                                                                                                                 |
-| `SESSION_TTL_DAYS`                | `60`                     | Session TTL                                                                                                                                             |
-| `REDIS_URL`                       | `redis://localhost:6379` | Redis connection                                                                                                                                        |
-| `COOKIE_DOMAIN`                   | -                        | Cookie domain scope                                                                                                                                     |
-| `PUBLIC_API_URL`                  | `http://localhost:3021`  | Public API origin; OAuth issuer and base of every MCP URL. Must be exactly what clients paste                                                           |
-| `WEB_URL`                         | `CORS_ORIGIN`            | Web app origin (consent page, post-login redirect)                                                                                                      |
-| `OAUTH_ACCESS_TOKEN_TTL_SECONDS`  | `3600`                   | MCP OAuth access token lifetime                                                                                                                         |
-| `OAUTH_REFRESH_TOKEN_TTL_SECONDS` | `7776000`                | MCP OAuth refresh token lifetime (90 days)                                                                                                              |
-| `OAUTH_ALLOWED_REDIRECT_URIS`     | -                        | Extra redirect URIs accepted for any client (comma separated)                                                                                           |
-| `BILLING_ENABLED`                 | `false`                  | Enforce plan features/limits. Off = every account has everything                                                                                        |
-| `R2_KEY_PREFIX`                   | (empty)                  | Folder for new image objects, e.g. `dev/` to keep development uploads apart                                                                             |
-| `DATABASE_POOL_SIZE`              | `10`                     | Postgres connections per API process; all processes together must fit `max_connections`                                                                 |
-| `DATABASE_LOCK_TIMEOUT_MS`        | `10000`                  | How long a request waits for a lock held by other work before it gets a retryable 409                                                                   |
-| `TRUST_PROXY`                     | -                        | Reverse proxies in front of the API: a count (`1`), `true`, or addresses such as `loopback`. Needed so limits count each client's IP; see DEPLOYMENT.md |
-| `METRICS_TOKEN`                   | -                        | Bearer token for `GET /v1/metrics` (Prometheus). The endpoint is off without it                                                                         |
-| `ALERT_WEBHOOK_URL`               | -                        | Slack- or Discord-compatible webhook that receives abuse alerts; alerts are only logged without it                                                      |
-| `ABUSE_THROTTLED_PER_5_MIN`       | `100`                    | Refused requests from one client in 5 minutes that raise an alert                                                                                       |
-| `ABUSE_IMAGE_GIB_PER_HOUR`        | `5`                      | GiB of images sent to one client in an hour that raise an alert                                                                                         |
-| `ABUSE_EXPORTS_PER_DAY`           | `50`                     | Exports requested by one client in a day that raise an alert                                                                                            |
+| Variable                          | Default                  | Description                                                                                                                               |
+| --------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `JWT_ACCESS_TTL`                  | `2h`                     | JWT expiration                                                                                                                            |
+| `TOKEN_ROTATION_MINUTES`          | `100`                    | Token rotation interval                                                                                                                   |
+| `SESSION_TTL_DAYS`                | `60`                     | Session TTL                                                                                                                               |
+| `REDIS_URL`                       | `redis://localhost:6379` | Redis connection                                                                                                                          |
+| `COOKIE_DOMAIN`                   | -                        | Cookie domain scope                                                                                                                       |
+| `PUBLIC_API_URL`                  | `http://localhost:3021`  | Public API origin; OAuth issuer and base of every MCP URL. Must be exactly what clients paste                                             |
+| `WEB_URL`                         | `CORS_ORIGIN`            | Web app origin (consent page, post-login redirect)                                                                                        |
+| `OAUTH_ACCESS_TOKEN_TTL_SECONDS`  | `3600`                   | MCP OAuth access token lifetime                                                                                                           |
+| `OAUTH_REFRESH_TOKEN_TTL_SECONDS` | `7776000`                | MCP OAuth refresh token lifetime (90 days)                                                                                                |
+| `OAUTH_ALLOWED_REDIRECT_URIS`     | -                        | Extra redirect URIs accepted for any client (comma separated)                                                                             |
+| `BILLING_ENABLED`                 | `false`                  | Enforce plan features/limits. Off = every account has everything                                                                          |
+| `R2_KEY_PREFIX`                   | (empty)                  | Folder for new image objects, e.g. `dev/` to keep development uploads apart                                                               |
+| `DATABASE_POOL_SIZE`              | `10`                     | Postgres connections per API process; all processes together must fit `max_connections`                                                   |
+| `DATABASE_LOCK_TIMEOUT_MS`        | `10000`                  | How long a request waits for a lock held by other work before it gets a retryable 409                                                     |
+| `TRUST_PROXY`                     | -                        | Proxies whose forwarding headers name the client: `loopback` (the default), `cloudflare`, IP addresses, or CIDR ranges. See DEPLOYMENT.md |
+| `METRICS_TOKEN`                   | -                        | Bearer token for `GET /v1/metrics` (Prometheus). The endpoint is off without it                                                           |
+| `ALERT_WEBHOOK_URL`               | -                        | Slack- or Discord-compatible webhook that receives abuse alerts; alerts are only logged without it                                        |
+| `ABUSE_THROTTLED_PER_5_MIN`       | `100`                    | Refused requests from one client in 5 minutes that raise an alert                                                                         |
+| `ABUSE_IMAGE_GIB_PER_HOUR`        | `5`                      | GiB of images sent to one client in an hour that raise an alert                                                                           |
+| `ABUSE_EXPORTS_PER_DAY`           | `50`                     | Exports requested by one client in a day that raise an alert                                                                              |
 
 ---
 

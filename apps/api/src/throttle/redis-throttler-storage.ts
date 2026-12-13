@@ -48,6 +48,7 @@ export class RedisThrottlerStorage implements ThrottlerStorage {
   ): Promise<ThrottlerStorageRecord> {
     const hitsKey = `throttle:${throttlerName}:${key}`;
     try {
+      if (!this.redis.ready) throw new Error("Redis is not connected");
       const [totalHits, ttlMs, blocked, blockMs] = (await this.redis.eval(
         INCREMENT,
         2,

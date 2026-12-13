@@ -10,16 +10,15 @@ import { PrismaExceptionFilter } from "./common/filters/prisma-exception.filter"
 import { corsOptionsDelegate } from "./common/cors";
 import { MCP_PATH, mcpJsonBody } from "./mcp/mcp-body-parser";
 import { McpCredentials } from "./mcp/mcp-auth.guard";
+import { installClientIp } from "./common/client-ip";
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   const config = app.get(AppConfig);
 
-  // Without this, behind a reverse proxy every client shares the proxy's IP
+  // Behind a reverse proxy every client would otherwise share the proxy's IP
   // and therefore one rate-limit bucket. See docs/DEPLOYMENT.md.
-  if (config.trustProxy !== undefined) {
-    app.set("trust proxy", config.trustProxy);
-  }
+  installClientIp(app, config.trustedProxies);
 
   // Global prefix. OAuth discovery documents must live at the origin root
   // (RFC 8414 / RFC 9728), so they are excluded.

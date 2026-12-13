@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { isProxyTrustEntry } from "../common/client-ip";
 import { R2Settings, r2SettingsFromEnv } from "../images/image-storage";
 
 @Injectable()
@@ -191,16 +192,25 @@ export class AppConfig {
   }
 
   /**
-   * Express's "trust proxy" setting, so req.ip is the client's address and
-   * not the reverse proxy's. A hop count ("1"), "true", "false", or a subnet
-   * list such as "loopback". Unset leaves Express's default (trust nothing).
+   * The proxies whose forwarding headers decide a request's client address
+   * (see common/client-ip.ts): a comma-separated list of "loopback",
+   * "cloudflare" (Cloudflare's published edge ranges), IP addresses, and CIDR
+   * ranges. Defaults to "loopback". An unknown entry stops startup, since a
+   * typo would silently put every client in one rate-limit bucket.
    */
-  get trustProxy(): boolean | number | string | undefined {
+  get trustedProxies(): string[] {
     const raw = this.configService.get<string>("TRUST_PROXY")?.trim();
-    if (!raw) return undefined;
-    if (raw === "true") return true;
-    if (raw === "false") return false;
-    return /^\d+$/.test(raw) ? parseInt(raw, 10) : raw;
+    const entries = (raw || "loopback")
+      .split(",")
+      .map((entry) => entry.trim().toLowerCase())
+      .filter(Boolean);
+    const invalid = entries.filter((entry) => !isProxyTrustEntry(entry));
+    if (invalid.length) {
+      throw new Error(
+        `TRUST_PROXY has ${invalid.map((e) => `"${e}"`).join(", ")}; use loopback, cloudflare, IP addresses, or CIDR ranges, separated by commas.`,
+      );
+    }
+    return entries;
   }
 
   get observability() {

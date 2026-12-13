@@ -62,6 +62,31 @@ describe("Observability (integration)", () => {
         .expect(401);
     });
 
+    it("refuses repeated token guesses from one client", async () => {
+      process.env.METRICS_TOKEN = "scrape-secret";
+      const throttleSetting = process.env.THROTTLE_DISABLED;
+      process.env.THROTTLE_DISABLED = "false";
+      const client = `198.51.100.${Math.floor(Math.random() * 250) + 1}`;
+      try {
+        const statuses: number[] = [];
+        for (let i = 0; i < 12; i++) {
+          const res = await request(app.getHttpServer())
+            .get("/v1/metrics")
+            .set("X-Forwarded-For", client)
+            .set("Authorization", `Bearer guess-${i}`);
+          statuses.push(res.status);
+        }
+
+        // Two a second and ten in ten seconds; a window boundary during the
+        // loop can allow a few more, but never all twelve.
+        expect(statuses.filter((s) => s !== 401 && s !== 429)).toEqual([]);
+        expect(statuses.slice(0, 2)).toEqual([401, 401]);
+        expect(statuses.at(-1)).toBe(429);
+      } finally {
+        process.env.THROTTLE_DISABLED = throttleSetting;
+      }
+    });
+
     it("lists request counts by route pattern and status once a request has been served", async () => {
       process.env.METRICS_TOKEN = "scrape-secret";
       await request(app.getHttpServer()).get("/v1/health").expect(200);
@@ -117,11 +142,11 @@ describe("Observability (integration)", () => {
       expect(webhook).toHaveBeenCalledTimes(1);
       const [url, init] = webhook.mock.calls[0] ?? [];
       expect(url).toBe("https://alerts.example.test/hook");
-      const { text, content } = JSON.parse(String(init?.body));
-      expect(content).toBe(text);
-      expect(text).toContain(tracker.slice(0, 15));
-      expect(text).not.toContain(tracker);
-      expect(text).toContain("rate limiter");
+      const message = `Possible abuse: ${tracker.slice(0, 15)} was refused by the rate limiter repeatedly (3 against a limit of 3 per 5 min)`;
+      expect(JSON.parse(String(init?.body))).toEqual({
+        text: message,
+        content: message,
+      });
     });
 
     it("stays quiet while a client is under the limit", async () => {

@@ -52,10 +52,10 @@ STRIPE_WEBHOOK_SECRET=
 # long a request waits for a lock before it gets a retryable 409.
 DATABASE_POOL_SIZE=10
 DATABASE_LOCK_TIMEOUT_MS=10000
-# Optional. Reverse proxies between clients and the API (a count such as 1,
-# or addresses such as loopback). Without it, every client behind a proxy
-# shares the proxy's IP and one rate-limit bucket.
-TRUST_PROXY=
+# Optional. Proxies whose forwarding headers name the client: loopback,
+# cloudflare, IP addresses, or CIDR ranges, comma-separated. Defaults to
+# loopback. See "Client IPs" below.
+TRUST_PROXY=loopback,cloudflare
 # Optional. Turns on GET /v1/metrics for Prometheus; sent as a Bearer token.
 METRICS_TOKEN=
 # Optional. Slack- or Discord-compatible URL that receives abuse alerts.
@@ -124,7 +124,8 @@ are manual.
 - **Unreleased:** No migrations or backfills. Run `pnpm install`: the API
   has a new dependency. Rate limits now keep their counters in Redis, which
   the API already needs for its job queue. Set `TRUST_PROXY` before relying
-  on per-IP limits (see "Rate limits, metrics, and alerts"). `METRICS_TOKEN`
+  on per-IP limits (see "Client IPs"); the API refuses to start with the
+  old forms `true` or a hop count. `METRICS_TOKEN`
   and `ALERT_WEBHOOK_URL` are optional.
 
 - **0.9.0:** This note covers every 0.9.0 migration. The relationship
@@ -373,15 +374,37 @@ This separation keeps deployment secrets and infrastructure config out of the op
 ## Rate limits, metrics, and alerts
 
 Limits are listed in [API_REFERENCE.md](API_REFERENCE.md#rate-limits-and-fair-use).
-Their counters live in Redis, so several API processes share them. If Redis is
-down the API allows requests and logs the failure once a minute.
+Their counters live in Redis, so several API processes share them. Limits
+fail open: while Redis is down the API allows requests, counts every bearer
+token against its sender's IP, and logs the failure once a minute. Commands
+are never queued while the connection is down, so an outage adds no delay to
+requests. At startup the API waits up to five seconds for Redis.
 
-**Client IPs.** Express reports the address of the connection it sees. Behind
-Cloudflare or another reverse proxy that is the proxy's address, and every
-browser request counts against one bucket. Set `TRUST_PROXY` to the number of
-proxies between clients and the API (for example `1`), or to addresses such
-as `loopback`, then restart. Failed and slow requests are logged with
-`ip=`; it must show a client's address, not the proxy's. Requests with a
+**Client IPs.** The API takes a request's client address from the
+connection, then walks back through the proxies listed in `TRUST_PROXY`:
+each trusted proxy's last `X-Forwarded-For` entry is the address it received
+the request from. When the walk reaches a Cloudflare edge address and
+`cloudflare` is listed, the client is the address in `CF-Connecting-IP`.
+Forwarding headers from any other sender are ignored, so a client cannot
+choose its own address.
+
+Choose the value from the path a request takes:
+
+- Cloudflare, then a reverse proxy on the same host: `loopback,cloudflare`.
+  The proxy must append to `X-Forwarded-For` (nginx:
+  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`) and pass
+  `CF-Connecting-IP` through.
+- A reverse proxy on the same host, no Cloudflare: `loopback` (the default).
+- A proxy on another host: its address or subnet, such as `10.0.0.5`.
+
+The Cloudflare ranges are compiled into the API from
+<https://www.cloudflare.com/ips/>; update `CLOUDFLARE_RANGES` in
+`apps/api/src/common/client-ip.ts` when Cloudflare announces a change. If the
+origin can be reached without Cloudflare, a client that connects to it
+directly is counted by its own address, which is correct, but it skips
+Cloudflare's own protections; restrict the origin's firewall to Cloudflare's
+ranges or use Cloudflare Tunnel. Failed and slow requests are logged with
+`ip=`; check that it shows client addresses, not the proxy's. Requests with a
 valid credential are counted per credential and are not affected. To decide which
 bucket a bearer token belongs in, the API checks its hash against a set of
 live API key and OAuth access token hashes kept in Redis
@@ -389,7 +412,8 @@ live API key and OAuth access token hashes kept in Redis
 against the sender's IP. Issuing and revoking a credential updates the set
 immediately. Every five minutes, one API process
 rebuilds the set from the database, which picks up changes the set missed,
-such as credentials removed when a project or user is deleted. The set only
+such as writes made while Redis was down. Deleting a project removes its
+credentials from the set at once. The set only
 chooses the bucket; the route's auth check still verifies every token.
 
 **Metrics.** Set `METRICS_TOKEN` to turn on `GET /v1/metrics`, which

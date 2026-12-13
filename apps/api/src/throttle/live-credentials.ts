@@ -58,6 +58,7 @@ export class LiveCredentials
 
   /** Whether a credential hash is live. False when Redis cannot answer. */
   async has(hash: string): Promise<boolean> {
+    if (!this.redis.ready) return false;
     try {
       const score = await this.redis.zscore(LIVE_KEY, hash);
       return score === "inf" || (score !== null && Number(score) > Date.now());

@@ -193,8 +193,12 @@ export class ConnectionsService {
 
   /** Housekeeping: drop expired access tokens for a connection. */
   async pruneExpiredAccessTokens(connectionId: string, tx: Tx = this.prisma) {
-    await tx.oAuthAccessToken.deleteMany({
-      where: { connectionId, expiresAt: { lt: new Date() } },
+    const expired = { connectionId, expiresAt: { lt: new Date() } };
+    const tokens = await tx.oAuthAccessToken.findMany({
+      where: expired,
+      select: { tokenHash: true },
     });
+    await tx.oAuthAccessToken.deleteMany({ where: expired });
+    await this.liveCredentials.remove(tokens.map((t) => t.tokenHash));
   }
 }

@@ -25,8 +25,13 @@ const OAUTH_ACCESS_PREFIX = "lrma_";
 export class ClientIdentity {
   constructor(private readonly credentials: LiveCredentials) {}
 
-  /** The tracker for a request, remembered on it for later readers. */
+  /**
+   * The tracker for a request, remembered on it: the rate limiter asks once
+   * per limit window, and later readers such as logs ask again.
+   */
   async trackerOf(req: Request): Promise<string> {
+    const known = (req as RequestWithTracker).clientTracker;
+    if (known) return known;
     const tracker = await this.resolve(req);
     (req as RequestWithTracker).clientTracker = tracker;
     return tracker;

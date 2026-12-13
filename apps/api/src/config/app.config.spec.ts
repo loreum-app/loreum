@@ -5,17 +5,27 @@ import { AppConfig } from "./app.config";
 const configWith = (env: Record<string, string>) =>
   new AppConfig(new ConfigService(env));
 
-describe("AppConfig.trustProxy", () => {
+describe("AppConfig.trustedProxies", () => {
   it.each([
-    [{}, undefined],
-    [{ TRUST_PROXY: "" }, undefined],
-    [{ TRUST_PROXY: "1" }, 1],
-    [{ TRUST_PROXY: "true" }, true],
-    [{ TRUST_PROXY: "false" }, false],
-    [{ TRUST_PROXY: "loopback, 10.0.0.0/8" }, "loopback, 10.0.0.0/8"],
+    [{}, ["loopback"]],
+    [{ TRUST_PROXY: "" }, ["loopback"]],
+    [
+      { TRUST_PROXY: "loopback, Cloudflare, 10.0.0.0/8, 192.0.2.7" },
+      ["loopback", "cloudflare", "10.0.0.0/8", "192.0.2.7"],
+    ],
+    [{ TRUST_PROXY: "2001:db8::/32" }, ["2001:db8::/32"]],
   ])("reads %j as %j", (env, expected) => {
-    expect(configWith(env).trustProxy).toBe(expected);
+    expect(configWith(env).trustedProxies).toEqual(expected);
   });
+
+  it.each(["true", "1", "loopback, 10.0.0.0/33", "proxy.internal"])(
+    "refuses %j, which would trust the wrong peers",
+    (value) => {
+      expect(() => configWith({ TRUST_PROXY: value }).trustedProxies).toThrow(
+        "use loopback, cloudflare, IP addresses, or CIDR ranges",
+      );
+    },
+  );
 });
 
 describe("AppConfig.observability", () => {

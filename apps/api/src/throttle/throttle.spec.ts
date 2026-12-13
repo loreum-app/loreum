@@ -14,21 +14,25 @@ import {
   createAuthenticatedUser,
   createTestApp,
 } from "../test/helpers";
+import type { Request } from "express";
+import { ClientIdentity } from "./client-identity";
+import { LiveCredentials } from "./live-credentials";
 import { RedisThrottlerStorage } from "./redis-throttler-storage";
 
 const redisUrl = () => process.env.REDIS_URL ?? "redis://localhost:6379";
 
-function storageOn(url: string) {
+async function storageOn(url: string, waitForConnection = true) {
   const redis = new SharedRedis(
     new AppConfig(new ConfigService({ REDIS_URL: url })),
   );
+  if (waitForConnection) await redis.whenReady(5000);
   return { redis, storage: new RedisThrottlerStorage(redis) };
 }
 
 describe("RedisThrottlerStorage", () => {
   it("counts requests from separate API processes in one window", async () => {
-    const processA = storageOn(redisUrl());
-    const processB = storageOn(redisUrl());
+    const processA = await storageOn(redisUrl());
+    const processB = await storageOn(redisUrl());
     const key = randomUUID();
     try {
       await processA.storage.increment(key, 10_000, 3, 10_000, "short");
@@ -48,9 +52,18 @@ describe("RedisThrottlerStorage", () => {
         "short",
       );
 
-      expect(third).toMatchObject({ totalHits: 3, isBlocked: false });
-      expect(fourth).toMatchObject({ totalHits: 4, isBlocked: true });
-      expect(fourth.timeToBlockExpire).toBeGreaterThan(0);
+      expect(third).toEqual({
+        totalHits: 3,
+        timeToExpire: 10,
+        isBlocked: false,
+        timeToBlockExpire: 0,
+      });
+      expect(fourth).toEqual({
+        totalHits: 4,
+        timeToExpire: 10,
+        isBlocked: true,
+        timeToBlockExpire: 10,
+      });
     } finally {
       await processA.redis.quit();
       await processB.redis.quit();
@@ -58,7 +71,7 @@ describe("RedisThrottlerStorage", () => {
   });
 
   it("keeps a client blocked for the block duration after it passes the limit", async () => {
-    const { redis, storage } = storageOn(redisUrl());
+    const { redis, storage } = await storageOn(redisUrl());
     const key = randomUUID();
     try {
       await storage.increment(key, 10_000, 1, 10_000, "short");
@@ -72,7 +85,7 @@ describe("RedisThrottlerStorage", () => {
   });
 
   it("keeps separate counters for each limit window of one client", async () => {
-    const { redis, storage } = storageOn(redisUrl());
+    const { redis, storage } = await storageOn(redisUrl());
     const key = randomUUID();
     try {
       await storage.increment(key, 10_000, 5, 10_000, "short");
@@ -85,7 +98,7 @@ describe("RedisThrottlerStorage", () => {
   });
 
   it("allows requests when Redis is unreachable", async () => {
-    const { redis, storage } = storageOn("redis://127.0.0.1:1");
+    const { redis, storage } = await storageOn("redis://127.0.0.1:1", false);
     try {
       const result = await storage.increment(
         randomUUID(),
@@ -101,6 +114,33 @@ describe("RedisThrottlerStorage", () => {
         isBlocked: false,
         timeToBlockExpire: 0,
       });
+    } finally {
+      redis.disconnect();
+    }
+  });
+
+  it("decides a request's bucket and limits without waiting while Redis is unreachable", async () => {
+    const { redis, storage } = await storageOn("redis://127.0.0.1:1", false);
+    // has() reads only Redis; the database is never asked.
+    const identity = new ClientIdentity(
+      new LiveCredentials({} as PrismaService, redis),
+    );
+    try {
+      const started = performance.now();
+      for (let i = 0; i < 20; i++) {
+        const req = {
+          ip: "203.0.113.1",
+          headers: { authorization: `Bearer lrm_${randomUUID()}` },
+        } as unknown as Request;
+        const tracker = await identity.trackerOf(req);
+        for (const name of ["short", "medium", "long"]) {
+          await storage.increment(tracker, 1000, 10, 1000, name);
+        }
+      }
+      const perRequestMs = (performance.now() - started) / 20;
+
+      // With a queued or timed-out command this was over a second each.
+      expect(perRequestMs).toBeLessThan(10);
     } finally {
       redis.disconnect();
     }
@@ -218,8 +258,9 @@ describe("Rate limiting (integration)", () => {
         .get("/v1/health")
         .set("X-Forwarded-For", ip)
         .set("Authorization", authorization);
-    await app.getHttpAdapter().getInstance().set("trust proxy", true);
-    try {
+    // The test client connects from loopback, a trusted proxy by default,
+    // so X-Forwarded-For names the client.
+    {
       await Promise.all(
         Array.from({ length: 40 }, () => send(`Bearer lrm_${randomUUID()}`)),
       );
@@ -230,8 +271,6 @@ describe("Rate limiting (integration)", () => {
 
       expect(invalid.status).toBe(429);
       expect(real.status).toBe(200);
-    } finally {
-      await app.getHttpAdapter().getInstance().set("trust proxy", false);
     }
   });
 });

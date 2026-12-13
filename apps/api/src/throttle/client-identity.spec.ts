@@ -15,6 +15,7 @@ import {
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import { ConnectionsService } from "../oauth/connections.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { ProjectsService } from "../projects/projects.service";
 import {
   cleanDatabase,
   createAuthenticatedUser,
@@ -145,6 +146,16 @@ describe("ClientIdentity (integration)", () => {
 
     await connections.revoke(connectionId);
 
+    expect(await trackerFor("203.0.113.1", accessToken)).toBe("203.0.113.1");
+  });
+
+  it("moves a project's keys and tokens to the IP's bucket when the project is deleted", async () => {
+    const { key } = await apiKey();
+    const { accessToken } = await oauthConnection();
+
+    await app.get(ProjectsService).delete("identity-world", userId);
+
+    expect(await trackerFor("203.0.113.1", key)).toBe("203.0.113.1");
     expect(await trackerFor("203.0.113.1", accessToken)).toBe("203.0.113.1");
   });
 

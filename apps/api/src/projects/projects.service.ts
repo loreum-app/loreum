@@ -13,6 +13,7 @@ import { UpdateProjectDto } from "./dto/update-project.dto";
 import { PLAIN_PROJECT_SETTINGS } from "./plain-settings";
 import { UpdateWorldCreditDto } from "./dto/update-world-credit.dto";
 import { generateUniqueProjectSlug } from "../common/utils/slug";
+import { LiveCredentials } from "../throttle/live-credentials";
 import {
   ImagesService,
   lockProjectImageObjectKeys,
@@ -86,6 +87,7 @@ export class ProjectsService {
     private entitlements: EntitlementsService,
     private auditLedger: AuditLedgerService,
     private images: ImagesService,
+    private liveCredentials: LiveCredentials,
   ) {}
 
   async create(userId: string, dto: CreateProjectDto, audit?: AuditContext) {
@@ -289,16 +291,34 @@ export class ProjectsService {
    * Deletes the project and every row it owns, then its uploaded image files
    * and their resized variants. Project deletion is not recorded in the
    * ledger and cannot be undone, so nothing can refer to those files
-   * afterwards.
+   * afterwards. The project's API keys and OAuth tokens are deleted with it
+   * and leave the set of live credentials.
    */
   async delete(slug: string, userId: string) {
     const project = await this.findBySlug(slug, userId);
 
-    const objectKeys = await this.prisma.$transaction(async (tx) => {
-      const keys = await lockProjectImageObjectKeys(tx, project.id);
-      await tx.project.delete({ where: { id: project.id } });
-      return keys;
-    });
+    const { objectKeys, credentialHashes } = await this.prisma.$transaction(
+      async (tx) => {
+        const keys = await lockProjectImageObjectKeys(tx, project.id);
+        const apiKeys = await tx.apiKey.findMany({
+          where: { projectId: project.id },
+          select: { keyHash: true },
+        });
+        const tokens = await tx.oAuthAccessToken.findMany({
+          where: { connection: { projectId: project.id } },
+          select: { tokenHash: true },
+        });
+        await tx.project.delete({ where: { id: project.id } });
+        return {
+          objectKeys: keys,
+          credentialHashes: [
+            ...apiKeys.map((k) => k.keyHash),
+            ...tokens.map((t) => t.tokenHash),
+          ],
+        };
+      },
+    );
+    await this.liveCredentials.remove(credentialHashes);
     await this.images.deleteObjects(objectKeys);
   }
 
