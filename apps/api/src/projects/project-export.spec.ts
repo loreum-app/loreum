@@ -352,6 +352,172 @@ describe("Project export (integration)", () => {
       expect(changes.body.cursor).not.toBe(full.body.cursor);
     });
 
+    describe("applied by a client to its last full export", () => {
+      // The arrays an incremental export trims to changes; the rest come whole.
+      const CHANGING = [
+        "entities",
+        "relationships",
+        "eras",
+        "timelineEvents",
+        "loreCategories",
+        "loreArticles",
+        "tags",
+        "plotlines",
+        "plotPoints",
+        "works",
+        "chapters",
+        "scenes",
+      ];
+      const WHOLE = [
+        "project",
+        "itemTypes",
+        "entityFieldSchemas",
+        "builtInTypeAppearances",
+        "maps",
+        "images",
+      ];
+      type Body = Record<string, unknown>;
+      type Row = { id: string };
+
+      /** What a backup job does: upsert changed records, drop deleted ones. */
+      function apply(base: Body, changes: Body): Body {
+        const result: Body = {};
+        const deleted = changes.deleted as { type: string; id: string }[];
+        for (const key of CHANGING) {
+          const rows = new Map(
+            (base[key] as Row[]).map((row) => [row.id, row]),
+          );
+          for (const row of changes[key] as Row[]) rows.set(row.id, row);
+          for (const gone of deleted.filter((d) => d.type === key)) {
+            rows.delete(gone.id);
+          }
+          result[key] = [...rows.values()].sort((a, b) =>
+            a.id < b.id ? -1 : 1,
+          );
+        }
+        for (const key of WHOLE) result[key] = changes[key];
+        return result;
+      }
+
+      function content(body: Body): Body {
+        return Object.fromEntries(
+          [...CHANGING, ...WHOLE].map((key) => [key, body[key]]),
+        );
+      }
+
+      async function syncAfter(change: () => Promise<void>) {
+        const before = await exportOf("yavin-world").expect(200);
+        await change();
+        const changes = await exportOf("yavin-world")
+          .query({ since: before.body.cursor })
+          .expect(200);
+        const now = await exportOf("yavin-world").expect(200);
+        return { applied: apply(before.body, changes.body), now: now.body };
+      }
+
+      async function linkLuke() {
+        const luke = await prisma.entity.findUniqueOrThrow({
+          where: { projectId_slug: { projectId, slug: "luke-skywalker" } },
+        });
+        const event = await prisma.timelineEvent.findFirstOrThrow({
+          where: { projectId },
+        });
+        const article = await prisma.loreArticle.findFirstOrThrow({
+          where: { projectId },
+        });
+        const tag = await prisma.tag.findFirstOrThrow({ where: { projectId } });
+        const scene = await prisma.scene.findFirstOrThrow({
+          where: { chapter: { work: { projectId } } },
+        });
+        const plotline = await prisma.plotline.create({
+          data: { projectId, name: "Rebellion", slug: "rebellion" },
+        });
+        const point = await prisma.plotPoint.create({
+          data: {
+            plotlineId: plotline.id,
+            sequenceNumber: 1,
+            title: "Trench run",
+          },
+        });
+        await prisma.timelineEventEntity.create({
+          data: { timelineEventId: event.id, entityId: luke.id },
+        });
+        await prisma.loreArticleEntity.create({
+          data: { loreArticleId: article.id, entityId: luke.id },
+        });
+        await prisma.loreArticleTag.create({
+          data: { loreArticleId: article.id, tagId: tag.id },
+        });
+        await prisma.entityTag.create({
+          data: { entityId: luke.id, tagId: tag.id },
+        });
+        await prisma.sceneCharacter.create({
+          data: { sceneId: scene.id, entityId: luke.id },
+        });
+        await prisma.plotPointEntity.create({
+          data: { plotPointId: point.id, entityId: luke.id },
+        });
+        await prisma.relationship.updateMany({
+          where: { projectId },
+          data: { startEventId: event.id, endEventId: event.id },
+        });
+        return { event };
+      }
+
+      it("matches a fresh export after an entity with links is deleted", async () => {
+        await linkLuke();
+
+        const { applied, now } = await syncAfter(async () => {
+          await send("delete", `${entities}/luke-skywalker`).expect(204);
+        });
+
+        expect(applied).toEqual(content(now));
+      });
+
+      it("matches a fresh export after a tag is deleted", async () => {
+        await linkLuke();
+
+        const { applied, now } = await syncAfter(async () => {
+          await send("delete", `/v1/projects/yavin-world/tags/jedi`).expect(
+            204,
+          );
+        });
+
+        expect(applied).toEqual(content(now));
+      });
+
+      it("matches a fresh export after an event that relationships start and end at is deleted", async () => {
+        const { event } = await linkLuke();
+
+        const { applied, now } = await syncAfter(async () => {
+          await send(
+            "delete",
+            `/v1/projects/yavin-world/timeline/${event.id}`,
+          ).expect(204);
+        });
+
+        expect(applied).toEqual(content(now));
+      });
+
+      it("matches a fresh export after an entity delete is undone", async () => {
+        await linkLuke();
+        await send("delete", `${entities}/luke-skywalker`).expect(204);
+        const deletion = await prisma.ledgerEntry.findFirstOrThrow({
+          where: { projectId, operation: "DELETE", targetModel: "Entity" },
+        });
+
+        const { applied, now } = await syncAfter(async () => {
+          await send(
+            "post",
+            `/v1/projects/yavin-world/history/${deletion.id}/undo`,
+          ).expect(200);
+        });
+
+        expect(applied).toEqual(content(now));
+        expect(now.relationships).toHaveLength(1);
+      });
+    });
+
     it("refuses a cursor older than the history the project keeps", async () => {
       await prisma.ledgerEntry.deleteMany({
         where: { projectId, targetModel: "Project", operation: "CREATE" },

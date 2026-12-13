@@ -10,7 +10,11 @@ import {
 } from "@nestjs/common";
 import type { Response } from "express";
 import { Prisma } from "../../generated/prisma/client";
-import type { LedgerModel } from "../audit/record-snapshot";
+import type {
+  LedgerModel,
+  PointerRestore,
+  Table,
+} from "../audit/record-snapshot";
 import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
 
@@ -233,6 +237,113 @@ const SECTION_OF: Record<LedgerModel, string | null> = {
   PlotlineOutline: null,
   LoreCategoryOrder: null,
 };
+
+/**
+ * Which export record holds a row of each snapshot table: the section, and
+ * the row's column with that record's id. Tables mapped to null are sent
+ * whole by every export.
+ */
+const ROW_HOLDER: Record<Table, { section: string; column: string } | null> = {
+  entity: { section: "entities", column: "id" },
+  character: { section: "entities", column: "entityId" },
+  location: { section: "entities", column: "entityId" },
+  organization: { section: "entities", column: "entityId" },
+  item: { section: "entities", column: "entityId" },
+  entityImage: { section: "entities", column: "entityId" },
+  entityTag: { section: "entities", column: "entityId" },
+  entityName: { section: "entities", column: "entityId" },
+  entityStatus: { section: "entities", column: "entityId" },
+  entityFormerSlug: { section: "entities", column: "entityId" },
+  relationship: { section: "relationships", column: "id" },
+  era: { section: "eras", column: "id" },
+  timelineEvent: { section: "timelineEvents", column: "id" },
+  timelineEventEntity: { section: "timelineEvents", column: "timelineEventId" },
+  loreCategory: { section: "loreCategories", column: "id" },
+  loreArticle: { section: "loreArticles", column: "id" },
+  loreArticleEntity: { section: "loreArticles", column: "loreArticleId" },
+  loreArticleTag: { section: "loreArticles", column: "loreArticleId" },
+  tag: { section: "tags", column: "id" },
+  plotline: { section: "plotlines", column: "id" },
+  plotPoint: { section: "plotPoints", column: "id" },
+  plotPointEntity: { section: "plotPoints", column: "plotPointId" },
+  work: { section: "works", column: "id" },
+  chapter: { section: "chapters", column: "id" },
+  scene: { section: "scenes", column: "id" },
+  sceneCharacter: { section: "scenes", column: "sceneId" },
+  project: null,
+  styleGuide: null,
+  entityFieldSchema: null,
+  builtInTypeAppearance: null,
+  itemType: null,
+  map: null,
+  image: null,
+};
+
+// Tables whose single-column key is the holder's id, so a pointer's keys
+// name the holding record directly.
+const TABLE_KEY_IS_HOLDER = new Set<Table>([
+  "character",
+  "location",
+  "organization",
+  "item",
+]);
+
+type SnapshotRow = Record<string, unknown>;
+
+/**
+ * The rows and cleared pointers in a stored snapshot (see RecordSnapshot):
+ * its own rows and cascade, and its pointers. Anything unexpected is read as
+ * empty rather than trusted.
+ */
+function snapshotRows(stored: unknown): {
+  rows: [Table, SnapshotRow[]][];
+  pointers: { table: Table; keys: string[] }[];
+} {
+  const rows: [Table, SnapshotRow[]][] = [];
+  const pointers: { table: Table; keys: string[] }[] = [];
+  if (!stored || typeof stored !== "object") return { rows, pointers };
+  const snapshot = stored as Partial<
+    Record<"rows" | "cascade" | "pointers", unknown>
+  >;
+  for (const group of [snapshot.rows, snapshot.cascade]) {
+    if (!group || typeof group !== "object") continue;
+    for (const [table, list] of Object.entries(group)) {
+      if (table in ROW_HOLDER && Array.isArray(list)) {
+        rows.push([table as Table, list as SnapshotRow[]]);
+      }
+    }
+  }
+  if (Array.isArray(snapshot.pointers)) {
+    for (const pointer of snapshot.pointers as Partial<PointerRestore>[]) {
+      if (
+        pointer.table &&
+        pointer.table in ROW_HOLDER &&
+        Array.isArray(pointer.keys)
+      ) {
+        pointers.push({ table: pointer.table, keys: pointer.keys });
+      }
+    }
+  }
+  return { rows, pointers };
+}
+
+async function entityIdsOf(
+  tx: Tx,
+  table: Table,
+  ids: string[],
+): Promise<string[]> {
+  const where = { id: { in: ids } };
+  const select = { entityId: true } as const;
+  const rows =
+    table === "entityName"
+      ? await tx.entityName.findMany({ where, select })
+      : table === "entityStatus"
+        ? await tx.entityStatus.findMany({ where, select })
+        : table === "entityFormerSlug"
+          ? await tx.entityFormerSlug.findMany({ where, select })
+          : [];
+  return rows.map((row) => row.entityId);
+}
 
 /** Ends an export mid-stream: the client left, or time ran out. */
 class ExportStopped extends Error {
@@ -506,7 +617,24 @@ export class ProjectExportService {
 
     const entries = await tx.ledgerEntry.findMany({
       where: { projectId, createdAt: { gte: from } },
-      select: { targetModel: true, targetId: true },
+      select: {
+        targetModel: true,
+        targetId: true,
+        restoreData: true,
+        undoOfEntryId: true,
+      },
+    });
+    // An undo restores what the undone entry's snapshot holds, such as the
+    // relationships an entity delete removed.
+    const undone = await tx.ledgerEntry.findMany({
+      where: {
+        id: {
+          in: entries.flatMap((e) =>
+            e.undoOfEntryId ? [e.undoOfEntryId] : [],
+          ),
+        },
+      },
+      select: { restoreData: true },
     });
     const changed = new Map<string, Set<string>>();
     const add = (key: string, ids: string[]) => {
@@ -528,6 +656,43 @@ export class ProjectExportService {
       else if (model === "WorkOutline") reorderedWorks.push(targetId);
       else if (model === "PlotlineOutline") reorderedPlotlines.push(targetId);
       else if (model === "LoreCategoryOrder") categoriesReordered = true;
+    }
+
+    // Rows a change removed or altered besides its own record: rows deleted
+    // with it (a deleted entity's relationships and links) and rows whose
+    // pointer to it was cleared (a relationship that started at a deleted
+    // event). Each counts as a change to the record that holds it.
+    const namedRows = new Map<Table, string[]>();
+    for (const { restoreData } of [...entries, ...undone]) {
+      const snapshot = snapshotRows(restoreData);
+      for (const [table, rows] of snapshot.rows) {
+        const holder = ROW_HOLDER[table];
+        if (!holder) continue;
+        add(
+          holder.section,
+          rows.flatMap((row) => {
+            const id = row[holder.column];
+            return typeof id === "string" ? [id] : [];
+          }),
+        );
+      }
+      for (const pointer of snapshot.pointers) {
+        const holder = ROW_HOLDER[pointer.table];
+        if (!holder) continue;
+        if (holder.column === "id" || TABLE_KEY_IS_HOLDER.has(pointer.table)) {
+          add(holder.section, pointer.keys);
+        } else {
+          namedRows.set(pointer.table, [
+            ...(namedRows.get(pointer.table) ?? []),
+            ...pointer.keys,
+          ]);
+        }
+      }
+    }
+    // Pointers on an entity's names, status changes, and former slugs name
+    // those rows by their own id; the export sends them with their entity.
+    for (const [table, ids] of namedRows) {
+      add("entities", await entityIdsOf(tx, table, ids));
     }
 
     // A reorder changes the position of every child, so all of them are sent.
