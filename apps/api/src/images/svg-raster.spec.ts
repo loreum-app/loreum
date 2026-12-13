@@ -51,6 +51,41 @@ describe("rasterizeSvg", () => {
     expect((await sharp(buffer).metadata()).format).toBe("png");
   });
 
+  it("renders an Inkscape emblem with inline styles, editor metadata, and linked gradients", async () => {
+    const inkscape =
+      Buffer.from(`<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+<svg xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+  xmlns:svg="http://www.w3.org/2000/svg" ${NS} ${XLINK}
+  xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+  xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+  width="100" height="100" viewBox="0 0 100 100" version="1.1" id="svg8" inkscape:version="1.3" sodipodi:docname="emblem.svg">
+  <sodipodi:namedview id="base" pagecolor="#ffffff" inkscape:zoom="2"/>
+  <metadata id="metadata5"><rdf:RDF><dc:title>Emblem</dc:title></rdf:RDF></metadata>
+  <defs id="defs2">
+    <linearGradient inkscape:collect="always" id="linearGradient1"><stop style="stop-color:#ffcc00;stop-opacity:1" offset="0" id="stop1"/><stop style="stop-color:#ffcc00;stop-opacity:1" offset="1" id="stop2"/></linearGradient>
+    <linearGradient inkscape:collect="always" xlink:href="#linearGradient1" id="linearGradient2" x1="0" y1="0" x2="100" y2="0" gradientUnits="userSpaceOnUse" gradientTransform="matrix(1,0,0,1,0,0)"/>
+  </defs>
+  <g inkscape:label="Layer 1" inkscape:groupmode="layer" id="layer1">
+    <rect style="fill:url(#linearGradient2);fill-opacity:1;stroke:#000000;stroke-width:0;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4;stroke-dasharray:none" id="rect1" width="100" height="100" x="0" y="0"/>
+    <circle style="fill:#1a1aff;fill-opacity:1;stroke:none" id="circle1" cx="50" cy="20" r="8" transform="rotate(0 50 50)"/>
+  </g>
+</svg>`);
+
+    const { buffer } = await rasterizeSvg(inkscape);
+
+    const pixel = async (x: number, y: number) => {
+      const { data } = await sharp(buffer)
+        .extract({ left: x, top: y, width: 1, height: 1 })
+        .removeAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      return [...data];
+    };
+    expect(await pixel(1024, 1600)).toEqual([255, 204, 0]);
+    expect(await pixel(1024, 410)).toEqual([26, 26, 255]);
+  });
+
   it("renders an SVG sized only by its viewBox", async () => {
     const { buffer } = await rasterizeSvg(
       svg('<rect width="10" height="5"/>', 'viewBox="0 0 10 5"'),
@@ -98,6 +133,22 @@ describe("rasterizeSvg", () => {
       `<style>@\\69mport "http://example.test/a.css";</style>`,
     ],
     ["an @import", `<style>@import url(#x);</style>`],
+    [
+      "a CSS url() split across two CDATA sections",
+      `<style><![CDATA[rect { fill: u]]><![CDATA[rl(http://example.test/a.png) }]]></style><rect width="64" height="64"/>`,
+    ],
+    [
+      "a CSS url() after escaped comment markers",
+      `<rect width="64" height="64" style="fill: \\2f\\2a; stroke: url(http://example.test/a.png)"/>`,
+    ],
+    [
+      "a CSS url() whose address is written with escapes",
+      `<rect width="64" height="64" style="fill: url(\\66ile:///etc/passwd)"/>`,
+    ],
+    [
+      "a font loaded with @font-face",
+      `<style>@font-face { font-family: X; src: local(Arial) }</style>`,
+    ],
   ])("refuses an SVG that links to %s", async (_label, body) => {
     await expect(rasterizeSvg(svg(body))).rejects.toThrow(LINKS);
   });

@@ -2,6 +2,7 @@ import {
   PayloadTooLargeException,
   UnsupportedMediaTypeException,
 } from "@nestjs/common";
+import * as csstree from "css-tree";
 import { SaxesParser } from "saxes";
 import sharp from "sharp";
 import { MAX_IMAGE_BYTES } from "./image-files";
@@ -29,6 +30,7 @@ const DOCTYPE =
   "This SVG declares a document type or entities, which uploads do not allow.";
 const NOT_UTF8 = "This SVG is not UTF-8 text.";
 const TOO_COMPLEX = "This SVG is too complex to render.";
+const CSS_UNREADABLE = "This SVG has CSS that could not be read.";
 const UNREADABLE =
   "This SVG could not be read. It needs a width and height, or a viewBox.";
 
@@ -101,10 +103,18 @@ const PREFIXED_ATTRIBUTES = new Set(["xlink:href", "xml:space", "xml:lang"]);
 const RASTER_DATA_URI =
   /^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[a-z0-9+/=\s]*$/i;
 
-// CSS functions that can load a resource. url() is checked; the rest are
-// refused outright.
-const CSS_LOADING_FUNCTION =
-  /(?:^|[^a-z0-9_-])(url|src|image|image-set|-webkit-image-set|cross-fade|element)\s*\(/gi;
+// CSS functions that can load a resource. A plain url() is parsed as its own
+// node and checked; written as a function (with escapes in its name) it is
+// refused like the others.
+const CSS_LOADING_FUNCTIONS = new Set([
+  "url",
+  "src",
+  "image",
+  "image-set",
+  "-webkit-image-set",
+  "cross-fade",
+  "element",
+]);
 
 class Rejected extends Error {}
 
@@ -127,14 +137,16 @@ export function looksLikeSvg(bytes: Uint8Array): boolean {
  *
  * The upload is parsed as strict UTF-8 XML with no document type, so no
  * entity can expand or load a file. Every reference in an element, an
- * attribute, or CSS (with escapes decoded) must point inside the document or
- * at an embedded PNG, JPEG, GIF, or WebP. The renderer sees only the
- * re-serialized result, so it cannot load files or make requests, and its
- * work is bounded by element counts, a pixel limit, and a timeout.
+ * attribute, or CSS must point inside the document or at an embedded PNG,
+ * JPEG, GIF, or WebP. The renderer sees only the re-serialized result, with
+ * CSS regenerated from the checked syntax tree, so it cannot load files or
+ * make requests, and its work is bounded by element counts, a pixel limit,
+ * and a timeout.
  *
- * `saxes` (the strict XML parser jsdom uses) does the parsing: a regular
- * expression cannot follow XML character references or CSS escapes, which
- * is how links get past text screening.
+ * Real parsers do the reading, `saxes` (the strict XML parser jsdom uses) for
+ * the document and `css-tree` for its CSS: text screening cannot follow XML
+ * character references, CSS escapes, or comments, which is how links get
+ * past it.
  */
 export async function rasterizeSvg(
   bytes: Uint8Array,
@@ -217,7 +229,11 @@ function sanitize(text: string): string {
     throw new Rejected(LINKS);
   });
   parser.on("opentag", (tag) => {
-    if (skipping > 0 || !ALLOWED_ELEMENTS.has(tag.name)) {
+    if (
+      skipping > 0 ||
+      !ALLOWED_ELEMENTS.has(tag.name) ||
+      stack.at(-1)?.name === "style"
+    ) {
       skipping += 1;
       return;
     }
@@ -250,13 +266,20 @@ function sanitize(text: string): string {
     stack.push(element);
   });
   parser.on("closetag", () => {
-    if (skipping > 0) skipping -= 1;
-    else stack.pop();
+    if (skipping > 0) {
+      skipping -= 1;
+      return;
+    }
+    const element = stack.pop();
+    // A stylesheet can arrive in several text and CDATA pieces; it is checked
+    // whole, since a url( can be split between them.
+    if (element?.name === "style") {
+      element.children = [cleanCss(element.children.join(""), "stylesheet")];
+    }
   });
   const addText = (value: string) => {
     const parent = stack.at(-1);
     if (skipping > 0 || !parent) return;
-    if (parent.name === "style") checkCss(value);
     parent.children.push(value);
   };
   parser.on("text", addText);
@@ -288,11 +311,17 @@ function cleanAttributes(
       // A link a reader would follow; the renderer never loads it.
       if (element === "a") continue;
       if (!isAllowedReference(value)) throw new Rejected(LINKS);
+      kept.push([name, value]);
+    } else if (name === "style") {
+      kept.push([name, cleanCss(value, "declarationList")]);
+    } else if (/[(\\]/.test(value)) {
+      // Presentation attributes are CSS values, so any that could hold a
+      // function or an escape is read as CSS. Without either, a value cannot
+      // name a resource, so path data and the like are kept as written.
+      kept.push([name, cleanCss(value, "value")]);
     } else {
-      // Presentation attributes are CSS values, so url() can appear in any.
-      checkCss(value);
+      kept.push([name, value]);
     }
-    kept.push([name, value]);
   }
   return kept;
 }
@@ -302,44 +331,45 @@ function isAllowedReference(value: string): boolean {
   return /^#[^\s]*$/.test(reference) || RASTER_DATA_URI.test(reference);
 }
 
-function checkCss(css: string) {
-  const decoded = decodeCssEscapes(stripCssComments(css));
-  const text = stripCssComments(decoded);
-  if (/@import/i.test(text)) throw new Rejected(LINKS);
-  for (const match of text.matchAll(CSS_LOADING_FUNCTION)) {
-    if (match[1]?.toLowerCase() !== "url") throw new Rejected(LINKS);
-    const argument = text.slice((match.index ?? 0) + match[0].length);
-    const close = argument.indexOf(")");
-    if (close === -1) throw new Rejected(LINKS);
-    const reference = argument
-      .slice(0, close)
-      .trim()
-      .replace(/^(["'])([\s\S]*)\1$/, "$2");
-    if (!isAllowedReference(reference)) throw new Rejected(LINKS);
-  }
-}
-
-function stripCssComments(css: string): string {
-  return css.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, "");
-}
-
-/** Decodes CSS escapes (\75, \u, line continuations) the way CSS does. */
-function decodeCssEscapes(css: string): string {
-  return css.replace(
-    /\\(?:([0-9a-f]{1,6})[ \t\n\r\f]?|(\r\n|[\n\r\f])|([\s\S]))/gi,
-    (_match, hex?: string, newline?: string, char?: string) => {
-      if (hex) {
-        const code = parseInt(hex, 16);
-        return code === 0 ||
-          code > 0x10ffff ||
-          (code >= 0xd800 && code <= 0xdfff)
-          ? "�"
-          : String.fromCodePoint(code);
-      }
-      if (newline) return "";
-      return char ?? "";
+/**
+ * Parses CSS, refuses anything that could load a resource, and returns CSS
+ * regenerated from the checked syntax tree. Text the parser cannot read is
+ * refused: it would reach the renderer unchecked.
+ */
+function cleanCss(
+  css: string,
+  context: "stylesheet" | "declarationList" | "value",
+): string {
+  const ast = csstree.parse(css, {
+    context,
+    onParseError: () => {
+      throw new Rejected(CSS_UNREADABLE);
     },
-  );
+  });
+  csstree.walk(ast, (node) => {
+    switch (node.type) {
+      case "Raw":
+        throw new Rejected(CSS_UNREADABLE);
+      case "Url":
+        if (!isAllowedReference(node.value)) throw new Rejected(LINKS);
+        break;
+      case "Function":
+        if (CSS_LOADING_FUNCTIONS.has(cssName(node.name))) {
+          throw new Rejected(LINKS);
+        }
+        break;
+      case "Atrule":
+        // @import, @font-face, and the rest can load resources or change how
+        // later rules are read; only conditional @media blocks are kept.
+        if (cssName(node.name) !== "media") throw new Rejected(LINKS);
+        break;
+    }
+  });
+  return csstree.generate(ast);
+}
+
+function cssName(name: string): string {
+  return csstree.ident.decode(name).toLowerCase();
 }
 
 /**
