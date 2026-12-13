@@ -238,6 +238,107 @@ describe("rasterizeSvg", () => {
     await expect(rasterizeSvg(svg(dots))).rejects.toThrow(TOO_COMPLEX);
   });
 
+  it("refuses a marker drawn at each of half a million path vertices", async () => {
+    // From a reported denial of service: this rendered for over 75 seconds.
+    const shapes = '<rect width="1" height="1"/>'.repeat(5000);
+    const path = "M0 0" + "l0.0001 0".repeat(500_000);
+    const started = Date.now();
+
+    await expect(
+      rasterizeSvg(
+        svg(
+          `<marker id="m" markerWidth="1" markerHeight="1">${shapes}</marker><path d="${path}" marker-mid="url(#m)" stroke="black"/>`,
+          'width="100" height="100"',
+        ),
+      ),
+    ).rejects.toThrow(
+      "This SVG uses markers or feImage, which uploads do not support.",
+    );
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  it("refuses feImage", async () => {
+    await expect(
+      rasterizeSvg(
+        svg(
+          '<filter id="f"><feImage href="#r"/></filter><rect id="r" width="8" height="8" filter="url(#f)"/>',
+        ),
+      ),
+    ).rejects.toThrow(
+      "This SVG uses markers or feImage, which uploads do not support.",
+    );
+  });
+
+  it("counts every element that paints with a pattern as drawing the pattern again", async () => {
+    // 1,100 elements and no <use>: under the element and <use> caps.
+    const tile = '<rect width="1" height="1"/>'.repeat(1000);
+    const painted = '<rect width="64" height="64" fill="url(#p)"/>'.repeat(100);
+
+    await expect(
+      rasterizeSvg(
+        svg(
+          `<pattern id="p" width="10" height="10" patternUnits="userSpaceOnUse">${tile}</pattern>${painted}`,
+        ),
+      ),
+    ).rejects.toThrow(TOO_COMPLEX);
+  });
+
+  it("counts a pattern named in a stylesheet as drawn by every element", async () => {
+    const tile = '<rect width="1" height="1"/>'.repeat(600);
+    const shapes = '<circle r="2"/>'.repeat(100);
+
+    await expect(
+      rasterizeSvg(
+        svg(
+          `<style>circle { fill: url(#p) }</style><pattern id="p" width="10" height="10" patternUnits="userSpaceOnUse">${tile}</pattern>${shapes}`,
+        ),
+      ),
+    ).rejects.toThrow(TOO_COMPLEX);
+  });
+
+  it.each([
+    [
+      "feTurbulence",
+      '<feTurbulence baseFrequency="0.05" numOctaves="100000000"/>',
+    ],
+    ["feMorphology", '<feMorphology radius="100000"/>'],
+    ["feGaussianBlur", '<feGaussianBlur stdDeviation="5000"/>'],
+    ["feConvolveMatrix", '<feConvolveMatrix order="99" kernelMatrix="1"/>'],
+  ])("refuses an expensive %s setting", async (_label, primitive) => {
+    await expect(
+      rasterizeSvg(
+        svg(
+          `<filter id="f">${primitive}</filter><rect width="64" height="64" filter="url(#f)"/>`,
+        ),
+      ),
+    ).rejects.toThrow(TOO_COMPLEX);
+  });
+
+  it("stops a render that runs past its deadline, and renders the next one", async () => {
+    const emblem = svg('<circle cx="32" cy="32" r="30" fill="gold"/>');
+    const started = Date.now();
+
+    await expect(rasterizeSvg(emblem, { deadlineMs: 1 })).rejects.toThrow(
+      TOO_COMPLEX,
+    );
+    expect(Date.now() - started).toBeLessThan(2000);
+
+    const { buffer } = await rasterizeSvg(emblem);
+    expect((await sharp(buffer).metadata()).format).toBe("png");
+  });
+
+  it("renders an SVG whose declared size is far larger than the picture it becomes", async () => {
+    const { buffer } = await rasterizeSvg(
+      svg(
+        '<rect width="10000" height="10000" fill="red"/>',
+        'width="10000" height="10000"',
+      ),
+    );
+
+    const meta = await sharp(buffer).metadata();
+    expect([meta.width, meta.height]).toEqual([2048, 2048]);
+  });
+
   it("refuses an SVG with no size", async () => {
     await expect(rasterizeSvg(svg("<rect/>", ""))).rejects.toThrow(
       "This SVG could not be read. It needs a width and height, or a viewBox.",

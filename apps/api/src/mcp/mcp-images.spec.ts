@@ -299,6 +299,9 @@ describe("MCP image and gallery tools (integration)", () => {
       });
 
       expect(res.ok).toBe(false);
+      expect(res.data).toBe(
+        "Input validation error: Invalid arguments for tool upload_image: images: Too big: expected array to have <=10 items",
+      );
       expect(await prisma.image.count()).toBe(0);
     });
 

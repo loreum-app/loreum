@@ -3,8 +3,9 @@ import {
   UnsupportedMediaTypeException,
 } from "@nestjs/common";
 import * as csstree from "css-tree";
+import { spawn } from "child_process";
+import { extname, join } from "path";
 import { SaxesParser } from "saxes";
-import sharp from "sharp";
 import { MAX_IMAGE_BYTES } from "./image-files";
 import { MAX_IMAGE_PIXELS } from "./image-variants";
 
@@ -22,7 +23,10 @@ const MAX_DRAWN_ELEMENTS = 50_000;
 const MAX_USE_ELEMENTS = 1_000;
 const MAX_FILTER_ELEMENTS = 100;
 const MAX_DEPTH = 100;
-const RENDER_TIMEOUT_SECONDS = 10;
+const RENDER_DEADLINE_MS = 10_000;
+// Renders running at once in one API process; others wait.
+const MAX_PARALLEL_RENDERS = 2;
+const RENDER_CHILD = join(__dirname, `svg-render-child${extname(__filename)}`);
 
 const LINKS =
   "This SVG links to a file or web address. Embed pictures as PNG, JPEG, GIF, or WebP data, and link only to parts of the same SVG.";
@@ -67,7 +71,6 @@ const ALLOWED_ELEMENTS = new Set([
   "pattern",
   "clipPath",
   "mask",
-  "marker",
   "filter",
   "feBlend",
   "feColorMatrix",
@@ -84,7 +87,6 @@ const ALLOWED_ELEMENTS = new Set([
   "feFuncG",
   "feFuncR",
   "feGaussianBlur",
-  "feImage",
   "feMerge",
   "feMergeNode",
   "feMorphology",
@@ -95,6 +97,28 @@ const ALLOWED_ELEMENTS = new Set([
   "feTile",
   "feTurbulence",
 ]);
+
+/**
+ * Elements refused outright. A marker is drawn at every vertex of every path
+ * that names it, so a small file can ask for millions of copies, and feImage
+ * can render any element as a filter input; emblems rarely need either, and
+ * an embedded picture can use <image> instead.
+ */
+const REFUSED_ELEMENTS = new Set(["marker", "feImage"]);
+const REFUSED =
+  "This SVG uses markers or feImage, which uploads do not support.";
+
+/**
+ * Filter settings whose cost grows with their value, and the most each may
+ * be. Every number in the attribute is checked.
+ */
+const FILTER_LIMITS: Record<string, Record<string, number>> = {
+  feGaussianBlur: { stdDeviation: 100 },
+  feDropShadow: { stdDeviation: 100 },
+  feMorphology: { radius: 50 },
+  feTurbulence: { numOctaves: 8 },
+  feConvolveMatrix: { order: 5 },
+};
 
 const PREFIXED_ATTRIBUTES = new Set(["xlink:href", "xml:space", "xml:lang"]);
 
@@ -150,6 +174,7 @@ export function looksLikeSvg(bytes: Uint8Array): boolean {
  */
 export async function rasterizeSvg(
   bytes: Uint8Array,
+  options: { deadlineMs?: number } = {},
 ): Promise<{ buffer: Buffer; size: number }> {
   let clean: string;
   try {
@@ -161,34 +186,122 @@ export async function rasterizeSvg(
     throw new UnsupportedMediaTypeException(UNREADABLE);
   }
 
-  const source = Buffer.from(clean, "utf8");
-  let png: Buffer;
-  try {
-    const { width, height } = await sharp(source, {
-      limitInputPixels: MAX_IMAGE_PIXELS,
-    }).metadata();
-    if (!width || !height) throw new Error("the SVG has no size");
-    // sharp renders an SVG at 72 dpi unless told otherwise.
-    const density = Math.min(
-      (72 * SVG_RENDER_SIZE) / Math.max(width, height),
-      100_000,
-    );
-    png = await sharp(source, { density, limitInputPixels: MAX_IMAGE_PIXELS })
-      .timeout({ seconds: RENDER_TIMEOUT_SECONDS })
-      .png()
-      .toBuffer();
-  } catch (error) {
-    throw new UnsupportedMediaTypeException(
-      /timeout/i.test((error as Error).message) ? TOO_COMPLEX : UNREADABLE,
-    );
-  }
-  if (png.length > MAX_IMAGE_BYTES) {
-    throw new PayloadTooLargeException(
-      "This SVG is too detailed: its picture is over 8 MB.",
-    );
-  }
-  return { buffer: png, size: png.length };
+  return renderInChild(Buffer.from(clean, "utf8"), options);
 }
+
+/**
+ * Renders in a child process (svg-render-child) that is killed at the
+ * deadline: one librsvg call cannot be interrupted, and in this process it
+ * would hold one of libuv's few worker threads, which file, DNS, and crypto
+ * calls share, for as long as it ran.
+ */
+async function renderInChild(
+  svg: Buffer,
+  options: { deadlineMs?: number },
+): Promise<{ buffer: Buffer; size: number }> {
+  await renders.acquire();
+  try {
+    const result = await runChild(
+      svg,
+      options.deadlineMs ?? RENDER_DEADLINE_MS,
+    );
+    if (result.kind === "png") {
+      return { buffer: result.png, size: result.png.length };
+    }
+    switch (result.kind) {
+      case "too-big":
+        throw new PayloadTooLargeException(
+          "This SVG is too detailed: its picture is over 8 MB.",
+        );
+      case "deadline":
+      case "too-many-pixels":
+        throw new UnsupportedMediaTypeException(TOO_COMPLEX);
+      default:
+        throw new UnsupportedMediaTypeException(UNREADABLE);
+    }
+  } finally {
+    renders.release();
+  }
+}
+
+type ChildResult =
+  | { kind: "png"; png: Buffer }
+  | { kind: "too-big" | "deadline" | "too-many-pixels" | "failed" };
+
+function runChild(svg: Buffer, deadlineMs: number): Promise<ChildResult> {
+  return new Promise((resolve) => {
+    const child = spawn(
+      process.execPath,
+      [
+        RENDER_CHILD,
+        JSON.stringify({ size: SVG_RENDER_SIZE, maxPixels: MAX_IMAGE_PIXELS }),
+      ],
+      { stdio: ["pipe", "pipe", "pipe"] },
+    );
+    let settled: ChildResult | null = null;
+    const finish = (result: ChildResult) => {
+      if (settled) return;
+      settled = result;
+      clearTimeout(timer);
+      if (child.exitCode === null) child.kill("SIGKILL");
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish({ kind: "deadline" }), deadlineMs);
+
+    const output: Buffer[] = [];
+    let outputBytes = 0;
+    let errorText = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      outputBytes += chunk.length;
+      if (outputBytes > MAX_IMAGE_BYTES) finish({ kind: "too-big" });
+      else output.push(chunk);
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      errorText = (errorText + chunk.toString("utf8")).slice(0, 200);
+    });
+    child.on("error", () => finish({ kind: "failed" }));
+    child.on("close", (code) => {
+      if (code === 0 && outputBytes > 0) {
+        finish({ kind: "png", png: Buffer.concat(output) });
+      } else {
+        finish({
+          kind:
+            errorText.trim() === "too-many-pixels"
+              ? "too-many-pixels"
+              : "failed",
+        });
+      }
+    });
+    // The child may die before reading everything; its exit is reported
+    // through "close" above.
+    child.stdin.on("error", () => undefined);
+    child.stdin.end(svg);
+  });
+}
+
+/** A counting semaphore: callers past `limit` wait their turn. */
+class Semaphore {
+  private active = 0;
+  private readonly waiting: (() => void)[] = [];
+
+  constructor(private readonly limit: number) {}
+
+  async acquire() {
+    if (this.active < this.limit) {
+      this.active += 1;
+      return;
+    }
+    await new Promise<void>((resolve) => this.waiting.push(resolve));
+  }
+
+  release() {
+    const next = this.waiting.shift();
+    if (next) next();
+    else this.active -= 1;
+  }
+}
+
+const renders = new Semaphore(MAX_PARALLEL_RENDERS);
 
 function decodeUtf8(bytes: Uint8Array): string {
   const head = bytes.subarray(0, 4);
@@ -229,6 +342,9 @@ function sanitize(text: string): string {
     throw new Rejected(LINKS);
   });
   parser.on("opentag", (tag) => {
+    if (skipping === 0 && REFUSED_ELEMENTS.has(tag.name)) {
+      throw new Rejected(REFUSED);
+    }
     if (
       skipping > 0 ||
       !ALLOWED_ELEMENTS.has(tag.name) ||
@@ -248,6 +364,7 @@ function sanitize(text: string): string {
     ) {
       throw new Rejected(TOO_COMPLEX);
     }
+    checkFilterLimits(tag.name, tag.attributes);
     const element: SvgElement = {
       name: tag.name,
       attributes: cleanAttributes(tag.name, tag.attributes),
@@ -293,7 +410,7 @@ function sanitize(text: string): string {
     ["xmlns:xlink", XLINK_NS],
     ...root.attributes,
   ];
-  checkUseExpansion(root);
+  checkExpansion(root, elements);
   return serialize(root);
 }
 
@@ -372,18 +489,63 @@ function cssName(name: string): string {
   return csstree.ident.decode(name).toLowerCase();
 }
 
+function checkFilterLimits(
+  element: string,
+  attributes: Record<string, string>,
+) {
+  const limits = FILTER_LIMITS[element];
+  if (!limits) return;
+  for (const [name, max] of Object.entries(limits)) {
+    const numbers = (attributes[name] ?? "")
+      .split(/[\s,]+/)
+      .filter(Boolean)
+      .map(Number);
+    if (numbers.some((n) => !Number.isFinite(n) || Math.abs(n) > max)) {
+      throw new Rejected(TOO_COMPLEX);
+    }
+  }
+}
+
+// A reference in CSS the sanitizer has already regenerated, so it is in
+// css-tree's canonical url(#id) form.
+const FRAGMENT_URL = /url\(#([^)]+)\)/g;
+
+/** The ids an element draws by reference: <use>, and url(#id) properties. */
+function referencesOf(element: SvgElement): string[] {
+  const ids: string[] = [];
+  for (const [name, value] of element.attributes) {
+    if (name === "href" || name === "xlink:href") {
+      if (element.name === "use" && value.trim().startsWith("#")) {
+        ids.push(value.trim().slice(1));
+      }
+      continue;
+    }
+    for (const match of value.matchAll(FRAGMENT_URL)) ids.push(match[1]!);
+  }
+  return ids;
+}
+
 /**
- * Counts the elements the renderer would draw once each <use> is replaced by
- * what it refers to, and refuses cycles and documents that would draw more
- * than MAX_DRAWN_ELEMENTS.
+ * Counts the elements the renderer would draw once every reference is
+ * followed: a <use> draws its target, and a url(#id) property draws the
+ * pattern, mask, clip path, or filter it names each time an element uses it.
+ * A rule in a stylesheet can apply to every element, so each id a stylesheet
+ * names counts once per element. Refuses cycles and documents that would
+ * draw more than MAX_DRAWN_ELEMENTS.
  */
-function checkUseExpansion(root: SvgElement) {
+function checkExpansion(root: SvgElement, elementCount: number) {
   const byId = new Map<string, SvgElement>();
+  const stylesheetIds: string[] = [];
   const index = (element: SvgElement) => {
     const id = element.attributes.find(([name]) => name === "id")?.[1];
     if (id !== undefined && !byId.has(id)) byId.set(id, element);
     for (const child of element.children) {
       if (typeof child !== "string") index(child);
+      else if (element.name === "style") {
+        for (const match of child.matchAll(FRAGMENT_URL)) {
+          stylesheetIds.push(match[1]!);
+        }
+      }
     }
   };
   index(root);
@@ -399,21 +561,22 @@ function checkUseExpansion(root: SvgElement) {
     for (const child of element.children) {
       if (typeof child !== "string") total += count(child);
     }
-    if (element.name === "use") {
-      const href = element.attributes.find(
-        ([name]) => name === "href" || name === "xlink:href",
-      )?.[1];
-      const target = href?.trim().startsWith("#")
-        ? byId.get(href.trim().slice(1))
-        : undefined;
+    for (const id of referencesOf(element)) {
+      const target = byId.get(id);
       if (target) total += count(target);
+      if (total > MAX_DRAWN_ELEMENTS) throw new Rejected(TOO_COMPLEX);
     }
     if (total > MAX_DRAWN_ELEMENTS) throw new Rejected(TOO_COMPLEX);
     visiting.delete(element);
     drawn.set(element, total);
     return total;
   };
-  count(root);
+  let total = count(root);
+  for (const id of new Set(stylesheetIds)) {
+    const target = byId.get(id);
+    if (target) total += count(target) * elementCount;
+    if (total > MAX_DRAWN_ELEMENTS) throw new Rejected(TOO_COMPLEX);
+  }
 }
 
 function serialize(element: SvgElement): string {
