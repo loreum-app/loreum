@@ -449,6 +449,36 @@ describe("Ages at relationship starts (integration)", () => {
     ]);
   });
 
+  it("keeps ageing through a death that a later life-start status undoes", async () => {
+    const returned = await createEvent("Return from the dead", "8 ABY", 8);
+    const finalDeath = await createEvent("Final death", "30 ABY", 30);
+    const afterwards = await createEvent("Aftermath", "35 ABY", 35);
+    const palpatine = await createEntity("Emperor Palpatine", {
+      statuses: [
+        { status: "Born", eventId: allianceFounding.id },
+        { status: "Deceased", eventId: endor.id },
+        { status: "Alive", eventId: returned.id },
+        { status: "Deceased", eventId: finalDeath.id },
+      ],
+    });
+    const whileDead = await relate(palpatine, luke, "Enemy of", {
+      start: { eventId: thrawnCampaign.id },
+    });
+    const afterFinalDeath = await relate(palpatine, leia, "Enemy of", {
+      start: { eventId: afterwards.id },
+    });
+
+    // Born in 2 BBY; the death in 4 ABY is undone in 8 ABY, so he is 12 at
+    // 10 ABY and stops ageing at the final death in 30 ABY: 30 - (-2) = 32.
+    expect([
+      (await agesOf(whileDead.id)).sourceAge,
+      (await agesOf(afterFinalDeath.id)).sourceAge,
+    ]).toEqual([
+      age("character", 12),
+      { kind: "character", years: 32, ended: true, endDate: "30 ABY" },
+    ]);
+  });
+
   it("ChatGPT fetch lists each relationship from the entity's side with its start and age", async () => {
     await relate(anakin, luke, "Father of", {
       targetLabel: "Son of",

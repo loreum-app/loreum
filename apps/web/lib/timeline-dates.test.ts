@@ -173,7 +173,19 @@ describe("customDateLabel", () => {
   it("writes values below zero by their absolute value with the before-zero labels", () => {
     expect(
       [-19, -0.5, -0.04, 0, 4].map((v) => customDateLabel(v, starWars)),
-    ).toEqual(["19 BBY", "0.5 BBY", "0 ABY", "0 ABY", "4 ABY"]);
+    ).toEqual(["19 BBY", "0.5 BBY", "0 BBY", "0 ABY", "4 ABY"]);
+  });
+
+  it("labels the offsets from zero as year 0 on their own side", () => {
+    expect([-0.01, 0, 0.01].map((v) => customDateLabel(v, starWars))).toEqual([
+      "0 BBY",
+      "0 ABY",
+      "0 ABY",
+    ]);
+    const zeroBefore = { ...starWars, timelineZeroSide: "before" as const };
+    expect([-0.01, 0, 0.01].map((v) => customDateLabel(v, zeroBefore))).toEqual(
+      ["0 BBY", "0 BBY", "0 ABY"],
+    );
   });
 
   it("writes year 0 with the before-zero labels when zero is on the before side", () => {
@@ -187,7 +199,7 @@ describe("customDateLabel", () => {
       "0.5 BBY",
       "0 BBY",
       "0 BBY",
-      "0 BBY",
+      "0 ABY",
       "0.5 ABY",
       "4 ABY",
     ]);

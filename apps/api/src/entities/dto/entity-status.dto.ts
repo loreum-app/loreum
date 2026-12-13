@@ -1,13 +1,17 @@
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsOptional,
   IsString,
   MaxLength,
   MinLength,
+  ValidateNested,
 } from "class-validator";
+import { Type } from "class-transformer";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import type { EntityStatusInput } from "@loreum/types";
-import { MAX_STATUS_LENGTH } from "../entity-statuses";
+import type { EntityStatusesPatch, EntityStatusInput } from "@loreum/types";
+import { MAX_ENTITY_STATUSES, MAX_STATUS_LENGTH } from "../entity-statuses";
 
 /**
  * One status change. The service checks that the event is in the world and
@@ -40,4 +44,62 @@ export class EntityStatusDto implements EntityStatusInput {
   @IsOptional()
   @IsString()
   id?: string;
+}
+
+/** A change to one existing status change; a field left out keeps its value. */
+export class EntityStatusChangeDto {
+  @ApiProperty({ description: "The id of the status change to change" })
+  @IsString()
+  id!: string;
+
+  @ApiPropertyOptional({ example: "Deceased" })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(MAX_STATUS_LENGTH)
+  status?: string;
+
+  @ApiPropertyOptional({ description: "Moves the change to this event" })
+  @IsOptional()
+  @IsString()
+  eventId?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  secret?: boolean;
+}
+
+export class EntityStatusesPatchDto implements EntityStatusesPatch {
+  @ApiPropertyOptional({
+    type: [EntityStatusDto],
+    description: "New status changes, each with an eventId",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_ENTITY_STATUSES)
+  @ValidateNested({ each: true })
+  @Type(() => EntityStatusDto)
+  add?: EntityStatusDto[];
+
+  @ApiPropertyOptional({
+    type: [EntityStatusChangeDto],
+    description: "Changes to existing status changes, each by id",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_ENTITY_STATUSES)
+  @ValidateNested({ each: true })
+  @Type(() => EntityStatusChangeDto)
+  update?: EntityStatusChangeDto[];
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: "Ids of status changes to delete",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_ENTITY_STATUSES)
+  @IsString({ each: true })
+  remove?: string[];
 }

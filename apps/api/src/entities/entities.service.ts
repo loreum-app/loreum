@@ -61,6 +61,7 @@ import {
   withNameViews,
   writeNames,
 } from "./entity-names";
+import { namesFromPatch, statusesFromPatch } from "./entity-patches";
 import {
   entityStatusesInclude,
   loadStatusCalendar,
@@ -1015,17 +1016,36 @@ export class EntitiesService {
       );
     }
 
+    if (dto.names !== undefined && dto.namesPatch !== undefined) {
+      throw new BadRequestException(
+        "Send either names (replaces the list) or namesPatch (changes single names), not both.",
+      );
+    }
+    if (dto.statuses !== undefined && dto.statusesPatch !== undefined) {
+      throw new BadRequestException(
+        "Send either statuses (replaces the list) or statusesPatch (changes single status changes), not both.",
+      );
+    }
+    const nameInputs =
+      dto.namesPatch !== undefined
+        ? namesFromPatch(entity.names, dto.namesPatch)
+        : dto.names;
+    const statusInputs =
+      dto.statusesPatch !== undefined
+        ? statusesFromPatch(entity.statuses, dto.statusesPatch)
+        : dto.statuses;
+
     const mainName = dto.name ?? entity.name;
     const names =
-      dto.names !== undefined
-        ? await prepareNames(tx, projectId, mainName, dto.names)
+      nameInputs !== undefined
+        ? await prepareNames(tx, projectId, mainName, nameInputs)
         : undefined;
     if (dto.name !== undefined && names === undefined) {
       assertMainNameNotAnOtherName(dto.name, entity.names);
     }
     const statuses =
-      dto.statuses !== undefined
-        ? await prepareStatuses(tx, projectId, entity.id, dto.statuses)
+      statusInputs !== undefined
+        ? await prepareStatuses(tx, projectId, entity.id, statusInputs)
         : undefined;
 
     if (dto.name !== undefined) {

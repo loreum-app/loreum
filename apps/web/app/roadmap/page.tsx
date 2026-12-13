@@ -283,6 +283,12 @@ const phases: RoadmapPhase[] = [
         status: "done",
       },
       {
+        title: "Dates and names that change over time",
+        description:
+          "Both sides of year 0, events before the timeline's start, characters who die and return, and edits to single names and statuses.",
+        status: "done",
+      },
+      {
         title: "Relationship map refinements",
         description:
           "A design pass on the 3D relationship map to make it easier to read and navigate.",

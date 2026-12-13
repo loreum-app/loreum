@@ -349,25 +349,44 @@ export function hasBeforeZeroLabels(calendar: ChartCalendar): boolean {
 }
 
 /**
+ * How far from 0 a value sits to be in year 0 on the side of zero that the
+ * calendar's zero side does not name: -0.01 is "0 BBY" in a world whose zero
+ * is labeled "0 ABY". The API uses the same offset (era-calendar.ts).
+ */
+export const YEAR_ZERO_OFFSET = 0.01;
+
+/**
  * Splits a signed value into a distance from zero and a side, so -22 is 22
  * before zero. Zero itself is on the calendar's zero side, as its label is
- * ("0 BBY" or "0 ABY").
+ * ("0 BBY" or "0 ABY"); the offset that reaches year 0 on the other side
+ * reads as a distance of 0.
  */
 export function toSidedValue(
   value: number,
   calendar: ChartCalendar,
 ): SidedValue {
-  if (value < 0) return { magnitude: -value, side: "before" };
-  if (value === 0) {
-    return { magnitude: 0, side: calendar.labels.timelineZeroSide };
-  }
-  return { magnitude: value, side: "after" };
+  const zeroSide = calendar.labels.timelineZeroSide;
+  if (value === 0) return { magnitude: 0, side: zeroSide };
+  const side: ZeroSide = value < 0 ? "before" : "after";
+  const otherZero = side !== zeroSide && Math.abs(value) === YEAR_ZERO_OFFSET;
+  return { magnitude: otherZero ? 0 : Math.abs(value), side };
 }
 
-/** The signed value for a distance from zero and a side; the inverse of `toSidedValue`. */
-export function fromSidedValue({ magnitude, side }: SidedValue): number {
+/**
+ * The signed value for a distance from zero and a side; the inverse of
+ * `toSidedValue`. A distance of 0 on the side the calendar does not put zero
+ * on is the offset from zero that reaches year 0 on that side.
+ */
+export function fromSidedValue(
+  { magnitude, side }: SidedValue,
+  calendar: ChartCalendar,
+): number {
   const distance = Math.abs(magnitude);
-  return side === "before" && distance !== 0 ? -distance : distance;
+  if (distance === 0) {
+    if (side === calendar.labels.timelineZeroSide) return 0;
+    return side === "before" ? -YEAR_ZERO_OFFSET : YEAR_ZERO_OFFSET;
+  }
+  return side === "before" ? -distance : distance;
 }
 
 /**

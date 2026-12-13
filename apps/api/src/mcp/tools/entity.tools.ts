@@ -15,6 +15,7 @@ import { auditContextFromMcp } from "../../audit/audit.types";
 import { relationshipFromSide } from "./entity-relationships";
 import {
   ToolRegistrar,
+  idArg,
   periodBound,
   slugArg,
   textResult,
@@ -167,6 +168,11 @@ const itemFields = z
 const nameBound = (side: "start" | "end") =>
   periodBound(side, "the name holds for");
 
+const secretNameFlag = z
+  .boolean()
+  .optional()
+  .describe("Secret names are never shown or matched on the public wiki");
+
 const namesField = z
   .array(
     z.object({
@@ -177,10 +183,7 @@ const namesField = z
           "An existing name's id from get_entity names. Send it to update that name in place, even when renaming it",
         ),
       name: referenceSafeName("name", MAX_NAME_LENGTH),
-      secret: z
-        .boolean()
-        .optional()
-        .describe("Secret names are never shown or matched on the public wiki"),
+      secret: secretNameFlag,
       start: nameBound("start"),
       end: nameBound("end"),
     }),
@@ -188,7 +191,7 @@ const namesField = z
   .max(MAX_ENTITY_NAMES)
   .optional()
   .describe(
-    "Other names the entity is known by (aliases, titles, former names), in order. [[...]] references, search, and list_entities q find the entity by any of them. A name with a start or end holds for that period: timeline events report it as the entity's displayName when it applies at the event's date (the first applicable name in this order wins). Each name must differ from the main name and from the others, ignoring case; two entities may share a name, which makes [[that name]] ambiguous. On update this replaces the whole list; send [] to remove all, and send the current list back, each name with its id, together with your change to keep the rest.",
+    "Other names the entity is known by (aliases, titles, former names), in order. [[...]] references, search, and list_entities q find the entity by any of them. A name with a start or end holds for that period: timeline events report it as the entity's displayName when it applies at the event's date (the first applicable name in this order wins). Each name must differ from the main name and from the others, ignoring case; two entities may share a name, which makes [[that name]] ambiguous. On update this replaces the whole list; send [] to remove all, and send the current list back, each name with its id, together with your change to keep the rest. To change single names without resending the list, use namesPatch on update_entity instead.",
   );
 
 const statusesField = z
@@ -222,7 +225,90 @@ const statusesField = z
   .max(MAX_ENTITY_STATUSES)
   .optional()
   .describe(
-    "Status changes over the timeline, e.g. Alive at a birth event and Deceased at a death event. Each status takes effect at its event and holds until the entity's next change; changes are ordered by their event's date, so moving an event moves its change, and changes at the same event keep the order sent. Every change needs an event; there are no free dates. Replaces the deprecated character and organization status field. On update this replaces the whole list; send [] to remove all, and send the current list back with your change to keep the rest.",
+    "Status changes over the timeline, e.g. Alive at a birth event and Deceased at a death event. Each status takes effect at its event and holds until the entity's next change; changes are ordered by their event's date, so moving an event moves its change, and changes at the same event keep the order sent. Every change needs an event; there are no free dates. Replaces the deprecated character and organization status field. On update this replaces the whole list; send [] to remove all, and send the current list back with your change to keep the rest. To change single status changes without resending the list, use statusesPatch on update_entity instead.",
+  );
+
+const namesPatchField = z
+  .object({
+    add: z
+      .array(
+        z.object({
+          name: referenceSafeName("name", MAX_NAME_LENGTH),
+          secret: secretNameFlag,
+          start: nameBound("start"),
+          end: nameBound("end"),
+        }),
+      )
+      .max(MAX_ENTITY_NAMES)
+      .optional()
+      .describe("New names, added after the existing ones"),
+    update: z
+      .array(
+        z.object({
+          id: idArg("name, from get_entity names"),
+          name: referenceSafeName("name", MAX_NAME_LENGTH).optional(),
+          secret: secretNameFlag,
+          start: nameBound("start"),
+          end: nameBound("end"),
+        }),
+      )
+      .max(MAX_ENTITY_NAMES)
+      .optional()
+      .describe(
+        "Changes to existing names. A field you leave out keeps its stored value; start or end set to null opens that end of the period",
+      ),
+    remove: z
+      .array(idArg("name, from get_entity names"))
+      .max(MAX_ENTITY_NAMES)
+      .optional()
+      .describe("Ids of names to delete"),
+  })
+  .optional()
+  .describe(
+    "Adds, changes, or removes individual other names and leaves every other name as it is. Use it instead of names, which replaces the whole list; sending both is an error. An id that is not one of this entity's names is an error.",
+  );
+
+const statusesPatchField = z
+  .object({
+    add: z
+      .array(
+        z.object({
+          status: z.string().min(1).max(MAX_STATUS_LENGTH),
+          eventId: z
+            .string()
+            .describe("The timeline event where the status takes effect"),
+          secret: z.boolean().optional(),
+        }),
+      )
+      .max(MAX_ENTITY_STATUSES)
+      .optional()
+      .describe("New status changes, added after the existing ones"),
+    update: z
+      .array(
+        z.object({
+          id: idArg("status change, from get_entity statuses"),
+          status: z.string().min(1).max(MAX_STATUS_LENGTH).optional(),
+          eventId: z
+            .string()
+            .optional()
+            .describe("Moves the change to this event"),
+          secret: z.boolean().optional(),
+        }),
+      )
+      .max(MAX_ENTITY_STATUSES)
+      .optional()
+      .describe(
+        "Changes to existing status changes. A field you leave out keeps its stored value",
+      ),
+    remove: z
+      .array(idArg("status change, from get_entity statuses"))
+      .max(MAX_ENTITY_STATUSES)
+      .optional()
+      .describe("Ids of status changes to delete"),
+  })
+  .optional()
+  .describe(
+    "Adds, changes, or removes individual status changes and leaves every other change as it is. Use it instead of statuses, which replaces the whole list; sending both is an error. An id that is not one of this entity's status changes is an error.",
   );
 
 const contentFields = {
@@ -394,12 +480,14 @@ export function registerEntityTools(
     "update_entity",
     {
       description:
-        "Partially update an entity. Only the fields you pass change; renaming may change the slug (the response includes the current slug). Tags replace the existing tag set when provided.",
+        "Partially update an entity. Only the fields you pass change; renaming may change the slug (the response includes the current slug). Tags replace the existing tag set when provided. To add, change, or remove a single other name or status change, use namesPatch or statusesPatch; names and statuses replace the whole list.",
       references: "Entity",
       input: z.object({
         entitySlug: slugArg("entity"),
         name: z.string().min(1).max(100).optional(),
         ...contentFields,
+        namesPatch: namesPatchField,
+        statusesPatch: statusesPatchField,
       }),
     },
     async ({ entitySlug, ...updates }) => {

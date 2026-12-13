@@ -158,9 +158,10 @@ function formatCustomNumber(value: number): string {
 /**
  * The display label for a custom-calendar value, e.g. "Year 402 AR". When a
  * before-zero label is set, a value below zero is written by its absolute
- * value with those labels instead, e.g. "19 BBY" for -19, and a value that
- * rounds to 0 takes the labels of the calendar's zero side ("0 BBY" or
- * "0 ABY"). The API writes the same labels (era-calendar.ts).
+ * value with those labels instead, e.g. "19 BBY" for -19 and "0 BBY" for
+ * -0.01. A value above zero takes the regular labels, and 0 itself takes the
+ * labels of the calendar's zero side ("0 BBY" or "0 ABY"). The API writes the
+ * same labels (era-calendar.ts).
  */
 export function customDateLabel(
   value: number,
@@ -172,8 +173,7 @@ export function customDateLabel(
     config.timelineBeforeZeroSuffix != null;
   const beforeZero =
     hasBeforeZeroLabels &&
-    (text.startsWith("-") ||
-      (text === "0" && config.timelineZeroSide === "before"));
+    (value < 0 || (value === 0 && config.timelineZeroSide === "before"));
   if (beforeZero) {
     return `${config.timelineBeforeZeroPrefix ?? ""}${text.replace("-", "")}${
       config.timelineBeforeZeroSuffix ?? ""
