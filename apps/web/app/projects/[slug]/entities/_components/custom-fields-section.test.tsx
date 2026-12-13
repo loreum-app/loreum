@@ -73,7 +73,9 @@ describe("CustomFieldsSection", () => {
             { key: "model", label: "Model", type: "text", kind: "Droid" },
             { key: "number", label: "Number", type: "text", kind: "Clone" },
           ]) as typeof api);
-    const onKindChange = vi.fn(async (_kind: string | null) => {});
+    const onKindChange = vi.fn<(kind: string | null) => Promise<void>>(
+      async () => {},
+    );
 
     await act(async () => {
       render(
