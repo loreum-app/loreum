@@ -93,6 +93,33 @@ export default async function LoreArticlePage({ params }: Props) {
             <TagList tags={tags} />
           </div>
         )}
+        {(article.timelineEvent || article.era) && (
+          <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
+            {article.timelineEvent && (
+              <span>
+                About{" "}
+                <Link
+                  href={`${base}/timeline#event-${article.timelineEvent.id}`}
+                  className="text-foreground underline decoration-signal/60 underline-offset-[3px]"
+                >
+                  {article.timelineEvent.name}
+                </Link>{" "}
+                ({article.timelineEvent.date})
+              </span>
+            )}
+            {article.era && (
+              <span>
+                In the era{" "}
+                <Link
+                  href={`${base}/timeline#era-${article.era.slug}`}
+                  className="text-foreground underline decoration-signal/60 underline-offset-[3px]"
+                >
+                  {article.era.name}
+                </Link>
+              </span>
+            )}
+          </p>
+        )}
       </WikiPageHeader>
 
       <div className="flex flex-col gap-8 pt-8 md:flex-row-reverse md:items-start">

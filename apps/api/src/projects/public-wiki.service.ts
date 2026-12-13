@@ -578,6 +578,8 @@ export class PublicWikiService {
         updatedAt: true,
         parentArticleId: true,
         parentArticle: { select: { title: true, slug: true } },
+        timelineEvent: { select: { id: true, name: true, date: true } },
+        era: { select: { id: true, name: true, slug: true } },
         childArticles: {
           orderBy: { title: "asc" },
           select: {

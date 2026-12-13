@@ -603,6 +603,7 @@ model Era {
 
   project        Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
   timelineEvents TimelineEvent[]
+  loreArticles   LoreArticle[]
 
   @@unique([projectId, slug])
   @@index([projectId, sortOrder])
@@ -630,8 +631,9 @@ model TimelineEvent {
   project    Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
   era        Era?                  @relation(fields: [eraId], references: [id], onDelete: SetNull)
   entities   TimelineEventEntity[]
-  scenes     Scene[]
-  plotPoints PlotPoint[]
+  scenes       Scene[]
+  plotPoints   PlotPoint[]
+  loreArticles LoreArticle[]
 
   // Entity names whose period starts or ends at this event
   nameStarts    EntityName[]   @relation("EntityNameStart")
@@ -672,6 +674,10 @@ model LoreArticle {
   parentArticleId String?
   /// Infobox facts shown beside the article: [{ "label": string, "value": string }].
   infobox         Json?
+  /// The timeline event the article is about; the timeline lists it there.
+  timelineEventId String?
+  /// The era the article is about; the timeline lists it with the era.
+  eraId           String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -681,6 +687,8 @@ model LoreArticle {
   parentArticle LoreArticle?        @relation("LoreArticleHierarchy", fields: [parentArticleId], references: [id], onDelete: SetNull)
   childArticles LoreArticle[]       @relation("LoreArticleHierarchy")
   entities      LoreArticleEntity[]
+  timelineEvent TimelineEvent?      @relation(fields: [timelineEventId], references: [id], onDelete: SetNull)
+  era           Era?                @relation(fields: [eraId], references: [id], onDelete: SetNull)
 
   loreArticleTags LoreArticleTag[]
 
@@ -689,6 +697,8 @@ model LoreArticle {
   @@unique([projectId, slug])
   @@index([categoryId])
   @@index([parentArticleId])
+  @@index([timelineEventId])
+  @@index([eraId])
   @@map("lore_articles")
 }
 

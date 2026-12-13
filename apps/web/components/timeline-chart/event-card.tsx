@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { ChevronLeft, ChevronRight, Trash2, X } from "lucide-react";
 import type { Era, Significance, TimelineEvent } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
@@ -206,6 +207,34 @@ function StatusChanges({ event }: { event: TimelineEvent }) {
   );
 }
 
+/** Lore articles about the event, each linking to its article. */
+function LoreArticles({
+  event,
+  projectSlug,
+}: {
+  event: TimelineEvent;
+  projectSlug: string;
+}) {
+  if (!event.loreArticles?.length) return null;
+  return (
+    <div>
+      <p className="eyebrow mb-1.5 text-muted-foreground">Lore</p>
+      <ul className="space-y-0.5 text-sm">
+        {event.loreArticles.map((article) => (
+          <li key={article.id}>
+            <Link
+              href={`/projects/${projectSlug}/lore/${article.slug}`}
+              className="hover:underline"
+            >
+              {article.title}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** The event as text, with any actions (Edit, Delete) beside its name. */
 function EventDetails({
   event,
@@ -264,6 +293,7 @@ function EventDetails({
         )}
         <EntityChips event={event} />
         <StatusChanges event={event} />
+        <LoreArticles event={event} projectSlug={projectSlug} />
       </div>
     </>
   );

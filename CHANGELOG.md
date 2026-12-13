@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A lore article can be about a timeline event or era, and the timeline lists it there.
+
 ## [0.9.1] - 2026-12-09
 
 The landing and sign-in pages have new hero art.

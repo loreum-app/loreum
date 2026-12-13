@@ -69,6 +69,11 @@ export class ErasService {
       orderBy: { sortOrder: "asc" },
       include: {
         _count: { select: { timelineEvents: true } },
+        // Lore articles about the era, listed with it on the timeline.
+        loreArticles: {
+          orderBy: { title: "asc" as const },
+          select: { id: true, title: true, slug: true },
+        },
       },
     });
   }

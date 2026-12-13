@@ -232,6 +232,36 @@ export default function LoreArticlePage() {
                       },
                     ]
                   : []),
+                ...(article.timelineEvent
+                  ? [
+                      {
+                        label: "About the event",
+                        value: (
+                          <Link
+                            href={`${base}/timeline`}
+                            className="hover:underline"
+                          >
+                            {article.timelineEvent.name}
+                          </Link>
+                        ),
+                      },
+                    ]
+                  : []),
+                ...(article.era
+                  ? [
+                      {
+                        label: "About the era",
+                        value: (
+                          <Link
+                            href={`${base}/timeline`}
+                            className="hover:underline"
+                          >
+                            {article.era.name}
+                          </Link>
+                        ),
+                      },
+                    ]
+                  : []),
                 {
                   label: "Last edited",
                   value: (
