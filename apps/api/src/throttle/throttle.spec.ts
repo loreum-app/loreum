@@ -1,13 +1,18 @@
-import { randomUUID } from "crypto";
+import { createHash, randomBytes, randomUUID } from "crypto";
 import { ConfigService } from "@nestjs/config";
 import { INestApplication } from "@nestjs/common";
 import request from "supertest";
+import { TestingModule } from "@nestjs/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AppConfig } from "../config/app.config";
-import { trackerOf } from "../common/utils/tracker";
+import { PrismaService } from "../prisma/prisma.service";
 import { MetricsService } from "../observability/metrics.service";
 import { SharedRedis } from "../redis/shared-redis";
-import { createTestApp } from "../test/helpers";
+import {
+  cleanDatabase,
+  createAuthenticatedUser,
+  createTestApp,
+} from "../test/helpers";
 import { RedisThrottlerStorage } from "./redis-throttler-storage";
 
 const redisUrl = () => process.env.REDIS_URL ?? "redis://localhost:6379";
@@ -103,35 +108,70 @@ describe("RedisThrottlerStorage", () => {
 
 describe("Rate limiting (integration)", () => {
   let app: INestApplication;
+  let prisma: PrismaService;
+  let module: TestingModule;
+  let projectId: string;
+  let userId: string;
   const throttleSetting = process.env.THROTTLE_DISABLED;
 
   beforeAll(async () => {
-    ({ app } = await createTestApp());
+    ({ app, prisma, module } = await createTestApp());
+    await cleanDatabase(prisma);
+    const auth = await createAuthenticatedUser(prisma, module);
+    userId = auth.user.id;
+    projectId = (
+      await prisma.project.create({
+        data: { name: "Limit World", slug: "limit-world", ownerId: userId },
+      })
+    ).id;
     process.env.THROTTLE_DISABLED = "false";
   });
 
   afterAll(async () => {
     process.env.THROTTLE_DISABLED = throttleSetting;
+    await cleanDatabase(prisma);
     await app.close();
   });
 
-  it("refuses a credential that exceeds the per-second limit with Retry-After, and counts the refusals", async () => {
-    const authorization = `Bearer lrm_${randomUUID()}`;
+  async function apiKey(): Promise<{ authorization: string; tracker: string }> {
+    const raw = `lrm_${randomBytes(24).toString("hex")}`;
+    const hash = createHash("sha256").update(raw).digest("hex");
+    await prisma.apiKey.create({
+      data: {
+        projectId,
+        userId,
+        name: "Key",
+        keyHash: hash,
+        permissions: "READ_ONLY",
+      },
+    });
+    return {
+      authorization: `Bearer ${raw}`,
+      tracker: `bearer:${hash.slice(0, 32)}`,
+    };
+  }
 
-    const statuses = await Promise.all(
-      Array.from({ length: 30 }, () =>
+  function burst(count: number, authorization: () => string) {
+    return Promise.all(
+      Array.from({ length: count }, () =>
         request(app.getHttpServer())
           .get("/v1/health")
-          .set("Authorization", authorization)
+          .set("Authorization", authorization())
           .then((res) => ({
             status: res.status,
             retryAfter: res.headers["retry-after"],
           })),
       ),
     );
+  }
 
-    const allowed = statuses.filter((r) => r.status === 200).length;
-    const refused = statuses.filter((r) => r.status === 429);
+  it("refuses a credential that exceeds the per-second limit with Retry-After, and counts the refusals", async () => {
+    const { authorization, tracker } = await apiKey();
+
+    const results = await burst(30, () => authorization);
+
+    const allowed = results.filter((r) => r.status === 200).length;
+    const refused = results.filter((r) => r.status === 429);
     // 10 a second; a window boundary during the burst can allow up to 10 more.
     expect(allowed).toBeGreaterThanOrEqual(10);
     expect(allowed).toBeLessThanOrEqual(20);
@@ -145,7 +185,6 @@ describe("Rate limiting (integration)", () => {
     });
     expect(counted?.value).toBeGreaterThanOrEqual(refused.length);
 
-    const tracker = trackerOf({ headers: { authorization }, ip: "::1" });
     const redis = app.get(SharedRedis);
     const keys = await redis.keys(`abuse:throttled:${tracker}:*`);
     const recorded = await Promise.all(keys.map((key) => redis.get(key)));
@@ -155,19 +194,26 @@ describe("Rate limiting (integration)", () => {
   });
 
   it("limits each credential separately", async () => {
-    const noisy = `Bearer lrm_${randomUUID()}`;
-    await Promise.all(
-      Array.from({ length: 30 }, () =>
-        request(app.getHttpServer())
-          .get("/v1/health")
-          .set("Authorization", noisy),
-      ),
-    );
+    const noisy = await apiKey();
+    const quiet = await apiKey();
+    await burst(30, () => noisy.authorization);
 
-    const quiet = await request(app.getHttpServer())
+    const res = await request(app.getHttpServer())
       .get("/v1/health")
-      .set("Authorization", `Bearer lrm_${randomUUID()}`);
+      .set("Authorization", quiet.authorization);
 
-    expect(quiet.status).toBe(200);
+    expect(res.status).toBe(200);
+  });
+
+  it("throttles one IP that sends a different invalid bearer token with every request", async () => {
+    const results = await burst(30, () => `Bearer lrm_${randomUUID()}`);
+
+    // 10 a second from the one IP; a window boundary can allow 10 more.
+    expect(results.filter((r) => r.status === 200).length).toBeLessThanOrEqual(
+      20,
+    );
+    expect(
+      results.filter((r) => r.status === 429).length,
+    ).toBeGreaterThanOrEqual(10);
   });
 });

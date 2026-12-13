@@ -1,5 +1,6 @@
-import { Module } from "@nestjs/common";
+import { Global, Module } from "@nestjs/common";
 import { ThrottlerModule } from "@nestjs/throttler";
+import { ClientIdentity } from "./client-identity";
 import { RedisThrottlerStorage } from "./redis-throttler-storage";
 import { DEFAULT_THROTTLERS } from "./throttle-tiers";
 
@@ -9,7 +10,10 @@ import { DEFAULT_THROTTLERS } from "./throttle-tiers";
 })
 class ThrottleStorageModule {}
 
+@Global()
 @Module({
+  providers: [ClientIdentity],
+  exports: [ClientIdentity],
   imports: [
     ThrottlerModule.forRootAsync({
       imports: [ThrottleStorageModule],

@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { randomBytes, randomUUID } from "crypto";
 import { INestApplication } from "@nestjs/common";
 import request from "supertest";
 import {
@@ -11,7 +11,6 @@ import {
   it,
   vi,
 } from "vitest";
-import { trackerOf } from "../common/utils/tracker";
 import { createTestApp } from "../test/helpers";
 import { AbuseMonitor } from "./abuse-monitor";
 
@@ -110,8 +109,7 @@ describe("Observability (integration)", () => {
       process.env.ABUSE_THROTTLED_PER_5_MIN = "3";
       process.env.ALERT_WEBHOOK_URL = "https://alerts.example.test/hook";
       const webhook = stubWebhook();
-      const authorization = `Bearer lrm_${randomUUID()}`;
-      const tracker = trackerOf({ headers: { authorization }, ip: "::1" });
+      const tracker = `bearer:${randomBytes(16).toString("hex")}`;
       const monitor = app.get(AbuseMonitor);
 
       for (let i = 0; i < 6; i++) await monitor.record("throttled", tracker);

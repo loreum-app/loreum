@@ -1,21 +1,21 @@
-import * as crypto from "crypto";
 import type { Request } from "express";
-import { extractBearerToken } from "./bearer";
+
+export type RequestWithTracker = Request & { clientTracker?: string };
+
+/** The client's address as a tracker. */
+export function ipTracker(req: Pick<Request, "ip">): string {
+  return req.ip ?? "unknown";
+}
 
 /**
- * Who a request counts against. Bearer-authenticated traffic (MCP clients,
- * API keys) is one bucket per credential; everything else is one bucket per
- * client IP. The credential is stored only as a hash.
+ * Who a request counts against, as decided by the rate limiter (see
+ * ClientIdentity): a verified credential, or the client's IP. Requests the
+ * limiter did not see count against the IP.
  */
-export function trackerOf(req: Pick<Request, "headers" | "ip">): string {
-  const token = extractBearerToken(req.headers.authorization);
-  if (token) {
-    return (
-      "bearer:" +
-      crypto.createHash("sha256").update(token).digest("hex").slice(0, 32)
-    );
-  }
-  return req.ip ?? "unknown";
+export function trackerOf(
+  req: Pick<RequestWithTracker, "ip" | "clientTracker">,
+): string {
+  return req.clientTracker ?? ipTracker(req);
 }
 
 /** A tracker short enough to log and alert on; never reveals a credential. */

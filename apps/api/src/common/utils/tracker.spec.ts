@@ -1,45 +1,35 @@
 import { describe, expect, it } from "vitest";
-import { describeTracker, trackerOf } from "./tracker";
+import { describeTracker, ipTracker, trackerOf } from "./tracker";
 
-const request = (
-  authorization: string | undefined,
-  ip: string | undefined,
-) => ({
-  headers: { authorization },
-  ip,
+describe("ipTracker", () => {
+  it("is the client's address", () => {
+    expect(ipTracker({ ip: "203.0.113.1" })).toBe("203.0.113.1");
+  });
+
+  it("falls back to one shared bucket when the address is unknown", () => {
+    expect(ipTracker({ ip: undefined })).toBe("unknown");
+  });
 });
 
 describe("trackerOf", () => {
-  it("counts bearer traffic per credential, whatever IP it comes from", () => {
-    const first = trackerOf(request("Bearer lrm_secret-key", "203.0.113.1"));
-    const second = trackerOf(request("bearer lrm_secret-key", "198.51.100.7"));
-
-    expect(first).toMatch(/^bearer:[0-9a-f]{32}$/);
-    expect(second).toBe(first);
+  it("is the tracker the rate limiter chose for the request", () => {
+    expect(
+      trackerOf({ ip: "203.0.113.1", clientTracker: "bearer:abcdef" }),
+    ).toBe("bearer:abcdef");
   });
 
-  it("keeps different credentials apart", () => {
-    expect(trackerOf(request("Bearer lrm_a", "203.0.113.1"))).not.toBe(
-      trackerOf(request("Bearer lrm_b", "203.0.113.1")),
-    );
-  });
-
-  it("counts requests without a credential per IP", () => {
-    expect(trackerOf(request(undefined, "203.0.113.1"))).toBe("203.0.113.1");
-  });
-
-  it("falls back to one shared bucket when the IP is unknown", () => {
-    expect(trackerOf(request(undefined, undefined))).toBe("unknown");
+  it("is the client's address for a request the rate limiter did not see", () => {
+    expect(trackerOf({ ip: "203.0.113.1" })).toBe("203.0.113.1");
   });
 });
 
 describe("describeTracker", () => {
   it("shortens a credential tracker so a log line cannot be used to look the hash up", () => {
-    const tracker = trackerOf(request("Bearer lrm_secret-key", "203.0.113.1"));
+    const tracker = `bearer:${"a1b2c3d4".repeat(4)}`;
 
     const shown = describeTracker(tracker);
 
-    expect(shown).toBe(tracker.slice(0, 15));
+    expect(shown).toBe("bearer:a1b2c3d4");
     expect(shown).toHaveLength(15);
   });
 

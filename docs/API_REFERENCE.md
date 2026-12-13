@@ -1215,13 +1215,13 @@ Resource: `loreum://project/overview` (same payload as `get_project`).
 
 ### Rate limiting
 
-Requests are rate limited per credential (hash of the bearer token) rather than per IP, so many users behind one hosted assistant's egress range do not throttle each other.
+Requests with a valid credential are rate limited per credential rather than per IP, so many users behind one hosted assistant's egress range do not throttle each other. See Rate limits and fair use.
 
 ---
 
 ## Rate limits and fair use
 
-Requests are counted per credential (a hash of the bearer token, for API keys and MCP clients) and per client IP for everything else. The counters are shared by every API process. Going over any one window answers `429 Too Many Requests` with a `Retry-After` header in seconds; wait that long before retrying.
+A valid API key or OAuth access token is counted on its own, so many users behind one hosted assistant do not throttle each other. Everything else is counted per client IP, including a bearer token that is unknown, expired, or revoked: sending a different made-up token with each request does not escape the IP limit. The counters are shared by every API process. Going over any one window answers `429 Too Many Requests` with a `Retry-After` header in seconds; wait that long before retrying.
 
 | Route class     | Per second | Per 10 seconds | Per minute |
 | --------------- | ---------- | -------------- | ---------- |

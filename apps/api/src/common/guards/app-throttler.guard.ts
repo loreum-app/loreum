@@ -10,14 +10,16 @@ import type { ThrottlerLimitDetail } from "@nestjs/throttler/dist/throttler.guar
 import { Request, Response } from "express";
 import { AbuseMonitor } from "../../observability/abuse-monitor";
 import { MetricsService } from "../../observability/metrics.service";
+import { ClientIdentity } from "../../throttle/client-identity";
 import { trackerOf } from "../utils/tracker";
 
 /**
- * Global rate limiter. Bearer-authenticated traffic (MCP clients, API keys)
- * is bucketed per credential instead of per IP: hosted assistants such as
- * claude.ai fan many users out of a small egress range, so per-IP limits would
- * throttle unrelated users together. Browser traffic keeps the IP bucket.
- * Every refusal is counted for the abuse monitor.
+ * Global rate limiter. A verified credential (API key or OAuth token, see
+ * ClientIdentity) gets its own bucket instead of the IP's: hosted assistants
+ * such as claude.ai fan many users out of a small egress range, so per-IP
+ * limits would throttle unrelated users together. Everything else, including
+ * unverified tokens, counts against the IP. Every refusal is counted for the
+ * abuse monitor.
  */
 @Injectable()
 export class AppThrottlerGuard extends ThrottlerGuard {
@@ -27,6 +29,7 @@ export class AppThrottlerGuard extends ThrottlerGuard {
     reflector: Reflector,
     private readonly abuse: AbuseMonitor,
     private readonly metrics: MetricsService,
+    private readonly identity: ClientIdentity,
   ) {
     super(options, storageService, reflector);
   }
@@ -37,7 +40,7 @@ export class AppThrottlerGuard extends ThrottlerGuard {
   }
 
   protected async getTracker(req: Request): Promise<string> {
-    return trackerOf(req);
+    return this.identity.trackerOf(req);
   }
 
   protected async throwThrottlingException(

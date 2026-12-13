@@ -382,7 +382,12 @@ browser request counts against one bucket. Set `TRUST_PROXY` to the number of
 proxies between clients and the API (for example `1`), or to addresses such
 as `loopback`, then restart. Failed and slow requests are logged with
 `ip=`; it must show a client's address, not the proxy's. Requests with a
-bearer token are counted per credential and are not affected.
+valid credential are counted per credential and are not affected. The API
+checks a bearer token against the API key and OAuth token tables to decide
+which bucket it belongs in, and remembers the answer for a minute, so a key
+revoked in the last minute can keep its own bucket until then. An IP that
+sends more than 20 unknown tokens in a minute gets no further lookups that
+minute; all of its requests count against the IP.
 
 **Metrics.** Set `METRICS_TOKEN` to turn on `GET /v1/metrics`, which
 Prometheus can scrape with `authorization: { credentials: <token> }`.
