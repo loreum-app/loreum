@@ -16,9 +16,7 @@ import {
 } from "../references/name-rules";
 import {
   calendarLabels,
-  eventExtent,
   timelineMode,
-  type EventDates,
   type TimelineMode,
 } from "../timeline/era-calendar";
 import {
