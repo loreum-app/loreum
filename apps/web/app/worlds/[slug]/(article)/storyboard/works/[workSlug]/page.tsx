@@ -134,9 +134,12 @@ export default async function WorkPage({ params }: Props) {
                         {scene.title ?? `Scene ${scene.sequenceNumber}`}
                       </h3>
                       {scene.description && (
-                        <p className="mt-2 max-w-3xl leading-relaxed text-muted-foreground">
+                        <RichText
+                          worldSlug={slug}
+                          className="mt-2 max-w-3xl leading-relaxed text-muted-foreground"
+                        >
                           {scene.description}
-                        </p>
+                        </RichText>
                       )}
                       <dl className="mt-3 grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[auto_1fr]">
                         {pov.length > 0 && (

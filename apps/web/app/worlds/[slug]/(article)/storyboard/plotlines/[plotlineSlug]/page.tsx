@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { RichText } from "@/components/wiki/rich-text";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { WikiOverview, WikiPlotlineArticle } from "@loreum/types";
@@ -95,9 +96,12 @@ export default async function PlotlinePage({ params }: Props) {
                     </p>
                   )}
                   {point.description && (
-                    <p className="mt-2 max-w-3xl leading-relaxed text-muted-foreground">
+                    <RichText
+                      worldSlug={slug}
+                      className="mt-2 max-w-3xl leading-relaxed text-muted-foreground"
+                    >
                       {point.description}
-                    </p>
+                    </RichText>
                   )}
                   {point.entities.length > 0 && (
                     <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-sm">

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Links to other records in event, era, scene, and plot point descriptions work on the public wiki instead of showing as raw brackets.
+
 ## [0.9.1] - 2026-12-09
 
 The landing and sign-in pages have new hero art.

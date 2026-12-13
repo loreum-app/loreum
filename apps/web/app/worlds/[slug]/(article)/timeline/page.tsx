@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { RichText } from "@/components/wiki/rich-text";
 import { notFound } from "next/navigation";
 import type { WikiEra, WikiOverview, WikiTimelineEvent } from "@loreum/types";
 import { cn } from "@/lib/utils";
@@ -102,9 +103,12 @@ export default async function TimelinePage({ params }: Props) {
             meta={`${section.range}${section.events.length}`}
           >
             {section.description && (
-              <p className="-mt-2 mb-5 max-w-3xl text-sm text-muted-foreground">
+              <RichText
+                worldSlug={slug}
+                className="-mt-2 mb-5 max-w-3xl text-sm text-muted-foreground"
+              >
                 {section.description}
-              </p>
+              </RichText>
             )}
             <ol
               className="relative space-y-6 border-l pl-6"
@@ -144,9 +148,12 @@ export default async function TimelinePage({ params }: Props) {
                       {event.name}
                     </h3>
                     {event.description && (
-                      <p className="mt-1 max-w-3xl text-sm leading-relaxed text-muted-foreground">
+                      <RichText
+                        worldSlug={slug}
+                        className="mt-1 max-w-3xl text-sm leading-relaxed text-muted-foreground"
+                      >
                         {event.description}
-                      </p>
+                      </RichText>
                     )}
                     {event.entities.length > 0 && (
                       <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm">
