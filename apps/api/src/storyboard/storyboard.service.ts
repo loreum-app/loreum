@@ -31,6 +31,8 @@ import { UpdateChapterDto } from "./dto/update-chapter.dto";
 import { UpdateSceneDto } from "./dto/update-scene.dto";
 import type { SceneDraftStatus } from "./dto/scene-draft-status";
 import { assertCompleteOrder } from "./reorder";
+import { resolveTargets } from "../references/reference-index";
+import type { SceneCastSuggestion } from "@loreum/types";
 
 /** Hex SHA-256 of a scene's content, as clients send it in baseContentHash. */
 export function contentHash(content: string | null): string {
@@ -1097,9 +1099,54 @@ export class StoryboardService {
     return {
       ...scene,
       contentHash: contentHash(scene.content),
+      castSuggestions: await this.castSuggestions(
+        projectId,
+        id,
+        scene.characters,
+      ),
       previousScene: order[at - 1] ?? null,
       nextScene: order[at + 1] ?? null,
     };
+  }
+
+  /**
+   * The characters and items that a scene's text links to with [[...]] but
+   * that are not in its cast, in the order the text first names them. The
+   * cast is never changed from here: the author or client adds them.
+   */
+  private async castSuggestions(
+    projectId: string,
+    sceneId: string,
+    cast: { entityId: string }[],
+  ): Promise<SceneCastSuggestion[]> {
+    const references = await this.prisma.contentReference.findMany({
+      where: { sourceModel: "Scene", sourceId: sceneId },
+      select: { target: true, field: true, position: true },
+    });
+    if (!references.length) return [];
+    // The outline comes before the prose, then each field in text order.
+    const fieldRank = (field: string) =>
+      ["description", "content"].indexOf(field) + 1 || 3;
+    references.sort(
+      (a, b) =>
+        fieldRank(a.field) - fieldRank(b.field) || a.position - b.position,
+    );
+    const targets = [...new Set(references.map((r) => r.target))];
+    const resolved = await resolveTargets(this.prisma, projectId, targets, {
+      includeSecretNames: true,
+    });
+    const skip = new Set(cast.map((c) => c.entityId));
+    const suggestions: SceneCastSuggestion[] = [];
+    for (const target of targets) {
+      const resolution = resolved.get(target);
+      if (resolution?.status !== "resolved") continue;
+      const { model, id, name, slug, kind } = resolution.target;
+      if (model !== "Entity" || slug === null || skip.has(id)) continue;
+      if (kind !== "CHARACTER" && kind !== "ITEM") continue;
+      skip.add(id);
+      suggestions.push({ id, name, slug, type: kind });
+    }
+    return suggestions;
   }
 
   /** A chapter's scenes in order, without their manuscript prose. */

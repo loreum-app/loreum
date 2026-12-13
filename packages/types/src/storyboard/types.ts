@@ -90,6 +90,14 @@ export interface SceneCharacterRef {
   entity: { id: string; name: string; slug: string };
 }
 
+/** A character or item a scene's text links to that is not in its cast. */
+export interface SceneCastSuggestion {
+  id: string;
+  name: string;
+  slug: string;
+  type: "CHARACTER" | "ITEM";
+}
+
 export interface Scene {
   id: string;
   chapterId: string;
@@ -110,6 +118,8 @@ export interface Scene {
   plotline?: PlotlineSummary | null;
   characters?: SceneCharacterRef[];
   location?: { id: string; name: string; slug: string } | null;
+  /** Only on a single scene read: see SceneCastSuggestion. */
+  castSuggestions?: SceneCastSuggestion[];
 }
 
 export interface SceneSummary {

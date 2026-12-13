@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Scenes suggest characters and items mentioned in their text, with a button to add each to the cast.
+- Scenes created or updated over MCP can set the cast.
+
 ## [0.9.1] - 2026-12-09
 
 The landing and sign-in pages have new hero art.

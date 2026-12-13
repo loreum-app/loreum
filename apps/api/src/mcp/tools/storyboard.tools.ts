@@ -28,6 +28,14 @@ const draftStatusArg = z
     "How far the scene's prose has come: outline, drafting, revising, or final",
   );
 
+const castSlugs = z
+  .array(z.string().min(1))
+  .max(200)
+  .optional()
+  .describe(
+    "Slugs of the other characters on screen (not the POV character; items such as droids are fine). On update this replaces the scene's non-POV cast; send [] to clear it.",
+  );
+
 const WORK_STATUS = [
   "concept",
   "outlining",
@@ -98,7 +106,7 @@ export function registerStoryboardTools(
     {
       title: "Read a scene's manuscript",
       description:
-        "The prose of one scene (Markdown), a page at a time. A page ends at a paragraph or word break near maxCharacters; while the result has a nextOffset, call again with offset=nextOffset for the rest (the last page has none). Also returns the previous and next scene ids in the work's reading order, so a whole work can be read scene by scene.",
+        "The prose of one scene (Markdown), a page at a time. A page ends at a paragraph or word break near maxCharacters; while the result has a nextOffset, call again with offset=nextOffset for the rest (the last page has none). Also returns the previous and next scene ids in the work's reading order, so a whole work can be read scene by scene, and castSuggestions: characters and items the scene's text links to with [[...]] that are not in its cast yet, which update_scene can add with characterSlugs.",
       access: "read",
       input: z.object({
         sceneId: idArg("scene (from list_scenes)"),
@@ -140,6 +148,7 @@ export function registerStoryboardTools(
         offset: page.offset,
         text: page.text,
         nextOffset: page.nextOffset,
+        castSuggestions: scene.castSuggestions,
         previousSceneId: scene.previousScene?.id ?? null,
         nextSceneId: scene.nextScene?.id ?? null,
       };
@@ -479,6 +488,7 @@ export function registerStoryboardTools(
           .string()
           .optional()
           .describe("Slug of the point-of-view character"),
+        characterSlugs: castSlugs,
         locationSlug: z.string().optional(),
         timelineEventId: z.string().optional(),
       }),
@@ -516,6 +526,7 @@ export function registerStoryboardTools(
         draftStatus: draftStatusArg.optional(),
         plotlineSlug: z.string().nullable().optional(),
         povCharacterSlug: z.string().nullable().optional(),
+        characterSlugs: castSlugs,
         locationSlug: z.string().nullable().optional(),
         timelineEventId: z.string().nullable().optional(),
       }),

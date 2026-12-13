@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Editor } from "@tiptap/core";
 import type { Project } from "@loreum/types";
@@ -130,5 +130,49 @@ describe("writing a scene", () => {
 
     expect(readDraft("scene-1")).toBeNull();
     expect(window.localStorage.length).toBe(0);
+  });
+});
+
+describe("cast suggestions", () => {
+  it("adds a character mentioned in the text to the cast without losing unsaved text", async () => {
+    const mira = { id: "e1", name: "Mira", slug: "mira", type: "CHARACTER" };
+    vi.mocked(api).mockImplementation(((
+      url: string,
+      init?: { method?: string },
+    ) => {
+      if (init?.method === "PATCH") {
+        return Promise.resolve({
+          characters: [
+            {
+              entityId: "e1",
+              role: null,
+              isPov: false,
+              entity: mira,
+            },
+          ],
+        });
+      }
+      return Promise.resolve(
+        url === "/projects/reach/storyboard/scenes/scene-1"
+          ? { ...scene, castSuggestions: [mira] }
+          : {},
+      );
+    }) as typeof api);
+    const editor = await renderManuscript();
+    act(() => {
+      editor.commands.setContent("Unsaved words.");
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Add Mira" }));
+    });
+
+    expect(api).toHaveBeenCalledWith(
+      "/projects/reach/storyboard/scenes/scene-1",
+      { method: "PATCH", body: JSON.stringify({ characterSlugs: ["mira"] }) },
+    );
+    expect(screen.queryByRole("button", { name: "Add Mira" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Mira" })).toBeTruthy();
+    expect(editor.getText()).toBe("Unsaved words.");
   });
 });

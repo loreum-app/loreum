@@ -162,6 +162,12 @@ const phases: RoadmapPhase[] = [
           "Write each scene in a focused view with word counts and draft status, and read a work or chapter as one manuscript.",
         status: "done",
       },
+      {
+        title: "Scene cast from the text",
+        description:
+          "Scenes list the characters and items their text mentions, with a button to add each to the cast.",
+        status: "done",
+      },
     ],
   },
   {

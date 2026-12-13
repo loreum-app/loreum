@@ -897,6 +897,8 @@ Create or update the style guide. Idempotent - creates if it doesn't exist, upda
 
 Same fields, all optional. Nullable fields accept `null` to clear.
 
+`characterSlugs` (also accepted by the MCP `create_scene` and `update_scene` tools) sets the cast besides the POV; on update it replaces that cast. A single-scene `GET` adds `castSuggestions`: the characters and items linked with `[[...]]` in the scene's description or prose that are not in the cast yet, each as `{ id, name, slug, type }`.
+
 ##### `DELETE /projects/:projectSlug/storyboard/points/:id` - Built
 
 **Response:** 204 No Content
