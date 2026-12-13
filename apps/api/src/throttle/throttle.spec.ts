@@ -217,7 +217,7 @@ describe("Rate limiting (integration)", () => {
     ).toBeGreaterThanOrEqual(10);
   });
 
-  it("keeps serving a valid key from an IP whose bucket is exhausted by invalid tokens", async () => {
+  it("keeps serving an already verified key from an IP whose bucket is exhausted by invalid tokens", async () => {
     const valid = await apiKey();
     const ip = "198.51.100.77";
     const send = (authorization: string) =>
@@ -227,6 +227,7 @@ describe("Rate limiting (integration)", () => {
         .set("Authorization", authorization);
     await app.getHttpAdapter().getInstance().set("trust proxy", true);
     try {
+      expect((await send(valid.authorization)).status).toBe(200);
       await Promise.all(
         Array.from({ length: 40 }, () => send(`Bearer lrm_${randomUUID()}`)),
       );

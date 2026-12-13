@@ -11,6 +11,11 @@ const OAUTH_ACCESS_PREFIX = "lrma_";
 const VERIFIED_TTL_MS = 60_000;
 const UNVERIFIED_TTL_MS = 30_000;
 const MAX_VERIFIED_TOKENS = 10_000;
+// Database lookups one IP may cause: a bucket that holds a few and refills
+// steadily. Bounds the query load a flood of made-up tokens can create.
+const LOOKUP_BURST = 5;
+const LOOKUP_REFILL_PER_SECOND = 2;
+const MAX_TRACKED_IPS = 10_000;
 // Smaller than the verified cache: a flood of made-up tokens fills this one
 // and cannot push verified credentials out of the other.
 const MAX_UNVERIFIED_TOKENS = 2_000;
@@ -24,11 +29,14 @@ const MAX_UNVERIFIED_TOKENS = 2_000;
  * unknown, malformed, expired, or revoked, counts against the client's IP:
  * a client cannot get a fresh bucket by changing the token it sends.
  *
- * Tokens are checked whatever the IP has sent before, so one client sending
- * made-up tokens does not move the valid credentials behind the same IP (a
- * hosted assistant's egress address, for example) into the IP's bucket. The
- * made-up tokens themselves count against the IP's bucket, which is what
- * throttles them.
+ * Verified tokens are served from a cache and cost nothing, so one client
+ * sending made-up tokens does not move the valid credentials behind the same
+ * IP (a hosted assistant's egress address, for example) into the IP's bucket.
+ * A token that is not cached needs a database lookup, and each IP may cause
+ * only a few lookups a second. While an IP is over that rate its uncached
+ * tokens count against the IP's bucket for that request, and are looked up
+ * again once the rate allows. A new user behind a flooded address can
+ * therefore wait about a second for their own bucket.
  *
  * Only the choice of bucket is decided here; authentication still happens in
  * the route's own guard. Results are cached, so a revoked key keeps its own
@@ -39,6 +47,11 @@ export class ClientIdentity {
   private readonly logger = new Logger("Throttle");
   private readonly verified = new Map<string, number>();
   private readonly unverified = new Map<string, number>();
+  private readonly lookupBudgets = new Map<
+    string,
+    { tokens: number; updatedAt: number }
+  >();
+  private readonly lookups = new Map<string, Promise<boolean>>();
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -66,7 +79,13 @@ export class ClientIdentity {
     if ((this.verified.get(hash) ?? 0) > now) return bucket;
     if ((this.unverified.get(hash) ?? 0) > now) return fallback;
 
-    if (await this.isLive(kind, hash)) {
+    let lookup = this.lookups.get(hash);
+    if (!lookup) {
+      if (!this.takeLookup(fallback, now)) return fallback;
+      lookup = this.isLive(kind, hash).finally(() => this.lookups.delete(hash));
+      this.lookups.set(hash, lookup);
+    }
+    if (await lookup) {
       remember(this.verified, hash, now + VERIFIED_TTL_MS, MAX_VERIFIED_TOKENS);
       return bucket;
     }
@@ -77,6 +96,28 @@ export class ClientIdentity {
       MAX_UNVERIFIED_TOKENS,
     );
     return fallback;
+  }
+
+  private takeLookup(ip: string, now: number): boolean {
+    const budget = this.lookupBudgets.get(ip) ?? {
+      tokens: LOOKUP_BURST,
+      updatedAt: now,
+    };
+    budget.tokens = Math.min(
+      LOOKUP_BURST,
+      budget.tokens +
+        ((now - budget.updatedAt) / 1000) * LOOKUP_REFILL_PER_SECOND,
+    );
+    budget.updatedAt = now;
+    const allowed = budget.tokens >= 1;
+    if (allowed) budget.tokens -= 1;
+    this.lookupBudgets.delete(ip);
+    if (this.lookupBudgets.size >= MAX_TRACKED_IPS) {
+      const oldest = this.lookupBudgets.keys().next().value;
+      if (oldest !== undefined) this.lookupBudgets.delete(oldest);
+    }
+    this.lookupBudgets.set(ip, budget);
+    return allowed;
   }
 
   private async isLive(

@@ -385,9 +385,12 @@ as `loopback`, then restart. Failed and slow requests are logged with
 valid credential are counted per credential and are not affected. The API
 checks a bearer token against the API key and OAuth token tables to decide
 which bucket it belongs in, and remembers the answer for a minute, so a key
-revoked in the last minute can keep its own bucket until then. Unknown
-tokens count against the sender's IP, whatever the IP has sent before, so
-valid credentials behind a shared address keep their own buckets.
+revoked in the last minute can keep its own bucket until then. Each IP
+may cause a few of these lookups a second; past that, its unchecked tokens
+count against the IP for that request. Credentials already checked keep their
+own buckets, so valid credentials behind a shared address are not affected by
+another client's invalid tokens. A new user behind a flooded address can wait
+about a second for their own bucket.
 
 **Metrics.** Set `METRICS_TOKEN` to turn on `GET /v1/metrics`, which
 Prometheus can scrape with `authorization: { credentials: <token> }`.
