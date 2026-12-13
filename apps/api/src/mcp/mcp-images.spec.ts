@@ -212,12 +212,12 @@ describe("MCP image and gallery tools (integration)", () => {
 
     it("refuses base64 bytes that are not an image", async () => {
       const res = await rw.run<{ error: string }>("upload_image", {
-        data: Buffer.from("<svg onload=alert(1)>").toString("base64"),
+        data: Buffer.from("<html>not an image</html>").toString("base64"),
       });
 
       expect(res.ok).toBe(false);
       expect(res.data).toEqual({
-        error: "Upload a PNG, JPEG, WebP, or GIF image.",
+        error: "Upload a PNG, JPEG, WebP, GIF, or SVG image.",
       });
       expect(await prisma.image.count()).toBe(0);
     });
@@ -386,7 +386,7 @@ describe("MCP image and gallery tools (integration)", () => {
       });
 
       expect(res.data).toEqual({
-        error: "Upload a PNG, JPEG, WebP, or GIF image.",
+        error: "Upload a PNG, JPEG, WebP, GIF, or SVG image.",
       });
       expect(await prisma.image.count()).toBe(0);
     });
@@ -666,7 +666,9 @@ describe("MCP image and gallery tools (integration)", () => {
       const res = await postMegabyte(readWriteKey);
 
       expect(res.status).toBe(200);
-      expect(res.text).toContain("Upload a PNG, JPEG, WebP, or GIF image.");
+      expect(res.text).toContain(
+        "Upload a PNG, JPEG, WebP, GIF, or SVG image.",
+      );
     });
 
     it("checks a valid key once per request, not again in the guard", async () => {

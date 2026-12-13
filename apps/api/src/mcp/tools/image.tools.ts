@@ -76,7 +76,7 @@ export function registerImageTools(
     {
       title: "Upload image",
       description:
-        "Store a PNG, JPEG, WebP, or GIF image (at most 8 MB) in this world and return its id, url, width, and height. Pass exactly one of url (a public https address, fetched by Loreum) or data (the bytes as base64). The type is detected from the bytes. Then add it to an entity with the gallery tool, or show it in Markdown text as ![caption](image:<id>); an image that nothing uses is deleted after a day. Uploads count toward the owner's storage.",
+        "Store a PNG, JPEG, WebP, GIF, or SVG image (at most 8 MB) in this world and return its id, url, width, and height. An SVG is stored as a PNG picture 2048 pixels on its longer side; it may link only to parts of itself and to embedded PNG, JPEG, GIF, or WebP data. Pass exactly one of url (a public https address, fetched by Loreum) or data (the bytes as base64). The type is detected from the bytes. Then add it to an entity with the gallery tool, or show it in Markdown text as ![caption](image:<id>); an image that nothing uses is deleted after a day. Uploads count toward the owner's storage.",
       access: "write",
       openWorld: true,
       input: z.object({

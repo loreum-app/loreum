@@ -15,6 +15,7 @@ import { AppConfig } from "../config/app.config";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { Tx } from "../audit/record-snapshot";
 import { detectImage, MAX_IMAGE_BYTES } from "./image-files";
+import { looksLikeSvg, rasterizeSvg } from "./svg-raster";
 import { IMAGE_STORAGE, ImageStorage } from "./image-storage";
 import {
   generateVariants,
@@ -168,10 +169,15 @@ export class ImagesService {
     if (file.size > MAX_IMAGE_BYTES) {
       throw new PayloadTooLargeException("Images can be at most 8 MB.");
     }
-    const detected = detectImage(file.buffer);
+    let detected = detectImage(file.buffer);
+    if (!detected && looksLikeSvg(file.buffer)) {
+      // Kept as a PNG picture of the SVG; see rasterizeSvg.
+      file = await rasterizeSvg(file.buffer);
+      detected = detectImage(file.buffer);
+    }
     if (!detected) {
       throw new UnsupportedMediaTypeException(
-        "Upload a PNG, JPEG, WebP, or GIF image.",
+        "Upload a PNG, JPEG, WebP, GIF, or SVG image.",
       );
     }
     if (detected.width * detected.height > MAX_IMAGE_PIXELS) {

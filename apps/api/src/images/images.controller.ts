@@ -80,7 +80,7 @@ export class ImagesController {
     },
   })
   @ApiOperation({
-    summary: "Upload a PNG, JPEG, WebP, or GIF image (at most 8 MB)",
+    summary: "Upload a PNG, JPEG, WebP, GIF, or SVG image (at most 8 MB)",
   })
   // Multer's own limit stops reading at the cap, so an oversized upload is
   // refused (413) without being held in memory.
@@ -112,7 +112,7 @@ export class ImagesController {
   })
   @ApiOperation({
     summary:
-      "Upload a PNG, JPEG, WebP, or GIF image (at most 8 MB) to your account, such as a profile avatar",
+      "Upload a PNG, JPEG, WebP, GIF, or SVG image (at most 8 MB) to your account, such as a profile avatar",
   })
   @UseInterceptors(
     FileInterceptor("file", {
