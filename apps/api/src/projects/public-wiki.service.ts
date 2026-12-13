@@ -718,9 +718,10 @@ export class PublicWikiService {
       ancestors: shownAncestors.map(({ title, slug }) => ({ title, slug })),
       childArticles: childArticles
         .filter((child) => !hides(cutoff, "lore", child.id))
-        .map(({ id: _id, ...child }) => ({
-          ...child,
-          category: child.category?.name ?? null,
+        .map(({ title, slug, category }) => ({
+          title,
+          slug,
+          category: category?.name ?? null,
         })),
     });
   }
