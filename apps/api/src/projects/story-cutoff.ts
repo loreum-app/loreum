@@ -1,6 +1,8 @@
 import { BadRequestException } from "@nestjs/common";
 import type { Tx } from "../audit/record-snapshot";
-import { entityNamesInclude, periodOf } from "../entities/entity-names";
+import { entityNamesInclude, nameAt, periodOf } from "../entities/entity-names";
+import { loadEntityLives } from "../entities/entity-life";
+import type { Period } from "@loreum/references";
 import {
   entityStatusesInclude,
   statusPosition,
@@ -52,6 +54,17 @@ export interface StoryCutoff {
   openEvents: Set<string>;
   /** Shown eras that end after the cutoff; their end is hidden. */
   openEras: Set<string>;
+  /**
+   * Entities whose life starts after the cutoff (from public status
+   * changes): hidden everywhere, like a secret.
+   */
+  entities: Set<string>;
+  /**
+   * The name and address each entity goes by at the cutoff, when an other
+   * name applies then (see nameAt); public reads show it in place of the
+   * main name, which may be a later one.
+   */
+  asOf: Map<string, { name: string; slug: string }>;
 }
 
 interface CutoffColumns {
@@ -183,7 +196,12 @@ export async function loadStoryCutoff(
 
   const cutoff: StoryCutoff = {
     at,
-    label: project.publicUntilDate ?? "",
+    // Built when read, so a custom calendar's label follows its current
+    // labels and year-0 side.
+    label:
+      mode === "custom" && project.publicUntilValue !== null
+        ? customDateLabel(project.publicUntilValue, calendarLabels(project))
+        : (project.publicUntilDate ?? ""),
     events: new Set(
       events
         .filter((e) => after(eventExtent(e, mode)?.start ?? null, at))
@@ -200,6 +218,8 @@ export async function loadStoryCutoff(
     openRelationships: new Set(),
     openEvents: new Set(),
     openEras: new Set(),
+    entities: new Set(),
+    asOf: new Map(),
   };
   for (const event of events) {
     const extent = eventExtent(event, mode);
@@ -211,11 +231,34 @@ export async function loadStoryCutoff(
       cutoff.openEras.add(era.id);
     }
   }
+  const namesByEntity = new Map<
+    string,
+    { name: string; slug: string; period: Period }[]
+  >();
   for (const name of names) {
     const period = periodOf(name, mode);
     if (!period) continue;
-    if (after(period.start, at)) cutoff.names.add(name.id);
-    else if (after(period.end, at)) cutoff.openNames.add(name.id);
+    if (after(period.start, at)) {
+      cutoff.names.add(name.id);
+      continue;
+    }
+    if (after(period.end, at)) cutoff.openNames.add(name.id);
+    // Without a slug of its own the name can't be the address.
+    if (name.secret || name.slug === null) continue;
+    const list = namesByEntity.get(name.entityId) ?? [];
+    list.push({ name: name.name, slug: name.slug ?? "", period });
+    namesByEntity.set(name.entityId, list);
+  }
+  for (const [entityId, list] of namesByEntity) {
+    const applied = nameAt(list, at);
+    const row = list.find((n) => n.name === applied);
+    if (row) cutoff.asOf.set(entityId, { name: row.name, slug: row.slug });
+  }
+  const lives = await loadEntityLives(db, projectId, "all", {
+    includeSecret: false,
+  });
+  for (const [entityId, life] of lives) {
+    if (after(life.start, at)) cutoff.entities.add(entityId);
   }
   for (const status of statuses) {
     if (after(statusPosition(status, mode), at)) cutoff.statuses.add(status.id);
@@ -277,26 +320,83 @@ export function hides(
     | "plotPoints"
     | "names"
     | "statuses"
-    | "relationships",
+    | "relationships"
+    | "entities",
   id: string | null | undefined,
 ): boolean {
   return !!cutoff && !!id && cutoff[set].has(id);
 }
 
+/** Event fields an open event keeps; everything else is left out. */
+const OPEN_EVENT_FIELDS = [
+  "id",
+  "name",
+  "description",
+  "date",
+  "dateValue",
+  "periodStart",
+  "significance",
+  "sortOrder",
+  "era",
+  "eraId",
+  "entities",
+  "loreArticles",
+  "statusChanges",
+] as const;
+
+/** Era fields an open era keeps; everything else is left out. */
+const OPEN_ERA_FIELDS = [
+  "id",
+  "name",
+  "slug",
+  "description",
+  "color",
+  "startDate",
+  "sortOrder",
+  "loreArticles",
+] as const;
+
 /**
- * An event as the public wiki shows it: one that runs past the cutoff reads
- * as ongoing, without its end.
+ * A record that runs past the cutoff, as the public wiki shows it: only the
+ * listed fields are copied, and the end fields the shape had read as open
+ * (null). Building it from a list of allowed fields means an end field
+ * added later is left out instead of leaking.
  */
-export function openEventEnd<
-  E extends {
-    id: string;
-    endDate?: string | null;
-    endDateValue?: number | null;
-  },
->(event: E, cutoff: StoryCutoff | null): E {
+function openShape<E extends object>(
+  record: E,
+  allowed: readonly string[],
+  ends: readonly string[],
+): E {
+  const out: Record<string, unknown> = {};
+  for (const key of allowed) {
+    if (key in record) out[key] = (record as Record<string, unknown>)[key];
+  }
+  for (const key of ends) if (key in record) out[key] = null;
+  return out as E;
+}
+
+/** An event as the public wiki shows it; one running past the cutoff reads as ongoing. */
+export function openEventEnd<E extends { id: string }>(
+  event: E,
+  cutoff: StoryCutoff | null,
+): E {
   return cutoff?.openEvents.has(event.id)
-    ? { ...event, endDate: null, endDateValue: null }
+    ? openShape(event, OPEN_EVENT_FIELDS, [
+        "endDate",
+        "endDateValue",
+        "periodEnd",
+      ])
     : event;
+}
+
+/** An era as the public wiki shows it; one running past the cutoff reads as ongoing. */
+export function openEraEnd<E extends { id: string }>(
+  era: E,
+  cutoff: StoryCutoff | null,
+): E {
+  return cutoff?.openEras.has(era.id)
+    ? openShape(era, OPEN_ERA_FIELDS, ["endDate"])
+    : era;
 }
 
 /**
@@ -322,4 +422,81 @@ export function shownRelationships<R extends { id: string }>(
           }
         : row,
     );
+}
+
+const ENTITY_LINKS = ["entity", "sourceEntity", "targetEntity"] as const;
+const ENTITY_ID_KEYS = [
+  "entityId",
+  "sourceEntityId",
+  "targetEntityId",
+] as const;
+
+type Json = unknown;
+
+function isHiddenEntityRef(cutoff: StoryCutoff, value: Json): boolean {
+  if (typeof value === "string") return cutoff.entities.has(value);
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const obj = value as Record<string, unknown>;
+  if (typeof obj.id === "string" && cutoff.entities.has(obj.id)) return true;
+  for (const key of ENTITY_ID_KEYS) {
+    const id = obj[key];
+    if (typeof id === "string" && cutoff.entities.has(id)) return true;
+  }
+  return ENTITY_LINKS.some((key) => {
+    const link = obj[key];
+    return (
+      link !== null &&
+      typeof link === "object" &&
+      typeof (link as { id?: unknown }).id === "string" &&
+      cutoff.entities.has((link as { id: string }).id)
+    );
+  });
+}
+
+/**
+ * A public response as the cutoff lets readers see it. Ids are unique across
+ * records, so the walk recognises an entity by its id wherever the response
+ * holds one: list items that are, or link to, a hidden entity (one whose
+ * life starts after the cutoff) are dropped and single references to one
+ * become null; every other entity carries the name and address it goes by
+ * at the cutoff (`name`, or `title` in search and backlink entries, and
+ * `slug`). Returns a new value; null `cutoff` returns `value` as it is.
+ */
+export function showAsOf<T>(cutoff: StoryCutoff | null, value: T): T {
+  if (!cutoff || (cutoff.entities.size === 0 && cutoff.asOf.size === 0)) {
+    return value;
+  }
+  const walk = (node: Json): Json => {
+    if (Array.isArray(node)) {
+      return node.filter((item) => !isHiddenEntityRef(cutoff, item)).map(walk);
+    }
+    if (node === null || typeof node !== "object" || node instanceof Date) {
+      return node;
+    }
+    const obj = node as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(obj)) {
+      out[key] =
+        child !== null &&
+        typeof child === "object" &&
+        !Array.isArray(child) &&
+        isHiddenEntityRef(cutoff, child) &&
+        typeof (child as { id?: unknown }).id === "string"
+          ? null
+          : walk(child);
+    }
+    const renamed =
+      typeof obj.id === "string" ? cutoff.asOf.get(obj.id) : undefined;
+    if (renamed) {
+      if ("name" in obj) out.name = renamed.name;
+      if ("title" in obj && (obj.kind === "entity" || obj.model === "Entity")) {
+        out.title = renamed.name;
+      }
+      if ("slug" in obj) out.slug = renamed.slug;
+    }
+    return out;
+  };
+  return walk(value) as T;
 }

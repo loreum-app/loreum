@@ -107,6 +107,10 @@ export class ReferencesService {
       shownNames.map((n) => `${n.entityId}\n${referenceKey(n.name)}`),
     );
     const visible = (written: string, target: ReferenceTarget) => {
+      // An entity whose life starts after the cutoff is hidden like a secret.
+      if (target.model === "Entity" && cutoff.entities.has(target.id)) {
+        return false;
+      }
       if (target.model === "TimelineEvent")
         return !cutoff.events.has(target.id);
       if (target.model === "LoreArticle") return !cutoff.lore.has(target.id);
@@ -200,6 +204,7 @@ export class ReferencesService {
     const cutoff = includePrivate
       ? null
       : await loadStoryCutoff(this.prisma, projectId);
+    if (hiddenSource(cutoff, targetModel, targetId)) return [];
     return this.groupWithSnippets(
       pointing.filter((r) => !hiddenSource(cutoff, r.sourceModel, r.sourceId)),
     );
@@ -564,6 +569,8 @@ function hiddenSource(
       return cutoff.scenes.has(id);
     case "PlotPoint":
       return cutoff.plotPoints.has(id);
+    case "Entity":
+      return cutoff.entities.has(id);
     default:
       return false;
   }

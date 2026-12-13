@@ -64,7 +64,16 @@ describe("Public wiki story cutoff (integration)", () => {
     }).expect(201);
     for (const [key, body] of [
       ["birth", { name: "Birth", date: "0001-01-01" }],
-      ["war", { name: "Long War", date: "0010-01-01", endDate: "0030-05-05" }],
+      [
+        "war",
+        {
+          name: "Long War",
+          date: "0010-01-01",
+          endDate: "0030-05-05",
+          periodStart: "Early days",
+          periodEnd: "SPOILERPERIOD The end",
+        },
+      ],
       ["final", { name: "SPOILER Final Battle", date: "0025-01-01" }],
     ] as const) {
       const res = await call("post", "/timeline", {
@@ -144,6 +153,43 @@ describe("Public wiki story cutoff (integration)", () => {
       }).expect(201);
     }
 
+    // Goes by Senator Palpatine at the cutoff; the main name is later.
+    await call("post", "/entities", {
+      type: "CHARACTER",
+      name: "SPOILERMAIN Emperor",
+      names: [
+        {
+          name: "Senator Palpatine",
+          start: { eventId: ids.birth },
+          end: { eventId: ids.final },
+        },
+      ],
+    }).expect(201);
+    // Born after the cutoff, but linked to an event before it.
+    await call("post", "/entities", {
+      type: "CHARACTER",
+      name: "SPOILERBORN Kylo",
+      statuses: [{ status: "Born", eventId: ids.final }],
+    }).expect(201);
+    await call("patch", `/timeline/${ids.war}`, {
+      entitySlugs: ["anakin", "spoilermain-emperor", "spoilerborn-kylo"],
+    }).expect(200);
+    for (const [source, target] of [
+      ["spoilermain-emperor", "anakin"],
+      ["spoilerborn-kylo", "obi"],
+    ]) {
+      await call("post", "/relationships", {
+        sourceEntitySlug: source,
+        targetEntitySlug: target,
+        label: "Knows",
+        targetLabel: "Knows",
+        start: { eventId: ids.birth },
+      }).expect(201);
+    }
+    await call("patch", "/lore/saga", {
+      entitySlugs: ["spoilermain-emperor", "spoilerborn-kylo"],
+    }).expect(200);
+
     await call("put", "/timeline-config", {
       publicUntil: { date: "0020-01-01" },
     }).expect(200);
@@ -161,6 +207,7 @@ describe("Public wiki story cutoff (integration)", () => {
       "/entities",
       "/entities/anakin",
       "/entities/obi",
+      "/entities/senator-palpatine",
       "/relationships",
       "/timeline",
       "/eras",
@@ -176,12 +223,66 @@ describe("Public wiki story cutoff (integration)", () => {
     const leaks: string[] = [];
     for (const path of paths) {
       const res = await wiki(path).expect(200);
-      const text = JSON.stringify(res.body);
-      if (text.includes("SPOILER")) leaks.push(`${path}: SPOILER`);
+      const text = JSON.stringify(res.body).toLowerCase();
+      // Names, and slugs made from them.
+      if (text.includes("spoiler")) leaks.push(`${path}: spoiler`);
       if (text.includes("0030-05-05")) leaks.push(`${path}: event end`);
     }
 
     expect(leaks).toEqual([]);
+  });
+
+  it("shows an event that runs past the cutoff without any of its end", async () => {
+    const res = await wiki("/timeline").expect(200);
+
+    expect(
+      res.body.find((e: { name: string }) => e.name === "Long War"),
+    ).toEqual({
+      id: ids.war,
+      name: "Long War",
+      description: null,
+      date: "0010-01-01",
+      dateValue: null,
+      endDate: null,
+      endDateValue: null,
+      periodStart: "Early days",
+      periodEnd: null,
+      significance: "moderate",
+      sortOrder: 1,
+      era: null,
+      entities: [
+        {
+          entity: expect.objectContaining({
+            slug: "anakin",
+            displayName: null,
+          }),
+        },
+        {
+          entity: expect.objectContaining({
+            name: "Senator Palpatine",
+            slug: "senator-palpatine",
+          }),
+        },
+      ],
+      loreArticles: [],
+      statusChanges: [],
+    });
+  });
+
+  it("serves an entity at the address of the name it goes by at the cutoff", async () => {
+    const [byName, byMain] = await Promise.all([
+      wiki("/entities/senator-palpatine").expect(200),
+      wiki("/entities/spoilermain-emperor").expect(200),
+    ]);
+
+    expect([
+      [byName.body.name, byName.body.slug],
+      [byMain.body.name, byMain.body.slug],
+    ]).toEqual([
+      ["Senator Palpatine", "senator-palpatine"],
+      ["Senator Palpatine", "senator-palpatine"],
+    ]);
+    await wiki("/entities/spoilerborn-kylo").expect(404);
   });
 
   it("shows records that run past the cutoff as still running", async () => {
@@ -209,7 +310,10 @@ describe("Public wiki story cutoff (integration)", () => {
         ["Long War", null],
       ],
       eras: [["Old Age", null]],
-      relationships: [["Apprentice of", null]],
+      relationships: [
+        ["Apprentice of", null],
+        ["Knows", null],
+      ],
     });
   });
 
@@ -272,7 +376,7 @@ describe("Public wiki story cutoff (integration)", () => {
         lore: 1,
         events: 2,
         eras: 1,
-        relationships: 1,
+        relationships: 2,
         plotlines: 1,
         works: 1,
       },
@@ -307,6 +411,71 @@ describe("Public wiki story cutoff (integration)", () => {
     }).toEqual({
       wiki: ["Saga"],
       workspace: ["Notes", "Saga"],
+    });
+  });
+
+  it("places a custom-calendar cutoff by its value and labels it with the world's current labels", async () => {
+    const world = await request(app.getHttpServer())
+      .post("/v1/projects")
+      .set("Cookie", cookie)
+      .set("x-csrf-token", csrf)
+      .send({ name: "Far Away", visibility: "PUBLIC" })
+      .expect(201);
+    const own = (
+      method: "post" | "put" | "patch",
+      path: string,
+      body: object,
+    ) =>
+      request(app.getHttpServer())
+        [method](`/v1/projects/${world.body.slug}${path}`)
+        .set("Cookie", cookie)
+        .set("x-csrf-token", csrf)
+        .send(body);
+    const config = (zeroSide: string) => ({
+      timelineMode: "custom",
+      timelineStart: -10,
+      timelineEnd: 10,
+      timelineLabelSuffix: " ABY",
+      timelineBeforeZeroSuffix: " BBY",
+      timelineZeroSide: zeroSide,
+    });
+    await own("put", "/timeline-config", {
+      ...config("after"),
+      publicUntil: { dateValue: 0 },
+    }).expect(200);
+    for (const [name, value] of [
+      ["Before", -1],
+      ["SPOILER After", 1],
+    ] as const) {
+      await own("post", "/timeline", {
+        name,
+        date: `${value}`,
+        dateValue: value,
+        sortOrder: 1,
+      }).expect(201);
+    }
+    const read = async () => {
+      const [overview, timeline] = await Promise.all([
+        request(app.getHttpServer())
+          .get(`/v1/worlds/${world.body.slug}`)
+          .expect(200),
+        request(app.getHttpServer())
+          .get(`/v1/worlds/${world.body.slug}/timeline`)
+          .expect(200),
+      ]);
+      return {
+        publicUntil: overview.body.publicUntil,
+        events: timeline.body.map((e: { name: string }) => e.name),
+      };
+    };
+
+    const zeroAfter = await read();
+    await own("put", "/timeline-config", config("before")).expect(200);
+    const zeroBefore = await read();
+
+    expect({ zeroAfter, zeroBefore }).toEqual({
+      zeroAfter: { publicUntil: "0 ABY", events: ["Before"] },
+      zeroBefore: { publicUntil: "0 BBY", events: ["Before"] },
     });
   });
 });

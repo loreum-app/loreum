@@ -240,4 +240,15 @@ describe("Public wiki revalidation after writes (integration)", () => {
 
     expect(refreshed).toEqual([credited]);
   });
+
+  it("refreshes a public world's pages when its story cutoff changes", async () => {
+    const slug = await createWorld("Galaxy", "PUBLIC");
+
+    await send("put", `/projects/${slug}/timeline-config`, {
+      publicUntil: { date: "0020-01-01" },
+    }).expect(200);
+    await revalidation.idle();
+
+    expect(refreshed).toEqual([slug]);
+  });
 });

@@ -1,5 +1,11 @@
-import { Controller, Get, Param, Query } from "@nestjs/common";
-import { hides, loadStoryCutoff, openEventEnd } from "./story-cutoff";
+import { Controller, Get, Param, Query, UseInterceptors } from "@nestjs/common";
+import { StoryCutoffInterceptor } from "./story-cutoff.interceptor";
+import {
+  hides,
+  loadStoryCutoff,
+  openEraEnd,
+  openEventEnd,
+} from "./story-cutoff";
 import { ApiTags, ApiOperation } from "@nestjs/swagger";
 import { ProjectsService } from "./projects.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -19,6 +25,7 @@ const entityRef = {
 
 @ApiTags("Public Wiki")
 @Controller("worlds/:slug")
+@UseInterceptors(StoryCutoffInterceptor)
 export class PublicWikiController {
   constructor(
     private projectsService: ProjectsService,
@@ -161,9 +168,7 @@ export class PublicWikiController {
     return eras
       .filter((era) => !hides(cutoff, "eras", era.id))
       .map((era) => ({
-        ...era,
-        // An era running past the cutoff reads as ongoing.
-        endDate: cutoff?.openEras.has(era.id) ? null : era.endDate,
+        ...openEraEnd(era, cutoff),
         loreArticles: era.loreArticles.filter(
           (a) => !hides(cutoff, "lore", a.id),
         ),

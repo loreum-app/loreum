@@ -185,50 +185,57 @@ export class GalaxyService {
       : null;
 
     const lives = new Map<string, EntityLife>();
-    const entities: GalaxyEntity[] = entityRows.map((fullRow) => {
-      const row = {
-        ...fullRow,
-        names: fullRow.names.filter((n) => !hides(cutoff, "names", n.id)),
-        statuses: fullRow.statuses.filter(
-          (st) => !hides(cutoff, "statuses", st.id),
-        ),
-      };
-      const life = lifeOf(row.statuses, calendar);
-      lives.set(row.id, life);
-      return {
-        id: row.id,
-        slug: row.slug,
-        name: row.name,
-        type: row.type,
-        itemType: row.item?.itemType ?? null,
-        summary: row.summary,
-        imageUrl: row.imageUrl,
-        imageCrop: null,
-        tags: row.entityTags.map((link) => link.tag.name),
-        otherNames: row.names.map((name) => name.name),
-        gender: row.character?.gender ?? null,
-        pronouns: row.character
-          ? visiblePronouns(project.usePronouns, row.character.pronouns)
-          : null,
-        life,
-        statuses: inTimelineOrder(row.statuses, calendar.mode).flatMap(
-          (status) => {
-            const position = statusPosition(status, calendar.mode);
-            return position === null
-              ? []
-              : [{ status: status.status, position }];
-          },
-        ),
-      };
-    });
+    const entities: GalaxyEntity[] = entityRows
+      // Entities whose life starts after the cutoff aren't published yet.
+      .filter((row) => !hides(cutoff, "entities", row.id))
+      .map((fullRow) => {
+        const row = {
+          ...fullRow,
+          names: fullRow.names.filter((n) => !hides(cutoff, "names", n.id)),
+          statuses: fullRow.statuses.filter(
+            (st) => !hides(cutoff, "statuses", st.id),
+          ),
+        };
+        const life = lifeOf(row.statuses, calendar);
+        lives.set(row.id, life);
+        return {
+          id: row.id,
+          slug: row.slug,
+          name: row.name,
+          type: row.type,
+          itemType: row.item?.itemType ?? null,
+          summary: row.summary,
+          imageUrl: row.imageUrl,
+          imageCrop: null,
+          tags: row.entityTags.map((link) => link.tag.name),
+          otherNames: row.names.map((name) => name.name),
+          gender: row.character?.gender ?? null,
+          pronouns: row.character
+            ? visiblePronouns(project.usePronouns, row.character.pronouns)
+            : null,
+          life,
+          statuses: inTimelineOrder(row.statuses, calendar.mode).flatMap(
+            (status) => {
+              const position = statusPosition(status, calendar.mode);
+              return position === null
+                ? []
+                : [{ status: status.status, position }];
+            },
+          ),
+        };
+      });
 
-    const relationships = shownRelationships(relationshipRows, cutoff).map(
-      (row) => ({
+    const relationships = shownRelationships(relationshipRows, cutoff)
+      .filter(
+        (row) =>
+          !hides(cutoff, "entities", row.sourceEntityId) &&
+          !hides(cutoff, "entities", row.targetEntityId),
+      )
+      .map((row) => ({
         ...relationshipCore(row, calendar, lives),
         sourceEntityId: row.sourceEntityId,
         targetEntityId: row.targetEntityId,
-      }),
-    );
+      }));
 
     const events: GalaxyEvent[] = sortChronologically(
       eventRows.filter((row) => !hides(cutoff, "events", row.id)),

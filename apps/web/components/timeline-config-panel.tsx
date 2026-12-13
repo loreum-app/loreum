@@ -401,10 +401,12 @@ export function TimelineConfigPanel({
         />
         <p id="tl-public-until-hint" className="text-xs text-muted-foreground">
           Leave empty to show everything. With a date, the public wiki leaves
-          out events, status changes, names, relationships, and the lore and
-          scenes tied to events after it, and shows each entity as of that date.
-          Your workspace and AI tools still see everything. Text you write is
-          shown as written, so a page that names a later event still names it.
+          out events, status changes, names, relationships, and characters born
+          after it, and the lore and scenes tied to later events, and shows each
+          entity by the name it had then. Anything without a date, such as
+          undated lore or scenes, still shows. Your workspace and AI tools still
+          see everything. Text you write is shown as written, so a page that
+          names a later event still names it.
           {mode === "custom" &&
           publicUntil &&
           !Number.isNaN(parseFloat(publicUntil))

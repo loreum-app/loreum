@@ -280,11 +280,14 @@ export class PublicWikiService {
         where: { id: projectId },
         select: worldCreditSelect,
       }),
-      this.prisma.entity.groupBy({
-        by: ["type"],
-        where: { projectId },
-        _count: { _all: true },
-      }),
+      // Counted without the entities the cutoff hides.
+      loadStoryCutoff(this.prisma, projectId).then((cutoff) =>
+        this.prisma.entity.groupBy({
+          by: ["type"],
+          where: { projectId, id: { notIn: [...(cutoff?.entities ?? [])] } },
+          _count: { _all: true },
+        }),
+      ),
       this.prisma.builtInTypeAppearance.findMany({
         where: { projectId },
         select: { entityType: true, color: true },
@@ -360,7 +363,16 @@ export class PublicWikiService {
         lore: lore - (cutoff?.lore.size ?? 0),
         events: events - (cutoff?.events.size ?? 0),
         eras: eras - (cutoff?.eras.size ?? 0),
-        relationships: relationships - (cutoff?.relationships.size ?? 0),
+        relationships: cutoff
+          ? await this.prisma.relationship.count({
+              where: {
+                projectId,
+                id: { notIn: [...cutoff.relationships] },
+                sourceEntityId: { notIn: [...cutoff.entities] },
+                targetEntityId: { notIn: [...cutoff.entities] },
+              },
+            })
+          : relationships,
         plotlines,
         works,
       },
@@ -420,8 +432,11 @@ export class PublicWikiService {
         where: { id },
         select: entityArticleSelect,
       }));
-    if (!entity) throw new NotFoundException("Entity not found");
     const cutoff = await loadStoryCutoff(this.prisma, project.id);
+    // An entity whose life starts after the cutoff isn't published yet.
+    if (!entity || hides(cutoff, "entities", entity.id)) {
+      throw new NotFoundException("Entity not found");
+    }
     // An address made from a name the cutoff hides would show the name.
     if (
       cutoff &&

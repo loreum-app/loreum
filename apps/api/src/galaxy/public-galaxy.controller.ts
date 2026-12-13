@@ -1,4 +1,5 @@
-import { Controller, Get, Param } from "@nestjs/common";
+import { Controller, Get, Param, UseInterceptors } from "@nestjs/common";
+import { StoryCutoffInterceptor } from "../projects/story-cutoff.interceptor";
 import { ApiTags, ApiOperation } from "@nestjs/swagger";
 import type { GalaxyPayload } from "@loreum/types";
 import { ProjectsService } from "../projects/projects.service";
@@ -11,6 +12,7 @@ import { GalaxyService } from "./galaxy.service";
  */
 @ApiTags("Public Wiki")
 @Controller("worlds/:slug/galaxy")
+@UseInterceptors(StoryCutoffInterceptor)
 export class PublicGalaxyController {
   constructor(
     private galaxyService: GalaxyService,
