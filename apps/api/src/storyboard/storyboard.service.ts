@@ -2,6 +2,8 @@ import { createHash } from "crypto";
 import {
   assertDistinct,
   dropFromOthers,
+  promoteAfterDelete,
+  promoteOtherMains,
   sceneListsInclude,
   withSceneLists,
   writeSceneLocations,
@@ -431,15 +433,28 @@ export class StoryboardService {
         "delete",
       );
 
+      // Scenes this was the main plotline of get their next one as main.
+      const mainOf = await tx.scene.findMany({
+        where: { plotlineId: plotline.id },
+        select: { id: true },
+      });
       await tx.plotline.delete({ where: { id: plotline.id } });
 
-      await ledger.record({
+      const operationId = await ledger.record({
         projectId,
         operation: "DELETE",
         model: "Plotline",
         targetId: plotline.id,
         before,
+        opensOperation: mainOf.length > 0,
       });
+      await promoteAfterDelete(
+        tx,
+        ledger,
+        projectId,
+        mainOf.map((scene) => scene.id),
+        operationId,
+      );
     });
   }
 
@@ -1288,6 +1303,10 @@ export class StoryboardService {
         await writeScenePlotlines(tx, id, lists.plotlineIds);
       }
       if (lists.povIds) await writeScenePovs(tx, id, lists.povIds);
+      // Clearing the main location or plotline makes the next one the main.
+      if (data.locationId === null || data.plotlineId === null) {
+        await promoteOtherMains(tx, [id]);
+      }
 
       if (dto.povCharacterSlug !== undefined) {
         await tx.sceneCharacter.deleteMany({

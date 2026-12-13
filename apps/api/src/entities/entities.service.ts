@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import { promoteAfterDelete } from "../storyboard/scene-lists";
 import type { EntityLife, FormerSlug, RelabelInput } from "@loreum/types";
 import { EntityType, Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -1153,15 +1154,28 @@ export class EntitiesService {
         "delete",
       );
 
+      // Scenes this was the main location of get their next one as main.
+      const mainOf = await tx.scene.findMany({
+        where: { locationId: entity.id },
+        select: { id: true },
+      });
       await tx.entity.delete({ where: { id: entity.id } });
 
-      await ledger.record({
+      const operationId = await ledger.record({
         projectId,
         operation: "DELETE",
         model: "Entity",
         targetId: entity.id,
         before,
+        opensOperation: mainOf.length > 0,
       });
+      await promoteAfterDelete(
+        tx,
+        ledger,
+        projectId,
+        mainOf.map((scene) => scene.id),
+        operationId,
+      );
     });
   }
 }

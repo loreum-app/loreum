@@ -331,7 +331,10 @@ export interface WikiStoryboard {
         title: string | null;
         sequenceNumber: number;
         characters: { entity: WikiEntityRef }[];
+        /** The main location (also first in `locations`). */
         location: WikiEntityRef | null;
+        /** Every location of the scene, main first. */
+        locations: WikiEntityRef[];
       }[];
     }[];
   }[];

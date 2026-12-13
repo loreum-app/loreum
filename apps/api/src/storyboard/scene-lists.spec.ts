@@ -219,7 +219,90 @@ describe("Scenes with several locations, plotlines and POVs (integration)", () =
     });
   });
 
-  it("drops a deleted location and plotline from the lists, and undoing the deletes brings them back", async () => {
+  it("makes the next location and plotline the main ones when the main ones are cleared", async () => {
+    const id = await duel();
+
+    await call("patch", `/storyboard/scenes/${id}`, {
+      locationSlug: null,
+      plotlineSlug: null,
+    }).expect(200);
+
+    expect(await read(id)).toEqual({
+      location: "polis-massa",
+      plotline: "the-rise",
+      locations: ["polis-massa"],
+      plotlines: ["the-rise"],
+      povs: ["anakin", "obi-wan"],
+    });
+  });
+
+  it("makes the next location the main one when the main location is deleted, and undo puts it back", async () => {
+    const id = await duel();
+    const mustafar = await call("get", "/entities/mustafar").expect(200);
+
+    await call("delete", "/entities/mustafar").expect(204);
+    const afterDelete = await read(id);
+    const history = await call(
+      "get",
+      `/history?targetModel=Entity&targetId=${mustafar.body.id}`,
+    ).expect(200);
+    await call("post", `/history/${history.body.entries[0].id}/undo`).expect(
+      200,
+    );
+
+    expect({ afterDelete, afterUndo: await read(id) }).toEqual({
+      afterDelete: {
+        location: "polis-massa",
+        plotline: "the-fall",
+        locations: ["polis-massa"],
+        plotlines: ["the-fall", "the-rise"],
+        povs: ["anakin", "obi-wan"],
+      },
+      afterUndo: {
+        location: "mustafar",
+        plotline: "the-fall",
+        locations: ["mustafar", "polis-massa"],
+        plotlines: ["the-fall", "the-rise"],
+        povs: ["anakin", "obi-wan"],
+      },
+    });
+  });
+
+  it("makes the next plotline the main one when the main plotline is deleted, and undo puts it back", async () => {
+    const id = await duel();
+    const fall = await call("get", "/storyboard/plotlines/the-fall").expect(
+      200,
+    );
+
+    await call("delete", "/storyboard/plotlines/the-fall").expect(204);
+    const afterDelete = await read(id);
+    const history = await call(
+      "get",
+      `/history?targetModel=Plotline&targetId=${fall.body.id}`,
+    ).expect(200);
+    await call("post", `/history/${history.body.entries[0].id}/undo`).expect(
+      200,
+    );
+
+    expect({ afterDelete, afterUndo: await read(id) }).toEqual({
+      afterDelete: {
+        location: "mustafar",
+        plotline: "the-rise",
+        locations: ["mustafar", "polis-massa"],
+        plotlines: ["the-rise"],
+        povs: ["anakin", "obi-wan"],
+      },
+      afterUndo: {
+        location: "mustafar",
+        plotline: "the-fall",
+        locations: ["mustafar", "polis-massa"],
+        plotlines: ["the-fall", "the-rise"],
+        povs: ["anakin", "obi-wan"],
+      },
+    });
+  });
+
+  it("drops a deleted extra location and plotline from the lists, and undoing the deletes brings them back", async () => {
     const id = await duel();
     const polis = await call("get", "/entities/polis-massa").expect(200);
     const rise = await call("get", "/storyboard/plotlines/the-rise").expect(
@@ -280,6 +363,9 @@ describe("Scenes with several locations, plotlines and POVs (integration)", () =
     const polis = await request(app.getHttpServer())
       .get(`/v1/worlds/${slug}/entities/polis-massa`)
       .expect(200);
+    const overview = await request(app.getHttpServer())
+      .get(`/v1/worlds/${slug}/storyboard`)
+      .expect(200);
 
     const scene = work.body.chapters[0].scenes[0];
     expect({
@@ -288,10 +374,14 @@ describe("Scenes with several locations, plotlines and POVs (integration)", () =
       settingOf: polis.body.locationScenes.map(
         (s: { title: string }) => s.title,
       ),
+      overview: overview.body.works[0].chapters[0].scenes[0].locations.map(
+        (l: { slug: string }) => l.slug,
+      ),
     }).toEqual({
       locations: ["mustafar", "polis-massa"],
       plotlines: ["the-fall", "the-rise"],
       settingOf: ["Duel"],
+      overview: ["mustafar", "polis-massa"],
     });
   });
 });

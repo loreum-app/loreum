@@ -1,5 +1,6 @@
 import { BadRequestException } from "@nestjs/common";
 import { Prisma } from "../../generated/prisma/client";
+import type { LedgerWriter } from "../audit/audit-ledger.service";
 
 type Tx = Prisma.TransactionClient;
 
@@ -148,6 +149,87 @@ export async function writeScenePovs(
       where: { sceneId_entityId: { sceneId, entityId } },
       create: { sceneId, entityId, isPov: true },
       update: { isPov: true },
+    });
+  }
+}
+
+/**
+ * Keeps "the first entry is the main one" true for scenes whose main
+ * location or plotline was just cleared: the first of the others becomes
+ * the main one. Returns the ids of the scenes it changed.
+ */
+export async function promoteOtherMains(
+  tx: Tx,
+  sceneIds: readonly string[],
+): Promise<string[]> {
+  if (sceneIds.length === 0) return [];
+  const scenes = await tx.scene.findMany({
+    where: { id: { in: [...sceneIds] } },
+    select: {
+      id: true,
+      locationId: true,
+      plotlineId: true,
+      settings: { orderBy: { position: "asc" }, take: 1 },
+      arcs: { orderBy: { position: "asc" }, take: 1 },
+    },
+  });
+  const changed: string[] = [];
+  for (const scene of scenes) {
+    const setting = scene.locationId === null ? scene.settings[0] : undefined;
+    const arc = scene.plotlineId === null ? scene.arcs[0] : undefined;
+    if (!setting && !arc) continue;
+    await tx.scene.update({
+      where: { id: scene.id },
+      data: {
+        ...(setting && { locationId: setting.entityId }),
+        ...(arc && { plotlineId: arc.plotlineId }),
+      },
+    });
+    if (setting) {
+      await tx.sceneSetting.delete({
+        where: {
+          sceneId_entityId: { sceneId: scene.id, entityId: setting.entityId },
+        },
+      });
+    }
+    if (arc) {
+      await tx.sceneArc.delete({
+        where: {
+          sceneId_plotlineId: { sceneId: scene.id, plotlineId: arc.plotlineId },
+        },
+      });
+    }
+    changed.push(scene.id);
+  }
+  return changed;
+}
+
+/**
+ * Promotes the others of the scenes a delete just left without a main
+ * location or plotline (see promoteOtherMains), recording each change in the
+ * delete's history operation. Each scene is captured after the database
+ * cleared its pointer and before the promotion, so undoing the operation,
+ * newest change first, reverses the promotion before the deleted record
+ * and its pointers come back.
+ */
+export async function promoteAfterDelete(
+  tx: Tx,
+  ledger: LedgerWriter,
+  projectId: string,
+  sceneIds: readonly string[],
+  operationId: string | undefined,
+): Promise<void> {
+  for (const sceneId of sceneIds) {
+    const before = await ledger.capture(projectId, "Scene", sceneId, "update");
+    const [changed] = await promoteOtherMains(tx, [sceneId]);
+    if (!changed) continue;
+    await ledger.record({
+      projectId,
+      operation: "UPDATE",
+      model: "Scene",
+      targetId: sceneId,
+      before,
+      operationId,
     });
   }
 }

@@ -23,12 +23,6 @@ export interface CreatePlotPointRequest {
   timelineEventId?: string;
   entitySlugs?: string[];
   locationSlug?: string;
-  /** Every location, main first; replaces them all. Not with locationSlug. */
-  locationSlugs?: string[];
-  /** Every plotline, main first; replaces them all. Not with plotlineSlug. */
-  plotlineSlugs?: string[];
-  /** Every POV character; replaces them all. Not with povCharacterSlug. */
-  povCharacterSlugs?: string[];
 }
 
 export interface UpdatePlotPointRequest {

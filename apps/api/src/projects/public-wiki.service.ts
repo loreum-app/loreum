@@ -668,6 +668,10 @@ export class PublicWikiService {
                     select: { entity: { select: entityRef } },
                   },
                   location: { select: entityRef },
+                  settings: {
+                    orderBy: { position: "asc" },
+                    select: { entity: { select: entityRef } },
+                  },
                 },
               },
             },
@@ -675,7 +679,23 @@ export class PublicWikiService {
         },
       }),
     ]);
-    return this.imageUrls.resolve({ plotlines, works });
+    return this.imageUrls.resolve({
+      plotlines,
+      // Every location of each scene, main first, as `locations`.
+      works: works.map((work) => ({
+        ...work,
+        chapters: work.chapters.map((chapter) => ({
+          ...chapter,
+          scenes: chapter.scenes.map(({ settings, ...scene }) => ({
+            ...scene,
+            locations: [
+              ...(scene.location ? [scene.location] : []),
+              ...settings.map((setting) => setting.entity),
+            ],
+          })),
+        })),
+      })),
+    });
   }
 
   async plotlineArticle(slug: string, plotlineSlug: string) {
