@@ -211,7 +211,7 @@ describe("closing EntityFieldSchemaDialog", () => {
     expect(onOpenChange.mock.calls).toEqual([[false]]);
   });
 
-  it("adds a kind, saves it before a field of that kind, and removes a dropped kind after", async () => {
+  it("saves added and removed kinds with the fields in one request", async () => {
     serveSchema([{ key: "model", label: "Model", type: "text" }], ["Clone"]);
     await renderDialog();
 
@@ -230,14 +230,12 @@ describe("closing EntityFieldSchemaDialog", () => {
       .map(([path, init]) => [path, JSON.parse(String(init?.body))]);
     expect(puts).toEqual([
       [
-        "/projects/reach/entity-schemas/CHARACTER/kinds",
-        { kinds: ["Clone", "Droid"] },
-      ],
-      [
         "/projects/reach/entity-schemas/CHARACTER",
-        { fieldSchema: [{ key: "model", label: "Model", type: "text" }] },
+        {
+          fieldSchema: [{ key: "model", label: "Model", type: "text" }],
+          kinds: ["Droid"],
+        },
       ],
-      ["/projects/reach/entity-schemas/CHARACTER/kinds", { kinds: ["Droid"] }],
     ]);
   });
 });

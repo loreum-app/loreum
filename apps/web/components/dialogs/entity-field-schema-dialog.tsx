@@ -424,22 +424,12 @@ function SchemaEditor({
     const fieldSchema = rows.map(toDefinition);
     try {
       if (target.kind === "builtIn") {
-        const kindsChanged =
-          JSON.stringify(kinds) !== JSON.stringify(loadedKinds);
-        // Fields can only belong to a kind the type defines, and a kind can
-        // only go once no field belongs to it: add new kinds, save the
-        // fields, then drop removed kinds.
-        if (kindsChanged) {
-          await putKinds([
-            ...loadedKinds,
-            ...kinds.filter((k) => !loadedKinds.includes(k)),
-          ]);
-        }
+        // Fields and kinds are saved together, so a refused change saves
+        // neither.
         await api(schemaPath, {
           method: "PUT",
-          body: JSON.stringify({ fieldSchema }),
+          body: JSON.stringify({ fieldSchema, kinds }),
         });
-        if (kindsChanged) await putKinds(kinds);
       } else {
         upsert(
           await api<ItemTypeWithCount>(schemaPath, {
@@ -457,12 +447,6 @@ function SchemaEditor({
       setSaving(false);
     }
   };
-
-  const putKinds = (list: string[]) =>
-    api(`${schemaPath}/kinds`, {
-      method: "PUT",
-      body: JSON.stringify({ kinds: list }),
-    });
 
   const noun = entityTypeLabel.toLowerCase();
 

@@ -522,19 +522,11 @@ export function registerEntityTools(
         }),
       },
       async ({ entityType, fieldSchema, kinds }) => {
-        // Kinds first, so fields can belong to a kind added in this call.
-        if (kinds !== undefined) {
-          await entityFieldSchemas.setKinds(
-            ctx.projectId,
-            entityType,
-            kinds,
-            auditContextFromMcp(ctx),
-          );
-        }
-        await entityFieldSchemas.upsertSchema(
+        // Kinds and fields are saved and checked together, as one change.
+        await entityFieldSchemas.saveSchema(
           ctx.projectId,
           entityType,
-          fieldSchema,
+          { fieldSchema, kinds },
           auditContextFromMcp(ctx),
         );
         return textResult(

@@ -93,10 +93,10 @@ export class EntityFieldSchemasController {
   ) {
     const project = await this.projectsService.findBySlug(projectSlug, user.id);
     const entityType = validateEntityType(entityTypeParam);
-    return this.entityFieldSchemasService.upsertSchema(
+    return this.entityFieldSchemasService.saveSchema(
       project.id,
       entityType,
-      body.fieldSchema,
+      { fieldSchema: body.fieldSchema, kinds: body.kinds },
       auditContextFromUser(user),
     );
   }

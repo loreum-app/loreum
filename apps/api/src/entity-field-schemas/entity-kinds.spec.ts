@@ -258,4 +258,83 @@ describe("Kinds of characters and locations (integration)", () => {
     });
     expect(listed.data.map((e) => e.name)).toEqual(["Death Star"]);
   });
+
+  it("refuses none as a kind name, since it filters for entities without a kind", async () => {
+    const res = await call("put", "/entity-schemas/CHARACTER/kinds", {
+      kinds: ["Droid", "None"],
+    }).expect(400);
+
+    expect(res.body.message).toBe(
+      '"none" can\'t be a kind: it filters lists for entities without one.',
+    );
+  });
+
+  it("saves kinds and fields as one history entry, and saves neither when the result is invalid", async () => {
+    await call("put", "/entity-schemas/CHARACTER", {
+      kinds: ["Droid"],
+      fieldSchema: [
+        { key: "model", label: "Model", type: "text", kind: "Droid" },
+      ],
+    }).expect(200);
+    const entries = await call(
+      "get",
+      "/history?targetModel=EntityFieldSchema&targetId=CHARACTER",
+    ).expect(200);
+
+    const refused = await call("put", "/entity-schemas/CHARACTER", {
+      kinds: ["Clone"],
+      fieldSchema: [
+        { key: "model", label: "Model", type: "text", kind: "Droid" },
+        { key: "number", label: "Number", type: "text", kind: "Clone" },
+      ],
+    }).expect(400);
+    const after = await call("get", "/entity-schemas/CHARACTER").expect(200);
+    const kinds = await call("get", "/entity-schemas/CHARACTER/kinds").expect(
+      200,
+    );
+
+    expect({
+      entries: entries.body.entries.length,
+      refused: refused.body.message,
+      fields: after.body.map((f: { key: string }) => f.key),
+      kinds: kinds.body,
+    }).toEqual({
+      entries: 1,
+      refused:
+        'A kind in use can\'t be removed: the field "Model" belongs to "Droid". Change them first.',
+      fields: ["model"],
+      kinds: ["Droid"],
+    });
+  });
+
+  it("refuses to undo a kinds change while entities have a kind it would remove", async () => {
+    await call("put", "/entity-schemas/CHARACTER/kinds", {
+      kinds: ["Droid"],
+    }).expect(200);
+    await call("put", "/entity-schemas/CHARACTER/kinds", {
+      kinds: ["Droid", "Clone"],
+    }).expect(200);
+    await call("post", "/entities", {
+      type: "CHARACTER",
+      name: "Rex",
+      kind: "Clone",
+    }).expect(201);
+    const history = await call(
+      "get",
+      "/history?targetModel=EntityFieldSchema&targetId=CHARACTER",
+    ).expect(200);
+
+    const res = await call(
+      "post",
+      `/history/${history.body.entries[0].id}/undo`,
+    ).expect(409);
+    const kinds = await call("get", "/entity-schemas/CHARACTER/kinds").expect(
+      200,
+    );
+
+    expect([res.body.message, kinds.body]).toEqual([
+      "This change can't be undone: it would remove kinds that entities still have: Rex (Clone). Change their kind first.",
+      ["Droid", "Clone"],
+    ]);
+  });
 });

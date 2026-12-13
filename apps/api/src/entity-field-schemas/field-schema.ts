@@ -168,6 +168,16 @@ export class UpsertFieldSchemaDto {
   @ValidateNested({ each: true })
   @Type(() => FieldDefinitionDto)
   fieldSchema!: FieldDefinitionDto[];
+
+  @ApiPropertyOptional({
+    description:
+      "The type's kinds, in order, saved with the fields as one change. Left out keeps them.",
+    example: ["Droid", "Clone"],
+  })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  kinds?: string[];
 }
 
 export class UpdateKindsDto {
@@ -597,6 +607,12 @@ export function prepareKinds(kinds: string[]): string[] {
       );
     }
     const key = kind.toLowerCase();
+    // "none" is the list filter for entities without a kind.
+    if (key === "none") {
+      throw new BadRequestException(
+        '"none" can\'t be a kind: it filters lists for entities without one.',
+      );
+    }
     if (seen.has(key)) {
       throw new BadRequestException(`The kind "${kind}" is listed twice.`);
     }

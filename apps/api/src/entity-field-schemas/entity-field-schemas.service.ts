@@ -28,42 +28,14 @@ export class EntityFieldSchemasService {
     return readFieldSchema(schema?.fieldSchema);
   }
 
-  async upsertSchema(
+  /** Replaces a type's custom fields, keeping its kinds. */
+  upsertSchema(
     projectId: string,
     entityType: EntityType,
     fieldSchema: FieldDefinition[],
     audit?: AuditContext,
   ) {
-    return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const before = await ledger.capture(
-        projectId,
-        "EntityFieldSchema",
-        entityType,
-        "update",
-      );
-      const stored = await this.getSchema(projectId, entityType, tx);
-      const prepared = await prepareFieldSchema(
-        tx,
-        projectId,
-        fieldSchema,
-        stored,
-        await this.getKinds(projectId, entityType, tx),
-      );
-      const value: Prisma.InputJsonValue = prepared.map((f) => ({ ...f }));
-      const saved = await tx.entityFieldSchema.upsert({
-        where: { projectId_entityType: { projectId, entityType } },
-        create: { projectId, entityType, fieldSchema: value },
-        update: { fieldSchema: value },
-      });
-      await ledger.record({
-        projectId,
-        operation: before ? "UPDATE" : "CREATE",
-        model: "EntityFieldSchema",
-        targetId: entityType,
-        before,
-      });
-      return saved;
-    });
+    return this.saveSchema(projectId, entityType, { fieldSchema }, audit);
   }
 
   /** The kinds the world defines for a built-in type, in order. */
@@ -79,17 +51,36 @@ export class EntityFieldSchemasService {
     return schema?.kinds ?? [];
   }
 
-  /**
-   * Replaces a type's kinds. A kind that entities or fields still use can't
-   * be removed: the response names them, so the caller can move them first.
-   */
+  /** Replaces a type's kinds, keeping its fields. */
   async setKinds(
     projectId: string,
     entityType: EntityType,
     kinds: string[],
     audit?: AuditContext,
   ): Promise<string[]> {
-    const prepared = prepareKinds(kinds);
+    const saved = await this.saveSchema(
+      projectId,
+      entityType,
+      { kinds },
+      audit,
+    );
+    return saved.kinds;
+  }
+
+  /**
+   * Replaces a type's fields, its kinds, or both, as one change with one
+   * history entry. The result is checked as a whole: every field's kind is
+   * one of the final kinds, and a kind that is removed is not still used by
+   * an entity or a field. Nothing is saved when a check fails.
+   */
+  async saveSchema(
+    projectId: string,
+    entityType: EntityType,
+    change: { fieldSchema?: FieldDefinition[]; kinds?: string[] },
+    audit?: AuditContext,
+  ) {
+    const finalKindsIn =
+      change.kinds === undefined ? undefined : prepareKinds(change.kinds);
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const before = await ledger.capture(
         projectId,
@@ -97,18 +88,20 @@ export class EntityFieldSchemasService {
         entityType,
         "update",
       );
-      const removed = (await this.getKinds(projectId, entityType, tx)).filter(
-        (kind) => !prepared.includes(kind),
-      );
+      const [storedFields, storedKinds] = await Promise.all([
+        this.getSchema(projectId, entityType, tx),
+        this.getKinds(projectId, entityType, tx),
+      ]);
+      const kinds = finalKindsIn ?? storedKinds;
+      const fields = change.fieldSchema ?? storedFields;
+
+      const removed = storedKinds.filter((kind) => !kinds.includes(kind));
       if (removed.length) {
-        const [inUse, fields] = await Promise.all([
-          tx.entity.groupBy({
-            by: ["kind"],
-            where: { projectId, type: entityType, kind: { in: removed } },
-            _count: { _all: true },
-          }),
-          this.getSchema(projectId, entityType, tx),
-        ]);
+        const inUse = await tx.entity.groupBy({
+          by: ["kind"],
+          where: { projectId, type: entityType, kind: { in: removed } },
+          _count: { _all: true },
+        });
         const problems = [
           ...inUse.map(
             (row) =>
@@ -124,10 +117,18 @@ export class EntityFieldSchemasService {
           );
         }
       }
-      await tx.entityFieldSchema.upsert({
+      const prepared = await prepareFieldSchema(
+        tx,
+        projectId,
+        fields,
+        storedFields,
+        kinds,
+      );
+      const value: Prisma.InputJsonValue = prepared.map((f) => ({ ...f }));
+      const saved = await tx.entityFieldSchema.upsert({
         where: { projectId_entityType: { projectId, entityType } },
-        create: { projectId, entityType, kinds: prepared },
-        update: { kinds: prepared },
+        create: { projectId, entityType, fieldSchema: value, kinds },
+        update: { fieldSchema: value, kinds },
       });
       await ledger.record({
         projectId,
@@ -136,7 +137,7 @@ export class EntityFieldSchemasService {
         targetId: entityType,
         before,
       });
-      return prepared;
+      return saved;
     });
   }
 }

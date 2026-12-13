@@ -530,7 +530,9 @@ List all entity types for a project.
 Characters, locations, and organizations can be grouped into kinds the world defines, such as Droid or Clone for characters and Superweapon for locations. An entity has at most one kind (`kind`, `null` for none), and keeps every built-in feature of its type. A custom field with a `kind` applies only to entities of that kind; a field without one applies to every entity of the type.
 
 - `GET /projects/:projectSlug/entity-schemas/:entityType/kinds` returns the kinds in order.
-- `PUT /projects/:projectSlug/entity-schemas/:entityType/kinds` with `{ "kinds": [...] }` replaces them: at most 50, each 1 to 60 characters, no two the same ignoring case. A kind that entities or fields still use can't be removed (400, naming them).
+- `PUT /projects/:projectSlug/entity-schemas/:entityType/kinds` with `{ "kinds": [...] }` replaces them: at most 50, each 1 to 60 characters, no two the same ignoring case, and not `none`, which the list filter uses. A kind that entities or fields still use can't be removed (400, naming them).
+- `PUT /projects/:projectSlug/entity-schemas/:entityType` also takes `kinds`, saving kinds and fields as one change with one history entry; the result is checked as a whole, and nothing is saved when it fails.
+- Undoing a kinds change is refused (409, naming them) while entities have a kind the undo would remove.
 - A field's `kind` in `PUT /projects/:projectSlug/entity-schemas/:entityType` must be one of the type's kinds.
 - An entity's `kind` must be one of its type's kinds (matched ignoring case, stored as the kind is spelled); items are refused, since they have custom types.
 - Writing a custom field of another kind is refused. Values kept from an earlier kind stay stored but aren't returned with the entity's fields, in the workspace or on the public wiki, until the entity has that kind again.
