@@ -54,12 +54,14 @@ export class EntitiesController {
     @Query("type") type?: string,
     @Query("q") q?: string,
     @Query("itemType") itemType?: string,
+    @Query("kind") kind?: string,
   ) {
     const project = await this.projectsService.findBySlug(projectSlug, user.id);
     return this.entitiesService.findAllByProject(project.id, {
       type,
       q,
       itemType,
+      kind,
     });
   }
 

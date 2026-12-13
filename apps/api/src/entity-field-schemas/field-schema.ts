@@ -40,6 +40,10 @@ export const FIELD_TYPES = [
  */
 export const FIELD_KEY_PATTERN = /^[a-z0-9]+(?:_[a-z0-9]+)*$/;
 
+/** Most kinds a type can define, and the longest kind name. */
+export const MAX_KINDS = 50;
+export const KIND_MAX_LENGTH = 60;
+
 /** Options that only make sense on a number field. */
 const NUMBER_OPTIONS = ["unit", "min", "max", "step"] as const;
 
@@ -143,6 +147,17 @@ export class FieldDefinitionDto implements FieldDefinition {
   @MinLength(1)
   @MaxLength(60)
   section?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "The kind the field belongs to, one of the type's kinds; only entities of that kind have it. Leave out for every entity of the type.",
+    example: "Droid",
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(KIND_MAX_LENGTH)
+  kind?: string;
 }
 
 export class UpsertFieldSchemaDto {
@@ -153,6 +168,13 @@ export class UpsertFieldSchemaDto {
   @ValidateNested({ each: true })
   @Type(() => FieldDefinitionDto)
   fieldSchema!: FieldDefinitionDto[];
+}
+
+export class UpdateKindsDto {
+  @ApiProperty({ example: ["Droid", "Clone"] })
+  @IsArray()
+  @IsString({ each: true })
+  kinds!: string[];
 }
 
 /** Built-in entity types an entity_ref field can be limited to. */
@@ -243,8 +265,16 @@ export async function prepareFieldSchema(
   projectId: string,
   fields: IncomingField[],
   stored: FieldDefinition[],
+  kinds: readonly string[] = [],
 ): Promise<FieldDefinition[]> {
   assertValidFieldSchema(fields, new Set(stored.map((f) => f.key)));
+  for (const field of fields) {
+    if (field.kind !== undefined && !kinds.includes(field.kind.trim())) {
+      throw new BadRequestException(
+        `Field "${field.key}" belongs to the kind "${field.kind}", which this type doesn't define. Add the kind first.`,
+      );
+    }
+  }
 
   const storedTargets = new Map(
     stored.map((f) => [f.key, f.entityTypeId] as const),
@@ -267,6 +297,7 @@ export async function prepareFieldSchema(
     const copy: FieldDefinition = { ...field };
     if (copy.section !== undefined) copy.section = copy.section.trim();
     if (copy.unit !== undefined) copy.unit = copy.unit.trim();
+    if (copy.kind !== undefined) copy.kind = copy.kind.trim();
 
     if (copy.entityTypeId === undefined && entityTypeSlug !== undefined) {
       const target =
@@ -374,6 +405,8 @@ export function mergeCustomFields(
   schema: FieldDefinition[],
   current: Record<string, unknown>,
   changes: Record<string, unknown>,
+  /** The entity's kind; a field of another kind is refused. */
+  kind: string | null = null,
 ): Record<string, unknown> {
   const byKey = new Map(schema.map((f) => [f.key, f]));
   const problems: string[] = [];
@@ -387,6 +420,12 @@ export function mergeCustomFields(
     const field = byKey.get(key);
     if (!field) {
       problems.push(`"${key}" is not a custom field for this entity type`);
+      continue;
+    }
+    if (field.kind !== undefined && field.kind !== kind) {
+      problems.push(
+        `${field.label} (${key}) belongs to the kind "${field.kind}"${kind ? `, not "${kind}"` : "; set the entity's kind first"}`,
+      );
       continue;
     }
     const problem = checkValue(field, value);
@@ -529,4 +568,39 @@ export function describeFields(
     });
   }
   return described;
+}
+
+/** The fields an entity of `kind` has: those without a kind, and its kind's. */
+export function fieldsForKind(
+  schema: FieldDefinition[],
+  kind: string | null,
+): FieldDefinition[] {
+  return schema.filter((f) => f.kind === undefined || f.kind === kind);
+}
+
+/**
+ * A type's kinds as they should be stored: trimmed, at most MAX_KINDS, each
+ * 1 to KIND_MAX_LENGTH characters, and no two the same ignoring case.
+ */
+export function prepareKinds(kinds: string[]): string[] {
+  if (kinds.length > MAX_KINDS) {
+    throw new BadRequestException(
+      `A type can have at most ${MAX_KINDS} kinds.`,
+    );
+  }
+  const seen = new Set<string>();
+  return kinds.map((raw) => {
+    const kind = raw.trim();
+    if (!kind || kind.length > KIND_MAX_LENGTH) {
+      throw new BadRequestException(
+        `Each kind needs 1 to ${KIND_MAX_LENGTH} characters.`,
+      );
+    }
+    const key = kind.toLowerCase();
+    if (seen.has(key)) {
+      throw new BadRequestException(`The kind "${kind}" is listed twice.`);
+    }
+    seen.add(key);
+    return kind;
+  });
 }

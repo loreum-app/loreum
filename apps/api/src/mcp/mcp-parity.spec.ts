@@ -31,6 +31,9 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
     "delete.org_member",
   "PUT projects/:projectSlug/entity-schemas/:entityType":
     "entity_types.set_built_in_fields",
+  // set_built_in_fields takes kinds with the fields.
+  "PUT projects/:projectSlug/entity-schemas/:entityType/kinds":
+    "entity_types.set_built_in_fields",
   "POST projects/:projectSlug/entity-types": "entity_types.create",
   "PATCH projects/:projectSlug/entity-types/:slug": "entity_types.update",
   "DELETE projects/:projectSlug/entity-types/:slug": "delete.entity_type",

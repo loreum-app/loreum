@@ -53,6 +53,8 @@ export function BuiltInEntityList({
   const [dialogOpen, setDialogOpen] = useState(false);
   const [schemaDialogOpen, setSchemaDialogOpen] = useState(false);
   const [typeDialogOpen, setTypeDialogOpen] = useState(false);
+  /** The kind the list shows; "" for every entity, NO_KIND for none. */
+  const [kindFilter, setKindFilter] = useState("");
   const iconColor = useBuiltInTypeColor(type);
   const iconStyle = iconColor ? { color: iconColor } : undefined;
   const noun = title.toLowerCase();
@@ -106,6 +108,17 @@ export function BuiltInEntityList({
     );
   }
 
+  const kinds = [
+    ...new Set(entities.map((e) => e.kind).filter((k): k is string => !!k)),
+  ].sort((a, b) => a.localeCompare(b));
+  const shown = entities.filter((e) =>
+    kindFilter === ""
+      ? true
+      : kindFilter === NO_KIND
+        ? !e.kind
+        : e.kind === kindFilter,
+  );
+
   const newButton = (
     <Button onClick={() => setDialogOpen(true)}>
       <Plus />
@@ -147,23 +160,51 @@ export function BuiltInEntityList({
             {newButton}
           </div>
         ) : (
-          <EntityList
-            icon={Icon}
-            iconColor={iconColor}
-            noun={noun}
-            rows={entities.map((entity) => ({
-              id: entity.id,
-              href: `/projects/${params.slug}/entities/${ROUTE[type]}/${entity.slug}`,
-              name: entity.name,
-              names: entity.names ?? [],
-              summary: entity.summary ?? null,
-              imageUrl: entity.imageUrl ?? null,
-              imageCrop: entity.imageCrop ?? null,
-              facts: facts(entity).filter((fact): fact is string =>
-                Boolean(fact),
-              ),
-            }))}
-          />
+          <>
+            {kinds.length > 0 && (
+              <div
+                role="group"
+                aria-label="Filter by kind"
+                className="mb-4 flex flex-wrap gap-1.5"
+              >
+                {(
+                  [
+                    ["", "All"],
+                    ...kinds.map((k) => [k, k]),
+                    [NO_KIND, "No kind"],
+                  ] as [string, string][]
+                ).map(([value, label]) => (
+                  <Button
+                    key={value}
+                    type="button"
+                    size="sm"
+                    variant={kindFilter === value ? "default" : "outline"}
+                    aria-pressed={kindFilter === value}
+                    onClick={() => setKindFilter(value)}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </div>
+            )}
+            <EntityList
+              icon={Icon}
+              iconColor={iconColor}
+              noun={noun}
+              rows={shown.map((entity) => ({
+                id: entity.id,
+                href: `/projects/${params.slug}/entities/${ROUTE[type]}/${entity.slug}`,
+                name: entity.name,
+                names: entity.names ?? [],
+                summary: entity.summary ?? null,
+                imageUrl: entity.imageUrl ?? null,
+                imageCrop: entity.imageCrop ?? null,
+                facts: [entity.kind, ...facts(entity)].filter(
+                  (fact): fact is string => Boolean(fact),
+                ),
+              }))}
+            />
+          </>
         )}
       </div>
 
@@ -194,3 +235,6 @@ export function BuiltInEntityList({
     </div>
   );
 }
+
+/** The kind filter's value for entities without a kind. */
+const NO_KIND = "__none__";

@@ -35,6 +35,7 @@ function character(
     name,
     slug,
     type: "CHARACTER",
+    kind: null,
     summary: null,
     imageUrl: `https://example.com/${slug}.png`,
     imageCrop: null,

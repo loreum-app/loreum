@@ -342,6 +342,7 @@ export default async function EntityArticlePage({ params }: Props) {
         >
           <p className="eyebrow mt-4 text-muted-foreground">
             {typeLabel(entity)}
+            {entity.kind && ` · ${entity.kind}`}
           </p>
         </WikiPageHeader>
       </div>
@@ -607,6 +608,7 @@ export default async function EntityArticlePage({ params }: Props) {
           </p>
           <p className="eyebrow mt-0.5 text-muted-foreground">
             {typeLabel(entity)}
+            {entity.kind && ` · ${entity.kind}`}
           </p>
         </div>
         {infoboxGroups.map((group, index) => (

@@ -27,7 +27,8 @@ const noTypes = {
 beforeEach(() => {
   window.localStorage.clear();
   vi.mocked(api).mockReset();
-  vi.mocked(api).mockResolvedValue(SCHEMA);
+  vi.mocked(api).mockImplementation((async (url: string) =>
+    url.endsWith("/kinds") ? [] : SCHEMA) as typeof api);
 });
 
 describe("CustomFieldsSection", () => {
@@ -42,6 +43,8 @@ describe("CustomFieldsSection", () => {
           entityType="CHARACTER"
           entityTypeLabel="Characters"
           customFields={{ rank: "Bosun", ship: "Gull" }}
+          kind={null}
+          onKindChange={async () => {}}
           draftKey="reach/entity-1/custom-fields"
           onSave={onSave}
         />
@@ -59,5 +62,47 @@ describe("CustomFieldsSection", () => {
     });
 
     expect(onSave.mock.calls).toEqual([[{ rank: "First mate" }]]);
+  });
+
+  it("shows only the fields of the entity's kind and keeps other kinds' values out of view", async () => {
+    vi.mocked(api).mockImplementation((async (url: string) =>
+      url.endsWith("/kinds")
+        ? ["Droid", "Clone"]
+        : [
+            { key: "homeworld", label: "Homeworld", type: "text" },
+            { key: "model", label: "Model", type: "text", kind: "Droid" },
+            { key: "number", label: "Number", type: "text", kind: "Clone" },
+          ]) as typeof api);
+    const onKindChange = vi.fn(async (_kind: string | null) => {});
+
+    await act(async () => {
+      render(
+        <CustomTypesValueProvider value={noTypes}>
+          <CustomFieldsSection
+            projectSlug="reach"
+            entityType="CHARACTER"
+            entityTypeLabel="Characters"
+            customFields={{
+              homeworld: "Naboo",
+              model: "R2",
+              number: "CT-7567",
+            }}
+            kind="Droid"
+            onKindChange={onKindChange}
+            draftKey="reach/entity-2/custom-fields"
+            onSave={async () => {}}
+          />
+        </CustomTypesValueProvider>,
+      );
+    });
+
+    expect(screen.getByText("Model")).toBeInTheDocument();
+    expect(screen.queryByText("Number")).not.toBeInTheDocument();
+    expect(screen.queryByText("CT-7567")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Kind"), {
+      target: { value: "Clone" },
+    });
+    expect(onKindChange).toHaveBeenCalledWith("Clone");
   });
 });

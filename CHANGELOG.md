@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Characters, locations, and organizations can have a kind, such as Droid, with its own custom fields, and lists can be filtered by kind.
+
 ## [0.9.1] - 2026-12-09
 
 The landing and sign-in pages have new hero art.

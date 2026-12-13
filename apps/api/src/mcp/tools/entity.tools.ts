@@ -80,6 +80,14 @@ export const fieldDefinitionSchema = z.object({
     .describe(
       'Section the field is grouped under, e.g. "Offense" or "Defense". Sections show in the order their first field appears.',
     ),
+  kind: z
+    .string()
+    .min(1)
+    .max(60)
+    .optional()
+    .describe(
+      "Built-in types only: the kind the field belongs to, one of the type's kinds. Only entities of that kind have it; leave out for every entity of the type.",
+    ),
 });
 
 const characterFields = z
@@ -253,6 +261,14 @@ const contentFields = {
     .max(50)
     .optional()
     .describe("Tag names; created if missing"),
+  kind: z
+    .string()
+    .max(60)
+    .nullable()
+    .optional()
+    .describe(
+      "Characters, locations, and organizations: one of the kinds the world defines for the type (get_entity_field_schema lists them), such as Droid. Fields of that kind then apply. null clears it on update.",
+    ),
   names: namesField,
   statuses: statusesField,
   character: characterFields,
@@ -309,10 +325,21 @@ export function registerEntityTools(
           .describe(
             "The main name or one of the other names contains this text (case-insensitive)",
           ),
+        kind: z
+          .string()
+          .max(60)
+          .optional()
+          .describe(
+            'Only entities of this kind (case-insensitive), or "none" for entities without one',
+          ),
       }),
     },
-    async ({ type, q }) => {
-      const rows = await entities.findAllByProject(ctx.projectId, { type, q });
+    async ({ type, q, kind }) => {
+      const rows = await entities.findAllByProject(ctx.projectId, {
+        type,
+        q,
+        kind,
+      });
       const usePronouns = await entities.usesPronouns(ctx.projectId);
       return rows.map((row) =>
         withoutHiddenPronouns(shapeEntity(row), usePronouns),
@@ -456,7 +483,7 @@ export function registerEntityTools(
       {
         title: "Get entity field schema",
         description:
-          "Get the custom field schema defined for a built-in entity type (CHARACTER, LOCATION, or ORGANIZATION). Returns an array of field definitions that describe what custom fields exist for entities of this type in the current project.",
+          "Get the custom field schema defined for a built-in entity type (CHARACTER, LOCATION, or ORGANIZATION): `kinds`, the kinds the world defines for the type (such as Droid), and `fieldSchema`, the field definitions. A field with a `kind` applies only to entities of that kind.",
         access: "read",
         input: z.object({
           entityType: z
@@ -464,16 +491,20 @@ export function registerEntityTools(
             .describe("The built-in entity type"),
         }),
       },
-      async ({ entityType }) => {
-        return entityFieldSchemas.getSchema(ctx.projectId, entityType);
-      },
+      async ({ entityType }) => ({
+        kinds: await entityFieldSchemas.getKinds(ctx.projectId, entityType),
+        fieldSchema: await entityFieldSchemas.getSchema(
+          ctx.projectId,
+          entityType,
+        ),
+      }),
     );
 
     reg.operation(
       "update_entity_field_schema",
       {
         description:
-          "Create or replace the custom field schema for a built-in entity type (CHARACTER, LOCATION, or ORGANIZATION). Each field definition has: key, label, type (text/textarea/number/boolean/select/multi_select/date/url/entity_ref), and optional options (for select/multi_select), required, description, section, and for number fields unit, min, max, and step.",
+          "Create or replace the custom field schema for a built-in entity type (CHARACTER, LOCATION, or ORGANIZATION). Each field definition has: key, label, type (text/textarea/number/boolean/select/multi_select/date/url/entity_ref), and optional options (for select/multi_select), required, description, section, kind, and for number fields unit, min, max, and step. Send kinds to replace the type's kinds first (a kind entities or fields still use can't be removed).",
         input: z.object({
           entityType: z
             .enum(CONFIGURABLE_ENTITY_TYPES)
@@ -481,9 +512,25 @@ export function registerEntityTools(
           fieldSchema: z
             .array(fieldDefinitionSchema)
             .describe("The complete field schema (replaces existing)"),
+          kinds: z
+            .array(z.string().min(1).max(60))
+            .max(50)
+            .optional()
+            .describe(
+              "The type's kinds, in order (replaces existing), e.g. Droid and Clone for characters",
+            ),
         }),
       },
-      async ({ entityType, fieldSchema }) => {
+      async ({ entityType, fieldSchema, kinds }) => {
+        // Kinds first, so fields can belong to a kind added in this call.
+        if (kinds !== undefined) {
+          await entityFieldSchemas.setKinds(
+            ctx.projectId,
+            entityType,
+            kinds,
+            auditContextFromMcp(ctx),
+          );
+        }
         await entityFieldSchemas.upsertSchema(
           ctx.projectId,
           entityType,

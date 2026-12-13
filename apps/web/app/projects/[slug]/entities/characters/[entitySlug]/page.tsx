@@ -50,6 +50,8 @@ interface EntityHub {
   slug: string;
   type: string;
   summary: string | null;
+  /** One of the kinds the world defines for the type. */
+  kind: string | null;
   description: string | null;
   backstory: string | null;
   secrets: string | null;
@@ -297,6 +299,8 @@ export default function CharacterDetailPage() {
               entityType="CHARACTER"
               entityTypeLabel="Characters"
               customFields={entity.character?.customFields ?? {}}
+              kind={entity.kind}
+              onKindChange={(kind) => patch({ kind })}
               draftKey={draftKey("custom-fields")}
               onSave={(customFields: FieldValues) =>
                 saveCharacter({ customFields })

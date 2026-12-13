@@ -99,6 +99,8 @@ interface FieldRowState {
   stepText: string;
   /** A built-in type name or a custom type id; "" for any entity. */
   entityTypeId: string;
+  /** The kind the field belongs to; "" for every entity of the type. */
+  kind: string;
 }
 
 /** One choice of a select field; the id keeps its input steady while typing. */
@@ -160,6 +162,7 @@ function editedValues(rows: FieldRowState[]): string {
       row.maxText,
       row.stepText,
       row.entityTypeId,
+      row.kind,
     ]),
   );
 }
@@ -181,6 +184,7 @@ function toRow(field: FieldDefinition, rowId: number): FieldRowState {
     maxText: field.max !== undefined ? String(field.max) : "",
     stepText: field.step !== undefined ? String(field.step) : "",
     entityTypeId: field.entityTypeId ?? "",
+    kind: field.kind ?? "",
   };
 }
 
@@ -210,6 +214,7 @@ function toDefinition(row: FieldRowState): FieldDefinition {
   if (row.type === "entity_ref" && row.entityTypeId) {
     field.entityTypeId = row.entityTypeId;
   }
+  if (row.kind) field.kind = row.kind;
   return field;
 }
 
@@ -284,6 +289,9 @@ function SchemaEditor({
   close: () => void;
 }) {
   const [rows, setRows] = useState<FieldRowState[]>([]);
+  // Built-in types only: the kinds the type defines, and as loaded.
+  const [kinds, setKinds] = useState<string[]>([]);
+  const [loadedKinds, setLoadedKinds] = useState<string[]>([]);
   // The rows as loaded, for the unsaved-changes check.
   const [loadedValues, setLoadedValues] = useState(editedValues([]));
   const { types, upsert } = useCustomTypes();
@@ -305,7 +313,17 @@ function SchemaEditor({
     // The schema itself is read fresh: the editor must start from what is
     // stored, whatever the shared state last saw.
     (target.kind === "builtIn"
-      ? api<FieldDefinition[]>(schemaPath)
+      ? Promise.all([
+          api<FieldDefinition[]>(schemaPath),
+          api<string[]>(`${schemaPath}/kinds`),
+        ]).then(([schema, storedKinds]) => {
+          if (!stale) {
+            const list = Array.isArray(storedKinds) ? storedKinds : [];
+            setKinds(list);
+            setLoadedKinds(list);
+          }
+          return schema;
+        })
       : api<ItemType>(schemaPath).then((t) => t.fieldSchema)
     )
       .then((schema) => {
@@ -332,7 +350,9 @@ function SchemaEditor({
     };
   }, [schemaPath, target.kind, attempt]);
 
-  const dirty = editedValues(rows) !== loadedValues;
+  const dirty =
+    editedValues(rows) !== loadedValues ||
+    JSON.stringify(kinds) !== JSON.stringify(loadedKinds);
   useEffect(() => {
     onDirtyChange(dirty);
     return () => onDirtyChange(false);
@@ -357,6 +377,7 @@ function SchemaEditor({
         maxText: "",
         stepText: "",
         entityTypeId: "",
+        kind: "",
       },
     ]);
   };
@@ -403,10 +424,22 @@ function SchemaEditor({
     const fieldSchema = rows.map(toDefinition);
     try {
       if (target.kind === "builtIn") {
+        const kindsChanged =
+          JSON.stringify(kinds) !== JSON.stringify(loadedKinds);
+        // Fields can only belong to a kind the type defines, and a kind can
+        // only go once no field belongs to it: add new kinds, save the
+        // fields, then drop removed kinds.
+        if (kindsChanged) {
+          await putKinds([
+            ...loadedKinds,
+            ...kinds.filter((k) => !loadedKinds.includes(k)),
+          ]);
+        }
         await api(schemaPath, {
           method: "PUT",
           body: JSON.stringify({ fieldSchema }),
         });
+        if (kindsChanged) await putKinds(kinds);
       } else {
         upsert(
           await api<ItemTypeWithCount>(schemaPath, {
@@ -424,6 +457,12 @@ function SchemaEditor({
       setSaving(false);
     }
   };
+
+  const putKinds = (list: string[]) =>
+    api(`${schemaPath}/kinds`, {
+      method: "PUT",
+      body: JSON.stringify({ kinds: list }),
+    });
 
   const noun = entityTypeLabel.toLowerCase();
 
@@ -461,6 +500,21 @@ function SchemaEditor({
         </div>
       ) : (
         <div className="mt-4 space-y-4">
+          {target.kind === "builtIn" && (
+            <KindsEditor
+              noun={noun}
+              kinds={kinds}
+              onChange={(next) => {
+                setKinds(next);
+                // A field of a removed kind applies to every entity again.
+                setRows((prev) =>
+                  prev.map((r) =>
+                    r.kind && !next.includes(r.kind) ? { ...r, kind: "" } : r,
+                  ),
+                );
+              }}
+            />
+          )}
           {rows.length === 0 && (
             <p className="py-4 text-center text-sm text-muted-foreground">
               No fields yet. Add one below.
@@ -472,6 +526,7 @@ function SchemaEditor({
               key={row.rowId}
               row={row}
               customTypes={customTypes}
+              kinds={kinds}
               isFirst={index === 0}
               isLast={index === rows.length - 1}
               onChange={(patch) => updateField(row.rowId, patch)}
@@ -516,6 +571,7 @@ function SchemaEditor({
 function FieldRow({
   row,
   customTypes,
+  kinds,
   isFirst,
   isLast,
   onChange,
@@ -524,6 +580,8 @@ function FieldRow({
 }: {
   row: FieldRowState;
   customTypes: Pick<ItemType, "id" | "name">[];
+  /** The type's kinds; empty for custom types, which have none. */
+  kinds: string[];
   isFirst: boolean;
   isLast: boolean;
   onChange: (patch: Partial<FieldRowState>) => void;
@@ -624,6 +682,32 @@ function FieldRow({
           </SelectContent>
         </Select>
       </div>
+
+      {kinds.length > 0 && (
+        <div className="space-y-1">
+          <Label htmlFor={id("kind")} className="text-xs">
+            Kind
+          </Label>
+          <Select
+            value={row.kind || EVERY_KIND}
+            onValueChange={(v) =>
+              onChange({ kind: !v || v === EVERY_KIND ? "" : v })
+            }
+          >
+            <SelectTrigger id={id("kind")} className="w-full">
+              <SelectValue>{row.kind || "Every kind"}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={EVERY_KIND}>Every kind</SelectItem>
+              {kinds.map((kind) => (
+                <SelectItem key={kind} value={kind}>
+                  {kind}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
 
       <div className="space-y-1">
         <Label htmlFor={id("key")} className="text-xs">
@@ -870,5 +954,78 @@ function OptionsEditor({
         Add option
       </Button>
     </fieldset>
+  );
+}
+
+/** The kind select's value for a field that applies to every kind. */
+const EVERY_KIND = "__every__";
+
+/**
+ * The kinds a built-in type defines, such as Droid for characters, as
+ * removable chips with a box to add one.
+ */
+function KindsEditor({
+  noun,
+  kinds,
+  onChange,
+}: {
+  noun: string;
+  kinds: string[];
+  onChange: (kinds: string[]) => void;
+}) {
+  const [draft, setDraft] = useState("");
+  const add = () => {
+    const kind = draft.trim();
+    if (!kind) return;
+    if (!kinds.some((k) => k.toLowerCase() === kind.toLowerCase())) {
+      onChange([...kinds, kind]);
+    }
+    setDraft("");
+  };
+  return (
+    <div className="space-y-1.5 rounded-lg border p-3">
+      <Label htmlFor="kind-draft" className="text-xs">
+        Kinds
+      </Label>
+      <p className="text-xs text-muted-foreground">
+        Optional groups of {noun}, such as Droid or Clone. A field can belong to
+        one kind; only {noun} of that kind have it.
+      </p>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {kinds.map((kind) => (
+          <span
+            key={kind}
+            className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs"
+          >
+            {kind}
+            <button
+              type="button"
+              aria-label={`Remove kind ${kind}`}
+              className="text-muted-foreground hover:text-foreground"
+              onClick={() => onChange(kinds.filter((k) => k !== kind))}
+            >
+              <X aria-hidden className="size-3" />
+            </button>
+          </span>
+        ))}
+        <Input
+          id="kind-draft"
+          value={draft}
+          maxLength={60}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              add();
+            }
+          }}
+          placeholder="Add a kind"
+          className="h-7 w-36 text-xs"
+        />
+        <Button type="button" variant="outline" size="sm" onClick={add}>
+          Add
+        </Button>
+      </div>
+    </div>
   );
 }

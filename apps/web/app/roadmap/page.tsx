@@ -288,6 +288,12 @@ const phases: RoadmapPhase[] = [
           "A design pass on the 3D relationship map to make it easier to read and navigate.",
         status: "planned",
       },
+      {
+        title: "Kinds of characters and places",
+        description:
+          "Group characters, locations, and organizations into kinds such as Droid or Superweapon, each with its own fields, and filter lists by kind.",
+        status: "done",
+      },
     ],
   },
   {

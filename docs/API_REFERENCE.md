@@ -237,23 +237,24 @@ In a custom calendar, a value is labeled `prefix + value + suffix`, with whole v
 
 Create an entity.
 
-| Field          | Type     | Required | Notes                                                                            |
-| -------------- | -------- | -------- | -------------------------------------------------------------------------------- |
-| `type`         | enum     | yes      | `CHARACTER`, `LOCATION`, `ORGANIZATION`, `ITEM`                                  |
-| `name`         | string   | yes      | 1-100 chars. Slug auto-generated                                                 |
-| `summary`      | string   | no       | Short description                                                                |
-| `description`  | string   | no       | Full description                                                                 |
-| `backstory`    | string   | no       | History/origin                                                                   |
-| `secrets`      | string   | no       | Never shown in public wiki                                                       |
-| `notes`        | string   | no       | Author's private notes                                                           |
-| `imageUrl`     | string   | no       | External image URL; replaces the profile image                                   |
-| `tags`         | string[] | no       | Tag names (created if they don't exist)                                          |
-| `names`        | object[] | no       | Other names in order; see [Other names](#other-names)                            |
-| `statuses`     | object[] | no       | Status changes; see [Status changes](#status-changes)                            |
-| `character`    | object   | no       | `{ status?, species?, age?, gender?, pronouns?, role? }`; `status` is deprecated |
-| `location`     | object   | no       | `{ region?, condition?, mapId? }`                                                |
-| `organization` | object   | no       | `{ ideology?, territory?, status?, parentOrgId? }`; `status` too                 |
-| `item`         | object   | no       | `{ itemTypeId?, fields? }`                                                       |
+| Field          | Type     | Required | Notes                                                                               |
+| -------------- | -------- | -------- | ----------------------------------------------------------------------------------- |
+| `type`         | enum     | yes      | `CHARACTER`, `LOCATION`, `ORGANIZATION`, `ITEM`                                     |
+| `name`         | string   | yes      | 1-100 chars. Slug auto-generated                                                    |
+| `summary`      | string   | no       | Short description                                                                   |
+| `description`  | string   | no       | Full description                                                                    |
+| `backstory`    | string   | no       | History/origin                                                                      |
+| `secrets`      | string   | no       | Never shown in public wiki                                                          |
+| `notes`        | string   | no       | Author's private notes                                                              |
+| `imageUrl`     | string   | no       | External image URL; replaces the profile image                                      |
+| `tags`         | string[] | no       | Tag names (created if they don't exist)                                             |
+| `names`        | object[] | no       | Other names in order; see [Other names](#other-names)                               |
+| `statuses`     | object[] | no       | Status changes; see [Status changes](#status-changes)                               |
+| `character`    | object   | no       | `{ status?, species?, age?, gender?, pronouns?, role? }`; `status` is deprecated    |
+| `location`     | object   | no       | `{ region?, condition?, mapId? }`                                                   |
+| `organization` | object   | no       | `{ ideology?, territory?, status?, parentOrgId? }`; `status` too                    |
+| `item`         | object   | no       | `{ itemTypeId?, fields? }`                                                          |
+| `kind`         | string   | no       | One of the type's kinds (characters, locations, organizations); see [Kinds](#kinds) |
 
 **Response:** 201, entity object.
 
@@ -269,6 +270,7 @@ List entities with optional filters.
 | ----------- | ------ | ------------------------------------------------------------------------------ |
 | `type`      | string | Filter by entity type                                                          |
 | `q`         | string | Case-insensitive text in the main name or any other name, secret ones included |
+| `kind`      | string | Only entities of this kind, ignoring case; `none` for entities without a kind  |
 
 #### `GET /projects/:projectSlug/entities/:slug` - Built
 
@@ -522,6 +524,18 @@ List all entity types for a project.
 #### `DELETE /projects/:projectSlug/entity-types/:slug` - Built
 
 **Response:** 204 No Content
+
+### Kinds
+
+Characters, locations, and organizations can be grouped into kinds the world defines, such as Droid or Clone for characters and Superweapon for locations. An entity has at most one kind (`kind`, `null` for none), and keeps every built-in feature of its type. A custom field with a `kind` applies only to entities of that kind; a field without one applies to every entity of the type.
+
+- `GET /projects/:projectSlug/entity-schemas/:entityType/kinds` returns the kinds in order.
+- `PUT /projects/:projectSlug/entity-schemas/:entityType/kinds` with `{ "kinds": [...] }` replaces them: at most 50, each 1 to 60 characters, no two the same ignoring case. A kind that entities or fields still use can't be removed (400, naming them).
+- A field's `kind` in `PUT /projects/:projectSlug/entity-schemas/:entityType` must be one of the type's kinds.
+- An entity's `kind` must be one of its type's kinds (matched ignoring case, stored as the kind is spelled); items are refused, since they have custom types.
+- Writing a custom field of another kind is refused. Values kept from an earlier kind stay stored but aren't returned with the entity's fields, in the workspace or on the public wiki, until the entity has that kind again.
+
+MCP: `create_entity` and `update_entity` take `kind`, `list_entities` takes `kind`, `get_entity_field_schema` returns `{ kinds, fieldSchema }`, and `update_entity_field_schema` takes `kinds`.
 
 ---
 

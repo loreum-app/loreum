@@ -127,6 +127,16 @@ export class UpdateEntityDto implements UpdateEntityRequest {
   @IsString()
   imageUrl?: string;
 
+  @ApiPropertyOptional({
+    description:
+      "One of the kinds the world defines for the type (characters, locations, organizations), or null to clear. Fields of that kind apply to the entity.",
+    example: "Droid",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  kind?: string | null;
+
   @ApiPropertyOptional({ example: ["wizard", "fellowship"] })
   @IsOptional()
   @IsArray()

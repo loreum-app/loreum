@@ -117,6 +117,16 @@ export class CreateEntityDto implements CreateEntityRequest {
   @IsString()
   imageUrl?: string;
 
+  @ApiPropertyOptional({
+    description:
+      "One of the kinds the world defines for the type (characters, locations, organizations). Fields of that kind apply to the entity.",
+    example: "Droid",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  kind?: string;
+
   @ApiPropertyOptional({ example: ["wizard", "fellowship"] })
   @IsOptional()
   @IsArray()

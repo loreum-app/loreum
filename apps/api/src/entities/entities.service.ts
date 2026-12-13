@@ -16,6 +16,7 @@ import { Tx } from "../audit/record-snapshot";
 import {
   DescribedField,
   describeFields,
+  fieldsForKind,
   FieldDefinition,
   mergeCustomFields,
   readFieldSchema,
@@ -427,6 +428,40 @@ export class EntitiesService {
   }
 
   /**
+   * The kind to store for an entity of `type`: one of the kinds the world
+   * defines for the type, or null. Items have custom types instead of kinds.
+   */
+  private async checkedKind(
+    db: Tx,
+    projectId: string,
+    type: EntityType,
+    kind: string | null | undefined,
+  ): Promise<string | null> {
+    if (kind === undefined || kind === null) return null;
+    if (type === "ITEM") {
+      throw new BadRequestException(
+        "Items have custom types instead of kinds; set item.itemTypeId.",
+      );
+    }
+    const row = await db.entityFieldSchema.findUnique({
+      where: { projectId_entityType: { projectId, entityType: type } },
+      select: { kinds: true },
+    });
+    const kinds = row?.kinds ?? [];
+    const match = kinds.find(
+      (k) => k.toLowerCase() === kind.trim().toLowerCase(),
+    );
+    if (!match) {
+      throw new BadRequestException(
+        kinds.length
+          ? `"${kind}" is not a kind of ${type.toLowerCase()} in this world. Kinds: ${kinds.join(", ")}.`
+          : `This world defines no kinds of ${type.toLowerCase()} yet.`,
+      );
+    }
+    return match;
+  }
+
+  /**
    * Extension fields for a create or update, with custom field values checked
    * against the project's schema and merged over the current values by key.
    */
@@ -436,6 +471,7 @@ export class EntitiesService {
     key: ExtensionKey,
     fields: { customFields?: Record<string, unknown> },
     currentCustomFields: unknown,
+    kind: string | null,
   ): Promise<Record<string, unknown>> {
     const { customFields, ...rest } = fields;
     if (customFields === undefined) return rest;
@@ -452,6 +488,7 @@ export class EntitiesService {
       schema,
       currentCustomFields,
       customFields,
+      kind,
     );
     return { ...rest, customFields: merged };
   }
@@ -465,6 +502,7 @@ export class EntitiesService {
     projectId: string,
     fields: NonNullable<UpdateEntityDto["character"]>,
     currentCustomFields: unknown,
+    kind: string | null,
   ) {
     if (fields.pronouns !== undefined) {
       assertPronounsAllowed(
@@ -479,6 +517,7 @@ export class EntitiesService {
       "character",
       rest,
       currentCustomFields,
+      kind,
     );
     return {
       ...data,
@@ -516,11 +555,13 @@ export class EntitiesService {
     schema: FieldDefinition[],
     current: unknown,
     changes: Record<string, unknown>,
+    kind: string | null = null,
   ): Promise<Prisma.InputJsonValue> {
     const merged = mergeCustomFields(
       schema,
       (current as Record<string, unknown> | null) ?? {},
       changes,
+      kind,
     );
     await assertEntitiesInProject(
       db,
@@ -548,6 +589,7 @@ export class EntitiesService {
         ? await prepareStatuses(tx, projectId, null, dto.statuses)
         : [];
       const slug = await generateUniqueSlug(tx, "entity", dto.name, projectId);
+      const kind = await this.checkedKind(tx, projectId, dto.type, dto.kind);
 
       const entity = await tx.entity.create({
         data: {
@@ -555,6 +597,7 @@ export class EntitiesService {
           type: dto.type,
           name: dto.name,
           slug,
+          kind,
           summary: dto.summary,
           description: dto.description,
           backstory: dto.backstory,
@@ -574,6 +617,7 @@ export class EntitiesService {
                 projectId,
                 dto.character ?? {},
                 {},
+                kind,
               )),
             },
           });
@@ -588,6 +632,7 @@ export class EntitiesService {
                 "location",
                 dto.location ?? {},
                 {},
+                kind,
               )),
             },
           });
@@ -602,6 +647,7 @@ export class EntitiesService {
                 "organization",
                 dto.organization ?? {},
                 {},
+                kind,
               )),
             },
           });
@@ -691,12 +737,18 @@ export class EntitiesService {
 
   async findAllByProject(
     projectId: string,
-    filters?: { type?: string; q?: string; itemType?: string },
+    filters?: { type?: string; q?: string; itemType?: string; kind?: string },
   ) {
     const where: Record<string, unknown> = { projectId };
 
     if (filters?.type) {
       where.type = filters.type;
+    }
+    // A kind name, ignoring case; "none" lists entities without a kind.
+    if (filters?.kind === "none") {
+      where.kind = null;
+    } else if (filters?.kind) {
+      where.kind = { equals: filters.kind, mode: "insensitive" as const };
     }
 
     // "none" lists items that belong to no custom type; without it they would
@@ -798,6 +850,7 @@ export class EntitiesService {
     projectId: string,
     entity: {
       type: EntityType;
+      kind: string | null;
       character: { customFields: unknown } | null;
       location: { customFields: unknown } | null;
       organization: { customFields: unknown } | null;
@@ -819,9 +872,23 @@ export class EntitiesService {
         },
         select: { fieldSchema: true },
       });
-      schema = readFieldSchema(row?.fieldSchema);
-      values = (entity.character ?? entity.location ?? entity.organization)
-        ?.customFields;
+      const full = readFieldSchema(row?.fieldSchema);
+      schema = fieldsForKind(full, entity.kind);
+      // Values kept from another kind stay stored but aren't shown.
+      const hidden = new Set(
+        full.filter((f) => !schema.includes(f)).map((f) => f.key),
+      );
+      const stored = (
+        entity.character ??
+        entity.location ??
+        entity.organization
+      )?.customFields;
+      values =
+        stored && typeof stored === "object" && !Array.isArray(stored)
+          ? Object.fromEntries(
+              Object.entries(stored).filter(([key]) => !hidden.has(key)),
+            )
+          : stored;
     }
     const record =
       values && typeof values === "object" && !Array.isArray(values)
@@ -968,6 +1035,12 @@ export class EntitiesService {
     this.assertFieldsMatchType(entity.type, dto);
 
     const data: Record<string, unknown> = {};
+    // Custom field values are checked against the kind after this update.
+    const kind =
+      dto.kind !== undefined
+        ? await this.checkedKind(tx, projectId, entity.type, dto.kind)
+        : entity.kind;
+    if (dto.kind !== undefined) data.kind = kind;
     if (dto.summary !== undefined) data.summary = dto.summary;
     if (dto.description !== undefined) data.description = dto.description;
     if (dto.backstory !== undefined) data.backstory = dto.backstory;
@@ -1071,6 +1144,7 @@ export class EntitiesService {
         projectId,
         dto.character,
         entity.character?.customFields,
+        kind,
       );
       await tx.character.upsert({
         where: { entityId: entity.id },
@@ -1085,6 +1159,7 @@ export class EntitiesService {
         "location",
         dto.location,
         entity.location?.customFields,
+        kind,
       );
       await tx.location.upsert({
         where: { entityId: entity.id },
@@ -1099,6 +1174,7 @@ export class EntitiesService {
         "organization",
         dto.organization,
         entity.organization?.customFields,
+        kind,
       );
       await tx.organization.upsert({
         where: { entityId: entity.id },

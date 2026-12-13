@@ -27,6 +27,7 @@ const SUNKEN_CROWN: Entity = {
   type: "LOCATION",
   name: "Sunken Crown",
   slug: "sunken-crown",
+  kind: null,
   summary: null,
   description: null,
   backstory: null,
