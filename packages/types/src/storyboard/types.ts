@@ -87,7 +87,19 @@ export interface SceneCharacterRef {
   entityId: string;
   role: string | null;
   isPov: boolean;
-  entity: { id: string; name: string; slug: string };
+  entity: {
+    id: string;
+    name: string;
+    slug: string;
+    /**
+     * The name that applies at the scene's timeline event, when it is not
+     * the main name; null when the main name applies or the scene has no
+     * event. Single-scene reads and scene lists only.
+     */
+    displayName?: string | null;
+    /** The age at the scene's timeline event, from status changes. */
+    age?: import("../relationships").EntityAge | null;
+  };
 }
 
 export interface Scene {

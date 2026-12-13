@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { SceneDraftStatus } from "@loreum/types";
+import type { SceneCharacterRef, SceneDraftStatus } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Combobox } from "@loreum/ui/combobox";
 import { Input } from "@loreum/ui/input";
@@ -34,7 +34,7 @@ export interface OutlineScene {
     entityId: string;
     role: string | null;
     isPov: boolean;
-    entity: { id: string; name: string; slug: string };
+    entity: SceneCharacterRef["entity"];
   }[];
   location: { id: string; name: string; slug: string } | null;
   timelineEvent: { id: string; name: string; date: string } | null;

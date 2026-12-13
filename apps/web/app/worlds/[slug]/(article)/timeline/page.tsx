@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ageText } from "@loreum/references";
 import { notFound } from "next/navigation";
 import type { WikiEra, WikiOverview, WikiTimelineEvent } from "@loreum/types";
 import { cn } from "@/lib/utils";
@@ -151,13 +152,20 @@ export default async function TimelinePage({ params }: Props) {
                     {event.entities.length > 0 && (
                       <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm">
                         {event.entities.map(({ entity }) => (
-                          <EntityLink
-                            key={entity.id}
-                            slug={entity.slug}
-                            className="underline decoration-signal/60 underline-offset-[3px]"
-                          >
-                            {entity.displayName ?? entity.name}
-                          </EntityLink>
+                          <span key={entity.id}>
+                            <EntityLink
+                              slug={entity.slug}
+                              className="underline decoration-signal/60 underline-offset-[3px]"
+                            >
+                              {entity.displayName ?? entity.name}
+                            </EntityLink>
+                            {entity.age && (
+                              <span className="text-muted-foreground">
+                                {" "}
+                                ({ageText(entity.age)})
+                              </span>
+                            )}
+                          </span>
                         ))}
                       </p>
                     )}

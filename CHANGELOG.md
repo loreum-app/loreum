@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Timeline events and scenes show each character's age then and the name they go by then.
+
 ## [0.9.1] - 2026-12-09
 
 The landing and sign-in pages have new hero art.

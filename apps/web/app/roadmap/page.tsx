@@ -288,6 +288,12 @@ const phases: RoadmapPhase[] = [
           "A design pass on the 3D relationship map to make it easier to read and navigate.",
         status: "planned",
       },
+      {
+        title: "Names and ages at a moment",
+        description:
+          "Events and scenes show each character by the name they go by then, with their age then from their birth and death.",
+        status: "done",
+      },
     ],
   },
   {

@@ -52,10 +52,12 @@ const FOUNDING: TimelineEvent = {
 type Save = (update: EventUpdate) => Promise<void>;
 
 function renderCard({
+  event = FOUNDING,
   save = vi.fn<Save>(async () => {}),
   startInEditMode = false,
   onEditStateChange = vi.fn<(state: CardEditState | null) => void>(),
 }: {
+  event?: TimelineEvent;
   save?: ReturnType<typeof vi.fn<Save>>;
   startInEditMode?: boolean;
   onEditStateChange?: (state: CardEditState | null) => void;
@@ -63,7 +65,7 @@ function renderCard({
   render(
     <>
       <EventCard
-        event={FOUNDING}
+        event={event}
         placement={{ start: 100, end: null }}
         calendar={CALENDAR}
         eras={[]}
@@ -126,6 +128,38 @@ describe("EventCard", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Edit event" })).toBeVisible();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  it("shows each involved entity by the name that applies then, with its age", () => {
+    renderCard({
+      event: {
+        ...FOUNDING,
+        entities: [
+          {
+            entityId: "e1",
+            role: null,
+            entity: {
+              id: "e1",
+              name: "Anakin Skywalker",
+              slug: "anakin-skywalker",
+              type: "CHARACTER",
+              displayName: "Darth Vader",
+              age: {
+                kind: "character",
+                years: 22,
+                ended: false,
+                endDate: null,
+              },
+            },
+          },
+        ],
+      },
+    });
+
+    const chips = screen.getByText("Involved").nextElementSibling!;
+    expect([...chips.children].map((chip) => chip.textContent)).toEqual([
+      "Darth Vader (Anakin Skywalker) · age 22",
+    ]);
   });
 
   it("sends nothing while you type the name and description", async () => {

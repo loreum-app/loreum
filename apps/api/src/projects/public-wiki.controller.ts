@@ -4,7 +4,7 @@ import { ProjectsService } from "./projects.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { PublicWikiService } from "./public-wiki.service";
 import { EntityImageUrls } from "../images/entity-image-urls";
-import { withDisplayNames } from "../entities/entity-names";
+import { withNamesAndAges } from "../entities/entity-moments";
 import { sortChronologically, timelineMode } from "../timeline/era-calendar";
 
 const entityRef = {
@@ -114,7 +114,7 @@ export class PublicWikiController {
     );
     // Secret names are left out, so one never becomes a display name here.
     return this.imageUrls.resolve(
-      await withDisplayNames(this.prisma, project.id, events, {
+      await withNamesAndAges(this.prisma, project.id, events, {
         includeSecret: false,
       }),
     );

@@ -1,5 +1,6 @@
 "use client";
 
+import { ageText } from "@loreum/references";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Trash2, X } from "lucide-react";
 import type { Era, Significance, TimelineEvent } from "@loreum/types";
@@ -184,6 +185,12 @@ function EntityChips({ event }: { event: TimelineEvent }) {
               </>
             ) : (
               entity.name
+            )}
+            {entity.age && (
+              <span className="text-muted-foreground">
+                {" · "}
+                {ageText(entity.age)}
+              </span>
             )}
           </span>
         ))}

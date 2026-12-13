@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ageText } from "@loreum/references";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { WikiOverview, WikiWorkArticle } from "@loreum/types";
@@ -160,8 +161,13 @@ export default async function WorkPage({ params }: Props) {
                                     slug={entity.slug}
                                     className={linkClass}
                                   >
-                                    {entity.name}
+                                    {entity.displayName ?? entity.name}
                                   </EntityLink>
+                                  {entity.age && (
+                                    <span className="text-muted-foreground">
+                                      {ageText(entity.age)}
+                                    </span>
+                                  )}
                                 </span>
                               ))}
                             </dd>
@@ -186,8 +192,13 @@ export default async function WorkPage({ params }: Props) {
                                     slug={entity.slug}
                                     className={linkClass}
                                   >
-                                    {entity.name}
+                                    {entity.displayName ?? entity.name}
                                   </EntityLink>
+                                  {entity.age && (
+                                    <span className="text-muted-foreground">
+                                      {ageText(entity.age)}
+                                    </span>
+                                  )}
                                   {role && (
                                     <span className="text-muted-foreground">
                                       {role}
