@@ -4,6 +4,7 @@ import {
   IsBoolean,
   IsNumber,
   IsOptional,
+  ValidateIf,
   IsString,
   MaxLength,
   MinLength,
@@ -89,7 +90,8 @@ export class EntityNameChangeDto {
   id!: string;
 
   @ApiPropertyOptional({ example: "Darth Vader" })
-  @IsOptional()
+  // Present means set: null is refused, not read as "keep".
+  @ValidateIf((_, value) => value !== undefined)
   @IsString()
   @MinLength(1)
   @MaxLength(100)
@@ -97,7 +99,8 @@ export class EntityNameChangeDto {
   name?: string;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  // Present means set: null is refused, not read as "keep".
+  @ValidateIf((_, value) => value !== undefined)
   @IsBoolean()
   secret?: boolean;
 

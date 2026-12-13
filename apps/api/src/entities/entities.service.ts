@@ -1026,26 +1026,32 @@ export class EntitiesService {
         "Send either statuses (replaces the list) or statusesPatch (changes single status changes), not both.",
       );
     }
-    const nameInputs =
+    const patchedNames =
       dto.namesPatch !== undefined
         ? namesFromPatch(entity.names, dto.namesPatch)
-        : dto.names;
-    const statusInputs =
+        : undefined;
+    const patchedStatuses =
       dto.statusesPatch !== undefined
         ? statusesFromPatch(entity.statuses, dto.statusesPatch)
-        : dto.statuses;
+        : undefined;
+    const nameInputs = patchedNames?.inputs ?? dto.names;
+    const statusInputs = patchedStatuses?.inputs ?? dto.statuses;
 
     const mainName = dto.name ?? entity.name;
     const names =
       nameInputs !== undefined
-        ? await prepareNames(tx, projectId, mainName, nameInputs)
+        ? await prepareNames(tx, projectId, mainName, nameInputs, {
+            keepAsStored: patchedNames?.untouched,
+          })
         : undefined;
     if (dto.name !== undefined && names === undefined) {
       assertMainNameNotAnOtherName(dto.name, entity.names);
     }
     const statuses =
       statusInputs !== undefined
-        ? await prepareStatuses(tx, projectId, entity.id, statusInputs)
+        ? await prepareStatuses(tx, projectId, entity.id, statusInputs, {
+            keepAsStored: patchedStatuses?.untouched,
+          })
         : undefined;
 
     if (dto.name !== undefined) {

@@ -61,16 +61,19 @@ describe("Name and status patches", () => {
   it("keeps names a patch does not mention, in their order, and appends new ones", () => {
     expect(
       namesFromPatch(names, { add: [{ name: "Ani" }], remove: ["n1"] }),
-    ).toEqual([
-      {
-        id: "n2",
-        name: "Darth Vader",
-        secret: true,
-        start: { eventId: "fall" },
-        end: { date: "0004-05-01", dateValue: null },
-      },
-      { name: "Ani" },
-    ]);
+    ).toEqual({
+      inputs: [
+        {
+          id: "n2",
+          name: "Darth Vader",
+          secret: true,
+          start: { eventId: "fall" },
+          end: { date: "0004-05-01", dateValue: null },
+        },
+        { name: "Ani" },
+      ],
+      untouched: new Set(["n2"]),
+    });
   });
 
   it("changes only the fields an update names and opens an end set to null", () => {
@@ -78,16 +81,19 @@ describe("Name and status patches", () => {
       namesFromPatch(names, {
         update: [{ id: "n2", secret: false, end: null }],
       }),
-    ).toEqual([
-      { id: "n1", name: "Anakin", secret: false, start: null, end: null },
-      {
-        id: "n2",
-        name: "Darth Vader",
-        secret: false,
-        start: { eventId: "fall" },
-        end: null,
-      },
-    ]);
+    ).toEqual({
+      inputs: [
+        { id: "n1", name: "Anakin", secret: false, start: null, end: null },
+        {
+          id: "n2",
+          name: "Darth Vader",
+          secret: false,
+          start: { eventId: "fall" },
+          end: null,
+        },
+      ],
+      untouched: new Set(["n1"]),
+    });
   });
 
   it("refuses a name id the entity does not have", () => {
@@ -141,10 +147,13 @@ describe("Name and status patches", () => {
         add: [{ status: "Alive", eventId: "return" }],
         remove: ["s1"],
       }),
-    ).toEqual([
-      { id: "s2", status: "Deceased", secret: false, eventId: "later" },
-      { status: "Alive", eventId: "return" },
-    ]);
+    ).toEqual({
+      inputs: [
+        { id: "s2", status: "Deceased", secret: false, eventId: "later" },
+        { status: "Alive", eventId: "return" },
+      ],
+      untouched: new Set(),
+    });
   });
 
   it("keeps a status change whose event was deleted when only its label changes", () => {
@@ -152,7 +161,10 @@ describe("Name and status patches", () => {
       statusesFromPatch([statusRow("s1", "Born", 0, null)], {
         update: [{ id: "s1", status: "Created" }],
       }),
-    ).toEqual([{ id: "s1", status: "Created", secret: false, eventId: null }]);
+    ).toEqual({
+      inputs: [{ id: "s1", status: "Created", secret: false, eventId: null }],
+      untouched: new Set(),
+    });
   });
 });
 
@@ -202,6 +214,10 @@ describe("Patching names and statuses through the API (integration)", () => {
       sortOrder: 0,
     }).expect(201);
     return res.body as { id: string };
+  }
+
+  function namesOf(e: { names: NameView[] }) {
+    return e.names.map(({ name, secret }) => ({ name, secret }));
   }
 
   async function entity(slug: string) {
@@ -269,25 +285,152 @@ describe("Patching names and statuses through the API (integration)", () => {
     ]);
   });
 
-  it("refuses a patch together with the full list, and a stale id", async () => {
+  it("refuses a names patch sent together with the full names list", async () => {
     await call("post", "/entities", {
       type: "CHARACTER",
       name: "Anakin Skywalker",
       names: [{ name: "Ani" }],
     }).expect(201);
 
-    const both = await call("patch", "/entities/anakin-skywalker", {
+    const res = await call("patch", "/entities/anakin-skywalker", {
       names: [],
       namesPatch: { add: [{ name: "Vader" }] },
     }).expect(400);
-    expect(both.body.message).toBe(
+
+    expect(res.body.message).toBe(
       "Send either names (replaces the list) or namesPatch (changes single names), not both.",
     );
+    expect(namesOf(await entity("anakin-skywalker"))).toEqual([
+      { name: "Ani", secret: false },
+    ]);
+  });
 
-    const stale = await call("patch", "/entities/anakin-skywalker", {
+  it("refuses a patch that names a name the entity no longer has", async () => {
+    await call("post", "/entities", {
+      type: "CHARACTER",
+      name: "Anakin Skywalker",
+      names: [{ name: "Ani" }],
+    }).expect(201);
+
+    const res = await call("patch", "/entities/anakin-skywalker", {
       namesPatch: { remove: ["gone"] },
     }).expect(400);
-    expect(stale.body.message).toBe("This entity has no name with id gone.");
-    expect((await entity("anakin-skywalker")).names).toHaveLength(1);
+
+    expect(res.body.message).toBe("This entity has no name with id gone.");
+    expect(namesOf(await entity("anakin-skywalker"))).toEqual([
+      { name: "Ani", secret: false },
+    ]);
+  });
+
+  it("refuses null for a name, status, event or secret in an update instead of keeping the old value", async () => {
+    const birth = await createEvent("Birth", "0001-01-01");
+    await call("post", "/entities", {
+      type: "CHARACTER",
+      name: "Anakin Skywalker",
+      names: [{ name: "Ani" }],
+      statuses: [{ status: "Born", eventId: birth.id }],
+    }).expect(201);
+    const { names, statuses } = await entity("anakin-skywalker");
+    const nameId = names[0]!.id;
+    const statusId = statuses[0]!.id;
+
+    for (const change of [
+      { namesPatch: { update: [{ id: nameId, name: null }] } },
+      { namesPatch: { update: [{ id: nameId, secret: null }] } },
+      { statusesPatch: { update: [{ id: statusId, status: null }] } },
+      { statusesPatch: { update: [{ id: statusId, eventId: null }] } },
+      { statusesPatch: { update: [{ id: statusId, secret: null }] } },
+    ]) {
+      await call("patch", "/entities/anakin-skywalker", change).expect(400);
+    }
+  });
+
+  it("changes one name while another keeps a stored period that is out of order", async () => {
+    await call("post", "/entities", {
+      type: "CHARACTER",
+      name: "Anakin Skywalker",
+      names: [{ name: "Ani" }, { name: "Vader" }],
+    }).expect(201);
+    const [ani, vader] = (await entity("anakin-skywalker")).names as [
+      NameView,
+      NameView,
+    ];
+    // A period that is out of order now, as a later edit of its events or a
+    // calendar switch can leave it.
+    await prisma.entityName.update({
+      where: { id: ani.id },
+      data: { startDate: "0010-01-01", endDate: "0001-01-01" },
+    });
+
+    await call("patch", "/entities/anakin-skywalker", {
+      namesPatch: { update: [{ id: vader.id, secret: true }] },
+    }).expect(200);
+
+    const stored = await prisma.entityName.findMany({
+      where: { id: { in: [ani.id, vader.id] } },
+      orderBy: { position: "asc" },
+      select: { name: true, secret: true, startDate: true, endDate: true },
+    });
+    expect(stored).toEqual([
+      {
+        name: "Ani",
+        secret: false,
+        startDate: "0010-01-01",
+        endDate: "0001-01-01",
+      },
+      { name: "Vader", secret: true, startDate: null, endDate: null },
+    ]);
+  });
+
+  it("still refuses a patch that adds a name another kept name already has", async () => {
+    await call("post", "/entities", {
+      type: "CHARACTER",
+      name: "Anakin Skywalker",
+      names: [{ name: "Ani" }],
+    }).expect(201);
+
+    const res = await call("patch", "/entities/anakin-skywalker", {
+      namesPatch: { add: [{ name: "ani" }] },
+    }).expect(400);
+
+    expect(res.body.message).toBe(
+      '"ani" is listed twice. Each other name must be different.',
+    );
+  });
+
+  it("changes one status while another stays at an event the timeline can no longer place", async () => {
+    const birth = await createEvent("Birth", "0001-01-01");
+    const death = await createEvent("Death", "0004-05-01");
+    await call("post", "/entities", {
+      type: "CHARACTER",
+      name: "Anakin Skywalker",
+      statuses: [
+        { status: "Born", eventId: birth.id },
+        { status: "Deceased", eventId: death.id },
+      ],
+    }).expect(201);
+    const [born, deceased] = (await entity("anakin-skywalker")).statuses as [
+      StatusView,
+      StatusView,
+    ];
+    // A standard-calendar event whose date no longer reads as a date.
+    await prisma.timelineEvent.update({
+      where: { id: birth.id },
+      data: { date: "Long ago" },
+    });
+
+    await call("patch", "/entities/anakin-skywalker", {
+      statusesPatch: { update: [{ id: deceased.id, secret: true }] },
+    }).expect(200);
+
+    const stored = await prisma.entityStatus.findMany({
+      where: { id: { in: [born.id, deceased.id] } },
+      orderBy: { position: "asc" },
+      select: { status: true, eventId: true, secret: true },
+    });
+    expect(stored).toEqual([
+      { status: "Born", eventId: birth.id, secret: false },
+      { status: "Deceased", eventId: death.id, secret: true },
+    ]);
   });
 });

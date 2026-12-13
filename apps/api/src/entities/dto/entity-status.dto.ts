@@ -3,6 +3,7 @@ import {
   IsArray,
   IsBoolean,
   IsOptional,
+  ValidateIf,
   IsString,
   MaxLength,
   MinLength,
@@ -53,19 +54,22 @@ export class EntityStatusChangeDto {
   id!: string;
 
   @ApiPropertyOptional({ example: "Deceased" })
-  @IsOptional()
+  // Present means set: null is refused, not read as "keep".
+  @ValidateIf((_, value) => value !== undefined)
   @IsString()
   @MinLength(1)
   @MaxLength(MAX_STATUS_LENGTH)
   status?: string;
 
   @ApiPropertyOptional({ description: "Moves the change to this event" })
-  @IsOptional()
+  // Present means set: null is refused, not read as "keep".
+  @ValidateIf((_, value) => value !== undefined)
   @IsString()
-  eventId?: string | null;
+  eventId?: string;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  // Present means set: null is refused, not read as "keep".
+  @ValidateIf((_, value) => value !== undefined)
   @IsBoolean()
   secret?: boolean;
 }

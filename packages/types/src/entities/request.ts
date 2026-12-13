@@ -117,7 +117,12 @@ export interface EntityStatusesPatch {
    * Changes to existing status changes, each by `id`. A field left out keeps
    * its stored value; an eventId moves the change to that event.
    */
-  update?: (Partial<Omit<EntityStatusInput, "id">> & { id: string })[];
+  update?: {
+    id: string;
+    status?: string;
+    secret?: boolean;
+    eventId?: string;
+  }[];
   /** Ids of status changes to delete. */
   remove?: string[];
 }

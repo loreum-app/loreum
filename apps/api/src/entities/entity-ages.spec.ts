@@ -450,6 +450,7 @@ describe("Ages at relationship starts (integration)", () => {
   });
 
   it("keeps ageing through a death that a later life-start status undoes", async () => {
+    const whileDeadEvent = await createEvent("Rumours of a clone", "6 ABY", 6);
     const returned = await createEvent("Return from the dead", "8 ABY", 8);
     const finalDeath = await createEvent("Final death", "30 ABY", 30);
     const afterwards = await createEvent("Aftermath", "35 ABY", 35);
@@ -461,19 +462,26 @@ describe("Ages at relationship starts (integration)", () => {
         { status: "Deceased", eventId: finalDeath.id },
       ],
     });
-    const whileDead = await relate(palpatine, luke, "Enemy of", {
+    const whileDead = await relate(palpatine, anakin, "Enemy of", {
+      start: { eventId: whileDeadEvent.id },
+    });
+    const afterReturn = await relate(palpatine, luke, "Enemy of", {
       start: { eventId: thrawnCampaign.id },
     });
     const afterFinalDeath = await relate(palpatine, leia, "Enemy of", {
       start: { eventId: afterwards.id },
     });
 
-    // Born in 2 BBY; the death in 4 ABY is undone in 8 ABY, so he is 12 at
-    // 10 ABY and stops ageing at the final death in 30 ABY: 30 - (-2) = 32.
+    // Born in 2 BBY. The death in 4 ABY is undone in 8 ABY, so the life
+    // has no end until the final death: he reads as 6 - (-2) = 8 between
+    // the two (an undone death leaves no gap in the age), 12 at 10 ABY,
+    // and stops at 30 - (-2) = 32.
     expect([
       (await agesOf(whileDead.id)).sourceAge,
+      (await agesOf(afterReturn.id)).sourceAge,
       (await agesOf(afterFinalDeath.id)).sourceAge,
     ]).toEqual([
+      age("character", 8),
       age("character", 12),
       { kind: "character", years: 32, ended: true, endDate: "30 ABY" },
     ]);

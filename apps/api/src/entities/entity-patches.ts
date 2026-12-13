@@ -69,6 +69,18 @@ function assertNoIds(noun: string, added: readonly { id?: string }[]) {
   }
 }
 
+function untouchedIds(
+  rows: readonly { id: string }[],
+  removed: ReadonlySet<string>,
+  changes: ReadonlyMap<string, unknown>,
+): Set<string> {
+  return new Set(
+    rows
+      .map((row) => row.id)
+      .filter((id) => !removed.has(id) && !changes.has(id)),
+  );
+}
+
 function storedBound(
   eventId: string | null,
   date: string | null,
@@ -79,11 +91,23 @@ function storedBound(
   return { date, dateValue };
 }
 
+/**
+ * A patched list: the full list a replacement would carry, and the ids of
+ * stored entries the patch leaves as they are. Those keep their stored
+ * period or event unchecked, so an entry that later checks would refuse
+ * (a period out of order, a bound written for another calendar) doesn't
+ * block changes to the others.
+ */
+export interface PatchedList<T> {
+  inputs: T[];
+  untouched: Set<string>;
+}
+
 /** The full names list after the patch: kept names in order, then new ones. */
 export function namesFromPatch(
   rows: readonly StoredNameRow[],
   patch: EntityNamesPatch,
-): EntityNameInput[] {
+): PatchedList<EntityNameInput> {
   const add = patch.add ?? [];
   assertNoIds("name", add);
   const { removed } = patchedIds(
@@ -111,14 +135,17 @@ export function namesFromPatch(
             : storedBound(row.endEventId, row.endDate, row.endDateValue),
       };
     });
-  return [...kept, ...add];
+  return {
+    inputs: [...kept, ...add],
+    untouched: untouchedIds(rows, removed, changes),
+  };
 }
 
 /** The full status list after the patch: kept changes in order, then new ones. */
 export function statusesFromPatch(
   rows: readonly StoredStatusRow[],
   patch: EntityStatusesPatch,
-): EntityStatusInput[] {
+): PatchedList<EntityStatusInput> {
   const add = patch.add ?? [];
   assertNoIds("status change", add);
   const { removed } = patchedIds(
@@ -141,5 +168,8 @@ export function statusesFromPatch(
         eventId: change?.eventId ?? row.eventId,
       };
     });
-  return [...kept, ...add];
+  return {
+    inputs: [...kept, ...add],
+    untouched: untouchedIds(rows, removed, changes),
+  };
 }
