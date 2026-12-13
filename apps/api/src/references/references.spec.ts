@@ -420,6 +420,19 @@ describe("References in body text (integration)", () => {
     });
   });
 
+  it("moves a parenthetical-name link to a record later created with that whole name", async () => {
+    const purge = await event("The Jedi Purge (Order 66)");
+    const before = (await resolve("Order 66"))["Order 66"];
+
+    const order = await entity("ITEM", "Order 66");
+    const after = (await resolve("Order 66"))["Order 66"];
+
+    expect([before, after]).toMatchObject([
+      { status: "resolved", target: { id: purge.id } },
+      { status: "resolved", target: { id: order.id } },
+    ]);
+  });
+
   it("prefers a record with the whole name over another record's parenthetical name", async () => {
     await event("The Jedi Purge (Order 66)");
     const order = await entity("ITEM", "Order 66");
@@ -481,7 +494,7 @@ describe("References in body text (integration)", () => {
     expect(pub.body["Order 66"]).toEqual({ status: "unresolved" });
   });
 
-  it("suggests for at most 20 unresolved names per request, skipping names under three characters", async () => {
+  it("suggests for at most 20 unresolved names per request, skipping names under three characters or over 200", async () => {
     const long = Array.from(
       { length: 25 },
       (_, i) => `ghost${String(i + 1).padStart(2, "0")}`,
@@ -489,8 +502,11 @@ describe("References in body text (integration)", () => {
     // One event whose name contains every written name, so every name that
     // gets suggestions gets this one.
     const crowd = await event(["gx", "z", ...long].join(" "));
+    // Contains the name Kael as a word, but is longer than any name can be.
+    await entity("CHARACTER", "Kael");
+    const overlong = `Kael ${"x".repeat(200)}`;
 
-    const res = await resolve("gx", "z", ...long);
+    const res = await resolve(overlong, "gx", "z", ...long);
 
     const suggested = Object.entries(res)
       .filter(([, r]) => r.suggestions?.length)
@@ -498,8 +514,8 @@ describe("References in body text (integration)", () => {
     expect(suggested).toEqual(
       long.slice(0, 20).map((target) => [target, [crowd.name]]),
     );
-    expect(["gx", "z", ...long.slice(20)].map((t) => res[t])).toEqual(
-      Array(7).fill({ status: "unresolved", suggestions: [] }),
+    expect([overlong, "gx", "z", ...long.slice(20)].map((t) => res[t])).toEqual(
+      Array(8).fill({ status: "unresolved", suggestions: [] }),
     );
   });
 

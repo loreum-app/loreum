@@ -565,6 +565,12 @@ const MAX_SUGGESTIONS = 5;
 export const MAX_SUGGESTED_KEYS = 20;
 /** Shortest unresolved name that gets suggestions; shorter ones match too much. */
 export const MIN_SUGGESTED_KEY_LENGTH = 3;
+/**
+ * Longest unresolved name that gets suggestions: the longest a record's name
+ * can be (a lore title, 200 characters). A longer written name can't be a
+ * near miss of any name, and comparing it costs the most.
+ */
+export const MAX_SUGGESTED_KEY_LENGTH = 200;
 
 interface SuggestionRow {
   readingId: string;
@@ -586,8 +592,9 @@ function suggestionId(reading: Interpretation): string {
  * when it contains the reading ("Order 66" finds "Execute Order 66") or the
  * reading contains it as whole words ("Battle of Yavin IV" finds "Battle of
  * Yavin"). A reading's type prefix limits its suggestions to that type.
- * Only the first MAX_SUGGESTED_KEYS distinct readings of at least
- * MIN_SUGGESTED_KEY_LENGTH characters get suggestions, and the per-reading
+ * Only the first MAX_SUGGESTED_KEYS distinct readings of
+ * MIN_SUGGESTED_KEY_LENGTH to MAX_SUGGESTED_KEY_LENGTH characters get
+ * suggestions, and the per-reading
  * limit is applied in SQL, so the cost is bounded whatever the text holds.
  */
 async function suggestTargets(
@@ -599,7 +606,9 @@ async function suggestTargets(
   const chosen = new Map<string, Interpretation>();
   for (const reading of readings) {
     if (chosen.size >= MAX_SUGGESTED_KEYS) break;
-    if ([...reading.key].length < MIN_SUGGESTED_KEY_LENGTH) continue;
+    const length = [...reading.key].length;
+    if (length < MIN_SUGGESTED_KEY_LENGTH) continue;
+    if (length > MAX_SUGGESTED_KEY_LENGTH) continue;
     const id = suggestionId(reading);
     if (!chosen.has(id)) chosen.set(id, reading);
   }
@@ -713,7 +722,7 @@ async function suggestTargets(
  * alias instead (see parentheticalAlias), so an exact name always wins.
  *
  * With `suggest`, a target that still names nothing lists records with a
- * similar name as `suggestions` (see SIMILAR_NAME), closest in length first.
+ * similar name as `suggestions` (see suggestTargets), closest in length first.
  */
 export async function resolveTargets(
   db: Db,
