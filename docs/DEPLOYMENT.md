@@ -52,6 +52,9 @@ STRIPE_WEBHOOK_SECRET=
 # long a request waits for a lock before it gets a retryable 409.
 DATABASE_POOL_SIZE=10
 DATABASE_LOCK_TIMEOUT_MS=10000
+# Optional. The same random value as the web app's. With it, the API asks
+# the web app at WEB_URL to refresh a world's wiki pages after each change.
+WIKI_REVALIDATE_SECRET=
 ```
 
 `DATABASE_POOL_SIZE` times the number of API processes, plus room for
@@ -64,7 +67,14 @@ integer.
 ```env
 NEXT_PUBLIC_API_URL=
 NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=
+# Optional; must equal the API's WIKI_REVALIDATE_SECRET
+WIKI_REVALIDATE_SECRET=
 ```
+
+Without `WIKI_REVALIDATE_SECRET`, public wiki pages show a change up to a
+minute after it is saved. With it set in both apps, the next visit after a
+change shows it. A failed refresh request is logged as a warning by the API
+and the page refreshes on the one-minute schedule instead.
 
 ## Build & Deploy
 
@@ -118,7 +128,10 @@ are manual.
   `lore_articles`. Existing articles keep both empty. No backfill.
   Migration `20261216000300_public_until` adds nullable `publicUntilDate`
   and `publicUntilValue` columns to `projects`. Existing worlds have no
-  cutoff. No backfill.
+  cutoff. No backfill. Optional new variable `WIKI_REVALIDATE_SECRET`:
+  generate a random value (for example `openssl rand -hex 32`), set it in
+  both `apps/api/.env` and `apps/web/.env`, and restart both apps. Check
+  that `WEB_URL` in the API's environment reaches the web app.
 - **0.9.0:** This note covers every 0.9.0 migration. The relationship
   migrations move organization members into relationships and drop the old
   table, the theme migration adds the project theme, and the last migration

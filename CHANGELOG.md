@@ -5,6 +5,7 @@
 - A world can have its public wiki show the story only up to a chosen date.
 - Timeline events and scenes show each character's age then and the name they go by then.
 - A lore article can be about a timeline event or era, and the timeline lists it there.
+- Public wiki pages show a change on the next visit instead of up to a minute later.
 
 ## [0.9.1] - 2026-12-09
 

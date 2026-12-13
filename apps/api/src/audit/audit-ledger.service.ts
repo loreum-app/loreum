@@ -10,6 +10,7 @@ import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { shouldRerunTransaction } from "../common/database-conflicts";
 import { EntitlementsService } from "../billing/entitlements.service";
+import { WikiRevalidationService } from "../wiki-revalidation/wiki-revalidation.service";
 import { AuditContext } from "./audit.types";
 import type { FieldDefinition } from "@loreum/types";
 import { readFieldSchema } from "../entity-field-schemas/field-schema";
@@ -197,6 +198,7 @@ export class AuditLedgerService {
   constructor(
     private prisma: PrismaService,
     private entitlements: EntitlementsService,
+    private wikiRevalidation: WikiRevalidationService,
   ) {}
 
   /**
@@ -227,7 +229,7 @@ export class AuditLedgerService {
         (tx) => work(tx, this.writer(tx, audit, touchedProjects, null)),
         TRANSACTION_OPTIONS,
       );
-      for (const projectId of touchedProjects) this.schedulePrune(projectId);
+      this.afterCommit(touchedProjects);
       return result;
     });
   }
@@ -298,7 +300,7 @@ export class AuditLedgerService {
           await this.assertFitsHistory(tx, projectId, operation.entries);
           return done;
         }, BATCH_TRANSACTION_OPTIONS);
-        for (const touched of touchedProjects) this.schedulePrune(touched);
+        this.afterCommit(touchedProjects);
         return { result, historyEntryId: operation.id ?? null };
       } catch (err) {
         if (!(err instanceof RenameLockBusy)) throw err;
@@ -707,6 +709,37 @@ export class AuditLedgerService {
    * reference rewrites); every part is checked before anything changes.
    */
   async undo(projectId: string, entryId: string, actor: AuditContext) {
+    // An undo can rename the world or change its visibility; the wiki pages
+    // of the address it had then need their own refresh (see afterCommit).
+    const wikiBefore = await this.prisma.project.findUnique({
+      where: { id: projectId },
+      select: { slug: true, visibility: true },
+    });
+    const result = await this.undoEntry(projectId, entryId, actor);
+    // An undo writes its entry directly, not through record, so afterCommit
+    // doesn't see it.
+    this.schedulePrune(projectId);
+    this.wikiRevalidation.projectChanged(projectId);
+    if (wikiBefore && wikiBefore.visibility !== "PRIVATE") {
+      const wikiAfter = await this.prisma.project.findUnique({
+        where: { id: projectId },
+        select: { slug: true, visibility: true },
+      });
+      if (
+        wikiAfter?.slug !== wikiBefore.slug ||
+        wikiAfter.visibility !== wikiBefore.visibility
+      ) {
+        void this.wikiRevalidation.worldChanged(wikiBefore.slug);
+      }
+    }
+    return result;
+  }
+
+  private async undoEntry(
+    projectId: string,
+    entryId: string,
+    actor: AuditContext,
+  ) {
     const retained = await this.retainedFilter(projectId);
     return this.transact(actor, async (tx) => {
       const found = await tx.ledgerEntry.findFirst({
@@ -846,6 +879,14 @@ export class AuditLedgerService {
         before: before.get(`${plan.model}:${plan.id}`) ?? null,
         operationId,
       });
+    }
+  }
+
+  /** Follow-up work for the projects a committed transaction changed. */
+  private afterCommit(touchedProjects: Set<string>) {
+    for (const projectId of touchedProjects) {
+      this.schedulePrune(projectId);
+      this.wikiRevalidation.projectChanged(projectId);
     }
   }
 
