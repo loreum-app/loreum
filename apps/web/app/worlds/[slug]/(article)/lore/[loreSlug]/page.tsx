@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { wikiDateLabel } from "@/lib/wiki-dates";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { WikiLoreArticle, WikiOverview } from "@loreum/types";
@@ -104,7 +105,13 @@ export default async function LoreArticlePage({ params }: Props) {
                 >
                   {article.timelineEvent.name}
                 </Link>{" "}
-                ({article.timelineEvent.date})
+                (
+                {wikiDateLabel(
+                  world.calendar,
+                  article.timelineEvent.date,
+                  article.timelineEvent.dateValue,
+                )}
+                )
               </span>
             )}
             {article.era && (

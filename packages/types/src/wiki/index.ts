@@ -246,7 +246,13 @@ export interface WikiLoreArticle {
   updatedAt: string;
   parentArticle: { title: string; slug: string } | null;
   /** The timeline event the article is about. */
-  timelineEvent: { id: string; name: string; date: string } | null;
+  timelineEvent: {
+    id: string;
+    name: string;
+    date: string;
+    /** Custom calendars: the date's value, which the wiki labels. */
+    dateValue: number | null;
+  } | null;
   /** The era the article is about. */
   era: { id: string; name: string; slug: string } | null;
   /** Parent chain from the top-level article down to the direct parent. */

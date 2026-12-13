@@ -137,6 +137,7 @@ describe("Lore articles anchored to the timeline (integration)", () => {
           id: yavinId,
           name: "Battle of Yavin",
           date: "0010-01-01",
+          dateValue: null,
         },
         era: {
           id: expect.any(String),
@@ -219,6 +220,31 @@ describe("Lore articles anchored to the timeline (integration)", () => {
       afterDelete.body.timelineEvent,
       afterUndo.body.timelineEvent?.id,
     ]).toEqual([null, yavinId]);
+  });
+
+  it("unanchors an article when its era is deleted, and undo anchors it again", async () => {
+    await call("post", "/lore", {
+      title: "The Death Star Run",
+      content: "Rebel pilots attack.",
+      eraSlug: "galactic-civil-war",
+    }).expect(201);
+    const era = (await call("get", "/timeline/eras").expect(200)).body[0];
+
+    await call("delete", "/timeline/eras/galactic-civil-war").expect(204);
+    const afterDelete = await call("get", "/lore/the-death-star-run").expect(
+      200,
+    );
+    const entry = await call(
+      "get",
+      `/history?targetModel=Era&targetId=${era.id}`,
+    ).expect(200);
+    await call("post", `/history/${entry.body.entries[0].id}/undo`).expect(200);
+    const afterUndo = await call("get", "/lore/the-death-star-run").expect(200);
+
+    expect([afterDelete.body.era, afterUndo.body.era]).toEqual([
+      null,
+      { id: era.id, name: "Galactic Civil War", slug: "galactic-civil-war" },
+    ]);
   });
 
   it("anchors an article through MCP create_lore_article and update_lore_article", async () => {
