@@ -251,9 +251,7 @@ describe("rasterizeSvg", () => {
           'width="100" height="100"',
         ),
       ),
-    ).rejects.toThrow(
-      "This SVG uses markers or feImage, which uploads do not support.",
-    );
+    ).rejects.toThrow("This SVG uses <marker>, which uploads do not support.");
     expect(Date.now() - started).toBeLessThan(5000);
   });
 
@@ -264,9 +262,7 @@ describe("rasterizeSvg", () => {
           '<filter id="f"><feImage href="#r"/></filter><rect id="r" width="8" height="8" filter="url(#f)"/>',
         ),
       ),
-    ).rejects.toThrow(
-      "This SVG uses markers or feImage, which uploads do not support.",
-    );
+    ).rejects.toThrow("This SVG uses <feImage>, which uploads do not support.");
   });
 
   it("counts every element that paints with a pattern as drawing the pattern again", async () => {
@@ -297,18 +293,99 @@ describe("rasterizeSvg", () => {
   });
 
   it.each([
+    ["feTurbulence", '<feTurbulence baseFrequency="0.05" numOctaves="2"/>'],
+    ["feMorphology", '<feMorphology radius="1"/>'],
     [
-      "feTurbulence",
-      '<feTurbulence baseFrequency="0.05" numOctaves="100000000"/>',
+      "feConvolveMatrix",
+      '<feConvolveMatrix order="3" kernelMatrix="0 0 0 0 1 0 0 0 0"/>',
     ],
-    ["feMorphology", '<feMorphology radius="100000"/>'],
-    ["feGaussianBlur", '<feGaussianBlur stdDeviation="5000"/>'],
-    ["feConvolveMatrix", '<feConvolveMatrix order="99" kernelMatrix="1"/>'],
-  ])("refuses an expensive %s setting", async (_label, primitive) => {
+  ])(
+    "refuses %s, whose cost grows with its settings",
+    async (name, primitive) => {
+      await expect(
+        rasterizeSvg(
+          svg(
+            `<filter id="f">${primitive}</filter><rect width="64" height="64" filter="url(#f)"/>`,
+          ),
+        ),
+      ).rejects.toThrow(
+        `This SVG uses <${name}>, which uploads do not support.`,
+      );
+    },
+  );
+
+  it("refuses filter primitives measured in bounding-box units", async () => {
     await expect(
       rasterizeSvg(
         svg(
-          `<filter id="f">${primitive}</filter><rect width="64" height="64" filter="url(#f)"/>`,
+          '<filter id="f" primitiveUnits="objectBoundingBox"><feGaussianBlur stdDeviation="0.1"/></filter><rect width="64" height="64" filter="url(#f)"/>',
+        ),
+      ),
+    ).rejects.toThrow(
+      'This SVG uses primitiveUnits="objectBoundingBox" on a filter, which uploads do not support.',
+    );
+  });
+
+  it("renders a soft shadow of a few pixels", async () => {
+    const { buffer } = await rasterizeSvg(
+      svg(
+        '<filter id="f"><feGaussianBlur stdDeviation="1"/></filter><circle cx="32" cy="32" r="20" filter="url(#f)"/>',
+      ),
+    );
+
+    expect((await sharp(buffer).metadata()).format).toBe("png");
+  });
+
+  it("measures a blur in rendered pixels, so a small number in a tiny viewBox is refused", async () => {
+    // One user unit becomes 2,048 pixels, so this blur is 2,048 pixels wide.
+    await expect(
+      rasterizeSvg(
+        svg(
+          '<filter id="f"><feGaussianBlur stdDeviation="1"/></filter><rect width="1" height="1" filter="url(#f)"/>',
+          'viewBox="0 0 1 1"',
+        ),
+      ),
+    ).rejects.toThrow(TOO_COMPLEX);
+  });
+
+  it("refuses a blur in a document that scales content up", async () => {
+    await expect(
+      rasterizeSvg(
+        svg(
+          '<filter id="f"><feGaussianBlur stdDeviation="1"/></filter><g transform="translate(1 1) scale(500)"><rect width="1" height="1" filter="url(#f)"/></g>',
+        ),
+      ),
+    ).rejects.toThrow(
+      "This SVG blurs content that it also enlarges, which uploads do not support.",
+    );
+  });
+
+  it("refuses href on a pattern, which would inherit another pattern's content uncounted", async () => {
+    const tile = '<rect width="1" height="1"/>'.repeat(10);
+
+    await expect(
+      rasterizeSvg(
+        svg(
+          `<pattern id="a" width="4" height="4" patternUnits="userSpaceOnUse">${tile}</pattern><pattern id="b" href="#a"/><rect width="64" height="64" fill="url(#b)"/>`,
+        ),
+      ),
+    ).rejects.toThrow(
+      "This SVG uses href on <pattern>, which uploads do not support.",
+    );
+  });
+
+  it("counts a reference whose id needs escaping in CSS", async () => {
+    // css-tree writes this back as url(#p\)), which a pattern on the
+    // regenerated text would misread; the decoded value names the pattern.
+    const tile = '<rect width="1" height="1"/>'.repeat(1000);
+    const painted = '<rect width="64" height="64" fill="url(\'#p)\')"/>'.repeat(
+      100,
+    );
+
+    await expect(
+      rasterizeSvg(
+        svg(
+          `<pattern id="p)" width="10" height="10" patternUnits="userSpaceOnUse">${tile}</pattern>${painted}`,
         ),
       ),
     ).rejects.toThrow(TOO_COMPLEX);

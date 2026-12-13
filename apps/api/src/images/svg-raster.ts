@@ -76,7 +76,6 @@ const ALLOWED_ELEMENTS = new Set([
   "feColorMatrix",
   "feComponentTransfer",
   "feComposite",
-  "feConvolveMatrix",
   "feDiffuseLighting",
   "feDisplacementMap",
   "feDistantLight",
@@ -89,36 +88,49 @@ const ALLOWED_ELEMENTS = new Set([
   "feGaussianBlur",
   "feMerge",
   "feMergeNode",
-  "feMorphology",
   "feOffset",
   "fePointLight",
   "feSpecularLighting",
   "feSpotLight",
   "feTile",
-  "feTurbulence",
 ]);
 
 /**
- * Elements refused outright. A marker is drawn at every vertex of every path
- * that names it, so a small file can ask for millions of copies, and feImage
- * can render any element as a filter input; emblems rarely need either, and
- * an embedded picture can use <image> instead.
+ * Elements refused outright, because their cost can grow far faster than the
+ * file: a marker is drawn at every vertex of every path that names it,
+ * feImage renders any element as a filter input, and the cost of
+ * feMorphology, feConvolveMatrix, and feTurbulence grows with settings that
+ * transforms and the render scale multiply. Emblems rarely need them, and an
+ * embedded picture can use <image> instead.
  */
-const REFUSED_ELEMENTS = new Set(["marker", "feImage"]);
-const REFUSED =
-  "This SVG uses markers or feImage, which uploads do not support.";
+const REFUSED_ELEMENTS = new Set([
+  "marker",
+  "feImage",
+  "feMorphology",
+  "feConvolveMatrix",
+  "feTurbulence",
+]);
+const refusedElement = (name: string) =>
+  `This SVG uses <${name}>, which uploads do not support.`;
 
 /**
- * Filter settings whose cost grows with their value, and the most each may
- * be. Every number in the attribute is checked.
+ * Elements whose href may name another element of the same document: <use>
+ * draws it, <textPath> follows its path, and a gradient takes its stops.
+ * Each is counted as drawing its target. href on any other element, such as
+ * a <pattern> inheriting another pattern's content, is refused.
  */
-const FILTER_LIMITS: Record<string, Record<string, number>> = {
-  feGaussianBlur: { stdDeviation: 100 },
-  feDropShadow: { stdDeviation: 100 },
-  feMorphology: { radius: 50 },
-  feTurbulence: { numOctaves: 8 },
-  feConvolveMatrix: { order: 5 },
-};
+const REFERENCING_ELEMENTS = new Set([
+  "use",
+  "textPath",
+  "linearGradient",
+  "radialGradient",
+]);
+
+// The widest blur allowed, in pixels of the rendered picture.
+const MAX_BLUR_PIXELS = 100;
+const BLUR_ELEMENTS = new Set(["feGaussianBlur", "feDropShadow"]);
+const BLUR_AND_ENLARGE =
+  "This SVG blurs content that it also enlarges, which uploads do not support.";
 
 const PREFIXED_ATTRIBUTES = new Set(["xlink:href", "xml:space", "xml:lang"]);
 
@@ -146,6 +158,8 @@ interface SvgElement {
   name: string;
   attributes: [string, string][];
   children: (SvgElement | string)[];
+  /** Ids this element draws by reference: href and url(#id) values. */
+  references: string[];
 }
 
 /** Whether bytes that are not a raster image look like an SVG document. */
@@ -333,6 +347,10 @@ function sanitize(text: string): string {
   let elements = 0;
   let uses = 0;
   let filters = 0;
+  // Rendered pixels per user unit, set from the root element.
+  let pixelsPerUnit = SVG_RENDER_SIZE;
+  let blurs = false;
+  let enlarges = false;
 
   parser.on("doctype", () => {
     throw new Rejected(DOCTYPE);
@@ -343,7 +361,7 @@ function sanitize(text: string): string {
   });
   parser.on("opentag", (tag) => {
     if (skipping === 0 && REFUSED_ELEMENTS.has(tag.name)) {
-      throw new Rejected(REFUSED);
+      throw new Rejected(refusedElement(tag.name));
     }
     if (
       skipping > 0 ||
@@ -364,13 +382,28 @@ function sanitize(text: string): string {
     ) {
       throw new Rejected(TOO_COMPLEX);
     }
-    checkFilterLimits(tag.name, tag.attributes);
+    const parent = stack.at(-1);
+    if (!parent) pixelsPerUnit = renderScale(tag.attributes);
+    if (
+      tag.name === "filter" &&
+      tag.attributes.primitiveUnits?.trim() === "objectBoundingBox"
+    ) {
+      throw new Rejected(
+        'This SVG uses primitiveUnits="objectBoundingBox" on a filter, which uploads do not support.',
+      );
+    }
+    if (BLUR_ELEMENTS.has(tag.name)) {
+      blurs = true;
+      checkBlur(tag.attributes.stdDeviation, pixelsPerUnit);
+    }
+    if (enlargesContent(tag.name, tag.attributes, !parent)) enlarges = true;
+    const references: string[] = [];
     const element: SvgElement = {
       name: tag.name,
-      attributes: cleanAttributes(tag.name, tag.attributes),
+      attributes: cleanAttributes(tag.name, tag.attributes, references),
       children: [],
+      references,
     };
-    const parent = stack.at(-1);
     if (parent) {
       parent.children.push(element);
     } else {
@@ -391,7 +424,10 @@ function sanitize(text: string): string {
     // A stylesheet can arrive in several text and CDATA pieces; it is checked
     // whole, since a url( can be split between them.
     if (element?.name === "style") {
-      element.children = [cleanCss(element.children.join(""), "stylesheet")];
+      const text = element.children.join("");
+      // A CSS transform can enlarge content as the attribute can.
+      if (/transform/i.test(text)) enlarges = true;
+      element.children = [cleanCss(text, "stylesheet", element.references)];
     }
   });
   const addText = (value: string) => {
@@ -410,6 +446,9 @@ function sanitize(text: string): string {
     ["xmlns:xlink", XLINK_NS],
     ...root.attributes,
   ];
+  // A blur's cost grows with its radius in rendered pixels, which anything
+  // that enlarges content multiplies.
+  if (blurs && enlarges) throw new Rejected(BLUR_AND_ENLARGE);
   checkExpansion(root, elements);
   return serialize(root);
 }
@@ -417,6 +456,7 @@ function sanitize(text: string): string {
 function cleanAttributes(
   element: string,
   attributes: Record<string, string>,
+  references: string[],
 ): [string, string][] {
   const kept: [string, string][] = [];
   for (const [name, value] of Object.entries(attributes)) {
@@ -427,15 +467,25 @@ function cleanAttributes(
     if (name === "href" || name === "xlink:href") {
       // A link a reader would follow; the renderer never loads it.
       if (element === "a") continue;
-      if (!isAllowedReference(value)) throw new Rejected(LINKS);
+      const target = value.trim();
+      if (element === "image") {
+        if (!RASTER_DATA_URI.test(target)) throw new Rejected(LINKS);
+      } else if (REFERENCING_ELEMENTS.has(element)) {
+        if (!/^#\S+$/.test(target)) throw new Rejected(LINKS);
+        references.push(target.slice(1));
+      } else {
+        throw new Rejected(
+          `This SVG uses href on <${element}>, which uploads do not support.`,
+        );
+      }
       kept.push([name, value]);
     } else if (name === "style") {
-      kept.push([name, cleanCss(value, "declarationList")]);
+      kept.push([name, cleanCss(value, "declarationList", references)]);
     } else if (/[(\\]/.test(value)) {
       // Presentation attributes are CSS values, so any that could hold a
       // function or an escape is read as CSS. Without either, a value cannot
       // name a resource, so path data and the like are kept as written.
-      kept.push([name, cleanCss(value, "value")]);
+      kept.push([name, cleanCss(value, "value", references)]);
     } else {
       kept.push([name, value]);
     }
@@ -449,13 +499,15 @@ function isAllowedReference(value: string): boolean {
 }
 
 /**
- * Parses CSS, refuses anything that could load a resource, and returns CSS
- * regenerated from the checked syntax tree. Text the parser cannot read is
+ * Parses CSS, refuses anything that could load a resource, adds the ids its
+ * url(#id) values name to `references`, and returns CSS regenerated from the
+ * checked syntax tree. Text the parser cannot read is
  * refused: it would reach the renderer unchecked.
  */
 function cleanCss(
   css: string,
   context: "stylesheet" | "declarationList" | "value",
+  references: string[],
 ): string {
   const ast = csstree.parse(css, {
     context,
@@ -469,6 +521,8 @@ function cleanCss(
         throw new Rejected(CSS_UNREADABLE);
       case "Url":
         if (!isAllowedReference(node.value)) throw new Rejected(LINKS);
+        // The decoded value, so the id matches however the CSS wrote it.
+        if (node.value.startsWith("#")) references.push(node.value.slice(1));
         break;
       case "Function":
         if (CSS_LOADING_FUNCTIONS.has(cssName(node.name))) {
@@ -489,40 +543,124 @@ function cssName(name: string): string {
   return csstree.ident.decode(name).toLowerCase();
 }
 
-function checkFilterLimits(
-  element: string,
-  attributes: Record<string, string>,
-) {
-  const limits = FILTER_LIMITS[element];
-  if (!limits) return;
-  for (const [name, max] of Object.entries(limits)) {
-    const numbers = (attributes[name] ?? "")
-      .split(/[\s,]+/)
-      .filter(Boolean)
-      .map(Number);
-    if (numbers.some((n) => !Number.isFinite(n) || Math.abs(n) > max)) {
+/**
+ * Rendered pixels per user unit: the picture's longer side is
+ * SVG_RENDER_SIZE pixels. Without a readable size, the largest plausible
+ * scale, so a blur is never under-counted.
+ */
+function renderScale(attributes: Record<string, string>): number {
+  const viewBox = (attributes.viewBox ?? "")
+    .split(/[\s,]+/)
+    .filter(Boolean)
+    .map(Number);
+  const extent =
+    viewBox.length === 4
+      ? Math.max(viewBox[2]!, viewBox[3]!)
+      : Math.max(
+          parseFloat(attributes.width ?? ""),
+          parseFloat(attributes.height ?? ""),
+        );
+  return Number.isFinite(extent) && extent > 0
+    ? SVG_RENDER_SIZE / Math.min(extent, SVG_RENDER_SIZE * 1000)
+    : SVG_RENDER_SIZE;
+}
+
+function checkBlur(stdDeviation: string | undefined, pixelsPerUnit: number) {
+  const radii = (stdDeviation ?? "").split(/[\s,]+/).filter(Boolean);
+  for (const radius of radii) {
+    const pixels = Math.abs(Number(radius)) * pixelsPerUnit;
+    if (!Number.isFinite(pixels) || pixels > MAX_BLUR_PIXELS) {
       throw new Rejected(TOO_COMPLEX);
     }
   }
 }
 
-// A reference in CSS the sanitizer has already regenerated, so it is in
-// css-tree's canonical url(#id) form.
-const FRAGMENT_URL = /url\(#([^)]+)\)/g;
-
-/** The ids an element draws by reference: <use>, and url(#id) properties. */
-function referencesOf(element: SvgElement): string[] {
-  const ids: string[] = [];
-  for (const [name, value] of element.attributes) {
-    if (name === "href" || name === "xlink:href") {
-      if (element.name === "use" && value.trim().startsWith("#")) {
-        ids.push(value.trim().slice(1));
-      }
-      continue;
-    }
-    for (const match of value.matchAll(FRAGMENT_URL)) ids.push(match[1]!);
+/**
+ * Whether an element can draw its content larger than its user units: a
+ * nested viewport, a viewBox fitted to a new size, units relative to an
+ * element's bounding box, or a transform that scales up.
+ */
+function enlargesContent(
+  name: string,
+  attributes: Record<string, string>,
+  isRoot: boolean,
+): boolean {
+  const is = (attribute: string, value: string) =>
+    attributes[attribute]?.trim() === value;
+  if (name === "svg" && !isRoot) return true;
+  if ((name === "symbol" || name === "pattern") && attributes.viewBox) {
+    return true;
   }
-  return ids;
+  if (
+    is("patternContentUnits", "objectBoundingBox") ||
+    is("maskContentUnits", "objectBoundingBox") ||
+    is("clipPathUnits", "objectBoundingBox")
+  ) {
+    return true;
+  }
+  if (/transform/i.test(attributes.style ?? "")) return true;
+  return [attributes.transform, attributes.patternTransform].some(
+    (transform) => transform !== undefined && maxScale(transform) > 1 + 1e-9,
+  );
+}
+
+/**
+ * The most a transform list stretches any direction: the largest singular
+ * value of its combined linear part. Unknown syntax counts as unbounded.
+ */
+function maxScale(transform: string): number {
+  let [a, b, c, d] = [1, 0, 0, 1];
+  const functions = /([a-zA-Z]+)\s*\(([^)]*)\)/g;
+  if (transform.replace(functions, "").replace(/[\s,]/g, "") !== "") {
+    return Infinity;
+  }
+  for (const [, name, args] of transform.matchAll(functions)) {
+    const n = args!
+      .split(/[\s,]+/)
+      .filter(Boolean)
+      .map(Number);
+    if (n.some((value) => !Number.isFinite(value))) return Infinity;
+    const angle = ((n[0] ?? 0) * Math.PI) / 180;
+    let m: [number, number, number, number];
+    switch (name) {
+      case "matrix":
+        m = [n[0] ?? 1, n[1] ?? 0, n[2] ?? 0, n[3] ?? 1];
+        break;
+      case "translate":
+        m = [1, 0, 0, 1];
+        break;
+      case "scale":
+        m = [n[0] ?? 1, 0, 0, n[1] ?? n[0] ?? 1];
+        break;
+      case "rotate":
+        m = [
+          Math.cos(angle),
+          Math.sin(angle),
+          -Math.sin(angle),
+          Math.cos(angle),
+        ];
+        break;
+      case "skewX":
+        m = [1, 0, Math.tan(angle), 1];
+        break;
+      case "skewY":
+        m = [1, Math.tan(angle), 0, 1];
+        break;
+      default:
+        return Infinity;
+    }
+    [a, b, c, d] = [
+      a * m[0] + c * m[1],
+      b * m[0] + d * m[1],
+      a * m[2] + c * m[3],
+      b * m[2] + d * m[3],
+    ];
+  }
+  const sum = a * a + b * b + c * c + d * d;
+  const det = a * d - b * c;
+  return Math.sqrt(
+    (sum + Math.sqrt(Math.max(0, sum * sum - 4 * det * det))) / 2,
+  );
 }
 
 /**
@@ -539,13 +677,9 @@ function checkExpansion(root: SvgElement, elementCount: number) {
   const index = (element: SvgElement) => {
     const id = element.attributes.find(([name]) => name === "id")?.[1];
     if (id !== undefined && !byId.has(id)) byId.set(id, element);
+    if (element.name === "style") stylesheetIds.push(...element.references);
     for (const child of element.children) {
       if (typeof child !== "string") index(child);
-      else if (element.name === "style") {
-        for (const match of child.matchAll(FRAGMENT_URL)) {
-          stylesheetIds.push(match[1]!);
-        }
-      }
     }
   };
   index(root);
@@ -561,7 +695,8 @@ function checkExpansion(root: SvgElement, elementCount: number) {
     for (const child of element.children) {
       if (typeof child !== "string") total += count(child);
     }
-    for (const id of referencesOf(element)) {
+    const references = element.name === "style" ? [] : element.references;
+    for (const id of references) {
       const target = byId.get(id);
       if (target) total += count(target);
       if (total > MAX_DRAWN_ELEMENTS) throw new Rejected(TOO_COMPLEX);
