@@ -34,6 +34,8 @@ const scene = {
   draftStatus: "DRAFT",
   wordCount: 6,
   characters: [],
+  locations: [],
+  plotlines: [],
   content: SAVED_TEXT,
   contentHash: "hash-1",
   updatedAt: "2026-01-01T00:00:00.000Z",

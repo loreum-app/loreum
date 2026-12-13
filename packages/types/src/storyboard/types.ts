@@ -109,7 +109,12 @@ export interface Scene {
   updatedAt: string;
   plotline?: PlotlineSummary | null;
   characters?: SceneCharacterRef[];
+  /** The main location (also first in `locations`). */
   location?: { id: string; name: string; slug: string } | null;
+  /** Every location of the scene, main first. */
+  locations?: { id: string; name: string; slug: string }[];
+  /** Every plotline of the scene, main first. */
+  plotlines?: { id: string; name: string; slug: string }[];
 }
 
 export interface SceneSummary {

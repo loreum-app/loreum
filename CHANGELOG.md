@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A scene can have several locations, plotlines, and POV characters.
+
 ## [0.9.1] - 2026-12-09
 
 The landing and sign-in pages have new hero art.

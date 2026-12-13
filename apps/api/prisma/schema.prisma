@@ -297,6 +297,7 @@ model Entity {
 
   // Storyboard
   locationScenes     Scene[]           @relation("SceneLocation")
+  sceneSettings      SceneSetting[]
   plotPointLocations PlotPoint[]       @relation("PlotPointLocation")
   plotPointEntities  PlotPointEntity[] @relation("PlotPointEntities")
   sceneCharacters    SceneCharacter[]
@@ -876,6 +877,7 @@ model Plotline {
 
   plotPoints PlotPoint[]
   scenes     Scene[]
+  sceneArcs  SceneArc[]
 
   @@unique([projectId, slug])
   @@map("plotlines")
@@ -986,9 +988,41 @@ model Scene {
   timelineEvent TimelineEvent?   @relation(fields: [timelineEventId], references: [id], onDelete: SetNull)
   characters    SceneCharacter[]
   plotPoints    PlotPoint[]
+  /// Locations besides the main one (locationId), in order.
+  settings      SceneSetting[]
+  /// Plotlines besides the main one (plotlineId), in order.
+  arcs          SceneArc[]
 
   @@index([chapterId, sequenceNumber])
   @@map("scenes")
+}
+
+/// A location a scene also takes place in, after its main location.
+model SceneSetting {
+  sceneId  String
+  entityId String
+  position Int
+
+  scene  Scene  @relation(fields: [sceneId], references: [id], onDelete: Cascade)
+  entity Entity @relation(fields: [entityId], references: [id], onDelete: Cascade)
+
+  @@id([sceneId, entityId])
+  @@index([entityId])
+  @@map("scene_settings")
+}
+
+/// A plotline a scene also advances, after its main plotline.
+model SceneArc {
+  sceneId    String
+  plotlineId String
+  position   Int
+
+  scene    Scene    @relation(fields: [sceneId], references: [id], onDelete: Cascade)
+  plotline Plotline @relation(fields: [plotlineId], references: [id], onDelete: Cascade)
+
+  @@id([sceneId, plotlineId])
+  @@index([plotlineId])
+  @@map("scene_arcs")
 }
 
 /// How far a scene's manuscript has come. Lowercase like Work.status.

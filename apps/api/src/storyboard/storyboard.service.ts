@@ -1,5 +1,14 @@
 import { createHash } from "crypto";
 import {
+  assertDistinct,
+  dropFromOthers,
+  sceneListsInclude,
+  withSceneLists,
+  writeSceneLocations,
+  writeScenePlotlines,
+  writeScenePovs,
+} from "./scene-lists";
+import {
   BadRequestException,
   ConflictException,
   Injectable,
@@ -68,6 +77,7 @@ const sceneInclude = {
     },
   },
   location: { select: { id: true, name: true, slug: true } },
+  ...sceneListsInclude,
 };
 
 const workInclude = {
@@ -90,6 +100,7 @@ const sceneListInclude = {
     },
   },
   location: { select: { id: true, name: true, slug: true } },
+  ...sceneListsInclude,
 };
 
 @Injectable()
@@ -206,6 +217,60 @@ export class StoryboardService {
   }
 
   // ── Slug resolution ──
+
+  /**
+   * The ids a scene's list fields name, in order, or undefined for a list
+   * that was left out. A list sent with its single-value field is refused.
+   */
+  private async sceneListIds(
+    tx: Tx,
+    projectId: string,
+    dto: {
+      locationSlug?: string | null;
+      plotlineSlug?: string | null;
+      povCharacterSlug?: string | null;
+      locationSlugs?: string[];
+      plotlineSlugs?: string[];
+      povCharacterSlugs?: string[];
+    },
+  ) {
+    const pairs = [
+      ["locationSlugs", "locationSlug"],
+      ["plotlineSlugs", "plotlineSlug"],
+      ["povCharacterSlugs", "povCharacterSlug"],
+    ] as const;
+    for (const [list, single] of pairs) {
+      if (dto[list] !== undefined && dto[single] !== undefined) {
+        throw new BadRequestException(
+          `Send either ${list} (every one) or ${single} (the main one), not both.`,
+        );
+      }
+    }
+    const resolve = async (
+      field: string,
+      slugs: string[] | undefined,
+      one: (slug: string) => Promise<string>,
+    ) => {
+      if (slugs === undefined) return undefined;
+      assertDistinct(field, slugs);
+      const ids: string[] = [];
+      for (const slug of slugs) ids.push(await one(slug));
+      return ids;
+    };
+    return {
+      locationIds: await resolve("locationSlugs", dto.locationSlugs, (slug) =>
+        resolveEntitySlug(tx, projectId, slug, "locationSlugs", "LOCATION"),
+      ),
+      plotlineIds: await resolve("plotlineSlugs", dto.plotlineSlugs, (slug) =>
+        this.plotlineIdBySlug(tx, projectId, slug, "plotlineSlugs"),
+      ),
+      povIds: await resolve(
+        "povCharacterSlugs",
+        dto.povCharacterSlugs,
+        (slug) => resolveEntitySlug(tx, projectId, slug, "povCharacterSlugs"),
+      ),
+    };
+  }
 
   private async plotlineIdBySlug(
     db: Tx,
@@ -1023,6 +1088,8 @@ export class StoryboardService {
         dto.characterSlugs,
         "characterSlugs",
       );
+      const lists = await this.sceneListIds(tx, projectId, dto);
+      const povIds = lists.povIds ?? (povEntityId ? [povEntityId] : []);
 
       const scene = await tx.scene.create({
         data: {
@@ -1042,14 +1109,22 @@ export class StoryboardService {
 
       await tx.sceneCharacter.createMany({
         data: [
-          ...(povEntityId
-            ? [{ sceneId: scene.id, entityId: povEntityId, isPov: true }]
-            : []),
+          ...povIds.map((entityId) => ({
+            sceneId: scene.id,
+            entityId,
+            isPov: true,
+          })),
           ...characterIds
-            .filter((entityId) => entityId !== povEntityId)
+            .filter((entityId) => !povIds.includes(entityId))
             .map((entityId) => ({ sceneId: scene.id, entityId, isPov: false })),
         ],
       });
+      if (lists.locationIds) {
+        await writeSceneLocations(tx, scene.id, lists.locationIds);
+      }
+      if (lists.plotlineIds) {
+        await writeScenePlotlines(tx, scene.id, lists.plotlineIds);
+      }
 
       await ledger.record({
         projectId,
@@ -1095,7 +1170,7 @@ export class StoryboardService {
     });
     const at = order.findIndex((s) => s.id === id);
     return {
-      ...scene,
+      ...withSceneLists(scene),
       contentHash: contentHash(scene.content),
       previousScene: order[at - 1] ?? null,
       nextScene: order[at + 1] ?? null,
@@ -1104,12 +1179,13 @@ export class StoryboardService {
 
   /** A chapter's scenes in order, without their manuscript prose. */
   async findScenesByChapter(projectId: string, chapterId: string) {
-    return this.prisma.scene.findMany({
+    const scenes = await this.prisma.scene.findMany({
       where: { chapterId, chapter: { work: { projectId } } },
       orderBy: { sequenceNumber: "asc" },
       omit: { content: true },
       include: sceneListInclude,
     });
+    return scenes.map(withSceneLists);
   }
 
   /**
@@ -1117,7 +1193,7 @@ export class StoryboardService {
    * so a client can show and rearrange the whole outline at once.
    */
   async findScenesByWork(projectId: string, workId: string) {
-    return this.prisma.scene.findMany({
+    const scenes = await this.prisma.scene.findMany({
       where: { chapter: { workId, work: { projectId } } },
       orderBy: [
         { chapter: { sequenceNumber: "asc" } },
@@ -1128,6 +1204,7 @@ export class StoryboardService {
       omit: { content: true },
       include: sceneListInclude,
     });
+    return scenes.map(withSceneLists);
   }
 
   private async findSceneParent(db: Tx, projectId: string, id: string) {
@@ -1198,7 +1275,19 @@ export class StoryboardService {
             : await this.locationIdBySlug(tx, projectId, dto.locationSlug);
       }
 
+      const lists = await this.sceneListIds(tx, projectId, dto);
       await tx.scene.update({ where: { id }, data });
+      await dropFromOthers(tx, id, {
+        locationId: data.locationId as string | null | undefined,
+        plotlineId: data.plotlineId as string | null | undefined,
+      });
+      if (lists.locationIds) {
+        await writeSceneLocations(tx, id, lists.locationIds);
+      }
+      if (lists.plotlineIds) {
+        await writeScenePlotlines(tx, id, lists.plotlineIds);
+      }
+      if (lists.povIds) await writeScenePovs(tx, id, lists.povIds);
 
       if (dto.povCharacterSlug !== undefined) {
         await tx.sceneCharacter.deleteMany({
@@ -1254,7 +1343,10 @@ export class StoryboardService {
         where: { id },
         include: sceneInclude,
       });
-      return { ...updated, contentHash: contentHash(updated.content) };
+      return {
+        ...withSceneLists(updated),
+        contentHash: contentHash(updated.content),
+      };
     });
   }
 

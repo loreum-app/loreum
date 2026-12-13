@@ -953,16 +953,21 @@ The same fields, all optional, with the same limits. `notes: null` clears the no
 
 ##### `POST /projects/:projectSlug/storyboard/scenes` - Built
 
-| Field              | Type   | Required | Notes                           |
-| ------------------ | ------ | -------- | ------------------------------- |
-| `chapterId`        | string | yes      |                                 |
-| `sequenceNumber`   | number | yes      | Order within chapter            |
-| `title`            | string | no       |                                 |
-| `description`      | string | no       | What happens                    |
-| `plotlineSlug`     | string | no       | Which arc this scene belongs to |
-| `povCharacterSlug` | string | no       | POV character                   |
-| `locationSlug`     | string | no       | Where it takes place            |
-| `timelineEventId`  | string | no       | When it happens                 |
+| Field               | Type     | Required | Notes                           |
+| ------------------- | -------- | -------- | ------------------------------- |
+| `chapterId`         | string   | yes      |                                 |
+| `sequenceNumber`    | number   | yes      | Order within chapter            |
+| `title`             | string   | no       |                                 |
+| `description`       | string   | no       | What happens                    |
+| `plotlineSlug`      | string   | no       | Which arc this scene belongs to |
+| `povCharacterSlug`  | string   | no       | POV character                   |
+| `locationSlug`      | string   | no       | Where it takes place            |
+| `timelineEventId`   | string   | no       | When it happens                 |
+| `locationSlugs`     | string[] | no       | Every location, main first      |
+| `plotlineSlugs`     | string[] | no       | Every plotline, main first      |
+| `povCharacterSlugs` | string[] | no       | Every POV character             |
+
+A scene can take place in several locations, advance several plotlines, and have several POV characters. The list fields set them all in order, and the first location and plotline are the main ones, which `location`, `plotline`, `locationSlug`, and `plotlineSlug` keep meaning. Reads add `locations` and `plotlines`, main first. On update a list replaces the whole set and `[]` clears it; the single field sets only the main one and keeps the others (a record that becomes the main one leaves the others). Sending a list with its single field, or a list that names a record twice, is a 400. MCP `create_scene` and `update_scene` take the same fields. The public wiki work page lists every location and plotline, and a location's page lists every scene set there.
 
 ##### `GET /projects/:projectSlug/storyboard/scenes` - Built
 

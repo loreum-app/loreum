@@ -283,7 +283,7 @@ export default function WriteScenePage() {
   const workHref = `${base}/works/${work.slug}`;
   const title = scene.title ?? "Untitled scene";
   const liveWords = countWords(text);
-  const pov = scene.characters.find((c) => c.isPov);
+  const povs = scene.characters.filter((c) => c.isPov);
   const others = scene.characters.filter((c) => !c.isPov);
 
   const saveLabel =
@@ -485,23 +485,27 @@ export default function WriteScenePage() {
               </div>
               <dl className="divide-y rounded-xl border">
                 <OutlineFact label="POV">
-                  {pov ? (
-                    <Link
-                      className="hover:underline"
-                      href={`/projects/${params.slug}/entities/characters/${pov.entity.slug}`}
-                    >
-                      {pov.entity.name}
-                    </Link>
+                  {povs.length ? (
+                    <LinkList
+                      items={povs.map((c) => ({
+                        key: c.entityId,
+                        name: c.entity.name,
+                        href: `/projects/${params.slug}/entities/characters/${c.entity.slug}`,
+                      }))}
+                    />
                   ) : null}
                 </OutlineFact>
-                <OutlineFact label="Location">
-                  {scene.location ? (
-                    <Link
-                      className="hover:underline"
-                      href={`/projects/${params.slug}/entities/locations/${scene.location.slug}`}
-                    >
-                      {scene.location.name}
-                    </Link>
+                <OutlineFact
+                  label={scene.locations.length > 1 ? "Locations" : "Location"}
+                >
+                  {scene.locations.length ? (
+                    <LinkList
+                      items={scene.locations.map((l) => ({
+                        key: l.id,
+                        name: l.name,
+                        href: `/projects/${params.slug}/entities/locations/${l.slug}`,
+                      }))}
+                    />
                   ) : null}
                 </OutlineFact>
                 <OutlineFact label="Characters">
@@ -519,14 +523,17 @@ export default function WriteScenePage() {
                       ))
                     : null}
                 </OutlineFact>
-                <OutlineFact label="Plotline">
-                  {scene.plotline ? (
-                    <Link
-                      className="hover:underline"
-                      href={`${base}/plotlines/${scene.plotline.slug}`}
-                    >
-                      {scene.plotline.name}
-                    </Link>
+                <OutlineFact
+                  label={scene.plotlines.length > 1 ? "Plotlines" : "Plotline"}
+                >
+                  {scene.plotlines.length ? (
+                    <LinkList
+                      items={scene.plotlines.map((p) => ({
+                        key: p.id,
+                        name: p.name,
+                        href: `${base}/plotlines/${p.slug}`,
+                      }))}
+                    />
                   ) : null}
                 </OutlineFact>
                 <OutlineFact label="Timeline event">
@@ -576,5 +583,25 @@ function OutlineFact({
         {children ?? <span className="text-muted-foreground">None</span>}
       </dd>
     </div>
+  );
+}
+
+/** Links separated by commas, for an outline fact with several values. */
+function LinkList({
+  items,
+}: {
+  items: { key: string; name: string; href: string }[];
+}) {
+  return (
+    <>
+      {items.map((item, i) => (
+        <span key={item.key}>
+          {i > 0 && ", "}
+          <Link className="hover:underline" href={item.href}>
+            {item.name}
+          </Link>
+        </span>
+      ))}
+    </>
   );
 }
