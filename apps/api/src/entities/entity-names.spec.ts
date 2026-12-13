@@ -73,10 +73,16 @@ describe("the other name that applies at a date", () => {
     expect(standardNameOn([row("Chosen One")], "0021-01-01")).toBeNull();
   });
 
-  it("applies the first listed name when two periods overlap", () => {
+  it("applies the name whose period started last when two periods overlap, in any order", () => {
     const lord = row("Lord Vader", { startDate: "0020-01-01" });
     expect(standardNameOn([lord, vader], "0021-01-01")).toBe("Lord Vader");
-    expect(standardNameOn([vader, lord], "0021-01-01")).toBe("Darth Vader");
+    expect(standardNameOn([vader, lord], "0021-01-01")).toBe("Lord Vader");
+  });
+
+  it("applies the first listed name when two overlapping periods start together", () => {
+    const sith = row("Sith Lord", { startDate: "0019-01-01" });
+    expect(standardNameOn([sith, vader], "0021-01-01")).toBe("Sith Lord");
+    expect(standardNameOn([vader, sith], "0021-01-01")).toBe("Darth Vader");
   });
 
   it("starts a period where its start event starts and ends it where its end event ends", () => {
