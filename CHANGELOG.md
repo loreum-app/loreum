@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A link can name a record by the words in its name's closing parenthesis, such as Order 66 for The Jedi Purge (Order 66).
+- A link that names nothing suggests records with a similar name, in the editor and over MCP.
+
 ## [0.9.1] - 2026-12-09
 
 The landing and sign-in pages have new hero art.

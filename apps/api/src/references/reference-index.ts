@@ -383,6 +383,46 @@ interface EntityTargetRow {
 }
 
 /**
+ * The name in a trailing parenthesis, which a reference can use alone:
+ * "The Jedi Purge (Order 66)" can be written [[Order 66]]. Null when the
+ * name has none.
+ */
+export function parentheticalAlias(name: string): string | null {
+  const match = /\(([^()]+)\)\s*$/.exec(name);
+  const alias = match?.[1]?.trim();
+  return alias ? alias : null;
+}
+
+/** parentheticalAlias() in SQL; null when the name has none. */
+function parentheticalAliasSql(column: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`btrim(substring(${column} from '\\(([^()]+)\\)\\s*$'))`;
+}
+
+/**
+ * How a lookup compares a record's names with written keys: `sql` matches
+ * one name column against the keys array `keys`, and `keysOf` gives the keys
+ * a name answers to, which sort the matches.
+ */
+interface NameMatch {
+  sql: (column: Prisma.Sql, keys: string[]) => Prisma.Sql;
+  keysOf: (name: string) => string[];
+}
+
+const EXACT_NAME: NameMatch = {
+  sql: (column, keys) => Prisma.sql`${referenceKeySql(column)} = ANY(${keys})`,
+  keysOf: (name) => [referenceKey(name)],
+};
+
+const ALIAS_NAME: NameMatch = {
+  sql: (column, keys) =>
+    Prisma.sql`${referenceKeySql(parentheticalAliasSql(column))} = ANY(${keys})`,
+  keysOf: (name) => {
+    const alias = parentheticalAlias(name);
+    return alias ? [referenceKey(alias)] : [];
+  },
+};
+
+/**
  * Every target in the project with a name that has one of the given keys.
  * Entities match by their main name or any of their other names (only
  * non-secret ones unless includeSecretNames), listed once per key however
@@ -392,12 +432,21 @@ export async function targetsByKeys(
   db: Db,
   projectId: string,
   keys: string[],
+  visibility: NameVisibility,
+): Promise<Map<string, TargetInfo[]>> {
+  return targetsMatching(db, projectId, keys, visibility, EXACT_NAME);
+}
+
+async function targetsMatching(
+  db: Db,
+  projectId: string,
+  keys: string[],
   { includeSecretNames }: NameVisibility,
+  match: NameMatch,
 ): Promise<Map<string, TargetInfo[]>> {
   const byKey = new Map<string, TargetInfo[]>();
   if (!keys.length) return byKey;
   const unique = [...new Set(keys)];
-  const norm = referenceKeySql;
 
   const [entities, lore, events] = await Promise.all([
     db.$queryRaw<EntityTargetRow[]>`
@@ -417,118 +466,321 @@ export async function targetsByKeys(
       LEFT JOIN "items" i ON i."entityId" = e."id"
       LEFT JOIN "item_types" t ON t."id" = i."itemTypeId"
       WHERE e."projectId" = ${projectId}
-        AND ${norm(Prisma.sql`m."name"`)} = ANY(${unique})
+        AND ${match.sql(Prisma.sql`m."name"`, unique)}
     `,
     db.$queryRaw<{ id: string; title: string; slug: string }[]>`
       SELECT "id", "title", "slug" FROM "lore_articles"
       WHERE "projectId" = ${projectId}
-        AND ${norm(Prisma.sql`"title"`)} = ANY(${unique})
+        AND ${match.sql(Prisma.sql`"title"`, unique)}
     `,
     db.$queryRaw<{ id: string; name: string; description: string | null }[]>`
       SELECT "id", "name", "description" FROM "timeline_events"
       WHERE "projectId" = ${projectId}
-        AND ${norm(Prisma.sql`"name"`)} = ANY(${unique})
+        AND ${match.sql(Prisma.sql`"name"`, unique)}
     `,
   ]);
 
   const add = (matchedName: string, info: TargetInfo) => {
-    const key = referenceKey(matchedName);
-    if (!unique.includes(key)) return;
-    const list = byKey.get(key) ?? [];
-    if (list.some((t) => t.model === info.model && t.id === info.id)) return;
-    list.push(info);
-    byKey.set(key, list);
+    for (const key of match.keysOf(matchedName)) {
+      if (!unique.includes(key)) continue;
+      const list = byKey.get(key) ?? [];
+      if (list.some((t) => t.model === info.model && t.id === info.id)) {
+        continue;
+      }
+      list.push(info);
+      byKey.set(key, list);
+    }
   };
-  for (const e of entities) {
-    add(e.matchedName, {
-      model: "Entity",
-      id: e.id,
-      name: e.name,
-      slug: e.slug,
-      kind: e.type as TargetKind,
-      itemTypeId: e.itemTypeId,
-      itemTypeSlug: e.itemTypeSlug,
-      itemTypeName: e.itemTypeName,
-      summary: e.summary,
-      // The stored URL; callers replace both with the profile image's via
-      // EntityImageUrls.resolve.
-      imageUrl: e.imageUrl,
-      imageCrop: null,
-    });
-  }
-  for (const a of lore) {
-    add(a.title, {
-      model: "LoreArticle",
-      id: a.id,
-      name: a.title,
-      slug: a.slug,
-      kind: "LORE",
-      itemTypeId: null,
-      itemTypeSlug: null,
-      itemTypeName: null,
-      summary: null,
-      imageUrl: null,
-      imageCrop: null,
-    });
-  }
-  for (const ev of events) {
-    add(ev.name, {
-      model: "TimelineEvent",
-      id: ev.id,
-      name: ev.name,
-      slug: null,
-      kind: "EVENT",
-      itemTypeId: null,
-      itemTypeSlug: null,
-      itemTypeName: null,
-      summary: ev.description,
-      imageUrl: null,
-      imageCrop: null,
-    });
-  }
+  for (const e of entities) add(e.matchedName, entityTarget(e));
+  for (const a of lore) add(a.title, loreTarget(a));
+  for (const ev of events) add(ev.name, eventTarget(ev));
   return byKey;
+}
+
+function entityTarget(e: EntityTargetRow): TargetInfo {
+  return {
+    model: "Entity",
+    id: e.id,
+    name: e.name,
+    slug: e.slug,
+    kind: e.type as TargetKind,
+    itemTypeId: e.itemTypeId,
+    itemTypeSlug: e.itemTypeSlug,
+    itemTypeName: e.itemTypeName,
+    summary: e.summary,
+    // The stored URL; callers replace both with the profile image's via
+    // EntityImageUrls.resolve.
+    imageUrl: e.imageUrl,
+    imageCrop: null,
+  };
+}
+
+function loreTarget(a: {
+  id: string;
+  title: string;
+  slug: string;
+}): TargetInfo {
+  return {
+    model: "LoreArticle",
+    id: a.id,
+    name: a.title,
+    slug: a.slug,
+    kind: "LORE",
+    itemTypeId: null,
+    itemTypeSlug: null,
+    itemTypeName: null,
+    summary: null,
+    imageUrl: null,
+    imageCrop: null,
+  };
+}
+
+function eventTarget(ev: {
+  id: string;
+  name: string;
+  description: string | null;
+}): TargetInfo {
+  return {
+    model: "TimelineEvent",
+    id: ev.id,
+    name: ev.name,
+    slug: null,
+    kind: "EVENT",
+    itemTypeId: null,
+    itemTypeSlug: null,
+    itemTypeName: null,
+    summary: ev.description,
+    imageUrl: null,
+    imageCrop: null,
+  };
+}
+
+/** Most suggestions a reference that names nothing gets. */
+const MAX_SUGGESTIONS = 5;
+/**
+ * Most distinct unresolved names one request gets suggestions for, in the
+ * order written. Each one compares against every name in the world, so the
+ * cap bounds the cost of a text full of broken references.
+ */
+export const MAX_SUGGESTED_KEYS = 20;
+/** Shortest unresolved name that gets suggestions; shorter ones match too much. */
+export const MIN_SUGGESTED_KEY_LENGTH = 3;
+
+interface SuggestionRow {
+  readingId: string;
+  distance: number;
+}
+
+/** Readings with the same key and type filter get the same suggestions. */
+function suggestionId(reading: Interpretation): string {
+  return [
+    reading.key,
+    reading.matcher?.kind ?? "",
+    reading.matcher?.itemTypeId ?? "",
+  ].join("\n");
+}
+
+/**
+ * Records with a name similar to each unresolved reading, at most
+ * MAX_SUGGESTIONS per reading, closest in length first. A name is similar
+ * when it contains the reading ("Order 66" finds "Execute Order 66") or the
+ * reading contains it as whole words ("Battle of Yavin IV" finds "Battle of
+ * Yavin"). A reading's type prefix limits its suggestions to that type.
+ * Only the first MAX_SUGGESTED_KEYS distinct readings of at least
+ * MIN_SUGGESTED_KEY_LENGTH characters get suggestions, and the per-reading
+ * limit is applied in SQL, so the cost is bounded whatever the text holds.
+ */
+async function suggestTargets(
+  db: Db,
+  projectId: string,
+  readings: Interpretation[],
+  { includeSecretNames }: NameVisibility,
+): Promise<Map<string, TargetInfo[]>> {
+  const chosen = new Map<string, Interpretation>();
+  for (const reading of readings) {
+    if (chosen.size >= MAX_SUGGESTED_KEYS) break;
+    if ([...reading.key].length < MIN_SUGGESTED_KEY_LENGTH) continue;
+    const id = suggestionId(reading);
+    if (!chosen.has(id)) chosen.set(id, reading);
+  }
+  const out = new Map<string, TargetInfo[]>();
+  if (chosen.size === 0) return out;
+  const list = [...chosen.values()];
+  const ids = [...chosen.keys()];
+  const keys = list.map((r) => r.key);
+  const kinds = list.map((r) => r.matcher?.kind ?? null);
+  const itemTypes = list.map((r) => r.matcher?.itemTypeId ?? null);
+  const input = Prisma.sql`unnest(${ids}::text[], ${keys}::text[], ${kinds}::text[], ${itemTypes}::text[]) AS k("id", "key", "kind", "itemTypeId")`;
+  const similar = (name: Prisma.Sql) => {
+    const norm = referenceKeySql(name);
+    return Prisma.sql`(strpos(${norm}, k."key") > 0
+      OR (char_length(${norm}) >= ${MIN_SUGGESTED_KEY_LENGTH}
+          AND strpos(' ' || k."key" || ' ', ' ' || ${norm} || ' ') > 0))`;
+  };
+  const distance = (name: Prisma.Sql) =>
+    Prisma.sql`abs(char_length(${name}) - char_length(k."key"))`;
+
+  const [entities, lore, events] = await Promise.all([
+    db.$queryRaw<(EntityTargetRow & SuggestionRow)[]>`
+      SELECT k."id" AS "readingId", s.* FROM ${input}
+      CROSS JOIN LATERAL (
+        SELECT e."id", e."name", e."slug", e."type"::text AS "type", e."summary", e."imageUrl",
+               i."itemTypeId", t."slug" AS "itemTypeSlug", t."name" AS "itemTypeName",
+               e."name" AS "matchedName",
+               min(${distance(Prisma.sql`m."name"`)})::int AS "distance"
+        FROM "entities" e
+        JOIN (
+          SELECT "id" AS "entityId", "name" FROM "entities"
+          WHERE "projectId" = ${projectId}
+          UNION ALL
+          SELECT n."entityId", n."name" FROM "entity_names" n
+          JOIN "entities" o ON o."id" = n."entityId"
+          WHERE o."projectId" = ${projectId}
+            ${includeSecretNames ? Prisma.empty : Prisma.sql`AND NOT n."secret"`}
+        ) m ON m."entityId" = e."id"
+        LEFT JOIN "items" i ON i."entityId" = e."id"
+        LEFT JOIN "item_types" t ON t."id" = i."itemTypeId"
+        WHERE e."projectId" = ${projectId}
+          AND (k."kind" IS NULL OR e."type"::text = k."kind")
+          AND (k."itemTypeId" IS NULL OR i."itemTypeId" = k."itemTypeId")
+          AND ${similar(Prisma.sql`m."name"`)}
+        GROUP BY e."id", i."itemTypeId", t."slug", t."name"
+        ORDER BY "distance", e."name", e."id"
+        LIMIT ${MAX_SUGGESTIONS}
+      ) s
+    `,
+    db.$queryRaw<
+      ({ id: string; title: string; slug: string } & SuggestionRow)[]
+    >`
+      SELECT k."id" AS "readingId", s.* FROM ${input}
+      CROSS JOIN LATERAL (
+        SELECT "id", "title", "slug", ${distance(Prisma.sql`"title"`)} AS "distance"
+        FROM "lore_articles"
+        WHERE "projectId" = ${projectId}
+          AND (k."kind" IS NULL OR k."kind" = 'LORE')
+          AND ${similar(Prisma.sql`"title"`)}
+        ORDER BY "distance", "title", "id"
+        LIMIT ${MAX_SUGGESTIONS}
+      ) s
+    `,
+    db.$queryRaw<
+      ({
+        id: string;
+        name: string;
+        description: string | null;
+      } & SuggestionRow)[]
+    >`
+      SELECT k."id" AS "readingId", s.* FROM ${input}
+      CROSS JOIN LATERAL (
+        SELECT "id", "name", "description", ${distance(Prisma.sql`"name"`)} AS "distance"
+        FROM "timeline_events"
+        WHERE "projectId" = ${projectId}
+          AND (k."kind" IS NULL OR k."kind" = 'EVENT')
+          AND ${similar(Prisma.sql`"name"`)}
+        ORDER BY "distance", "name", "id"
+        LIMIT ${MAX_SUGGESTIONS}
+      ) s
+    `,
+  ]);
+
+  const found = new Map<string, { info: TargetInfo; distance: number }[]>();
+  const add = (key: string, distance: number, info: TargetInfo) => {
+    const list = found.get(key) ?? [];
+    list.push({ info, distance: Number(distance) });
+    found.set(key, list);
+  };
+  for (const e of entities) add(e.readingId, e.distance, entityTarget(e));
+  for (const a of lore) add(a.readingId, a.distance, loreTarget(a));
+  for (const ev of events) add(ev.readingId, ev.distance, eventTarget(ev));
+  for (const [key, list] of found) {
+    out.set(
+      key,
+      list
+        .sort(
+          (a, b) => a.distance - b.distance || byModelKindName(a.info, b.info),
+        )
+        .slice(0, MAX_SUGGESTIONS)
+        .map((s) => s.info),
+    );
+  }
+  return out;
 }
 
 /**
  * Resolves written targets against the project as it is now. A target that
- * names more than one record, by main name or other name, is ambiguous.
+ * names more than one record, by main name or other name, is ambiguous. A
+ * target that names nothing by a whole name resolves by a parenthetical
+ * alias instead (see parentheticalAlias), so an exact name always wins.
+ *
+ * With `suggest`, a target that still names nothing lists records with a
+ * similar name as `suggestions` (see SIMILAR_NAME), closest in length first.
  */
 export async function resolveTargets(
   db: Db,
   projectId: string,
   targets: string[],
   visibility: NameVisibility,
+  { suggest = false }: { suggest?: boolean } = {},
 ): Promise<Map<string, Resolution>> {
   const prefixes = await loadPrefixes(db, projectId);
   const readings = new Map(targets.map((t) => [t, interpret(t, prefixes)]));
-  const byKey = await targetsByKeys(
+  const matchesIn = (
+    byKey: Map<string, TargetInfo[]>,
+    reading: Interpretation,
+  ) =>
+    (byKey.get(reading.key) ?? []).filter((t) => accepts(reading.matcher, t));
+
+  const byName = await targetsByKeys(
     db,
     projectId,
     [...readings.values()].map((r) => r.key),
     visibility,
   );
+  const unnamed = [...readings.values()].filter(
+    (r) => matchesIn(byName, r).length === 0,
+  );
+  const byAlias = await targetsMatching(
+    db,
+    projectId,
+    unnamed.map((r) => r.key),
+    visibility,
+    ALIAS_NAME,
+  );
+  const unmatched = unnamed.filter((r) => matchesIn(byAlias, r).length === 0);
+  const similar = suggest
+    ? await suggestTargets(db, projectId, unmatched, visibility)
+    : new Map<string, TargetInfo[]>();
 
   const out = new Map<string, Resolution>();
   for (const [target, reading] of readings) {
-    const matches = (byKey.get(reading.key) ?? []).filter((t) =>
-      accepts(reading.matcher, t),
-    );
+    const named = matchesIn(byName, reading);
+    const matches = named.length ? named : matchesIn(byAlias, reading);
     if (matches.length === 1) {
       out.set(target, { status: "resolved", target: matches[0]! });
     } else if (matches.length > 1) {
-      const candidates = [...matches].sort(
-        (a, b) =>
-          a.model.localeCompare(b.model) ||
-          a.kind.localeCompare(b.kind) ||
-          a.name.localeCompare(b.name) ||
-          a.id.localeCompare(b.id),
-      );
-      out.set(target, { status: "ambiguous", candidates });
+      out.set(target, {
+        status: "ambiguous",
+        candidates: [...matches].sort(byModelKindName),
+      });
+    } else if (suggest) {
+      out.set(target, {
+        status: "unresolved",
+        suggestions: similar.get(suggestionId(reading)) ?? [],
+      });
     } else {
       out.set(target, { status: "unresolved" });
     }
   }
   return out;
+}
+
+function byModelKindName(a: TargetInfo, b: TargetInfo): number {
+  return (
+    a.model.localeCompare(b.model) ||
+    a.kind.localeCompare(b.kind) ||
+    a.name.localeCompare(b.name) ||
+    a.id.localeCompare(b.id)
+  );
 }
 
 export type { ParsedReference };

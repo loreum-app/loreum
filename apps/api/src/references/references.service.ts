@@ -10,6 +10,7 @@ import {
 } from "@loreum/references";
 import type {
   Backlink,
+  ReferenceTarget,
   ReferenceSource,
   UnresolvedReferenceSource,
 } from "@loreum/types";
@@ -18,6 +19,7 @@ import { PUBLIC_REFERENCE_WHERE } from "./public-fields";
 import { EntityImageUrls } from "../images/entity-image-urls";
 import {
   NameVisibility,
+  parentheticalAlias,
   readSourceTexts,
   resolveTargets,
   Resolution,
@@ -51,6 +53,7 @@ export class ReferencesService {
     projectId: string,
     targets: string[],
     visibility: NameVisibility,
+    options: { suggest?: boolean } = {},
   ): Promise<Record<string, Resolution>> {
     const unique = [...new Set(targets.map((t) => t.trim()).filter(Boolean))];
     if (unique.length > MAX_RESOLVE) {
@@ -61,7 +64,13 @@ export class ReferencesService {
     // Previews show each target's image, by the same rule as every read.
     return this.imageUrls.resolve(
       Object.fromEntries(
-        await resolveTargets(this.prisma, projectId, unique, visibility),
+        await resolveTargets(
+          this.prisma,
+          projectId,
+          unique,
+          visibility,
+          options,
+        ),
       ),
     );
   }
@@ -84,7 +93,16 @@ export class ReferencesService {
       targetId,
       visibility,
     );
-    const keys = [...new Set(names.map(referenceKey))];
+    const keys = [
+      ...new Set(
+        names.flatMap((name) => {
+          const alias = parentheticalAlias(name);
+          return alias
+            ? [referenceKey(name), referenceKey(alias)]
+            : [referenceKey(name)];
+        }),
+      ),
+    ];
     const refs = await this.prisma.contentReference.findMany({
       where: {
         projectId,
@@ -125,6 +143,7 @@ export class ReferencesService {
       projectId,
       refs.map((r) => r.target),
       { includeSecretNames: true },
+      { suggest: true },
     );
     const broken = refs.filter(
       (r) => resolved.get(r.target)?.status !== "resolved",
@@ -147,6 +166,7 @@ export class ReferencesService {
         isPrivate: ref.isPrivate,
         status: res.status === "ambiguous" ? "ambiguous" : "unresolved",
         candidates: res.status === "ambiguous" ? res.candidates : [],
+        suggestions: res.status === "unresolved" ? (res.suggestions ?? []) : [],
       });
       grouped.set(`${ref.sourceModel}:${ref.sourceId}`, entry);
     }
@@ -166,7 +186,11 @@ export class ReferencesService {
       target: string;
       resolvesTo: { model: TargetModel; name: string; id: string };
     }[];
-    unresolved: { target: string; field: string }[];
+    unresolved: {
+      target: string;
+      field: string;
+      didYouMean: { model: TargetModel; name: string; kind: string }[];
+    }[];
     ambiguous: {
       target: string;
       field: string;
@@ -182,13 +206,23 @@ export class ReferencesService {
       projectId,
       refs.map((r) => r.target),
       { includeSecretNames: true },
+      { suggest: true },
     );
+    const brief = (c: ReferenceTarget) => ({
+      model: c.model,
+      name: c.name,
+      kind: c.itemTypeName ?? c.kind,
+    });
     const report = {
       resolved: [] as {
         target: string;
         resolvesTo: { model: TargetModel; name: string; id: string };
       }[],
-      unresolved: [] as { target: string; field: string }[],
+      unresolved: [] as {
+        target: string;
+        field: string;
+        didYouMean: { model: TargetModel; name: string; kind: string }[];
+      }[],
       ambiguous: [] as {
         target: string;
         field: string;
@@ -210,14 +244,14 @@ export class ReferencesService {
         report.ambiguous.push({
           target: ref.target,
           field: ref.field,
-          candidates: res.candidates.map((c) => ({
-            model: c.model,
-            name: c.name,
-            kind: c.itemTypeName ?? c.kind,
-          })),
+          candidates: res.candidates.map(brief),
         });
       } else {
-        report.unresolved.push({ target: ref.target, field: ref.field });
+        report.unresolved.push({
+          target: ref.target,
+          field: ref.field,
+          didYouMean: (res.suggestions ?? []).map(brief),
+        });
       }
     }
     return report;

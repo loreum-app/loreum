@@ -352,6 +352,7 @@ describe("References in body text (integration)", () => {
             isPrivate: false,
             status: "unresolved",
             candidates: [],
+            suggestions: [],
           },
         ],
       },
@@ -375,6 +376,131 @@ describe("References in body text (integration)", () => {
       status: "resolved",
       target: { name: "Rook", kind: "LOCATION" },
     });
+  });
+
+  async function event(name: string) {
+    const res = await call("post", "/timeline", {
+      name,
+      date: "Year 12",
+      sortOrder: 1,
+    }).expect(201);
+    return res.body as { id: string; name: string };
+  }
+
+  async function resolve(...targets: string[]) {
+    const query = targets
+      .map((t) => `target=${encodeURIComponent(t)}`)
+      .join("&");
+    const res = await call("get", `/references/resolve?${query}`).expect(200);
+    return res.body as Record<
+      string,
+      {
+        status: string;
+        target?: { id: string; name: string };
+        suggestions?: { name: string }[];
+      }
+    >;
+  }
+
+  it("resolves the name in a trailing parenthesis to its record, on the public wiki too", async () => {
+    const purge = await event("The Jedi Purge (Order 66)");
+
+    expect(await resolve("Order 66", "Event:order 66")).toMatchObject({
+      "Order 66": { status: "resolved", target: { id: purge.id } },
+      "Event:order 66": { status: "resolved", target: { id: purge.id } },
+    });
+
+    await call("patch", "", { visibility: "PUBLIC" }).expect(200);
+    const pub = await request(app.getHttpServer())
+      .get(`/v1/worlds/${projectSlug}/references/resolve?target=Order%2066`)
+      .expect(200);
+    expect(pub.body["Order 66"]).toMatchObject({
+      status: "resolved",
+      target: { id: purge.id },
+    });
+  });
+
+  it("prefers a record with the whole name over another record's parenthetical name", async () => {
+    await event("The Jedi Purge (Order 66)");
+    const order = await entity("ITEM", "Order 66");
+
+    expect((await resolve("Order 66"))["Order 66"]).toMatchObject({
+      status: "resolved",
+      target: { id: order.id },
+    });
+  });
+
+  it("lists a reference by parenthetical name as a backlink of its record", async () => {
+    const purge = await event("The Jedi Purge (Order 66)");
+    await entity("CHARACTER", "Cody", {
+      description: "Carried out [[Order 66]].",
+    });
+
+    expect(await backlinks("TimelineEvent", purge.id)).toEqual([
+      expect.objectContaining({
+        source: expect.objectContaining({ model: "Entity", title: "Cody" }),
+      }),
+    ]);
+  });
+
+  it("suggests records with a similar name for a reference that names nothing, closest first", async () => {
+    await event("Execute Order 66");
+    await entity("LOCATION", "Order 66 Memorial Hall");
+    await entity("CHARACTER", "Kael");
+
+    const res = await resolve("Order 66", "Battle of Kael Ridge");
+
+    expect(res["Order 66"]).toEqual({
+      status: "unresolved",
+      suggestions: [
+        expect.objectContaining({ name: "Execute Order 66" }),
+        expect.objectContaining({ name: "Order 66 Memorial Hall" }),
+      ],
+    });
+    expect(res["Battle of Kael Ridge"]).toEqual({
+      status: "unresolved",
+      suggestions: [expect.objectContaining({ name: "Kael" })],
+    });
+  });
+
+  it("keeps suggestions within a type prefix and off the public wiki", async () => {
+    await event("Execute Order 66");
+    await entity("LOCATION", "Order 66 Memorial Hall");
+
+    expect((await resolve("Location:Order 66"))["Location:Order 66"]).toEqual({
+      status: "unresolved",
+      suggestions: [
+        expect.objectContaining({ name: "Order 66 Memorial Hall" }),
+      ],
+    });
+
+    await call("patch", "", { visibility: "PUBLIC" }).expect(200);
+    const pub = await request(app.getHttpServer())
+      .get(`/v1/worlds/${projectSlug}/references/resolve?target=Order%2066`)
+      .expect(200);
+    expect(pub.body["Order 66"]).toEqual({ status: "unresolved" });
+  });
+
+  it("suggests for at most 20 unresolved names per request, skipping names under three characters", async () => {
+    const long = Array.from(
+      { length: 25 },
+      (_, i) => `ghost${String(i + 1).padStart(2, "0")}`,
+    );
+    // One event whose name contains every written name, so every name that
+    // gets suggestions gets this one.
+    const crowd = await event(["gx", "z", ...long].join(" "));
+
+    const res = await resolve("gx", "z", ...long);
+
+    const suggested = Object.entries(res)
+      .filter(([, r]) => r.suggestions?.length)
+      .map(([target, r]) => [target, r.suggestions!.map((s) => s.name)]);
+    expect(suggested).toEqual(
+      long.slice(0, 20).map((target) => [target, [crowd.name]]),
+    );
+    expect(["gx", "z", ...long.slice(20)].map((t) => res[t])).toEqual(
+      Array(7).fill({ status: "unresolved", suggestions: [] }),
+    );
   });
 
   it("reindexes a source record when undo brings it back", async () => {

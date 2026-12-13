@@ -48,6 +48,32 @@ describe("References over MCP (integration)", () => {
     await app.close();
   });
 
+  it("suggests records with a similar name for a reference that names nothing", async () => {
+    await rw.run("create_timeline_event", {
+      name: "Execute Order 66",
+      date: "Year 19",
+    });
+
+    const res = await rw.run<{ references: { unresolved: unknown[] } }>(
+      "create_entity",
+      {
+        type: "CHARACTER",
+        name: "Cody",
+        description: "Carried out [[Order 66]].",
+      },
+    );
+
+    expect(res.data.references.unresolved).toEqual([
+      {
+        target: "Order 66",
+        field: "description",
+        didYouMean: [
+          { model: "TimelineEvent", name: "Execute Order 66", kind: "EVENT" },
+        ],
+      },
+    ]);
+  });
+
   it("reports which references resolved, which didn't, and which are ambiguous", async () => {
     const res = await rw.run<{ references: unknown }>("create_entity", {
       type: "CHARACTER",
@@ -64,7 +90,9 @@ describe("References over MCP (integration)", () => {
           resolvesTo: { model: "Entity", name: "Kael", id: expect.any(String) },
         },
       ],
-      unresolved: [{ target: "Saltmere", field: "description" }],
+      unresolved: [
+        { target: "Saltmere", field: "description", didYouMean: [] },
+      ],
       ambiguous: [
         {
           target: "Rook",
