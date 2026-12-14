@@ -131,8 +131,8 @@ are manual.
   cutoff. No backfill.
   Migration `20261216000400_hidden_record_count` adds `hiddenRecordCount`
   (0) to `projects`, refreshed after each change to a world.
-  Recommended: run `pnpm --filter api db:backfill-name-slugs --apply`, so
-  every other name has its own address. Saving a world's story cutoff
+  Required: run `pnpm --filter api db:backfill-name-slugs --apply`. Until it
+  runs, addresses made from other names saved before this release return 404. Saving a world's story cutoff
   stores the addresses of that world's names. Optional new variable `WIKI_REVALIDATE_SECRET`:
   generate a random value (for example `openssl rand -hex 32`), set it in
   both `apps/api/.env` and `apps/web/.env`, and restart both apps. Check
