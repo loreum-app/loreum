@@ -673,4 +673,63 @@ describe("Public wiki story cutoff (integration)", () => {
       ["Crowded Directory", 1],
     ]);
   });
+
+  it("gives a name saved without a slug an address of its own, never the later main name's", async () => {
+    const world = await request(app.getHttpServer())
+      .post("/v1/projects")
+      .set("Cookie", cookie)
+      .set("x-csrf-token", csrf)
+      .send({ name: "Old Names", visibility: "PUBLIC" })
+      .expect(201);
+    const own = (method: "post" | "put", path: string, body: object) =>
+      request(app.getHttpServer())
+        [method](`/v1/projects/${world.body.slug}${path}`)
+        .set("Cookie", cookie)
+        .set("x-csrf-token", csrf)
+        .send(body);
+    const start = await own("post", "/timeline", {
+      name: "Start",
+      date: "0001-01-01",
+      sortOrder: 1,
+    }).expect(201);
+    // Another entity already has the address the name would get.
+    await own("post", "/entities", { type: "CHARACTER", name: "Old Ben" });
+    const kenobi = await own("post", "/entities", {
+      type: "CHARACTER",
+      name: "Obi-Wan Kenobi",
+      names: [{ name: "Old Ben", start: { eventId: start.body.id } }],
+    }).expect(201);
+    // As saved before names had slugs.
+    await prisma.entityName.updateMany({
+      where: { entityId: kenobi.body.id },
+      data: { slug: null },
+    });
+    await own("put", "/timeline-config", {
+      publicUntil: { date: "0020-01-01" },
+    }).expect(200);
+    const wikiOf = (path: string) =>
+      request(app.getHttpServer()).get(`/v1/worlds/${world.body.slug}${path}`);
+
+    const [computed, main, list] = await Promise.all([
+      wikiOf("/entities/old-ben-1"),
+      wikiOf("/entities/obi-wan-kenobi"),
+      wikiOf("/entities").expect(200),
+    ]);
+
+    expect({
+      computed: [computed.status, computed.body.name, computed.body.slug],
+      main: main.status,
+      // Two entities now share the name; their order between them is open.
+      list: list.body
+        .map((e: { name: string; slug: string }) => [e.name, e.slug])
+        .sort(),
+    }).toEqual({
+      computed: [200, "Old Ben", "old-ben-1"],
+      main: 404,
+      list: [
+        ["Old Ben", "old-ben"],
+        ["Old Ben", "old-ben-1"],
+      ],
+    });
+  });
 });

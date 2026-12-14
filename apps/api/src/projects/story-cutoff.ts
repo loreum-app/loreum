@@ -1,4 +1,5 @@
 import { BadRequestException } from "@nestjs/common";
+import { slugify } from "../common/utils/slug";
 import type { Tx } from "../audit/record-snapshot";
 import { entityNamesInclude, nameAt, periodOf } from "../entities/entity-names";
 import { loadEntityLives } from "../entities/entity-life";
@@ -64,7 +65,7 @@ export interface StoryCutoff {
    * name applies then (see nameAt); public reads show it in place of the
    * main name, which may be a later one.
    */
-  asOf: Map<string, { name: string; slug: string | null }>;
+  asOf: Map<string, { name: string; slug: string }>;
 }
 
 interface CutoffColumns {
@@ -248,10 +249,16 @@ export async function loadStoryCutoff(
     list.push({ name: name.name, slug: name.slug, period });
     namesByEntity.set(name.entityId, list);
   }
+  const legacy: { entityId: string; name: string }[] = [];
   for (const [entityId, list] of namesByEntity) {
     const applied = nameAt(list, at);
     const row = list.find((n) => n.name === applied);
-    if (row) cutoff.asOf.set(entityId, { name: row.name, slug: row.slug });
+    if (!row) continue;
+    if (row.slug === null) legacy.push({ entityId, name: row.name });
+    else cutoff.asOf.set(entityId, { name: row.name, slug: row.slug });
+  }
+  if (legacy.length) {
+    await addressLegacyNames(db, projectId, legacy, cutoff.asOf);
   }
   const lives = await loadEntityLives(db, projectId, "all", {
     includeSecret: false,
@@ -493,10 +500,64 @@ export function showAsOf<T>(cutoff: StoryCutoff | null, value: T): T {
       if ("title" in obj && (obj.kind === "entity" || obj.model === "Entity")) {
         out.title = renamed.name;
       }
-      // A name saved before names had slugs keeps the entity's own address.
-      if ("slug" in obj && renamed.slug !== null) out.slug = renamed.slug;
+      if ("slug" in obj) out.slug = renamed.slug;
     }
     return out;
   };
   return walk(value) as T;
+}
+
+/**
+ * Addresses for as-of names saved before names had slugs: the slug the name
+ * would get when saved now, with the counter rule entity slugs use on save
+ * (base, base-1, base-2, ...) when another address in the world already
+ * leads elsewhere. Never the entity's own slug, which is made from its main
+ * name, a later one. Deterministic: entities are addressed in id order.
+ */
+async function addressLegacyNames(
+  db: Tx,
+  projectId: string,
+  legacy: { entityId: string; name: string }[],
+  asOf: Map<string, { name: string; slug: string }>,
+): Promise<void> {
+  const [entities, names, formers] = await Promise.all([
+    db.entity.findMany({ where: { projectId }, select: { slug: true } }),
+    db.entityName.findMany({
+      where: { entity: { projectId }, slug: { not: null } },
+      select: { slug: true },
+    }),
+    db.entityFormerSlug.findMany({
+      where: { projectId },
+      select: { slug: true },
+    }),
+  ]);
+  const taken = new Set<string>([
+    ...entities.map((e) => e.slug),
+    ...names.map((n) => n.slug!),
+    ...formers.map((f) => f.slug),
+    ...[...asOf.values()].map((a) => a.slug),
+  ]);
+  for (const { entityId, name } of [...legacy].sort((a, b) =>
+    a.entityId.localeCompare(b.entityId),
+  )) {
+    const base = slugify(name);
+    let slug = base;
+    for (let counter = 1; taken.has(slug); counter++) {
+      slug = `${base}-${counter}`;
+    }
+    taken.add(slug);
+    asOf.set(entityId, { name, slug });
+  }
+}
+
+/** The entity a public address computed for a legacy as-of name leads to. */
+export function entityAtComputedAddress(
+  cutoff: StoryCutoff | null,
+  address: string,
+): string | null {
+  if (!cutoff) return null;
+  for (const [entityId, asOf] of cutoff.asOf) {
+    if (asOf.slug === address) return entityId;
+  }
+  return null;
 }

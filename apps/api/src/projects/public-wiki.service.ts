@@ -2,6 +2,7 @@ import { visiblePronouns } from "../entities/pronouns";
 import {
   hides,
   loadStoryCutoff,
+  entityAtComputedAddress,
   openEventEnd,
   showAsOf,
   shownRelationships,
@@ -440,16 +441,20 @@ export class PublicWikiService {
    */
   async entityArticle(slug: string, entitySlug: string) {
     const project = await this.projects.findPublicBySlug(slug);
-    const id = await resolveEntitySlug(this.prisma, project.id, entitySlug, {
-      includeSecretNames: false,
-    });
+    const cutoff = await loadStoryCutoff(this.prisma, project.id);
+    // An address computed for a legacy as-of name isn't stored, so it is
+    // looked up in the cutoff first.
+    const id =
+      entityAtComputedAddress(cutoff, entitySlug) ??
+      (await resolveEntitySlug(this.prisma, project.id, entitySlug, {
+        includeSecretNames: false,
+      }));
     const entity =
       id &&
       (await this.prisma.entity.findUnique({
         where: { id },
         select: entityArticleSelect,
       }));
-    const cutoff = await loadStoryCutoff(this.prisma, project.id);
     // An entity whose life starts after the cutoff isn't published yet.
     if (!entity || hides(cutoff, "entities", entity.id)) {
       throw new NotFoundException("Entity not found");
@@ -1186,8 +1191,9 @@ function shownAddress(
   },
   address: string,
 ): boolean {
+  // Never the entity's own slug, made from its main name, a later one.
   const asOf = cutoff.asOf.get(entity.id);
-  if (asOf) return address === (asOf.slug ?? entity.slug);
+  if (asOf) return address === asOf.slug;
   if (address === entity.slug) return true;
   const named = entity.names.filter((n) => n.slug === address);
   return named.length === 0 || named.some((n) => !cutoff.names.has(n.id));

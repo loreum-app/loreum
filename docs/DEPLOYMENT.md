@@ -130,7 +130,10 @@ are manual.
   and `publicUntilValue` columns to `projects`. Existing worlds have no
   cutoff. No backfill.
   Migration `20261216000400_hidden_record_count` adds `hiddenRecordCount`
-  (0) to `projects`, refreshed after each change to a world. Optional new variable `WIKI_REVALIDATE_SECRET`:
+  (0) to `projects`, refreshed after each change to a world.
+  Recommended: run `pnpm --filter api db:backfill-name-slugs --apply`, so
+  every other name has its own address. A world with a story cutoff gives a
+  name saved without one an address worked out from the name when read. Optional new variable `WIKI_REVALIDATE_SECRET`:
   generate a random value (for example `openssl rand -hex 32`), set it in
   both `apps/api/.env` and `apps/web/.env`, and restart both apps. Check
   that `WEB_URL` in the API's environment reaches the web app.
