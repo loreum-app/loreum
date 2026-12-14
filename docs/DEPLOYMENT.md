@@ -154,51 +154,54 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 `prisma migrate deploy` applies every migration listed here. The other steps
 are manual.
 
-- **Unreleased:** Optional new variable `WIKI_REVALIDATE_SECRET`: generate a
-  random value (for example `openssl rand -hex 32`), set it in both
-  `apps/api/.env` and `apps/web/.env`, and restart both apps. Check that
-  `WEB_URL` in the API's environment reaches the web app. No migrations.
-- **Unreleased:** Migration `20261216000000_lore_timeline_anchor` adds
-  nullable `timelineEventId` and `eraId` columns with indexes to
-  `lore_articles`. Existing articles keep both empty. No backfill.
-- **Unreleased:** Migration `20261216000100_scene_settings_and_arcs` creates
-  `scene_settings` and `scene_arcs` for a scene's locations and plotlines
-  besides the main ones. Existing scenes keep their main location and
-  plotline and have no others. No backfill.
-- **Unreleased:** Two migrations. `20261215000700_ledger_transaction_ids`
-  adds a nullable column and an index to `ledger_entries`; existing rows
-  stay null and the table is not rewritten, so no backfill is needed. Run
-  `pnpm install`: the API has new dependencies. Rate limits now keep their counters in Redis, which
-  the API already needs for its job queue. Set `TRUST_PROXY` before relying
-  on per-IP limits (see "Client IPs"); the API refuses to start with the
-  old forms `true` or a hop count. Set `EXPORT_CURSOR_SECRET` (any random
-  string of 32 or more characters): the API refuses to start in production
-  without it. `METRICS_TOKEN`
-  and `ALERT_WEBHOOK_URL` are optional, as are `RESEND_API_KEY`,
-  `MAIL_FROM`, and `ALERT_EMAIL_TO` for email alerts. This is the first
-  release that sends email: migration `20261215000800_outbound_emails` adds
-  the table that records each attempt.
-
-- **Unreleased:** Migration `20261216000200_entity_kinds` adds an empty
-  `kinds` array to `entity_field_schemas` and a nullable `kind` column, with
-  an index, to `entities`. Existing entities have no kind. No backfill.
-- **Unreleased:** Migration `20261216000000_lore_timeline_anchor` adds
-  nullable `timelineEventId` and `eraId` columns with indexes to
-  `lore_articles`. Existing articles keep both empty. No backfill.
-  Migration `20261216000300_public_until` adds nullable `publicUntilDate`
-  and `publicUntilValue` columns to `projects`. Existing worlds have no
-  cutoff. No backfill.
-  Migration `20261216000400_hidden_record_count` adds `hiddenRecordCount`
-  (0) to `projects`, refreshed after each change to a world.
-  Required: run `pnpm --filter api db:backfill-name-slugs --apply`. Until it
-  runs, addresses made from other names saved before this release return 404. Saving a world's story cutoff
-  stores the addresses of that world's names. Optional new variable `WIKI_REVALIDATE_SECRET`:
-  generate a random value (for example `openssl rand -hex 32`), set it in
-  both `apps/api/.env` and `apps/web/.env`, and restart both apps. Check
-  that `WEB_URL` in the API's environment reaches the web app.
-  Migration `20261217000000_map_range` adds nullable `mapRangeStart` and
-  `mapRangeEnd` columns to `projects` for the relationship map's default
-  range. No backfill.
+- **Unreleased:** Do these in order.
+  1. Run `pnpm install`: the API adds `@aws-sdk/s3-request-presigner`,
+     `@prometheus-io/client`, `saxes`, and `css-tree`.
+  2. Set the new API settings. Set `TRUST_PROXY` before relying on per-IP
+     limits (see "Client IPs"); the API refuses to start with the old forms
+     `true` or a hop count. Set `EXPORT_CURSOR_SECRET` (any random string of
+     32 or more characters): the API refuses to start in production without
+     it. Rate limits keep their counters in Redis, which the API already
+     needs for its job queue. `METRICS_TOKEN`, `ALERT_WEBHOOK_URL`,
+     `CLOUDFLARE_ZONE_ID`, and `CLOUDFLARE_API_TOKEN` are optional, as are
+     `RESEND_API_KEY`, `MAIL_FROM`, and `ALERT_EMAIL_TO` for email alerts;
+     the API refuses to start with the key but without the other two.
+  3. Optionally set `WIKI_REVALIDATE_SECRET`: generate a random value (for
+     example `openssl rand -hex 32`), set it in both `apps/api/.env` and
+     `apps/web/.env`, and check that `WEB_URL` in the API's environment
+     reaches the web app.
+  4. `prisma migrate deploy` applies these migrations, in this order. None
+     needs a backfill, and none rewrites a table.
+     - `20261215000700_ledger_transaction_ids` adds a nullable column and an
+       index to `ledger_entries`; existing rows stay null.
+     - `20261215000800_outbound_emails` adds the table that records each
+       email attempt. This is the first release that sends email.
+     - `20261216000000_lore_timeline_anchor` adds nullable `timelineEventId`
+       and `eraId` columns with indexes to `lore_articles`.
+     - `20261216000100_scene_settings_and_arcs` creates `scene_settings` and
+       `scene_arcs` for a scene's locations and plotlines besides the main
+       ones.
+     - `20261216000200_entity_kinds` adds an empty `kinds` array to
+       `entity_field_schemas` and a nullable `kind` column, with an index, to
+       `entities`.
+     - `20261216000300_public_until` adds nullable `publicUntilDate` and
+       `publicUntilValue` columns to `projects`. Existing worlds have no
+       cutoff.
+     - `20261216000400_hidden_record_count` adds `hiddenRecordCount` (0) to
+       `projects`, refreshed after each change to a world.
+     - `20261217000000_map_range` adds nullable `mapRangeStart` and
+       `mapRangeEnd` columns to `projects` for the relationship map's
+       default range.
+  5. Build, then restart both apps.
+  6. Required: run `pnpm --filter api db:backfill-name-slugs --apply`. Until
+     it runs, addresses made from other names saved before this release
+     return 404. Saving a world's story cutoff also stores the addresses of
+     that world's names.
+  7. In Cloudflare, add the cache rule for public images described in
+     "Cloudflare edge caching of images".
+  8. Required: run the SVG emblem upload check from "Image resizing (sharp)"
+     on the server and confirm the answer is 201 with
+     `"contentType":"image/png"`.
 - **0.9.0:** This note covers every 0.9.0 migration. The relationship
   migrations move organization members into relationships and drop the old
   table, the theme migration adds the project theme, and the last migration
