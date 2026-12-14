@@ -13,14 +13,16 @@ The monorepo holds `apps/api` (NestJS, Prisma on Postgres, BullMQ on Redis, imag
 - **Writes, history, and undo:** every change to a world's records goes through `AuditLedgerService` in `audit/`, inside one transaction. The ledger records the history entry, enforces name rules, rewrites references when a record is renamed, and performs undo. A new kind of record gets a ledger model; it does not get its own history table.
 - **Background work:** the `queue/` module. A service emits an event, a listener in `queue/listeners/` adds a BullMQ job, and a processor in `queue/processors/` runs it. New asynchronous work becomes a job there.
 - **Email:** all outgoing mail goes through the `send-email` job in `queue/processors/notification.processor.ts`, which the `email.send` event starts.
-- **Rate limits:** the throttler set up in `app.module.ts` and `common/guards/app-throttler.guard.ts`.
+- **Rate limits:** the throttler set up in `app.module.ts` and `common/guards/app-throttler.guard.ts`, with its tiers, Redis counters, and client identity in `throttle/`.
+- **Metrics and operator alerts:** `observability/`.
 - **Images:** `images/` stores files in R2 through `image-storage.ts`, makes size variants, manages galleries, and checks read access in `image-read.guard.ts`.
 - **Links between records:** `references/` indexes `[[links]]` and rewrites them on rename.
 - **Search:** `search/`, kept current by the search-index queue job.
 - **Custom fields:** `entity-field-schemas/` defines the fields for each entity type. A variant of an existing type, such as droids as a kind of character, is modelled with field schemas before it gets new tables.
-- **Slugs:** `common/utils/slug.ts` makes slugs and `common/utils/resolve-slugs.ts` resolves them.
+- **Slugs:** `common/utils/slug.ts` makes slugs and `common/utils/resolve-slugs.ts` resolves them. `common/utils/project-refs.ts` turns a reference given by slug or id into the stored id and checks it belongs to the project.
 - **MCP server:** `mcp/`, with one write tool per kind of record in `mcp/tools/`. When a record gains a field, update its MCP tool in the same change.
-- **Public wiki:** `projects/public-wiki.service.ts` decides what the public wiki shows. `galaxy/` serves the relationship map.
+- **Public wiki:** `projects/public-wiki.service.ts` decides what the public wiki shows, and `projects/story-cutoff.ts` leaves out what a world's story cutoff hides. `wiki-revalidation/` refreshes cached wiki pages after a change. `galaxy/` serves the relationship map.
+- **Backups:** `projects/project-export.service.ts` exports a whole project, or what changed since an earlier export.
 - **Sign-in and access:** `auth/` for accounts and sessions, `api-keys/` for API keys, and `oauth/` for the authorization server that MCP clients use.
 
 ### Web (`apps/web`)

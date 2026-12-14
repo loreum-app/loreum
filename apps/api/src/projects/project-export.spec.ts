@@ -522,6 +522,59 @@ describe("Project export (integration)", () => {
         expect(applied).toEqual(content(now));
       });
 
+      it("matches a fresh export after a plotline that a scene lists besides its main one is deleted", async () => {
+        const scene = await prisma.scene.findFirstOrThrow({
+          where: { chapter: { work: { projectId } } },
+        });
+        const [main, other] = await Promise.all(
+          ["Rebellion", "Empire"].map((name) =>
+            prisma.plotline.create({
+              data: { projectId, name, slug: name.toLowerCase() },
+            }),
+          ),
+        );
+        const [tatooine, dagobah] = await Promise.all(
+          ["Tatooine", "Dagobah"].map((name) =>
+            prisma.entity.create({
+              data: {
+                projectId,
+                type: "LOCATION",
+                name,
+                slug: name.toLowerCase(),
+                location: { create: {} },
+              },
+            }),
+          ),
+        );
+        await prisma.scene.update({
+          where: { id: scene.id },
+          data: {
+            plotlineId: main!.id,
+            locationId: tatooine!.id,
+            arcs: { create: { plotlineId: other!.id, position: 0 } },
+            settings: { create: { entityId: dagobah!.id, position: 0 } },
+          },
+        });
+
+        const { applied, now } = await syncAfter(async () => {
+          await send(
+            "delete",
+            "/v1/projects/yavin-world/storyboard/plotlines/empire",
+          ).expect(204);
+        });
+
+        expect(applied).toEqual(content(now));
+        expect(now.scenes).toMatchObject([
+          {
+            id: scene.id,
+            plotlineId: main!.id,
+            locationId: tatooine!.id,
+            arcs: [],
+            settings: [{ entityId: dagobah!.id, position: 0 }],
+          },
+        ]);
+      });
+
       it("matches a fresh export after an entity delete is undone", async () => {
         await linkLuke();
         await send("delete", `${entities}/luke-skywalker`).expect(204);

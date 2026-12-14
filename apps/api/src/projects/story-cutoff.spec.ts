@@ -819,4 +819,117 @@ describe("Public wiki story cutoff (integration)", () => {
       article: [kenobi.body.id, "Old Ben"],
     });
   });
+
+  /** A public world of its own with an early event and one after its cutoff. */
+  async function ownWorld(name: string) {
+    const world = await request(app.getHttpServer())
+      .post("/v1/projects")
+      .set("Cookie", cookie)
+      .set("x-csrf-token", csrf)
+      .send({ name, visibility: "PUBLIC" })
+      .expect(201);
+    const own = (method: "post" | "put", path: string, body: object) =>
+      request(app.getHttpServer())
+        [method](`/v1/projects/${world.body.slug}${path}`)
+        .set("Cookie", cookie)
+        .set("x-csrf-token", csrf)
+        .send(body);
+    const early = await own("post", "/timeline", {
+      name: "Early",
+      date: "0001-01-01",
+      sortOrder: 1,
+    }).expect(201);
+    const late = await own("post", "/timeline", {
+      name: "SPOILER Late",
+      date: "0025-01-01",
+      sortOrder: 1,
+    }).expect(201);
+    const wikiOf = (path: string) =>
+      request(app.getHttpServer()).get(`/v1/worlds/${world.body.slug}${path}`);
+    return {
+      own,
+      wikiOf,
+      earlyId: early.body.id as string,
+      lateId: late.body.id as string,
+    };
+  }
+
+  it("leaves a scene after the cutoff off every location it is set in, main or not", async () => {
+    const { own, wikiOf, earlyId, lateId } = await ownWorld("Many Places");
+    for (const name of ["Coruscant", "Mustafar"]) {
+      await own("post", "/entities", { type: "LOCATION", name }).expect(201);
+    }
+    const work = await own("post", "/storyboard/works", {
+      title: "Book",
+      chronologicalOrder: 1,
+      releaseOrder: 1,
+    }).expect(201);
+    const chapter = await own(
+      "post",
+      `/storyboard/works/${work.body.slug}/chapters`,
+      { title: "One", sequenceNumber: 1 },
+    ).expect(201);
+    for (const [n, title, event] of [
+      [1, "Arrival", earlyId],
+      [2, "SPOILERSCENE Duel", lateId],
+    ] as const) {
+      await own("post", "/storyboard/scenes", {
+        chapterId: chapter.body.id,
+        sequenceNumber: n,
+        title,
+        timelineEventId: event,
+        locationSlugs: ["coruscant", "mustafar"],
+      }).expect(201);
+    }
+    await own("put", "/timeline-config", {
+      publicUntil: { date: "0020-01-01" },
+    }).expect(200);
+
+    const [main, other] = await Promise.all([
+      wikiOf("/entities/coruscant").expect(200),
+      wikiOf("/entities/mustafar").expect(200),
+    ]);
+
+    expect(
+      [main, other].map((res) =>
+        res.body.locationScenes.map((scene: { title: string }) => scene.title),
+      ),
+    ).toEqual([["Arrival"], ["Arrival"]]);
+  });
+
+  it("links by a name's parenthetical only when the name itself could be linked at the cutoff", async () => {
+    const { own, wikiOf, earlyId, lateId } = await ownWorld("Parentheses");
+    // Goes by Anakin Skywalker at the cutoff; the main name comes later.
+    await own("post", "/entities", {
+      type: "CHARACTER",
+      name: "Darth Vader (Sith Lord)",
+      names: [
+        {
+          name: "Anakin Skywalker (Chosen One)",
+          start: { eventId: earlyId },
+          end: { eventId: lateId },
+        },
+        { name: "Lord of the Fist (Executor)", start: { eventId: lateId } },
+      ],
+    }).expect(201);
+    await own("put", "/timeline-config", {
+      publicUntil: { date: "0020-01-01" },
+    }).expect(200);
+    const targets = ["Sith Lord", "Executor", "Chosen One"];
+
+    const res = await wikiOf(
+      `/references/resolve?${targets.map((t) => `target=${encodeURIComponent(t)}`).join("&")}`,
+    ).expect(200);
+
+    expect(
+      targets.map((t) => {
+        const r = res.body[t] as { status: string; target?: { name: string } };
+        return [t, r.status, r.target?.name];
+      }),
+    ).toEqual([
+      ["Sith Lord", "unresolved", undefined],
+      ["Executor", "unresolved", undefined],
+      ["Chosen One", "resolved", "Anakin Skywalker (Chosen One)"],
+    ]);
+  });
 });

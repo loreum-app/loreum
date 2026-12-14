@@ -485,7 +485,10 @@ describe("MCP endpoint (integration)", () => {
       expect(res.ok).toBe(true);
       expect(res.data.timeline.mode).toBe("custom");
       expect(res.data.timeline.dateGuide).toContain("dateValue");
-      expect(res.data.timeline.dateGuide).toContain("between 35000 and 36000");
+      // The range is the chart's default view, not a limit on dates.
+      expect(res.data.timeline.dateGuide).toContain(
+        "the timeline is configured for 35000 to 36000; an event outside that range is allowed",
+      );
       expect(res.data.timeline.dateGuide).toContain('"Year 35000 AE"');
     });
 
