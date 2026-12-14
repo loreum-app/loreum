@@ -522,6 +522,33 @@ describe("Project export (integration)", () => {
         expect(applied).toEqual(content(now));
       });
 
+      it("matches a fresh export after the event and era a lore article is about are deleted", async () => {
+        const event = await prisma.timelineEvent.findFirstOrThrow({
+          where: { projectId },
+        });
+        const era = await prisma.era.findFirstOrThrow({ where: { projectId } });
+        const article = await prisma.loreArticle.update({
+          where: { projectId_slug: { projectId, slug: "the-force" } },
+          data: { timelineEventId: event.id, eraId: era.id },
+        });
+
+        const { applied, now } = await syncAfter(async () => {
+          await send(
+            "delete",
+            `/v1/projects/yavin-world/timeline/${event.id}`,
+          ).expect(204);
+          await send(
+            "delete",
+            "/v1/projects/yavin-world/timeline/eras/imperial-era",
+          ).expect(204);
+        });
+
+        expect(applied).toEqual(content(now));
+        expect(now.loreArticles).toMatchObject([
+          { id: article.id, timelineEventId: null, eraId: null },
+        ]);
+      });
+
       it("matches a fresh export after a plotline that a scene lists besides its main one is deleted", async () => {
         const scene = await prisma.scene.findFirstOrThrow({
           where: { chapter: { work: { projectId } } },
