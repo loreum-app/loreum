@@ -1,39 +1,7 @@
-import { Inject, Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
+import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import { AppConfig } from "../config/app.config";
-
-/** The part of a nodemailer transport alerts use; replaced in tests. */
-export interface AlertMailTransport {
-  sendMail(message: {
-    from: string;
-    to: string;
-    subject: string;
-    text: string;
-  }): Promise<unknown>;
-}
-
-export const ALERT_MAIL_TRANSPORT = Symbol("ALERT_MAIL_TRANSPORT");
-
-/**
- * nodemailer settings for the alert transport. Port 465 is SMTP over TLS;
- * any other port must upgrade with STARTTLS before the login is sent, unless
- * SMTP_INSECURE allows plaintext for local testing. Short timeouts keep a
- * slow or silent server from holding connections open.
- */
-export function alertTransportOptions(
-  email: NonNullable<AppConfig["observability"]["alertEmail"]>,
-) {
-  const { host, port, auth, insecure } = email.smtp;
-  return {
-    host,
-    port,
-    secure: port === 465,
-    requireTLS: port !== 465 && !insecure,
-    connectionTimeout: 5_000,
-    greetingTimeout: 5_000,
-    socketTimeout: 10_000,
-    ...(auth && { auth }),
-  };
-}
+import { OutboundMail, OutgoingMessage } from "../mail/outbound-mail";
 
 /** One alert per key is delivered in this window; repeats are summarized. */
 export const ALERT_KEY_WINDOW_MS = 60 * 60_000;
@@ -41,18 +9,23 @@ export const ALERT_KEY_WINDOW_MS = 60 * 60_000;
 export const MAX_ALERTS_PER_HOUR = 10;
 
 /**
- * Sends operator alerts by email (SMTP, when ALERT_EMAIL_TO is set) and to
- * ALERT_WEBHOOK_URL (Slack- or Discord-compatible, when set), and logs every
- * one. Callers pass a key naming what the alert is about, such as the abuse
+ * Sends operator alerts by email to ALERT_EMAIL_TO (through OutboundMail)
+ * and to ALERT_WEBHOOK_URL (Slack- or Discord-compatible, when set), and logs
+ * every one. Callers pass a key naming what the alert is about, such as the abuse
  * kind and the shortened client; a key is delivered once per
  * ALERT_KEY_WINDOW_MS, and a process delivers at most MAX_ALERTS_PER_HOUR in
  * an hour. Alerts held back are counted and sent as one summary at the end of
  * the hour, so a sustained attack sends a handful of messages, not thousands.
  *
  * Messages must not contain tokens or other secrets; callers shorten client
- * identifiers (see describeTracker). Delivery runs in the background: raise
- * returns at once, so the request that crossed a threshold is not held up by
- * a slow mail server, and a failed delivery is only logged.
+ * identifiers (see describeTracker).
+ *
+ * An email is queued (the email.send event becomes a send-email job on the
+ * notifications queue, sent on the retry ladder), so the request that crossed
+ * a threshold only adds a job to Redis. An alert about Redis itself cannot go
+ * through a queue kept in Redis: raise with `direct` sends it from this
+ * process in the background, with OutboundMail's timeout. OutboundMail adds a
+ * daily cap across all processes, with a digest of what it held back.
  */
 @Injectable()
 export class OperatorAlerts implements OnModuleDestroy {
@@ -65,15 +38,19 @@ export class OperatorAlerts implements OnModuleDestroy {
 
   constructor(
     private readonly config: AppConfig,
-    @Inject(ALERT_MAIL_TRANSPORT)
-    private readonly mail: AlertMailTransport | null,
+    private readonly events: EventEmitter2,
+    private readonly mail: OutboundMail,
   ) {}
 
   onModuleDestroy() {
     clearTimeout(this.summaryTimer);
   }
 
-  raise(key: string, message: string): void {
+  raise(
+    key: string,
+    message: string,
+    options: { direct?: boolean } = {},
+  ): void {
     this.logger.warn(message);
     const now = Date.now();
     if (now - this.hourStart >= 60 * 60_000) {
@@ -88,7 +65,7 @@ export class OperatorAlerts implements OnModuleDestroy {
     }
     this.lastSent.set(key, now);
     this.sentThisHour += 1;
-    this.inBackground(this.deliver(key, message));
+    this.deliver(key, message, options.direct ?? false);
   }
 
   /**
@@ -109,14 +86,11 @@ export class OperatorAlerts implements OnModuleDestroy {
     this.heldBack.set(key, (this.heldBack.get(key) ?? 0) + 1);
     if (this.summaryTimer) return;
     const wait = Math.max(0, this.hourStart + 60 * 60_000 - Date.now());
-    this.summaryTimer = setTimeout(
-      () => this.inBackground(this.sendSummary()),
-      wait,
-    );
+    this.summaryTimer = setTimeout(() => this.sendSummary(), wait);
     this.summaryTimer.unref();
   }
 
-  private async sendSummary() {
+  private sendSummary(): void {
     this.summaryTimer = undefined;
     const held = [...this.heldBack.entries()].sort((a, b) => b[1] - a[1]);
     this.heldBack.clear();
@@ -124,30 +98,35 @@ export class OperatorAlerts implements OnModuleDestroy {
     const total = held.reduce((sum, [, count]) => sum + count, 0);
     const lines = held.slice(0, 20).map(([key, count]) => `- ${key}: ${count}`);
     if (held.length > 20) lines.push(`- and ${held.length - 20} more`);
-    await this.deliver(
+    this.deliver(
       "alerts held back",
       `${total} more alert${total === 1 ? " was" : "s were"} held back in the last hour:\n${lines.join("\n")}`,
+      false,
     );
   }
 
   /** `key` doubles as the email subject: it is short and names the cause. */
-  private async deliver(key: string, message: string) {
-    await Promise.all([this.email(key, message), this.webhook(message)]);
-  }
-
-  private async email(key: string, message: string) {
-    const settings = this.config.observability.alertEmail;
-    if (!settings || !this.mail) return;
-    try {
-      await this.mail.sendMail({
-        from: settings.from,
-        to: settings.to,
-        subject: `Loreum alert: ${key}`,
-        text: `${message}\n\nSent by the Loreum API. Alerts on the same subject are sent at most once an hour.`,
-      });
-    } catch (error) {
-      // The SMTP error text names the server, never the password.
-      this.logger.error(`Alert email failed: ${(error as Error).message}`);
+  private deliver(key: string, message: string, direct: boolean) {
+    this.inBackground(this.webhook(message));
+    const to = this.config.mail.alertTo;
+    if (to.length === 0) return;
+    const email: OutgoingMessage = {
+      kind: "OPS_ALERT",
+      periodKey: null,
+      to,
+      subject: `Loreum alert: ${key}`,
+      text: `${message}\n\nSent by the Loreum API. Alerts on the same subject are sent at most once an hour.`,
+    };
+    if (direct) {
+      this.inBackground(
+        this.mail.send(email).then((outcome) => {
+          if (outcome.status === "FAILED") {
+            this.logger.error(`Alert email failed: ${outcome.error}`);
+          }
+        }),
+      );
+    } else {
+      this.events.emit("email.send", email);
     }
   }
 

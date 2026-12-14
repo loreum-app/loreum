@@ -33,7 +33,6 @@ describe("AppConfig.observability", () => {
     expect(configWith({}).observability).toEqual({
       metricsToken: null,
       alertWebhookUrl: null,
-      alertEmail: null,
       abuse: {
         throttledPerFiveMinutes: 100,
         imageBytesPerHour: 5 * 1024 ** 3,
@@ -57,49 +56,34 @@ describe("AppConfig.observability", () => {
   });
 });
 
-describe("AppConfig.observability.alertEmail", () => {
-  it("reads the SMTP settings when ALERT_EMAIL_TO is set", () => {
-    const { alertEmail } = configWith({
-      ALERT_EMAIL_TO: "ops@example.test",
-      SMTP_HOST: "smtp.example.test",
-      SMTP_PORT: "465",
-      SMTP_USER: "alerts",
-      SMTP_PASS: "smtp-password",
-      SMTP_FROM: "alerts@example.test",
-    }).observability;
-
-    expect(alertEmail).toEqual({
-      to: "ops@example.test",
-      from: "alerts@example.test",
-      smtp: {
-        host: "smtp.example.test",
-        port: 465,
-        auth: { user: "alerts", pass: "smtp-password" },
-        insecure: false,
-      },
+describe("AppConfig.mail", () => {
+  it("logs instead of sending, and emails no alerts, when nothing is set", () => {
+    expect(configWith({}).mail).toEqual({
+      apiKey: null,
+      from: "",
+      baseUrl: "https://api.resend.com",
+      alertTo: [],
     });
   });
 
-  it("uses port 587 and no login when they are not set", () => {
-    const { alertEmail } = configWith({
-      ALERT_EMAIL_TO: "ops@example.test",
-      SMTP_HOST: "smtp.example.test",
-      SMTP_FROM: "alerts@example.test",
-    }).observability;
-
-    expect(alertEmail?.smtp).toEqual({
-      host: "smtp.example.test",
-      port: 587,
-      auth: null,
-      insecure: false,
-    });
-  });
-
-  it("refuses ALERT_EMAIL_TO without a server and sender", () => {
+  it("reads the Resend key, sender, and alert addresses", () => {
     expect(
-      () => configWith({ ALERT_EMAIL_TO: "ops@example.test" }).observability,
-    ).toThrow(
-      "ALERT_EMAIL_TO is set, so SMTP_HOST and SMTP_FROM must be set too.",
+      configWith({
+        RESEND_API_KEY: "re_test",
+        MAIL_FROM: "Loreum <alerts@example.test>",
+        ALERT_EMAIL_TO: "ops@example.test, oncall@example.test",
+      }).mail,
+    ).toEqual({
+      apiKey: "re_test",
+      from: "Loreum <alerts@example.test>",
+      baseUrl: "https://api.resend.com",
+      alertTo: ["ops@example.test", "oncall@example.test"],
+    });
+  });
+
+  it("refuses RESEND_API_KEY without MAIL_FROM", () => {
+    expect(() => configWith({ RESEND_API_KEY: "re_test" }).mail).toThrow(
+      "MAIL_FROM must be set when RESEND_API_KEY is.",
     );
   });
 });

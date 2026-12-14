@@ -11,6 +11,9 @@ import {
   it,
   vi,
 } from "vitest";
+import { getQueueToken } from "@nestjs/bullmq";
+import type { Queue } from "bullmq";
+import { LADDER_JOB_OPTIONS } from "../queue/retry-ladder";
 import { createTestApp } from "../test/helpers";
 import { AbuseMonitor } from "./abuse-monitor";
 
@@ -18,8 +21,6 @@ const ENV_KEYS = [
   "METRICS_TOKEN",
   "ALERT_WEBHOOK_URL",
   "ALERT_EMAIL_TO",
-  "SMTP_HOST",
-  "SMTP_FROM",
   "ABUSE_THROTTLED_PER_5_MIN",
   "ABUSE_IMAGE_GIB_PER_HOUR",
 ] as const;
@@ -30,17 +31,8 @@ describe("Observability (integration)", () => {
     ENV_KEYS.map((key) => [key, process.env[key]]),
   );
 
-  // A mail server that accepts a message and never answers.
-  const mailed: string[] = [];
-  const silentMail = {
-    sendMail: (message: { subject: string }) => {
-      mailed.push(message.subject);
-      return new Promise(() => undefined);
-    },
-  };
-
   beforeAll(async () => {
-    ({ app } = await createTestApp({ mailTransport: silentMail }));
+    ({ app } = await createTestApp());
   });
 
   afterAll(async () => {
@@ -115,6 +107,25 @@ describe("Observability (integration)", () => {
       expect(res.text).toContain("loreum_http_request_duration_seconds_bucket");
     });
 
+    it("reports how many jobs each queue gave up on", async () => {
+      process.env.METRICS_TOKEN = "scrape-secret";
+
+      const res = await request(app.getHttpServer())
+        .get("/v1/metrics")
+        .set("Authorization", "Bearer scrape-secret")
+        .expect(200);
+
+      const failed = res.text
+        .split("\n")
+        .filter((line) => line.startsWith("loreum_queue_failed_jobs{"))
+        .map((line) => line.replace(/ \d+$/, " <count>"));
+      expect(failed).toEqual([
+        'loreum_queue_failed_jobs{queue="notifications"} <count>',
+        'loreum_queue_failed_jobs{queue="search-index"} <count>',
+        'loreum_queue_failed_jobs{queue="maintenance"} <count>',
+      ]);
+    });
+
     it("groups every unknown path under one label so scanners cannot create series", async () => {
       process.env.METRICS_TOKEN = "scrape-secret";
       await request(app.getHttpServer()).get(`/v1/${randomUUID()}`).expect(404);
@@ -136,15 +147,17 @@ describe("Observability (integration)", () => {
   });
 
   describe("abuse alerts", () => {
-    it("answers 429 at once while the alert email waits on a mail server that never answers", async () => {
+    it("queues one alert email and answers 429 at once, even while Redis takes the job slowly", async () => {
       const throttleSetting = process.env.THROTTLE_DISABLED;
       Object.assign(process.env, {
         THROTTLE_DISABLED: "false",
         ABUSE_THROTTLED_PER_5_MIN: "1",
         ALERT_EMAIL_TO: "ops@example.test",
-        SMTP_HOST: "smtp.example.test",
-        SMTP_FROM: "alerts@example.test",
       });
+      const queue = app.get<Queue>(getQueueToken("notifications"));
+      const added = vi
+        .spyOn(queue, "add")
+        .mockImplementation(() => new Promise(() => undefined));
       const client = `198.51.100.${Math.floor(Math.random() * 250) + 1}`;
       const timings: { status: number; ms: number }[] = [];
 
@@ -163,7 +176,21 @@ describe("Observability (integration)", () => {
       const refused = timings.filter((t) => t.status === 429);
       expect(refused.length).toBeGreaterThan(0);
       expect(refused.every((t) => t.ms < 1000)).toBe(true);
-      expect(mailed).toEqual([`Loreum alert: throttled by ${client}`]);
+      expect(added.mock.calls).toEqual([
+        [
+          "send-email",
+          {
+            kind: "OPS_ALERT",
+            periodKey: null,
+            to: ["ops@example.test"],
+            subject: `Loreum alert: throttled by ${client}`,
+            text:
+              `Possible abuse: ${client} was refused by the rate limiter repeatedly (1 against a limit of 1 per 5 min)` +
+              "\n\nSent by the Loreum API. Alerts on the same subject are sent at most once an hour.",
+          },
+          LADDER_JOB_OPTIONS,
+        ],
+      ]);
     });
 
     function stubWebhook() {

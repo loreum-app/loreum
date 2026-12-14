@@ -45,9 +45,11 @@ export class RedisHealth implements OnModuleInit, OnModuleDestroy {
     this.timer = setTimeout(() => {
       this.alerted = true;
       this.alerts.forget("redis reachable again");
+      // Sent directly: the email queue is kept in the Redis that is down.
       this.alerts.raise(
         "redis unreachable",
         `Redis has been unreachable for ${REDIS_OUTAGE_ALERT_MS / 1000} seconds. Rate limits and abuse counters are off until it is back.`,
+        { direct: true },
       );
     }, REDIS_OUTAGE_ALERT_MS);
     this.timer.unref();
@@ -64,6 +66,7 @@ export class RedisHealth implements OnModuleInit, OnModuleDestroy {
       this.alerts.raise(
         "redis reachable again",
         "Redis is reachable again. Rate limits and abuse counters are back on.",
+        { direct: true },
       );
     }
   };

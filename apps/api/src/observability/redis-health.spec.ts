@@ -10,6 +10,7 @@ describe("RedisHealth", () => {
   let metrics: MetricsService;
   let sent: string[];
   let forgotten: string[];
+  let direct: boolean[];
   let health: RedisHealth;
 
   beforeEach(() => {
@@ -19,12 +20,18 @@ describe("RedisHealth", () => {
     metrics = new MetricsService();
     sent = [];
     forgotten = [];
+    direct = [];
     const alerts = {
       forget: (key: string) => {
         forgotten.push(key);
       },
-      raise: async (_key: string, message: string) => {
+      raise: (
+        _key: string,
+        message: string,
+        options?: { direct?: boolean },
+      ) => {
         sent.push(message);
+        direct.push(options?.direct === true);
       },
     };
     health = new RedisHealth(
@@ -60,6 +67,8 @@ describe("RedisHealth", () => {
       "Redis is reachable again. Rate limits and abuse counters are back on.",
     ]);
     expect(await up()).toBe(1);
+    // Sent directly, not through the email queue kept in Redis.
+    expect(direct).toEqual([true, true]);
     // A later outage in the same hour is a new event and alerts again.
     expect(forgotten).toEqual(["redis reachable again", "redis unreachable"]);
   });

@@ -63,18 +63,14 @@ EXPORT_CURSOR_SECRET=
 METRICS_TOKEN=
 # Optional. Slack- or Discord-compatible URL that receives abuse alerts.
 ALERT_WEBHOOK_URL=
-# Optional. Email for alerts, sent over SMTP. Setting ALERT_EMAIL_TO requires
-# SMTP_HOST and SMTP_FROM. SMTP_PORT defaults to 587, where the API requires
-# STARTTLS before it logs in; 465 uses TLS from the start. SMTP_INSECURE=true
-# allows a server without TLS, for local testing only.
-# Leave SMTP_USER unset for a server that needs no login.
+# Optional. Email through Resend's API (https://resend.com). Without
+# RESEND_API_KEY the API logs each email instead of sending it. MAIL_FROM is
+# required with the key and must be on a domain verified in Resend.
+# ALERT_EMAIL_TO lists the addresses (comma-separated) that receive operator
+# alerts; without it no alert is emailed.
+RESEND_API_KEY=
+MAIL_FROM=Loreum alerts <alerts@example.com>
 ALERT_EMAIL_TO=ops@example.com
-SMTP_HOST=smtp.example.com
-SMTP_PORT=587
-SMTP_USER=
-SMTP_PASS=
-SMTP_FROM=Loreum alerts <alerts@example.com>
-SMTP_INSECURE=
 ```
 
 `DATABASE_POOL_SIZE` times the number of API processes, plus room for
@@ -145,8 +141,10 @@ are manual.
   old forms `true` or a hop count. Set `EXPORT_CURSOR_SECRET` (any random
   string of 32 or more characters): the API refuses to start in production
   without it. `METRICS_TOKEN`
-  and `ALERT_WEBHOOK_URL` are optional, as are `ALERT_EMAIL_TO` and the
-  `SMTP_*` settings for email alerts.
+  and `ALERT_WEBHOOK_URL` are optional, as are `RESEND_API_KEY`,
+  `MAIL_FROM`, and `ALERT_EMAIL_TO` for email alerts. This is the first
+  release that sends email: migration `20261215000800_outbound_emails` adds
+  the table that records each attempt.
 
 - **0.9.0:** This note covers every 0.9.0 migration. The relationship
   migrations move organization members into relationships and drop the old
@@ -456,7 +454,8 @@ one API process, so scrape each process.
 refused requests (5 minutes), image bytes sent (1 hour), and exports (1 day).
 The first time a client reaches a limit in a window, a message such as
 "Possible abuse: bearer:1a2b3c4d... was refused by the rate limiter
-repeatedly" is logged, emailed to `ALERT_EMAIL_TO` when it is set, and posted
+repeatedly" is logged, emailed to `ALERT_EMAIL_TO` when it is set (see
+"Email" below), and posted
 to `ALERT_WEBHOOK_URL` when that is set, as JSON with `text` (Slack) and
 `content` (Discord). The credential is shortened so the message cannot be
 used to look it up, and messages never contain tokens or passwords. When an
@@ -467,13 +466,25 @@ Each process sends one alert per subject (a kind of abuse and a client, or a
 Redis outage) an hour, and at most ten alerts an hour in all. Alerts held
 back are listed in one summary at the end of the hour, so a sustained attack
 sends a few messages, not one per window. A Redis outage that ends and starts
-again is a new alert even within the hour. Alerts are sent in the background,
-so a slow or unreachable mail server never delays a request; the API gives up
-on a mail server after 5 seconds without a connection or greeting, and a
-failed send is logged. The API refuses to send the SMTP login over an
-unencrypted connection unless `SMTP_INSECURE=true`. Limits are
+again is a new alert even within the hour. Limits are
 `ABUSE_THROTTLED_PER_5_MIN`, `ABUSE_IMAGE_GIB_PER_HOUR`, and
 `ABUSE_EXPORTS_PER_DAY`.
+
+**Email.** Operator alerts are the first email the API sends. It sends
+through Resend's API, as plain text, and records every attempt in the
+`outbound_emails` table (kind, recipient count, subject, outcome) without
+its body. An abuse alert is queued: the request that crossed a limit only
+adds a `send-email` job to the `notifications` queue, and the queue's worker,
+which runs inside each API process, sends it. A failed send is tried again 5
+minutes, 20 minutes, 1 hour, 2 hours, and 4 hours after the first try; a job
+that fails every try stays in the queue's failed set, its last error is
+logged, and `loreum_queue_failed_jobs` in `/v1/metrics` counts it. The Redis
+outage alert cannot use a queue kept in Redis, so the API process sends it
+directly, in the background, with a 10-second timeout. At most 24 alert
+emails go out per UTC day across all processes; alerts past that are
+recorded as held back and listed in a digest, sent hourly once the day's
+limit allows. Without `RESEND_API_KEY` each email is written to the log
+instead.
 
 ## Cloudflare and hosted AI clients
 

@@ -8,6 +8,7 @@ import { MaintenanceProcessor } from "./processors/maintenance.processor";
 import { NotificationListener } from "./listeners/notification.listener";
 import { SearchIndexListener } from "./listeners/search-index.listener";
 import { MaintenanceListener } from "./listeners/maintenance.listener";
+import { QueueMetrics } from "./queue-metrics";
 
 @Module({
   imports: [
@@ -50,6 +51,7 @@ import { MaintenanceListener } from "./listeners/maintenance.listener";
     NotificationListener,
     SearchIndexListener,
     MaintenanceListener,
+    QueueMetrics,
   ],
   exports: [BullModule],
 })

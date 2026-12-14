@@ -4,6 +4,7 @@ import { Job } from "bullmq";
 import { PrismaService } from "../../prisma/prisma.service";
 import { ImageSweepService } from "../../images/image-sweep.service";
 import { AuditLedgerService } from "../../audit/audit-ledger.service";
+import { OutboundMail } from "../../mail/outbound-mail";
 
 @Processor("maintenance")
 export class MaintenanceProcessor extends WorkerHost {
@@ -13,6 +14,7 @@ export class MaintenanceProcessor extends WorkerHost {
     private prisma: PrismaService,
     private imageSweep: ImageSweepService,
     private auditLedger: AuditLedgerService,
+    private mail: OutboundMail,
   ) {
     super();
   }
@@ -29,6 +31,12 @@ export class MaintenanceProcessor extends WorkerHost {
         case "image-sweep":
           await this.imageSweep.sweep();
           break;
+
+        case "ops-alert-digest": {
+          const listed = await this.mail.sendDigest();
+          if (listed) this.logger.log(`Emailed a digest of ${listed} alerts`);
+          break;
+        }
 
         case "history-prune": {
           const { projects, pruned } =

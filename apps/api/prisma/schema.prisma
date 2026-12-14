@@ -1377,3 +1377,26 @@ model ContentReference {
   @@index([sceneId])
   @@map("content_references")
 }
+
+/// Every email the API tried to send, without its body (see OutboundMail).
+model OutboundEmail {
+  id                String    @id @default(cuid())
+  /// OPS_ALERT for alerts to the operator.
+  kind              String
+  /// The period a recurring email covers; at most one is sent per kind and
+  /// period. Null for operator alerts.
+  periodKey         String?
+  recipientCount    Int
+  subject           String
+  /// SENT, FAILED, or OVER_BUDGET.
+  status            String
+  providerMessageId String?
+  error             String?
+  /// When an OVER_BUDGET alert was listed in a digest.
+  digestedAt        DateTime?
+  createdAt         DateTime  @default(now())
+
+  @@index([kind, createdAt])
+  @@index([kind, status, digestedAt])
+  @@map("outbound_emails")
+}

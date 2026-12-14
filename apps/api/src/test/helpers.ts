@@ -18,10 +18,6 @@ import { PrismaExceptionFilter } from "../common/filters/prisma-exception.filter
 import { assertTestDatabase } from "./db-guard";
 import { IMAGE_STORAGE, ImageStorage } from "../images/image-storage";
 import { InMemoryImageStorage } from "./in-memory-image-storage";
-import {
-  ALERT_MAIL_TRANSPORT,
-  AlertMailTransport,
-} from "../observability/operator-alerts";
 
 /**
  * Boots a full NestJS app for integration tests.
@@ -30,8 +26,6 @@ import {
  */
 export async function createTestApp(options?: {
   imageStorage?: ImageStorage;
-  /** Replaces the SMTP transport for alert email. */
-  mailTransport?: AlertMailTransport;
 }): Promise<{
   app: INestApplication;
   prisma: PrismaService;
@@ -46,8 +40,6 @@ export async function createTestApp(options?: {
   })
     .overrideProvider(IMAGE_STORAGE)
     .useValue(imageStorage)
-    .overrideProvider(ALERT_MAIL_TRANSPORT)
-    .useValue(options?.mailTransport ?? null)
     .compile();
 
   const app = module.createNestApplication();
