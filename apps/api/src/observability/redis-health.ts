@@ -44,7 +44,8 @@ export class RedisHealth implements OnModuleInit, OnModuleDestroy {
     this.down = true;
     this.timer = setTimeout(() => {
       this.alerted = true;
-      void this.alerts.raise(
+      this.alerts.forget("redis reachable again");
+      this.alerts.raise(
         "redis unreachable",
         `Redis has been unreachable for ${REDIS_OUTAGE_ALERT_MS / 1000} seconds. Rate limits and abuse counters are off until it is back.`,
       );
@@ -58,7 +59,9 @@ export class RedisHealth implements OnModuleInit, OnModuleDestroy {
     this.down = false;
     if (this.alerted) {
       this.alerted = false;
-      void this.alerts.raise(
+      // A later outage is a new event, so it alerts even within the hour.
+      this.alerts.forget("redis unreachable");
+      this.alerts.raise(
         "redis reachable again",
         "Redis is reachable again. Rate limits and abuse counters are back on.",
       );

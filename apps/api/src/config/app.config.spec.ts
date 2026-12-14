@@ -75,6 +75,7 @@ describe("AppConfig.observability.alertEmail", () => {
         host: "smtp.example.test",
         port: 465,
         auth: { user: "alerts", pass: "smtp-password" },
+        insecure: false,
       },
     });
   });
@@ -90,6 +91,7 @@ describe("AppConfig.observability.alertEmail", () => {
       host: "smtp.example.test",
       port: 587,
       auth: null,
+      insecure: false,
     });
   });
 

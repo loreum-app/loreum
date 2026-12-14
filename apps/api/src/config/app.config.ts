@@ -257,6 +257,8 @@ export class AppConfig {
         host,
         port: Number.isFinite(port) && port > 0 ? port : 587,
         auth: user ? { user, pass: get("SMTP_PASS") ?? "" } : null,
+        /** Allows a server without TLS; for local testing only. */
+        insecure: get("SMTP_INSECURE") === "true",
       },
     };
   }

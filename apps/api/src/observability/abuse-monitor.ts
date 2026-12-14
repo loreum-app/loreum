@@ -40,7 +40,7 @@ export class AbuseMonitor {
         .exec();
       const total = Number(results?.[0]?.[1] ?? 0);
       if (total >= rule.threshold && total - amount < rule.threshold) {
-        await this.alerts.raise(
+        this.alerts.raise(
           `${kind} by ${describeTracker(tracker)}`,
           `Possible abuse: ${describeTracker(tracker)} ${rule.what} ` +
             `(${total} against a limit of ${rule.threshold} per ${rule.windowSeconds / 60} min)`,

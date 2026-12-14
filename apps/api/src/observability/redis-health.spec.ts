@@ -9,6 +9,7 @@ describe("RedisHealth", () => {
   let redis: EventEmitter & { ready: boolean };
   let metrics: MetricsService;
   let sent: string[];
+  let forgotten: string[];
   let health: RedisHealth;
 
   beforeEach(() => {
@@ -17,7 +18,11 @@ describe("RedisHealth", () => {
     redis = Object.assign(new EventEmitter(), { ready: true });
     metrics = new MetricsService();
     sent = [];
+    forgotten = [];
     const alerts = {
+      forget: (key: string) => {
+        forgotten.push(key);
+      },
       raise: async (_key: string, message: string) => {
         sent.push(message);
       },
@@ -55,6 +60,8 @@ describe("RedisHealth", () => {
       "Redis is reachable again. Rate limits and abuse counters are back on.",
     ]);
     expect(await up()).toBe(1);
+    // A later outage in the same hour is a new event and alerts again.
+    expect(forgotten).toEqual(["redis reachable again", "redis unreachable"]);
   });
 
   it("stays quiet about a blip shorter than the alert delay", async () => {

@@ -61,7 +61,9 @@ METRICS_TOKEN=
 # Optional. Slack- or Discord-compatible URL that receives abuse alerts.
 ALERT_WEBHOOK_URL=
 # Optional. Email for alerts, sent over SMTP. Setting ALERT_EMAIL_TO requires
-# SMTP_HOST and SMTP_FROM. SMTP_PORT defaults to 587 (STARTTLS); 465 uses TLS.
+# SMTP_HOST and SMTP_FROM. SMTP_PORT defaults to 587, where the API requires
+# STARTTLS before it logs in; 465 uses TLS from the start. SMTP_INSECURE=true
+# allows a server without TLS, for local testing only.
 # Leave SMTP_USER unset for a server that needs no login.
 ALERT_EMAIL_TO=ops@example.com
 SMTP_HOST=smtp.example.com
@@ -69,6 +71,7 @@ SMTP_PORT=587
 SMTP_USER=
 SMTP_PASS=
 SMTP_FROM=Loreum alerts <alerts@example.com>
+SMTP_INSECURE=
 ```
 
 `DATABASE_POOL_SIZE` times the number of API processes, plus room for
@@ -455,8 +458,12 @@ are off, and another when Redis is back; each process alerts for itself.
 Each process sends one alert per subject (a kind of abuse and a client, or a
 Redis outage) an hour, and at most ten alerts an hour in all. Alerts held
 back are listed in one summary at the end of the hour, so a sustained attack
-sends a few messages, not one per window. A failed send is logged and does
-not affect requests. Limits are
+sends a few messages, not one per window. A Redis outage that ends and starts
+again is a new alert even within the hour. Alerts are sent in the background,
+so a slow or unreachable mail server never delays a request; the API gives up
+on a mail server after 5 seconds without a connection or greeting, and a
+failed send is logged. The API refuses to send the SMTP login over an
+unencrypted connection unless `SMTP_INSECURE=true`. Limits are
 `ABUSE_THROTTLED_PER_5_MIN`, `ABUSE_IMAGE_GIB_PER_HOUR`, and
 `ABUSE_EXPORTS_PER_DAY`.
 

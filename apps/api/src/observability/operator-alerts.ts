@@ -13,6 +13,28 @@ export interface AlertMailTransport {
 
 export const ALERT_MAIL_TRANSPORT = Symbol("ALERT_MAIL_TRANSPORT");
 
+/**
+ * nodemailer settings for the alert transport. Port 465 is SMTP over TLS;
+ * any other port must upgrade with STARTTLS before the login is sent, unless
+ * SMTP_INSECURE allows plaintext for local testing. Short timeouts keep a
+ * slow or silent server from holding connections open.
+ */
+export function alertTransportOptions(
+  email: NonNullable<AppConfig["observability"]["alertEmail"]>,
+) {
+  const { host, port, auth, insecure } = email.smtp;
+  return {
+    host,
+    port,
+    secure: port === 465,
+    requireTLS: port !== 465 && !insecure,
+    connectionTimeout: 5_000,
+    greetingTimeout: 5_000,
+    socketTimeout: 10_000,
+    ...(auth && { auth }),
+  };
+}
+
 /** One alert per key is delivered in this window; repeats are summarized. */
 export const ALERT_KEY_WINDOW_MS = 60 * 60_000;
 /** Alerts one API process delivers in an hour; the rest are summarized. */
@@ -28,8 +50,9 @@ export const MAX_ALERTS_PER_HOUR = 10;
  * the hour, so a sustained attack sends a handful of messages, not thousands.
  *
  * Messages must not contain tokens or other secrets; callers shorten client
- * identifiers (see describeTracker). Never throws: a failed delivery is
- * logged and must not affect the request that raised it.
+ * identifiers (see describeTracker). Delivery runs in the background: raise
+ * returns at once, so the request that crossed a threshold is not held up by
+ * a slow mail server, and a failed delivery is only logged.
  */
 @Injectable()
 export class OperatorAlerts implements OnModuleDestroy {
@@ -50,7 +73,7 @@ export class OperatorAlerts implements OnModuleDestroy {
     clearTimeout(this.summaryTimer);
   }
 
-  async raise(key: string, message: string): Promise<void> {
+  raise(key: string, message: string): void {
     this.logger.warn(message);
     const now = Date.now();
     if (now - this.hourStart >= 60 * 60_000) {
@@ -65,14 +88,31 @@ export class OperatorAlerts implements OnModuleDestroy {
     }
     this.lastSent.set(key, now);
     this.sentThisHour += 1;
-    await this.deliver(key, message);
+    this.inBackground(this.deliver(key, message));
+  }
+
+  /**
+   * Lets the next alert with `key` through at once, for a condition that has
+   * ended, such as a Redis outage, so that a new occurrence is reported.
+   */
+  forget(key: string): void {
+    this.lastSent.delete(key);
+  }
+
+  private inBackground(delivery: Promise<void>) {
+    delivery.catch((error: Error) =>
+      this.logger.error(`Alert delivery failed: ${error.message}`),
+    );
   }
 
   private holdBack(key: string) {
     this.heldBack.set(key, (this.heldBack.get(key) ?? 0) + 1);
     if (this.summaryTimer) return;
     const wait = Math.max(0, this.hourStart + 60 * 60_000 - Date.now());
-    this.summaryTimer = setTimeout(() => void this.sendSummary(), wait);
+    this.summaryTimer = setTimeout(
+      () => this.inBackground(this.sendSummary()),
+      wait,
+    );
     this.summaryTimer.unref();
   }
 

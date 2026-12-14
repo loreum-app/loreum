@@ -7,6 +7,7 @@ import {
   AlertMailTransport,
   MAX_ALERTS_PER_HOUR,
   OperatorAlerts,
+  alertTransportOptions,
 } from "./operator-alerts";
 
 const EMAIL_ENV = {
@@ -20,6 +21,49 @@ const EMAIL_ENV = {
 
 const FOOTER =
   "\n\nSent by the Loreum API. Alerts on the same subject are sent at most once an hour.";
+
+describe("alertTransportOptions", () => {
+  const email = (port: number, insecure = false) => ({
+    to: "ops@example.test",
+    from: "alerts@example.test",
+    smtp: {
+      host: "smtp.example.test",
+      port,
+      auth: { user: "alerts", pass: "smtp-password" },
+      insecure,
+    },
+  });
+  const timeouts = {
+    connectionTimeout: 5_000,
+    greetingTimeout: 5_000,
+    socketTimeout: 10_000,
+  };
+
+  it("requires STARTTLS before logging in on a port other than 465", () => {
+    expect(alertTransportOptions(email(587))).toEqual({
+      host: "smtp.example.test",
+      port: 587,
+      secure: false,
+      requireTLS: true,
+      ...timeouts,
+      auth: { user: "alerts", pass: "smtp-password" },
+    });
+  });
+
+  it("uses TLS from the start on port 465", () => {
+    expect(alertTransportOptions(email(465))).toMatchObject({
+      secure: true,
+      requireTLS: false,
+    });
+  });
+
+  it("allows plaintext only when SMTP_INSECURE is set", () => {
+    expect(alertTransportOptions(email(25, true))).toMatchObject({
+      secure: false,
+      requireTLS: false,
+    });
+  });
+});
 
 describe("OperatorAlerts", () => {
   let sent: Parameters<AlertMailTransport["sendMail"]>[0][];
@@ -44,7 +88,7 @@ describe("OperatorAlerts", () => {
     new OperatorAlerts(new AppConfig(new ConfigService(env)), transport);
 
   it("emails an alert to the configured address", async () => {
-    await alertsWith(EMAIL_ENV).raise(
+    alertsWith(EMAIL_ENV).raise(
       "throttled by bearer:1a2b3c4",
       "Possible abuse: bearer:1a2b3c4 was refused by the rate limiter repeatedly (100 against a limit of 100 per 5 min)",
     );
@@ -65,10 +109,7 @@ describe("OperatorAlerts", () => {
     const alerts = alertsWith(EMAIL_ENV);
 
     for (let i = 0; i < 5; i++) {
-      await alerts.raise(
-        "throttled by 203.0.113.9",
-        "Possible abuse: 203.0.113.9",
-      );
+      alerts.raise("throttled by 203.0.113.9", "Possible abuse: 203.0.113.9");
     }
     await vi.advanceTimersByTimeAsync(ALERT_KEY_WINDOW_MS);
 
@@ -89,7 +130,7 @@ describe("OperatorAlerts", () => {
     const alerts = alertsWith(EMAIL_ENV);
 
     for (let i = 0; i < MAX_ALERTS_PER_HOUR + 2; i++) {
-      await alerts.raise(`throttled by 203.0.113.${i}`, `Client ${i}`);
+      alerts.raise(`throttled by 203.0.113.${i}`, `Client ${i}`);
     }
     await vi.advanceTimersByTimeAsync(60 * 60_000);
 
@@ -103,21 +144,47 @@ describe("OperatorAlerts", () => {
     ]);
   });
 
-  it("logs a failed send and returns normally", async () => {
+  it("logs a failed send in the background", async () => {
     transport.sendMail = async () => {
       throw new Error("connect ECONNREFUSED smtp.example.test:587");
     };
     const logged = vi
       .spyOn(Logger.prototype, "error")
       .mockImplementation(() => undefined);
-    const alerts = alertsWith(EMAIL_ENV);
 
-    await expect(
-      alerts.raise("redis unreachable", "Redis has been unreachable"),
-    ).resolves.toBeUndefined();
+    alertsWith(EMAIL_ENV).raise(
+      "redis unreachable",
+      "Redis has been unreachable",
+    );
+    await vi.advanceTimersByTimeAsync(0);
 
     expect(logged.mock.calls).toEqual([
       ["Alert email failed: connect ECONNREFUSED smtp.example.test:587"],
+    ]);
+  });
+
+  it("returns before a mail server that never answers does", () => {
+    transport.sendMail = () => new Promise(() => undefined);
+
+    const returned = alertsWith(EMAIL_ENV).raise(
+      "redis unreachable",
+      "Redis has been unreachable",
+    );
+
+    expect(returned).toBeUndefined();
+  });
+
+  it("lets a forgotten subject alert again within the hour", async () => {
+    const alerts = alertsWith(EMAIL_ENV);
+
+    alerts.raise("redis unreachable", "Redis has been unreachable");
+    alerts.forget("redis unreachable");
+    alerts.raise("redis unreachable", "Redis has been unreachable");
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(sent.map((m) => m.subject)).toEqual([
+      "Loreum alert: redis unreachable",
+      "Loreum alert: redis unreachable",
     ]);
   });
 
@@ -126,9 +193,10 @@ describe("OperatorAlerts", () => {
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(new Response("ok", { status: 200 }));
 
-    await alertsWith({
+    alertsWith({
       ALERT_WEBHOOK_URL: "https://alerts.example.test/hook",
     }).raise("redis unreachable", "Redis has been unreachable");
+    await vi.advanceTimersByTimeAsync(0);
 
     expect(sent).toEqual([]);
     expect(webhook.mock.calls.map(([url, init]) => [url, init?.body])).toEqual([

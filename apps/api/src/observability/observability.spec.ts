@@ -17,6 +17,9 @@ import { AbuseMonitor } from "./abuse-monitor";
 const ENV_KEYS = [
   "METRICS_TOKEN",
   "ALERT_WEBHOOK_URL",
+  "ALERT_EMAIL_TO",
+  "SMTP_HOST",
+  "SMTP_FROM",
   "ABUSE_THROTTLED_PER_5_MIN",
   "ABUSE_IMAGE_GIB_PER_HOUR",
 ] as const;
@@ -27,8 +30,17 @@ describe("Observability (integration)", () => {
     ENV_KEYS.map((key) => [key, process.env[key]]),
   );
 
+  // A mail server that accepts a message and never answers.
+  const mailed: string[] = [];
+  const silentMail = {
+    sendMail: (message: { subject: string }) => {
+      mailed.push(message.subject);
+      return new Promise(() => undefined);
+    },
+  };
+
   beforeAll(async () => {
-    ({ app } = await createTestApp());
+    ({ app } = await createTestApp({ mailTransport: silentMail }));
   });
 
   afterAll(async () => {
@@ -124,6 +136,36 @@ describe("Observability (integration)", () => {
   });
 
   describe("abuse alerts", () => {
+    it("answers 429 at once while the alert email waits on a mail server that never answers", async () => {
+      const throttleSetting = process.env.THROTTLE_DISABLED;
+      Object.assign(process.env, {
+        THROTTLE_DISABLED: "false",
+        ABUSE_THROTTLED_PER_5_MIN: "1",
+        ALERT_EMAIL_TO: "ops@example.test",
+        SMTP_HOST: "smtp.example.test",
+        SMTP_FROM: "alerts@example.test",
+      });
+      const client = `198.51.100.${Math.floor(Math.random() * 250) + 1}`;
+      const timings: { status: number; ms: number }[] = [];
+
+      try {
+        for (let i = 0; i < 15; i++) {
+          const started = Date.now();
+          const res = await request(app.getHttpServer())
+            .get("/v1/health")
+            .set("X-Forwarded-For", client);
+          timings.push({ status: res.status, ms: Date.now() - started });
+        }
+      } finally {
+        process.env.THROTTLE_DISABLED = throttleSetting;
+      }
+
+      const refused = timings.filter((t) => t.status === 429);
+      expect(refused.length).toBeGreaterThan(0);
+      expect(refused.every((t) => t.ms < 1000)).toBe(true);
+      expect(mailed).toEqual([`Loreum alert: throttled by ${client}`]);
+    });
+
     function stubWebhook() {
       return vi
         .spyOn(globalThis, "fetch")
