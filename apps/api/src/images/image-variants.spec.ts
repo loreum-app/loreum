@@ -348,16 +348,27 @@ describe("Resized image variants (integration)", () => {
       expect(other.headers["content-type"]).toBe("image/webp");
     });
 
-    it.each([["?w=100"], ["?w=abc"], ["?w="], ["?w=160.0"], ["?w=160&w=640"]])(
-      "answers %s with 400",
+    it.each([
+      ["?w=100"],
+      ["?w=abc"],
+      ["?w="],
+      ["?w=160.0"],
+      ["?w=0640"],
+      ["?w=160&w=640"],
+      ["?w=640&size=large"],
+      ["?size=large"],
+      ["?W=640"],
+    ])(
+      "answers %s with an uncacheable 400, since a purge would never reach it",
       async (query) => {
         const id = await uploaded(await png(1000, 500));
         await makePublic();
 
         const res = await fetchImage(id, query).expect(400);
         expect(JSON.parse(res.body.toString()).message).toBe(
-          "w must be one of 160, 640, 1600.",
+          "The only query an image address takes is w=160, w=640, w=1600.",
         );
+        expect(res.headers["cache-control"]).toBe("no-store");
       },
     );
 

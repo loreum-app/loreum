@@ -6,7 +6,6 @@ import {
   Logger,
   Param,
   Post,
-  Query,
   Req,
   Res,
   UploadedFile,
@@ -37,7 +36,7 @@ import { trackerOf } from "../common/utils/tracker";
 import { MAX_IMAGE_BYTES } from "./image-files";
 import { ImageReadGuard, ImageRequest } from "./image-read.guard";
 import { fileFor, ImagesService } from "./images.service";
-import { isVariantWidth, VARIANT_WIDTHS, VariantWidth } from "./image-variants";
+import { VARIANT_WIDTHS, VariantWidth } from "./image-variants";
 
 // An image's bytes never change, but who may read it can: a public project
 // can be made private. Browsers therefore keep an image only briefly and then
@@ -52,17 +51,30 @@ const PUBLIC_CACHE = "public, max-age=300, s-maxage=86400, must-revalidate";
 // asks, so caches that do store it must key it by the credentials.
 const PRIVATE_CACHE = "private, max-age=300, must-revalidate";
 
-/** The `w` query parameter: absent, or one of VARIANT_WIDTHS. */
-function parseWidth(w: unknown): VariantWidth | undefined {
-  if (w === undefined) return undefined;
-  const width = typeof w === "string" && /^\d+$/.test(w) ? Number(w) : NaN;
-  if (!isVariantWidth(width)) {
+/**
+ * The width a request asks for, read from its raw query string, which must
+ * be one of the forms EdgeCachePurger purges: none, or exactly `w=160`,
+ * `w=640`, or `w=1600`. Any other form (`w=0640`, another parameter, a
+ * repeat) would be a separate entry in an edge cache that a purge never
+ * reaches, so it is refused, and the refusal is not cacheable.
+ */
+function canonicalWidth(url: string, res: Response): VariantWidth | undefined {
+  const at = url.indexOf("?");
+  if (at === -1) return undefined;
+  const query = url.slice(at + 1);
+  const width = CANONICAL_WIDTH_QUERIES.get(query);
+  if (width === undefined) {
+    res.setHeader("Cache-Control", "no-store");
     throw new BadRequestException(
-      `w must be one of ${VARIANT_WIDTHS.join(", ")}.`,
+      `The only query an image address takes is w=${VARIANT_WIDTHS.join(", w=")}.`,
     );
   }
   return width;
 }
+
+const CANONICAL_WIDTH_QUERIES = new Map<string, VariantWidth>(
+  VARIANT_WIDTHS.map((width) => [`w=${width}`, width]),
+);
 
 @ApiTags("Images")
 @Controller()
@@ -148,13 +160,9 @@ export class ImagesController {
     summary:
       "Image bytes. Public and unlisted projects, and published profile avatars: no auth. Private projects: the owner's session or a project API key. Other account images: the owner's session.",
   })
-  async serve(
-    @Req() request: ImageRequest,
-    @Res() res: Response,
-    @Query("w") w: unknown,
-  ) {
+  async serve(@Req() request: ImageRequest, @Res() res: Response) {
     const image = request.image!;
-    const file = fileFor(image, parseWidth(w));
+    const file = fileFor(image, canonicalWidth(request.originalUrl, res));
     const etag = file.etag;
     res.setHeader(
       "Cache-Control",

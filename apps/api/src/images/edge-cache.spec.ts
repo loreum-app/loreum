@@ -152,6 +152,27 @@ describe("Edge cache purges (integration)", () => {
     return purged;
   }
 
+  it("serves an image at exactly the URLs a purge covers", async () => {
+    const slug = await world("PUBLIC");
+    const imageId = await imageIn(slug);
+    const origin = new URL(app.get(AppConfig).imageUrl(imageId)).origin;
+
+    const statuses = [];
+    for (const url of app.get(EdgeCachePurger).urlsFor([imageId])) {
+      const res = await request(app.getHttpServer()).get(
+        url.slice(origin.length),
+      );
+      statuses.push([url.slice(origin.length), res.status]);
+    }
+
+    expect(statuses).toEqual([
+      [`/v1/images/${imageId}`, 200],
+      [`/v1/images/${imageId}?w=160`, 200],
+      [`/v1/images/${imageId}?w=640`, 200],
+      [`/v1/images/${imageId}?w=1600`, 200],
+    ]);
+  });
+
   it("purges a world's images when it goes from public to private", async () => {
     const slug = await world("PUBLIC");
     const imageId = await imageIn(slug);
