@@ -228,6 +228,9 @@ importers:
       cookie-parser:
         specifier: ^1.4.7
         version: 1.4.7
+      css-tree:
+        specifier: 3.2.1
+        version: 3.2.1
       dotenv:
         specifier: ^17.4.2
         version: 17.4.2
@@ -264,6 +267,9 @@ importers:
       rxjs:
         specifier: ^7.8.2
         version: 7.8.2
+      saxes:
+        specifier: 6.0.0
+        version: 6.0.0
       sharp:
         specifier: 0.35.4
         version: 0.35.4(@types/node@26.4.1)
@@ -283,6 +289,9 @@ importers:
       "@types/cookie-parser":
         specifier: ^1.4.10
         version: 1.4.10(@types/express@5.0.6)
+      "@types/css-tree":
+        specifier: 3.2.0
+        version: 3.2.0
       "@types/express":
         specifier: ^5.0.6
         version: 5.0.6
@@ -3788,6 +3797,12 @@ packages:
     resolution:
       {
         integrity: sha512-he+DHOWReW0nghN24E1WUqM0efK4kI9oTqDm6XmK8ZPe2djZ90BSNdGnIyCLzCPw7/pogPlGbzI2wHGGmi4O/Q==,
+      }
+
+  "@types/css-tree@3.2.0":
+    resolution:
+      {
+        integrity: sha512-J5KXmk6BFIepOT7280FdFyNs4c5fh0Uee0otjKEvzchrRs38Ii9qminqc4ds0L19X8Zd/rT+brR9jkBthygjWw==,
       }
 
   "@types/culori@4.0.1":
@@ -11988,6 +12003,8 @@ snapshots:
       "@types/express": 5.0.6
 
   "@types/cookiejar@2.1.5": {}
+
+  "@types/css-tree@3.2.0": {}
 
   "@types/culori@4.0.1": {}
 

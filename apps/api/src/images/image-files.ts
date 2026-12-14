@@ -23,7 +23,7 @@ export interface DetectedImage {
  * Identifies an image from its bytes. The client's declared content type is
  * never trusted: a file is accepted only if its header parses as PNG, JPEG,
  * WebP, or GIF with positive dimensions. Returns null for anything else,
- * including SVG, which could carry script.
+ * including SVG, which the upload path renders to a PNG first.
  */
 export function detectImage(bytes: Uint8Array): DetectedImage | null {
   let result: ReturnType<typeof imageSize>;

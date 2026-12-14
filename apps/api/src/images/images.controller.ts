@@ -9,6 +9,7 @@ import {
   Req,
   Res,
   UploadedFile,
+  UseFilters,
   UseGuards,
   UseInterceptors,
 } from "@nestjs/common";
@@ -33,6 +34,7 @@ import { ProjectsService } from "../projects/projects.service";
 import { AbuseMonitor } from "../observability/abuse-monitor";
 import { MetricsService } from "../observability/metrics.service";
 import { trackerOf } from "../common/utils/tracker";
+import { RetryLaterFilter } from "../common/filters/retry-later.filter";
 import { MAX_IMAGE_BYTES } from "./image-files";
 import { ImageReadGuard, ImageRequest } from "./image-read.guard";
 import { fileFor, ImagesService } from "./images.service";
@@ -75,8 +77,20 @@ function canonicalWidth(url: string, res: Response): VariantWidth | undefined {
 const CANONICAL_WIDTH_QUERIES = new Map<string, VariantWidth>(
   VARIANT_WIDTHS.map((width) => [`w=${width}`, width]),
 );
+/**
+ * An AbortSignal that fires when the client goes away before the response
+ * is sent, so work done only for that response can stop.
+ */
+function untilClientLeaves(res: Response): AbortSignal {
+  const controller = new AbortController();
+  res.on("close", () => {
+    if (!res.writableFinished) controller.abort();
+  });
+  return controller.signal;
+}
 
 @ApiTags("Images")
+@UseFilters(RetryLaterFilter)
 @Controller()
 export class ImagesController {
   private readonly logger = new Logger(ImagesController.name);
@@ -99,7 +113,7 @@ export class ImagesController {
     },
   })
   @ApiOperation({
-    summary: "Upload a PNG, JPEG, WebP, or GIF image (at most 8 MB)",
+    summary: "Upload a PNG, JPEG, WebP, GIF, or SVG image (at most 8 MB)",
   })
   // Multer's own limit stops reading at the cap, so an oversized upload is
   // refused (413) without being held in memory.
@@ -112,9 +126,12 @@ export class ImagesController {
     @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
     @UploadedFile() file: { buffer: Buffer; size: number } | undefined,
+    @Res({ passthrough: true }) res: Response,
   ): Promise<UploadedImage> {
     const project = await this.projects.findBySlug(projectSlug, user.id);
-    return this.images.upload({ projectId: project.id }, user.id, file);
+    return this.images.upload({ projectId: project.id }, user.id, file, {
+      signal: untilClientLeaves(res),
+    });
   }
 
   @Post("me/images")
@@ -131,7 +148,7 @@ export class ImagesController {
   })
   @ApiOperation({
     summary:
-      "Upload a PNG, JPEG, WebP, or GIF image (at most 8 MB) to your account, such as a profile avatar",
+      "Upload a PNG, JPEG, WebP, GIF, or SVG image (at most 8 MB) to your account, such as a profile avatar",
   })
   @UseInterceptors(
     FileInterceptor("file", {
@@ -141,8 +158,11 @@ export class ImagesController {
   uploadToAccount(
     @User() user: AuthUser,
     @UploadedFile() file: { buffer: Buffer; size: number } | undefined,
+    @Res({ passthrough: true }) res: Response,
   ): Promise<UploadedImage> {
-    return this.images.upload({ accountOwnerId: user.id }, user.id, file);
+    return this.images.upload({ accountOwnerId: user.id }, user.id, file, {
+      signal: untilClientLeaves(res),
+    });
   }
 
   @Get("images/:imageId")

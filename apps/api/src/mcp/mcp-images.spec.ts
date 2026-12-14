@@ -212,12 +212,12 @@ describe("MCP image and gallery tools (integration)", () => {
 
     it("refuses base64 bytes that are not an image", async () => {
       const res = await rw.run<{ error: string }>("upload_image", {
-        data: Buffer.from("<svg onload=alert(1)>").toString("base64"),
+        data: Buffer.from("<html>not an image</html>").toString("base64"),
       });
 
       expect(res.ok).toBe(false);
       expect(res.data).toEqual({
-        error: "Upload a PNG, JPEG, WebP, or GIF image.",
+        error: "Upload a PNG, JPEG, WebP, GIF, or SVG image.",
       });
       expect(await prisma.image.count()).toBe(0);
     });
@@ -230,11 +230,79 @@ describe("MCP image and gallery tools (integration)", () => {
       const neither = await rw.run<{ error: string }>("upload_image", {});
 
       expect(both.data).toEqual({
-        error: "Pass either url or data, not both.",
+        error: "Pass exactly one of url, data, or images.",
       });
       expect(neither.data).toEqual({
-        error: "Pass either url or data, not both.",
+        error: "Pass exactly one of url, data, or images.",
       });
+    });
+
+    it("stores a list of images from data and URLs, returning results in order", async () => {
+      serve(
+        { "img.example": [IMAGE_ADDRESS] },
+        { "https://img.example/a.png": response(200, [PNG]) },
+      );
+
+      const res = await rw.run<{
+        results: { ok: boolean; id: string; contentType: string }[];
+      }>("upload_image", {
+        images: [
+          { data: PNG.toString("base64") },
+          { url: "https://img.example/a.png" },
+        ],
+      });
+
+      expect(res.ok).toBe(true);
+      const rows = await prisma.image.findMany({
+        orderBy: { createdAt: "asc" },
+      });
+      expect(rows).toHaveLength(2);
+      const stored = expect.objectContaining({
+        ok: true,
+        contentType: "image/png",
+        width: 3,
+        height: 2,
+      });
+      expect(res.data.results).toEqual([stored, stored]);
+      expect(new Set(res.data.results.map((r) => r.id))).toEqual(
+        new Set(rows.map((row) => row.id)),
+      );
+    });
+
+    it("stores the good images in a list and reports why each other one failed", async () => {
+      const res = await rw.run<{
+        results: ({ ok: true; id: string } | { ok: false; error: string })[];
+      }>("upload_image", {
+        images: [
+          { data: Buffer.from("<html>not an image</html>").toString("base64") },
+          { data: PNG.toString("base64") },
+          { url: "http://img.example/a.png" },
+          { url: "https://img.example/a.png", data: PNG.toString("base64") },
+        ],
+      });
+
+      const stored = await prisma.image.findMany();
+      expect(stored).toHaveLength(1);
+      expect(res.data.results).toEqual([
+        { ok: false, error: "Upload a PNG, JPEG, WebP, GIF, or SVG image." },
+        expect.objectContaining({ ok: true, id: stored[0]!.id }),
+        { ok: false, error: "Only https URLs can be fetched." },
+        { ok: false, error: "Pass either url or data, not both." },
+      ]);
+    });
+
+    it("refuses a list of more than ten images and stores none", async () => {
+      const res = await rw.run("upload_image", {
+        images: Array.from({ length: 11 }, () => ({
+          data: PNG.toString("base64"),
+        })),
+      });
+
+      expect(res.ok).toBe(false);
+      expect(res.data).toBe(
+        "Input validation error: Invalid arguments for tool upload_image: images: Too big: expected array to have <=10 items",
+      );
+      expect(await prisma.image.count()).toBe(0);
     });
 
     it("downloads an image from a public https URL, following a redirect", async () => {
@@ -386,7 +454,7 @@ describe("MCP image and gallery tools (integration)", () => {
       });
 
       expect(res.data).toEqual({
-        error: "Upload a PNG, JPEG, WebP, or GIF image.",
+        error: "Upload a PNG, JPEG, WebP, GIF, or SVG image.",
       });
       expect(await prisma.image.count()).toBe(0);
     });
@@ -666,7 +734,9 @@ describe("MCP image and gallery tools (integration)", () => {
       const res = await postMegabyte(readWriteKey);
 
       expect(res.status).toBe(200);
-      expect(res.text).toContain("Upload a PNG, JPEG, WebP, or GIF image.");
+      expect(res.text).toContain(
+        "Upload a PNG, JPEG, WebP, GIF, or SVG image.",
+      );
     });
 
     it("checks a valid key once per request, not again in the guard", async () => {

@@ -371,6 +371,38 @@ system makes the API fail at startup because sharp cannot load. No build
 tools are needed, and sharp has no install script to allow in
 `pnpm-workspace.yaml`.
 
+SVG uploads are turned into PNG pictures in a separate Node process per
+upload, started from `dist/src/images/svg-render-child.js` next to the API's own
+code. On Linux it runs under `/bin/sh` with a 3 GiB address-space limit
+(`ulimit -v`), which Node and sharp need about half of to start; on Windows
+and macOS, used for development, it runs without an operating-system limit.
+The process gets only `PATH` from the API's environment (and `SystemRoot`,
+`TEMP`, and `TMP` on Windows), so database and storage secrets never reach
+it. The render process uses one libvips thread and `MALLOC_ARENA_MAX=2`, so the
+limit does not depend on the server's core count. A render process that
+fails, including one that runs out of memory, is logged with its exit code,
+signal, and output, and the upload gets 503.
+
+After each deploy, confirm that SVG rendering works under the limit on the
+server: upload a small emblem with an API key for any project and check that
+the answer is 201 with `"contentType":"image/png"`. A 503 means the render
+process failed; its log line in the API output says why.
+
+```bash
+cat > /tmp/emblem.svg <<'SVG'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs><linearGradient id="g"><stop offset="0" stop-color="#fc0"/><stop offset="1" stop-color="#a60"/></linearGradient></defs>
+  <circle cx="32" cy="32" r="30" fill="url(#g)" stroke="#000" stroke-width="2"/>
+  <text x="32" y="38" text-anchor="middle" font-size="14">L</text>
+</svg>
+SVG
+curl -sS -H "Authorization: Bearer $API_KEY" \
+  -F "file=@/tmp/emblem.svg;type=image/svg+xml" \
+  "https://api.loreum.app/v1/projects/$PROJECT_SLUG/images"
+```
+
+The test image is not attached to anything, so it is deleted after a day.
+
 ## Releasing
 
 Every production deploy is a release. Changelog entries are one short line

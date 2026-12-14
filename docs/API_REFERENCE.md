@@ -255,23 +255,23 @@ In a custom calendar, a value is labeled `prefix + value + suffix`, with whole v
 
 Create an entity.
 
-| Field          | Type     | Required | Notes                                                                            |
-| -------------- | -------- | -------- | -------------------------------------------------------------------------------- |
-| `type`         | enum     | yes      | `CHARACTER`, `LOCATION`, `ORGANIZATION`, `ITEM`                                  |
-| `name`         | string   | yes      | 1-100 chars. Slug auto-generated                                                 |
-| `summary`      | string   | no       | Short description                                                                |
-| `description`  | string   | no       | Full description                                                                 |
-| `backstory`    | string   | no       | History/origin                                                                   |
-| `secrets`      | string   | no       | Never shown in public wiki                                                       |
-| `notes`        | string   | no       | Author's private notes                                                           |
-| `imageUrl`     | string   | no       | External image URL; replaces the profile image                                   |
-| `tags`         | string[] | no       | Tag names (created if they don't exist)                                          |
-| `names`        | object[] | no       | Other names in order; see [Other names](#other-names)                            |
-| `statuses`     | object[] | no       | Status changes; see [Status changes](#status-changes)                            |
-| `character`    | object   | no       | `{ status?, species?, age?, gender?, pronouns?, role? }`; `status` is deprecated |
-| `location`     | object   | no       | `{ region?, condition?, mapId? }`                                                |
-| `organization` | object   | no       | `{ ideology?, territory?, status?, parentOrgId? }`; `status` too                 |
-| `item`         | object   | no       | `{ itemTypeId?, fields? }`                                                       |
+| Field          | Type     | Required | Notes                                                                                                                                 |
+| -------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `type`         | enum     | yes      | `CHARACTER`, `LOCATION`, `ORGANIZATION`, `ITEM`                                                                                       |
+| `name`         | string   | yes      | 1-100 chars. Slug auto-generated                                                                                                      |
+| `summary`      | string   | no       | Short description                                                                                                                     |
+| `description`  | string   | no       | Full description                                                                                                                      |
+| `backstory`    | string   | no       | History/origin                                                                                                                        |
+| `secrets`      | string   | no       | Never shown in public wiki                                                                                                            |
+| `notes`        | string   | no       | Author's private notes                                                                                                                |
+| `imageUrl`     | string   | no       | External image URL; replaces the profile image                                                                                        |
+| `tags`         | string[] | no       | Tag names (created if they don't exist)                                                                                               |
+| `names`        | object[] | no       | Other names in order; see [Other names](#other-names)                                                                                 |
+| `statuses`     | object[] | no       | Status changes; see [Status changes](#status-changes)                                                                                 |
+| `character`    | object   | no       | `{ status?, species?, age?, gender?, pronouns?, role? }`; `status` is deprecated                                                      |
+| `location`     | object   | no       | `{ region?, condition?, mapId? }`                                                                                                     |
+| `organization` | object   | no       | `{ ideology?, territory?, status?, parentOrgId? }`; `parentOrgId` takes the parent's slug or id and is stored as its id; `status` too |
+| `item`         | object   | no       | `{ itemTypeId?, fields? }`                                                                                                            |
 
 **Response:** 201, entity object.
 
@@ -438,7 +438,9 @@ Delete the character's membership in the organization `:slug`. Both entities sta
 
 #### `POST /projects/:projectSlug/images` - Built
 
-Upload an image as multipart field `file`. PNG, JPEG, WebP, or GIF, at most 8 MB. The type is detected from the file's bytes; the declared content type is ignored.
+Upload an image as multipart field `file`. PNG, JPEG, WebP, GIF, or SVG, at most 8 MB. The type is detected from the file's bytes; the declared content type is ignored.
+
+An SVG is stored and served as a PNG picture 2048 pixels on its longer side, so script in it never runs. It must be UTF-8 with no document type, and may link only to its own elements (`#id`) and to embedded PNG, JPEG, GIF, or WebP data; other links, `@import`, `<marker>`, `<feImage>`, `<feMorphology>`, `<feConvolveMatrix>`, `<feTurbulence>`, `href` on elements other than `<use>`, `<textPath>`, gradients, and `<image>`, CSS transform properties (the `transform` attribute is fine), a root `preserveAspectRatio` other than the default, blurs wider than 100 rendered pixels or in a document that enlarges content, and SVGs too complex to render get 415. These checks catch obvious abuse early; the time limit on rendering is the bound. Rendering runs in a separate process with a 10-second limit, two at a time per API process, with up to six more waiting; past that, or after 20 seconds of waiting, the upload gets `503` with `Retry-After`, as it does if the renderer fails.
 
 **Response:** 201, `{ id, url, width, height, contentType, byteSize }`. Markdown refers to the image as `![caption](image:<id>)`.
 
@@ -531,7 +533,7 @@ Field types: `text`, `textarea`, `number`, `boolean`, `select`, `multi_select`, 
 - `entityTypeId` (for `entity_ref`) narrows the web picker to a built-in type (`CHARACTER`, `LOCATION`, `ORGANIZATION`) or a custom type, by the type's id, so renaming the type keeps it. A new target must be a type in the project; a stored target whose type was deleted is kept, and the picker then offers any entity. The older `entityTypeSlug` (`characters`, `locations`, `organizations`, or a custom type slug) is still accepted and converted to `entityTypeId` on save; stored slugs were converted by migration `20261202000000_entity_ref_target_ids`.
 - New keys must be lowercase letters, digits, and single underscores. Keys already stored keep their spelling.
 
-Field values are stored as typed JSON keyed by field key: numbers as JSON numbers, booleans as `true`/`false`, `multi_select` as a list of options, `entity_ref` as the referenced entity's id, and the rest as strings. `item.fields` on `POST`/`PATCH /entities` is checked against the item's type: on update only the keys sent change, `null` removes a key, and values stored before typed storage (for example `"240"` in a number field) stay as they are until replaced.
+Field values are stored as typed JSON keyed by field key: numbers as JSON numbers, booleans as `true`/`false`, `multi_select` as a list of options, `entity_ref` as the referenced entity's id (a write may give the entity's current slug instead, which is stored as its id), and the rest as strings. `item.fields` on `POST`/`PATCH /entities` is checked against the item's type: on update only the keys sent change, `null` removes a key, and values stored before typed storage (for example `"240"` in a number field) stay as they are until replaced.
 
 #### `GET /projects/:projectSlug/entity-types` - Built
 
@@ -1232,11 +1234,11 @@ History tools. `list_history` is offered to every connection, as `GET .../histor
 
 Images:
 
-| Tool           | Input                                         | Returns                                                                           |
-| -------------- | --------------------------------------------- | --------------------------------------------------------------------------------- |
-| `upload_image` | `url` or `data` (base64 or a base64 data URL) | `{ id, url, width, height, contentType, byteSize }`, as `POST .../images` returns |
+| Tool           | Input                                                                                           | Returns                                                                                                                                                                                       |
+| -------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `upload_image` | `url` or `data` (base64 or a base64 data URL), or `images`: up to 10 of `{ url }` or `{ data }` | `{ id, url, width, height, contentType, byteSize }`, as `POST .../images` returns; for `images`, `{ results }` in input order, each `{ ok: true, ...those fields }` or `{ ok: false, error }` |
 
-`upload_image` stores images exactly as `POST /projects/:projectSlug/images` does: the type is detected from the bytes, the 8 MB and storage limits apply, and the resized copies are made. For a `url`, the API fetches only https URLs, resolves the host and refuses it unless every address is public (no private, loopback, link-local, unique-local, CGNAT, multicast, or unspecified IPv4 or IPv6 addresses, including IPv4-mapped IPv6), and connects to the address it checked so a changed DNS answer cannot send the request elsewhere. It follows at most 3 redirects and checks each one the same way, stops reading past 8 MB, and gives up after 15 seconds. `upload_image` isn't a list operation: it fetches a URL and stores a file outside the database, which a rolled-back transaction couldn't remove. The `gallery` lists and `delete`'s `gallery_image` kind return the whole gallery per item, as the REST gallery routes do. `world`'s `timeline_config` changes only the fields passed, `null` clears a field, and `start` must be less than `end`; its result is the calendar settings and the `dateGuide` that `get_project` reports. `get_entity` includes the entity's `gallery` in the REST shape.
+`upload_image` stores images exactly as `POST /projects/:projectSlug/images` does: the type is detected from the bytes, the 8 MB and storage limits apply, and the resized copies are made. For a `url`, the API fetches only https URLs, resolves the host and refuses it unless every address is public (no private, loopback, link-local, unique-local, CGNAT, multicast, or unspecified IPv4 or IPv6 addresses, including IPv4-mapped IPv6), and connects to the address it checked so a changed DNS answer cannot send the request elsewhere. It follows at most 3 redirects and checks each one the same way, stops reading past 8 MB, and gives up after 15 seconds. `upload_image` isn't a list operation: it fetches a URL and stores a file outside the database, which a rolled-back transaction couldn't remove. Its `images` form stores up to 10 images, 4 at a time, keeps the ones that succeed when others fail, and counts as one request against the MCP rate limit. The `gallery` lists and `delete`'s `gallery_image` kind return the whole gallery per item, as the REST gallery routes do. `world`'s `timeline_config` changes only the fields passed, `null` clears a field, and `start` must be less than `end`; its result is the calendar settings and the `dateGuide` that `get_project` reports. `get_entity` includes the entity's `gallery` in the REST shape.
 
 Resource: `loreum://project/overview` (same payload as `get_project`).
 

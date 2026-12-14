@@ -623,17 +623,17 @@ An uploaded map image with a coordinate grid. Locations can be pinned on it.
 
 One uploaded image file. The bytes are stored in a private Cloudflare R2 bucket under `storageKey` and served only through the API (`GET /v1/images/:id`).
 
-| Field          | Type          | Notes                                                              |
-| -------------- | ------------- | ------------------------------------------------------------------ |
-| `id`           | String (cuid) | PK. Markdown refers to an image as `image:<id>`                    |
-| `projectId`    | String        | FK -> Project (cascade)                                            |
-| `storageKey`   | String        | Unique R2 object key, `<prefix>projects/<projectId>/images/<uuid>` |
-| `contentType`  | String        | Detected from the bytes: PNG, JPEG, WebP, or GIF                   |
-| `byteSize`     | Int           | At most 8 MB                                                       |
-| `width`        | Int           | Pixels, after EXIF rotation                                        |
-| `height`       | Int           | Pixels, after EXIF rotation                                        |
-| `uploadedById` | String?       | FK -> User (set null)                                              |
-| `createdAt`    | DateTime      |                                                                    |
+| Field          | Type          | Notes                                                                   |
+| -------------- | ------------- | ----------------------------------------------------------------------- |
+| `id`           | String (cuid) | PK. Markdown refers to an image as `image:<id>`                         |
+| `projectId`    | String        | FK -> Project (cascade)                                                 |
+| `storageKey`   | String        | Unique R2 object key, `<prefix>projects/<projectId>/images/<uuid>`      |
+| `contentType`  | String        | Detected from the bytes: PNG, JPEG, WebP, or GIF (SVG is stored as PNG) |
+| `byteSize`     | Int           | At most 8 MB                                                            |
+| `width`        | Int           | Pixels, after EXIF rotation                                             |
+| `height`       | Int           | Pixels, after EXIF rotation                                             |
+| `uploadedById` | String?       | FK -> User (set null)                                                   |
+| `createdAt`    | DateTime      |                                                                         |
 
 **Indexes:** `[projectId, createdAt]`, `[uploadedById]`
 

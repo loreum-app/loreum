@@ -54,6 +54,7 @@ import {
   assertItemTypeInProject,
   assertMapInProject,
   assertOrganizationInProject,
+  resolveEntityRefs,
 } from "../common/utils/project-refs";
 import {
   assertMainNameNotAnOtherName,
@@ -365,11 +366,6 @@ export class EntitiesService {
   ) {
     await assertItemTypeInProject(db, projectId, dto.item?.itemTypeId);
     await assertMapInProject(db, projectId, dto.location?.mapId);
-    await assertOrganizationInProject(
-      db,
-      projectId,
-      dto.organization?.parentOrgId,
-    );
   }
 
   /** Refuses type-specific fields that belong to another entity type. */
@@ -439,7 +435,17 @@ export class EntitiesService {
     fields: { customFields?: Record<string, unknown> },
     currentCustomFields: unknown,
   ): Promise<Record<string, unknown>> {
-    const { customFields, ...rest } = fields;
+    const { customFields, ...rest } = fields as {
+      customFields?: Record<string, unknown>;
+      parentOrgId?: string | null;
+    };
+    if (key === "organization" && rest.parentOrgId) {
+      rest.parentOrgId = await this.parentOrganizationId(
+        db,
+        projectId,
+        rest.parentOrgId,
+      );
+    }
     if (customFields === undefined) return rest;
 
     const schemaRow = await db.entityFieldSchema.findUnique({
@@ -512,6 +518,22 @@ export class EntitiesService {
     return this.mergeFieldValues(db, projectId, schema, currentFields, changes);
   }
 
+  /** A parent organization given by id or current slug, as its id. */
+  private async parentOrganizationId(
+    db: Tx,
+    projectId: string,
+    ref: string,
+  ): Promise<string> {
+    const id = (await resolveEntityRefs(db, projectId, [ref])).get(ref) ?? ref;
+    await assertOrganizationInProject(db, projectId, id);
+    return id;
+  }
+
+  /**
+   * Merges custom field changes over the current values. entity_ref values may
+   * name an entity by id or current slug and are stored as ids, which stay
+   * valid when the entity is renamed.
+   */
   private async mergeFieldValues(
     db: Tx,
     projectId: string,
@@ -519,15 +541,31 @@ export class EntitiesService {
     current: unknown,
     changes: Record<string, unknown>,
   ): Promise<Prisma.InputJsonValue> {
+    const refs = await resolveEntityRefs(
+      db,
+      projectId,
+      referencedEntityIds(schema, changes),
+    );
+    const refKeys = new Set(
+      schema.filter((f) => f.type === "entity_ref").map((f) => f.key),
+    );
+    const resolved = Object.fromEntries(
+      Object.entries(changes).map(([key, value]) => [
+        key,
+        refKeys.has(key) && typeof value === "string"
+          ? (refs.get(value) ?? value)
+          : value,
+      ]),
+    );
     const merged = mergeCustomFields(
       schema,
       (current as Record<string, unknown> | null) ?? {},
-      changes,
+      resolved,
     );
     await assertEntitiesInProject(
       db,
       projectId,
-      referencedEntityIds(schema, changes),
+      referencedEntityIds(schema, resolved),
     );
     return merged as Prisma.InputJsonValue;
   }

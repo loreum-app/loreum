@@ -77,6 +77,35 @@ export async function assertOrganizationInProject(
   if (!row) reject("parentOrgId");
 }
 
+/**
+ * Maps entity references, each an entity id or its current slug, to ids. A
+ * reference that matches neither is left out, so the caller's own check
+ * reports it as unknown.
+ */
+export async function resolveEntityRefs(
+  prisma: Prisma.TransactionClient,
+  projectId: string,
+  refs: string[],
+): Promise<Map<string, string>> {
+  const wanted = [...new Set(refs)];
+  if (!wanted.length) return new Map();
+  const found = await prisma.entity.findMany({
+    where: {
+      projectId,
+      OR: [{ id: { in: wanted } }, { slug: { in: wanted } }],
+    },
+    select: { id: true, slug: true },
+  });
+  const ids = new Set(found.map((e) => e.id));
+  const bySlug = new Map(found.map((e) => [e.slug, e.id]));
+  const resolved = new Map<string, string>();
+  for (const ref of wanted) {
+    const id = ids.has(ref) ? ref : bySlug.get(ref);
+    if (id) resolved.set(ref, id);
+  }
+  return resolved;
+}
+
 /** Every id must name an entity in the project; used for entity_ref values. */
 export async function assertEntitiesInProject(
   prisma: Prisma.TransactionClient,
@@ -92,7 +121,7 @@ export async function assertEntitiesInProject(
   const missing = ids.filter((id) => !known.has(id));
   if (missing.length) {
     throw new BadRequestException(
-      `Invalid custom fields: no entity in this world has the id ${missing.map((id) => `"${id}"`).join(", ")}.`,
+      `Invalid custom fields: no entity in this world has the id or slug ${missing.map((id) => `"${id}"`).join(", ")}.`,
     );
   }
 }
