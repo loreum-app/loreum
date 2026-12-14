@@ -330,7 +330,7 @@ describe("Resized image variants (integration)", () => {
       expect(plain.headers.etag).toBe(`"${id}"`);
       for (const res of [thumb, medium, full]) {
         expect(res.headers["cache-control"]).toBe(
-          "public, max-age=300, must-revalidate",
+          "public, max-age=300, s-maxage=86400, must-revalidate",
         );
       }
     });

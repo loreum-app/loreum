@@ -14,6 +14,11 @@ import { PLAIN_PROJECT_SETTINGS } from "./plain-settings";
 import { UpdateWorldCreditDto } from "./dto/update-world-credit.dto";
 import { generateUniqueProjectSlug } from "../common/utils/slug";
 import { LiveCredentials } from "../throttle/live-credentials";
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import {
+  PURGE_IMAGE_CACHE_EVENT,
+  PurgeImageCache,
+} from "../images/edge-cache-purger";
 import {
   ImagesService,
   lockProjectImageObjectKeys,
@@ -88,6 +93,7 @@ export class ProjectsService {
     private auditLedger: AuditLedgerService,
     private images: ImagesService,
     private liveCredentials: LiveCredentials,
+    private events: EventEmitter2,
   ) {}
 
   async create(userId: string, dto: CreateProjectDto, audit?: AuditContext) {
@@ -263,28 +269,47 @@ export class ProjectsService {
       });
     }
 
-    return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const before = await ledger.capture(
-        project.id,
-        "Project",
-        project.id,
-        "update",
-      );
-      const updated = await tx.project.update({
-        where: { id: project.id },
-        data: { ...data, ...plain },
-      });
+    const updated = await this.auditLedger.transact(
+      audit,
+      async (tx, ledger) => {
+        const before = await ledger.capture(
+          project.id,
+          "Project",
+          project.id,
+          "update",
+        );
+        const updated = await tx.project.update({
+          where: { id: project.id },
+          data: { ...data, ...plain },
+        });
 
-      await ledger.record({
-        projectId: project.id,
-        operation: "UPDATE",
-        model: "Project",
-        targetId: project.id,
-        before,
-      });
+        await ledger.record({
+          projectId: project.id,
+          operation: "UPDATE",
+          model: "Project",
+          targetId: project.id,
+          before,
+        });
 
-      return updated;
+        return updated;
+      },
+    );
+    // The world's images may be cached at the edge as public; a private
+    // world's images must not be served from there any more.
+    if (project.visibility !== "PRIVATE" && updated.visibility === "PRIVATE") {
+      await this.purgeImagesOf(project.id);
+    }
+    return updated;
+  }
+
+  private async purgeImagesOf(projectId: string) {
+    const images = await this.prisma.image.findMany({
+      where: { projectId },
+      select: { id: true },
     });
+    this.events.emit(PURGE_IMAGE_CACHE_EVENT, {
+      imageIds: images.map((image) => image.id),
+    } satisfies PurgeImageCache);
   }
 
   /**
@@ -297,9 +322,17 @@ export class ProjectsService {
   async delete(slug: string, userId: string) {
     const project = await this.findBySlug(slug, userId);
 
-    const { objectKeys, credentialHashes } = await this.prisma.$transaction(
-      async (tx) => {
+    const { objectKeys, credentialHashes, imageIds } =
+      await this.prisma.$transaction(async (tx) => {
         const keys = await lockProjectImageObjectKeys(tx, project.id);
+        // A public or unlisted world's images may be cached at the edge.
+        const images =
+          project.visibility === "PRIVATE"
+            ? []
+            : await tx.image.findMany({
+                where: { projectId: project.id },
+                select: { id: true },
+              });
         const apiKeys = await tx.apiKey.findMany({
           where: { projectId: project.id },
           select: { keyHash: true },
@@ -315,11 +348,14 @@ export class ProjectsService {
             ...apiKeys.map((k) => k.keyHash),
             ...tokens.map((t) => t.tokenHash),
           ],
+          imageIds: images.map((image) => image.id),
         };
-      },
-    );
+      });
     await this.liveCredentials.remove(credentialHashes);
     await this.images.deleteObjects(objectKeys);
+    this.events.emit(PURGE_IMAGE_CACHE_EVENT, {
+      imageIds,
+    } satisfies PurgeImageCache);
   }
 
   async saveTimelineConfig(

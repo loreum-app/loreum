@@ -305,7 +305,7 @@ describe("Image uploads and entity galleries (integration)", () => {
         const res = await fetchImage(id).expect(200);
         expect(res.body).toEqual(PNG);
         expect(res.headers["cache-control"]).toBe(
-          "public, max-age=300, must-revalidate",
+          "public, max-age=300, s-maxage=86400, must-revalidate",
         );
         expect(res.headers["set-cookie"]).toBeUndefined();
       },

@@ -40,15 +40,16 @@ import { fileFor, ImagesService } from "./images.service";
 import { isVariantWidth, VARIANT_WIDTHS, VariantWidth } from "./image-variants";
 
 // An image's bytes never change, but who may read it can: a public project
-// can be made private. Caches therefore keep an image only briefly and then
+// can be made private. Browsers therefore keep an image only briefly and then
 // revalidate with its ETag. ImageReadGuard checks access before the ETag is
 // compared, so a revalidation of an image that is no longer readable gets a
-// 404, not a 304. The cost is a small conditional request per image every
-// five minutes; after a project goes private or a profile is unpublished,
-// copies already held by a browser or CDN can still be shown for up to that
-// long.
-const PUBLIC_CACHE = "public, max-age=300, must-revalidate";
-// Private images stay out of shared caches.
+// 404, not a 304. Shared caches (Cloudflare's edge) may keep a public image
+// for a day: whenever an image stops being public (its world goes private,
+// it leaves a public gallery, or it is deleted) EdgeCachePurger removes
+// every URL of it from the edge.
+const PUBLIC_CACHE = "public, max-age=300, s-maxage=86400, must-revalidate";
+// Private images are kept out of shared caches. The answer depends on who
+// asks, so caches that do store it must key it by the credentials.
 const PRIVATE_CACHE = "private, max-age=300, must-revalidate";
 
 /** The `w` query parameter: absent, or one of VARIANT_WIDTHS. */
@@ -159,6 +160,7 @@ export class ImagesController {
       "Cache-Control",
       request.imageIsPublic ? PUBLIC_CACHE : PRIVATE_CACHE,
     );
+    if (!request.imageIsPublic) res.setHeader("Vary", "Cookie, Authorization");
     res.setHeader("ETag", etag);
     // Helmet's default (same-origin) would stop the web app, which runs on
     // another origin, from displaying the image.

@@ -461,7 +461,7 @@ pnpm --filter api admin:storage <email> clear   # back to the plan
 
 #### `GET /images/:imageId` - Built
 
-The image's bytes, streamed from private storage. Images of `PUBLIC` and `UNLISTED` projects need no auth and are served with `Cache-Control: public, max-age=300, must-revalidate`. Images of private projects need the owner's session or an API key of the project, and are served with `Cache-Control: private, max-age=300, must-revalidate`. Any refusal is a 404. The ETag is the image id, and `If-None-Match` is answered with 304 only after access is checked, so revalidating an image whose project has become private gets a 404.
+The image's bytes, streamed from private storage. Images of `PUBLIC` and `UNLISTED` projects need no auth and are served with `Cache-Control: public, max-age=300, s-maxage=86400, must-revalidate`; a shared cache such as Cloudflare's may keep them for a day, and the API purges an image from Cloudflare's cache when it stops being public. Images of private projects need the owner's session or an API key of the project, and are served with `Cache-Control: private, max-age=300, must-revalidate` and `Vary: Cookie, Authorization`. Any refusal is a 404. The ETag is the image id, and `If-None-Match` is answered with 304 only after access is checked, so revalidating an image whose project has become private gets a 404.
 
 An image's bytes never change, but its project can go from public to private, so caches keep images for five minutes and then revalidate rather than keeping them as immutable. The cost is one small conditional request per image every five minutes; the limit is that a copy a browser or CDN already holds can be shown for up to five minutes after the project goes private. Responses carry `Cross-Origin-Resource-Policy: cross-origin` so the web app can display them.
 
@@ -1271,33 +1271,34 @@ A project with thousands of entities and images fits these limits: the data is o
 
 ### Optional Environment Variables
 
-| Variable                          | Default                  | Description                                                                                                                               |
-| --------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `JWT_ACCESS_TTL`                  | `2h`                     | JWT expiration                                                                                                                            |
-| `TOKEN_ROTATION_MINUTES`          | `100`                    | Token rotation interval                                                                                                                   |
-| `SESSION_TTL_DAYS`                | `60`                     | Session TTL                                                                                                                               |
-| `REDIS_URL`                       | `redis://localhost:6379` | Redis connection                                                                                                                          |
-| `COOKIE_DOMAIN`                   | -                        | Cookie domain scope                                                                                                                       |
-| `PUBLIC_API_URL`                  | `http://localhost:3021`  | Public API origin; OAuth issuer and base of every MCP URL. Must be exactly what clients paste                                             |
-| `WEB_URL`                         | `CORS_ORIGIN`            | Web app origin (consent page, post-login redirect)                                                                                        |
-| `OAUTH_ACCESS_TOKEN_TTL_SECONDS`  | `3600`                   | MCP OAuth access token lifetime                                                                                                           |
-| `OAUTH_REFRESH_TOKEN_TTL_SECONDS` | `7776000`                | MCP OAuth refresh token lifetime (90 days)                                                                                                |
-| `OAUTH_ALLOWED_REDIRECT_URIS`     | -                        | Extra redirect URIs accepted for any client (comma separated)                                                                             |
-| `BILLING_ENABLED`                 | `false`                  | Enforce plan features/limits. Off = every account has everything                                                                          |
-| `R2_KEY_PREFIX`                   | (empty)                  | Folder for new image objects, e.g. `dev/` to keep development uploads apart                                                               |
-| `DATABASE_POOL_SIZE`              | `10`                     | Postgres connections per API process; all processes together must fit `max_connections`                                                   |
-| `DATABASE_LOCK_TIMEOUT_MS`        | `10000`                  | How long a request waits for a lock held by other work before it gets a retryable 409                                                     |
-| `TRUST_PROXY`                     | -                        | Proxies whose forwarding headers name the client: `loopback` (the default), `cloudflare`, IP addresses, or CIDR ranges. See DEPLOYMENT.md |
-| `IMAGE_LINK_TTL_SECONDS`          | `3600`                   | How long the signed image links in a project export work, from 60 seconds to 7 days                                                       |
-| `EXPORT_CURSOR_SECRET`            | -                        | Key that signs project export cursors. Required in production                                                                             |
-| `METRICS_TOKEN`                   | -                        | Bearer token for `GET /v1/metrics` (Prometheus). The endpoint is off without it                                                           |
-| `ALERT_WEBHOOK_URL`               | -                        | Slack- or Discord-compatible webhook that receives alerts                                                                                 |
-| `ALERT_EMAIL_TO`                  | -                        | Comma-separated addresses that receive operator alerts by email                                                                           |
-| `RESEND_API_KEY`                  | -                        | Resend API key for outbound email; without it emails are logged, not sent                                                                 |
-| `MAIL_FROM`                       | -                        | Sender for outbound email; required with `RESEND_API_KEY`                                                                                 |
-| `ABUSE_THROTTLED_PER_5_MIN`       | `100`                    | Refused requests from one client in 5 minutes that raise an alert                                                                         |
-| `ABUSE_IMAGE_GIB_PER_HOUR`        | `5`                      | GiB of images sent to one client in an hour that raise an alert                                                                           |
-| `ABUSE_EXPORTS_PER_DAY`           | `50`                     | Exports requested by one client in a day that raise an alert                                                                              |
+| Variable                                     | Default                  | Description                                                                                                                               |
+| -------------------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `JWT_ACCESS_TTL`                             | `2h`                     | JWT expiration                                                                                                                            |
+| `TOKEN_ROTATION_MINUTES`                     | `100`                    | Token rotation interval                                                                                                                   |
+| `SESSION_TTL_DAYS`                           | `60`                     | Session TTL                                                                                                                               |
+| `REDIS_URL`                                  | `redis://localhost:6379` | Redis connection                                                                                                                          |
+| `COOKIE_DOMAIN`                              | -                        | Cookie domain scope                                                                                                                       |
+| `PUBLIC_API_URL`                             | `http://localhost:3021`  | Public API origin; OAuth issuer and base of every MCP URL. Must be exactly what clients paste                                             |
+| `WEB_URL`                                    | `CORS_ORIGIN`            | Web app origin (consent page, post-login redirect)                                                                                        |
+| `OAUTH_ACCESS_TOKEN_TTL_SECONDS`             | `3600`                   | MCP OAuth access token lifetime                                                                                                           |
+| `OAUTH_REFRESH_TOKEN_TTL_SECONDS`            | `7776000`                | MCP OAuth refresh token lifetime (90 days)                                                                                                |
+| `OAUTH_ALLOWED_REDIRECT_URIS`                | -                        | Extra redirect URIs accepted for any client (comma separated)                                                                             |
+| `BILLING_ENABLED`                            | `false`                  | Enforce plan features/limits. Off = every account has everything                                                                          |
+| `R2_KEY_PREFIX`                              | (empty)                  | Folder for new image objects, e.g. `dev/` to keep development uploads apart                                                               |
+| `DATABASE_POOL_SIZE`                         | `10`                     | Postgres connections per API process; all processes together must fit `max_connections`                                                   |
+| `DATABASE_LOCK_TIMEOUT_MS`                   | `10000`                  | How long a request waits for a lock held by other work before it gets a retryable 409                                                     |
+| `TRUST_PROXY`                                | -                        | Proxies whose forwarding headers name the client: `loopback` (the default), `cloudflare`, IP addresses, or CIDR ranges. See DEPLOYMENT.md |
+| `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_API_TOKEN` | -                        | Zone and API token (Cache Purge permission) used to purge images from Cloudflare's cache; purges are skipped without them                 |
+| `IMAGE_LINK_TTL_SECONDS`                     | `3600`                   | How long the signed image links in a project export work, from 60 seconds to 7 days                                                       |
+| `EXPORT_CURSOR_SECRET`                       | -                        | Key that signs project export cursors. Required in production                                                                             |
+| `METRICS_TOKEN`                              | -                        | Bearer token for `GET /v1/metrics` (Prometheus). The endpoint is off without it                                                           |
+| `ALERT_WEBHOOK_URL`                          | -                        | Slack- or Discord-compatible webhook that receives alerts                                                                                 |
+| `ALERT_EMAIL_TO`                             | -                        | Comma-separated addresses that receive operator alerts by email                                                                           |
+| `RESEND_API_KEY`                             | -                        | Resend API key for outbound email; without it emails are logged, not sent                                                                 |
+| `MAIL_FROM`                                  | -                        | Sender for outbound email; required with `RESEND_API_KEY`                                                                                 |
+| `ABUSE_THROTTLED_PER_5_MIN`                  | `100`                    | Refused requests from one client in 5 minutes that raise an alert                                                                         |
+| `ABUSE_IMAGE_GIB_PER_HOUR`                   | `5`                      | GiB of images sent to one client in an hour that raise an alert                                                                           |
+| `ABUSE_EXPORTS_PER_DAY`                      | `50`                     | Exports requested by one client in a day that raise an alert                                                                              |
 
 ---
 

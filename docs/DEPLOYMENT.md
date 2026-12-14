@@ -63,6 +63,11 @@ EXPORT_CURSOR_SECRET=
 # Optional. How long a project export's signed image links work, in seconds
 # (60 to 604800); 3600 by default.
 IMAGE_LINK_TTL_SECONDS=
+# Optional. Cloudflare zone id and an API token with the Zone > Cache Purge
+# permission, so the API can remove images from the edge cache when they stop
+# being public. Without them, purges are skipped and logged.
+CLOUDFLARE_ZONE_ID=
+CLOUDFLARE_API_TOKEN=
 METRICS_TOKEN=
 # Optional. Slack- or Discord-compatible URL that receives abuse alerts.
 ALERT_WEBHOOK_URL=
@@ -488,6 +493,33 @@ emails go out per UTC day across all processes; alerts past that are
 recorded as held back and listed in a digest, sent hourly once the day's
 limit allows. Without `RESEND_API_KEY` each email is written to the log
 instead.
+
+## Cloudflare edge caching of images
+
+Public image responses (`GET /v1/images/:id` of public and unlisted worlds,
+and published profile avatars) say `s-maxage=86400`, so Cloudflare may keep
+them for a day; private ones say `private` with `Vary: Cookie,
+Authorization`, which Cloudflare never caches. When an image stops being
+public, the API queues a purge of every URL it is served at (the original and
+each `?w=` width) through Cloudflare's purge API: a world going from public or
+unlisted to private, a public world deleted, an image removed from a public
+world's gallery, an image deleted by the nightly sweep, and an avatar
+unpublished or replaced. Purges run on the maintenance queue's retry ladder;
+one that fails every try stays in the failed set and is counted in
+`loreum_queue_failed_jobs`.
+
+Dashboard steps (once, at deploy):
+
+1. Set `CLOUDFLARE_ZONE_ID` and `CLOUDFLARE_API_TOKEN` (a token limited to
+   Zone > Cache Purge on the API's zone), and restart.
+2. Add a Cache Rule for the API's hostname matching URI path starts with
+   `/v1/images/`: eligible for cache, edge TTL "Use cache-control header if
+   present", browser TTL "Respect origin", and a cache key that includes the
+   query string (the `w` width). Do not use "Ignore cache-control header" or
+   "Cache everything" with an override: the `private` answers must stay out of
+   the cache.
+3. Check: request a public image twice and look for `cf-cache-status: HIT`;
+   request a private project's image and look for `DYNAMIC` or `BYPASS`.
 
 ## Cloudflare and hosted AI clients
 

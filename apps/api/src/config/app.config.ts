@@ -52,6 +52,18 @@ export class AppConfig {
     return `${this.publicUrl}/v1/images/${imageId}`;
   }
 
+  /**
+   * Cloudflare zone and API token for purging cached image responses; null
+   * when either is unset, and purges are then skipped.
+   */
+  get cloudflarePurge(): { zoneId: string; apiToken: string } | null {
+    const zoneId = this.configService.get<string>("CLOUDFLARE_ZONE_ID")?.trim();
+    const apiToken = this.configService
+      .get<string>("CLOUDFLARE_API_TOKEN")
+      ?.trim();
+    return zoneId && apiToken ? { zoneId, apiToken } : null;
+  }
+
   /** Cloudflare R2 settings; throws naming any missing variable. */
   get r2(): R2Settings {
     return r2SettingsFromEnv(

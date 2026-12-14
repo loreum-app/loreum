@@ -9,6 +9,8 @@ import { NotificationListener } from "./listeners/notification.listener";
 import { SearchIndexListener } from "./listeners/search-index.listener";
 import { MaintenanceListener } from "./listeners/maintenance.listener";
 import { QueueMetrics } from "./queue-metrics";
+import { EdgeCacheListener } from "./listeners/edge-cache.listener";
+import { EdgeCachePurger } from "../images/edge-cache-purger";
 
 @Module({
   imports: [
@@ -52,6 +54,8 @@ import { QueueMetrics } from "./queue-metrics";
     SearchIndexListener,
     MaintenanceListener,
     QueueMetrics,
+    EdgeCacheListener,
+    EdgeCachePurger,
   ],
   exports: [BullModule],
 })

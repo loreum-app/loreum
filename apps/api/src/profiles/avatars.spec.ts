@@ -301,7 +301,7 @@ describe("Profile avatars (integration)", () => {
 
       expect(res.headers["content-type"]).toBe("image/png");
       expect(res.headers["cache-control"]).toBe(
-        "public, max-age=300, must-revalidate",
+        "public, max-age=300, s-maxage=86400, must-revalidate",
       );
       expect(Buffer.compare(res.body as Buffer, PNG)).toBe(0);
     });
