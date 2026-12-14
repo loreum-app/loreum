@@ -116,6 +116,7 @@ describe("Descriptions on wiki pages", () => {
           era: { id: "era-1", name: "Old Republic", slug: "old", color: null },
           entities: [],
           statusChanges: [],
+          loreArticles: [],
         },
       ],
       "/worlds/star-wars/eras": [
@@ -128,6 +129,7 @@ describe("Descriptions on wiki pages", () => {
           startDate: 0,
           endDate: 10,
           sortOrder: 1,
+          loreArticles: [],
         },
       ],
     });
@@ -213,8 +215,10 @@ describe("Descriptions on wiki pages", () => {
                 description: TEXT,
                 characters: [],
                 location: null,
+                locations: [],
                 timelineEvent: null,
                 plotline: null,
+                plotlines: [],
               },
             ],
           },
