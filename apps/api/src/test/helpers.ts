@@ -61,7 +61,11 @@ export async function createTestApp(options?: {
     }),
   );
 
-  await app.init();
+  // Listen once for the app's lifetime. Given a server that is not listening,
+  // supertest starts it for each request and closes it when that request's
+  // response arrives, and the close drops other requests still connecting, so
+  // concurrent requests fail with ECONNRESET.
+  await app.listen(0, "127.0.0.1");
 
   const prisma = module.get(PrismaService);
 

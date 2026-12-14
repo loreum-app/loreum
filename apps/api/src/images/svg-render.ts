@@ -156,6 +156,7 @@ export function renderCommand(
     JSON.stringify({ size: SVG_RENDER_SIZE, maxPixels: MAX_IMAGE_PIXELS }),
   ];
   if (platform !== "linux") return [node[0]!, node.slice(1)];
+  const [execPath, ...nodeArgs] = node;
   return [
     "/bin/sh",
     [
@@ -163,7 +164,14 @@ export function renderCommand(
       'ulimit -v "$1" && shift && exec "$@"',
       "sh",
       String(RENDER_ADDRESS_SPACE_KB),
-      ...node,
+      execPath!,
+      // V8 reserves about 10 GiB of address space for each WebAssembly
+      // memory so it can skip bounds checks, which the limit above forbids.
+      // Without this flag any WebAssembly in the process fails to start,
+      // including Node's own TypeScript stripping when tests run the script
+      // from source. With it, V8 checks bounds in code instead.
+      "--disable-wasm-trap-handler",
+      ...nodeArgs,
     ],
   ];
 }
