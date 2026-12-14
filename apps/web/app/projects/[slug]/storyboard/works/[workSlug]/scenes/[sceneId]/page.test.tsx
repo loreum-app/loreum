@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Editor } from "@tiptap/core";
 import type { Project } from "@loreum/types";
@@ -130,5 +130,97 @@ describe("writing a scene", () => {
 
     expect(readDraft("scene-1")).toBeNull();
     expect(window.localStorage.length).toBe(0);
+  });
+});
+
+describe("cast suggestions", () => {
+  const mira = { id: "e1", name: "Mira", slug: "mira", type: "CHARACTER" };
+  const oren = { id: "e2", name: "Oren", slug: "oren", type: "CHARACTER" };
+  const miraInCast = {
+    entityId: "e1",
+    role: null,
+    isPov: false,
+    entity: mira,
+  };
+
+  /** Serves the scene with `suggestions`, and each PATCH from `patch`. */
+  function serve(
+    suggestions: (typeof mira)[],
+    patch: (body: Record<string, unknown>) => Promise<unknown>,
+  ) {
+    vi.mocked(api).mockImplementation(((
+      url: string,
+      init?: { method?: string; body?: string },
+    ) => {
+      if (init?.method === "PATCH") return patch(JSON.parse(init.body ?? "{}"));
+      return Promise.resolve(
+        url === "/projects/reach/storyboard/scenes/scene-1"
+          ? { ...scene, castSuggestions: suggestions }
+          : {},
+      );
+    }) as typeof api);
+  }
+
+  it("adds a character mentioned in the text to the cast without losing unsaved text", async () => {
+    serve([mira], async () => ({
+      ...scene,
+      characters: [miraInCast],
+      castSuggestions: [],
+    }));
+    const editor = await renderManuscript();
+    act(() => {
+      editor.commands.setContent("Unsaved words.");
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Add Mira" }));
+    });
+
+    expect(api).toHaveBeenCalledWith(
+      "/projects/reach/storyboard/scenes/scene-1",
+      {
+        method: "PATCH",
+        body: JSON.stringify({ addCharacterSlugs: ["mira"] }),
+      },
+    );
+    expect(screen.queryByRole("button", { name: "Add Mira" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Mira" })).toBeTruthy();
+    expect(editor.getText()).toBe("Unsaved words.");
+  });
+
+  it("disables a suggestion's button while it is being added", async () => {
+    let finish: (value: unknown) => void = () => {};
+    serve([mira], () => new Promise((resolve) => (finish = resolve)));
+    await renderManuscript();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Add Mira" }));
+    });
+
+    const pending = screen.getByRole("button", { name: "Adding Mira..." });
+    expect(pending).toBeDisabled();
+    await act(async () => {
+      finish({ ...scene, characters: [miraInCast], castSuggestions: [] });
+    });
+    expect(screen.queryByRole("button", { name: /Mira/ })).toBeNull();
+  });
+
+  it("shows the suggestions the saved text gives after a save", async () => {
+    serve([mira], async () => ({
+      ...scene,
+      contentHash: "hash-2",
+      castSuggestions: [oren],
+    }));
+    const editor = await renderManuscript();
+    act(() => {
+      editor.commands.setContent("[[Oren]] arrives.");
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+
+    expect(screen.getByRole("button", { name: "Add Oren" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add Mira" })).toBeNull();
   });
 });

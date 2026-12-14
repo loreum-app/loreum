@@ -31,6 +31,8 @@ import { UpdateChapterDto } from "./dto/update-chapter.dto";
 import { UpdateSceneDto } from "./dto/update-scene.dto";
 import type { SceneDraftStatus } from "./dto/scene-draft-status";
 import { assertCompleteOrder } from "./reorder";
+import { resolveTargets } from "../references/reference-index";
+import type { SceneCastSuggestion } from "@loreum/types";
 
 /** Hex SHA-256 of a scene's content, as clients send it in baseContentHash. */
 export function contentHash(content: string | null): string {
@@ -1097,9 +1099,54 @@ export class StoryboardService {
     return {
       ...scene,
       contentHash: contentHash(scene.content),
+      castSuggestions: await this.castSuggestions(
+        projectId,
+        id,
+        scene.characters,
+      ),
       previousScene: order[at - 1] ?? null,
       nextScene: order[at + 1] ?? null,
     };
+  }
+
+  /**
+   * The characters and items that a scene's text links to with [[...]] but
+   * that are not in its cast, in the order the text first names them. The
+   * cast is never changed from here: the author or client adds them.
+   */
+  private async castSuggestions(
+    projectId: string,
+    sceneId: string,
+    cast: { entityId: string }[],
+  ): Promise<SceneCastSuggestion[]> {
+    const references = await this.prisma.contentReference.findMany({
+      where: { sourceModel: "Scene", sourceId: sceneId },
+      select: { target: true, field: true, position: true },
+    });
+    if (!references.length) return [];
+    // The outline comes before the prose, then each field in text order.
+    const fieldRank = (field: string) =>
+      ["description", "content"].indexOf(field) + 1 || 3;
+    references.sort(
+      (a, b) =>
+        fieldRank(a.field) - fieldRank(b.field) || a.position - b.position,
+    );
+    const targets = [...new Set(references.map((r) => r.target))];
+    const resolved = await resolveTargets(this.prisma, projectId, targets, {
+      includeSecretNames: true,
+    });
+    const skip = new Set(cast.map((c) => c.entityId));
+    const suggestions: SceneCastSuggestion[] = [];
+    for (const target of targets) {
+      const resolution = resolved.get(target);
+      if (resolution?.status !== "resolved") continue;
+      const { model, id, name, slug, kind } = resolution.target;
+      if (model !== "Entity" || slug === null || skip.has(id)) continue;
+      if (kind !== "CHARACTER" && kind !== "ITEM") continue;
+      skip.add(id);
+      suggestions.push({ id, name, slug, type: kind });
+    }
+    return suggestions;
   }
 
   /** A chapter's scenes in order, without their manuscript prose. */
@@ -1145,93 +1192,124 @@ export class StoryboardService {
     dto: UpdateSceneDto,
     audit?: AuditContext,
   ) {
-    return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const { workId } = await this.findSceneParent(tx, projectId, id);
-      const before = await ledger.capture(projectId, "Scene", id, "update");
-      if (dto.sequenceNumber !== undefined) {
-        await this.lockWorkOutline(tx, projectId, workId);
-      }
-      if (dto.baseContentHash !== undefined) {
-        // Read under the scene's lock, so no other save lands in between.
-        const stored = await tx.scene.findUniqueOrThrow({
-          where: { id },
-          select: { content: true },
-        });
-        if (contentHash(stored.content) !== dto.baseContentHash) {
-          throw new ConflictException(
-            "This scene's text changed since you opened it, in another tab or through MCP. Copy your changes, reload the scene, and merge them.",
-          );
+    if (
+      dto.characterSlugs !== undefined &&
+      dto.addCharacterSlugs !== undefined
+    ) {
+      throw new BadRequestException(
+        "Send either characterSlugs (replaces the cast) or addCharacterSlugs (adds to it), not both.",
+      );
+    }
+    const updated = await this.auditLedger.transact(
+      audit,
+      async (tx, ledger) => {
+        const { workId } = await this.findSceneParent(tx, projectId, id);
+        const before = await ledger.capture(projectId, "Scene", id, "update");
+        if (dto.sequenceNumber !== undefined) {
+          await this.lockWorkOutline(tx, projectId, workId);
         }
-      }
-      await assertTimelineEventInProject(tx, projectId, dto.timelineEventId);
+        if (dto.baseContentHash !== undefined) {
+          // Read under the scene's lock, so no other save lands in between.
+          const stored = await tx.scene.findUniqueOrThrow({
+            where: { id },
+            select: { content: true },
+          });
+          if (contentHash(stored.content) !== dto.baseContentHash) {
+            throw new ConflictException(
+              "This scene's text changed since you opened it, in another tab or through MCP. Copy your changes, reload the scene, and merge them.",
+            );
+          }
+        }
+        await assertTimelineEventInProject(tx, projectId, dto.timelineEventId);
 
-      const data: Record<string, unknown> = {};
-      if (dto.title !== undefined) data.title = dto.title;
-      if (dto.description !== undefined) data.description = dto.description;
-      if (dto.content !== undefined) {
-        data.content = dto.content;
-        data.wordCount = countWords(dto.content);
-      }
-      if (dto.draftStatus !== undefined) data.draftStatus = dto.draftStatus;
-      if (dto.styleNotes !== undefined) data.styleNotes = dto.styleNotes;
-      if (dto.sequenceNumber !== undefined)
-        data.sequenceNumber = dto.sequenceNumber;
-      if (dto.timelineEventId !== undefined)
-        data.timelineEventId = dto.timelineEventId;
+        const data: Record<string, unknown> = {};
+        if (dto.title !== undefined) data.title = dto.title;
+        if (dto.description !== undefined) data.description = dto.description;
+        if (dto.content !== undefined) {
+          data.content = dto.content;
+          data.wordCount = countWords(dto.content);
+        }
+        if (dto.draftStatus !== undefined) data.draftStatus = dto.draftStatus;
+        if (dto.styleNotes !== undefined) data.styleNotes = dto.styleNotes;
+        if (dto.sequenceNumber !== undefined)
+          data.sequenceNumber = dto.sequenceNumber;
+        if (dto.timelineEventId !== undefined)
+          data.timelineEventId = dto.timelineEventId;
 
-      if (dto.plotlineSlug !== undefined) {
-        data.plotlineId =
-          dto.plotlineSlug === null
-            ? null
-            : await this.plotlineIdBySlug(
-                tx,
-                projectId,
-                dto.plotlineSlug,
-                "plotlineSlug",
-              );
-      }
+        if (dto.plotlineSlug !== undefined) {
+          data.plotlineId =
+            dto.plotlineSlug === null
+              ? null
+              : await this.plotlineIdBySlug(
+                  tx,
+                  projectId,
+                  dto.plotlineSlug,
+                  "plotlineSlug",
+                );
+        }
 
-      if (dto.locationSlug !== undefined) {
-        data.locationId =
-          dto.locationSlug === null
-            ? null
-            : await this.locationIdBySlug(tx, projectId, dto.locationSlug);
-      }
+        if (dto.locationSlug !== undefined) {
+          data.locationId =
+            dto.locationSlug === null
+              ? null
+              : await this.locationIdBySlug(tx, projectId, dto.locationSlug);
+        }
 
-      await tx.scene.update({ where: { id }, data });
+        await tx.scene.update({ where: { id }, data });
 
-      if (dto.povCharacterSlug !== undefined) {
-        await tx.sceneCharacter.deleteMany({
-          where: { sceneId: id, isPov: true },
-        });
-        if (dto.povCharacterSlug !== null) {
-          const povId = await resolveEntitySlug(
+        if (dto.povCharacterSlug !== undefined) {
+          await tx.sceneCharacter.deleteMany({
+            where: { sceneId: id, isPov: true },
+          });
+          if (dto.povCharacterSlug !== null) {
+            const povId = await resolveEntitySlug(
+              tx,
+              projectId,
+              dto.povCharacterSlug,
+              "povCharacterSlug",
+            );
+            await tx.sceneCharacter.upsert({
+              where: { sceneId_entityId: { sceneId: id, entityId: povId } },
+              create: { sceneId: id, entityId: povId, isPov: true },
+              update: { isPov: true },
+            });
+          }
+        }
+
+        if (dto.characterSlugs !== undefined) {
+          const characterIds = await resolveEntitySlugs(
             tx,
             projectId,
-            dto.povCharacterSlug,
-            "povCharacterSlug",
+            dto.characterSlugs,
+            "characterSlugs",
           );
-          await tx.sceneCharacter.upsert({
-            where: { sceneId_entityId: { sceneId: id, entityId: povId } },
-            create: { sceneId: id, entityId: povId, isPov: true },
-            update: { isPov: true },
+          await tx.sceneCharacter.deleteMany({
+            where: { sceneId: id, isPov: false },
           });
+          if (characterIds.length) {
+            await tx.sceneCharacter.createMany({
+              data: characterIds.map((entityId) => ({
+                sceneId: id,
+                entityId,
+                isPov: false,
+              })),
+              skipDuplicates: true,
+            });
+          }
         }
-      }
 
-      if (dto.characterSlugs !== undefined) {
-        const characterIds = await resolveEntitySlugs(
-          tx,
-          projectId,
-          dto.characterSlugs,
-          "characterSlugs",
-        );
-        await tx.sceneCharacter.deleteMany({
-          where: { sceneId: id, isPov: false },
-        });
-        if (characterIds.length) {
+        if (dto.addCharacterSlugs?.length) {
+          // Added on top of the stored cast, so two people adding at once (or
+          // an MCP edit in between) keep each other's additions. A POV
+          // character stays the POV.
+          const addedIds = await resolveEntitySlugs(
+            tx,
+            projectId,
+            dto.addCharacterSlugs,
+            "addCharacterSlugs",
+          );
           await tx.sceneCharacter.createMany({
-            data: characterIds.map((entityId) => ({
+            data: addedIds.map((entityId) => ({
               sceneId: id,
               entityId,
               isPov: false,
@@ -1239,23 +1317,32 @@ export class StoryboardService {
             skipDuplicates: true,
           });
         }
-      }
 
-      await ledger.record({
+        await ledger.record({
+          projectId,
+          operation: "UPDATE",
+          model: "Scene",
+          targetId: id,
+          before,
+        });
+
+        // Read last, so the response reflects the character rows written above.
+        const scene = await tx.scene.findUniqueOrThrow({
+          where: { id },
+          include: sceneInclude,
+        });
+        return { ...scene, contentHash: contentHash(scene.content) };
+      },
+    );
+    // After the commit, so they reflect the saved text and cast.
+    return {
+      ...updated,
+      castSuggestions: await this.castSuggestions(
         projectId,
-        operation: "UPDATE",
-        model: "Scene",
-        targetId: id,
-        before,
-      });
-
-      // Read last, so the response reflects the character rows written above.
-      const updated = await tx.scene.findUniqueOrThrow({
-        where: { id },
-        include: sceneInclude,
-      });
-      return { ...updated, contentHash: contentHash(updated.content) };
-    });
+        id,
+        updated.characters,
+      ),
+    };
   }
 
   /**
