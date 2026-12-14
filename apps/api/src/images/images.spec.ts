@@ -22,6 +22,11 @@ import { InMemoryImageStorage } from "../test/in-memory-image-storage";
 import { TestMcpClient } from "../test/mcp-client";
 import { ImageSweepService, SWEEP_GRACE_MS } from "./image-sweep.service";
 import { AppConfig } from "../config/app.config";
+import {
+  MAX_PARALLEL_RENDERS,
+  MAX_WAITING_RENDERS,
+  renderSvg,
+} from "./svg-render";
 
 // 3 x 2 pixel images, one per accepted format.
 const PNG = Buffer.from(
@@ -247,6 +252,40 @@ describe("Image uploads and entity galleries (integration)", () => {
         .set("Cookie", owner.cookie)
         .expect(200);
       expect(served.headers["content-type"]).toBe("image/png");
+    });
+
+    it("answers 503 with Retry-After to an SVG upload while the renderer is full, and stores nothing", async () => {
+      // Slow renders that fill every slot and the queue until aborted.
+      const slow = Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><radialGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></radialGradient></defs>${'<circle cx="50" cy="50" r="70" fill="url(#g)" opacity="0.5"/>'.repeat(9000)}</svg>`,
+      );
+      const busy = Array.from(
+        { length: MAX_PARALLEL_RENDERS + MAX_WAITING_RENDERS },
+        () => {
+          const controller = new AbortController();
+          const done = renderSvg(slow, { signal: controller.signal }).catch(
+            () => undefined,
+          );
+          return { controller, done };
+        },
+      );
+      try {
+        const res = await upload(
+          Buffer.from(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"><rect width="3" height="2"/></svg>',
+          ),
+          { filename: "emblem.svg", contentType: "image/svg+xml" },
+        ).expect(503);
+
+        expect(res.headers["retry-after"]).toBe("30");
+        expect(res.body.message).toBe(
+          "Too many SVG files are being turned into pictures right now. Try again in a minute.",
+        );
+        expect(await prisma.image.count()).toBe(0);
+      } finally {
+        busy.forEach(({ controller }) => controller.abort());
+        await Promise.all(busy.map(({ done }) => done));
+      }
     });
 
     it("refuses an SVG that links to a local file and stores nothing", async () => {

@@ -1,45 +1,39 @@
-import {
-  PayloadTooLargeException,
-  UnsupportedMediaTypeException,
-} from "@nestjs/common";
+import { UnsupportedMediaTypeException } from "@nestjs/common";
 import * as csstree from "css-tree";
-import { spawn } from "child_process";
-import { extname, join } from "path";
 import { SaxesParser } from "saxes";
-import { MAX_IMAGE_BYTES } from "./image-files";
-import { MAX_IMAGE_PIXELS } from "./image-variants";
-
-/** Longest side of the PNG an SVG becomes, in pixels. */
-export const SVG_RENDER_SIZE = 2048;
+import {
+  RenderOptions,
+  SVG_RENDER_SIZE,
+  TOO_COMPLEX,
+  UNREADABLE,
+  renderSvg,
+} from "./svg-render";
 
 const SNIFF_BYTES = 4096;
 const SVG_NS = "http://www.w3.org/2000/svg";
 const XLINK_NS = "http://www.w3.org/1999/xlink";
 
 // Caps on what an upload may contain. They are best-effort and catch obvious
-// abuse early; the bound on rendering cost is the child process that is
-// killed at RENDER_DEADLINE_MS, with at most MAX_PARALLEL_RENDERS at once.
+// abuse early; the bound on rendering cost is the render process, which is
+// killed at its deadline and limited in memory (see svg-render.ts).
 // Shapes count once per time a reference draws them, so nested references
 // cannot multiply past MAX_DRAWN_ELEMENTS.
 const MAX_ELEMENTS = 10_000;
 const MAX_DRAWN_ELEMENTS = 50_000;
 const MAX_USE_ELEMENTS = 1_000;
-const MAX_FILTER_ELEMENTS = 100;
+const MAX_FILTERS = 20;
+// Filter primitives each hold a full-size intermediate picture while the
+// filter runs, so their number bounds a render's memory.
+const MAX_PRIMITIVES_PER_FILTER = 8;
+const MAX_PRIMITIVES = 32;
 const MAX_DEPTH = 100;
-const RENDER_DEADLINE_MS = 10_000;
-// Renders running at once in one API process; others wait.
-const MAX_PARALLEL_RENDERS = 2;
-const RENDER_CHILD = join(__dirname, `svg-render-child${extname(__filename)}`);
 
 const LINKS =
   "This SVG links to a file or web address. Embed pictures as PNG, JPEG, GIF, or WebP data, and link only to parts of the same SVG.";
 const DOCTYPE =
   "This SVG declares a document type or entities, which uploads do not allow.";
 const NOT_UTF8 = "This SVG is not UTF-8 text.";
-const TOO_COMPLEX = "This SVG is too complex to render.";
 const CSS_UNREADABLE = "This SVG has CSS that could not be read.";
-const UNREADABLE =
-  "This SVG could not be read. It needs a width and height, or a viewBox.";
 
 /**
  * Elements kept from an upload. Anything else, such as <script>,
@@ -198,7 +192,7 @@ export function looksLikeSvg(bytes: Uint8Array): boolean {
  */
 export async function rasterizeSvg(
   bytes: Uint8Array,
-  options: { deadlineMs?: number } = {},
+  options: RenderOptions = {},
 ): Promise<{ buffer: Buffer; size: number }> {
   let clean: string;
   try {
@@ -210,122 +204,8 @@ export async function rasterizeSvg(
     throw new UnsupportedMediaTypeException(UNREADABLE);
   }
 
-  return renderInChild(Buffer.from(clean, "utf8"), options);
+  return renderSvg(Buffer.from(clean, "utf8"), options);
 }
-
-/**
- * Renders in a child process (svg-render-child) that is killed at the
- * deadline: one librsvg call cannot be interrupted, and in this process it
- * would hold one of libuv's few worker threads, which file, DNS, and crypto
- * calls share, for as long as it ran.
- */
-async function renderInChild(
-  svg: Buffer,
-  options: { deadlineMs?: number },
-): Promise<{ buffer: Buffer; size: number }> {
-  await renders.acquire();
-  try {
-    const result = await runChild(
-      svg,
-      options.deadlineMs ?? RENDER_DEADLINE_MS,
-    );
-    if (result.kind === "png") {
-      return { buffer: result.png, size: result.png.length };
-    }
-    switch (result.kind) {
-      case "too-big":
-        throw new PayloadTooLargeException(
-          "This SVG is too detailed: its picture is over 8 MB.",
-        );
-      case "deadline":
-      case "too-many-pixels":
-        throw new UnsupportedMediaTypeException(TOO_COMPLEX);
-      default:
-        throw new UnsupportedMediaTypeException(UNREADABLE);
-    }
-  } finally {
-    renders.release();
-  }
-}
-
-type ChildResult =
-  | { kind: "png"; png: Buffer }
-  | { kind: "too-big" | "deadline" | "too-many-pixels" | "failed" };
-
-function runChild(svg: Buffer, deadlineMs: number): Promise<ChildResult> {
-  return new Promise((resolve) => {
-    const child = spawn(
-      process.execPath,
-      [
-        RENDER_CHILD,
-        JSON.stringify({ size: SVG_RENDER_SIZE, maxPixels: MAX_IMAGE_PIXELS }),
-      ],
-      { stdio: ["pipe", "pipe", "pipe"] },
-    );
-    let settled: ChildResult | null = null;
-    const finish = (result: ChildResult) => {
-      if (settled) return;
-      settled = result;
-      clearTimeout(timer);
-      if (child.exitCode === null) child.kill("SIGKILL");
-      resolve(result);
-    };
-    const timer = setTimeout(() => finish({ kind: "deadline" }), deadlineMs);
-
-    const output: Buffer[] = [];
-    let outputBytes = 0;
-    let errorText = "";
-    child.stdout.on("data", (chunk: Buffer) => {
-      outputBytes += chunk.length;
-      if (outputBytes > MAX_IMAGE_BYTES) finish({ kind: "too-big" });
-      else output.push(chunk);
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      errorText = (errorText + chunk.toString("utf8")).slice(0, 200);
-    });
-    child.on("error", () => finish({ kind: "failed" }));
-    child.on("close", (code) => {
-      if (code === 0 && outputBytes > 0) {
-        finish({ kind: "png", png: Buffer.concat(output) });
-      } else {
-        finish({
-          kind:
-            errorText.trim() === "too-many-pixels"
-              ? "too-many-pixels"
-              : "failed",
-        });
-      }
-    });
-    // The child may die before reading everything; its exit is reported
-    // through "close" above.
-    child.stdin.on("error", () => undefined);
-    child.stdin.end(svg);
-  });
-}
-
-/** A counting semaphore: callers past `limit` wait their turn. */
-class Semaphore {
-  private active = 0;
-  private readonly waiting: (() => void)[] = [];
-
-  constructor(private readonly limit: number) {}
-
-  async acquire() {
-    if (this.active < this.limit) {
-      this.active += 1;
-      return;
-    }
-    await new Promise<void>((resolve) => this.waiting.push(resolve));
-  }
-
-  release() {
-    const next = this.waiting.shift();
-    if (next) next();
-    else this.active -= 1;
-  }
-}
-
-const renders = new Semaphore(MAX_PARALLEL_RENDERS);
 
 function decodeUtf8(bytes: Uint8Array): string {
   const head = bytes.subarray(0, 4);
@@ -357,6 +237,8 @@ function sanitize(text: string): string {
   let elements = 0;
   let uses = 0;
   let filters = 0;
+  let primitives = 0;
+  const primitivesIn = new Map<SvgElement, number>();
   // Rendered pixels per user unit, set from the root element.
   let pixelsPerUnit = SVG_RENDER_SIZE;
   let blurs = false;
@@ -383,16 +265,27 @@ function sanitize(text: string): string {
     }
     elements += 1;
     if (tag.name === "use") uses += 1;
-    if (tag.name === "filter" || tag.name.startsWith("fe")) filters += 1;
+    if (tag.name === "filter") filters += 1;
+    const parent = stack.at(-1);
+    // A primitive is an fe* child of a filter; its own children (such as
+    // feFuncR or feMergeNode) only configure it.
+    let filterFull = false;
+    if (parent?.name === "filter" && tag.name.startsWith("fe")) {
+      primitives += 1;
+      const inFilter = (primitivesIn.get(parent) ?? 0) + 1;
+      primitivesIn.set(parent, inFilter);
+      filterFull = inFilter > MAX_PRIMITIVES_PER_FILTER;
+    }
     if (
       elements > MAX_ELEMENTS ||
       uses > MAX_USE_ELEMENTS ||
-      filters > MAX_FILTER_ELEMENTS ||
+      filters > MAX_FILTERS ||
+      primitives > MAX_PRIMITIVES ||
+      filterFull ||
       stack.length >= MAX_DEPTH
     ) {
       throw new Rejected(TOO_COMPLEX);
     }
-    const parent = stack.at(-1);
     if (!parent) pixelsPerUnit = renderScale(tag.attributes);
     if (
       tag.name === "filter" &&

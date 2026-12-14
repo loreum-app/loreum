@@ -305,6 +305,16 @@ system makes the API fail at startup because sharp cannot load. No build
 tools are needed, and sharp has no install script to allow in
 `pnpm-workspace.yaml`.
 
+SVG uploads are turned into PNG pictures in a separate Node process per
+upload, started from `dist/src/images/svg-render-child.js` next to the API's own
+code. On Linux it runs under `/bin/sh` with a 3 GiB address-space limit
+(`ulimit -v`), which Node and sharp need about half of to start; on Windows
+and macOS, used for development, it runs without an operating-system limit.
+The process gets only `PATH` from the API's environment (and `SystemRoot`,
+`TEMP`, and `TMP` on Windows), so database and storage secrets never reach
+it. A render process that fails is logged with its exit code, signal, and
+output.
+
 ## Releasing
 
 Every production deploy is a release. Changelog entries are one short line

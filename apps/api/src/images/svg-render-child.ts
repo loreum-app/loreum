@@ -37,7 +37,7 @@ async function main() {
 }
 
 function fail(code: string) {
-  process.stderr.write(code);
+  process.stderr.write(`\n${code}\n`);
   process.exitCode = 1;
 }
 

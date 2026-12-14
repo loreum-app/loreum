@@ -232,6 +232,42 @@ describe("rasterizeSvg", () => {
     ).rejects.toThrow(TOO_COMPLEX);
   });
 
+  it("refuses a filter with more than eight primitives", async () => {
+    const offsets = '<feOffset dx="1"/>'.repeat(9);
+
+    await expect(
+      rasterizeSvg(
+        svg(
+          `<filter id="f">${offsets}</filter><rect width="64" height="64" filter="url(#f)"/>`,
+        ),
+      ),
+    ).rejects.toThrow(TOO_COMPLEX);
+  });
+
+  it("refuses more than 32 filter primitives across all filters", async () => {
+    // Five filters of eight: each within its own limit, 40 in all.
+    const filters = Array.from(
+      { length: 5 },
+      (_, i) => `<filter id="f${i}">${'<feOffset dx="1"/>'.repeat(8)}</filter>`,
+    ).join("");
+
+    await expect(
+      rasterizeSvg(
+        svg(`${filters}<rect width="64" height="64" filter="url(#f0)"/>`),
+      ),
+    ).rejects.toThrow(TOO_COMPLEX);
+  });
+
+  it("renders a filter of a few primitives", async () => {
+    const { buffer } = await rasterizeSvg(
+      svg(
+        '<filter id="f"><feOffset dx="2" dy="2"/><feFlood flood-color="black"/><feComposite operator="in" in2="SourceAlpha"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter><circle cx="32" cy="32" r="20" fill="gold" filter="url(#f)"/>',
+      ),
+    );
+
+    expect((await sharp(buffer).metadata()).format).toBe("png");
+  });
+
   it("refuses an SVG with too many elements", async () => {
     const dots = '<circle r="1"/>'.repeat(20_000);
 

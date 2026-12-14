@@ -160,6 +160,8 @@ export class ImagesService {
     owner: ImageOwner,
     uploadedById: string,
     file: { buffer: Buffer; size: number } | undefined,
+    /** For an SVG: lets the caller stop its render when the client leaves. */
+    render: { signal?: AbortSignal } = {},
   ): Promise<UploadedImage> {
     if (!file?.buffer?.length) {
       throw new BadRequestException(
@@ -172,7 +174,7 @@ export class ImagesService {
     let detected = detectImage(file.buffer);
     if (!detected && looksLikeSvg(file.buffer)) {
       // Kept as a PNG picture of the SVG; see rasterizeSvg.
-      file = await rasterizeSvg(file.buffer);
+      file = await rasterizeSvg(file.buffer, render);
       detected = detectImage(file.buffer);
     }
     if (!detected) {

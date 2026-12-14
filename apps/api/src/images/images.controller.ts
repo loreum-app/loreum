@@ -10,6 +10,7 @@ import {
   Req,
   Res,
   UploadedFile,
+  UseFilters,
   UseGuards,
   UseInterceptors,
 } from "@nestjs/common";
@@ -30,6 +31,7 @@ import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
 import { ProjectsService } from "../projects/projects.service";
+import { RetryLaterFilter } from "../common/filters/retry-later.filter";
 import { MAX_IMAGE_BYTES } from "./image-files";
 import { ImageReadGuard, ImageRequest } from "./image-read.guard";
 import { fileFor, ImagesService } from "./images.service";
@@ -59,7 +61,20 @@ function parseWidth(w: unknown): VariantWidth | undefined {
   return width;
 }
 
+/**
+ * An AbortSignal that fires when the client goes away before the response
+ * is sent, so work done only for that response can stop.
+ */
+function untilClientLeaves(res: Response): AbortSignal {
+  const controller = new AbortController();
+  res.on("close", () => {
+    if (!res.writableFinished) controller.abort();
+  });
+  return controller.signal;
+}
+
 @ApiTags("Images")
+@UseFilters(RetryLaterFilter)
 @Controller()
 export class ImagesController {
   private readonly logger = new Logger(ImagesController.name);
@@ -93,9 +108,12 @@ export class ImagesController {
     @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
     @UploadedFile() file: { buffer: Buffer; size: number } | undefined,
+    @Res({ passthrough: true }) res: Response,
   ): Promise<UploadedImage> {
     const project = await this.projects.findBySlug(projectSlug, user.id);
-    return this.images.upload({ projectId: project.id }, user.id, file);
+    return this.images.upload({ projectId: project.id }, user.id, file, {
+      signal: untilClientLeaves(res),
+    });
   }
 
   @Post("me/images")
@@ -122,8 +140,11 @@ export class ImagesController {
   uploadToAccount(
     @User() user: AuthUser,
     @UploadedFile() file: { buffer: Buffer; size: number } | undefined,
+    @Res({ passthrough: true }) res: Response,
   ): Promise<UploadedImage> {
-    return this.images.upload({ accountOwnerId: user.id }, user.id, file);
+    return this.images.upload({ accountOwnerId: user.id }, user.id, file, {
+      signal: untilClientLeaves(res),
+    });
   }
 
   @Get("images/:imageId")
