@@ -20,7 +20,11 @@ import {
   createTestApp,
 } from "../test/helpers";
 import { ImageSweepService, SWEEP_GRACE_MS } from "./image-sweep.service";
-import { EdgeCachePurger } from "./edge-cache-purger";
+import { EdgeCachePurger, PURGE_IMAGE_CACHE_EVENT } from "./edge-cache-purger";
+import { getQueueToken } from "@nestjs/bullmq";
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import type { Queue } from "bullmq";
+import { PROJECT_MADE_PRIVATE_EVENT } from "../audit/audit-ledger.service";
 
 const PURGE_URL =
   "https://api.cloudflare.com/client/v4/zones/zone-1/purge_cache";
@@ -34,6 +38,9 @@ describe("Edge cache purges (integration)", () => {
   let owner: Session;
   let png: Buffer;
   let purged: string[][];
+  // Purge requests the change emitted; each becomes one maintenance job.
+  let purgeEvents: number;
+  const maintenanceQueue = () => app.get<Queue>(getQueueToken("maintenance"));
   const saved = {
     zone: process.env.CLOUDFLARE_ZONE_ID,
     token: process.env.CLOUDFLARE_API_TOKEN,
@@ -55,6 +62,22 @@ describe("Edge cache purges (integration)", () => {
 
   beforeEach(async () => {
     await cleanDatabase(prisma);
+    // Finished jobs of earlier tests would count toward settle() below.
+    const queue = maintenanceQueue();
+    await queue.clean(0, 0, "completed");
+    await queue.clean(0, 0, "failed");
+    purgeEvents = 0;
+    const events = app.get(EventEmitter2);
+    const emit = events.emit.bind(events);
+    vi.spyOn(events, "emit").mockImplementation((event, ...values) => {
+      if (
+        event === PURGE_IMAGE_CACHE_EVENT ||
+        event === PROJECT_MADE_PRIVATE_EVENT
+      ) {
+        purgeEvents += 1;
+      }
+      return emit(event, ...values);
+    });
     owner = await createAuthenticatedUser(prisma, module);
     process.env.CLOUDFLARE_ZONE_ID = "zone-1";
     process.env.CLOUDFLARE_API_TOKEN = "cf-token";
@@ -119,18 +142,28 @@ describe("Edge cache purges (integration)", () => {
   }
 
   /**
-   * The URL lists sent to Cloudflare once the maintenance worker has run the
-   * purges the change queued. Waits for `purges` of them, or, when none are
-   * expected, long enough for a queued one to have arrived.
+   * The URL lists sent to Cloudflare once the maintenance worker has run
+   * every purge the change asked for. A change emits its purge request
+   * before it answers, so by now the count of requests is final; this waits
+   * until the queue has finished that many purge jobs and has none pending,
+   * with no fixed sleep.
    */
-  async function purgesSent(purges: number) {
-    if (purges > 0) {
-      await vi.waitFor(() => expect(purged.length).toBe(purges), {
-        timeout: 10_000,
-      });
-    } else {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-    }
+  async function purgesSent() {
+    const queue = maintenanceQueue();
+    await vi.waitFor(
+      async () => {
+        const finished = await queue.getJobs(["completed", "failed"]);
+        expect(
+          finished.filter((job) => job.name === "purge-image-cache"),
+        ).toHaveLength(purgeEvents);
+        // Only purge jobs: the queue's schedulers always hold a delayed job.
+        const pending = await queue.getJobs(["waiting", "active", "delayed"]);
+        expect(
+          pending.filter((job) => job.name === "purge-image-cache"),
+        ).toEqual([]);
+      },
+      { timeout: 10_000 },
+    );
     return purged;
   }
 
@@ -163,7 +196,7 @@ describe("Edge cache purges (integration)", () => {
       .send({ visibility: "PRIVATE" })
       .expect(200);
 
-    expect(await purgesSent(1)).toEqual([urlsOf(imageId)]);
+    expect(await purgesSent()).toEqual([urlsOf(imageId)]);
   });
 
   it("purges a world's images when making it public is undone", async () => {
@@ -185,7 +218,7 @@ describe("Edge cache purges (integration)", () => {
     expect(
       (await prisma.project.findUniqueOrThrow({ where: { slug } })).visibility,
     ).toBe("PRIVATE");
-    expect(await purgesSent(1)).toEqual([urlsOf(imageId)]);
+    expect(await purgesSent()).toEqual([urlsOf(imageId)]);
   });
 
   it("purges nothing when a private world is made public", async () => {
@@ -196,7 +229,7 @@ describe("Edge cache purges (integration)", () => {
       .send({ visibility: "PUBLIC" })
       .expect(200);
 
-    expect(await purgesSent(0)).toEqual([]);
+    expect(await purgesSent()).toEqual([]);
   });
 
   it("purges an image removed from a gallery in a public world", async () => {
@@ -208,7 +241,7 @@ describe("Edge cache purges (integration)", () => {
       `/projects/${slug}/entities/leia/images/${imageId}`,
     ).expect(200);
 
-    expect(await purgesSent(1)).toEqual([urlsOf(imageId)]);
+    expect(await purgesSent()).toEqual([urlsOf(imageId)]);
   });
 
   it("purges nothing for a gallery change in a private world, whose images are never cached", async () => {
@@ -220,7 +253,7 @@ describe("Edge cache purges (integration)", () => {
       `/projects/${slug}/entities/leia/images/${imageId}`,
     ).expect(200);
 
-    expect(await purgesSent(0)).toEqual([]);
+    expect(await purgesSent()).toEqual([]);
   });
 
   it("purges images the sweep deletes", async () => {
@@ -231,7 +264,16 @@ describe("Edge cache purges (integration)", () => {
       .get(ImageSweepService)
       .sweep(new Date(Date.now() + SWEEP_GRACE_MS + 60_000));
 
-    expect(await purgesSent(1)).toEqual([urlsOf(imageId)]);
+    expect(await purgesSent()).toEqual([urlsOf(imageId)]);
+  });
+
+  it("purges a public world's images when the world is deleted", async () => {
+    const slug = await world("PUBLIC");
+    const imageId = await imageIn(slug);
+
+    await send("delete", `/projects/${slug}`).expect(204);
+
+    expect(await purgesSent()).toEqual([urlsOf(imageId)]);
   });
 
   it("purges a published avatar when the profile is unpublished", async () => {
@@ -256,7 +298,7 @@ describe("Edge cache purges (integration)", () => {
       .send({ ...profile, published: false })
       .expect(200);
 
-    expect(await purgesSent(1)).toEqual([urlsOf(avatar)]);
+    expect(await purgesSent()).toEqual([urlsOf(avatar)]);
   });
 
   it("purges nothing when CLOUDFLARE_ZONE_ID and CLOUDFLARE_API_TOKEN are not set", async () => {
@@ -269,6 +311,6 @@ describe("Edge cache purges (integration)", () => {
       .send({ visibility: "PRIVATE" })
       .expect(200);
 
-    expect(await purgesSent(0)).toEqual([]);
+    expect(await purgesSent()).toEqual([]);
   });
 });
