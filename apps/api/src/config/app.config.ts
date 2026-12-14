@@ -138,6 +138,19 @@ export class AppConfig {
     };
   }
 
+  /**
+   * Key for signing project export cursors, so a client cannot write its own
+   * cursor. Required in production; development and tests use a fixed key.
+   */
+  get exportCursorSecret(): string {
+    const secret = this.configService.get<string>("EXPORT_CURSOR_SECRET");
+    if (secret) return secret;
+    if (this.isProduction) {
+      throw new Error("EXPORT_CURSOR_SECRET must be set in production.");
+    }
+    return "loreum-development-export-cursor-key";
+  }
+
   get jwt() {
     return {
       secret: this.configService.getOrThrow<string>("JWT_SECRET"),

@@ -57,6 +57,9 @@ DATABASE_LOCK_TIMEOUT_MS=10000
 # loopback. See "Client IPs" below.
 TRUST_PROXY=loopback,cloudflare
 # Optional. Turns on GET /v1/metrics for Prometheus; sent as a Bearer token.
+# Required in production. Signs project export cursors so clients cannot
+# forge them; a random string of 32 or more characters.
+EXPORT_CURSOR_SECRET=
 METRICS_TOKEN=
 # Optional. Slack- or Discord-compatible URL that receives abuse alerts.
 ALERT_WEBHOOK_URL=
@@ -139,7 +142,9 @@ are manual.
   `pnpm install`: the API has new dependencies. Rate limits now keep their counters in Redis, which
   the API already needs for its job queue. Set `TRUST_PROXY` before relying
   on per-IP limits (see "Client IPs"); the API refuses to start with the
-  old forms `true` or a hop count. `METRICS_TOKEN`
+  old forms `true` or a hop count. Set `EXPORT_CURSOR_SECRET` (any random
+  string of 32 or more characters): the API refuses to start in production
+  without it. `METRICS_TOKEN`
   and `ALERT_WEBHOOK_URL` are optional, as are `ALERT_EMAIL_TO` and the
   `SMTP_*` settings for email alerts.
 

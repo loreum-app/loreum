@@ -1,4 +1,4 @@
-import { createHash } from "crypto";
+import { createHash, createHmac, timingSafeEqual } from "crypto";
 import {
   BadRequestException,
   GoneException,
@@ -29,6 +29,8 @@ export const MAX_CONCURRENT_EXPORTS = 2;
 
 // Rows read per query while streaming.
 const ROW_BATCH = 500;
+/** How long a cursor can be used; an older one needs a full export. */
+export const CURSOR_LIFETIME_MS = 7 * 24 * 60 * 60_000;
 /** A project may have one full export (without since) in this interval. */
 export const FULL_EXPORT_INTERVAL_MS = 24 * 60 * 60_000;
 // Wall-clock limit for a whole export, including time waiting on a slow
@@ -392,7 +394,16 @@ export class ProjectExportService {
     },
     res: Response,
   ): Promise<void> {
-    const since = options.since ? parseCursor(options.since) : null;
+    // The cursor and the daily limit are checked before any snapshot work.
+    const since = options.since
+      ? this.readCursor(options.since, projectId)
+      : null;
+    if (since !== null) await this.assertHistoryReaches(projectId, since);
+    // A conditional request may end in a 304, which does not use the day's
+    // full export; it reads only the fingerprint before claiming it.
+    else if (!options.ifNoneMatch) {
+      await this.assertFullExportAllowed(projectId, res);
+    }
     if (this.callers.has(options.caller) || this.projects.has(projectId)) {
       res.setHeader("Retry-After", "30");
       throw new HttpException(
@@ -451,7 +462,7 @@ export class ProjectExportService {
     tx: Tx,
     projectId: string,
     since: bigint | null,
-    options: { ifNoneMatch?: string },
+    options: { ifNoneMatch?: string; since?: string },
     res: Response,
     deadline: number,
   ) {
@@ -493,8 +504,8 @@ export class ProjectExportService {
     await out.write(
       `{"format":${JSON.stringify(EXPORT_FORMAT)},"version":${EXPORT_VERSION}` +
         `,"exportedAt":${JSON.stringify(exportedAt.toISOString())}` +
-        `,"since":${JSON.stringify(since === null ? null : encodeCursor(since))}` +
-        `,"cursor":${JSON.stringify(encodeCursor(cursor))}` +
+        `,"since":${JSON.stringify(options.since ?? null)}` +
+        `,"cursor":${JSON.stringify(this.issueCursor(projectId, cursor))}` +
         `,"project":${JSON.stringify(project)}` +
         `,"entityFieldSchemas":${JSON.stringify(entityFieldSchemas)}` +
         `,"builtInTypeAppearances":${JSON.stringify(builtInTypeAppearances)}`,
@@ -601,38 +612,13 @@ export class ProjectExportService {
 
   /**
    * The records each incremental section must send: everything a history
-   * entry since the cursor points at, whether it still exists or not. Refuses
-   * a cursor older than the history the project keeps, since deletions
-   * recorded before that are gone.
+   * entry since the cursor points at, whether it still exists or not.
    */
   private async changedIds(
     tx: Tx,
     projectId: string,
     since: bigint,
   ): Promise<Map<string, Set<string>>> {
-    // Retention deletes the oldest entries first. While the project's
-    // creation is kept, nothing has been deleted; otherwise history from the
-    // cursor on is complete while some kept entry was written before it, by
-    // an older transaction or before transactions were recorded.
-    const creation = await tx.ledgerEntry.findFirst({
-      where: { projectId, operation: "CREATE", targetModel: "Project" },
-      select: { id: true },
-    });
-    const beforeCursor = creation
-      ? null
-      : await tx.ledgerEntry.findFirst({
-          where: {
-            projectId,
-            OR: [{ xactId: { lt: since } }, { xactId: null }],
-          },
-          select: { id: true },
-        });
-    if (!creation && !beforeCursor) {
-      throw new GoneException(
-        "This cursor is older than the history this project keeps. Run a full export (without since) and use its cursor.",
-      );
-    }
-
     const entries = await tx.ledgerEntry.findMany({
       where: { projectId, xactId: { gte: since } },
       select: {
@@ -761,6 +747,100 @@ export class ProjectExportService {
   }
 
   /**
+   * Refuses a full export while the project's daily one is used, before any
+   * snapshot work. The allowance is claimed only once the export will send a
+   * body (claimDailyFullExport), so a 304 does not use it.
+   */
+  private async assertFullExportAllowed(projectId: string, res: Response) {
+    let waitMs: number;
+    try {
+      if (!this.redis.ready) return;
+      waitMs = await this.redis.pttl(fullExportKey(projectId));
+    } catch (error) {
+      this.logger.warn(
+        `Could not check the daily full export limit, allowing it: ${(error as Error).message}`,
+      );
+      return;
+    }
+    // -2: no export today; -1 cannot happen, the key always expires.
+    if (waitMs > 0) throw fullExportRefused(res, waitMs);
+  }
+
+  /**
+   * The xmin a cursor carries, after checking it is one this server issued
+   * for this project (400 otherwise) and that it is recent enough (410).
+   */
+  private readCursor(token: string, projectId: string): bigint {
+    const invalid = new BadRequestException(
+      "since must be the cursor of an earlier export of this project.",
+    );
+    const [payload, signature, extra] = token.split(".");
+    if (!payload || !signature || extra !== undefined) throw invalid;
+    const expected = this.sign(payload);
+    const given = Buffer.from(signature, "base64url");
+    if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
+      throw invalid;
+    }
+    let body: { p?: unknown; x?: unknown; t?: unknown };
+    try {
+      body = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    } catch {
+      throw invalid;
+    }
+    if (
+      body.p !== projectId ||
+      typeof body.x !== "string" ||
+      !/^\d{1,19}$/.test(body.x) ||
+      typeof body.t !== "number"
+    ) {
+      throw invalid;
+    }
+    if (Date.now() - body.t > CURSOR_LIFETIME_MS) throw cursorTooOld();
+    return BigInt(body.x);
+  }
+
+  /** A cursor for this project at `xmin`, signed so no client can forge one. */
+  private issueCursor(projectId: string, xmin: bigint): string {
+    const payload = Buffer.from(
+      JSON.stringify({ p: projectId, x: xmin.toString(), t: Date.now() }),
+    ).toString("base64url");
+    return `${payload}.${this.sign(payload).toString("base64url")}`;
+  }
+
+  private sign(payload: string): Buffer {
+    return createHmac("sha256", this.config.exportCursorSecret)
+      .update(payload)
+      .digest();
+  }
+
+  /**
+   * Refuses a cursor that reaches past the history the project keeps:
+   * deletions recorded before it are gone.
+   */
+  private async assertHistoryReaches(projectId: string, since: bigint) {
+    // Retention deletes the oldest entries first. While the project's
+    // creation is kept, nothing has been deleted; otherwise history from the
+    // cursor on is complete while some kept entry was written before it, by
+    // an older transaction or before transactions were recorded.
+    const creation = await this.prisma.ledgerEntry.findFirst({
+      where: { projectId, operation: "CREATE", targetModel: "Project" },
+      select: { id: true },
+    });
+    const beforeCursor = creation
+      ? null
+      : await this.prisma.ledgerEntry.findFirst({
+          where: {
+            projectId,
+            OR: [{ xactId: { lt: since } }, { xactId: null }],
+          },
+          select: { id: true },
+        });
+    if (!creation && !beforeCursor) {
+      throw cursorTooOld();
+    }
+  }
+
+  /**
    * Counts a full export against its project's one-a-day allowance, or
    * refuses it with 429 and the seconds until the next one is allowed. Called
    * only for a full export that will send a body, so a 304 does not count.
@@ -768,7 +848,7 @@ export class ProjectExportService {
    * answer, the export is allowed, as rate limits are.
    */
   private async claimDailyFullExport(projectId: string, res: Response) {
-    const key = `export:full:${projectId}`;
+    const key = fullExportKey(projectId);
     let claimed: boolean;
     let waitMs: number;
     try {
@@ -789,14 +869,7 @@ export class ProjectExportService {
       );
       return;
     }
-    res.setHeader(
-      "Retry-After",
-      String(Math.max(1, Math.ceil(Math.max(waitMs, 0) / 1000))),
-    );
-    throw new HttpException(
-      "One full export of a project is allowed per day. Pass the cursor from your last export as since to get what changed; incremental exports are not limited this way.",
-      HttpStatus.TOO_MANY_REQUESTS,
-    );
+    throw fullExportRefused(res, waitMs);
   }
 
   /**
@@ -940,30 +1013,23 @@ class JsonWriter {
   }
 }
 
-/**
- * An export's cursor, opaque to clients: the oldest transaction still running
- * when the export read its snapshot.
- */
-export function encodeCursor(xmin: bigint): string {
-  return Buffer.from(JSON.stringify({ xmin: xmin.toString() })).toString(
-    "base64url",
+function fullExportKey(projectId: string): string {
+  return `export:full:${projectId}`;
+}
+
+function fullExportRefused(res: Response, waitMs: number): HttpException {
+  res.setHeader(
+    "Retry-After",
+    String(Math.max(1, Math.ceil(Math.max(waitMs, 0) / 1000))),
+  );
+  return new HttpException(
+    "One full export of a project is allowed per day. Pass the cursor from your last export as since to get what changed; incremental exports are not limited this way.",
+    HttpStatus.TOO_MANY_REQUESTS,
   );
 }
 
-function parseCursor(cursor: string): bigint {
-  const invalid = new BadRequestException(
-    "since must be the cursor of an earlier export of this project.",
+function cursorTooOld(): GoneException {
+  return new GoneException(
+    "This cursor is too old to export changes from. Run a full export (without since) and use its cursor; full exports are limited to one a day.",
   );
-  let xmin: unknown;
-  try {
-    xmin = (
-      JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as {
-        xmin?: unknown;
-      }
-    ).xmin;
-  } catch {
-    throw invalid;
-  }
-  if (typeof xmin !== "string" || !/^\d{1,19}$/.test(xmin)) throw invalid;
-  return BigInt(xmin);
 }

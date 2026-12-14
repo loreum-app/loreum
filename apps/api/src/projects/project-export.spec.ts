@@ -602,24 +602,73 @@ describe("Project export (integration)", () => {
       }
     });
 
+    const TOO_OLD =
+      "This cursor is too old to export changes from. Run a full export (without since) and use its cursor; full exports are limited to one a day.";
+    const NOT_A_CURSOR =
+      "since must be the cursor of an earlier export of this project.";
+
     it("refuses a cursor older than the history the project keeps", async () => {
-      await prisma.ledgerEntry.deleteMany({
-        where: { projectId, targetModel: "Project", operation: "CREATE" },
+      const full = await exportOf("yavin-world").expect(200);
+      // As after retention: the project's creation and everything written
+      // before the cursor have been deleted.
+      await prisma.ledgerEntry.deleteMany({ where: { projectId } });
+      await send("post", entities, {
+        type: "CHARACTER",
+        name: "Wedge",
+      }).expect(201);
+      await prisma.ledgerEntry.updateMany({
+        where: { projectId },
+        data: { xactId: BigInt("9000000000000000000") },
       });
-      await send("post", entities, { type: "CHARACTER", name: "Wedge" }).expect(
-        201,
-      );
-      const old = Buffer.from(JSON.stringify({ xmin: "1" })).toString(
+
+      const res = await exportOf("yavin-world")
+        .query({ since: full.body.cursor })
+        .expect(410);
+
+      expect(res.body.message).toBe(TOO_OLD);
+    });
+
+    it("refuses a cursor issued more than a week ago", async () => {
+      const full = await exportOf("yavin-world").expect(200);
+      vi.useFakeTimers({
+        now: Date.now() + 8 * 24 * 60 * 60_000,
+        toFake: ["Date"],
+      });
+      try {
+        const res = await exportOf("yavin-world")
+          .query({ since: full.body.cursor })
+          .expect(410);
+
+        expect(res.body.message).toBe(TOO_OLD);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("refuses a cursor whose contents were edited", async () => {
+      const full = await exportOf("yavin-world").expect(200);
+      const [payload, signature] = (full.body.cursor as string).split(".");
+      const body = JSON.parse(Buffer.from(payload!, "base64url").toString());
+      const edited = Buffer.from(JSON.stringify({ ...body, x: "1" })).toString(
         "base64url",
       );
 
-      const res = await exportOf(`yavin-world`)
-        .query({ since: old })
-        .expect(410);
+      const res = await exportOf("yavin-world")
+        .query({ since: `${edited}.${signature}` })
+        .expect(400);
 
-      expect(res.body.message).toBe(
-        "This cursor is older than the history this project keeps. Run a full export (without since) and use its cursor.",
-      );
+      expect(res.body.message).toBe(NOT_A_CURSOR);
+    });
+
+    it("refuses another project's cursor", async () => {
+      await createProject(owner, "Hoth World");
+      const other = await exportOf("hoth-world").expect(200);
+
+      const res = await exportOf("yavin-world")
+        .query({ since: other.body.cursor })
+        .expect(400);
+
+      expect(res.body.message).toBe(NOT_A_CURSOR);
     });
 
     it("refuses a since value that is not an export cursor", async () => {
