@@ -195,6 +195,7 @@ describe("Galaxy payload (integration)", () => {
         timelineBeforeZeroPrefix: null,
         timelineBeforeZeroSuffix: " BBY",
         timelineZeroSide: "before",
+        mapRange: null,
       },
       range: { start: -41, end: 10 },
       entities: [
@@ -392,7 +393,18 @@ describe("Galaxy payload (integration)", () => {
       timelineBeforeZeroPrefix: null,
       timelineBeforeZeroSuffix: " BBY",
       timelineZeroSide: "before",
+      mapRange: null,
     });
+  });
+
+  it("gives the range the owner set for the map to open at", async () => {
+    await call("put", "/timeline-config", {
+      mapRange: { start: -20, end: 5 },
+    }).expect(200);
+
+    const body = await galaxy();
+
+    expect(body.calendar.mapRange).toEqual({ start: -20, end: 5 });
   });
 
   it("returns a null range for a world with nothing on its timeline", async () => {
@@ -427,6 +439,7 @@ describe("Galaxy payload (integration)", () => {
         timelineBeforeZeroPrefix: null,
         timelineBeforeZeroSuffix: null,
         timelineZeroSide: "after",
+        mapRange: null,
       },
       range: null,
       entities: [
@@ -690,6 +703,7 @@ describe("GET /worlds/:slug/galaxy", () => {
         timelineBeforeZeroPrefix: null,
         timelineBeforeZeroSuffix: " BBY",
         timelineZeroSide: "before",
+        mapRange: null,
       },
       range: { start: -41, end: 10 },
       entities: [

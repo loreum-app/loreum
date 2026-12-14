@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, type CSSProperties } from "react";
-import { Pause, Play, StepBack, StepForward } from "lucide-react";
+import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
+import { Pause, Play, StepBack, StepForward, ZoomIn } from "lucide-react";
+import { Input } from "@loreum/ui/input";
+import { Label } from "@loreum/ui/label";
 import { Button } from "@loreum/ui/button";
 import { Slider } from "@loreum/ui/slider";
 import type { GalaxyModel } from "@/lib/galaxy/model";
@@ -20,6 +22,11 @@ export interface GalaxyTimelineProps {
   dispatch: (action: GalaxyAction) => void;
   /** The phone's bar under the header: the readout above a full-width track, band names hidden. */
   compact: boolean;
+  /**
+   * Zooms the slider to a range of the timeline, or back to all of it
+   * (null). Without it the slider has no range controls.
+   */
+  onViewRange?: (range: { start: number; end: number } | null) => void;
 }
 
 /**
@@ -72,9 +79,12 @@ export function GalaxyTimeline({
   state,
   dispatch,
   compact,
+  onViewRange,
 }: GalaxyTimelineProps) {
   const { year, playing } = state;
-  const { range } = model;
+  const { range, fullRange } = model;
+  const [rangeOpen, setRangeOpen] = useState(false);
+  const zoomButton = useRef<HTMLButtonElement>(null);
   const { calendar, eras, events } = model.payload;
   const steps = galaxySteps(model);
   usePlayLoop(playing, dispatch);
@@ -85,6 +95,15 @@ export function GalaxyTimeline({
   const shownEras = range
     ? eras.filter((e) => e.end > range.start && e.start < range.end)
     : [];
+  // Events outside a zoomed range fall off the ends rather than piling up
+  // at them.
+  const shownEvents = range
+    ? events.filter((e) => e.start >= range.start && e.start <= range.end)
+    : [];
+  const zoomed =
+    range !== null &&
+    fullRange !== null &&
+    (range.start !== fullRange.start || range.end !== fullRange.end);
 
   const iconButton = "size-9 pointer-coarse:size-11";
   const controls = (
@@ -119,6 +138,38 @@ export function GalaxyTimeline({
       >
         <StepForward />
       </Button>
+      {onViewRange && (
+        <Button
+          ref={zoomButton}
+          variant={zoomed ? "secondary" : "ghost"}
+          size="icon"
+          className={iconButton}
+          aria-label="Time range"
+          aria-expanded={rangeOpen}
+          disabled={range === null}
+          onClick={() => setRangeOpen((open) => !open)}
+        >
+          <ZoomIn />
+        </Button>
+      )}
+      {onViewRange && (
+        // Always there, so the controls don't shift; it does nothing until
+        // the slider is zoomed.
+        <Button
+          variant="ghost"
+          size="sm"
+          className="pointer-coarse:h-11"
+          disabled={!zoomed}
+          onClick={() => {
+            onViewRange(null);
+            // The button disables itself, so focus goes to the zoom button
+            // rather than the page.
+            zoomButton.current?.focus();
+          }}
+        >
+          Show all
+        </Button>
+      )}
     </div>
   );
 
@@ -160,7 +211,7 @@ export function GalaxyTimeline({
         className="pointer-events-none absolute inset-x-1.5 top-0.5 h-2.5"
       >
         {range &&
-          events.map((event) => {
+          shownEvents.map((event) => {
             const critical = event.significance === "critical";
             return (
               <span
@@ -252,6 +303,11 @@ export function GalaxyTimeline({
     </ul>
   );
 
+  const rangeForm =
+    onViewRange && rangeOpen && range ? (
+      <RangeForm range={range} calendar={calendar} onZoom={onViewRange} />
+    ) : null;
+
   if (compact) {
     return (
       <section aria-label="Timeline" className="px-2.5 py-1">
@@ -260,6 +316,7 @@ export function GalaxyTimeline({
           {controls}
           {track}
         </div>
+        {rangeForm}
         {eventList}
       </section>
     );
@@ -273,8 +330,84 @@ export function GalaxyTimeline({
       {readout}
       <div className="min-w-0 flex-1">
         {track}
+        {rangeForm}
         {eventList}
       </div>
     </section>
+  );
+}
+
+/**
+ * From and To for the slider's range in the world's timeline positions, with
+ * the range as typed read back in the world's calendar.
+ */
+function RangeForm({
+  range,
+  calendar,
+  onZoom,
+}: {
+  range: { start: number; end: number };
+  calendar: GalaxyModel["payload"]["calendar"];
+  onZoom: (range: { start: number; end: number }) => void;
+}) {
+  const id = useId();
+  const [from, setFrom] = useState(String(range.start));
+  const [to, setTo] = useState(String(range.end));
+  // The fields follow the range shown after a zoom or Show all, without
+  // remounting the form, so focus stays where it was.
+  const [shownRange, setShownRange] = useState(range);
+  if (shownRange.start !== range.start || shownRange.end !== range.end) {
+    setShownRange(range);
+    setFrom(String(range.start));
+    setTo(String(range.end));
+  }
+  const start = parseFloat(from);
+  const end = parseFloat(to);
+  const valid = Number.isFinite(start) && Number.isFinite(end) && start < end;
+
+  return (
+    <form
+      aria-label="Time range"
+      className="flex flex-wrap items-end gap-2 py-1.5 text-xs"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (valid) onZoom({ start, end });
+      }}
+    >
+      <div className="space-y-0.5">
+        <Label htmlFor={`${id}-from`} className="text-xs">
+          From
+        </Label>
+        <Input
+          id={`${id}-from`}
+          type="number"
+          step="any"
+          value={from}
+          onChange={(e) => setFrom(e.target.value)}
+          className="h-7 w-24 text-xs"
+        />
+      </div>
+      <div className="space-y-0.5">
+        <Label htmlFor={`${id}-to`} className="text-xs">
+          To
+        </Label>
+        <Input
+          id={`${id}-to`}
+          type="number"
+          step="any"
+          value={to}
+          onChange={(e) => setTo(e.target.value)}
+          className="h-7 w-24 text-xs"
+        />
+      </div>
+      <Button type="submit" size="sm" variant="outline" disabled={!valid}>
+        Zoom to range
+      </Button>
+      {valid && (
+        <span className="pb-1 text-muted-foreground">
+          {formatEraBound(start, calendar)} to {formatEraBound(end, calendar)}
+        </span>
+      )}
+    </form>
   );
 }

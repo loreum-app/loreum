@@ -1,4 +1,11 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+  onTestFinished,
+} from "vitest";
 import request from "supertest";
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
@@ -202,6 +209,8 @@ describe("Public wiki story cutoff (integration)", () => {
       timelineStart: 0,
       timelineEnd: 100,
       publicUntil: { date: "0020-01-01" },
+      // The map's opening range runs past the cutoff.
+      mapRange: { start: 5, end: 77.125 },
     }).expect(200);
   });
 
@@ -242,6 +251,7 @@ describe("Public wiki story cutoff (integration)", () => {
       "Sidious",
       "sidious",
       "0030-05-05",
+      "77.125",
     ];
     const leaks: string[] = [];
     for (const path of publicPaths()) {
@@ -346,11 +356,33 @@ describe("Public wiki story cutoff (integration)", () => {
         galaxy.body.calendar.timelineStart,
         galaxy.body.calendar.timelineEnd,
         galaxy.body.range,
+        galaxy.body.calendar.mapRange,
       ],
     }).toEqual({
       overview: [0, 20],
-      galaxy: [0, 20, { start: 0, end: 20 }],
+      galaxy: [0, 20, { start: 0, end: 20 }, { start: 5, end: 20 }],
     });
+  });
+
+  it("leaves the map's opening range off the public map when it starts after the cutoff", async () => {
+    await call("put", "/timeline-config", {
+      mapRange: { start: 30, end: 77.125 },
+    }).expect(200);
+    onTestFinished(async () => {
+      await call("put", "/timeline-config", {
+        mapRange: { start: 5, end: 77.125 },
+      }).expect(200);
+    });
+
+    const [publicMap, workspaceMap] = await Promise.all([
+      wiki("/galaxy").expect(200),
+      call("get", "/galaxy").expect(200),
+    ]);
+
+    expect([
+      publicMap.body.calendar.mapRange,
+      workspaceMap.body.calendar.mapRange,
+    ]).toEqual([null, { start: 30, end: 77.125 }]);
   });
 
   it("orders entities by the names they go by at the cutoff", async () => {

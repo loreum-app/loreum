@@ -28,6 +28,12 @@ export interface TimelineConfig {
    */
   publicUntilDate?: string | null;
   publicUntilValue?: number | null;
+  /**
+   * The range the relationship map's time slider opens at, in timeline
+   * positions; both null or absent open it at the whole timeline.
+   */
+  mapRangeStart?: number | null;
+  mapRangeEnd?: number | null;
   timelineStart: number | null;
   timelineEnd: number | null;
   timelineLabelPrefix: string | null;

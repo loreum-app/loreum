@@ -296,6 +296,12 @@ const phases: RoadmapPhase[] = [
         status: "done",
       },
       {
+        title: "Relationship map time range",
+        description:
+          "Zoom the relationship map's timeline to a range of years, with a default range each world's owner can set, and a map that fills the wiki page.",
+        status: "done",
+      },
+      {
         title: "Relationship map refinements",
         description:
           "A design pass on the 3D relationship map to make it easier to read and navigate.",

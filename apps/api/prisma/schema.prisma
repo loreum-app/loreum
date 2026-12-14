@@ -215,6 +215,11 @@ model Project {
   /// the worlds directory can count and sort by the public number. Refreshed
   /// after every committed change to the world.
   hiddenRecordCount        Int     @default(0)
+  /// The range the relationship map's time slider opens at, in the
+  /// timeline's positions (era years, or a custom calendar's values). Both
+  /// null open it at the whole timeline. A reader's own choice overrides it.
+  mapRangeStart            Float?
+  mapRangeEnd              Float?
 
   creditKind WorldCreditKind @default(NONE)
   /// Set only when creditKind is CUSTOM.

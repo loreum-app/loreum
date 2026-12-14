@@ -28,6 +28,7 @@ import {
   statusPosition,
 } from "../entities/entity-statuses";
 import { visiblePronouns } from "../entities/pronouns";
+import { storedMapRange } from "../projects/projects.service";
 import {
   relationshipCore,
   relationshipCoreSelect,
@@ -63,7 +64,6 @@ function significanceOf(eventId: string, stored: string): Significance {
   return found;
 }
 
-/** The smallest span holding every position, widened by 1 each way when it is a point. */
 /** A range that ends no later than `end`, when there is one. */
 function clampedRange(
   range: GalaxyPayload["range"],
@@ -76,10 +76,25 @@ function clampedRange(
   };
 }
 
+/**
+ * The owner's opening range for the map, ending no later than the wiki's
+ * cutoff so the public slider doesn't show how far the story runs. A range
+ * that starts after the cutoff is left out.
+ */
+function mapRangeUpTo(
+  range: { start: number; end: number } | null,
+  cutoff: number | null,
+): { start: number; end: number } | null {
+  if (!range || cutoff === null) return range;
+  if (range.start >= cutoff) return null;
+  return { start: range.start, end: Math.min(range.end, cutoff) };
+}
+
 function sortedByName<E extends { name: string }>(entities: E[]): E[] {
   return [...entities].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** The smallest span holding every position, widened by 1 each way when it is a point. */
 function rangeOf(positions: readonly number[]): GalaxyPayload["range"] {
   const [first, ...rest] = positions;
   if (first === undefined) return null;
@@ -326,6 +341,7 @@ export class GalaxyService {
         timelineBeforeZeroPrefix: project.timelineBeforeZeroPrefix,
         timelineBeforeZeroSuffix: project.timelineBeforeZeroSuffix,
         timelineZeroSide: zeroSide(project.timelineZeroSide),
+        mapRange: mapRangeUpTo(storedMapRange(project), cutoff?.at ?? null),
       },
       range: clampedRange(rangeOf(positions), cutoff?.at ?? null),
       // By the name each entity goes by at the cutoff, on a public map.

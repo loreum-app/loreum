@@ -173,33 +173,21 @@ beforeEach(() => {
 });
 
 describe("Wiki relationships page", () => {
-  it("renders the relationship list in the HTML in both views, for search engines and readers without WebGL", async () => {
-    for (const address of [
-      "/worlds/star-wars/relationships",
-      "/worlds/star-wars/relationships?view=list",
-    ]) {
-      window.history.replaceState(null, "", address);
-      const html = document.createElement("div");
-      html.innerHTML = renderToString(await page());
-      // Labels refer to headings by id, which needs the document.
-      document.body.append(html);
+  it("renders the map alone on the server, with no list below it", async () => {
+    const html = document.createElement("div");
+    html.innerHTML = renderToString(await page());
+    document.body.append(html);
+    onTestFinished(() => html.remove());
 
-      const mapLoading = within(html).getByRole("status");
-      const list = within(html).getByRole("region", {
-        name: "Relationship list",
-      });
-      expect(mapLoading).toHaveTextContent("Loading the relationship map");
-      // The list follows the full-screen map.
-      expect(
-        mapLoading.compareDocumentPosition(list) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
-      expect(listSections(html)).toEqual(expectedSections);
-      html.remove();
-    }
+    expect(within(html).getByRole("status")).toHaveTextContent(
+      "Loading the relationship map",
+    );
+    expect(
+      within(html).queryByRole("region", { name: "Relationship list" }),
+    ).not.toBeInTheDocument();
   });
 
-  it("opens on the map with the list after it", async () => {
+  it("fills the window with the map and leaves the list to the List switch", async () => {
     const { container } = render(await page());
 
     expect(await scene()).toBeInTheDocument();
@@ -207,62 +195,23 @@ describe("Wiki relationships page", () => {
       "aria-pressed",
       "true",
     );
-    expect(listSections(container)).toEqual(expectedSections);
-  });
-
-  it("keeps the list after the map in the accessibility tree, as the map's accessible alternative", async () => {
-    // As with the map alone on screen: every observed element is out of view.
-    vi.stubGlobal(
-      "IntersectionObserver",
-      class {
-        constructor(private callback: IntersectionObserverCallback) {}
-        observe(target: Element) {
-          this.callback(
-            [{ target, isIntersecting: false } as IntersectionObserverEntry],
-            this as unknown as IntersectionObserver,
-          );
-        }
-        unobserve() {}
-        disconnect() {}
-      },
-    );
-    onTestFinished(() => {
-      vi.unstubAllGlobals();
-    });
-    render(await page());
-    await scene();
-    const list = screen.getByRole("region", { name: "Relationship list" });
-
-    // The query skips anything hidden from assistive technology.
     expect(
-      within(list)
-        .getAllByRole("link")
-        .map((link) => link.textContent),
-    ).toEqual([
-      "Star Wars",
-      "Anakin Skywalker",
-      "Luke Skywalker",
-      "Obi-Wan Kenobi",
-      "Anakin Skywalker",
-    ]);
-    // jsdom doesn't apply content-visibility, so the hiding styles are
-    // checked on the list and everything around it.
-    const hiders: string[] = [];
-    for (
-      let element: HTMLElement | null = within(list).getAllByRole("link")[1]!;
-      element !== null;
-      element = element.parentElement
-    ) {
-      const styles = `${element.className} ${element.getAttribute("style") ?? ""}`;
-      if (
-        element.hidden ||
-        element.getAttribute("aria-hidden") === "true" ||
-        /content-visibility:\s*hidden/.test(styles)
-      ) {
-        hiders.push(element.tagName);
-      }
-    }
-    expect(hiders).toEqual([]);
+      screen.queryByRole("region", { name: "Relationship list" }),
+    ).not.toBeInTheDocument();
+    // No article for the wiki menu bar to take sections from in map view.
+    expect(container.querySelector("[data-wiki-article]")).toBeNull();
+    // The map's box is the window below the bars, and nothing scrolls past it.
+    const frame = screen
+      .getByTestId("galaxy-scene")
+      .closest("[class*='100svh']");
+    expect(frame?.className).toContain("overflow-hidden");
+
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+
+    expect(
+      screen.getByRole("region", { name: "Relationship list" }),
+    ).toBeInTheDocument();
+    expect(listSections(container)).toEqual(expectedSections);
   });
 
   it("shows the list alone when the address asks for it", async () => {

@@ -196,6 +196,9 @@ are manual.
   generate a random value (for example `openssl rand -hex 32`), set it in
   both `apps/api/.env` and `apps/web/.env`, and restart both apps. Check
   that `WEB_URL` in the API's environment reaches the web app.
+  Migration `20261217000000_map_range` adds nullable `mapRangeStart` and
+  `mapRangeEnd` columns to `projects` for the relationship map's default
+  range. No backfill.
 - **0.9.0:** This note covers every 0.9.0 migration. The relationship
   migrations move organization members into relationships and drop the old
   table, the theme migration adds the project theme, and the last migration

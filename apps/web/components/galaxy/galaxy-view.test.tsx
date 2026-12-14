@@ -179,6 +179,12 @@ class FakeWorker {
 const storySlider = () => screen.getByLabelText("Story year");
 const findStorySlider = () => screen.findByLabelText("Story year");
 
+const tickNames = () =>
+  Array.from(
+    document.querySelectorAll<HTMLElement>("[data-event-tick]"),
+    (tick) => tick.dataset.eventTick,
+  );
+
 const LEGEND_ITEMS = [
   "Character",
   "Location",
@@ -222,6 +228,61 @@ describe("GalaxyView", () => {
     expect(screen.getByText("The list")).toBeInTheDocument();
     expect(screen.getByRole("note")).toHaveTextContent(LOST_MAP_NOTE);
     expect(screen.queryByTestId("galaxy-scene")).not.toBeInTheDocument();
+  });
+
+  it("opens the time slider at the owner's default range", async () => {
+    const payload = galaxyFixture();
+    payload.calendar = {
+      ...payload.calendar,
+      mapRange: { start: -20, end: 0 },
+    };
+    render(<GalaxyView {...props} payload={payload} />);
+    await findStorySlider();
+    expect(tickNames()).toEqual(["Birth of the twins", "Battle of Yavin"]);
+  });
+
+  it("opens the time slider at the reader's own choice over the owner's default", async () => {
+    window.localStorage.setItem("loreum:map-range:star-wars", '"all"');
+    const payload = galaxyFixture();
+    payload.calendar = {
+      ...payload.calendar,
+      mapRange: { start: -20, end: 0 },
+    };
+    render(<GalaxyView {...props} payload={payload} />);
+    await findStorySlider();
+    expect(tickNames()).toEqual([
+      "Birth of the twins",
+      "Battle of Yavin",
+      "Battle of Endor",
+    ]);
+  });
+
+  it("remembers the reader's zoom and Show all for the world in this browser", async () => {
+    render(<GalaxyView {...props} />);
+    await findStorySlider();
+
+    fireEvent.click(screen.getByRole("button", { name: "Time range" }));
+    fireEvent.change(screen.getByLabelText("From"), {
+      target: { value: "-46" },
+    });
+    fireEvent.change(screen.getByLabelText("To"), {
+      target: { value: "-10" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Zoom to range" }));
+    expect(tickNames()).toEqual(["Birth of the twins"]);
+    expect(window.localStorage.getItem("loreum:map-range:star-wars")).toBe(
+      '{"start":-46,"end":-10}',
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    expect(tickNames()).toEqual([
+      "Birth of the twins",
+      "Battle of Yavin",
+      "Battle of Endor",
+    ]);
+    expect(window.localStorage.getItem("loreum:map-range:star-wars")).toBe(
+      '"all"',
+    );
   });
 
   it("opens on the entity and year named in the address", async () => {
