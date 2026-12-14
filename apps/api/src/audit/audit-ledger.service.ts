@@ -106,6 +106,12 @@ export interface LedgerRecordInput {
 export interface LedgerWriter {
   readonly enabled: boolean;
   /**
+   * Marks a project's own row as changed in this transaction, so its
+   * visibility is compared before commit (see projectsMadePrivate). record
+   * calls it for Project entries; undo calls it when it reverses one.
+   */
+  projectChanged(projectId: string): void;
+  /**
    * Locks the record until the transaction ends, then snapshots it. Call it
    * before reading anything the write depends on, so a concurrent undo of the
    * same record runs either entirely before or entirely after this write.
@@ -225,13 +231,14 @@ export class AuditLedgerService {
 
     return this.retryConflicts(async () => {
       const touchedProjects = new Set<string>();
+      const changedProjects = new Set<string>();
       let madePrivate: string[] = [];
       const result = await this.prisma.$transaction(async (tx) => {
         const done = await work(
           tx,
-          this.writer(tx, audit, touchedProjects, null),
+          this.writer(tx, audit, touchedProjects, changedProjects, null),
         );
-        madePrivate = await projectsMadePrivate(tx);
+        madePrivate = await projectsMadePrivate(tx, changedProjects);
         return done;
       }, TRANSACTION_OPTIONS);
       for (const projectId of touchedProjects) this.schedulePrune(projectId);
@@ -291,6 +298,7 @@ export class AuditLedgerService {
     const deadline = Date.now() + this.batchLockWaitMs;
     for (let attempt = 0; ; attempt++) {
       const touchedProjects = new Set<string>();
+      const changedProjects = new Set<string>();
       let madePrivate: string[] = [];
       const operation: BatchOperation = {
         id: undefined,
@@ -302,10 +310,16 @@ export class AuditLedgerService {
           if (lockRenames && !(await tryLockRenames(tx, projectId))) {
             throw new RenameLockBusy();
           }
-          const ledger = this.writer(tx, audit, touchedProjects, operation);
+          const ledger = this.writer(
+            tx,
+            audit,
+            touchedProjects,
+            changedProjects,
+            operation,
+          );
           const done = await this.batches.run({ tx, ledger }, work);
           await this.assertFitsHistory(tx, projectId, operation.entries);
-          madePrivate = await projectsMadePrivate(tx);
+          madePrivate = await projectsMadePrivate(tx, changedProjects);
           return done;
         }, BATCH_TRANSACTION_OPTIONS);
         for (const touched of touchedProjects) this.schedulePrune(touched);
@@ -390,6 +404,7 @@ export class AuditLedgerService {
     tx: Tx,
     audit: AuditContext | undefined,
     touchedProjects: Set<string>,
+    changedProjects: Set<string>,
     batch: BatchOperation | null,
   ): LedgerWriter {
     // Names of records locked for update, so a write that renames one can
@@ -402,6 +417,9 @@ export class AuditLedgerService {
 
     const ledger: LedgerWriter = {
       enabled: audit !== undefined,
+      projectChanged: (projectId) => {
+        changedProjects.add(projectId);
+      },
       capture: async (projectId, model, targetId, purpose, options) => {
         const ref = { projectId, model, targetId };
         const newName = isRenameableModel(model) ? options?.newName : undefined;
@@ -457,6 +475,7 @@ export class AuditLedgerService {
           );
           recordedEntries.set(`${input.model}:${input.targetId}`, id);
           touchedProjects.add(input.projectId);
+          if (input.model === "Project") changedProjects.add(input.projectId);
           if (batch) batch.entries += 1;
           const opens = batch
             ? batch.id === undefined
@@ -734,7 +753,7 @@ export class AuditLedgerService {
    */
   async undo(projectId: string, entryId: string, actor: AuditContext) {
     const retained = await this.retainedFilter(projectId);
-    return this.transact(actor, async (tx) => {
+    return this.transact(actor, async (tx, ledger) => {
       const found = await tx.ledgerEntry.findFirst({
         where: {
           id: entryId,
@@ -805,6 +824,9 @@ export class AuditLedgerService {
       }
 
       await lockRestoredMemberships(tx, projectId, [...group, entry]);
+      if ([entry, ...group].some((e) => e.targetModel === "Project")) {
+        ledger.projectChanged(projectId);
+      }
       for (const member of group) await reverseEntry(tx, member, actor);
       return reverseEntry(tx, entry, actor);
     });
@@ -945,12 +967,18 @@ export interface ProjectMadePrivate {
  * transaction id each entry records) hold each project's view before the
  * first of them; the row holds the visibility it is about to commit.
  */
-async function projectsMadePrivate(tx: Tx): Promise<string[]> {
+async function projectsMadePrivate(
+  tx: Tx,
+  changedProjects: Set<string>,
+): Promise<string[]> {
+  if (changedProjects.size === 0) return [];
+  // Filtered by project first, so the (projectId, xactId) index serves it.
   const entries = await tx.$queryRaw<
     { targetId: string; beforeData: unknown }[]
   >`SELECT "targetId", "beforeData" FROM ledger_entries
-     WHERE "targetModel" = 'Project'
+     WHERE "projectId" = ANY(${[...changedProjects]})
        AND "xactId" = pg_current_xact_id()::text::bigint
+       AND "targetModel" = 'Project'
      ORDER BY sequence`;
   const before = new Map<string, unknown>();
   for (const { targetId, beforeData } of entries) {
