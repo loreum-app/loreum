@@ -22,18 +22,22 @@ export const LADDER_TRY_STARTS_MS: readonly number[] = [
 ];
 
 /**
- * How long a job given up on stays in its queue's failed set, the dead-letter
- * queue: long enough to notice and look into it. Kept by age, not count, so a
- * burst of failures does not push older ones out before anyone sees them,
- * and loreum_queue_failed_jobs counts every one.
+ * Which jobs given up on stay in a queue's failed set, the dead-letter queue:
+ * those from the last 30 days, long enough to notice and look into them, up
+ * to 10,000, so a burst of failures cannot grow Redis without limit.
+ * QueueMetrics alerts well before the count is reached, so nothing is
+ * dropped unseen.
  */
-export const FAILED_JOB_RETENTION_SECONDS = 30 * 24 * 60 * 60;
+export const FAILED_JOB_RETENTION = {
+  age: 30 * 24 * 60 * 60,
+  count: 10_000,
+} as const;
 
 /** The options a laddered job is queued with: one attempt per rung. */
 export const LADDER_JOB_OPTIONS = {
   attempts: LADDER_TRY_STARTS_MS.length,
   backoff: { type: LADDER_BACKOFF },
-  removeOnFail: { age: FAILED_JOB_RETENTION_SECONDS },
+  removeOnFail: FAILED_JOB_RETENTION,
 } satisfies JobsOptions;
 
 /** What `nextTryAt` reads of a job while it runs. */

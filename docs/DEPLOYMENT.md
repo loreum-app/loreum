@@ -489,7 +489,7 @@ its body. An abuse alert is queued: the request that crossed a limit only
 adds a `send-email` job to the `notifications` queue, and the queue's worker,
 which runs inside each API process, sends it. A failed send is tried again 5
 minutes, 20 minutes, 1 hour, 2 hours, and 4 hours after the first try; a job
-that fails every try stays in the queue's failed set for 30 days, its last error is
+that fails every try stays in the queue's failed set for 30 days (up to 10,000 per queue; an alert goes out when a queue holds 1,000), its last error is
 logged, and `loreum_queue_failed_jobs` in `/v1/metrics` counts it. The Redis
 outage alert cannot use a queue kept in Redis, so the API process sends it
 directly, in the background, with a 10-second timeout. At most 24 alert
