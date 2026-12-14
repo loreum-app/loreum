@@ -184,6 +184,39 @@ describe("Edge cache purges (integration)", () => {
     expect(await purgesQueued(1)).toEqual([urlsOf(imageId)]);
   });
 
+  it("purges a world's images when making it public is undone", async () => {
+    const slug = await world("PRIVATE");
+    const imageId = await imageIn(slug);
+    await send("patch", `/projects/${slug}`)
+      .send({ visibility: "PUBLIC" })
+      .expect(200);
+    const madePublic = await prisma.ledgerEntry.findFirstOrThrow({
+      where: { targetModel: "Project", operation: "UPDATE" },
+      orderBy: { createdAt: "desc" },
+    });
+
+    await send(
+      "post",
+      `/projects/${slug}/history/${madePublic.id}/undo`,
+    ).expect(200);
+
+    expect(
+      (await prisma.project.findUniqueOrThrow({ where: { slug } })).visibility,
+    ).toBe("PRIVATE");
+    expect(await purgesQueued(1)).toEqual([urlsOf(imageId)]);
+  });
+
+  it("purges nothing when a private world is made public", async () => {
+    const slug = await world("PRIVATE");
+    await imageIn(slug);
+
+    await send("patch", `/projects/${slug}`)
+      .send({ visibility: "PUBLIC" })
+      .expect(200);
+
+    expect(await purgesQueued(0)).toEqual([]);
+  });
+
   it("purges an image removed from a gallery in a public world", async () => {
     const slug = await world("PUBLIC");
     const imageId = await inGallery(slug);

@@ -294,22 +294,9 @@ export class ProjectsService {
         return updated;
       },
     );
-    // The world's images may be cached at the edge as public; a private
-    // world's images must not be served from there any more.
-    if (project.visibility !== "PRIVATE" && updated.visibility === "PRIVATE") {
-      await this.purgeImagesOf(project.id);
-    }
+    // A change to private is announced by the ledger after commit (see
+    // AuditLedgerService), which also covers undo.
     return updated;
-  }
-
-  private async purgeImagesOf(projectId: string) {
-    const images = await this.prisma.image.findMany({
-      where: { projectId },
-      select: { id: true },
-    });
-    this.events.emit(PURGE_IMAGE_CACHE_EVENT, {
-      imageIds: images.map((image) => image.id),
-    } satisfies PurgeImageCache);
   }
 
   /**
