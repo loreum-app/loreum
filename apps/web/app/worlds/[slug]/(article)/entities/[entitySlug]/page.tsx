@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { referenceWords } from "@/lib/article-outline";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import type {
@@ -69,8 +70,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug, entitySlug } = decodeRouteParams(await params);
   const [world, entity] = await load(slug, entitySlug);
   if (!world || !entity) return {};
-  const description =
-    entity.summary ?? `${entity.name}, from the ${world.name} wiki.`;
+  const description = entity.summary
+    ? referenceWords(entity.summary)
+    : `${entity.name}, from the ${world.name} wiki.`;
   return {
     title: entity.name,
     description,
@@ -163,7 +165,7 @@ function RelationshipRow({
         </p>
         {row.description && (
           <p className="truncate text-xs text-muted-foreground">
-            {row.description}
+            {referenceWords(row.description)}
           </p>
         )}
       </div>
@@ -338,7 +340,11 @@ export default async function EntityArticlePage({ params }: Props) {
               </p>
             )
           }
-          lede={entity.summary}
+          lede={
+            entity.summary && (
+              <RichText worldSlug={slug}>{entity.summary}</RichText>
+            )
+          }
         >
           <p className="eyebrow mt-4 text-muted-foreground">
             {typeLabel(entity)}

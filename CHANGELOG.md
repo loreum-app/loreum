@@ -14,6 +14,9 @@
   \=======
 - Scenes suggest characters and items mentioned in their text, with a button to add each to the cast.
 - Scenes created or updated over MCP can set the cast.
+  \=======
+- Links to other records in event, era, scene, plotline, plot point, and work descriptions and in entity summaries work on the public wiki instead of showing as raw brackets.
+- Storyboard lists show links in plotline descriptions and work synopses as plain words instead of raw brackets.
 
 ## [0.9.1] - 2026-12-09
 
