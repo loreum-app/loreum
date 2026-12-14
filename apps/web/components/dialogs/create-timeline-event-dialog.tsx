@@ -140,24 +140,6 @@ export function CreateTimelineEventDialog({
     const numericDate = dateValue ? parseFloat(dateValue) : undefined;
     const numericEndDate = endDateValue ? parseFloat(endDateValue) : undefined;
 
-    // Validate range if config exists
-    if (
-      numericDate !== undefined &&
-      config?.timelineStart != null &&
-      config?.timelineEnd != null
-    ) {
-      if (
-        numericDate < config.timelineStart ||
-        numericDate > config.timelineEnd
-      ) {
-        setError(
-          `Date value must be between ${config.timelineStart} and ${config.timelineEnd}`,
-        );
-        setSubmitting(false);
-        return;
-      }
-    }
-
     try {
       const event = await api<TimelineEvent>(
         `/projects/${projectSlug}/timeline`,

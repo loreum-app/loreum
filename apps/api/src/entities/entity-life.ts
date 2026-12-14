@@ -24,7 +24,9 @@ import {
  * life-start label, and the first change with a life-end label at or after
  * its position in timeline order. An end at the start's own position counts
  * whichever order the two were listed in; end changes before the start are
- * ignored.
+ * ignored. A later change with a life-start label after an end undoes it, so
+ * a character who dies and comes back (Deceased, then Alive) has no end until
+ * the next one.
  */
 export function lifeOf(
   rows: readonly EntityStatusRow[],
@@ -36,9 +38,12 @@ export function lifeOf(
   });
   const start = placed.find((change) => change.kind === "start");
   if (!start) return { start: null, end: null, endDate: null };
-  const end = placed.find(
-    (change) => change.kind === "end" && change.at >= start.at,
-  );
+  let end: (typeof placed)[number] | null = null;
+  for (const change of placed) {
+    if (change === start) continue;
+    if (change.kind === "end" && change.at >= start.at) end ??= change;
+    else if (change.kind === "start" && end) end = null;
+  }
   if (!end) return { start: start.at, end: null, endDate: null };
   const { row } = end;
   const endDate = row.event

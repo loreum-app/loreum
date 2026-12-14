@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Timeline
+
+- Both sides of year 0 can be dated, such as 0 BBY and 0 ABY.
+- Events can be dated before the timeline's start.
+- A character who dies and returns keeps ageing until the final death.
+
+### MCP
+
+- Other names and status changes can be added, changed, or removed one at a time.
+
 ## [0.9.1] - 2026-12-09
 
 The landing and sign-in pages have new hero art.

@@ -297,6 +297,56 @@ describe("creating from a dialog", () => {
   });
 });
 
+describe("creating a timeline event", () => {
+  it("accepts a date before the start of the world's configured range", async () => {
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path.endsWith("/timeline/eras")) return [];
+      if (path.endsWith("/timeline-config")) {
+        return {
+          ...CONFIG,
+          timelineMode: "custom",
+          timelineStart: -900,
+          timelineEnd: 40,
+        };
+      }
+      return { id: "event-1", name: "Birth of Maz Kanata" };
+    });
+    const onCreated = vi.fn();
+    render(
+      <CreateTimelineEventDialog
+        open
+        onOpenChange={vi.fn()}
+        projectSlug="reach"
+        onCreated={onCreated}
+      />,
+    );
+    const form = screen.getByRole("dialog", { name: "New timeline event" });
+    fireEvent.change(within(form).getByLabelText("Name"), {
+      target: { value: "Birth of Maz Kanata" },
+    });
+    fireEvent.change(await within(form).findByLabelText("Start value"), {
+      target: { value: "-973" },
+    });
+
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Create" }));
+    });
+
+    const post = vi
+      .mocked(api)
+      .mock.calls.find(([, init]) => init?.method === "POST");
+    expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
+      name: "Birth of Maz Kanata",
+      dateValue: -973,
+    });
+    expect(onCreated).toHaveBeenCalledWith({
+      id: "event-1",
+      name: "Birth of Maz Kanata",
+    });
+    expect(within(form).queryByText(/must be between/)).not.toBeInTheDocument();
+  });
+});
+
 describe("creating a relationship", () => {
   const LEIA = {
     id: "e-1",

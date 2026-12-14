@@ -721,7 +721,7 @@ describe("MCP image and gallery tools (integration)", () => {
 
       expect(res.ok, res.text).toBe(true);
       const dateGuide =
-        'Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number between 35000 and 36000; the gantt ignores the date string, so set date to the display label, e.g. "Year 35000 AE". Eras: startDate and endDate are numbers on the same scale.';
+        'Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number (the timeline is configured for 35000 to 36000; an event outside that range is allowed and the chart widens to show it); the gantt ignores the date string, so set date to the display label, e.g. "Year 35000 AE". Eras: startDate and endDate are numbers on the same scale.';
       expect(res.data).toEqual({
         mode: "custom",
         start: 35000,
@@ -755,7 +755,7 @@ describe("MCP image and gallery tools (integration)", () => {
         beforeZeroSuffix: " BBY",
         zeroSide: "before",
         dateGuide:
-          'Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number between -35 and 36; the gantt ignores the date string, so set date to the display label, e.g. "35 BBY". Eras: startDate and endDate are numbers on the same scale. Values below zero are labeled by their distance from zero (-19 is "19 BBY"), and 0 is labeled "0 BBY".',
+          'Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number (the timeline is configured for -35 to 36; an event outside that range is allowed and the chart widens to show it); the gantt ignores the date string, so set date to the display label, e.g. "35 BBY". Eras: startDate and endDate are numbers on the same scale. Values below zero are labeled by their distance from zero (-19 is "19 BBY"). Year 0 has two sides: 0 is "0 BBY" and 0.01 is "0 ABY". Give an event 0.01 to place it in "0 ABY".',
       });
       const project = await ro.run<{ timeline: unknown }>("get_project");
       expect(project.data.timeline).toEqual(res.data);
@@ -791,7 +791,7 @@ describe("MCP image and gallery tools (integration)", () => {
         end: 900,
         zeroSide: "after",
         dateGuide:
-          'Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number between 0 and 900; the gantt ignores the date string, so set date to the display label, e.g. "0". Eras: startDate and endDate are numbers on the same scale.',
+          'Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number (the timeline is configured for 0 to 900; an event outside that range is allowed and the chart widens to show it); the gantt ignores the date string, so set date to the display label, e.g. "0". Eras: startDate and endDate are numbers on the same scale.',
       });
     });
 

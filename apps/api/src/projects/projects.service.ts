@@ -21,6 +21,8 @@ import {
   calendarLabels,
   customDateLabel,
   isZeroSide,
+  YEAR_ZERO_OFFSET,
+  type CalendarLabels,
 } from "../timeline/era-calendar";
 
 /** The project columns the timeline-config endpoint reads and writes. */
@@ -34,6 +36,16 @@ export const TIMELINE_CONFIG_SELECT = {
   timelineBeforeZeroSuffix: true,
   timelineZeroSide: true,
 } as const;
+
+/** How to reach the side of year 0 that the value 0 is not on. */
+function yearZeroSides(labels: CalendarLabels): string {
+  const otherValue =
+    labels.zeroSide === "before" ? YEAR_ZERO_OFFSET : -YEAR_ZERO_OFFSET;
+  return (
+    `Year 0 has two sides: 0 is "${customDateLabel(0, labels)}" and ${otherValue} is "${customDateLabel(otherValue, labels)}". ` +
+    `Give an event ${otherValue} to place it in "${customDateLabel(otherValue, labels)}".`
+  );
+}
 
 /**
  * Tells API/MCP callers how to fill timeline date fields for this world. The
@@ -53,13 +65,14 @@ export function timelineDateGuide(project: {
   if (project.timelineMode === "custom") {
     const range =
       project.timelineStart != null && project.timelineEnd != null
-        ? ` between ${project.timelineStart} and ${project.timelineEnd}`
+        ? ` (the timeline is configured for ${project.timelineStart} to ${project.timelineEnd}; an event outside that range is allowed and the chart widens to show it)`
         : "";
     const labels = calendarLabels(project);
     const example = customDateLabel(project.timelineStart ?? 1000, labels);
     const zero =
       labels.beforeZeroPrefix !== null || labels.beforeZeroSuffix !== null
-        ? ` Values below zero are labeled by their distance from zero (-19 is "${customDateLabel(-19, labels)}"), and 0 is labeled "${customDateLabel(0, labels)}".`
+        ? ` Values below zero are labeled by their distance from zero (-19 is "${customDateLabel(-19, labels)}"). ` +
+          yearZeroSides(labels)
         : "";
     return (
       `Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number${range}; ` +

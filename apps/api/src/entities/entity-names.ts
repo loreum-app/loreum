@@ -31,6 +31,7 @@ import {
   loadBoundEvents,
   type BoundSide,
   type StoredBound,
+  type CheckedBound,
 } from "../timeline/period-bounds";
 
 /*
@@ -253,6 +254,29 @@ export async function withDisplayNames<
   });
 }
 
+function checkedPeriod(
+  start: CheckedBound | null,
+  end: CheckedBound | null,
+  subject: string,
+) {
+  assertPeriodOrder(start, end, subject);
+  return { start, end };
+}
+
+/** A stored bound as it is, for a name a patch left alone. */
+function asStored(bound: EntityNameBoundInput | null | undefined): {
+  eventId: string | null;
+  date: string | null;
+  dateValue: number | null;
+} | null {
+  if (!bound) return null;
+  return {
+    eventId: bound.eventId ?? null,
+    date: bound.date ?? null,
+    dateValue: bound.dateValue ?? null,
+  };
+}
+
 // ── Writes ────────────────────────────────────────────────────────────────
 
 /** Row data for one name, without its entity. */
@@ -279,13 +303,16 @@ function invalid(message: string): never {
 /**
  * Checks a list of names for an entity called `mainName` and returns the
  * rows to store, in order. Throws BadRequestException naming the first
- * problem.
+ * problem. Names whose id is in `keepAsStored` (stored names a patch left
+ * alone) keep their period as sent, unchecked; their text is still checked
+ * against the rest of the list.
  */
 export async function prepareNames(
   db: Tx,
   projectId: string,
   mainName: string,
   inputs: readonly EntityNameInput[],
+  { keepAsStored }: { keepAsStored?: ReadonlySet<string> } = {},
 ): Promise<NameRowData[]> {
   if (inputs.length > MAX_ENTITY_NAMES) {
     invalid(`An entity can have at most ${MAX_ENTITY_NAMES} other names.`);
@@ -333,13 +360,18 @@ export async function prepareNames(
     seen.add(key);
 
     const subject = `"${name}"`;
+    const kept = typeof input.id === "string" && keepAsStored?.has(input.id);
     const check = (
       bound: EntityNameBoundInput | null | undefined,
       side: BoundSide,
     ) => checkBound(bound, side, subject, mode, labels, eventsById);
-    const start = check(input.start, "start");
-    const end = check(input.end, "end");
-    assertPeriodOrder(start, end, subject);
+    const { start, end } = kept
+      ? { start: asStored(input.start), end: asStored(input.end) }
+      : checkedPeriod(
+          check(input.start, "start"),
+          check(input.end, "end"),
+          subject,
+        );
     return {
       ...(typeof input.id === "string" && { requestedId: input.id }),
       name,

@@ -335,11 +335,21 @@ export interface CalendarLabels {
 }
 
 /**
+ * How far from 0 a value sits to be in year 0 on the side of zero that the
+ * calendar's zero side does not name, such as -0.01 for "0 BBY" in a world
+ * whose zero is labeled "0 ABY". The web app uses the same offset
+ * (lib/timeline-chart/calendar.ts).
+ */
+export const YEAR_ZERO_OFFSET = 0.01;
+
+/**
  * The display label for a custom-calendar value, e.g. "Year 402 AR" or
  * "19 BBY". Whole numbers are written as they are, others to at most one
- * decimal place (the gantt chart moves events in tenths when asked). A value
- * that rounds to 0 is on the calendar's zero side. The web app writes the
- * same labels (lib/timeline-dates.ts).
+ * decimal place (the gantt chart moves events in tenths when asked). With
+ * before-zero labels, a value below 0 takes them even when it rounds to 0
+ * ("0 BBY" for -0.01), a value above 0 takes the regular labels, and 0 itself
+ * is on the calendar's zero side. The web app writes the same labels
+ * (lib/timeline-dates.ts).
  */
 export function customDateLabel(value: number, labels: CalendarLabels): string {
   const tenths = Math.round(value * 10) / 10;
@@ -347,7 +357,7 @@ export function customDateLabel(value: number, labels: CalendarLabels): string {
     labels.beforeZeroPrefix !== null || labels.beforeZeroSuffix !== null;
   const beforeZero =
     hasBeforeZeroLabels &&
-    (tenths < 0 || (tenths === 0 && labels.zeroSide === "before"));
+    (value < 0 || (value === 0 && labels.zeroSide === "before"));
   if (beforeZero) {
     return `${labels.beforeZeroPrefix ?? ""}${Math.abs(tenths)}${labels.beforeZeroSuffix ?? ""}`;
   }
