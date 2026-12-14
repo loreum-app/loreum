@@ -449,7 +449,7 @@ describe("Ages at relationship starts (integration)", () => {
     ]);
   });
 
-  it("keeps ageing through a death that a later life-start status undoes", async () => {
+  it("holds the age at a death while dead and keeps ageing once a later life-start status undoes it", async () => {
     const whileDeadEvent = await createEvent("Rumours of a clone", "6 ABY", 6);
     const returned = await createEvent("Return from the dead", "8 ABY", 8);
     const finalDeath = await createEvent("Final death", "30 ABY", 30);
@@ -472,16 +472,16 @@ describe("Ages at relationship starts (integration)", () => {
       start: { eventId: afterwards.id },
     });
 
-    // Born in 2 BBY. The death in 4 ABY is undone in 8 ABY, so the life
-    // has no end until the final death: he reads as 6 - (-2) = 8 between
-    // the two (an undone death leaves no gap in the age), 12 at 10 ABY,
-    // and stops at 30 - (-2) = 32.
+    // Born in 2 BBY. The death in 4 ABY is undone in 8 ABY: while dead he
+    // reads as he was at that death, 4 - (-2) = 6. After the return the age
+    // counts on from the birth with no gap, so 12 at 10 ABY, and it stops
+    // at the final death, 30 - (-2) = 32.
     expect([
       (await agesOf(whileDead.id)).sourceAge,
       (await agesOf(afterReturn.id)).sourceAge,
       (await agesOf(afterFinalDeath.id)).sourceAge,
     ]).toEqual([
-      age("character", 8),
+      { kind: "character", years: 6, ended: true, endDate: "4 ABY" },
       age("character", 12),
       { kind: "character", years: 32, ended: true, endDate: "30 ABY" },
     ]);
