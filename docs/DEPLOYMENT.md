@@ -60,6 +60,10 @@ TRUST_PROXY=loopback,cloudflare
 # Required in production. Signs project export cursors so clients cannot
 # forge them; a random string of 32 or more characters.
 EXPORT_CURSOR_SECRET=
+# Optional. Prefix of every job queue key in Redis; "loreum" by default.
+# Processes that share a Redis server keep separate queues only with
+# different prefixes, so give a second API (staging, review) its own.
+BULLMQ_PREFIX=
 # Optional. How long a project export's signed image links work, in seconds
 # (60 to 604800); 3600 by default.
 IMAGE_LINK_TTL_SECONDS=
@@ -152,7 +156,13 @@ are manual.
   and `ALERT_WEBHOOK_URL` are optional, as are `RESEND_API_KEY`,
   `MAIL_FROM`, and `ALERT_EMAIL_TO` for email alerts. This is the first
   release that sends email: migration `20261215000800_outbound_emails` adds
-  the table that records each attempt.
+  the table that records each attempt. Job queues now keep their keys under
+  `loreum:` instead of BullMQ's default `bull:`. The API registers its
+  scheduled jobs under the new prefix at startup; jobs still waiting under
+  `bull:` are not run (the queue held no email before this release). After
+  the deploy, remove the old keys:
+  `redis-cli --scan --pattern 'bull:*' | xargs -r redis-cli del`, after
+  checking that no other application on that Redis uses `bull:`.
 
 - **0.9.0:** This note covers every 0.9.0 migration. The relationship
   migrations move organization members into relationships and drop the old

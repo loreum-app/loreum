@@ -11,9 +11,6 @@ import {
   it,
   vi,
 } from "vitest";
-import { getQueueToken } from "@nestjs/bullmq";
-import type { Queue } from "bullmq";
-import { LADDER_JOB_OPTIONS } from "../queue/retry-ladder";
 import { createTestApp } from "../test/helpers";
 import { AbuseMonitor } from "./abuse-monitor";
 
@@ -21,6 +18,8 @@ const ENV_KEYS = [
   "METRICS_TOKEN",
   "ALERT_WEBHOOK_URL",
   "ALERT_EMAIL_TO",
+  "RESEND_API_KEY",
+  "MAIL_FROM",
   "ABUSE_THROTTLED_PER_5_MIN",
   "ABUSE_IMAGE_GIB_PER_HOUR",
 ] as const;
@@ -147,17 +146,27 @@ describe("Observability (integration)", () => {
   });
 
   describe("abuse alerts", () => {
-    it("queues one alert email and answers 429 at once, even while Redis takes the job slowly", async () => {
+    it("answers 429 at once and emails the alert through the queue, however slowly the mail service answers", async () => {
       const throttleSetting = process.env.THROTTLE_DISABLED;
       Object.assign(process.env, {
         THROTTLE_DISABLED: "false",
         ABUSE_THROTTLED_PER_5_MIN: "1",
         ALERT_EMAIL_TO: "ops@example.test",
+        RESEND_API_KEY: "re_test_key",
+        MAIL_FROM: "Loreum <alerts@example.test>",
       });
-      const queue = app.get<Queue>(getQueueToken("notifications"));
-      const added = vi
-        .spyOn(queue, "add")
-        .mockImplementation(() => new Promise(() => undefined));
+      // Resend, answering after three seconds.
+      const sentToResend: unknown[] = [];
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+        if (String(input) !== "https://api.resend.com/emails") {
+          throw new Error(`unexpected request to ${String(input)}`);
+        }
+        sentToResend.push(JSON.parse(String(init?.body)));
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        return new Response(JSON.stringify({ id: "email-1" }), {
+          status: 200,
+        });
+      });
       const client = `198.51.100.${Math.floor(Math.random() * 250) + 1}`;
       const timings: { status: number; ms: number }[] = [];
 
@@ -176,20 +185,18 @@ describe("Observability (integration)", () => {
       const refused = timings.filter((t) => t.status === 429);
       expect(refused.length).toBeGreaterThan(0);
       expect(refused.every((t) => t.ms < 1000)).toBe(true);
-      expect(added.mock.calls).toEqual([
-        [
-          "send-email",
-          {
-            kind: "OPS_ALERT",
-            periodKey: null,
-            to: ["ops@example.test"],
-            subject: `Loreum alert: throttled by ${client}`,
-            text:
-              `Possible abuse: ${client} was refused by the rate limiter repeatedly (1 against a limit of 1 per 5 min)` +
-              "\n\nSent by the Loreum API. Alerts on the same subject are sent at most once an hour.",
-          },
-          LADDER_JOB_OPTIONS,
-        ],
+      await vi.waitFor(() => expect(sentToResend).toHaveLength(1), {
+        timeout: 10_000,
+      });
+      expect(sentToResend).toEqual([
+        {
+          from: "Loreum <alerts@example.test>",
+          to: ["ops@example.test"],
+          subject: `Loreum alert: throttled by ${client}`,
+          text:
+            `Possible abuse: ${client} was refused by the rate limiter repeatedly (1 against a limit of 1 per 5 min)` +
+            "\n\nSent by the Loreum API. Alerts on the same subject are sent at most once an hour.",
+        },
       ]);
     });
 

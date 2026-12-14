@@ -19,6 +19,8 @@ import { EdgeCachePurger } from "../images/edge-cache-purger";
       useFactory: (config: AppConfig) => {
         const url = new URL(config.redis.url);
         return {
+          // Applies to every queue and worker (see AppConfig.queuePrefix).
+          prefix: config.queuePrefix,
           connection: {
             host: url.hostname,
             port: parseInt(url.port) || 6379,

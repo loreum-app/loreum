@@ -20,10 +20,7 @@ import {
   createTestApp,
 } from "../test/helpers";
 import { ImageSweepService, SWEEP_GRACE_MS } from "./image-sweep.service";
-import { getQueueToken } from "@nestjs/bullmq";
-import type { Job, Queue } from "bullmq";
-import { LADDER_JOB_OPTIONS } from "../queue/retry-ladder";
-import { EdgeCachePurger, PurgeImageCache } from "./edge-cache-purger";
+import { EdgeCachePurger } from "./edge-cache-purger";
 
 const PURGE_URL =
   "https://api.cloudflare.com/client/v4/zones/zone-1/purge_cache";
@@ -37,7 +34,6 @@ describe("Edge cache purges (integration)", () => {
   let owner: Session;
   let png: Buffer;
   let purged: string[][];
-  let queued: { name: string; data: PurgeImageCache; opts: unknown }[];
   const saved = {
     zone: process.env.CLOUDFLARE_ZONE_ID,
     token: process.env.CLOUDFLARE_API_TOKEN,
@@ -63,16 +59,6 @@ describe("Edge cache purges (integration)", () => {
     process.env.CLOUDFLARE_ZONE_ID = "zone-1";
     process.env.CLOUDFLARE_API_TOKEN = "cf-token";
     purged = [];
-    queued = [];
-    // Jobs are captured at the queue and run below: workers of other local
-    // processes share this Redis and could take them otherwise.
-    vi.spyOn(
-      app.get<Queue>(getQueueToken("maintenance")),
-      "add",
-    ).mockImplementation(async (name, data, opts) => {
-      queued.push({ name, data: data as PurgeImageCache, opts });
-      return {} as Job;
-    });
     const realFetch = globalThis.fetch;
     // Cloudflare's purge API, answered here; every other request goes out.
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -133,21 +119,17 @@ describe("Edge cache purges (integration)", () => {
   }
 
   /**
-   * Runs the purge jobs the change queued, as the maintenance worker would,
-   * after checking each was queued on the retry ladder, and returns the URL
-   * lists sent to Cloudflare.
+   * The URL lists sent to Cloudflare once the maintenance worker has run the
+   * purges the change queued. Waits for `purges` of them, or, when none are
+   * expected, long enough for a queued one to have arrived.
    */
-  async function purgesQueued(jobs: number) {
-    if (jobs > 0) {
-      await vi.waitFor(() => expect(queued.length).toBe(jobs));
+  async function purgesSent(purges: number) {
+    if (purges > 0) {
+      await vi.waitFor(() => expect(purged.length).toBe(purges), {
+        timeout: 10_000,
+      });
     } else {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-    }
-    expect(queued.map(({ name, opts }) => [name, opts])).toEqual(
-      queued.map(() => ["purge-image-cache", LADDER_JOB_OPTIONS]),
-    );
-    for (const job of queued) {
-      await app.get(EdgeCachePurger).purge(job.data.imageIds);
+      await new Promise((resolve) => setTimeout(resolve, 1500));
     }
     return purged;
   }
@@ -181,7 +163,7 @@ describe("Edge cache purges (integration)", () => {
       .send({ visibility: "PRIVATE" })
       .expect(200);
 
-    expect(await purgesQueued(1)).toEqual([urlsOf(imageId)]);
+    expect(await purgesSent(1)).toEqual([urlsOf(imageId)]);
   });
 
   it("purges a world's images when making it public is undone", async () => {
@@ -203,7 +185,7 @@ describe("Edge cache purges (integration)", () => {
     expect(
       (await prisma.project.findUniqueOrThrow({ where: { slug } })).visibility,
     ).toBe("PRIVATE");
-    expect(await purgesQueued(1)).toEqual([urlsOf(imageId)]);
+    expect(await purgesSent(1)).toEqual([urlsOf(imageId)]);
   });
 
   it("purges nothing when a private world is made public", async () => {
@@ -214,7 +196,7 @@ describe("Edge cache purges (integration)", () => {
       .send({ visibility: "PUBLIC" })
       .expect(200);
 
-    expect(await purgesQueued(0)).toEqual([]);
+    expect(await purgesSent(0)).toEqual([]);
   });
 
   it("purges an image removed from a gallery in a public world", async () => {
@@ -226,7 +208,7 @@ describe("Edge cache purges (integration)", () => {
       `/projects/${slug}/entities/leia/images/${imageId}`,
     ).expect(200);
 
-    expect(await purgesQueued(1)).toEqual([urlsOf(imageId)]);
+    expect(await purgesSent(1)).toEqual([urlsOf(imageId)]);
   });
 
   it("purges nothing for a gallery change in a private world, whose images are never cached", async () => {
@@ -238,7 +220,7 @@ describe("Edge cache purges (integration)", () => {
       `/projects/${slug}/entities/leia/images/${imageId}`,
     ).expect(200);
 
-    expect(await purgesQueued(0)).toEqual([]);
+    expect(await purgesSent(0)).toEqual([]);
   });
 
   it("purges images the sweep deletes", async () => {
@@ -249,7 +231,7 @@ describe("Edge cache purges (integration)", () => {
       .get(ImageSweepService)
       .sweep(new Date(Date.now() + SWEEP_GRACE_MS + 60_000));
 
-    expect(await purgesQueued(1)).toEqual([urlsOf(imageId)]);
+    expect(await purgesSent(1)).toEqual([urlsOf(imageId)]);
   });
 
   it("purges a published avatar when the profile is unpublished", async () => {
@@ -274,7 +256,7 @@ describe("Edge cache purges (integration)", () => {
       .send({ ...profile, published: false })
       .expect(200);
 
-    expect(await purgesQueued(1)).toEqual([urlsOf(avatar)]);
+    expect(await purgesSent(1)).toEqual([urlsOf(avatar)]);
   });
 
   it("purges nothing when CLOUDFLARE_ZONE_ID and CLOUDFLARE_API_TOKEN are not set", async () => {
@@ -287,6 +269,6 @@ describe("Edge cache purges (integration)", () => {
       .send({ visibility: "PRIVATE" })
       .expect(200);
 
-    expect(await purgesQueued(1)).toEqual([]);
+    expect(await purgesSent(0)).toEqual([]);
   });
 });

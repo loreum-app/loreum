@@ -178,6 +178,22 @@ export class AppConfig {
       : 3600;
   }
 
+  /**
+   * Prefix of every BullMQ key (BULLMQ_PREFIX, default "loreum"), so Loreum
+   * processes that share a Redis server keep separate queues: a test run or
+   * a review API must not run another process's jobs.
+   */
+  get queuePrefix(): string {
+    const prefix = this.configService.get<string>("BULLMQ_PREFIX")?.trim();
+    if (!prefix) return "loreum";
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(prefix)) {
+      throw new Error(
+        "BULLMQ_PREFIX may hold only letters, digits, hyphens, and underscores.",
+      );
+    }
+    return prefix;
+  }
+
   get jwt() {
     return {
       secret: this.configService.getOrThrow<string>("JWT_SECRET"),
