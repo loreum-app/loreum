@@ -39,6 +39,8 @@ export const timelineEventInclude = {
     select: { id: true, title: true, slug: true },
   },
   entities: {
+    // projectId repeats the event's own; responses keep their earlier shape.
+    omit: { projectId: true },
     include: {
       entity: {
         select: {

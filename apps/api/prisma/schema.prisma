@@ -322,6 +322,8 @@ model Entity {
   searchVector Unsupported("tsvector")?
 
   @@unique([projectId, slug])
+  /// Target of the composite foreign keys that keep links inside one world.
+  @@unique([projectId, id])
   @@index([projectId, type])
   @@index([projectId, type, kind])
   @@map("entities")
@@ -594,8 +596,9 @@ model Relationship {
   createdAt DateTime @default(now())
 
   project      Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  sourceEntity Entity         @relation("SourceEntity", fields: [sourceEntityId], references: [id], onDelete: Cascade)
-  targetEntity Entity         @relation("TargetEntity", fields: [targetEntityId], references: [id], onDelete: Cascade)
+  // Keyed on projectId as well, so both ends are in the relationship's world.
+  sourceEntity Entity         @relation("SourceEntity", fields: [projectId, sourceEntityId], references: [projectId, id], onDelete: Cascade)
+  targetEntity Entity         @relation("TargetEntity", fields: [projectId, targetEntityId], references: [projectId, id], onDelete: Cascade)
   startEvent   TimelineEvent? @relation("RelationshipStart", fields: [startEventId], references: [id], onDelete: SetNull)
   endEvent     TimelineEvent? @relation("RelationshipEnd", fields: [endEventId], references: [id], onDelete: SetNull)
 
@@ -666,20 +669,26 @@ model TimelineEvent {
   // Entity status changes that take effect at this event
   statusChanges EntityStatus[]
 
+  /// Target of the composite foreign keys that keep links inside one world.
+  @@unique([projectId, id])
   @@index([projectId, sortOrder])
   @@index([projectId, dateValue])
   @@map("timeline_events")
 }
 
+/// An entity taking part in a timeline event. projectId is part of both
+/// foreign keys, so the event and the entity are always in the same world.
 model TimelineEventEntity {
+  projectId       String
   timelineEventId String
   entityId        String
   role            String?
 
-  timelineEvent TimelineEvent @relation(fields: [timelineEventId], references: [id], onDelete: Cascade)
-  entity        Entity        @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  timelineEvent TimelineEvent @relation(fields: [projectId, timelineEventId], references: [projectId, id], onDelete: Cascade)
+  entity        Entity        @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
 
   @@id([timelineEventId, entityId])
+  @@index([entityId])
   @@map("timeline_event_entities")
 }
 
@@ -717,6 +726,8 @@ model LoreArticle {
   searchVector Unsupported("tsvector")?
 
   @@unique([projectId, slug])
+  /// Target of the composite foreign keys that keep links inside one world.
+  @@unique([projectId, id])
   @@index([categoryId])
   @@index([parentArticleId])
   @@index([timelineEventId])
@@ -744,14 +755,18 @@ model LoreCategory {
   @@map("lore_categories")
 }
 
+/// An entity a lore article is about. projectId is part of both foreign keys,
+/// so the article and the entity are always in the same world.
 model LoreArticleEntity {
+  projectId     String
   loreArticleId String
   entityId      String
 
-  loreArticle LoreArticle @relation(fields: [loreArticleId], references: [id], onDelete: Cascade)
-  entity      Entity      @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  loreArticle LoreArticle @relation(fields: [projectId, loreArticleId], references: [projectId, id], onDelete: Cascade)
+  entity      Entity      @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
 
   @@id([loreArticleId, entityId])
+  @@index([entityId])
   @@map("lore_article_entities")
 }
 
@@ -769,28 +784,38 @@ model Tag {
   loreArticleTags LoreArticleTag[]
 
   @@unique([projectId, name])
+  /// Target of the composite foreign keys that keep links inside one world.
+  @@unique([projectId, id])
   @@map("tags")
 }
 
+/// A tag on an entity. projectId is part of both foreign keys, so the entity
+/// and the tag are always in the same world.
 model EntityTag {
-  entityId String
-  tagId    String
+  projectId String
+  entityId  String
+  tagId     String
 
-  entity Entity @relation(fields: [entityId], references: [id], onDelete: Cascade)
-  tag    Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  entity Entity @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
+  tag    Tag    @relation(fields: [projectId, tagId], references: [projectId, id], onDelete: Cascade)
 
   @@id([entityId, tagId])
+  @@index([tagId])
   @@map("entity_tags")
 }
 
+/// A tag on a lore article. projectId is part of both foreign keys, so the
+/// article and the tag are always in the same world.
 model LoreArticleTag {
+  projectId     String
   loreArticleId String
   tagId         String
 
-  loreArticle LoreArticle @relation(fields: [loreArticleId], references: [id], onDelete: Cascade)
-  tag         Tag         @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  loreArticle LoreArticle @relation(fields: [projectId, loreArticleId], references: [projectId, id], onDelete: Cascade)
+  tag         Tag         @relation(fields: [projectId, tagId], references: [projectId, id], onDelete: Cascade)
 
   @@id([loreArticleId, tagId])
+  @@index([tagId])
   @@map("lore_article_tags")
 }
 
@@ -948,6 +973,7 @@ model PlotPointEntity {
   entity    Entity    @relation("PlotPointEntities", fields: [entityId], references: [id], onDelete: Cascade)
 
   @@id([plotPointId, entityId])
+  @@index([entityId])
   @@map("plot_point_entities")
 }
 
@@ -1074,6 +1100,7 @@ model SceneCharacter {
   entity Entity @relation(fields: [entityId], references: [id], onDelete: Cascade)
 
   @@id([sceneId, entityId])
+  @@index([entityId])
   @@map("scene_characters")
 }
 

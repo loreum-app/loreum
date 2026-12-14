@@ -1453,13 +1453,44 @@ function withNameSlugs(table: Table, row: Row): Row {
   return { ...row, slug: slugify(String(row.name)) };
 }
 
-async function insertRows(tx: Tx, rows: TableRows): Promise<void> {
+/**
+ * Link tables whose rows carry their world's projectId, which both of their
+ * foreign keys include. History entries recorded before the column existed
+ * hold these rows without it.
+ */
+const WORLD_SCOPED_LINKS = new Set<Table>([
+  "entityTag",
+  "loreArticleTag",
+  "timelineEventEntity",
+  "loreArticleEntity",
+]);
+
+/**
+ * Gives a link row from an older entry the world it was recorded in. A ledger
+ * entry only ever holds rows of its own world, and the foreign keys refuse
+ * the insert if either linked record is in another one.
+ */
+function withProjectId(table: Table, row: Row, projectId: string): Row {
+  if (!WORLD_SCOPED_LINKS.has(table) || row.projectId != null) return row;
+  return { ...row, projectId };
+}
+
+async function insertRows(
+  tx: Tx,
+  projectId: string,
+  rows: TableRows,
+): Promise<void> {
   for (const table of INSERT_ORDER) {
     const list = rows[table];
     if (!list?.length) continue;
     try {
       await db(tx, table).createMany({
-        data: list.map((r) => writable(table, withNameSlugs(table, r))),
+        data: list.map((r) =>
+          writable(
+            table,
+            withProjectId(table, withNameSlugs(table, r), projectId),
+          ),
+        ),
       });
     } catch (err) {
       if (
@@ -1738,7 +1769,7 @@ export async function restoreDeleted(
   await assertDependencies(tx, toWrite, snapshot.labels);
   await assertNoCycles(tx, toWrite, snapshot.pointers);
   await assertNamesAvailable(tx, toWrite);
-  await insertRows(tx, toWrite);
+  await insertRows(tx, projectId, toWrite);
 
   // A pointer is put back only where the field still holds what the delete
   // left in it, so rows deleted since, or given another value by the author,
@@ -1810,7 +1841,7 @@ export async function restoreUpdated(
     const scope = sets[table];
     if (scope) {
       await db(tx, table).deleteMany({ where: scope });
-      await insertRows(tx, { [table]: rows });
+      await insertRows(tx, projectId, { [table]: rows });
       continue;
     }
 
@@ -1840,7 +1871,7 @@ export async function restoreUpdated(
             `This change can't be undone: the ${NOUN[main][0]} no longer exists.`,
           );
         }
-        await insertRows(tx, { [table]: [row] });
+        await insertRows(tx, projectId, { [table]: [row] });
       }
     }
   }

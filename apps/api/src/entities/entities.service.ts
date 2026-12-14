@@ -86,7 +86,8 @@ const listInclude = {
   location: true,
   organization: true,
   item: { include: { itemType: true } },
-  entityTags: { include: { tag: true } },
+  // projectId repeats the entity's own; responses keep their earlier shape.
+  entityTags: { omit: { projectId: true }, include: { tag: true } },
   names: entityNamesInclude,
   statuses: entityStatusesInclude,
 } as const;
@@ -152,6 +153,7 @@ const hubInclude = {
     },
   },
   entityTags: {
+    omit: { projectId: true },
     include: {
       tag: { select: { id: true, name: true, color: true } },
     },
@@ -736,7 +738,11 @@ export class EntitiesService {
       const tagIds = await resolveTagNames(tx, ledger, projectId, dto.tags);
       if (tagIds.length) {
         await tx.entityTag.createMany({
-          data: tagIds.map((tagId) => ({ entityId: entity.id, tagId })),
+          data: tagIds.map((tagId) => ({
+            projectId,
+            entityId: entity.id,
+            tagId,
+          })),
           skipDuplicates: true,
         });
       }
@@ -1187,7 +1193,11 @@ export class EntitiesService {
       await tx.entityTag.deleteMany({ where: { entityId: entity.id } });
       if (tagIds.length) {
         await tx.entityTag.createMany({
-          data: tagIds.map((tagId) => ({ entityId: entity.id, tagId })),
+          data: tagIds.map((tagId) => ({
+            projectId,
+            entityId: entity.id,
+            tagId,
+          })),
           skipDuplicates: true,
         });
       }

@@ -629,7 +629,7 @@ async function main() {
       { entityId: endor.id, tagId: tagMap["battle"]! },
       { entityId: deathStar.id, tagId: tagMap["imperial"]! },
       { entityId: falcon.id, tagId: tagMap["smuggler"]! },
-    ],
+    ].map((link) => ({ ...link, projectId: p })),
     skipDuplicates: true,
   });
 
@@ -1019,7 +1019,7 @@ async function main() {
         entityId: palpatine.id,
         role: "victim",
       },
-    ],
+    ].map((link) => ({ ...link, projectId: p })),
     skipDuplicates: true,
   });
 

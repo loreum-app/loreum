@@ -154,6 +154,69 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 `prisma migrate deploy` applies every migration listed here. The other steps
 are manual.
 
+- **0.10.1:** Do these in order.
+  1. Run the cross-world link check below on the production database and
+     confirm it returns no rows. The migration refuses to run while any
+     exist.
+  2. Build, then stop the API (including the MCP endpoint) before migrating.
+     After the migration, the running API's link writes fail until it is
+     restarted.
+  3. `prisma migrate deploy` applies
+     `20261218000000_join_table_project_scope`. It adds `projectId` to
+     `entity_tags`, `lore_article_tags`, `timeline_event_entities`, and
+     `lore_article_entities`, fills it from the article, event, or entity
+     each row belongs to, and makes both foreign keys of those tables, and
+     the source and target keys of `relationships`, include `projectId`. It
+     also adds reverse-lookup indexes to those tables and to
+     `plot_point_entities` and `scene_characters`. Its first statement
+     counts link rows that join two worlds and stops with an error if there
+     are any, before anything is changed; the rest runs in one transaction.
+     If it stopped, fix or delete the rows the check lists, then run
+     `pnpm --filter api exec prisma migrate resolve --rolled-back 20261218000000_join_table_project_scope`
+     and migrate again.
+
+  **Cross-world link check.** Each row is a link between records of two
+  worlds: a tag on an entity or article, an entity on an event or article,
+  or a relationship whose end is in another world than the relationship.
+  Run it with `psql "$DATABASE_URL"` before migrating; the migration runs
+  only when it returns no rows. Loreum never writes such links, so a row
+  here comes from an older bug or a manual edit, and the author should
+  decide whether to recreate the link inside one world before you delete it.
+
+  ```sql
+  SELECT 'entity_tags' AS link, l."entityId" AS owner_id, l."tagId" AS linked_id,
+         e."projectId" AS owner_world, t."projectId" AS linked_world
+    FROM entity_tags l
+    JOIN entities e ON e.id = l."entityId"
+    JOIN tags t ON t.id = l."tagId"
+   WHERE e."projectId" <> t."projectId"
+  UNION ALL
+  SELECT 'lore_article_tags', l."loreArticleId", l."tagId", a."projectId", t."projectId"
+    FROM lore_article_tags l
+    JOIN lore_articles a ON a.id = l."loreArticleId"
+    JOIN tags t ON t.id = l."tagId"
+   WHERE a."projectId" <> t."projectId"
+  UNION ALL
+  SELECT 'timeline_event_entities', l."timelineEventId", l."entityId", ev."projectId", e."projectId"
+    FROM timeline_event_entities l
+    JOIN timeline_events ev ON ev.id = l."timelineEventId"
+    JOIN entities e ON e.id = l."entityId"
+   WHERE ev."projectId" <> e."projectId"
+  UNION ALL
+  SELECT 'lore_article_entities', l."loreArticleId", l."entityId", a."projectId", e."projectId"
+    FROM lore_article_entities l
+    JOIN lore_articles a ON a.id = l."loreArticleId"
+    JOIN entities e ON e.id = l."entityId"
+   WHERE a."projectId" <> e."projectId"
+  UNION ALL
+  SELECT 'relationships', r.id, s.id || ' -> ' || t.id, r."projectId",
+         s."projectId" || ' -> ' || t."projectId"
+    FROM relationships r
+    JOIN entities s ON s.id = r."sourceEntityId"
+    JOIN entities t ON t.id = r."targetEntityId"
+   WHERE s."projectId" <> r."projectId" OR t."projectId" <> r."projectId";
+  ```
+
 - **0.10.0:** Do these in order.
   1. Run `pnpm install`: the API adds `@aws-sdk/s3-request-presigner`,
      `@prometheus-io/client`, `saxes`, and `css-tree`.

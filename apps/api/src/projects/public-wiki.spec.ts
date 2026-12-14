@@ -148,7 +148,7 @@ describe("Public wiki (integration)", () => {
       },
     });
     await prisma.loreArticleEntity.create({
-      data: { loreArticleId: lore.id, entityId: ilsa.id },
+      data: { projectId: p, loreArticleId: lore.id, entityId: ilsa.id },
     });
 
     const event = await prisma.timelineEvent.create({
@@ -161,7 +161,7 @@ describe("Public wiki (integration)", () => {
       },
     });
     await prisma.timelineEventEntity.create({
-      data: { timelineEventId: event.id, entityId: ilsa.id },
+      data: { projectId: p, timelineEventId: event.id, entityId: ilsa.id },
     });
 
     const plotline = await prisma.plotline.create({

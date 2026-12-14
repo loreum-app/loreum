@@ -564,16 +564,16 @@ describe("Project export (integration)", () => {
           },
         });
         await prisma.timelineEventEntity.create({
-          data: { timelineEventId: event.id, entityId: luke.id },
+          data: { projectId, timelineEventId: event.id, entityId: luke.id },
         });
         await prisma.loreArticleEntity.create({
-          data: { loreArticleId: article.id, entityId: luke.id },
+          data: { projectId, loreArticleId: article.id, entityId: luke.id },
         });
         await prisma.loreArticleTag.create({
-          data: { loreArticleId: article.id, tagId: tag.id },
+          data: { projectId, loreArticleId: article.id, tagId: tag.id },
         });
         await prisma.entityTag.create({
-          data: { entityId: luke.id, tagId: tag.id },
+          data: { projectId, entityId: luke.id, tagId: tag.id },
         });
         await prisma.sceneCharacter.create({
           data: { sceneId: scene.id, entityId: luke.id },
