@@ -6,6 +6,8 @@
 - Timeline events and scenes show each character's age then and the name they go by then.
 - A lore article can be about a timeline event or era, and the timeline lists it there.
 - Public wiki pages show a change on the next visit instead of up to a minute later.
+- You can zoom the relationship map's timeline to a range of years, and each world can set the range the map opens at.
+- On the public wiki, the relationship map fills the window, and the list has its own view.
 
 ## [0.9.1] - 2026-12-09
 

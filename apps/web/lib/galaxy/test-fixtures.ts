@@ -15,6 +15,7 @@ const calendar: GalaxyPayload["calendar"] = {
   timelineBeforeZeroPrefix: null,
   timelineBeforeZeroSuffix: " BBY",
   timelineZeroSide: "before",
+  mapRange: null,
 };
 
 function entity(

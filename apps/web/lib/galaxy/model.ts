@@ -27,7 +27,13 @@ export interface GalaxyModel {
   eventsOf: Map<string, GalaxyEvent[]>;
   /** The earlier of an entity's start and its first event; null when it has neither. */
   firstAppearance: Map<string, number | null>;
+  /**
+   * The span the time slider covers: the chosen view range, or the whole
+   * timeline (`fullRange`). Null in a world with no timeline.
+   */
   range: { start: number; end: number } | null;
+  /** The whole timeline, whatever view range is chosen. */
+  fullRange: { start: number; end: number } | null;
   /** Each entity's life as an open-ended period from its start, so isActiveAt allocates nothing. */
   startedFrom: Map<string, Period>;
   /** Each entity's life up to its end, or null when it has no end, so hasEndedAt allocates nothing. */
@@ -52,7 +58,14 @@ function pushTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   else map.set(key, [value]);
 }
 
-export function buildGalaxyModel(payload: GalaxyPayload): GalaxyModel {
+/**
+ * The map's model. `viewRange` narrows the time slider to a span of the
+ * timeline (see view-range.ts); it doesn't apply in a world with no timeline.
+ */
+export function buildGalaxyModel(
+  payload: GalaxyPayload,
+  viewRange: { start: number; end: number } | null = null,
+): GalaxyModel {
   const byId = new Map(payload.entities.map((e) => [e.id, e]));
   for (const rel of payload.relationships) {
     for (const id of [rel.sourceEntityId, rel.targetEntityId]) {
@@ -129,7 +142,8 @@ export function buildGalaxyModel(payload: GalaxyPayload): GalaxyModel {
     degree,
     eventsOf,
     firstAppearance,
-    range: payload.range,
+    range: payload.range === null ? null : (viewRange ?? payload.range),
+    fullRange: payload.range,
     startedFrom: new Map(
       payload.entities.map((e) => [e.id, { start: e.life.start, end: null }]),
     ),

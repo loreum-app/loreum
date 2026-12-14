@@ -16,6 +16,11 @@ export interface GalaxyCalendar {
   timelineBeforeZeroPrefix: string | null;
   timelineBeforeZeroSuffix: string | null;
   timelineZeroSide: "before" | "after";
+  /**
+   * The range the time slider opens at, set by the world's owner; null opens
+   * it at the whole timeline. A reader's own choice overrides it.
+   */
+  mapRange: { start: number; end: number } | null;
 }
 
 /** Positions are era years in standard calendars and values in custom ones. */

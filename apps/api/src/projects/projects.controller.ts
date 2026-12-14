@@ -96,6 +96,8 @@ export class ProjectsController {
       timelineZeroSide: project.timelineZeroSide,
       publicUntilDate: project.publicUntilDate,
       publicUntilValue: project.publicUntilValue,
+      mapRangeStart: project.mapRangeStart,
+      mapRangeEnd: project.mapRangeEnd,
     };
   }
 
@@ -115,6 +117,7 @@ export class ProjectsController {
       timelineBeforeZeroSuffix?: string;
       timelineZeroSide?: string;
       publicUntil?: { date?: string | null; dateValue?: number | null } | null;
+      mapRange?: { start: number; end: number } | null;
     },
   ) {
     return this.projectsService.saveTimelineConfig(

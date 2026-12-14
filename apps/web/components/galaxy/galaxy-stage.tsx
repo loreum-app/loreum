@@ -30,6 +30,12 @@ import { lineRelationships } from "@/lib/galaxy/labels";
 import type { GalaxyAudience } from "@/lib/galaxy/layout-cache";
 import { buildGalaxyModel, type GalaxyModel } from "@/lib/galaxy/model";
 import {
+  openingMapRange,
+  readReaderMapRange,
+  writeReaderMapRange,
+  type MapRange,
+} from "@/lib/galaxy/view-range";
+import {
   clampYear,
   galaxyReducer,
   galaxySteps,
@@ -190,7 +196,27 @@ export function GalaxyStage({
   toolbar,
   onMapLost,
 }: GalaxyViewProps) {
-  const model = useMemo(() => buildGalaxyModel(payload), [payload]);
+  // The slider's range: the reader's choice in this browser, then the
+  // owner's default, then the whole timeline (see view-range.ts). The stage
+  // only renders in the browser, so storage can be read at once.
+  const worldSlug = payload.world.slug;
+  const [viewRange, setViewRange] = useState(() =>
+    openingMapRange(
+      readReaderMapRange(worldSlug),
+      payload.calendar.mapRange ?? null,
+    ),
+  );
+  const changeViewRange = useCallback(
+    (next: MapRange | null) => {
+      writeReaderMapRange(worldSlug, next ?? "all");
+      setViewRange(next);
+    },
+    [worldSlug],
+  );
+  const model = useMemo(
+    () => buildGalaxyModel(payload, viewRange),
+    [payload, viewRange],
+  );
   const mobile = useIsMobile();
   const reducedMotion = useMediaQuery(REDUCED_MOTION);
   const touch = useMediaQuery(COARSE_POINTER);
@@ -582,6 +608,7 @@ export function GalaxyStage({
       state={state}
       dispatch={dispatch}
       compact={mobile}
+      onViewRange={changeViewRange}
     />
   );
   const browser = (

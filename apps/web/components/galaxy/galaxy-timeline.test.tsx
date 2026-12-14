@@ -135,6 +135,55 @@ describe("GalaxyTimeline", () => {
     ]);
   });
 
+  it("fits the era bands and event ticks to a zoomed range, leaving out events past its ends", () => {
+    const model = buildGalaxyModel(galaxyFixture(), { start: -20, end: 0 });
+    render(<GalaxyTimeline {...at(-19)} model={model} />);
+    expect(bands()).toEqual([
+      { name: "Rise of the Empire", left: "0%", width: "100%" },
+    ]);
+    expect(ticks()).toEqual([
+      { name: "Birth of the twins", left: "5%", tall: true },
+      { name: "Battle of Yavin", left: "100%", tall: true },
+    ]);
+  });
+
+  it("zooms the slider to the range the reader types", () => {
+    const onViewRange = vi.fn();
+    render(<GalaxyTimeline {...at(-19)} onViewRange={onViewRange} />);
+    expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Time range" }));
+    fireEvent.change(screen.getByLabelText("From"), {
+      target: { value: "-20" },
+    });
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: "-10" } });
+    expect(screen.getByText("20 BBY to 10 BBY")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Zoom to range" }));
+
+    expect(onViewRange.mock.calls).toEqual([[{ start: -20, end: -10 }]]);
+  });
+
+  it("won't zoom to a range that ends before it starts", () => {
+    render(<GalaxyTimeline {...at(-19)} onViewRange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Time range" }));
+    fireEvent.change(screen.getByLabelText("To"), {
+      target: { value: "-50" },
+    });
+    expect(
+      screen.getByRole("button", { name: "Zoom to range" }),
+    ).toBeDisabled();
+  });
+
+  it("shows the whole timeline again with Show all while zoomed", () => {
+    const onViewRange = vi.fn();
+    const model = buildGalaxyModel(galaxyFixture(), { start: -20, end: 0 });
+    render(
+      <GalaxyTimeline {...at(-19)} model={model} onViewRange={onViewRange} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    expect(onViewRange.mock.calls).toEqual([[null]]);
+  });
+
   it("says Between eras outside every era and lists no events away from them", () => {
     render(<GalaxyTimeline {...at(-40)} />);
     expect(screen.getByText("40 BBY")).toBeInTheDocument();

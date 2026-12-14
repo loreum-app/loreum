@@ -28,6 +28,7 @@ import {
   statusPosition,
 } from "../entities/entity-statuses";
 import { visiblePronouns } from "../entities/pronouns";
+import { storedMapRange } from "../projects/projects.service";
 import {
   relationshipCore,
   relationshipCoreSelect,
@@ -326,6 +327,7 @@ export class GalaxyService {
         timelineBeforeZeroPrefix: project.timelineBeforeZeroPrefix,
         timelineBeforeZeroSuffix: project.timelineBeforeZeroSuffix,
         timelineZeroSide: zeroSide(project.timelineZeroSide),
+        mapRange: storedMapRange(project),
       },
       range: clampedRange(rangeOf(positions), cutoff?.at ?? null),
       // By the name each entity goes by at the cutoff, on a public map.

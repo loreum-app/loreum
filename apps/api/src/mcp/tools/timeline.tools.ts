@@ -9,6 +9,7 @@ import { UpdateEraDto } from "../../timeline/dto/update-era.dto";
 import { ZERO_SIDES } from "../../timeline/era-calendar";
 import {
   ProjectsService,
+  storedMapRange,
   timelineDateGuide,
 } from "../../projects/projects.service";
 import { McpAuthContext } from "../../oauth/oauth.types";
@@ -367,6 +368,13 @@ export function registerTimelineTools(
           .describe(
             "The date up to which the public wiki shows the story: events, status changes, names, relationships, and lore and scenes tied to events after it are left out of the wiki. date (ISO) in standard-calendar worlds, dateValue in custom ones; null shows everything. The workspace and MCP always see everything.",
           ),
+        mapRange: z
+          .object({ start: z.number(), end: z.number() })
+          .nullable()
+          .optional()
+          .describe(
+            "The range the relationship map's time slider opens at, in timeline positions (era years in standard calendars, values in custom ones), so outlying events don't squash it; null opens it at the whole timeline. Readers can still show everything.",
+          ),
       }),
     },
     async ({
@@ -379,6 +387,7 @@ export function registerTimelineTools(
       beforeZeroSuffix,
       zeroSide,
       publicUntil,
+      mapRange,
     }) => {
       const current = await deps.projects.findBySlug(
         await deps.projects.currentSlug(ctx.projectId),
@@ -404,6 +413,7 @@ export function registerTimelineTools(
           timelineBeforeZeroSuffix: beforeZeroSuffix,
           timelineZeroSide: zeroSide,
           publicUntil,
+          mapRange,
         },
         auditContextFromMcp(ctx),
       );
@@ -417,6 +427,7 @@ export function registerTimelineTools(
         beforeZeroSuffix: saved.timelineBeforeZeroSuffix,
         zeroSide: saved.timelineZeroSide,
         publicUntil: saved.publicUntilDate,
+        mapRange: storedMapRange(saved),
         dateGuide: timelineDateGuide(saved),
       };
     },

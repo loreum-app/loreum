@@ -761,6 +761,17 @@ describe("MCP image and gallery tools (integration)", () => {
       expect(project.data.timeline).toEqual(res.data);
     });
 
+    it("sets the range the relationship map opens at and get_project reports it", async () => {
+      const res = await rw.run("update_timeline_config", {
+        mapRange: { start: 2050, end: 2070 },
+      });
+
+      expect(res.ok, res.text).toBe(true);
+      expect(res.data).toMatchObject({ mapRange: { start: 2050, end: 2070 } });
+      const project = await ro.run<{ timeline: unknown }>("get_project");
+      expect(project.data.timeline).toEqual(res.data);
+    });
+
     it("refuses a zero side other than before or after", async () => {
       const res = await rw.run("update_timeline_config", {
         zeroSide: "middle",

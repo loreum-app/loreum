@@ -38,7 +38,19 @@ export const TIMELINE_CONFIG_SELECT = {
   timelineZeroSide: true,
   publicUntilDate: true,
   publicUntilValue: true,
+  mapRangeStart: true,
+  mapRangeEnd: true,
 } as const;
+
+/** The range the relationship map opens at, or null when the owner set none. */
+export function storedMapRange(project: {
+  mapRangeStart: number | null;
+  mapRangeEnd: number | null;
+}): { start: number; end: number } | null {
+  return project.mapRangeStart !== null && project.mapRangeEnd !== null
+    ? { start: project.mapRangeStart, end: project.mapRangeEnd }
+    : null;
+}
 
 /**
  * Tells API/MCP callers how to fill timeline date fields for this world. The
@@ -173,6 +185,7 @@ export class ProjectsService {
         beforeZeroPrefix: project.timelineBeforeZeroPrefix,
         beforeZeroSuffix: project.timelineBeforeZeroSuffix,
         zeroSide: project.timelineZeroSide,
+        mapRange: storedMapRange(project),
         dateGuide: timelineDateGuide(project),
       },
       counts: {
@@ -345,6 +358,11 @@ export class ProjectsService {
        * story-cutoff.ts); null shows everything.
        */
       publicUntil?: { date?: string | null; dateValue?: number | null } | null;
+      /**
+       * The range the relationship map's time slider opens at; null opens
+       * it at the whole timeline.
+       */
+      mapRange?: { start: number; end: number } | null;
     },
     audit?: AuditContext,
   ) {
@@ -356,6 +374,7 @@ export class ProjectsService {
         'timelineZeroSide must be "before" or "after".',
       );
     }
+    const mapRange = checkedMapRange(config.mapRange);
     const project = await this.findBySlug(slug, userId);
     // Checked against the calendar the world has after this change.
     const cutoff =
@@ -392,6 +411,10 @@ export class ProjectsService {
           timelineBeforeZeroPrefix: config.timelineBeforeZeroPrefix,
           timelineBeforeZeroSuffix: config.timelineBeforeZeroSuffix,
           timelineZeroSide: config.timelineZeroSide,
+          ...(mapRange !== undefined && {
+            mapRangeStart: mapRange?.start ?? null,
+            mapRangeEnd: mapRange?.end ?? null,
+          }),
         },
         select: TIMELINE_CONFIG_SELECT,
       });
@@ -468,4 +491,30 @@ export class ProjectsService {
       throw new ForbiddenException("You do not own this project");
     }
   }
+}
+
+/**
+ * A map range as sent: left out, null, or a start before its end, both
+ * finite numbers. The REST body isn't typed by a DTO, so shapes are checked.
+ */
+function checkedMapRange(
+  range: unknown,
+): { start: number; end: number } | null | undefined {
+  if (range === undefined || range === null) return range;
+  const start: unknown =
+    typeof range === "object" && "start" in range ? range.start : undefined;
+  const end: unknown =
+    typeof range === "object" && "end" in range ? range.end : undefined;
+  if (
+    typeof start !== "number" ||
+    typeof end !== "number" ||
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    start >= end
+  ) {
+    throw new BadRequestException(
+      "mapRange needs a start and an end, both numbers, with the start before the end.",
+    );
+  }
+  return { start, end };
 }
