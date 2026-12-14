@@ -307,6 +307,15 @@ export class ImagesService {
   }
 
   /**
+   * A signed link that downloads one stored file for `expiresInSeconds`, for
+   * a project export. Whoever holds it can download the file, so callers
+   * must not log it.
+   */
+  downloadUrl(storageKey: string, expiresInSeconds: number): Promise<string> {
+    return this.storage.signedGetUrl(storageKey, expiresInSeconds);
+  }
+
+  /**
    * Deletes stored objects whose rows are already gone, logging rather than
    * throwing: the rows were the source of truth, and an object left behind
    * only costs storage.

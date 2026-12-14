@@ -176,6 +176,9 @@ describe("Project export (integration)", () => {
   });
 
   it("returns every kind of record in the project, including secrets and the image list", async () => {
+    const { storageKey } = await prisma.image.findUniqueOrThrow({
+      where: { id: imageId },
+    });
     const res = await exportOf("yavin-world").expect(200);
 
     expect(Object.keys(res.body).sort()).toEqual(
@@ -203,6 +206,7 @@ describe("Project export (integration)", () => {
         "scenes",
         "maps",
         "images",
+        "imageLinksExpireAt",
       ].sort(),
     );
     expect(res.body).toMatchObject({
@@ -244,6 +248,17 @@ describe("Project export (integration)", () => {
         height: 8,
         createdAt: expect.any(String),
         url: expect.stringMatching(new RegExp(`/v1/images/${imageId}$`)),
+        files: [
+          {
+            variant: "original",
+            contentType: "image/png",
+            byteSize: expect.any(Number),
+            width: 8,
+            height: 8,
+            etag: `"${imageId}"`,
+            downloadUrl: `https://storage.test/${storageKey}?X-Amz-Expires=3600&X-Amz-Signature=test`,
+          },
+        ],
       },
     ]);
   });
@@ -810,6 +825,93 @@ describe("Project export (integration)", () => {
         .expect(200);
 
       expect(changes.body.since).toBe(full.body.cursor);
+    });
+  });
+
+  describe("signed image links", () => {
+    async function uploadTo(slug: string): Promise<string> {
+      const png = await sharp({
+        create: { width: 8, height: 8, channels: 3, background: "#cc3366" },
+      })
+        .png()
+        .toBuffer();
+      const res = await request(app.getHttpServer())
+        .post(`/v1/projects/${slug}/images`)
+        .set("Cookie", owner.cookie)
+        .set("x-csrf-token", owner.csrfToken)
+        .attach("file", png, { filename: "x.png", contentType: "image/png" })
+        .expect(201);
+      return res.body.id as string;
+    }
+
+    const storageKeyOf = async (id: string) =>
+      (await prisma.image.findUniqueOrThrow({ where: { id } })).storageKey;
+
+    const renew = (slug: string, imageIds: string[], as = owner) =>
+      request(app.getHttpServer())
+        .post(`/v1/projects/${slug}/export/image-links`)
+        .set("Cookie", as.cookie)
+        .set("x-csrf-token", as.csrfToken)
+        .send({ imageIds });
+
+    it("links only the project's own images", async () => {
+      await createProject(owner, "Hoth World");
+      const otherImage = await uploadTo("hoth-world");
+
+      const res = await exportOf("yavin-world").expect(200);
+
+      const links = res.body.images.flatMap(
+        (image: { files: { downloadUrl: string }[] }) =>
+          image.files.map((file) => file.downloadUrl),
+      );
+      expect(links).toEqual([
+        `https://storage.test/${await storageKeyOf(imageId)}?X-Amz-Expires=3600&X-Amz-Signature=test`,
+      ]);
+      expect(JSON.stringify(res.body)).not.toContain(otherImage);
+    });
+
+    it("signs links for as long as IMAGE_LINK_TTL_SECONDS says", async () => {
+      const saved = process.env.IMAGE_LINK_TTL_SECONDS;
+      process.env.IMAGE_LINK_TTL_SECONDS = "120";
+      try {
+        const started = Date.now();
+        const res = await exportOf("yavin-world").expect(200);
+
+        expect(res.body.images[0].files[0].downloadUrl).toContain(
+          "X-Amz-Expires=120&",
+        );
+        const expiresAt = new Date(res.body.imageLinksExpireAt).getTime();
+        expect(expiresAt).toBeGreaterThanOrEqual(started + 120_000);
+        expect(expiresAt).toBeLessThan(started + 130_000);
+      } finally {
+        if (saved === undefined) delete process.env.IMAGE_LINK_TTL_SECONDS;
+        else process.env.IMAGE_LINK_TTL_SECONDS = saved;
+      }
+    });
+
+    it("renews links for the project's images and names ids that are not its images", async () => {
+      await createProject(owner, "Hoth World");
+      const otherImage = await uploadTo("hoth-world");
+
+      const res = await renew("yavin-world", [imageId, otherImage]).expect(200);
+
+      expect(res.body.images.map((i: { id: string }) => i.id)).toEqual([
+        imageId,
+      ]);
+      expect(res.body.images[0].files[0].downloadUrl).toBe(
+        `https://storage.test/${await storageKeyOf(imageId)}?X-Amz-Expires=3600&X-Amz-Signature=test`,
+      );
+      expect(res.body.missing).toEqual([otherImage]);
+    });
+
+    it("refuses to renew links without authentication or for someone else's project", async () => {
+      const stranger = await signIn("stranger@example.com");
+
+      await request(app.getHttpServer())
+        .post("/v1/projects/yavin-world/export/image-links")
+        .send({ imageIds: [imageId] })
+        .expect(401);
+      await renew("yavin-world", [imageId], stranger).expect(403);
     });
   });
 

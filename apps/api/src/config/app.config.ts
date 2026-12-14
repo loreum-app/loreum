@@ -151,6 +151,21 @@ export class AppConfig {
     return "loreum-development-export-cursor-key";
   }
 
+  /**
+   * How long the signed image links in a project export work, in seconds:
+   * long enough to download a large first backup. IMAGE_LINK_TTL_SECONDS,
+   * from 60 to 7 days (R2's limit); 1 hour by default.
+   */
+  get imageLinkTtlSeconds(): number {
+    const value = parseInt(
+      this.configService.get<string>("IMAGE_LINK_TTL_SECONDS") ?? "",
+      10,
+    );
+    return Number.isFinite(value) && value >= 60 && value <= 7 * 24 * 3600
+      ? value
+      : 3600;
+  }
+
   get jwt() {
     return {
       secret: this.configService.getOrThrow<string>("JWT_SECRET"),

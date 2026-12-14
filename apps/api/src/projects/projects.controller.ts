@@ -36,6 +36,7 @@ import { CreateProjectDto } from "./dto/create-project.dto";
 import { UpdateProjectDto } from "./dto/update-project.dto";
 import { UpdateWorldCreditDto } from "./dto/update-world-credit.dto";
 import { SearchQueryDto } from "./dto/search-query.dto";
+import { ExportImageLinksDto } from "./dto/export-image-links.dto";
 
 @ApiTags("Projects")
 @Controller("projects")
@@ -88,6 +89,22 @@ export class ProjectsController {
       { caller: user.id, since, ifNoneMatch: req.headers["if-none-match"] },
       res,
     );
+  }
+
+  @Post(":slug/export/image-links")
+  @HttpCode(200)
+  @Throttle(THROTTLE_TIERS.export)
+  @ApiOperation({
+    summary:
+      "Fresh signed download links for images of a project, for a backup whose export links expired",
+  })
+  async exportImageLinks(
+    @User() user: AuthUser,
+    @Param("slug") slug: string,
+    @Body() dto: ExportImageLinksDto,
+  ) {
+    const project = await this.projectsService.findBySlug(slug, user.id);
+    return this.exportService.imageLinks(project.id, dto.imageIds);
   }
 
   @Get(":slug/search")

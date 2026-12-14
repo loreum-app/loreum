@@ -199,7 +199,11 @@ Everything in the project as one JSON document, for backups. The project owner c
 
 The response has `format` (`loreum-export`), `version` (`1`), `exportedAt`, `since`, `cursor`, `project`, and an array for each kind of record: `entities` (each with its type record, other names, status changes, gallery, tag links, and former slugs), `itemTypes`, `entityFieldSchemas`, `builtInTypeAppearances`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotPoints`, `works`, `chapters`, `scenes`, `maps`, and `images`. Records in each array are in id order. All tables are read from one database snapshot, and the body is streamed as it is read.
 
-Images are listed, not embedded. Each entry in `images` has `id`, `contentType`, `byteSize`, `width`, `height`, `createdAt`, and `url`. An image's bytes never change, so a backup job downloads only the ids it does not have yet, from `GET /images/:id` (an API key for the project can read a private project's images).
+Images are listed, not embedded. Each entry in `images` has `id`, `contentType`, `byteSize`, `width`, `height`, `createdAt`, `url` (the image's API address), and `files`: the original (`variant: "original"`) and each resized WebP copy (`variant: "w640"` and so on), each with `contentType`, `byteSize`, `width`, an `etag`, and a `downloadUrl` that fetches the file straight from storage without authentication until `imageLinksExpireAt` (1 hour by default). An image's files never change, so a backup job downloads only files whose `etag` it does not have yet.
+
+#### `POST /projects/:slug/export/image-links` - Built
+
+Fresh `downloadUrl`s for a long backup whose links expired, without another full export. The body is `{ "imageIds": [...] }` (1 to 500 ids from an export). The answer is `{ imageLinksExpireAt, images, missing }`: `images` has one entry per image of the project in the same shape as the export's, and `missing` lists ids that are not images of this project. Only the project's owner or a key for the project can call it, with the export's rate limit. Download links are never logged.
 
 The response carries an `ETag` that changes only when the project's content does. Send it back as `If-None-Match` to get `304` with no body when nothing changed; the API answers that before reading any records. History, API keys, connected apps, and resized image copies are not included.
 
@@ -1284,6 +1288,7 @@ A project with thousands of entities and images fits these limits: the data is o
 | `DATABASE_POOL_SIZE`              | `10`                     | Postgres connections per API process; all processes together must fit `max_connections`                                                   |
 | `DATABASE_LOCK_TIMEOUT_MS`        | `10000`                  | How long a request waits for a lock held by other work before it gets a retryable 409                                                     |
 | `TRUST_PROXY`                     | -                        | Proxies whose forwarding headers name the client: `loopback` (the default), `cloudflare`, IP addresses, or CIDR ranges. See DEPLOYMENT.md |
+| `IMAGE_LINK_TTL_SECONDS`          | `3600`                   | How long the signed image links in a project export work, from 60 seconds to 7 days                                                       |
 | `EXPORT_CURSOR_SECRET`            | -                        | Key that signs project export cursors. Required in production                                                                             |
 | `METRICS_TOKEN`                   | -                        | Bearer token for `GET /v1/metrics` (Prometheus). The endpoint is off without it                                                           |
 | `ALERT_WEBHOOK_URL`               | -                        | Slack- or Discord-compatible webhook that receives alerts                                                                                 |

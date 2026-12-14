@@ -18,6 +18,8 @@ import type {
 import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
 import { SharedRedis } from "../redis/shared-redis";
+import { ImagesService } from "../images/images.service";
+import { VARIANT_CONTENT_TYPE } from "../images/image-variants";
 
 export const EXPORT_FORMAT = "loreum-export";
 export const EXPORT_VERSION = 1;
@@ -51,6 +53,17 @@ interface Section {
 }
 
 const byId = { id: "asc" } as const;
+
+const EXPORTED_IMAGE = {
+  id: true,
+  contentType: true,
+  byteSize: true,
+  width: true,
+  height: true,
+  createdAt: true,
+  storageKey: true,
+  variants: { select: { width: true, byteSize: true, storageKey: true } },
+} as const;
 
 const SECTIONS: Section[] = [
   {
@@ -375,6 +388,7 @@ export class ProjectExportService {
     private readonly prisma: PrismaService,
     private readonly config: AppConfig,
     private readonly redis: SharedRedis,
+    private readonly images: ImagesService,
   ) {}
 
   /**
@@ -572,8 +586,17 @@ export class ProjectExportService {
     return written;
   }
 
+  /**
+   * The image list. Each image names its original and resized copies with
+   * their size, ETag, and a signed download link that works until
+   * `imageLinksExpireAt`, so a backup can fetch them straight from storage;
+   * the ETags let it skip files it already has.
+   */
   private async writeImages(tx: Tx, projectId: string, out: JsonWriter) {
-    await out.write(`,"images":[`);
+    const expiresIn = this.config.imageLinkTtlSeconds;
+    await out.write(
+      `,"imageLinksExpireAt":${JSON.stringify(new Date(Date.now() + expiresIn * 1000).toISOString())},"images":[`,
+    );
     let after = "";
     let first = true;
     for (;;) {
@@ -581,26 +604,15 @@ export class ProjectExportService {
         where: { projectId, id: { gt: after } },
         orderBy: byId,
         take: ROW_BATCH,
-        select: {
-          id: true,
-          contentType: true,
-          byteSize: true,
-          width: true,
-          height: true,
-          createdAt: true,
-        },
+        select: EXPORTED_IMAGE,
       });
       if (rows.length) {
+        const entries = await Promise.all(
+          rows.map((image) => this.imageEntry(image, expiresIn)),
+        );
         await out.write(
           (first ? "" : ",") +
-            rows
-              .map((image) =>
-                JSON.stringify({
-                  ...image,
-                  url: this.config.imageUrl(image.id),
-                }),
-              )
-              .join(","),
+            entries.map((entry) => JSON.stringify(entry)).join(","),
         );
         first = false;
       }
@@ -608,6 +620,64 @@ export class ProjectExportService {
       after = rows[rows.length - 1]!.id;
     }
     await out.write("]");
+  }
+
+  /**
+   * Fresh signed links for images of a project, for a backup whose links ran
+   * out before it finished. Ids that are not images of the project are
+   * listed in `missing`. The caller has checked the requester owns the
+   * project.
+   */
+  async imageLinks(projectId: string, imageIds: string[]) {
+    const expiresIn = this.config.imageLinkTtlSeconds;
+    const rows = await this.prisma.image.findMany({
+      where: { projectId, id: { in: imageIds } },
+      orderBy: byId,
+      select: EXPORTED_IMAGE,
+    });
+    const found = new Set(rows.map((row) => row.id));
+    return {
+      imageLinksExpireAt: new Date(Date.now() + expiresIn * 1000).toISOString(),
+      images: await Promise.all(
+        rows.map((image) => this.imageEntry(image, expiresIn)),
+      ),
+      missing: [...new Set(imageIds)].filter((id) => !found.has(id)),
+    };
+  }
+
+  private async imageEntry(
+    image: Prisma.ImageGetPayload<{ select: typeof EXPORTED_IMAGE }>,
+    expiresIn: number,
+  ) {
+    const { storageKey, variants, ...fields } = image;
+    const link = (key: string) => this.images.downloadUrl(key, expiresIn);
+    return {
+      ...fields,
+      url: this.config.imageUrl(image.id),
+      files: [
+        {
+          variant: "original",
+          contentType: image.contentType,
+          byteSize: image.byteSize,
+          width: image.width,
+          height: image.height,
+          etag: `"${image.id}"`,
+          downloadUrl: await link(storageKey),
+        },
+        ...(await Promise.all(
+          [...variants]
+            .sort((a, b) => a.width - b.width)
+            .map(async (variant) => ({
+              variant: `w${variant.width}`,
+              contentType: VARIANT_CONTENT_TYPE,
+              byteSize: variant.byteSize,
+              width: variant.width,
+              etag: `"${image.id}@w${variant.width}"`,
+              downloadUrl: await link(variant.storageKey),
+            })),
+        )),
+      ],
+    };
   }
 
   /**

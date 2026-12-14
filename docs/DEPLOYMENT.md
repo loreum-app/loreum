@@ -60,6 +60,9 @@ TRUST_PROXY=loopback,cloudflare
 # Required in production. Signs project export cursors so clients cannot
 # forge them; a random string of 32 or more characters.
 EXPORT_CURSOR_SECRET=
+# Optional. How long a project export's signed image links work, in seconds
+# (60 to 604800); 3600 by default.
+IMAGE_LINK_TTL_SECONDS=
 METRICS_TOKEN=
 # Optional. Slack- or Discord-compatible URL that receives abuse alerts.
 ALERT_WEBHOOK_URL=

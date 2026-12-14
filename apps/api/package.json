@@ -25,6 +25,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1180.0",
+    "@aws-sdk/s3-request-presigner": "3.1180.0",
     "@loreum/references": "workspace:*",
     "@loreum/types": "workspace:*",
     "@modelcontextprotocol/node": "2.0.0",

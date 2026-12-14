@@ -6,11 +6,13 @@ import {
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 /**
- * Where image bytes are kept. The API is the only reader and writer: clients
- * never see the bucket's address or credentials, because images are streamed
- * through GET /v1/images/:id.
+ * Where image bytes are kept. The API is the only writer, and clients read
+ * images through GET /v1/images/:id. The one exception is a project export,
+ * which hands its owner short-lived signed links so a backup can download
+ * many images straight from storage; the credentials never leave the API.
  */
 export interface ImageStorage {
   /** Prefix prepended to every new object key, e.g. "dev/" or "". */
@@ -20,6 +22,12 @@ export interface ImageStorage {
   get(key: string): Promise<Readable | null>;
   /** Deletes the object; deleting a missing key succeeds. */
   delete(key: string): Promise<void>;
+  /**
+   * A link that downloads the object for `expiresInSeconds`, signed locally
+   * (no request is made). It grants access to whoever holds it, so it must
+   * not be logged.
+   */
+  signedGetUrl(key: string, expiresInSeconds: number): Promise<string>;
 }
 
 export const IMAGE_STORAGE = Symbol("IMAGE_STORAGE");
@@ -125,6 +133,14 @@ export class R2ImageStorage implements ImageStorage {
   async delete(key: string): Promise<void> {
     await this.client.send(
       new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
+    );
+  }
+
+  signedGetUrl(key: string, expiresInSeconds: number): Promise<string> {
+    return getSignedUrl(
+      this.client,
+      new GetObjectCommand({ Bucket: this.bucket, Key: key }),
+      { expiresIn: expiresInSeconds },
     );
   }
 }
