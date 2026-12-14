@@ -120,8 +120,7 @@ export async function loadEntityLives(
 /**
  * An entity's age at position `at`, or null when none applies: the entity is
  * not a character or organization, it has no life start, `at` is open or
- * before the start. The age stops at the life's final end; between a death
- * and a later return it keeps counting and notes the death.
+ * before the start. After the life's end the age stops at the end.
  */
 export function ageAt(
   life: EntityLife | undefined,

@@ -107,12 +107,9 @@ export default function RelationshipsDocsPage() {
         organization reads <Ui>founded 25 years earlier</Ui>. Loreum takes the
         birth or founding from status changes such as Born, Alive, Founded, or
         Established, and the end of a life from changes such as Died or
-        Dissolved, after which the age reads <Ui>died at 45, in 4 ABY</Ui>. A
-        character who dies and later returns with a status such as Alive keeps
-        ageing from birth, and between the death and the return the age notes
-        the death: <Ui>age 30, died 4 ABY</Ui>. Only a death with no later
-        return stops the age. Each page shows only its own entity&apos;s age.
-        The public wiki uses only status changes that aren&apos;t secret.
+        Dissolved, after which the age reads <Ui>died at 45, in 4 ABY</Ui>. Each
+        page shows only its own entity&apos;s age. The public wiki uses only
+        status changes that aren&apos;t secret.
       </P>
 
       <H2 id="gender">Changing a character&apos;s gender</H2>

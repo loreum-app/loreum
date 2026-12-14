@@ -36,19 +36,6 @@ describe("lifeLine", () => {
     );
   });
 
-  it("keeps counting a character's age while dead before a return, and notes the death after the slider year", () => {
-    // Born 2 BBY, dies 4 ABY, returns 8 ABY: at 6 ABY, 6 - (-2) = 8.
-    const life = {
-      start: -2,
-      end: null,
-      endDate: null,
-      deaths: [{ at: 4, date: "4 ABY", until: 8 }],
-    };
-    expect(lifeLine({ ...entity("luke"), life }, 6, fx.calendar)).toBe(
-      "Age 8 in 6 ABY, died 4 ABY",
-    );
-  });
-
   it("gives an item no age line", () => {
     const item = { ...entity("tatooine"), type: "ITEM" as const };
     expect(
