@@ -153,18 +153,25 @@ describe("Public wiki story cutoff (integration)", () => {
       }).expect(201);
     }
 
-    // Goes by Senator Palpatine at the cutoff; the main name is later.
-    await call("post", "/entities", {
+    // Goes by Senator Palpatine at the cutoff. Its main name is a later one,
+    // and sorts first, so an order by main name shows; it was renamed, so
+    // it has a former address; and Darth Sidious starts after the cutoff.
+    const emperor = await call("post", "/entities", {
       type: "CHARACTER",
-      name: "SPOILERMAIN Emperor",
+      name: "Aaron Old",
       names: [
         {
           name: "Senator Palpatine",
           start: { eventId: ids.birth },
           end: { eventId: ids.final },
         },
+        { name: "Darth Sidious", start: { eventId: ids.final } },
       ],
     }).expect(201);
+    ids.emperor = emperor.body.id;
+    await call("patch", "/entities/aaron-old", {
+      name: "Aaron Emperor",
+    }).expect(200);
     // Born after the cutoff, but linked to an event before it.
     await call("post", "/entities", {
       type: "CHARACTER",
@@ -172,10 +179,10 @@ describe("Public wiki story cutoff (integration)", () => {
       statuses: [{ status: "Born", eventId: ids.final }],
     }).expect(201);
     await call("patch", `/timeline/${ids.war}`, {
-      entitySlugs: ["anakin", "spoilermain-emperor", "spoilerborn-kylo"],
+      entitySlugs: ["anakin", "aaron-emperor", "spoilerborn-kylo"],
     }).expect(200);
     for (const [source, target] of [
-      ["spoilermain-emperor", "anakin"],
+      ["aaron-emperor", "anakin"],
       ["spoilerborn-kylo", "obi"],
     ]) {
       await call("post", "/relationships", {
@@ -187,10 +194,13 @@ describe("Public wiki story cutoff (integration)", () => {
       }).expect(201);
     }
     await call("patch", "/lore/saga", {
-      entitySlugs: ["spoilermain-emperor", "spoilerborn-kylo"],
+      entitySlugs: ["aaron-emperor", "spoilerborn-kylo"],
     }).expect(200);
 
+    ids.anakin = (await call("get", "/entities/anakin")).body.id;
     await call("put", "/timeline-config", {
+      timelineStart: 0,
+      timelineEnd: 100,
       publicUntil: { date: "0020-01-01" },
     }).expect(200);
   });
@@ -200,36 +210,164 @@ describe("Public wiki story cutoff (integration)", () => {
     await app.close();
   });
 
-  it("leaves everything after the cutoff out of every public response", async () => {
-    const paths = [
-      "",
-      "/search-index",
-      "/entities",
-      "/entities/anakin",
-      "/entities/obi",
-      "/entities/senator-palpatine",
-      "/relationships",
-      "/timeline",
-      "/eras",
-      "/lore",
-      "/lore-categories",
-      "/lore/saga",
-      "/storyboard",
-      "/plotlines/the-fall",
-      "/works/book",
-      "/galaxy",
-      `/references/backlinks?targetModel=Entity&targetId=${(await call("get", "/entities/anakin")).body.id}`,
+  /** Every public read of the world, for checks that hold for all of them. */
+  const publicPaths = () => [
+    "",
+    "/search-index",
+    "/entities",
+    "/entities/anakin",
+    "/entities/obi",
+    "/entities/senator-palpatine",
+    "/relationships",
+    "/timeline",
+    "/eras",
+    "/lore",
+    "/lore-categories",
+    "/lore/saga",
+    "/storyboard",
+    "/plotlines/the-fall",
+    "/works/book",
+    "/galaxy",
+    `/references/backlinks?targetModel=Entity&targetId=${ids.anakin}`,
+    `/references/backlinks?targetModel=Entity&targetId=${ids.emperor}`,
+  ];
+
+  it("names no record, name, or address from after the cutoff in any public response", async () => {
+    // Exactly the values a later record, name, or end would show.
+    const later = [
+      "SPOILER",
+      "spoiler",
+      "Aaron",
+      "aaron-",
+      "Sidious",
+      "sidious",
+      "0030-05-05",
     ];
     const leaks: string[] = [];
-    for (const path of paths) {
-      const res = await wiki(path).expect(200);
-      const text = JSON.stringify(res.body).toLowerCase();
-      // Names, and slugs made from them.
-      if (text.includes("spoiler")) leaks.push(`${path}: spoiler`);
-      if (text.includes("0030-05-05")) leaks.push(`${path}: event end`);
+    for (const path of publicPaths()) {
+      const text = JSON.stringify((await wiki(path).expect(200)).body);
+      for (const value of later) {
+        if (text.includes(value)) leaks.push(`${path}: ${value}`);
+      }
     }
 
     expect(leaks).toEqual([]);
+  });
+
+  it("answers only at the address of the name an entity goes by at the cutoff", async () => {
+    const statuses = await Promise.all(
+      [
+        "senator-palpatine",
+        "aaron-emperor",
+        "aaron-old",
+        "darth-sidious",
+        "spoilerborn-kylo",
+      ].map(async (address) => [
+        address,
+        (await wiki(`/entities/${address}`)).status,
+      ]),
+    );
+
+    expect(statuses).toEqual([
+      ["senator-palpatine", 200],
+      ["aaron-emperor", 404],
+      ["aaron-old", 404],
+      ["darth-sidious", 404],
+      ["spoilerborn-kylo", 404],
+    ]);
+  });
+
+  it("links an entity only by a name it has by the cutoff", async () => {
+    const targets = [
+      "Aaron Emperor",
+      "Darth Sidious",
+      "SPOILERBORN Kylo",
+      "Senator Palpatine",
+    ];
+    const res = await wiki(
+      `/references/resolve?${targets.map((t) => `target=${encodeURIComponent(t)}`).join("&")}`,
+    ).expect(200);
+
+    expect(
+      targets.map((t) => {
+        const r = res.body[t] as {
+          status: string;
+          target?: { id: string; name: string; slug: string };
+        };
+        return [
+          t,
+          r.status,
+          r.target && [r.target.id, r.target.name, r.target.slug],
+        ];
+      }),
+    ).toEqual([
+      ["Aaron Emperor", "unresolved", undefined],
+      ["Darth Sidious", "unresolved", undefined],
+      ["SPOILERBORN Kylo", "unresolved", undefined],
+      [
+        "Senator Palpatine",
+        "resolved",
+        [ids.emperor, "Senator Palpatine", "senator-palpatine"],
+      ],
+    ]);
+  });
+
+  it("counts only the entities the wiki shows", async () => {
+    const [overview, lore] = await Promise.all([
+      wiki("").expect(200),
+      wiki("/lore").expect(200),
+    ]);
+
+    expect({
+      types: overview.body.types.map((t: { label: string; count: number }) => [
+        t.label,
+        t.count,
+      ]),
+      saga: lore.body.find((a: { slug: string }) => a.slug === "saga")._count,
+    }).toEqual({
+      types: [
+        ["Characters", 3],
+        ["Locations", 0],
+        ["Organizations", 0],
+      ],
+      saga: { entities: 1 },
+    });
+  });
+
+  it("ends the timeline's range at the cutoff", async () => {
+    const [overview, galaxy] = await Promise.all([
+      wiki("").expect(200),
+      wiki("/galaxy").expect(200),
+    ]);
+
+    expect({
+      overview: [overview.body.calendar.start, overview.body.calendar.end],
+      galaxy: [
+        galaxy.body.calendar.timelineStart,
+        galaxy.body.calendar.timelineEnd,
+        galaxy.body.range,
+      ],
+    }).toEqual({
+      overview: [0, 20],
+      galaxy: [0, 20, { start: 0, end: 20 }],
+    });
+  });
+
+  it("orders entities by the names they go by at the cutoff", async () => {
+    const [list, search, galaxy] = await Promise.all([
+      wiki("/entities").expect(200),
+      wiki("/search-index").expect(200),
+      wiki("/galaxy").expect(200),
+    ]);
+    const shown = ["Anakin", "Obi", "Senator Palpatine"];
+
+    expect({
+      list: list.body.map((e: { name: string }) => e.name),
+      search: search.body
+        .filter((e: { kind: string }) => e.kind === "entity")
+        .map((e: { title: string }) => e.title),
+      galaxy: galaxy.body.entities.map((e: { name: string }) => e.name),
+    }).toEqual({ list: shown, search: shown, galaxy: shown });
   });
 
   it("shows an event that runs past the cutoff without any of its end", async () => {
@@ -252,37 +390,35 @@ describe("Public wiki story cutoff (integration)", () => {
       era: null,
       entities: [
         {
-          entity: expect.objectContaining({
+          entity: {
+            id: ids.anakin,
+            name: "Anakin",
             slug: "anakin",
+            type: "CHARACTER",
+            summary: null,
+            imageUrl: null,
+            imageCrop: null,
             displayName: null,
-          }),
+            age: { kind: "character", years: 9, ended: false, endDate: null },
+          },
         },
         {
-          entity: expect.objectContaining({
+          entity: {
+            id: ids.emperor,
             name: "Senator Palpatine",
             slug: "senator-palpatine",
-          }),
+            type: "CHARACTER",
+            summary: null,
+            imageUrl: null,
+            imageCrop: null,
+            displayName: "Senator Palpatine",
+            age: null,
+          },
         },
       ],
       loreArticles: [],
       statusChanges: [],
     });
-  });
-
-  it("serves an entity at the address of the name it goes by at the cutoff", async () => {
-    const [byName, byMain] = await Promise.all([
-      wiki("/entities/senator-palpatine").expect(200),
-      wiki("/entities/spoilermain-emperor").expect(200),
-    ]);
-
-    expect([
-      [byName.body.name, byName.body.slug],
-      [byMain.body.name, byMain.body.slug],
-    ]).toEqual([
-      ["Senator Palpatine", "senator-palpatine"],
-      ["Senator Palpatine", "senator-palpatine"],
-    ]);
-    await wiki("/entities/spoilerborn-kylo").expect(404);
   });
 
   it("shows records that run past the cutoff as still running", async () => {
@@ -389,28 +525,31 @@ describe("Public wiki story cutoff (integration)", () => {
     // the cutoff withholds is the link and the backlink.
     await call("post", "/lore", {
       title: "Notes",
-      content: "A note on [[SPOILERNAME Vader]].",
+      content: "A note on [[SPOILERNAME Vader]] and [[Aaron Emperor]].",
     }).expect(201);
-    const anakin = await call("get", "/entities/anakin").expect(200);
-
-    const [publicLinks, workspaceLinks] = await Promise.all([
-      wiki(
-        `/references/backlinks?targetModel=Entity&targetId=${anakin.body.id}`,
-      ).expect(200),
-      call(
-        "get",
-        `/references/backlinks?targetModel=Entity&targetId=${anakin.body.id}`,
-      ).expect(200),
-    ]);
-
+    const links = (target: string) =>
+      Promise.all([
+        wiki(
+          `/references/backlinks?targetModel=Entity&targetId=${target}`,
+        ).expect(200),
+        call(
+          "get",
+          `/references/backlinks?targetModel=Entity&targetId=${target}`,
+        ).expect(200),
+      ]);
     const titles = (body: { source: { title: string } }[]) =>
       body.map((b) => b.source.title).sort();
+
+    const [anakinWiki, anakinWorkspace] = await links(ids.anakin!);
+    const [emperorWiki, emperorWorkspace] = await links(ids.emperor!);
+
     expect({
-      wiki: titles(publicLinks.body),
-      workspace: titles(workspaceLinks.body),
+      anakin: [titles(anakinWiki.body), titles(anakinWorkspace.body)],
+      // Linked by the later main name, so only the workspace counts it.
+      emperor: [titles(emperorWiki.body), titles(emperorWorkspace.body)],
     }).toEqual({
-      wiki: ["Saga"],
-      workspace: ["Notes", "Saga"],
+      anakin: [["Saga"], ["Notes", "Saga"]],
+      emperor: [[], ["Notes"]],
     });
   });
 

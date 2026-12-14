@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { loadStoryCutoff } from "./story-cutoff";
 import type { PublicWorldPage, PublicWorldSort } from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -109,27 +110,38 @@ export class PublicWorldsService {
         name: true,
         slug: true,
         description: true,
+        publicUntilDate: true,
+        publicUntilValue: true,
         ...worldCreditSelect,
       },
     });
     const byId = new Map(rows.map((row) => [row.id, row]));
+    // A world with a story cutoff counts only the entities its wiki shows.
+    const hiddenCounts = new Map<string, number>();
+    for (const row of rows) {
+      if (row.publicUntilDate === null && row.publicUntilValue === null) {
+        continue;
+      }
+      const cutoff = await loadStoryCutoff(this.prisma, row.id);
+      hiddenCounts.set(row.id, cutoff?.entities.size ?? 0);
+    }
 
     return {
       // A world made private between the two queries is left out.
       worlds: page.flatMap(({ id, recordCount, updatedAt }) => {
         const row = byId.get(id);
         if (!row) return [];
-        const { name, slug, description, ...credit } = row;
+        const { name, slug, description } = row;
         return [
           {
             id,
             name,
             slug,
             description,
-            credit: worldCredit(credit, (imageId) =>
+            credit: worldCredit(row, (imageId) =>
               this.imageUrls.urlFor(imageId),
             ),
-            recordCount,
+            recordCount: recordCount - (hiddenCounts.get(id) ?? 0),
             updatedAt: updatedAt.toISOString(),
           },
         ];

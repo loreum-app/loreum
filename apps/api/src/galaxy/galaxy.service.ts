@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import {
   hides,
   loadStoryCutoff,
+  showAsOf,
   shownRelationships,
 } from "../projects/story-cutoff";
 import type {
@@ -63,6 +64,22 @@ function significanceOf(eventId: string, stored: string): Significance {
 }
 
 /** The smallest span holding every position, widened by 1 each way when it is a point. */
+/** A range that ends no later than `end`, when there is one. */
+function clampedRange(
+  range: GalaxyPayload["range"],
+  end: number | null,
+): GalaxyPayload["range"] {
+  if (!range || end === null) return range;
+  return {
+    start: Math.min(range.start, end),
+    end: Math.min(range.end, end),
+  };
+}
+
+function sortedByName<E extends { name: string }>(entities: E[]): E[] {
+  return [...entities].sort((a, b) => a.name.localeCompare(b.name));
+}
+
 function rangeOf(positions: readonly number[]): GalaxyPayload["range"] {
   const [first, ...rest] = positions;
   if (first === undefined) return null;
@@ -299,15 +316,22 @@ export class GalaxyService {
       calendar: {
         timelineMode: timelineMode(project.timelineMode),
         timelineStart: project.timelineStart,
-        timelineEnd: project.timelineEnd,
+        // Public maps stop at the wiki's cutoff, if any.
+        timelineEnd:
+          cutoff && project.timelineEnd !== null
+            ? Math.min(project.timelineEnd, cutoff.at)
+            : project.timelineEnd,
         timelineLabelPrefix: project.timelineLabelPrefix,
         timelineLabelSuffix: project.timelineLabelSuffix,
         timelineBeforeZeroPrefix: project.timelineBeforeZeroPrefix,
         timelineBeforeZeroSuffix: project.timelineBeforeZeroSuffix,
         timelineZeroSide: zeroSide(project.timelineZeroSide),
       },
-      range: rangeOf(positions),
-      entities: await this.imageUrls.resolve(entities),
+      range: clampedRange(rangeOf(positions), cutoff?.at ?? null),
+      // By the name each entity goes by at the cutoff, on a public map.
+      entities: cutoff
+        ? sortedByName(showAsOf(cutoff, await this.imageUrls.resolve(entities)))
+        : await this.imageUrls.resolve(entities),
       relationships,
       events,
       eras,

@@ -115,12 +115,15 @@ export class ReferencesService {
         return !cutoff.events.has(target.id);
       if (target.model === "LoreArticle") return !cutoff.lore.has(target.id);
       const key = referenceKey(splitTarget(written).name);
-      const viaHidden = hiddenKeys.has(`${target.id}\n${key}`);
-      const viaShown =
+      const viaShownName = shownKeys.has(`${target.id}\n${key}`);
+      // An entity that goes by another name at the cutoff can't be linked by
+      // its main name, which may be a later one.
+      const viaMain =
         referenceKey(target.name) === key ||
-        referenceKey(written) === referenceKey(target.name) ||
-        shownKeys.has(`${target.id}\n${key}`);
-      return !viaHidden || viaShown;
+        referenceKey(written) === referenceKey(target.name);
+      if (viaMain && !viaShownName) return !cutoff.asOf.has(target.id);
+      const viaHidden = hiddenKeys.has(`${target.id}\n${key}`);
+      return !viaHidden || viaShownName;
     };
     const out = new Map<string, Resolution>();
     for (const [written, resolution] of resolved) {

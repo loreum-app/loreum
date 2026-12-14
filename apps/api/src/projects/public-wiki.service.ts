@@ -3,6 +3,7 @@ import {
   hides,
   loadStoryCutoff,
   openEventEnd,
+  showAsOf,
   shownRelationships,
   type StoryCutoff,
 } from "./story-cutoff";
@@ -268,6 +269,9 @@ export class PublicWikiService {
     const project = await this.projects.findPublicBySlug(slug);
     const projectId = project.id;
 
+    // Every count leaves out the entities the cutoff hides.
+    const cutoff = await loadStoryCutoff(this.prisma, projectId);
+    const hiddenEntities = [...(cutoff?.entities ?? [])];
     const [
       creditSource,
       byType,
@@ -280,14 +284,11 @@ export class PublicWikiService {
         where: { id: projectId },
         select: worldCreditSelect,
       }),
-      // Counted without the entities the cutoff hides.
-      loadStoryCutoff(this.prisma, projectId).then((cutoff) =>
-        this.prisma.entity.groupBy({
-          by: ["type"],
-          where: { projectId, id: { notIn: [...(cutoff?.entities ?? [])] } },
-          _count: { _all: true },
-        }),
-      ),
+      this.prisma.entity.groupBy({
+        by: ["type"],
+        where: { projectId, id: { notIn: hiddenEntities } },
+        _count: { _all: true },
+      }),
       this.prisma.builtInTypeAppearance.findMany({
         where: { projectId },
         select: { entityType: true, color: true },
@@ -299,11 +300,19 @@ export class PublicWikiService {
           name: true,
           slug: true,
           color: true,
-          _count: { select: { items: true } },
+          _count: {
+            select: {
+              items: { where: { entityId: { notIn: hiddenEntities } } },
+            },
+          },
         },
       }),
       this.prisma.item.count({
-        where: { itemTypeId: null, entity: { projectId } },
+        where: {
+          itemTypeId: null,
+          entity: { projectId },
+          entityId: { notIn: hiddenEntities },
+        },
       }),
       Promise.all([
         this.prisma.loreArticle.count({ where: { projectId } }),
@@ -348,7 +357,6 @@ export class PublicWikiService {
     ];
 
     const [lore, events, eras, relationships, plotlines, works] = counts;
-    const cutoff = await loadStoryCutoff(this.prisma, projectId);
     return {
       id: project.id,
       name: project.name,
@@ -385,7 +393,12 @@ export class PublicWikiService {
         mode: timelineMode(project.timelineMode),
         ...calendarLabels(project),
         start: project.timelineStart,
-        end: project.timelineEnd,
+        // The range stops at the cutoff, so it doesn't show how far the
+        // story runs.
+        end:
+          cutoff && project.timelineEnd !== null
+            ? Math.min(project.timelineEnd, cutoff.at)
+            : project.timelineEnd,
       },
     };
   }
@@ -406,13 +419,17 @@ export class PublicWikiService {
       select: entityListSelect,
     });
     const cutoff = await loadStoryCutoff(this.prisma, project.id);
+    // In the order of the names entities go by at the cutoff.
     return this.imageUrls.resolve(
-      entities.map((entity) => ({
-        ...entity,
-        names: entity.names
-          .filter((n) => !hides(cutoff, "names", n.id))
-          .map(({ name }) => ({ name })),
-      })),
+      showAsOf(
+        cutoff,
+        entities.map((entity) => ({
+          ...entity,
+          names: entity.names
+            .filter((n) => !hides(cutoff, "names", n.id))
+            .map(({ name }) => ({ name })),
+        })),
+      ).sort((a, b) => (cutoff ? a.name.localeCompare(b.name) : 0)),
     );
   }
 
@@ -437,17 +454,7 @@ export class PublicWikiService {
     if (!entity || hides(cutoff, "entities", entity.id)) {
       throw new NotFoundException("Entity not found");
     }
-    // An address made from a name the cutoff hides would show the name.
-    if (
-      cutoff &&
-      entitySlug !== entity.slug &&
-      entity.names.some(
-        (n) => n.slug === entitySlug && cutoff.names.has(n.id),
-      ) &&
-      !entity.names.some(
-        (n) => n.slug === entitySlug && !cutoff.names.has(n.id),
-      )
-    ) {
+    if (cutoff && !shownAddress(cutoff, entity, entitySlug)) {
       throw new NotFoundException("Entity not found");
     }
 
@@ -615,6 +622,7 @@ export class PublicWikiService {
 
   async listLore(slug: string) {
     const project = await this.projects.findPublicBySlug(slug);
+    const cutoff = await loadStoryCutoff(this.prisma, project.id);
     const articles = await this.prisma.loreArticle.findMany({
       where: { projectId: project.id },
       orderBy: { title: "asc" },
@@ -632,10 +640,16 @@ export class PublicWikiService {
         loreArticleTags: {
           select: { tag: { select: { id: true, name: true, color: true } } },
         },
-        _count: { select: { entities: true } },
+        // Counted without the entities the cutoff hides.
+        _count: {
+          select: {
+            entities: {
+              where: { entityId: { notIn: [...(cutoff?.entities ?? [])] } },
+            },
+          },
+        },
       },
     });
-    const cutoff = await loadStoryCutoff(this.prisma, project.id);
     return articles
       .filter((article) => !hides(cutoff, "lore", article.id))
       .map(({ content, category, ...article }) => ({
@@ -1029,8 +1043,10 @@ export class PublicWikiService {
       ]);
     const cutoff = await loadStoryCutoff(this.prisma, projectId);
 
-    return this.imageUrls.resolve([
-      ...entities.map((entity) => ({
+    // Entities in the order of the names they go by at the cutoff.
+    const entityEntries = showAsOf(
+      cutoff,
+      entities.map((entity) => ({
         kind: "entity" as const,
         id: entity.id,
         slug: entity.slug,
@@ -1043,6 +1059,10 @@ export class PublicWikiService {
         summary: excerpt(entity.summary, 160),
         imageUrl: entity.imageUrl,
       })),
+    ).sort((a, b) => (cutoff ? a.title.localeCompare(b.title) : 0));
+
+    return this.imageUrls.resolve([
+      ...entityEntries,
       ...lore
         .filter((article) => !hides(cutoff, "lore", article.id))
         .map((article) => ({
@@ -1148,4 +1168,27 @@ function shownAsOfCutoff<
       (l) => !cutoff.plotPoints.has(l.plotPoint.id),
     ),
   };
+}
+
+/**
+ * Whether an address leads to an entity's page under the cutoff. An entity
+ * that goes by another name at the cutoff answers only at that name's
+ * address: its stored slug, former slugs, and other names' slugs would show
+ * the name it has later. Otherwise any address works except one made from a
+ * name the cutoff hides.
+ */
+function shownAddress(
+  cutoff: StoryCutoff,
+  entity: {
+    id: string;
+    slug: string;
+    names: { id: string; slug: string | null }[];
+  },
+  address: string,
+): boolean {
+  const asOf = cutoff.asOf.get(entity.id);
+  if (asOf) return address === (asOf.slug ?? entity.slug);
+  if (address === entity.slug) return true;
+  const named = entity.names.filter((n) => n.slug === address);
+  return named.length === 0 || named.some((n) => !cutoff.names.has(n.id));
 }

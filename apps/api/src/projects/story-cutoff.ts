@@ -64,7 +64,7 @@ export interface StoryCutoff {
    * name applies then (see nameAt); public reads show it in place of the
    * main name, which may be a later one.
    */
-  asOf: Map<string, { name: string; slug: string }>;
+  asOf: Map<string, { name: string; slug: string | null }>;
 }
 
 interface CutoffColumns {
@@ -233,7 +233,7 @@ export async function loadStoryCutoff(
   }
   const namesByEntity = new Map<
     string,
-    { name: string; slug: string; period: Period }[]
+    { name: string; slug: string | null; period: Period }[]
   >();
   for (const name of names) {
     const period = periodOf(name, mode);
@@ -243,10 +243,9 @@ export async function loadStoryCutoff(
       continue;
     }
     if (after(period.end, at)) cutoff.openNames.add(name.id);
-    // Without a slug of its own the name can't be the address.
-    if (name.secret || name.slug === null) continue;
+    if (name.secret) continue;
     const list = namesByEntity.get(name.entityId) ?? [];
-    list.push({ name: name.name, slug: name.slug ?? "", period });
+    list.push({ name: name.name, slug: name.slug, period });
     namesByEntity.set(name.entityId, list);
   }
   for (const [entityId, list] of namesByEntity) {
@@ -494,7 +493,8 @@ export function showAsOf<T>(cutoff: StoryCutoff | null, value: T): T {
       if ("title" in obj && (obj.kind === "entity" || obj.model === "Entity")) {
         out.title = renamed.name;
       }
-      if ("slug" in obj) out.slug = renamed.slug;
+      // A name saved before names had slugs keeps the entity's own address.
+      if ("slug" in obj && renamed.slug !== null) out.slug = renamed.slug;
     }
     return out;
   };
