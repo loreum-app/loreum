@@ -135,9 +135,71 @@ describe("writing a scene", () => {
   });
 });
 
+describe("scene outline", () => {
+  it("links each cast member to the page for its type", async () => {
+    vi.mocked(api).mockImplementation(((url: string) =>
+      Promise.resolve(
+        url === "/projects/reach/storyboard/scenes/scene-1"
+          ? {
+              ...scene,
+              characters: [
+                {
+                  entityId: "e1",
+                  role: null,
+                  isPov: true,
+                  entity: {
+                    id: "e1",
+                    name: "Mira",
+                    slug: "mira",
+                    type: "CHARACTER",
+                    itemTypeSlug: null,
+                  },
+                },
+                {
+                  entityId: "e3",
+                  role: null,
+                  isPov: false,
+                  entity: {
+                    id: "e3",
+                    name: "Tide Key",
+                    slug: "tide-key",
+                    type: "ITEM",
+                    itemTypeSlug: "relics",
+                  },
+                },
+              ],
+            }
+          : {},
+      )) as typeof api);
+
+    await renderManuscript();
+
+    expect(screen.getByRole("link", { name: "Mira" })).toHaveAttribute(
+      "href",
+      "/projects/reach/entities/characters/mira",
+    );
+    expect(screen.getByRole("link", { name: "Tide Key" })).toHaveAttribute(
+      "href",
+      "/projects/reach/entities/relics/tide-key",
+    );
+  });
+});
+
 describe("cast suggestions", () => {
-  const mira = { id: "e1", name: "Mira", slug: "mira", type: "CHARACTER" };
-  const oren = { id: "e2", name: "Oren", slug: "oren", type: "CHARACTER" };
+  const mira = {
+    id: "e1",
+    name: "Mira",
+    slug: "mira",
+    type: "CHARACTER",
+    itemTypeSlug: null,
+  };
+  const oren = {
+    id: "e2",
+    name: "Oren",
+    slug: "oren",
+    type: "CHARACTER",
+    itemTypeSlug: null,
+  };
   const miraInCast = {
     entityId: "e1",
     role: null,

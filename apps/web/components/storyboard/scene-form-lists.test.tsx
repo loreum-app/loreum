@@ -26,13 +26,21 @@ const scene: OutlineScene = {
       entityId: "obi-wan",
       role: null,
       isPov: true,
-      entity: place("obi-wan", "Obi-Wan"),
+      entity: {
+        ...place("obi-wan", "Obi-Wan"),
+        type: "CHARACTER",
+        itemTypeSlug: null,
+      },
     },
     {
       entityId: "anakin",
       role: null,
       isPov: true,
-      entity: place("anakin", "Anakin"),
+      entity: {
+        ...place("anakin", "Anakin"),
+        type: "CHARACTER",
+        itemTypeSlug: null,
+      },
     },
   ],
   location: place("mustafar", "Mustafar"),

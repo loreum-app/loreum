@@ -71,6 +71,39 @@ const plotPointInclude = {
   location: { select: { id: true, name: true, slug: true, type: true } },
 };
 
+/** A cast member, with its item type for custom-typed items' routes. */
+const castEntitySelect = {
+  select: {
+    id: true,
+    name: true,
+    slug: true,
+    type: true,
+    item: { select: { itemType: { select: { slug: true } } } },
+  },
+};
+
+/**
+ * A scene with each cast member's item type flattened to `itemTypeSlug`,
+ * the shape lore articles use, so clients can build the member's route.
+ */
+function withCastRoutes<
+  T extends {
+    characters: {
+      entity: { item: { itemType: { slug: string } | null } | null };
+    }[];
+  },
+>(scene: T) {
+  return {
+    ...scene,
+    characters: scene.characters.map(
+      ({ entity: { item, ...entity }, ...c }) => ({
+        ...c,
+        entity: { ...entity, itemTypeSlug: item?.itemType?.slug ?? null },
+      }),
+    ),
+  };
+}
+
 /** A scene's timeline event with the dates that place it, for cast ages. */
 const sceneEventSelect = {
   select: {
@@ -91,7 +124,7 @@ const sceneInclude = {
       entityId: true,
       role: true,
       isPov: true,
-      entity: { select: { id: true, name: true, slug: true, type: true } },
+      entity: castEntitySelect,
     },
   },
   location: { select: { id: true, name: true, slug: true } },
@@ -114,7 +147,7 @@ const sceneListInclude = {
       entityId: true,
       role: true,
       isPov: true,
-      entity: { select: { id: true, name: true, slug: true, type: true } },
+      entity: castEntitySelect,
     },
   },
   location: { select: { id: true, name: true, slug: true } },
@@ -1203,7 +1236,7 @@ export class StoryboardService {
     const [withCast] = await withCastNamesAndAges(
       this.prisma,
       projectId,
-      [withSceneLists(scene)],
+      [withCastRoutes(withSceneLists(scene))],
       { includeSecret: true },
     );
     return {
@@ -1270,7 +1303,7 @@ export class StoryboardService {
     return withCastNamesAndAges(
       this.prisma,
       projectId,
-      scenes.map(withSceneLists),
+      scenes.map((scene) => withCastRoutes(withSceneLists(scene))),
       { includeSecret: true },
     );
   }
@@ -1294,7 +1327,7 @@ export class StoryboardService {
     return withCastNamesAndAges(
       this.prisma,
       projectId,
-      scenes.map(withSceneLists),
+      scenes.map((scene) => withCastRoutes(withSceneLists(scene))),
       { includeSecret: true },
     );
   }
@@ -1470,7 +1503,7 @@ export class StoryboardService {
           include: sceneInclude,
         });
         return {
-          ...withSceneLists(scene),
+          ...withCastRoutes(withSceneLists(scene)),
           contentHash: contentHash(scene.content),
         };
       },

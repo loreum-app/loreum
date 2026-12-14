@@ -30,6 +30,7 @@ import { LoadFailure } from "@/components/load-failure";
 import { InlineReferences } from "@/components/references/inline-references";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { SignalDot } from "@/components/signal-panel";
+import { appHrefForEntity } from "@/lib/references";
 import type { OutlineScene } from "@/components/storyboard/scene-form";
 
 interface SceneDetail extends OutlineScene {
@@ -535,7 +536,7 @@ export default function WriteScenePage() {
                           {i > 0 && ", "}
                           <Link
                             className="hover:underline"
-                            href={`/projects/${params.slug}/entities/characters/${c.entity.slug}`}
+                            href={appHrefForEntity(params.slug, c.entity)}
                           >
                             {c.entity.displayName ?? c.entity.name}
                           </Link>
@@ -569,7 +570,7 @@ export default function WriteScenePage() {
                           {i > 0 && ", "}
                           <Link
                             className="hover:underline"
-                            href={`/projects/${params.slug}/entities/characters/${c.entity.slug}`}
+                            href={appHrefForEntity(params.slug, c.entity)}
                           >
                             {c.entity.displayName ?? c.entity.name}
                           </Link>

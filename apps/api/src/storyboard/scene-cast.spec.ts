@@ -118,6 +118,45 @@ describe("Scene cast over MCP and suggestions from the text (integration)", () =
     ]);
   });
 
+  it("gives each cast member's type and custom item type, so clients can link it", async () => {
+    await createEntity("CHARACTER", "Luke Skywalker");
+    await call("post", "/entity-types", { name: "Droids" }).expect(201);
+    await call("post", "/entities", {
+      type: "ITEM",
+      name: "R2-D2",
+      item: { itemTypeId: "droids" },
+    }).expect(201);
+    await createEntity("ITEM", "Lightsaber");
+    const chapterId = await createChapter();
+    const scene = await call("post", "/storyboard/scenes", {
+      chapterId,
+      sequenceNumber: 1,
+      povCharacterSlug: "luke-skywalker",
+      characterSlugs: ["r2-d2", "lightsaber"],
+    }).expect(201);
+
+    const res = await call("get", `/storyboard/scenes/${scene.body.id}`).expect(
+      200,
+    );
+
+    const members = (
+      res.body.characters as {
+        entity: { slug: string; type: string; itemTypeSlug: string | null };
+      }[]
+    )
+      .map(({ entity: { slug, type, itemTypeSlug } }) => ({
+        slug,
+        type,
+        itemTypeSlug,
+      }))
+      .sort((a, b) => a.slug.localeCompare(b.slug));
+    expect(members).toEqual([
+      { slug: "lightsaber", type: "ITEM", itemTypeSlug: null },
+      { slug: "luke-skywalker", type: "CHARACTER", itemTypeSlug: null },
+      { slug: "r2-d2", type: "ITEM", itemTypeSlug: "droids" },
+    ]);
+  });
+
   it("suggests the characters and items the text links to that are not in the cast", async () => {
     await createEntity("CHARACTER", "Luke Skywalker");
     await createEntity("CHARACTER", "Leia Organa");

@@ -91,6 +91,10 @@ export interface SceneCharacterRef {
     id: string;
     name: string;
     slug: string;
+    /** CHARACTER or ITEM: a cast can hold both. */
+    type: string;
+    /** The custom item type's slug, which routes the item; null otherwise. */
+    itemTypeSlug: string | null;
     /**
      * The name that applies at the scene's timeline event, when it is not
      * the main name; null when the main name applies or the scene has no
