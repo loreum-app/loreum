@@ -763,11 +763,22 @@ describe("MCP image and gallery tools (integration)", () => {
 
     it("sets the range the relationship map opens at and get_project reports it", async () => {
       const res = await rw.run("update_timeline_config", {
+        mode: "custom",
+        start: 2000,
+        end: 2100,
         mapRange: { start: 2050, end: 2070 },
       });
 
       expect(res.ok, res.text).toBe(true);
-      expect(res.data).toMatchObject({ mapRange: { start: 2050, end: 2070 } });
+      expect(res.data).toEqual({
+        mode: "custom",
+        start: 2000,
+        end: 2100,
+        zeroSide: "after",
+        mapRange: { start: 2050, end: 2070 },
+        dateGuide:
+          'Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number between 2000 and 2100; the gantt ignores the date string, so set date to the display label, e.g. "2000". Eras: startDate and endDate are numbers on the same scale.',
+      });
       const project = await ro.run<{ timeline: unknown }>("get_project");
       expect(project.data.timeline).toEqual(res.data);
     });

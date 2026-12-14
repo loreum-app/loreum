@@ -53,13 +53,31 @@ export function writeReaderMapRange(worldSlug: string, choice: ReaderMapRange) {
 }
 
 /**
+ * The part of `range` inside the timeline, or null when either is missing or
+ * they don't overlap. A stored range can outlast the timeline it was chosen
+ * on, after events are moved or deleted.
+ */
+export function withinTimeline(
+  range: MapRange | null,
+  timeline: MapRange | null,
+): MapRange | null {
+  if (!range || !timeline) return null;
+  const start = Math.max(range.start, timeline.start);
+  const end = Math.min(range.end, timeline.end);
+  return start < end ? { start, end } : null;
+}
+
+/**
  * The range the slider opens at, or null for the whole timeline: the
- * reader's choice, then the owner's default.
+ * reader's choice, then the owner's default, each fitted to the timeline.
+ * A choice that misses the timeline entirely opens the whole timeline.
  */
 export function openingMapRange(
   reader: ReaderMapRange | null,
   ownerDefault: MapRange | null,
+  timeline: MapRange | null,
 ): MapRange | null {
   if (reader === "all") return null;
-  return reader ?? (isRange(ownerDefault) ? ownerDefault : null);
+  const chosen = reader ?? (isRange(ownerDefault) ? ownerDefault : null);
+  return withinTimeline(chosen, timeline);
 }

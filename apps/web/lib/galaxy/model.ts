@@ -9,6 +9,7 @@ import {
   sideRows,
   type SideRow,
 } from "@/components/relationships/relationship-text";
+import { withinTimeline } from "./view-range";
 
 export interface GalaxyModel {
   payload: GalaxyPayload;
@@ -60,7 +61,8 @@ function pushTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
 
 /**
  * The map's model. `viewRange` narrows the time slider to a span of the
- * timeline (see view-range.ts); it doesn't apply in a world with no timeline.
+ * timeline (see view-range.ts), fitted to the timeline; a span outside it,
+ * or a world with no timeline, leaves the whole timeline.
  */
 export function buildGalaxyModel(
   payload: GalaxyPayload,
@@ -142,7 +144,7 @@ export function buildGalaxyModel(
     degree,
     eventsOf,
     firstAppearance,
-    range: payload.range === null ? null : (viewRange ?? payload.range),
+    range: withinTimeline(viewRange, payload.range) ?? payload.range,
     fullRange: payload.range,
     startedFrom: new Map(
       payload.entities.map((e) => [e.id, { start: e.life.start, end: null }]),

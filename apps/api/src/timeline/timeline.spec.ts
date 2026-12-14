@@ -509,16 +509,38 @@ describe("Timeline (integration)", () => {
     await call("put", "/timeline-config")
       .send({ timelineMode: "custom", mapRange: { start: -40, end: 35 } })
       .expect(200);
-    expect(
-      (await call("get", "/timeline-config").expect(200)).body,
-    ).toMatchObject({ mapRangeStart: -40, mapRangeEnd: 35 });
+    expect((await call("get", "/timeline-config").expect(200)).body).toEqual({
+      timelineMode: "custom",
+      timelineStart: null,
+      timelineEnd: null,
+      timelineLabelPrefix: null,
+      timelineLabelSuffix: null,
+      timelineBeforeZeroPrefix: null,
+      timelineBeforeZeroSuffix: null,
+      timelineZeroSide: "after",
+      publicUntilDate: null,
+      publicUntilValue: null,
+      mapRangeStart: -40,
+      mapRangeEnd: 35,
+    });
 
     await call("put", "/timeline-config")
       .send({ timelineMode: "custom", mapRange: null })
       .expect(200);
-    expect(
-      (await call("get", "/timeline-config").expect(200)).body,
-    ).toMatchObject({ mapRangeStart: null, mapRangeEnd: null });
+    expect((await call("get", "/timeline-config").expect(200)).body).toEqual({
+      timelineMode: "custom",
+      timelineStart: null,
+      timelineEnd: null,
+      timelineLabelPrefix: null,
+      timelineLabelSuffix: null,
+      timelineBeforeZeroPrefix: null,
+      timelineBeforeZeroSuffix: null,
+      timelineZeroSide: "after",
+      publicUntilDate: null,
+      publicUntilValue: null,
+      mapRangeStart: null,
+      mapRangeEnd: null,
+    });
   });
 
   it("refuses a relationship map range that ends before it starts and keeps the stored one", async () => {
@@ -533,9 +555,20 @@ describe("Timeline (integration)", () => {
     expect(res.body.message).toBe(
       "mapRange needs a start and an end, both numbers, with the start before the end.",
     );
-    expect(
-      (await call("get", "/timeline-config").expect(200)).body,
-    ).toMatchObject({ mapRangeStart: -40, mapRangeEnd: 35 });
+    expect((await call("get", "/timeline-config").expect(200)).body).toEqual({
+      timelineMode: "custom",
+      timelineStart: null,
+      timelineEnd: null,
+      timelineLabelPrefix: null,
+      timelineLabelSuffix: null,
+      timelineBeforeZeroPrefix: null,
+      timelineBeforeZeroSuffix: null,
+      timelineZeroSide: "after",
+      publicUntilDate: null,
+      publicUntilValue: null,
+      mapRangeStart: -40,
+      mapRangeEnd: 35,
+    });
   });
 
   it("grows a standard-calendar era back to the whole year of a new event that starts before it", async () => {

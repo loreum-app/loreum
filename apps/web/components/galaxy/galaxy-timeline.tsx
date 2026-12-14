@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState, type CSSProperties } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { Pause, Play, StepBack, StepForward, ZoomIn } from "lucide-react";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
@@ -84,6 +84,7 @@ export function GalaxyTimeline({
   const { year, playing } = state;
   const { range, fullRange } = model;
   const [rangeOpen, setRangeOpen] = useState(false);
+  const zoomButton = useRef<HTMLButtonElement>(null);
   const { calendar, eras, events } = model.payload;
   const steps = galaxySteps(model);
   usePlayLoop(playing, dispatch);
@@ -139,6 +140,7 @@ export function GalaxyTimeline({
       </Button>
       {onViewRange && (
         <Button
+          ref={zoomButton}
           variant={zoomed ? "secondary" : "ghost"}
           size="icon"
           className={iconButton}
@@ -150,12 +152,20 @@ export function GalaxyTimeline({
           <ZoomIn />
         </Button>
       )}
-      {onViewRange && zoomed && (
+      {onViewRange && (
+        // Always there, so the controls don't shift; it does nothing until
+        // the slider is zoomed.
         <Button
           variant="ghost"
           size="sm"
           className="pointer-coarse:h-11"
-          onClick={() => onViewRange(null)}
+          disabled={!zoomed}
+          onClick={() => {
+            onViewRange(null);
+            // The button disables itself, so focus goes to the zoom button
+            // rather than the page.
+            zoomButton.current?.focus();
+          }}
         >
           Show all
         </Button>
@@ -295,13 +305,7 @@ export function GalaxyTimeline({
 
   const rangeForm =
     onViewRange && rangeOpen && range ? (
-      <RangeForm
-        // Starts from the range shown, again after each zoom or Show all.
-        key={`${range.start}:${range.end}`}
-        range={range}
-        calendar={calendar}
-        onZoom={onViewRange}
-      />
+      <RangeForm range={range} calendar={calendar} onZoom={onViewRange} />
     ) : null;
 
   if (compact) {
@@ -349,6 +353,14 @@ function RangeForm({
   const id = useId();
   const [from, setFrom] = useState(String(range.start));
   const [to, setTo] = useState(String(range.end));
+  // The fields follow the range shown after a zoom or Show all, without
+  // remounting the form, so focus stays where it was.
+  const [shownRange, setShownRange] = useState(range);
+  if (shownRange.start !== range.start || shownRange.end !== range.end) {
+    setShownRange(range);
+    setFrom(String(range.start));
+    setTo(String(range.end));
+  }
   const start = parseFloat(from);
   const end = parseFloat(to);
   const valid = Number.isFinite(start) && Number.isFinite(end) && start < end;

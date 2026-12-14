@@ -164,6 +164,22 @@ describe("buildGalaxyModel", () => {
   });
 });
 
+describe("buildGalaxyModel's slider range", () => {
+  // The fixture's timeline runs from -46 to 4.
+  it("fits a view range to the timeline", () => {
+    const model = buildGalaxyModel(galaxyFixture(), { start: -100, end: -10 });
+    expect([model.range, model.fullRange]).toEqual([
+      { start: -46, end: -10 },
+      { start: -46, end: 4 },
+    ]);
+  });
+
+  it("shows the whole timeline for a view range outside it", () => {
+    const model = buildGalaxyModel(galaxyFixture(), { start: 10, end: 20 });
+    expect(model.range).toEqual({ start: -46, end: 4 });
+  });
+});
+
 describe("buildGalaxyModel with an unknown entity", () => {
   const build = (sourceEntityId: string, targetEntityId: string) =>
     buildGalaxyModel(

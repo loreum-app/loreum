@@ -204,6 +204,7 @@ export function GalaxyStage({
     openingMapRange(
       readReaderMapRange(worldSlug),
       payload.calendar.mapRange ?? null,
+      payload.range,
     ),
   );
   const changeViewRange = useCallback(
