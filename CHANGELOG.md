@@ -6,7 +6,7 @@
 
 - Both sides of year 0 can be dated, such as 0 BBY and 0 ABY.
 - Events can be dated before the timeline's start.
-- A character who dies and returns keeps ageing until the final death.
+- A character who dies and later returns keeps ageing while dead, and only the final death stops the age.
 - Timeline events and scenes show each character's age then and the name they go by then.
 - A lore article can be about a timeline event or era, and the timeline lists it there.
 

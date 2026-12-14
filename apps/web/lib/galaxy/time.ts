@@ -2,6 +2,7 @@ import {
   ageAtPosition,
   ageKind,
   ageText,
+  endBeforeReturnText,
   lifeLabelKind,
 } from "@loreum/references";
 import type { GalaxyEntity, GalaxyEra, GalaxyEvent } from "@loreum/types";
@@ -38,11 +39,19 @@ export function lifeLine(
     timelineMode(calendar),
   );
   if (age === null) return null;
-  const text = capitalized(ageText(age));
+  // The note for a death a later return undoes goes after the slider year:
+  // "Age 30 in 6 ABY, died 4 ABY".
+  const note = endBeforeReturnText(age);
+  const text = capitalized(ageText({ ...age, endBeforeReturn: undefined }));
+  const withNote = (line: string) => (note ? `${line}, ${note}` : line);
   if (age.kind === "character") {
-    return age.ended ? text : `${text} in ${formatEraBound(at, calendar)}`;
+    return age.ended
+      ? text
+      : withNote(`${text} in ${formatEraBound(at, calendar)}`);
   }
-  if (!age.ended) return `${text}, in ${formatEraBound(at, calendar)}`;
+  if (!age.ended) {
+    return withNote(`${text}, in ${formatEraBound(at, calendar)}`);
+  }
   return age.endDate ? `${text}, in ${age.endDate}` : text;
 }
 

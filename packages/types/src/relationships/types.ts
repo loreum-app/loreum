@@ -22,12 +22,19 @@ export interface TimelinePeriod {
 export interface EntityAge {
   /** "character" reads "age N"; "organization" reads "founded N years earlier". */
   kind: "character" | "organization";
-  /** Whole years from the entity's start to the moment, or to its end when the moment is after it. */
+  /** Whole years from the entity's start to the moment, or to its final end when the moment is after it. */
   years: number;
-  /** True when the moment is after the entity's end, so the age stopped there. */
+  /** True when the moment is after the entity's final end (one no later return undoes), so the age stopped there. */
   ended: boolean;
   /** When ended: the end's date as the world writes dates, e.g. "4 ABY". Otherwise null. */
   endDate: string | null;
+  /**
+   * Present when the moment falls between an end and a later return that
+   * undoes it, such as a character who dies in 4 ABY and returns in 8 ABY,
+   * read at 6 ABY. `years` keeps counting; `date` is the end's date as the
+   * world writes dates. Absent otherwise.
+   */
+  endBeforeReturn?: { date: string | null };
 }
 
 /** Where an entity's existence starts and ends, from its status changes. */
@@ -42,8 +49,9 @@ export interface EntityLife {
    * Every life end after the start, in timeline order: where it is, its date
    * as the world writes dates, and `until`, where a later life-start change
    * (a return, such as "Alive" after "Deceased") undid it, or null for an
-   * end that holds. The age stops at an end until its `until`, then counts
-   * on from the start. Absent in lives built before returns were read.
+   * end that holds. The age counts from the start through every end that a
+   * return undoes and stops only at one that holds. Absent in lives built
+   * before returns were read.
    */
   deaths?: { at: number; date: string | null; until: number | null }[];
 }

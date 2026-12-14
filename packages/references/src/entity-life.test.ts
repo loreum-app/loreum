@@ -133,6 +133,52 @@ describe("ageAtPosition", () => {
   });
 });
 
+describe("ageAtPosition for a character who dies and returns", () => {
+  // Born at -2 (2 BBY), dies at 4 ABY, returns at 8 ABY, dies for good at 30 ABY.
+  const life = {
+    start: -2,
+    end: 30,
+    endDate: "30 ABY",
+    deaths: [
+      { at: 4, date: "4 ABY", until: 8 },
+      { at: 30, date: "30 ABY", until: null },
+    ],
+  };
+  it("keeps counting from the start while dead before the return, and notes the death", () => {
+    assert.deepEqual(ageAtPosition(life, "character", 6, "custom"), {
+      kind: "character",
+      years: 8,
+      ended: false,
+      endDate: null,
+      endBeforeReturn: { date: "4 ABY" },
+    });
+  });
+  it("counts from the start with no note once returned", () => {
+    assert.deepEqual(ageAtPosition(life, "character", 10, "custom"), {
+      kind: "character",
+      years: 12,
+      ended: false,
+      endDate: null,
+    });
+  });
+  it("counts a moment at the return itself as alive again", () => {
+    assert.deepEqual(ageAtPosition(life, "character", 8, "custom"), {
+      kind: "character",
+      years: 10,
+      ended: false,
+      endDate: null,
+    });
+  });
+  it("stops at the final death", () => {
+    assert.deepEqual(ageAtPosition(life, "character", 35, "custom"), {
+      kind: "character",
+      years: 32,
+      ended: true,
+      endDate: "30 ABY",
+    });
+  });
+});
+
 describe("ageText", () => {
   it("words character and organization ages", () => {
     assert.deepEqual(
@@ -175,6 +221,46 @@ describe("ageText extra wording", () => {
     assert.equal(
       ageText({ kind: "character", years: 45, ended: true, endDate: null }),
       "died at 45",
+    );
+  });
+  it("words a counting age with the death a later return undoes", () => {
+    assert.deepEqual(
+      [
+        {
+          kind: "character",
+          years: 8,
+          ended: false,
+          endDate: null,
+          endBeforeReturn: { date: "4 ABY" },
+        },
+        {
+          kind: "character",
+          years: 0,
+          ended: false,
+          endDate: null,
+          endBeforeReturn: { date: "4 ABY" },
+        },
+        {
+          kind: "character",
+          years: 8,
+          ended: false,
+          endDate: null,
+          endBeforeReturn: { date: null },
+        },
+        {
+          kind: "organization",
+          years: 30,
+          ended: false,
+          endDate: null,
+          endBeforeReturn: { date: "4 ABY" },
+        },
+      ].map((age) => ageText(age as AgeValue)),
+      [
+        "age 8, died 4 ABY",
+        "under a year old, died 4 ABY",
+        "age 8, dead",
+        "founded 30 years earlier, dissolved 4 ABY",
+      ],
     );
   });
 });
