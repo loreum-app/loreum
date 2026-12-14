@@ -21,10 +21,19 @@ export const LADDER_TRY_STARTS_MS: readonly number[] = [
   4 * HOUR,
 ];
 
+/**
+ * How long a job given up on stays in its queue's failed set, the dead-letter
+ * queue: long enough to notice and look into it. Kept by age, not count, so a
+ * burst of failures does not push older ones out before anyone sees them,
+ * and loreum_queue_failed_jobs counts every one.
+ */
+export const FAILED_JOB_RETENTION_SECONDS = 30 * 24 * 60 * 60;
+
 /** The options a laddered job is queued with: one attempt per rung. */
 export const LADDER_JOB_OPTIONS = {
   attempts: LADDER_TRY_STARTS_MS.length,
   backoff: { type: LADDER_BACKOFF },
+  removeOnFail: { age: FAILED_JOB_RETENTION_SECONDS },
 } satisfies JobsOptions;
 
 /** What `nextTryAt` reads of a job while it runs. */

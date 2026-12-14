@@ -9,6 +9,7 @@ import { NotificationListener } from "./listeners/notification.listener";
 import { SearchIndexListener } from "./listeners/search-index.listener";
 import { MaintenanceListener } from "./listeners/maintenance.listener";
 import { QueueMetrics } from "./queue-metrics";
+import { FAILED_JOB_RETENTION_SECONDS } from "./retry-ladder";
 import { EdgeCacheListener } from "./listeners/edge-cache.listener";
 import { EdgeCachePurger } from "../images/edge-cache-purger";
 
@@ -32,7 +33,7 @@ import { EdgeCachePurger } from "../images/edge-cache-purger";
               delay: 1000,
             },
             removeOnComplete: 10,
-            removeOnFail: 50,
+            removeOnFail: { age: FAILED_JOB_RETENTION_SECONDS },
           },
         };
       },

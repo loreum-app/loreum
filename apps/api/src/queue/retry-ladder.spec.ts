@@ -52,6 +52,14 @@ describe("A job on the retry ladder is tried again for four hours before it is g
     ).toBe(13 * MINUTE);
   });
 
+  it("keeps a job it gave up on for 30 days, however many others fail", () => {
+    expect(LADDER_JOB_OPTIONS).toEqual({
+      attempts: 6,
+      backoff: { type: LADDER_BACKOFF },
+      removeOnFail: { age: 30 * 24 * 60 * 60 },
+    });
+  });
+
   it("plans no retry for a job queued without the ladder", () => {
     expect(
       nextTryAt({ attemptsMade: 0, processedOn: FIRST_TRY, opts: {} }),
