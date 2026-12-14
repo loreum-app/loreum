@@ -853,6 +853,41 @@ describe("MCP image and gallery tools (integration)", () => {
       expect(project.data.timeline).toEqual(res.data);
     });
 
+    it("sets the story cutoff and get_project reports it", async () => {
+      const res = await rw.run<{ publicUntil: string }>(
+        "update_timeline_config",
+        {
+          mode: "custom",
+          start: 2000,
+          end: 2100,
+          labelSuffix: " AR",
+          publicUntil: { dateValue: 2050 },
+        },
+      );
+
+      expect(res.ok, res.text).toBe(true);
+      expect(res.data.publicUntil).toBe("2050 AR");
+      const project = await ro.run<{ timeline: unknown }>("get_project");
+      expect(project.data.timeline).toEqual(res.data);
+    });
+
+    it("reports a custom calendar's cutoff under the labels it has now", async () => {
+      await rw.run("update_timeline_config", {
+        mode: "custom",
+        start: 2000,
+        end: 2100,
+        labelSuffix: " AR",
+        publicUntil: { dateValue: 2050 },
+      });
+
+      await rw.run("update_timeline_config", { labelSuffix: " After Reach" });
+
+      const project = await ro.run<{ timeline: { publicUntil: string } }>(
+        "get_project",
+      );
+      expect(project.data.timeline.publicUntil).toBe("2050 After Reach");
+    });
+
     it("refuses a zero side other than before or after", async () => {
       const res = await rw.run("update_timeline_config", {
         zeroSide: "middle",

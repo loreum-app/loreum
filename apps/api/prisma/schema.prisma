@@ -206,9 +206,9 @@ model Project {
   /// Custom calendars only: which side of zero the value 0 is labeled on when
   /// before-zero labels are set, "before" ("0 BBY") or "after" ("0 ABY").
   timelineZeroSide         String  @default("after")
-  /// The public wiki shows the story up to this date and leaves out what is
-  /// dated after it: an ISO date in standard-calendar worlds, or the label
-  /// of publicUntilValue in custom-calendar ones. Both null show everything.
+  /// The public wiki shows the story up to this point and leaves out what is
+  /// dated after it: publicUntilDate (ISO) in standard-calendar worlds,
+  /// publicUntilValue in custom-calendar ones. Both null show everything.
   publicUntilDate          String?
   publicUntilValue         Float?
   /// Entities the story cutoff hides (whose life starts after it), kept so

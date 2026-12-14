@@ -7,6 +7,7 @@ import { UpdateTimelineEventDto } from "../../timeline/dto/update-timeline-event
 import { CreateEraDto } from "../../timeline/dto/create-era.dto";
 import { UpdateEraDto } from "../../timeline/dto/update-era.dto";
 import { ZERO_SIDES } from "../../timeline/era-calendar";
+import { cutoffLabel } from "../../projects/story-cutoff";
 import {
   ProjectsService,
   storedMapRange,
@@ -366,7 +367,7 @@ export function registerTimelineTools(
           .nullable()
           .optional()
           .describe(
-            "The date up to which the public wiki shows the story: events, status changes, names, relationships, and lore and scenes tied to events after it are left out of the wiki. date (ISO) in standard-calendar worlds, dateValue in custom ones; null shows everything. The workspace and MCP always see everything.",
+            "The date up to which the public wiki shows the story. The wiki leaves out what is placed after it: timeline events and eras, status changes and other names that start later, relationships that start later, entities whose life starts later, and lore, scenes, and plot points tied to a hidden event, era, or scene. Records without a date are unaffected. date (ISO) in standard-calendar worlds, dateValue in custom ones; null shows everything. The workspace and MCP always see everything.",
           ),
         mapRange: z
           .object({ start: z.number(), end: z.number() })
@@ -426,7 +427,7 @@ export function registerTimelineTools(
         beforeZeroPrefix: saved.timelineBeforeZeroPrefix,
         beforeZeroSuffix: saved.timelineBeforeZeroSuffix,
         zeroSide: saved.timelineZeroSide,
-        publicUntil: saved.publicUntilDate,
+        publicUntil: cutoffLabel(saved),
         mapRange: storedMapRange(saved),
         dateGuide: timelineDateGuide(saved),
       };

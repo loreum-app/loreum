@@ -80,6 +80,20 @@ interface CutoffColumns {
 }
 
 /**
+ * The cutoff as readers see it: the ISO date in a standard calendar, or the
+ * value's label under the calendar's current labels in a custom one. Null
+ * when the world has no cutoff.
+ */
+export function cutoffLabel(project: CutoffColumns): string | null {
+  if (timelineMode(project.timelineMode) === "custom") {
+    return project.publicUntilValue === null
+      ? null
+      : customDateLabel(project.publicUntilValue, calendarLabels(project));
+  }
+  return project.publicUntilDate;
+}
+
+/**
  * The cutoff as a timeline position, or null when none is set. A cutoff the
  * calendar can't place (after a switch between calendars) hides every dated
  * record, so a misread setting never shows more than the owner chose.
@@ -125,10 +139,9 @@ export function prepareCutoff(
         "This world uses a custom calendar, so the cutoff needs a dateValue.",
       );
     }
-    return {
-      publicUntilDate: customDateLabel(value, calendarLabels(project)),
-      publicUntilValue: value,
-    };
+    // The value alone: its label is built when read (cutoffLabel), so it
+    // follows later changes to the calendar's labels.
+    return { publicUntilDate: null, publicUntilValue: value };
   }
   if (date === null || parseIsoDate(date) === null) {
     throw new BadRequestException(
@@ -197,12 +210,7 @@ export async function loadStoryCutoff(
 
   const cutoff: StoryCutoff = {
     at,
-    // Built when read, so a custom calendar's label follows its current
-    // labels and year-0 side.
-    label:
-      mode === "custom" && project.publicUntilValue !== null
-        ? customDateLabel(project.publicUntilValue, calendarLabels(project))
-        : (project.publicUntilDate ?? ""),
+    label: cutoffLabel(project) ?? "",
     events: new Set(
       events
         .filter((e) => after(eventExtent(e, mode)?.start ?? null, at))

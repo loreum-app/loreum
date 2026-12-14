@@ -4,7 +4,7 @@ import {
   NotFoundException,
   ForbiddenException,
 } from "@nestjs/common";
-import { prepareCutoff } from "./story-cutoff";
+import { cutoffLabel, prepareCutoff } from "./story-cutoff";
 import { PrismaService } from "../prisma/prisma.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
@@ -206,6 +206,7 @@ export class ProjectsService {
         beforeZeroPrefix: project.timelineBeforeZeroPrefix,
         beforeZeroSuffix: project.timelineBeforeZeroSuffix,
         zeroSide: project.timelineZeroSide,
+        publicUntil: cutoffLabel(project),
         mapRange: storedMapRange(project),
         dateGuide: timelineDateGuide(project),
       },

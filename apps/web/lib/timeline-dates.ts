@@ -23,7 +23,7 @@ export interface TimelineConfig {
   timelineMode: string;
   /**
    * The date up to which the public wiki shows the story: an ISO date in a
-   * standard calendar, a value (with its label as the date) in a custom one.
+   * standard calendar, a value in a custom one (the API builds its label).
    * Both null or absent show everything.
    */
   publicUntilDate?: string | null;
