@@ -179,6 +179,9 @@ are manual.
   release that sends email: migration `20261215000800_outbound_emails` adds
   the table that records each attempt.
 
+- **Unreleased:** Migration `20261216000200_entity_kinds` adds an empty
+  `kinds` array to `entity_field_schemas` and a nullable `kind` column, with
+  an index, to `entities`. Existing entities have no kind. No backfill.
 - **0.9.0:** This note covers every 0.9.0 migration. The relationship
   migrations move organization members into relationships and drop the old
   table, the theme migration adds the project theme, and the last migration

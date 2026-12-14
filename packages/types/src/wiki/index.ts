@@ -89,6 +89,8 @@ export interface WikiOverview {
 
 export interface WikiEntityListItem extends WikiEntityRef {
   updatedAt: string;
+  /** One of the kinds the world defines for the type, such as "Droid". */
+  kind: string | null;
   character: {
     species: string | null;
     role: string | null;

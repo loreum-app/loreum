@@ -44,6 +44,8 @@ interface EntityHub {
   slug: string;
   type: string;
   summary: string | null;
+  /** One of the kinds the world defines for the type. */
+  kind: string | null;
   description: string | null;
   backstory: string | null;
   secrets: string | null;
@@ -260,6 +262,8 @@ export default function LocationDetailPage() {
               entityType="LOCATION"
               entityTypeLabel="Locations"
               customFields={entity.location?.customFields ?? {}}
+              kind={entity.kind}
+              onKindChange={(kind) => patch({ kind })}
               draftKey={draftKey("custom-fields")}
               onSave={(customFields: FieldValues) =>
                 saveLocation({ customFields })

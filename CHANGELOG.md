@@ -45,6 +45,8 @@
 ### Entities
 
 - AI clients and the API can name a parent organization or an entity reference field's value by the entity's slug.
+- Characters, locations, and organizations can have a kind, such as Droid, with its own custom fields, and lists can be filtered by kind.
+- Breaking (MCP): the field schema read returns the type's kinds with its fields instead of a plain list.
 
 ## [0.9.1] - 2026-12-09
 

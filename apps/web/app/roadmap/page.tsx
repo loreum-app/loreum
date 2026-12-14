@@ -319,6 +319,12 @@ const phases: RoadmapPhase[] = [
           "A scene can take place in several locations, advance several plotlines, and be told from several points of view.",
         status: "done",
       },
+      {
+        title: "Kinds of characters and places",
+        description:
+          "Group characters, locations, and organizations into kinds such as Droid or Superweapon, each with its own fields, and filter lists by kind.",
+        status: "done",
+      },
     ],
   },
   {

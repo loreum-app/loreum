@@ -7,6 +7,7 @@ import { ancestorsOf } from "../lore/lore.service";
 import { infoboxOf } from "../lore/infobox";
 import { ProjectsService } from "./projects.service";
 import {
+  fieldsForKind,
   readFieldSchema,
   referencedEntityIds,
 } from "../entity-field-schemas/field-schema";
@@ -64,6 +65,7 @@ const relationshipOrder: Prisma.RelationshipOrderByWithRelationInput[] = [
 const entityListSelect = {
   ...entityRef,
   updatedAt: true,
+  kind: true,
   character: { select: { species: true, role: true } },
   location: { select: { region: true, condition: true } },
   organization: { select: { territory: true } },
@@ -411,12 +413,26 @@ export class PublicWikiService {
             select: { fieldSchema: true },
           });
 
-    const fieldSchema = readFieldSchema(
+    const fullSchema = readFieldSchema(
       entity.type === "ITEM"
         ? entity.item?.itemType?.fieldSchema
         : builtInSchema?.fieldSchema,
     );
-    const fieldValues = jsonObject(
+    // Fields of another kind, and values kept from one, aren't shown.
+    const fieldSchema =
+      entity.type === "ITEM"
+        ? fullSchema
+        : fieldsForKind(fullSchema, entity.kind);
+    const hiddenKeys = new Set(
+      fullSchema.filter((f) => !fieldSchema.includes(f)).map((f) => f.key),
+    );
+    const shownFields = (value: unknown) =>
+      Object.fromEntries(
+        Object.entries(jsonObject(value)).filter(
+          ([key]) => !hiddenKeys.has(key),
+        ),
+      );
+    const fieldValues = shownFields(
       entity.character?.customFields ??
         entity.location?.customFields ??
         entity.organization?.customFields ??
@@ -482,15 +498,15 @@ export class PublicWikiService {
           project.usePronouns,
           entity.character.pronouns,
         ),
-        customFields: jsonObject(entity.character.customFields),
+        customFields: shownFields(entity.character.customFields),
       },
       location: entity.location && {
         ...entity.location,
-        customFields: jsonObject(entity.location.customFields),
+        customFields: shownFields(entity.location.customFields),
       },
       organization: entity.organization && {
         ...entity.organization,
-        customFields: jsonObject(entity.organization.customFields),
+        customFields: shownFields(entity.organization.customFields),
       },
       item: entity.item && {
         ...entity.item,

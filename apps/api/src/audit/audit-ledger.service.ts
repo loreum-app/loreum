@@ -1333,6 +1333,9 @@ async function reverseEntry(
     entry.projectId,
     restoredMemberships(entry, restore),
   );
+  if (entry.targetModel === "EntityFieldSchema") {
+    await assertKindsStillDefined(tx, entry.projectId, entry.targetId);
+  }
   // An outline restore moves records without changing their text.
   if (restore && !isOutlineModel(entry.targetModel)) {
     await reindexRestored(tx, entry.projectId, restore);
@@ -1602,4 +1605,40 @@ function assertNameRules(model: RenameableModel, name: string): void {
   if (model === "ItemType" && !isPrefixSafeTypeName(name)) {
     throw new BadRequestException(PREFIX_SAFE_TYPE_NAME_MESSAGE);
   }
+}
+
+/**
+ * Refuses an undo that would take away a kind entities still have: their
+ * kind would name nothing. The author changes those entities first.
+ */
+async function assertKindsStillDefined(
+  tx: Tx,
+  projectId: string,
+  entityType: string,
+): Promise<void> {
+  if (!["CHARACTER", "LOCATION", "ORGANIZATION"].includes(entityType)) return;
+  const type = entityType as "CHARACTER" | "LOCATION" | "ORGANIZATION";
+  const schema = await tx.entityFieldSchema.findUnique({
+    where: { projectId_entityType: { projectId, entityType: type } },
+    select: { kinds: true },
+  });
+  const kinds = schema?.kinds ?? [];
+  const stranded = await tx.entity.findMany({
+    where: {
+      projectId,
+      type,
+      kind: { not: null, notIn: kinds },
+    },
+    orderBy: { name: "asc" },
+    select: { name: true, kind: true },
+    take: 6,
+  });
+  if (stranded.length === 0) return;
+  const named = stranded
+    .slice(0, 5)
+    .map((e) => `${e.name} (${e.kind})`)
+    .join(", ");
+  throw new ConflictException(
+    `This change can't be undone: it would remove kinds that entities still have: ${named}${stranded.length > 5 ? ", and more" : ""}. Change their kind first.`,
+  );
 }

@@ -136,6 +136,8 @@ export interface CreateEntityRequest {
   secrets?: string;
   notes?: string;
   imageUrl?: string;
+  /** One of the kinds the world defines for the type. */
+  kind?: string;
   tags?: string[];
   /** Other names in order. */
   names?: EntityNameInput[];
@@ -155,6 +157,8 @@ export interface UpdateEntityRequest {
   secrets?: string;
   notes?: string;
   imageUrl?: string;
+  /** One of the kinds the world defines for the type; null clears it. */
+  kind?: string | null;
   tags?: string[];
   /** Replaces the other names, in this order; [] removes them all. */
   names?: EntityNameInput[];

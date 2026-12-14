@@ -24,6 +24,10 @@ interface CustomFieldsSectionProps {
   entityTypeLabel: string;
   /** The values as stored. */
   customFields: FieldValues;
+  /** The entity's kind; only fields without a kind or of this kind show. */
+  kind: string | null;
+  /** Saves a new kind (null for none). */
+  onKindChange: (kind: string | null) => Promise<void>;
   /** From sectionDraftKey. */
   draftKey: string;
   /** Receives only the fields the user changed, emptied ones as null. */
@@ -41,10 +45,28 @@ export function CustomFieldsSection({
   entityType,
   entityTypeLabel,
   customFields,
+  kind,
+  onKindChange,
   draftKey,
   onSave,
 }: CustomFieldsSectionProps) {
-  const [schema, setSchema] = useState<FieldDefinition[] | null>(null);
+  const [fullSchema, setFullSchema] = useState<FieldDefinition[] | null>(null);
+  const [kinds, setKinds] = useState<string[]>([]);
+  const [kindError, setKindError] = useState<string | null>(null);
+  // Fields of another kind don't apply; their stored values are kept.
+  const schema =
+    fullSchema &&
+    fullSchema.filter((f) => f.kind === undefined || f.kind === kind);
+  const shownValues = fullSchema
+    ? Object.fromEntries(
+        Object.entries(customFields).filter(
+          ([key]) =>
+            !fullSchema.some(
+              (f) => f.key === key && f.kind !== undefined && f.kind !== kind,
+            ),
+        ),
+      )
+    : customFields;
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const section = useSectionEdit<FieldValues>({
@@ -62,13 +84,18 @@ export function CustomFieldsSection({
 
   useEffect(() => {
     let stale = false;
-    api<FieldDefinition[]>(
-      `/projects/${projectSlug}/entity-schemas/${entityType}`,
-    )
-      .then((data) => {
+    Promise.all([
+      api<FieldDefinition[]>(
+        `/projects/${projectSlug}/entity-schemas/${entityType}`,
+      ),
+      api<string[]>(
+        `/projects/${projectSlug}/entity-schemas/${entityType}/kinds`,
+      ),
+    ])
+      .then(([data, storedKinds]) => {
         if (stale) return;
-        const fields = Array.isArray(data) ? data : [];
-        setSchema(fields);
+        setFullSchema(Array.isArray(data) ? data : []);
+        setKinds(Array.isArray(storedKinds) ? storedKinds : []);
         setLoadError(null);
       })
       .catch((err) => {
@@ -108,6 +135,42 @@ export function CustomFieldsSection({
 
   if (!schema) return null;
 
+  const kindRow =
+    kinds.length > 0 || kind ? (
+      <div className="flex items-center justify-between gap-3 px-4 pt-2 text-sm">
+        <label htmlFor="entity-kind" className="text-muted-foreground">
+          Kind
+        </label>
+        <select
+          id="entity-kind"
+          className="rounded-md border bg-background px-2 py-1 text-sm"
+          value={kind ?? ""}
+          onChange={(e) => {
+            setKindError(null);
+            onKindChange(e.target.value || null).catch((err: unknown) =>
+              setKindError(
+                err instanceof ApiError
+                  ? err.message
+                  : "Couldn't change the kind",
+              ),
+            );
+          }}
+        >
+          <option value="">None</option>
+          {kinds.map((k) => (
+            <option key={k} value={k}>
+              {k}
+            </option>
+          ))}
+        </select>
+      </div>
+    ) : null;
+  const kindAlert = kindError ? (
+    <p role="alert" className="px-4 pt-1 text-sm text-destructive">
+      {kindError}
+    </p>
+  ) : null;
+
   const addFieldButton = (
     <AddFieldButton
       projectSlug={projectSlug}
@@ -120,16 +183,22 @@ export function CustomFieldsSection({
 
   if (
     schema.length === 0 &&
-    retiredFieldKeys(schema, customFields).length === 0
+    retiredFieldKeys(fullSchema ?? [], shownValues).length === 0
   ) {
-    return <div className="border-t pt-2">{addFieldButton}</div>;
+    return (
+      <div className="border-t pt-2">
+        {kindRow}
+        {kindAlert}
+        {addFieldButton}
+      </div>
+    );
   }
 
   const list = (
     <FieldList
       projectSlug={projectSlug}
       schema={schema}
-      stored={customFields}
+      stored={shownValues}
       editing={section.editing}
       values={section.values}
       onValuesChange={section.setValues}
@@ -144,6 +213,8 @@ export function CustomFieldsSection({
         <p className="eyebrow text-muted-foreground">Custom fields</p>
         <SectionEditButton section={section} label="custom fields" />
       </div>
+      {kindRow}
+      {kindAlert}
       {section.editing ? (
         <SectionForm section={section} footerClassName="-mt-1 px-4 pb-4">
           {list}
