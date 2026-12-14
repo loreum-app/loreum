@@ -245,6 +245,16 @@ export interface WikiLoreArticle {
   createdAt: string;
   updatedAt: string;
   parentArticle: { title: string; slug: string } | null;
+  /** The timeline event the article is about. */
+  timelineEvent: {
+    id: string;
+    name: string;
+    date: string;
+    /** Custom calendars: the date's value, which the wiki labels. */
+    dateValue: number | null;
+  } | null;
+  /** The era the article is about. */
+  era: { id: string; name: string; slug: string } | null;
   /** Parent chain from the top-level article down to the direct parent. */
   ancestors: { title: string; slug: string }[];
   childArticles: { title: string; slug: string; category: string | null }[];
@@ -272,6 +282,15 @@ export interface WikiTimelineEvent {
   entities: { entity: WikiEntityRef & { displayName: string | null } }[];
   /** Public status changes that take effect at this event. */
   statusChanges: WikiEventStatusChange[];
+  /** Lore articles about the event, by title. */
+  loreArticles: WikiTimelineLore[];
+}
+
+/** A lore article as the timeline lists it, at its event or era. */
+export interface WikiTimelineLore {
+  id: string;
+  title: string;
+  slug: string;
 }
 
 /** A status an entity takes on at an event, as event listings show it. */
@@ -290,6 +309,8 @@ export interface WikiEra {
   startDate: number;
   endDate: number;
   sortOrder: number;
+  /** Lore articles about the era, by title. */
+  loreArticles: WikiTimelineLore[];
 }
 
 /** A relationship on the public wiki; ages come from public status changes only. */

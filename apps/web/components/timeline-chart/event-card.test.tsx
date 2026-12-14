@@ -52,10 +52,12 @@ const FOUNDING: TimelineEvent = {
 type Save = (update: EventUpdate) => Promise<void>;
 
 function renderCard({
+  event = FOUNDING,
   save = vi.fn<Save>(async () => {}),
   startInEditMode = false,
   onEditStateChange = vi.fn<(state: CardEditState | null) => void>(),
 }: {
+  event?: TimelineEvent;
   save?: ReturnType<typeof vi.fn<Save>>;
   startInEditMode?: boolean;
   onEditStateChange?: (state: CardEditState | null) => void;
@@ -63,7 +65,7 @@ function renderCard({
   render(
     <>
       <EventCard
-        event={FOUNDING}
+        event={event}
         placement={{ start: 100, end: null }}
         calendar={CALENDAR}
         eras={[]}
@@ -126,6 +128,25 @@ describe("EventCard", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Edit event" })).toBeVisible();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  it("links the lore articles about the event", () => {
+    renderCard({
+      event: {
+        ...FOUNDING,
+        loreArticles: [
+          {
+            id: "lore-1",
+            title: "The River Charter",
+            slug: "the-river-charter",
+          },
+        ],
+      },
+    });
+
+    expect(
+      screen.getByRole("link", { name: "The River Charter" }),
+    ).toHaveAttribute("href", "/projects/reach/lore/the-river-charter");
   });
 
   it("sends nothing while you type the name and description", async () => {

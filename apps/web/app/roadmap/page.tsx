@@ -300,6 +300,12 @@ const phases: RoadmapPhase[] = [
           "A design pass on the 3D relationship map to make it easier to read and navigate.",
         status: "planned",
       },
+      {
+        title: "Lore on the timeline",
+        description:
+          "A lore article can be about an event or era, and the timeline lists it there, in the workspace and on the public wiki.",
+        status: "done",
+      },
     ],
   },
   {

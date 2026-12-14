@@ -54,6 +54,22 @@ export class UpdateLoreArticleDto implements UpdateLoreArticleRequest {
   parentArticleSlug?: string | null;
 
   @ApiPropertyOptional({
+    description:
+      "The timeline event the article is about; the timeline lists the article there. null clears it.",
+  })
+  @IsOptional()
+  @IsString()
+  timelineEventId?: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      "Slug of the era the article is about; the timeline lists the article with the era. null clears it.",
+  })
+  @IsOptional()
+  @IsString()
+  eraSlug?: string | null;
+
+  @ApiPropertyOptional({
     type: [LoreInfoboxFieldDto],
     description:
       "Label/value facts shown beside the article; replaces the whole list.",

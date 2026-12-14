@@ -776,13 +776,17 @@ In a standard calendar, event dates keep their day of the month, clamped to the 
 
 #### `POST /projects/:projectSlug/lore` - Built
 
-| Field         | Type     | Required | Notes                         |
-| ------------- | -------- | -------- | ----------------------------- |
-| `title`       | string   | yes      | Min 1 char                    |
-| `content`     | string   | yes      | Markdown. Min 1 char          |
-| `category`    | string   | no       | Grouping label                |
-| `entitySlugs` | string[] | no       | Link entities to this article |
-| `tags`        | string[] | no       | Tag names                     |
+| Field             | Type     | Required | Notes                          |
+| ----------------- | -------- | -------- | ------------------------------ |
+| `title`           | string   | yes      | Min 1 char                     |
+| `content`         | string   | yes      | Markdown. Min 1 char           |
+| `category`        | string   | no       | Grouping label                 |
+| `entitySlugs`     | string[] | no       | Link entities to this article  |
+| `tags`            | string[] | no       | Tag names                      |
+| `timelineEventId` | string   | no       | The event the article is about |
+| `eraSlug`         | string   | no       | The era the article is about   |
+
+An article about an event or era is listed with it: timeline events and eras (workspace and public wiki) carry `loreArticles` as `{ id, title, slug }`, and the article carries `timelineEvent` (`{ id, name, date }`) and `era` (`{ id, name, slug }`). An event or era from another world is refused with 400. Deleting the event or era clears the anchor, and undoing the delete restores it.
 
 #### `GET /projects/:projectSlug/lore` - Built
 
@@ -795,6 +799,8 @@ In a standard calendar, event dates keep their day of the month, clamped to the 
 #### `GET /projects/:projectSlug/lore/:slug` - Built
 
 #### `PATCH /projects/:projectSlug/lore/:slug` - Built
+
+Same fields, all optional. `timelineEventId` and `eraSlug` accept `null` to clear.
 
 #### `DELETE /projects/:projectSlug/lore/:slug` - Built
 

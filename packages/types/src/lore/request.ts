@@ -8,6 +8,10 @@ export interface CreateLoreArticleRequest {
   tags?: string[];
   entitySlugs?: string[];
   parentArticleSlug?: string | null;
+  /** The timeline event the article is about; null clears it. */
+  timelineEventId?: string | null;
+  /** Slug of the era the article is about; null clears it. */
+  eraSlug?: string | null;
   infobox?: LoreInfoboxField[];
 }
 
@@ -19,6 +23,10 @@ export interface UpdateLoreArticleRequest {
   tags?: string[];
   entitySlugs?: string[];
   parentArticleSlug?: string | null;
+  /** The timeline event the article is about; null clears it. */
+  timelineEventId?: string | null;
+  /** Slug of the era the article is about; null clears it. */
+  eraSlug?: string | null;
   /** Replaces the whole infobox; an empty list removes it. */
   infobox?: LoreInfoboxField[];
 }

@@ -1,10 +1,16 @@
 import type { Metadata } from "next";
 import { RichText } from "@/components/wiki/rich-text";
+import Link from "next/link";
 import { notFound } from "next/navigation";
-import type { WikiEra, WikiOverview, WikiTimelineEvent } from "@loreum/types";
+import type {
+  WikiEra,
+  WikiOverview,
+  WikiTimelineEvent,
+  WikiTimelineLore,
+} from "@loreum/types";
 import { cn } from "@/lib/utils";
 import { customDateLabel } from "@/lib/timeline-dates";
-import { wikiGet } from "@/lib/wiki-api";
+import { wikiGet, worldPath } from "@/lib/wiki-api";
 import { EntityLink } from "@/components/wiki/entity-link";
 import { WikiPageHeader, WikiSection } from "@/components/wiki/parts";
 import { decodeRouteParams } from "@/lib/route-params";
@@ -69,6 +75,7 @@ export default async function TimelinePage({ params }: Props) {
       title: era.name,
       range: eraRange(era),
       description: era.description,
+      loreArticles: era.loreArticles,
       color: era.color,
       events: events.filter((event) => event.era?.id === era.id),
     })),
@@ -77,6 +84,7 @@ export default async function TimelinePage({ params }: Props) {
       title: eras.length > 0 ? "Outside any era" : "Events",
       range: "",
       description: null,
+      loreArticles: [],
       color: null,
       events: events.filter((event) => !event.era),
     },
@@ -110,6 +118,11 @@ export default async function TimelinePage({ params }: Props) {
                 {section.description}
               </RichText>
             )}
+            <LoreLinks
+              slug={slug}
+              articles={section.loreArticles}
+              className="-mt-2 mb-5"
+            />
             <ol
               className="relative space-y-6 border-l pl-6"
               style={
@@ -168,6 +181,11 @@ export default async function TimelinePage({ params }: Props) {
                         ))}
                       </p>
                     )}
+                    <LoreLinks
+                      slug={slug}
+                      articles={event.loreArticles}
+                      className="mt-2"
+                    />
                     {event.statusChanges.length > 0 && (
                       <ul className="mt-2 space-y-0.5 text-sm">
                         {event.statusChanges.map((change) => (
@@ -192,5 +210,32 @@ export default async function TimelinePage({ params }: Props) {
         ))
       )}
     </>
+  );
+}
+
+/** Lore articles about an event or era, as a line of links. */
+function LoreLinks({
+  slug,
+  articles,
+  className,
+}: {
+  slug: string;
+  articles: WikiTimelineLore[];
+  className?: string;
+}) {
+  if (articles.length === 0) return null;
+  return (
+    <p className={cn("flex flex-wrap gap-x-3 gap-y-1 text-sm", className)}>
+      <span className="text-muted-foreground">Lore:</span>
+      {articles.map((article) => (
+        <Link
+          key={article.id}
+          href={worldPath(slug, `/lore/${article.slug}`)}
+          className="underline decoration-signal/60 underline-offset-[3px]"
+        >
+          {article.title}
+        </Link>
+      ))}
+    </p>
   );
 }

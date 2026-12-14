@@ -22,6 +22,7 @@
   \=======
 - A link can name a record by the words in its name's closing parenthesis, such as Order 66 for The Jedi Purge (Order 66).
 - A link that names nothing suggests records with a similar name, in the editor and over MCP.
+- A lore article can be about a timeline event or era, and the timeline lists it there.
 
 ## [0.9.1] - 2026-12-09
 
