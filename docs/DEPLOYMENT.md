@@ -391,7 +391,8 @@ This separation keeps deployment secrets and infrastructure config out of the op
 Limits are listed in [API_REFERENCE.md](API_REFERENCE.md#rate-limits-and-fair-use).
 Their counters live in Redis, so several API processes share them. Limits
 fail open: while Redis is down the API allows requests, counts every bearer
-token against its sender's IP, and logs the failure once a minute. Commands
+token against its sender's IP, does not apply the one-full-export-a-day limit,
+and logs the failure once a minute. Commands
 are never queued while the connection is down, so an outage adds no delay to
 requests. At startup the API waits up to five seconds for Redis.
 

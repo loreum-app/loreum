@@ -205,7 +205,7 @@ The response carries an `ETag` that changes only when the project's content does
 
 **Incremental exports.** Pass the previous export's `cursor` as `?since=<cursor>` to get only what changed after it. `entities`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotPoints`, `works`, `chapters`, and `scenes` then hold the records created or changed since, and `deleted` lists the ones removed as `{ type, id }`, where `type` is the array's name. Records deleted along with another (an entity's relationships, a work's chapters and scenes) are listed too, and records whose links or references a change removed (an event's entity list after an entity is deleted, a relationship that started at a deleted event) are sent again, so applying an incremental export to the previous one gives the same records as a new full export. The other arrays and `project` are always complete. A change is found however long the transaction that made it ran; records that changed around the time of the previous export may be sent again, so save records by id. The changes come from the project's history; a cursor older than the history the project keeps gets `410 Gone`, and the client runs a full export instead. A malformed `since` gets `400`.
 
-Exports are limited to 10 a minute per client. Each user and each project has one export running at a time (another request gets `429` with `Retry-After`), and each API process streams at most 2 at a time (`503` with `Retry-After`). An export that runs for 10 minutes, or whose client reads nothing for a minute, is closed. See [Rate limits and fair use](#rate-limits-and-fair-use).
+A project can have one full export (without `since`) a day, counted from the last one that sent a body; a `304` does not count. Another full export within the day gets `429` with `Retry-After` set to the seconds until the next is allowed. Incremental exports are not limited this way. Exports are limited to 10 a minute per client. Each user and each project has one export running at a time (another request gets `429` with `Retry-After`), and each API process streams at most 2 at a time (`503` with `Retry-After`). An export that runs for 10 minutes, or whose client reads nothing for a minute, is closed. See [Rate limits and fair use](#rate-limits-and-fair-use).
 
 #### `PATCH /projects/:slug` - Built
 
@@ -1238,7 +1238,7 @@ Each window starts at a client's first request in it and resets when it ends. If
 Scheduled backups of your own projects are fine. A well-behaved job:
 
 - Uses a read-only API key for the project.
-- Calls `GET /projects/:slug/export` once or a few times a day, with `If-None-Match` set to the last ETag and `since` set to the last cursor, and runs a full export after a `410`.
+- Runs one full export of a project a day at most, and otherwise calls `GET /projects/:slug/export` with `since` set to the last cursor and `If-None-Match` set to the last ETag, running a full export only after a `410`.
 - Downloads only the image ids missing from its last backup.
 - Waits for `Retry-After` after a `429`, and backs off exponentially after a `5xx`.
 

@@ -17,6 +17,7 @@ import type {
 } from "../audit/record-snapshot";
 import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
+import { SharedRedis } from "../redis/shared-redis";
 
 export const EXPORT_FORMAT = "loreum-export";
 export const EXPORT_VERSION = 1;
@@ -28,6 +29,8 @@ export const MAX_CONCURRENT_EXPORTS = 2;
 
 // Rows read per query while streaming.
 const ROW_BATCH = 500;
+/** A project may have one full export (without since) in this interval. */
+export const FULL_EXPORT_INTERVAL_MS = 24 * 60 * 60_000;
 // Wall-clock limit for a whole export, including time waiting on a slow
 // reader; past it the connection is closed and the slot freed.
 const EXPORT_TIMEOUT_MS = 10 * 60_000;
@@ -369,6 +372,7 @@ export class ProjectExportService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: AppConfig,
+    private readonly redis: SharedRedis,
   ) {}
 
   /**
@@ -472,6 +476,7 @@ export class ProjectExportService {
     }
 
     const changed = since ? await this.changedIds(tx, projectId, since) : null;
+    if (!since) await this.claimDailyFullExport(projectId, res);
     res.setHeader("ETag", etag);
     res.setHeader("Cache-Control", "private, no-cache");
     const project = await tx.project.findUniqueOrThrow({
@@ -753,6 +758,45 @@ export class ProjectExportService {
       );
     }
     return changed;
+  }
+
+  /**
+   * Counts a full export against its project's one-a-day allowance, or
+   * refuses it with 429 and the seconds until the next one is allowed. Called
+   * only for a full export that will send a body, so a 304 does not count.
+   * The counter is in Redis, shared by every API process; while Redis cannot
+   * answer, the export is allowed, as rate limits are.
+   */
+  private async claimDailyFullExport(projectId: string, res: Response) {
+    const key = `export:full:${projectId}`;
+    let claimed: boolean;
+    let waitMs: number;
+    try {
+      if (!this.redis.ready) return;
+      claimed =
+        (await this.redis.set(
+          key,
+          "1",
+          "PX",
+          FULL_EXPORT_INTERVAL_MS,
+          "NX",
+        )) === "OK";
+      if (claimed) return;
+      waitMs = await this.redis.pttl(key);
+    } catch (error) {
+      this.logger.warn(
+        `Could not check the daily full export limit, allowing it: ${(error as Error).message}`,
+      );
+      return;
+    }
+    res.setHeader(
+      "Retry-After",
+      String(Math.max(1, Math.ceil(Math.max(waitMs, 0) / 1000))),
+    );
+    throw new HttpException(
+      "One full export of a project is allowed per day. Pass the cursor from your last export as since to get what changed; incremental exports are not limited this way.",
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
   }
 
   /**

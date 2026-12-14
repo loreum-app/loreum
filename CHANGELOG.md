@@ -7,7 +7,7 @@
 - Project owners can export everything in a project, with a list of its images, for backups.
 - Backup jobs can ask for only what changed since their last export, including what was deleted.
 - Rate limits now hold across all API servers, and a refused request says when to retry.
-- Exports have a stricter limit than other requests.
+- Exports have a stricter limit than other requests, and a project can have one full export a day.
 - Rate limits can no longer be avoided by sending a different invalid token with each request.
 - Operators can watch request metrics and get an alert by email or webhook when one client floods the API or rate limiting stops working.
 

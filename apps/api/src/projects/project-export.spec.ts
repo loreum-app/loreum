@@ -14,6 +14,7 @@ import {
   vi,
 } from "vitest";
 import { PrismaService } from "../prisma/prisma.service";
+import { SharedRedis } from "../redis/shared-redis";
 import {
   MAX_CONCURRENT_EXPORTS,
   ProjectExportService,
@@ -65,6 +66,11 @@ describe("Project export (integration)", () => {
       .send({ name })
       .expect(201);
     return res.body as { id: string; slug: string };
+  }
+
+  /** Clears a project's daily full-export count, as the next day would. */
+  async function nextDay(id = projectId) {
+    await app.get(SharedRedis).del(`export:full:${id}`);
   }
 
   function exportOf(slug: string, headers: Record<string, string> = {}) {
@@ -275,6 +281,7 @@ describe("Project export (integration)", () => {
       where: { projectId_slug: { projectId, slug: "leia-organa" } },
       data: { summary: "Princess of Alderaan" },
     });
+    await nextDay();
     const changed = await exportOf("yavin-world", {
       "If-None-Match": etag,
     }).expect(200);
@@ -411,6 +418,7 @@ describe("Project export (integration)", () => {
         const changes = await exportOf("yavin-world")
           .query({ since: before.body.cursor })
           .expect(200);
+        await nextDay();
         const now = await exportOf("yavin-world").expect(200);
         return { applied: apply(before.body, changes.body), now: now.body };
       }
@@ -717,6 +725,42 @@ describe("Project export (integration)", () => {
       first.res.destroy();
       await first.done;
       await exportOf("yavin-world").expect(200);
+    });
+  });
+
+  describe("one full export a day", () => {
+    it("refuses a second full export of a project the same day, saying when the next is allowed", async () => {
+      await exportOf("yavin-world").expect(200);
+
+      const refused = await exportOf("yavin-world").expect(429);
+
+      expect(refused.body.message).toBe(
+        "One full export of a project is allowed per day. Pass the cursor from your last export as since to get what changed; incremental exports are not limited this way.",
+      );
+      const retryAfter = Number(refused.headers["retry-after"]);
+      expect(retryAfter).toBeGreaterThan(24 * 60 * 60 - 60);
+      expect(retryAfter).toBeLessThanOrEqual(24 * 60 * 60);
+    });
+
+    it("does not count an export answered with 304", async () => {
+      const first = await exportOf("yavin-world").expect(200);
+      await nextDay();
+
+      await exportOf("yavin-world", {
+        "If-None-Match": first.headers.etag as string,
+      }).expect(304);
+
+      await exportOf("yavin-world").expect(200);
+    });
+
+    it("still answers incremental exports after the day's full export", async () => {
+      const full = await exportOf("yavin-world").expect(200);
+
+      const changes = await exportOf("yavin-world")
+        .query({ since: full.body.cursor })
+        .expect(200);
+
+      expect(changes.body.since).toBe(full.body.cursor);
     });
   });
 
