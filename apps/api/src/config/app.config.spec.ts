@@ -33,6 +33,7 @@ describe("AppConfig.observability", () => {
     expect(configWith({}).observability).toEqual({
       metricsToken: null,
       alertWebhookUrl: null,
+      alertEmail: null,
       abuse: {
         throttledPerFiveMinutes: 100,
         imageBytesPerHour: 5 * 1024 ** 3,
@@ -53,5 +54,50 @@ describe("AppConfig.observability", () => {
       imageBytesPerHour: 5 * 1024 ** 3,
       exportsPerDay: 50,
     });
+  });
+});
+
+describe("AppConfig.observability.alertEmail", () => {
+  it("reads the SMTP settings when ALERT_EMAIL_TO is set", () => {
+    const { alertEmail } = configWith({
+      ALERT_EMAIL_TO: "ops@example.test",
+      SMTP_HOST: "smtp.example.test",
+      SMTP_PORT: "465",
+      SMTP_USER: "alerts",
+      SMTP_PASS: "smtp-password",
+      SMTP_FROM: "alerts@example.test",
+    }).observability;
+
+    expect(alertEmail).toEqual({
+      to: "ops@example.test",
+      from: "alerts@example.test",
+      smtp: {
+        host: "smtp.example.test",
+        port: 465,
+        auth: { user: "alerts", pass: "smtp-password" },
+      },
+    });
+  });
+
+  it("uses port 587 and no login when they are not set", () => {
+    const { alertEmail } = configWith({
+      ALERT_EMAIL_TO: "ops@example.test",
+      SMTP_HOST: "smtp.example.test",
+      SMTP_FROM: "alerts@example.test",
+    }).observability;
+
+    expect(alertEmail?.smtp).toEqual({
+      host: "smtp.example.test",
+      port: 587,
+      auth: null,
+    });
+  });
+
+  it("refuses ALERT_EMAIL_TO without a server and sender", () => {
+    expect(
+      () => configWith({ ALERT_EMAIL_TO: "ops@example.test" }).observability,
+    ).toThrow(
+      "ALERT_EMAIL_TO is set, so SMTP_HOST and SMTP_FROM must be set too.",
+    );
   });
 });

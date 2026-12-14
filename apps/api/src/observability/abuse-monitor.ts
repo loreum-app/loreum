@@ -2,7 +2,7 @@ import { Injectable, Logger } from "@nestjs/common";
 import { AppConfig } from "../config/app.config";
 import { describeTracker } from "../common/utils/tracker";
 import { SharedRedis } from "../redis/shared-redis";
-import { AlertWebhook } from "./alert-webhook";
+import { OperatorAlerts } from "./operator-alerts";
 
 export type AbuseKind = "throttled" | "image_bytes" | "export";
 
@@ -24,7 +24,7 @@ export class AbuseMonitor {
   constructor(
     private readonly redis: SharedRedis,
     private readonly config: AppConfig,
-    private readonly alerts: AlertWebhook,
+    private readonly alerts: OperatorAlerts,
   ) {}
 
   /** Counts `amount` of `kind` against `tracker`; alerts on the first crossing. */
@@ -40,7 +40,8 @@ export class AbuseMonitor {
         .exec();
       const total = Number(results?.[0]?.[1] ?? 0);
       if (total >= rule.threshold && total - amount < rule.threshold) {
-        await this.alerts.send(
+        await this.alerts.raise(
+          `${kind} by ${describeTracker(tracker)}`,
           `Possible abuse: ${describeTracker(tracker)} ${rule.what} ` +
             `(${total} against a limit of ${rule.threshold} per ${rule.windowSeconds / 60} min)`,
         );

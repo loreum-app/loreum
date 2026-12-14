@@ -1,7 +1,7 @@
 import { EventEmitter } from "events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SharedRedis } from "../redis/shared-redis";
-import type { AlertWebhook } from "./alert-webhook";
+import type { OperatorAlerts } from "./operator-alerts";
 import { MetricsService } from "./metrics.service";
 import { REDIS_OUTAGE_ALERT_MS, RedisHealth } from "./redis-health";
 
@@ -18,14 +18,14 @@ describe("RedisHealth", () => {
     metrics = new MetricsService();
     sent = [];
     const alerts = {
-      send: async (message: string) => {
+      raise: async (_key: string, message: string) => {
         sent.push(message);
       },
     };
     health = new RedisHealth(
       redis as unknown as SharedRedis,
       metrics,
-      alerts as unknown as AlertWebhook,
+      alerts as unknown as OperatorAlerts,
     );
     health.onModuleInit();
   });

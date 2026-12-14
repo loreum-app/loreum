@@ -60,6 +60,15 @@ TRUST_PROXY=loopback,cloudflare
 METRICS_TOKEN=
 # Optional. Slack- or Discord-compatible URL that receives abuse alerts.
 ALERT_WEBHOOK_URL=
+# Optional. Email for alerts, sent over SMTP. Setting ALERT_EMAIL_TO requires
+# SMTP_HOST and SMTP_FROM. SMTP_PORT defaults to 587 (STARTTLS); 465 uses TLS.
+# Leave SMTP_USER unset for a server that needs no login.
+ALERT_EMAIL_TO=ops@example.com
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587
+SMTP_USER=
+SMTP_PASS=
+SMTP_FROM=Loreum alerts <alerts@example.com>
 ```
 
 `DATABASE_POOL_SIZE` times the number of API processes, plus room for
@@ -126,7 +135,8 @@ are manual.
   the API already needs for its job queue. Set `TRUST_PROXY` before relying
   on per-IP limits (see "Client IPs"); the API refuses to start with the
   old forms `true` or a hop count. `METRICS_TOKEN`
-  and `ALERT_WEBHOOK_URL` are optional.
+  and `ALERT_WEBHOOK_URL` are optional, as are `ALERT_EMAIL_TO` and the
+  `SMTP_*` settings for email alerts.
 
 - **0.9.0:** This note covers every 0.9.0 migration. The relationship
   migrations move organization members into relationships and drop the old
@@ -435,11 +445,18 @@ one API process, so scrape each process.
 refused requests (5 minutes), image bytes sent (1 hour), and exports (1 day).
 The first time a client reaches a limit in a window, a message such as
 "Possible abuse: bearer:1a2b3c4d... was refused by the rate limiter
-repeatedly" is logged and, when `ALERT_WEBHOOK_URL` is set, posted to it as
-JSON with `text` (Slack) and `content` (Discord). The credential is
-shortened so the message cannot be used to look it up. When an API process
-loses Redis for 30 seconds it sends one alert that rate limits are off, and
-another when Redis is back; each process alerts for itself. Limits are
+repeatedly" is logged, emailed to `ALERT_EMAIL_TO` when it is set, and posted
+to `ALERT_WEBHOOK_URL` when that is set, as JSON with `text` (Slack) and
+`content` (Discord). The credential is shortened so the message cannot be
+used to look it up, and messages never contain tokens or passwords. When an
+API process loses Redis for 30 seconds it sends one alert that rate limits
+are off, and another when Redis is back; each process alerts for itself.
+
+Each process sends one alert per subject (a kind of abuse and a client, or a
+Redis outage) an hour, and at most ten alerts an hour in all. Alerts held
+back are listed in one summary at the end of the hour, so a sustained attack
+sends a few messages, not one per window. A failed send is logged and does
+not affect requests. Limits are
 `ABUSE_THROTTLED_PER_5_MIN`, `ABUSE_IMAGE_GIB_PER_HOUR`, and
 `ABUSE_EXPORTS_PER_DAY`.
 

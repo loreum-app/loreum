@@ -1,6 +1,6 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { SharedRedis } from "../redis/shared-redis";
-import { AlertWebhook } from "./alert-webhook";
+import { OperatorAlerts } from "./operator-alerts";
 import { MetricsService } from "./metrics.service";
 
 /** How long Redis must stay unreachable before an alert goes out. */
@@ -22,7 +22,7 @@ export class RedisHealth implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly redis: SharedRedis,
     private readonly metrics: MetricsService,
-    private readonly alerts: AlertWebhook,
+    private readonly alerts: OperatorAlerts,
   ) {}
 
   onModuleInit() {
@@ -44,7 +44,8 @@ export class RedisHealth implements OnModuleInit, OnModuleDestroy {
     this.down = true;
     this.timer = setTimeout(() => {
       this.alerted = true;
-      void this.alerts.send(
+      void this.alerts.raise(
+        "redis unreachable",
         `Redis has been unreachable for ${REDIS_OUTAGE_ALERT_MS / 1000} seconds. Rate limits and abuse counters are off until it is back.`,
       );
     }, REDIS_OUTAGE_ALERT_MS);
@@ -57,7 +58,8 @@ export class RedisHealth implements OnModuleInit, OnModuleDestroy {
     this.down = false;
     if (this.alerted) {
       this.alerted = false;
-      void this.alerts.send(
+      void this.alerts.raise(
+        "redis reachable again",
         "Redis is reachable again. Rate limits and abuse counters are back on.",
       );
     }

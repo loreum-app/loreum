@@ -9,7 +9,7 @@
 - Rate limits now hold across all API servers, and a refused request says when to retry.
 - Exports have a stricter limit than other requests.
 - Rate limits can no longer be avoided by sending a different invalid token with each request.
-- Operators can watch request metrics and get an alert when one client floods the API.
+- Operators can watch request metrics and get an alert by email or webhook when one client floods the API or rate limiting stops working.
 
 ## [0.9.1] - 2026-12-09
 

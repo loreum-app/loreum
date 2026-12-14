@@ -221,9 +221,11 @@ export class AppConfig {
     return {
       /** Bearer token for GET /v1/metrics; the endpoint is off without it. */
       metricsToken: this.configService.get<string>("METRICS_TOKEN") || null,
-      /** Where abuse alerts are posted; alerts are only logged without it. */
+      /** Where alerts are posted, alongside or instead of email. */
       alertWebhookUrl:
         this.configService.get<string>("ALERT_WEBHOOK_URL") || null,
+      /** Email delivery for alerts; null when ALERT_EMAIL_TO is unset. */
+      alertEmail: this.alertEmail(),
       abuse: {
         /** Rate-limit refusals for one client within 5 minutes. */
         throttledPerFiveMinutes: int("ABUSE_THROTTLED_PER_5_MIN", 100),
@@ -231,6 +233,30 @@ export class AppConfig {
         imageBytesPerHour: int("ABUSE_IMAGE_GIB_PER_HOUR", 5) * 1024 ** 3,
         /** Project exports requested by one client within a day. */
         exportsPerDay: int("ABUSE_EXPORTS_PER_DAY", 50),
+      },
+    };
+  }
+
+  private alertEmail() {
+    const get = (name: string) => this.configService.get<string>(name)?.trim();
+    const to = get("ALERT_EMAIL_TO");
+    if (!to) return null;
+    const host = get("SMTP_HOST");
+    const from = get("SMTP_FROM");
+    if (!host || !from) {
+      throw new Error(
+        "ALERT_EMAIL_TO is set, so SMTP_HOST and SMTP_FROM must be set too.",
+      );
+    }
+    const port = parseInt(get("SMTP_PORT") ?? "", 10);
+    const user = get("SMTP_USER");
+    return {
+      to,
+      from,
+      smtp: {
+        host,
+        port: Number.isFinite(port) && port > 0 ? port : 587,
+        auth: user ? { user, pass: get("SMTP_PASS") ?? "" } : null,
       },
     };
   }
