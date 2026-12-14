@@ -987,6 +987,26 @@ describe("Project export (integration)", () => {
       expect(res.body.project.slug).toBe("yavin-world");
     });
 
+    it("lets a read-only key renew image links, and still refuses it a write", async () => {
+      const key = await readOnlyKey("yavin-world");
+
+      const links = await request(app.getHttpServer())
+        .post("/v1/projects/yavin-world/export/image-links")
+        .set("Authorization", `Bearer ${key}`)
+        .send({ imageIds: [imageId] })
+        .expect(200);
+      const write = await request(app.getHttpServer())
+        .patch("/v1/projects/yavin-world")
+        .set("Authorization", `Bearer ${key}`)
+        .send({ description: "Changed by a read-only key" })
+        .expect(403);
+
+      expect(links.body.images.map((i: { id: string }) => i.id)).toEqual([
+        imageId,
+      ]);
+      expect(write.body.message).toBe("This API key is read-only");
+    });
+
     it("refuses a key that belongs to another project", async () => {
       await createProject(owner, "Other World");
       const key = await readOnlyKey("other-world");

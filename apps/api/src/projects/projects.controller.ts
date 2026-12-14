@@ -19,6 +19,7 @@ import { Throttle } from "@nestjs/throttler";
 import type { Request, Response } from "express";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
+import { ReadRoute } from "../auth/decorators/read-route.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
 import { ProjectsService } from "./projects.service";
 import { ProjectExportService } from "./project-export.service";
@@ -92,6 +93,8 @@ export class ProjectsController {
   }
 
   @Post(":slug/export/image-links")
+  // A POST only because the id list is too long for a query string.
+  @ReadRoute()
   @HttpCode(200)
   @Throttle(THROTTLE_TIERS.export)
   @ApiOperation({
