@@ -847,7 +847,7 @@ describe("MCP image and gallery tools (integration)", () => {
         zeroSide: "after",
         mapRange: { start: 2050, end: 2070 },
         dateGuide:
-          'Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number between 2000 and 2100; the gantt ignores the date string, so set date to the display label, e.g. "2000". Eras: startDate and endDate are numbers on the same scale.',
+          'Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number (the timeline is configured for 2000 to 2100; an event outside that range is allowed and the chart widens to show it); the gantt ignores the date string, so set date to the display label, e.g. "2000". Eras: startDate and endDate are numbers on the same scale.',
       });
       const project = await ro.run<{ timeline: unknown }>("get_project");
       expect(project.data.timeline).toEqual(res.data);
