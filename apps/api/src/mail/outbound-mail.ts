@@ -13,6 +13,12 @@ export interface OutgoingMessage {
   subject: string;
   /** Plain text only: nothing to escape and nothing for a mail client to load. */
   text: string;
+  /**
+   * Sent as Resend's Idempotency-Key: Resend sends one email for any number
+   * of requests with the same key, so a retry after a send that timed out
+   * cannot send it twice. The queue passes its job id.
+   */
+  idempotencyKey?: string;
 }
 
 export type SendOutcome =
@@ -172,6 +178,9 @@ export class OutboundMail {
           Authorization: `Bearer ${apiKey}`,
           // Resend refuses a request without a User-Agent.
           "User-Agent": "loreum-api",
+          ...(message.idempotencyKey && {
+            "Idempotency-Key": message.idempotencyKey,
+          }),
         },
         body: JSON.stringify({
           from,

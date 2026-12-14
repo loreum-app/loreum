@@ -34,7 +34,12 @@ describe("NotificationProcessor", () => {
     };
   }
 
-  const sendEmailJob = { name: "send-email", data: message } as Job;
+  const sendEmailJob = {
+    id: "42",
+    name: "send-email",
+    data: message,
+    attemptsMade: 0,
+  } as Job;
 
   it("sends a queued email with the message it was given", async () => {
     const { processor, sent } = processorAnswering({
@@ -44,7 +49,24 @@ describe("NotificationProcessor", () => {
 
     await processor.process(sendEmailJob);
 
-    expect(sent).toEqual([message]);
+    expect(sent).toEqual([{ ...message, idempotencyKey: "loreum-email-42" }]);
+  });
+
+  it("sends every try of a job with the same idempotency key", async () => {
+    const { processor, sent } = processorAnswering({
+      status: "FAILED",
+      error: "Resend could not be reached (TimeoutError)",
+    });
+
+    await processor.process(sendEmailJob).catch(() => undefined);
+    await processor
+      .process({ ...sendEmailJob, attemptsMade: 1 } as Job)
+      .catch(() => undefined);
+
+    expect(sent.map((m) => m.idempotencyKey)).toEqual([
+      "loreum-email-42",
+      "loreum-email-42",
+    ]);
   });
 
   it("throws on a failed send, so the retry ladder tries again", async () => {

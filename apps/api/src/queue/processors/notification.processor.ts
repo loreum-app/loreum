@@ -19,7 +19,12 @@ export class NotificationProcessor extends WorkerHost {
         break;
 
       case "send-email": {
-        const outcome = await this.mail.send(job.data as OutgoingMessage);
+        // The job id stays the same across retries, so Resend sends the
+        // email once even if a try timed out after Resend accepted it.
+        const outcome = await this.mail.send({
+          ...(job.data as OutgoingMessage),
+          idempotencyKey: `loreum-email-${job.id}`,
+        });
         // A failed send throws so the retry ladder tries again; the other
         // outcomes are final (OVER_BUDGET waits for the hourly digest).
         if (outcome.status === "FAILED") throw new Error(outcome.error);

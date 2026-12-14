@@ -111,6 +111,20 @@ describe("OutboundMail (integration)", () => {
     ]);
   });
 
+  it("sends the message's idempotency key to Resend", async () => {
+    const fetch = resendAnswers(200, { id: "email-123" });
+
+    await mailWith(ENV).send({ ...alert, idempotencyKey: "loreum-email-42" });
+
+    expect(fetch.mock.calls[0]![1]?.headers).toEqual({
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      Authorization: "Bearer re_test_key",
+      "User-Agent": "loreum-api",
+      "Idempotency-Key": "loreum-email-42",
+    });
+  });
+
   it("logs instead of sending when RESEND_API_KEY is not set", async () => {
     const fetch = vi.spyOn(globalThis, "fetch");
 
