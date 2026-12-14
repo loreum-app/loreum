@@ -147,7 +147,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Public wiki rebuild",
         description:
-          "Server-rendered pages, a sidebar and section navigation, instant search, list views, and link previews.",
+          "Server-rendered pages, a sidebar and section navigation, instant search, list views, and link previews. Pages show a change on the next visit.",
         status: "done",
       },
       {

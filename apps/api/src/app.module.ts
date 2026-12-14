@@ -28,6 +28,7 @@ import { AuditModule } from "./audit/audit.module";
 import { ReferencesModule } from "./references/references.module";
 import { ImagesModule } from "./images/images.module";
 import { GalaxyModule } from "./galaxy/galaxy.module";
+import { WikiRevalidationModule } from "./wiki-revalidation/wiki-revalidation.module";
 import { AppController } from "./app.controller";
 
 @Module({
@@ -35,6 +36,7 @@ import { AppController } from "./app.controller";
     // Core infrastructure
     AppConfigModule,
     PrismaModule,
+    WikiRevalidationModule,
     EventEmitterModule.forRoot(),
     ThrottlerModule.forRoot({
       throttlers: [

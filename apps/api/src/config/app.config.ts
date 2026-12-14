@@ -72,6 +72,16 @@ export class AppConfig {
     return raw.replace(/\/+$/, "");
   }
 
+  /**
+   * Where the API asks the web app to drop a world's cached wiki pages, or
+   * null when WIKI_REVALIDATE_SECRET is not set (see WikiRevalidationService).
+   */
+  get wikiRevalidation(): { url: string; secret: string } | null {
+    const secret = this.configService.get<string>("WIKI_REVALIDATE_SECRET");
+    if (!secret) return null;
+    return { url: `${this.webUrl}/api/wiki-revalidate`, secret };
+  }
+
   get mcp() {
     const base = this.publicUrl;
     return {

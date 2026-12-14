@@ -17,6 +17,8 @@
   \=======
 - Links to other records in event, era, scene, plotline, plot point, and work descriptions and in entity summaries work on the public wiki instead of showing as raw brackets.
 - Storyboard lists show links in plotline descriptions and work synopses as plain words instead of raw brackets.
+  \=======
+- Public wiki pages show a change on the next visit instead of up to a minute later.
 
 ## [0.9.1] - 2026-12-09
 
