@@ -106,6 +106,23 @@ export async function resolveEntityRefs(
   return resolved;
 }
 
+/**
+ * A custom type given by its id or current slug, as its id. A reference that
+ * matches neither comes back as it was, so the caller's own check reports it.
+ */
+export async function resolveItemTypeRef(
+  prisma: Prisma.TransactionClient,
+  projectId: string,
+  ref: string,
+): Promise<string> {
+  const found = await prisma.itemType.findMany({
+    where: { projectId, OR: [{ id: ref }, { slug: ref }] },
+    select: { id: true },
+  });
+  // An id match wins over a slug match, as it does for entity references.
+  return (found.find((t) => t.id === ref) ?? found[0])?.id ?? ref;
+}
+
 /** Every id must name an entity in the project; used for entity_ref values. */
 export async function assertEntitiesInProject(
   prisma: Prisma.TransactionClient,

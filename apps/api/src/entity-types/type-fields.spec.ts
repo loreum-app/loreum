@@ -267,6 +267,33 @@ describe("Custom type fields (integration)", () => {
       ]);
     });
 
+    it("stores a target given as a custom type's slug as that type's id", async () => {
+      const weapons = (
+        await call("post", "/entity-types", { name: "Weapons" }).expect(201)
+      ).body;
+
+      const res = await call("post", "/entity-types", {
+        name: "Starships",
+        fieldSchema: [
+          {
+            key: "main_gun",
+            label: "Main gun",
+            type: "entity_ref",
+            entityTypeId: "weapons",
+          },
+        ],
+      }).expect(201);
+
+      expect(res.body.fieldSchema).toEqual([
+        {
+          key: "main_gun",
+          label: "Main gun",
+          type: "entity_ref",
+          entityTypeId: weapons.id,
+        },
+      ]);
+    });
+
     it("rejects a target that is not a type in this world", async () => {
       const res = await call("post", "/entity-types", {
         name: "Starships",
@@ -455,6 +482,75 @@ describe("Custom type fields (integration)", () => {
       }).expect(200);
 
       expect(res.body.item.fields).toEqual({ ammo: 240 });
+    });
+
+    it("creates an item whose type is given by its slug, checking its values against that type", async () => {
+      const res = await call("post", "/entities", {
+        type: "ITEM",
+        name: "Tern",
+        item: { itemTypeId: "starships", fields: { ammo: 240 } },
+      }).expect(201);
+
+      expect(res.body.item.itemTypeId).toBe(typeId);
+      expect(res.body.item.fields).toEqual({ ammo: 240 });
+    });
+
+    it("moves an item to a type given by its slug and checks values against that type", async () => {
+      const relicType = (
+        await call("post", "/entity-types", {
+          name: "Relics",
+          fieldSchema: [{ key: "age_years", label: "Age", type: "number" }],
+        }).expect(201)
+      ).body;
+      await call("post", "/entities", {
+        type: "ITEM",
+        name: "Tern",
+        item: { itemTypeId: typeId },
+      }).expect(201);
+
+      const res = await call("patch", "/entities/tern", {
+        item: { itemTypeId: "relics", fields: { age_years: 900 } },
+      }).expect(200);
+
+      expect(res.body.item.itemTypeId).toBe(relicType.id);
+      expect(res.body.item.fields).toEqual({ age_years: 900 });
+    });
+
+    it("rejects an item type slug that names no type in this world", async () => {
+      const res = await call("post", "/entities", {
+        type: "ITEM",
+        name: "Tern",
+        item: { itemTypeId: "no-such-type" },
+      }).expect(400);
+
+      expect(res.body.message).toBe(
+        "itemTypeId does not belong to this project",
+      );
+    });
+
+    it("rejects the slug of a type that belongs to another world", async () => {
+      const other = await request(app.getHttpServer())
+        .post("/v1/projects")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ name: "Other World" })
+        .expect(201);
+      await request(app.getHttpServer())
+        .post(`/v1/projects/${other.body.slug}/entity-types`)
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ name: "Relics" })
+        .expect(201);
+
+      const res = await call("post", "/entities", {
+        type: "ITEM",
+        name: "Tern",
+        item: { itemTypeId: "relics" },
+      }).expect(400);
+
+      expect(res.body.message).toBe(
+        "itemTypeId does not belong to this project",
+      );
     });
 
     it("checks values against the type the item moves to in the same update", async () => {

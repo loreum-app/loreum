@@ -56,7 +56,7 @@ export const fieldDefinitionSchema = z.object({
     .max(100)
     .optional()
     .describe(
-      'entity_ref only: which entities the web picker offers, "CHARACTER", "LOCATION", "ORGANIZATION", or a custom type id from get_entity_types. It keeps working when the type is renamed. Omit for any entity.',
+      'entity_ref only: which entities the web picker offers, "CHARACTER", "LOCATION", "ORGANIZATION", or the slug or id of a custom type from get_entity_types. It is stored as the type id, so it keeps working when the type is renamed. Omit for any entity.',
     ),
   required: z.boolean().optional(),
   description: z.string().max(500).optional(),
@@ -162,7 +162,9 @@ const itemFields = z
     itemTypeId: z
       .string()
       .optional()
-      .describe("Custom item type id from get_entity_types"),
+      .describe(
+        "Slug or id of a custom item type from get_entity_types (stored as its id)",
+      ),
     fields: z
       .record(z.string(), z.unknown())
       .optional()

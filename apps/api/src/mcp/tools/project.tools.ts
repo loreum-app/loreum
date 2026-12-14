@@ -75,7 +75,7 @@ export function registerProjectTools(
     {
       title: "List custom entity types",
       description:
-        "Custom item types defined for this world (beyond the built-in CHARACTER, LOCATION, ORGANIZATION) with their field schemas. Use the returned id as item.itemTypeId when creating ITEM entities.",
+        "Custom item types defined for this world (beyond the built-in CHARACTER, LOCATION, ORGANIZATION) with their field schemas. Use the returned slug or id as item.itemTypeId when creating ITEM entities.",
       access: "read",
       input: z.object({}),
     },
@@ -195,7 +195,7 @@ export function registerProjectWriteTools(
     "create_entity_type",
     {
       description:
-        "Define a new custom item type for this world (e.g. Weapons, Starships). Optionally give it typed fields, such as numbers with units and ranges grouped into sections for a game stat block. Returns the type, whose id is used as item.itemTypeId when creating ITEM entities.",
+        "Define a new custom item type for this world (e.g. Weapons, Starships). Optionally give it typed fields, such as numbers with units and ranges grouped into sections for a game stat block. Returns the type, whose slug or id is used as item.itemTypeId when creating ITEM entities.",
       input: z.object({
         name: typeName(50).describe("Display name, e.g. Weapons"),
         description: z

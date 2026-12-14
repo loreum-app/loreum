@@ -275,7 +275,7 @@ Create an entity.
 | `character`    | object   | no       | `{ status?, species?, age?, gender?, pronouns?, role? }`; `status` is deprecated                                                      |
 | `location`     | object   | no       | `{ region?, condition?, mapId? }`                                                                                                     |
 | `organization` | object   | no       | `{ ideology?, territory?, status?, parentOrgId? }`; `parentOrgId` takes the parent's slug or id and is stored as its id; `status` too |
-| `item`         | object   | no       | `{ itemTypeId?, fields? }`                                                                                                            |
+| `item`         | object   | no       | `{ itemTypeId?, fields? }`; `itemTypeId` takes the custom type's slug or id and is stored as its id                                   |
 | `kind`         | string   | no       | One of the type's kinds (characters, locations, organizations); see [Kinds](#kinds)                                                   |
 
 **Response:** 201, entity object.
@@ -538,7 +538,7 @@ Field types: `text`, `textarea`, `number`, `boolean`, `select`, `multi_select`, 
 - `options` is required for `select` and `multi_select`.
 - `unit`, `min`, `max`, and `step` apply to `number` fields only, and `min` may not exceed `max`. Values outside `min` and `max` are rejected; `step` is an input hint and values are not rounded to it.
 - `section` groups fields under a heading such as "Offense". Sections are shown in the order their first field appears, after fields without one.
-- `entityTypeId` (for `entity_ref`) narrows the web picker to a built-in type (`CHARACTER`, `LOCATION`, `ORGANIZATION`) or a custom type, by the type's id, so renaming the type keeps it. A new target must be a type in the project; a stored target whose type was deleted is kept, and the picker then offers any entity. The older `entityTypeSlug` (`characters`, `locations`, `organizations`, or a custom type slug) is still accepted and converted to `entityTypeId` on save; stored slugs were converted by migration `20261202000000_entity_ref_target_ids`.
+- `entityTypeId` (for `entity_ref`) narrows the web picker to a built-in type (`CHARACTER`, `LOCATION`, `ORGANIZATION`) or a custom type, by the type's id or current slug, and is stored as the id, so renaming the type keeps it. A new target must be a type in the project; a stored target whose type was deleted is kept, and the picker then offers any entity. The older `entityTypeSlug` (`characters`, `locations`, `organizations`, or a custom type slug) is still accepted and converted to `entityTypeId` on save; stored slugs were converted by migration `20261202000000_entity_ref_target_ids`.
 - New keys must be lowercase letters, digits, and single underscores. Keys already stored keep their spelling.
 
 Field values are stored as typed JSON keyed by field key: numbers as JSON numbers, booleans as `true`/`false`, `multi_select` as a list of options, `entity_ref` as the referenced entity's id (a write may give the entity's current slug instead, which is stored as its id), and the rest as strings. `item.fields` on `POST`/`PATCH /entities` is checked against the item's type: on update only the keys sent change, `null` removes a key, and values stored before typed storage (for example `"240"` in a number field) stay as they are until replaced.

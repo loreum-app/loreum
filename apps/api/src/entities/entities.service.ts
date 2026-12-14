@@ -55,6 +55,7 @@ import {
   assertMapInProject,
   assertOrganizationInProject,
   resolveEntityRefs,
+  resolveItemTypeRef,
 } from "../common/utils/project-refs";
 import {
   assertMainNameNotAnOtherName,
@@ -360,6 +361,23 @@ export class EntitiesService {
     );
   }
 
+  /**
+   * The changes with item.itemTypeId given as a custom type's id or current
+   * slug replaced by the type's id, which is what is stored. The caller's
+   * object is left as it was. A value that names no type in the project is
+   * kept, so assertReferences refuses it.
+   */
+  private async withItemTypeId<
+    D extends { item?: { itemTypeId?: string | null } },
+  >(db: Tx, projectId: string, dto: D): Promise<D> {
+    const ref = dto.item?.itemTypeId;
+    if (!ref) return dto;
+    const itemTypeId = await resolveItemTypeRef(db, projectId, ref);
+    return itemTypeId === ref
+      ? dto
+      : { ...dto, item: { ...dto.item, itemTypeId } };
+  }
+
   private async assertReferences(
     db: Tx,
     projectId: string,
@@ -611,9 +629,14 @@ export class EntitiesService {
     return merged as Prisma.InputJsonValue;
   }
 
-  async create(projectId: string, dto: CreateEntityDto, audit?: AuditContext) {
-    this.assertFieldsMatchType(dto.type, dto);
+  async create(
+    projectId: string,
+    input: CreateEntityDto,
+    audit?: AuditContext,
+  ) {
+    this.assertFieldsMatchType(input.type, input);
     return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const dto = await this.withItemTypeId(tx, projectId, input);
       await this.assertReferences(tx, projectId, dto);
       await this.assertNameAvailable(
         tx,
@@ -1059,8 +1082,9 @@ export class EntitiesService {
     ledger: LedgerWriter,
     projectId: string,
     slug: string,
-    dto: EntityChanges,
+    changes: EntityChanges,
   ) {
+    const dto = await this.withItemTypeId(tx, projectId, changes);
     const { id } = await this.findBySlug(projectId, slug, tx);
     const before = await ledger.capture(projectId, "Entity", id, "update", {
       newName: dto.name,

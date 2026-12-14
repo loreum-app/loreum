@@ -81,7 +81,7 @@ export class FieldDefinitionDto implements FieldDefinition {
 
   @ApiPropertyOptional({
     description:
-      'entity_ref only: the entities the picker offers, "CHARACTER", "LOCATION", "ORGANIZATION", or a custom type id',
+      'entity_ref only: the entities the picker offers, "CHARACTER", "LOCATION", "ORGANIZATION", or a custom type id or slug (stored as its id)',
   })
   @IsOptional()
   @IsString()
@@ -264,8 +264,9 @@ function assertValidFieldSchema(
 /**
  * Checks a schema and returns it as it should be stored: plain copies with
  * section and unit trimmed (so "Defense " and "Defense" are one section) and
- * each entity_ref target as an id. A legacy `entityTypeSlug` is converted to
- * the built-in type or the project's custom type it names. A new target must
+ * each entity_ref target as an id. An `entityTypeId` may give a custom type's
+ * current slug instead of its id, and a legacy `entityTypeSlug` is converted
+ * to the built-in type or the project's custom type it names. A new target must
  * be a built-in type or a custom type in the project; a target already stored
  * for the same field is kept even if its type was deleted since, so the
  * schema stays saveable (the picker then offers any entity).
@@ -319,6 +320,13 @@ export async function prepareFieldSchema(
         );
       }
       copy.entityTypeId = target;
+    } else if (
+      copy.entityTypeId !== undefined &&
+      !BUILT_IN_REF_TYPES.includes(copy.entityTypeId) &&
+      !customTypes.some((t) => t.id === copy.entityTypeId)
+    ) {
+      const bySlug = customTypes.find((t) => t.slug === copy.entityTypeId);
+      if (bySlug) copy.entityTypeId = bySlug.id;
     }
     const target = copy.entityTypeId;
     if (

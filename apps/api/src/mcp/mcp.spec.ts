@@ -436,6 +436,44 @@ describe("MCP endpoint (integration)", () => {
       );
     });
 
+    it("accepts custom types by slug for an item's type and a reference field's target, storing their ids", async () => {
+      const weapons = await rw.run<{ id: string }>("create_entity_type", {
+        name: "Sidearms",
+      });
+      expect(weapons.ok, weapons.text).toBe(true);
+      const ships = await rw.run<{
+        id: string;
+        fieldSchema: unknown[];
+      }>("create_entity_type", {
+        name: "Gunships",
+        fieldSchema: [
+          {
+            key: "main_gun",
+            label: "Main gun",
+            type: "entity_ref",
+            entityTypeId: "sidearms",
+          },
+        ],
+      });
+      expect(ships.ok, ships.text).toBe(true);
+      expect(ships.data.fieldSchema).toEqual([
+        {
+          key: "main_gun",
+          label: "Main gun",
+          type: "entity_ref",
+          entityTypeId: weapons.data.id,
+        },
+      ]);
+
+      const ship = await rw.run<{ item: { itemTypeId: string } }>(
+        "create_entity",
+        { type: "ITEM", name: "Skiff", item: { itemTypeId: "gunships" } },
+      );
+
+      expect(ship.ok, ship.text).toBe(true);
+      expect(ship.data.item.itemTypeId).toBe(ships.data.id);
+    });
+
     it("hides entity type write tools from a read-only credential", async () => {
       const tools = await ro.listTools();
       expect(tools).toContain("get_entity_type_deletion_impact");
