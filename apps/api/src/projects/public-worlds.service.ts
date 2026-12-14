@@ -1,5 +1,4 @@
 import { Injectable } from "@nestjs/common";
-import { loadStoryCutoff } from "./story-cutoff";
 import type { PublicWorldPage, PublicWorldSort } from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -82,8 +81,10 @@ export class PublicWorldsService {
           p."id",
           p."name",
           p."createdAt",
+          -- Entities the story cutoff hides aren't counted (see
+          -- projects.hiddenRecordCount), here and in the "records" order.
           (SELECT count(*)::int FROM entities e WHERE e."projectId" = p."id")
-            AS "recordCount",
+            - p."hiddenRecordCount" AS "recordCount",
           (SELECT count(*)::int FROM ledger_entries l
             WHERE l."projectId" = p."id" AND l."createdAt" >= ${since})
             AS "recentChanges",
@@ -110,21 +111,10 @@ export class PublicWorldsService {
         name: true,
         slug: true,
         description: true,
-        publicUntilDate: true,
-        publicUntilValue: true,
         ...worldCreditSelect,
       },
     });
     const byId = new Map(rows.map((row) => [row.id, row]));
-    // A world with a story cutoff counts only the entities its wiki shows.
-    const hiddenCounts = new Map<string, number>();
-    for (const row of rows) {
-      if (row.publicUntilDate === null && row.publicUntilValue === null) {
-        continue;
-      }
-      const cutoff = await loadStoryCutoff(this.prisma, row.id);
-      hiddenCounts.set(row.id, cutoff?.entities.size ?? 0);
-    }
 
     return {
       // A world made private between the two queries is left out.
@@ -141,7 +131,7 @@ export class PublicWorldsService {
             credit: worldCredit(row, (imageId) =>
               this.imageUrls.urlFor(imageId),
             ),
-            recordCount: recordCount - (hiddenCounts.get(id) ?? 0),
+            recordCount,
             updatedAt: updatedAt.toISOString(),
           },
         ];

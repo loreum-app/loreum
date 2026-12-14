@@ -211,6 +211,10 @@ model Project {
   /// of publicUntilValue in custom-calendar ones. Both null show everything.
   publicUntilDate          String?
   publicUntilValue         Float?
+  /// Entities the story cutoff hides (whose life starts after it), kept so
+  /// the worlds directory can count and sort by the public number. Refreshed
+  /// after every committed change to the world.
+  hiddenRecordCount        Int     @default(0)
 
   creditKind WorldCreditKind @default(NONE)
   /// Set only when creditKind is CUSTOM.

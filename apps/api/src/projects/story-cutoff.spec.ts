@@ -617,4 +617,60 @@ describe("Public wiki story cutoff (integration)", () => {
       zeroBefore: { publicUntil: "0 BBY", events: ["Before"] },
     });
   });
+
+  it("counts and sorts the worlds directory by the entities the wiki shows", async () => {
+    const world = async (name: string) => {
+      const res = await request(app.getHttpServer())
+        .post("/v1/projects")
+        .set("Cookie", cookie)
+        .set("x-csrf-token", csrf)
+        .send({ name, visibility: "PUBLIC" })
+        .expect(201);
+      return (method: "post" | "put", path: string, body: object) =>
+        request(app.getHttpServer())
+          [method](`/v1/projects/${res.body.slug}${path}`)
+          .set("Cookie", cookie)
+          .set("x-csrf-token", csrf)
+          .send(body);
+    };
+    // Four entities, three born after its cutoff: one shows.
+    const crowded = await world("Crowded Directory");
+    const later = await crowded("post", "/timeline", {
+      name: "Later",
+      date: "0025-01-01",
+      sortOrder: 1,
+    }).expect(201);
+    await crowded("post", "/entities", { type: "CHARACTER", name: "Seen" });
+    for (const name of ["Unborn One", "Unborn Two", "Unborn Three"]) {
+      await crowded("post", "/entities", {
+        type: "CHARACTER",
+        name,
+        statuses: [{ status: "Born", eventId: later.body.id }],
+      }).expect(201);
+    }
+    await crowded("put", "/timeline-config", {
+      publicUntil: { date: "0020-01-01" },
+    }).expect(200);
+    // Two entities, no cutoff: both show.
+    const small = await world("Small Directory");
+    for (const name of ["First", "Second"]) {
+      await small("post", "/entities", { type: "CHARACTER", name }).expect(201);
+    }
+
+    const res = await request(app.getHttpServer())
+      .get("/v1/worlds?sort=records&limit=60")
+      .expect(200);
+
+    expect(
+      res.body.worlds
+        .filter((w: { name: string }) => w.name.endsWith(" Directory"))
+        .map((w: { name: string; recordCount: number }) => [
+          w.name,
+          w.recordCount,
+        ]),
+    ).toEqual([
+      ["Small Directory", 2],
+      ["Crowded Directory", 1],
+    ]);
+  });
 });
