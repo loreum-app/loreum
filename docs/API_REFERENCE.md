@@ -383,7 +383,9 @@ Renaming an entity can change its slug. Reads by slug accept these addresses, an
 
 1. The slug an entity has now.
 2. A slug an entity had before a rename. Each old slug leads to the entity that gave it up most recently; undoing a rename that took over another entity's old slug gives it back to that entity. History starts with release 0.5.2; renames before it left no record.
-3. The slug form of an other name, when exactly one entity in the world has an other name with that slug form. A shared other name matches nothing.
+3. An other name's address, when exactly one entity in the world has an other name with that address. A shared other name matches nothing.
+
+An other name's address is its slug form, with a counter (`old-ben-1`, `old-ben-2`) when another entity already has that address as its slug or an old slug. A name keeps its address when its entity is saved again with the same name, and a new or renamed entity skips the addresses of other entities' public other names, so a name's address doesn't move.
 
 Otherwise the read returns 404. Deleting an entity removes its old slugs, and undoing the delete puts back those that no other entity has taken since. `GET /projects/:projectSlug/entities/:slug`, `GET /worlds/:slug/entities/:entitySlug`, and MCP `get_entity` use these rules, and their responses carry the current `slug`; the web app redirects to it with a temporary redirect, because an address can later lead elsewhere. Writes (`PATCH`, `DELETE`, members, gallery) take the current slug only; for another address of an entity they return 404 with a message naming the current slug.
 

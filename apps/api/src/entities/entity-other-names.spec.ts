@@ -440,7 +440,8 @@ describe("Other names for entities (integration)", () => {
               model: "Entity",
               id: chosen.body.id,
               name: "The Chosen One",
-              slug: "the-chosen-one",
+              // Anakin's other name already has the-chosen-one as its address.
+              slug: "the-chosen-one-1",
               kind: "ORGANIZATION",
               ...candidate,
             },

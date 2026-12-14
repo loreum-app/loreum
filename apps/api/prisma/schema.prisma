@@ -333,9 +333,10 @@ model EntityName {
   id             String  @id @default(cuid())
   entityId       String
   name           String
-  /// The slug form of `name`, so an address can find the entity by index.
-  /// Written with every name; null only for names stored before it existed,
-  /// until `pnpm db:backfill-name-slugs --apply` fills them in.
+  /// The name's address: the slug form of `name`, with a counter when another
+  /// entity has it as its slug or a former slug (see otherNameSlug). Written
+  /// with every name; null only for names stored before it existed, until
+  /// `pnpm db:backfill-name-slugs --apply` or a story cutoff save fills it.
   slug           String?
   /// 0-based order among the entity's other names.
   position       Int

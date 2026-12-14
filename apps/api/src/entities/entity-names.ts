@@ -9,6 +9,7 @@ import type {
 import { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
 import { slugify } from "../common/utils/slug";
+import { otherNameSlug } from "./entity-slugs";
 import { type StatusCalendar, writeOwnedRows } from "./entity-statuses";
 import {
   isReferenceSafeName,
@@ -303,6 +304,7 @@ export async function writeNames(
     select: {
       id: true,
       name: true,
+      slug: true,
       startEventId: true,
       startDate: true,
       startDateValue: true,
@@ -332,6 +334,23 @@ export async function writeNames(
       .filter((row) => !claimed.has(row.id))
       .map((row) => [referenceKey(row.name), row]),
   );
+  const before = names.map((name, index) => {
+    const key = referenceKey(name.name);
+    const row = byId[index] ?? unclaimedByKey.get(key);
+    if (!byId[index]) unclaimedByKey.delete(key);
+    return row;
+  });
+  const { projectId } = await db.entity.findUniqueOrThrow({
+    where: { id: entityId },
+    select: { projectId: true },
+  });
+  // In turn: `db` may be a transaction, which runs one query at a time.
+  const slugs: string[] = [];
+  for (const [index, name] of names.entries()) {
+    slugs.push(
+      await otherNameSlug(db, projectId, entityId, name.name, before[index]),
+    );
+  }
   const mode = stored.some(
     (row) => row.startDetachedEventId || row.endDetachedEventId,
   )
@@ -350,19 +369,18 @@ export async function writeNames(
     entityId,
     // eslint-disable-next-line @typescript-eslint/no-unused-vars -- requestedId is matched above, not stored
     names.map(({ requestedId, ...name }, index) => {
-      const key = referenceKey(name.name);
-      const before = byId[index] ?? unclaimedByKey.get(key);
-      if (!byId[index]) unclaimedByKey.delete(key);
+      const row = before[index];
       return {
         ...name,
-        id: before?.id,
+        slug: slugs[index]!,
+        id: row?.id,
         startDetachedEventId: keptDetachment(
           mode,
-          before && {
-            marker: before.startDetachedEventId,
-            eventId: before.startEventId,
-            date: before.startDate,
-            dateValue: before.startDateValue,
+          row && {
+            marker: row.startDetachedEventId,
+            eventId: row.startEventId,
+            date: row.startDate,
+            dateValue: row.startDateValue,
           },
           {
             eventId: name.startEventId,
@@ -372,11 +390,11 @@ export async function writeNames(
         ),
         endDetachedEventId: keptDetachment(
           mode,
-          before && {
-            marker: before.endDetachedEventId,
-            eventId: before.endEventId,
-            date: before.endDate,
-            dateValue: before.endDateValue,
+          row && {
+            marker: row.endDetachedEventId,
+            eventId: row.endEventId,
+            date: row.endDate,
+            dateValue: row.endDateValue,
           },
           {
             eventId: name.endEventId,

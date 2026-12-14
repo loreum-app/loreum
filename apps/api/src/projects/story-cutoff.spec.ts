@@ -732,4 +732,59 @@ describe("Public wiki story cutoff (integration)", () => {
       ],
     });
   });
+
+  it("stores a slug for a name saved without one when the cutoff is saved, and keeps the address when a later entity takes the name", async () => {
+    const world = await request(app.getHttpServer())
+      .post("/v1/projects")
+      .set("Cookie", cookie)
+      .set("x-csrf-token", csrf)
+      .send({ name: "Kept Names", visibility: "PUBLIC" })
+      .expect(201);
+    const own = (method: "post" | "put", path: string, body: object) =>
+      request(app.getHttpServer())
+        [method](`/v1/projects/${world.body.slug}${path}`)
+        .set("Cookie", cookie)
+        .set("x-csrf-token", csrf)
+        .send(body);
+    const start = await own("post", "/timeline", {
+      name: "Start",
+      date: "0001-01-01",
+      sortOrder: 1,
+    }).expect(201);
+    const kenobi = await own("post", "/entities", {
+      type: "CHARACTER",
+      name: "Obi-Wan Kenobi",
+      names: [{ name: "Old Ben", start: { eventId: start.body.id } }],
+    }).expect(201);
+    // As saved before names had slugs.
+    await prisma.entityName.updateMany({
+      where: { entityId: kenobi.body.id },
+      data: { slug: null },
+    });
+    await own("put", "/timeline-config", {
+      publicUntil: { date: "0020-01-01" },
+    }).expect(200);
+
+    const stored = await prisma.entityName.findMany({
+      where: { entityId: kenobi.body.id },
+      select: { name: true, slug: true },
+    });
+    const later = await own("post", "/entities", {
+      type: "CHARACTER",
+      name: "Old Ben",
+    }).expect(201);
+    const article = await request(app.getHttpServer())
+      .get(`/v1/worlds/${world.body.slug}/entities/old-ben`)
+      .expect(200);
+
+    expect({
+      stored,
+      later: later.body.slug,
+      article: [article.body.id, article.body.name],
+    }).toEqual({
+      stored: [{ name: "Old Ben", slug: "old-ben" }],
+      later: "old-ben-1",
+      article: [kenobi.body.id, "Old Ben"],
+    });
+  });
 });

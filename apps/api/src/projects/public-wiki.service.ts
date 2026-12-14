@@ -2,7 +2,6 @@ import { visiblePronouns } from "../entities/pronouns";
 import {
   hides,
   loadStoryCutoff,
-  entityAtComputedAddress,
   openEventEnd,
   showAsOf,
   shownRelationships,
@@ -442,13 +441,9 @@ export class PublicWikiService {
   async entityArticle(slug: string, entitySlug: string) {
     const project = await this.projects.findPublicBySlug(slug);
     const cutoff = await loadStoryCutoff(this.prisma, project.id);
-    // An address computed for a legacy as-of name isn't stored, so it is
-    // looked up in the cutoff first.
-    const id =
-      entityAtComputedAddress(cutoff, entitySlug) ??
-      (await resolveEntitySlug(this.prisma, project.id, entitySlug, {
-        includeSecretNames: false,
-      }));
+    const id = await resolveEntitySlug(this.prisma, project.id, entitySlug, {
+      includeSecretNames: false,
+    });
     const entity =
       id &&
       (await this.prisma.entity.findUnique({

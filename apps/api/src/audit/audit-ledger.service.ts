@@ -885,7 +885,6 @@ export class AuditLedgerService {
   }
 
   /** Follow-up work for the projects a committed transaction changed. */
-  /** Follow-up work for the projects a committed transaction changed. */
   private async afterCommit(touchedProjects: Set<string>) {
     for (const projectId of touchedProjects) {
       this.schedulePrune(projectId);
@@ -899,29 +898,36 @@ export class AuditLedgerService {
    * directory counts and sorts by what readers can see. Awaited after the
    * commit, so a directory read that follows a write sees the new number; a
    * failure is logged and doesn't undo the committed write.
+   *
+   * Refreshes for one project queue on an advisory lock and read the records
+   * after taking it, so two overlapping commits can't store a count computed
+   * from the older state last.
    */
   private async refreshHiddenRecordCount(projectId: string) {
     try {
-      const project = await this.prisma.project.findUnique({
-        where: { id: projectId },
-        select: {
-          hiddenRecordCount: true,
-          publicUntilDate: true,
-          publicUntilValue: true,
-        },
-      });
-      if (!project) return;
-      const hasCutoff =
-        project.publicUntilDate !== null || project.publicUntilValue !== null;
-      const hidden = hasCutoff
-        ? ((await loadStoryCutoff(this.prisma, projectId))?.entities.size ?? 0)
-        : 0;
-      if (hidden !== project.hiddenRecordCount) {
-        await this.prisma.project.update({
+      await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`hidden-count:${projectId}`}))`;
+        const project = await tx.project.findUnique({
           where: { id: projectId },
-          data: { hiddenRecordCount: hidden },
+          select: {
+            hiddenRecordCount: true,
+            publicUntilDate: true,
+            publicUntilValue: true,
+          },
         });
-      }
+        if (!project) return;
+        const hasCutoff =
+          project.publicUntilDate !== null || project.publicUntilValue !== null;
+        const hidden = hasCutoff
+          ? ((await loadStoryCutoff(tx, projectId))?.entities.size ?? 0)
+          : 0;
+        if (hidden !== project.hiddenRecordCount) {
+          await tx.project.update({
+            where: { id: projectId },
+            data: { hiddenRecordCount: hidden },
+          });
+        }
+      });
     } catch (err) {
       this.logger.warn(
         `Hidden record count refresh failed: ${(err as Error).message}`,

@@ -15,6 +15,7 @@ import { UpdateProjectDto } from "./dto/update-project.dto";
 import { PLAIN_PROJECT_SETTINGS } from "./plain-settings";
 import { UpdateWorldCreditDto } from "./dto/update-world-credit.dto";
 import { generateUniqueProjectSlug } from "../common/utils/slug";
+import { fillLegacyNameSlugs } from "../entities/entity-slugs";
 import {
   ImagesService,
   lockProjectImageObjectKeys,
@@ -394,6 +395,15 @@ export class ProjectsService {
         },
         select: TIMELINE_CONFIG_SELECT,
       });
+      // The public wiki addresses an entity by its name at the cutoff, so
+      // names saved before names had slugs get theirs now. The slugs are
+      // what any save gives the names, so undoing this save keeps them.
+      if (
+        updated.publicUntilDate !== null ||
+        updated.publicUntilValue !== null
+      ) {
+        await fillLegacyNameSlugs(tx, project.id, { apply: true });
+      }
 
       await ledger.record({
         projectId: project.id,
