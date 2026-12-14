@@ -279,7 +279,13 @@ export interface WikiTimelineEvent {
    * `displayName` is the entity's public other name that applies at the
    * event's date, or null when the main name applies.
    */
-  entities: { entity: WikiEntityRef & { displayName: string | null } }[];
+  entities: {
+    entity: WikiEntityRef & {
+      displayName: string | null;
+      /** The age at the event's date, from public status changes. */
+      age: import("../relationships").EntityAge | null;
+    };
+  }[];
   /** Public status changes that take effect at this event. */
   statusChanges: WikiEventStatusChange[];
   /** Lore articles about the event, by title. */
@@ -410,7 +416,14 @@ export interface WikiWorkArticle {
       characters: {
         isPov: boolean;
         role: string | null;
-        entity: WikiEntityRef;
+        /**
+         * With the name that applies at the scene's event (null for the main
+         * name) and the age then, from public names and status changes.
+         */
+        entity: WikiEntityRef & {
+          displayName: string | null;
+          age: import("../relationships").EntityAge | null;
+        };
       }[];
       location: WikiEntityRef | null;
       timelineEvent: WikiEventRef | null;

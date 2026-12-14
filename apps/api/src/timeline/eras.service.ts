@@ -16,7 +16,7 @@ import { UpdateEraDto } from "./dto/update-era.dto";
 import { ShiftEraDto } from "./dto/shift-era.dto";
 import { generateUniqueSlug } from "../common/utils/slug";
 import { timelineEventInclude } from "./timeline.service";
-import { withDisplayNames } from "../entities/entity-names";
+import { withNamesAndAges } from "../entities/entity-moments";
 import {
   calendarLabels,
   EraShiftUnit,
@@ -277,7 +277,7 @@ export class ErasService {
 
       return {
         era: moved,
-        events: await withDisplayNames(
+        events: await withNamesAndAges(
           tx,
           projectId,
           await tx.timelineEvent.findMany({

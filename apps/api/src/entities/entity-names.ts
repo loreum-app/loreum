@@ -16,9 +16,7 @@ import {
 } from "../references/name-rules";
 import {
   calendarLabels,
-  eventExtent,
   timelineMode,
-  type EventDates,
   type TimelineMode,
 } from "../timeline/era-calendar";
 import {
@@ -158,100 +156,27 @@ export function periodOf(
 }
 
 /**
- * The name that applies at a position: the first name, in the author's
- * order, whose period contains it. Both ends are inclusive. Names without a
- * period never apply here; they are other names for the whole timeline, not
- * a replacement for the main name. Null when no period contains the position.
+ * The name that applies at a position: of the names whose period contains
+ * it, the one whose period started last, so a later title takes over from an
+ * earlier one that hasn't ended ("Lord Vader" from the Duel over "Darth
+ * Vader" from the Fall). An open start counts as the earliest; ties go to
+ * the author's order. Both ends are inclusive. Names without a period never
+ * apply here; they are other names for the whole timeline, not a replacement
+ * for the main name. Null when no period contains the position.
  */
 export function nameAt(
   names: readonly { name: string; period: Period | null }[],
   at: number,
 ): string | null {
+  let best: { name: string; start: number } | null = null;
   for (const { name, period } of names) {
     if (!period) continue;
     if (period.start !== null && at < period.start) continue;
     if (period.end !== null && at > period.end) continue;
-    return name;
+    const start = period.start ?? Number.NEGATIVE_INFINITY;
+    if (best === null || start > best.start) best = { name, start };
   }
-  return null;
-}
-
-// ── Display names on timeline events ──────────────────────────────────────
-
-export interface EntityLink {
-  entity: { id: string; name: string };
-}
-
-/** A timeline event whose linked entities carry their display names. */
-export type WithDisplayNames<
-  E extends EventDates & { entities: EntityLink[] },
-> = Omit<E, "entities"> & {
-  entities: (E["entities"][number] & {
-    entity: { displayName: string | null };
-  })[];
-};
-
-/**
- * Adds to each entity linked to each event the name that applies at the
- * event's start (see nameAt), as `displayName`, or null when the main name
- * applies. Public callers leave secret names out, so a secret name never
- * becomes a display name there. Returns new objects.
- */
-export async function withDisplayNames<
-  E extends EventDates & { entities: EntityLink[] },
->(
-  db: Tx,
-  projectId: string,
-  events: E[],
-  { includeSecret }: { includeSecret: boolean },
-): Promise<WithDisplayNames<E>[]> {
-  const entityIds = [
-    ...new Set(events.flatMap((e) => e.entities.map((l) => l.entity.id))),
-  ];
-  const [project, rows] = await Promise.all([
-    db.project.findUniqueOrThrow({
-      where: { id: projectId },
-      select: { timelineMode: true },
-    }),
-    entityIds.length
-      ? db.entityName.findMany({
-          where: {
-            entityId: { in: entityIds },
-            ...(includeSecret ? {} : { secret: false }),
-          },
-          ...entityNamesInclude,
-        })
-      : Promise.resolve([] as EntityNameRow[]),
-  ]);
-  const mode = timelineMode(project.timelineMode);
-  const periodsByEntity = new Map<
-    string,
-    { name: string; period: Period | null }[]
-  >();
-  for (const row of rows) {
-    const list = periodsByEntity.get(row.entityId) ?? [];
-    list.push({ name: row.name, period: periodOf(row, mode) });
-    periodsByEntity.set(row.entityId, list);
-  }
-
-  return events.map((event) => {
-    const at = eventExtent(event, mode)?.start ?? null;
-    return {
-      ...event,
-      entities: event.entities.map((link) => {
-        const names = periodsByEntity.get(link.entity.id);
-        const applied = at !== null && names ? nameAt(names, at) : null;
-        return {
-          ...link,
-          entity: {
-            ...link.entity,
-            displayName:
-              applied !== null && applied !== link.entity.name ? applied : null,
-          },
-        };
-      }),
-    };
-  });
+  return best?.name ?? null;
 }
 
 function checkedPeriod(

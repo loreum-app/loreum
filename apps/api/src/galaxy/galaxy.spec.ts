@@ -211,7 +211,12 @@ describe("Galaxy payload (integration)", () => {
           otherNames: ["Darth Vader"],
           gender: null,
           pronouns: null,
-          life: { start: -41, end: 4, endDate: "4 ABY" },
+          life: {
+            start: -41,
+            end: 4,
+            endDate: "4 ABY",
+            deaths: [{ at: 4, date: "4 ABY", until: null }],
+          },
           statuses: [
             { status: "Born", position: -41 },
             { status: "Died", position: 4 },
@@ -230,7 +235,7 @@ describe("Galaxy payload (integration)", () => {
           otherNames: [],
           gender: null,
           pronouns: null,
-          life: { start: -19, end: null, endDate: null },
+          life: { start: -19, end: null, endDate: null, deaths: [] },
           statuses: [{ status: "Born", position: -19 }],
         },
         {
@@ -246,7 +251,7 @@ describe("Galaxy payload (integration)", () => {
           otherNames: [],
           gender: null,
           pronouns: null,
-          life: { start: null, end: null, endDate: null },
+          life: { start: null, end: null, endDate: null, deaths: [] },
           statuses: [],
         },
       ],
@@ -438,7 +443,7 @@ describe("Galaxy payload (integration)", () => {
           otherNames: [],
           gender: null,
           pronouns: null,
-          life: { start: null, end: null, endDate: null },
+          life: { start: null, end: null, endDate: null, deaths: [] },
           statuses: [],
         },
       ],
@@ -495,7 +500,7 @@ describe("Galaxy payload (integration)", () => {
       otherNames: [],
       gender: null,
       pronouns: null,
-      life: { start: null, end: null, endDate: null },
+      life: { start: null, end: null, endDate: null, deaths: [] },
       statuses: [],
     });
   });
@@ -701,7 +706,7 @@ describe("GET /worlds/:slug/galaxy", () => {
           otherNames: ["Ani"],
           gender: null,
           pronouns: null,
-          life: { start: -41, end: null, endDate: null },
+          life: { start: -41, end: null, endDate: null, deaths: [] },
           statuses: [{ status: "Born", position: -41 }],
         },
         {
@@ -717,7 +722,7 @@ describe("GET /worlds/:slug/galaxy", () => {
           otherNames: [],
           gender: "Male",
           pronouns: null,
-          life: { start: -19, end: null, endDate: null },
+          life: { start: -19, end: null, endDate: null, deaths: [] },
           statuses: [{ status: "Born", position: -19 }],
         },
       ],
@@ -883,7 +888,12 @@ describe("GET /worlds/:slug/galaxy", () => {
       otherNames: ["Ani", "Lord Vader"],
       gender: null,
       pronouns: null,
-      life: { start: -41, end: 4, endDate: "4 ABY" },
+      life: {
+        start: -41,
+        end: 4,
+        endDate: "4 ABY",
+        deaths: [{ at: 4, date: "4 ABY", until: null }],
+      },
       statuses: [
         { status: "Born", position: -41 },
         { status: "Deceased", position: 4 },

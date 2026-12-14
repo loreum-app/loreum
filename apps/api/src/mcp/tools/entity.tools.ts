@@ -191,7 +191,7 @@ const namesField = z
   .max(MAX_ENTITY_NAMES)
   .optional()
   .describe(
-    "Other names the entity is known by (aliases, titles, former names), in order. [[...]] references, search, and list_entities q find the entity by any of them. A name with a start or end holds for that period: timeline events report it as the entity's displayName when it applies at the event's date (the first applicable name in this order wins). Each name must differ from the main name and from the others, ignoring case; two entities may share a name, which makes [[that name]] ambiguous. On update this replaces the whole list; send [] to remove all, and send the current list back, each name with its id, together with your change to keep the rest. To change single names without resending the list, use namesPatch on update_entity instead.",
+    "Other names the entity is known by (aliases, titles, former names), in order. [[...]] references, search, and list_entities q find the entity by any of them. A name with a start or end holds for that period: timeline events report it as the entity's displayName when it applies at the event's date (of the names that apply, the one whose period started last wins; ties go to this order). Each name must differ from the main name and from the others, ignoring case; two entities may share a name, which makes [[that name]] ambiguous. On update this replaces the whole list; send [] to remove all, and send the current list back, each name with its id, together with your change to keep the rest. To change single names without resending the list, use namesPatch on update_entity instead.",
   );
 
 const statusesField = z

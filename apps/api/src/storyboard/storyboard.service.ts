@@ -1,4 +1,5 @@
 import { createHash } from "crypto";
+import { withCastNamesAndAges } from "../entities/entity-moments";
 import {
   BadRequestException,
   ConflictException,
@@ -59,14 +60,27 @@ const plotPointInclude = {
   location: { select: { id: true, name: true, slug: true, type: true } },
 };
 
+/** A scene's timeline event with the dates that place it, for cast ages. */
+const sceneEventSelect = {
+  select: {
+    id: true,
+    name: true,
+    date: true,
+    dateValue: true,
+    endDate: true,
+    endDateValue: true,
+  },
+};
+
 const sceneInclude = {
   plotline: { select: { id: true, name: true, slug: true } },
+  timelineEvent: sceneEventSelect,
   characters: {
     select: {
       entityId: true,
       role: true,
       isPov: true,
-      entity: { select: { id: true, name: true, slug: true } },
+      entity: { select: { id: true, name: true, slug: true, type: true } },
     },
   },
   location: { select: { id: true, name: true, slug: true } },
@@ -82,13 +96,13 @@ const workInclude = {
 /** Scene list fields: everything but the manuscript prose. */
 const sceneListInclude = {
   plotline: { select: { id: true, name: true, slug: true } },
-  timelineEvent: { select: { id: true, name: true, date: true } },
+  timelineEvent: sceneEventSelect,
   characters: {
     select: {
       entityId: true,
       role: true,
       isPov: true,
-      entity: { select: { id: true, name: true, slug: true } },
+      entity: { select: { id: true, name: true, slug: true, type: true } },
     },
   },
   location: { select: { id: true, name: true, slug: true } },
@@ -1096,8 +1110,14 @@ export class StoryboardService {
       select: { id: true, title: true, sequenceNumber: true },
     });
     const at = order.findIndex((s) => s.id === id);
+    const [withCast] = await withCastNamesAndAges(
+      this.prisma,
+      projectId,
+      [scene],
+      { includeSecret: true },
+    );
     return {
-      ...scene,
+      ...withCast!,
       contentHash: contentHash(scene.content),
       castSuggestions: await this.castSuggestions(
         projectId,
@@ -1151,11 +1171,14 @@ export class StoryboardService {
 
   /** A chapter's scenes in order, without their manuscript prose. */
   async findScenesByChapter(projectId: string, chapterId: string) {
-    return this.prisma.scene.findMany({
+    const scenes = await this.prisma.scene.findMany({
       where: { chapterId, chapter: { work: { projectId } } },
       orderBy: { sequenceNumber: "asc" },
       omit: { content: true },
       include: sceneListInclude,
+    });
+    return withCastNamesAndAges(this.prisma, projectId, scenes, {
+      includeSecret: true,
     });
   }
 
@@ -1164,7 +1187,7 @@ export class StoryboardService {
    * so a client can show and rearrange the whole outline at once.
    */
   async findScenesByWork(projectId: string, workId: string) {
-    return this.prisma.scene.findMany({
+    const scenes = await this.prisma.scene.findMany({
       where: { chapter: { workId, work: { projectId } } },
       orderBy: [
         { chapter: { sequenceNumber: "asc" } },
@@ -1174,6 +1197,9 @@ export class StoryboardService {
       ],
       omit: { content: true },
       include: sceneListInclude,
+    });
+    return withCastNamesAndAges(this.prisma, projectId, scenes, {
+      includeSecret: true,
     });
   }
 
@@ -1334,9 +1360,15 @@ export class StoryboardService {
         return { ...scene, contentHash: contentHash(scene.content) };
       },
     );
+    const [withCast] = await withCastNamesAndAges(
+      this.prisma,
+      projectId,
+      [updated],
+      { includeSecret: true },
+    );
     // After the commit, so they reflect the saved text and cast.
     return {
-      ...updated,
+      ...withCast!,
       castSuggestions: await this.castSuggestions(
         projectId,
         id,

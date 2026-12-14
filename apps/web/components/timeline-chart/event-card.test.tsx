@@ -130,6 +130,38 @@ describe("EventCard", () => {
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   });
 
+  it("shows each involved entity by the name that applies then, with its age", () => {
+    renderCard({
+      event: {
+        ...FOUNDING,
+        entities: [
+          {
+            entityId: "e1",
+            role: null,
+            entity: {
+              id: "e1",
+              name: "Anakin Skywalker",
+              slug: "anakin-skywalker",
+              type: "CHARACTER",
+              displayName: "Darth Vader",
+              age: {
+                kind: "character",
+                years: 22,
+                ended: false,
+                endDate: null,
+              },
+            },
+          },
+        ],
+      },
+    });
+
+    const chips = screen.getByText("Involved").nextElementSibling!;
+    expect([...chips.children].map((chip) => chip.textContent)).toEqual([
+      "Darth Vader (Anakin Skywalker) · age 22",
+    ]);
+  });
+
   it("links the lore articles about the event", () => {
     renderCard({
       event: {

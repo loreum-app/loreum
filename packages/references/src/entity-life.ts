@@ -109,22 +109,37 @@ export interface AgeValue {
 
 /**
  * The age at position `at`, or null when there is nothing to show: the kind
- * has no age wording, the life has no start, or `at` is before it. After the
- * end the age stops there.
+ * has no age wording, the life has no start, or `at` is before it. After an
+ * end the age stops there, until a return that undid the end; from then it
+ * counts on from the start.
  */
 export function ageAtPosition(
-  life: { start: number | null; end: number | null; endDate: string | null },
+  life: {
+    start: number | null;
+    end: number | null;
+    endDate: string | null;
+    deaths?: { at: number; date: string | null; until: number | null }[];
+  },
   kind: "character" | "organization" | null,
   at: number,
   mode: CalendarMode,
 ): AgeValue | null {
   if (kind === null || life.start === null || at < life.start) return null;
-  if (life.end !== null && at > life.end) {
+  const deaths =
+    life.deaths ??
+    (life.end === null
+      ? []
+      : [{ at: life.end, date: life.endDate, until: null }]);
+  // Dead at `at`: after an end and before the return that undid it, if any.
+  const death = deaths.find(
+    (d) => at > d.at && (d.until === null || at < d.until),
+  );
+  if (death) {
     return {
       kind,
-      years: ageBetween(life.start, life.end, mode),
+      years: ageBetween(life.start, death.at, mode),
       ended: true,
-      endDate: life.endDate,
+      endDate: death.date,
     };
   }
   return {

@@ -1,4 +1,5 @@
 import { visiblePronouns } from "../entities/pronouns";
+import { withCastNamesAndAges } from "../entities/entity-moments";
 import { Injectable, NotFoundException } from "@nestjs/common";
 import type { EntityType, Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -749,7 +750,16 @@ export class PublicWikiService {
                   },
                 },
                 location: { select: entityRef },
-                timelineEvent: { select: { id: true, name: true, date: true } },
+                timelineEvent: {
+                  select: {
+                    id: true,
+                    name: true,
+                    date: true,
+                    dateValue: true,
+                    endDate: true,
+                    endDateValue: true,
+                  },
+                },
                 plotline: { select: { name: true, slug: true } },
               },
             },
@@ -758,7 +768,23 @@ export class PublicWikiService {
       },
     });
     if (!work) throw new NotFoundException("Work not found");
-    if (!work.publishManuscript) return this.imageUrls.resolve(work);
+    // Each cast member's name and age at the scene's event, from public
+    // names and status changes only.
+    const scenes = await withCastNamesAndAges(
+      this.prisma,
+      project.id,
+      work.chapters.flatMap((chapter) => chapter.scenes),
+      { includeSecret: false },
+    );
+    let next = 0;
+    const withCast = {
+      ...work,
+      chapters: work.chapters.map((chapter) => ({
+        ...chapter,
+        scenes: chapter.scenes.map(() => scenes[next++]!),
+      })),
+    };
+    if (!work.publishManuscript) return this.imageUrls.resolve(withCast);
 
     const prose = new Map(
       (
@@ -769,8 +795,8 @@ export class PublicWikiService {
       ).map((scene) => [scene.id, scene]),
     );
     return this.imageUrls.resolve({
-      ...work,
-      chapters: work.chapters.map((chapter) => ({
+      ...withCast,
+      chapters: withCast.chapters.map((chapter) => ({
         ...chapter,
         scenes: chapter.scenes.map((scene) => ({
           ...scene,

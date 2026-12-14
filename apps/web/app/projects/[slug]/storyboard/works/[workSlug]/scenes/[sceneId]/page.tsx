@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
 import Link from "next/link";
-import { countWords } from "@loreum/references";
+import { ageText, countWords } from "@loreum/references";
 import type { SceneCastSuggestion, SceneDraftStatus } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import {
@@ -530,12 +530,20 @@ export default function WriteScenePage() {
               <dl className="divide-y rounded-xl border">
                 <OutlineFact label="POV">
                   {pov ? (
-                    <Link
-                      className="hover:underline"
-                      href={`/projects/${params.slug}/entities/characters/${pov.entity.slug}`}
-                    >
-                      {pov.entity.name}
-                    </Link>
+                    <>
+                      <Link
+                        className="hover:underline"
+                        href={`/projects/${params.slug}/entities/characters/${pov.entity.slug}`}
+                      >
+                        {pov.entity.displayName ?? pov.entity.name}
+                      </Link>
+                      {pov.entity.age && (
+                        <span className="font-normal text-muted-foreground">
+                          {" "}
+                          ({ageText(pov.entity.age)})
+                        </span>
+                      )}
+                    </>
                   ) : null}
                 </OutlineFact>
                 <OutlineFact label="Location">
@@ -557,8 +565,14 @@ export default function WriteScenePage() {
                             className="hover:underline"
                             href={`/projects/${params.slug}/entities/characters/${c.entity.slug}`}
                           >
-                            {c.entity.name}
+                            {c.entity.displayName ?? c.entity.name}
                           </Link>
+                          {c.entity.age && (
+                            <span className="font-normal text-muted-foreground">
+                              {" "}
+                              ({ageText(c.entity.age)})
+                            </span>
+                          )}
                         </span>
                       ))
                     : null}

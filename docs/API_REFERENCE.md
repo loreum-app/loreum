@@ -716,7 +716,11 @@ Events are listed in timeline order: by where each starts (the ISO `date` in a s
 
 Timeline event responses (list, single event, create, update, and an era shift's `events`) include `statusChanges`: the status changes that take effect at the event, as `{ id, status, secret, entity: { id, name, slug, type } }`, ordered by entity name. The entity need not be linked to the event.
 
-Each linked entity in a timeline event response has `entity.displayName`: the entity's other name whose period contains the event's start, or null when the main name applies. Ends are inclusive. When several periods contain the date, the first name in the entity's order wins. Names without a period never become a display name, and an event without a position on the timeline (a standard-calendar date that is not ISO, or a custom-calendar event without `dateValue`) gets null.
+Each linked entity in a timeline event response has `entity.displayName`: the entity's other name whose period contains the event's start, or null when the main name applies. Ends are inclusive. When several periods contain the date, the one that started last wins (an open start counts as the earliest), and ties go to the entity's order. Names without a period never become a display name, and an event without a position on the timeline (a standard-calendar date that is not ISO, or a custom-calendar event without `dateValue`) gets null.
+
+A name with a period is the entity's headline name during it: to rename someone at an event ("Darth Vader" from the Fall onward), give the other name a `start` at that event, and to keep a late title ("Emperor Palpatine") from showing earlier, make the earlier name the main name and the title an other name that starts later. Each linked entity also has `entity.age`: its age at the event's start from its birth and death status changes, in the shape of relationship ages, or null when none applies.
+
+Scenes give the same two facts for their cast: in single-scene reads, scene lists, and the `PATCH` response, each `characters[].entity` has `displayName` and `age` at the start of the scene's timeline event, both null for a scene without one. The public wiki's timeline and work pages work them out from non-secret names and status changes only.
 
 #### `GET /projects/:projectSlug/timeline/:id` - Built
 
@@ -1035,7 +1039,7 @@ The relationship map of a public world, in the shape of [`GET /projects/:project
 
 #### `GET /worlds/:slug/timeline` - Built
 
-Timeline events with era and entity info, in the workspace list's order. Each entity has `displayName`, worked out as in the workspace from non-secret names only. `statusChanges` lists the non-secret status changes at each event, without `secret`.
+Timeline events with era and entity info, in the workspace list's order. Each entity has `displayName` and `age`, worked out as in the workspace from non-secret names and status changes only. `statusChanges` lists the non-secret status changes at each event, without `secret`.
 
 #### `GET /worlds/:slug/search-index` - Built
 

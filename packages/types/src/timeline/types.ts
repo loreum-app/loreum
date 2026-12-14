@@ -66,6 +66,8 @@ export interface TimelineEventEntityLink {
      * not the main name; null or absent when the main name applies.
      */
     displayName?: string | null;
+    /** The entity's age at the event's date, from its status changes. */
+    age?: import("../relationships").EntityAge | null;
   };
 }
 

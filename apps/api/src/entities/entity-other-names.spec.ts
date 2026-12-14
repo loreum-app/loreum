@@ -604,6 +604,8 @@ describe("Other names for entities (integration)", () => {
             slug: "anakin-skywalker",
             type: "CHARACTER",
             displayName: "Darth Vader",
+            // No birth status, so no age.
+            age: null,
           },
         },
       ]);
