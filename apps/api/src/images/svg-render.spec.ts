@@ -12,6 +12,7 @@ import {
   renderEnv,
   renderSvg,
 } from "./svg-render";
+import { classifyRenderError } from "./svg-render-child";
 
 const BUSY =
   "Too many SVG files are being turned into pictures right now. Try again in a minute.";
@@ -73,8 +74,11 @@ describe("renderEnv", () => {
     JWT_SECRET: "jwt-secret",
   };
 
-  it("passes only PATH on Linux", () => {
-    expect(renderEnv(env, "linux")).toEqual({ PATH: "/usr/bin" });
+  it("passes only PATH on Linux, with glibc's arenas limited", () => {
+    expect(renderEnv(env, "linux")).toEqual({
+      PATH: "/usr/bin",
+      MALLOC_ARENA_MAX: "2",
+    });
   });
 
   it("adds what Windows needs to start a process, and no secrets", () => {
@@ -82,7 +86,24 @@ describe("renderEnv", () => {
       PATH: "/usr/bin",
       SystemRoot: "C:\\Windows",
       TEMP: "C:\\Temp",
+      MALLOC_ARENA_MAX: "2",
     });
+  });
+});
+
+describe("classifyRenderError", () => {
+  it.each([
+    ["Input image exceeds pixel limit", "too-many-pixels"],
+    ["Input buffer contains unsupported image format", "unreadable"],
+    [
+      "Input buffer has corrupt header: glib: XML parse error: Error domain 1 code 73",
+      "unreadable",
+    ],
+    ["vips__malloc: out of memory --- size == 64MB", null],
+    ["std::bad_alloc", null],
+    ["VipsImage: unable to allocate memory", null],
+  ])("reads %j as %j", (message, code) => {
+    expect(classifyRenderError(message)).toBe(code);
   });
 });
 

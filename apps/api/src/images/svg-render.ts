@@ -172,6 +172,8 @@ export function renderCommand(
  * The render process's environment: only what it needs to run, so database
  * URLs, storage keys, and other secrets in the API's environment never reach
  * it. Windows needs SystemRoot and a temporary directory to start a process.
+ * MALLOC_ARENA_MAX keeps glibc from reserving an arena per thread, which on a
+ * many-core host could use up the address-space limit before rendering.
  */
 export function renderEnv(
   env: NodeJS.ProcessEnv,
@@ -179,9 +181,12 @@ export function renderEnv(
 ): NodeJS.ProcessEnv {
   const keep =
     platform === "win32" ? ["PATH", "SystemRoot", "TEMP", "TMP"] : ["PATH"];
-  return Object.fromEntries(
-    keep.flatMap((name) => (env[name] ? [[name, env[name]]] : [])),
-  );
+  return {
+    ...Object.fromEntries(
+      keep.flatMap((name) => (env[name] ? [[name, env[name]]] : [])),
+    ),
+    MALLOC_ARENA_MAX: "2",
+  };
 }
 
 function runChild(svg: Buffer, options: RenderOptions): Promise<ChildResult> {

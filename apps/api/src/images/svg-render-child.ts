@@ -5,15 +5,38 @@
  * hold a libuv worker thread and a CPU.
  *
  * Input: the SVG on stdin, and JSON `{ size, maxPixels }` as the first
- * argument. Output: the PNG on stdout, or one of "no-size",
- * "too-many-pixels", or "unreadable" on stderr with exit code 1.
+ * argument. Output: the PNG on stdout. A picture it refuses ends with exit
+ * code 1 and one of "no-size", "too-many-pixels", or "unreadable" as the last
+ * line of stderr. Any other failure, such as running out of memory, ends
+ * with exit code 70 and the error on stderr, so the API logs it and answers
+ * 503 rather than blaming the file.
  *
  * Kept to syntax Node can run with its types stripped, so tests run it from
  * source.
  */
 import sharp from "sharp";
 
+/**
+ * What a render error says about the picture: a code the API reports to the
+ * client as the file's fault, or null for a failure of the renderer itself.
+ * Only messages known to describe the input count as the file's fault.
+ */
+export function classifyRenderError(
+  message: string,
+): "too-many-pixels" | "unreadable" | null {
+  if (/exceeds pixel limit/i.test(message)) return "too-many-pixels";
+  if (
+    /unsupported image format|corrupt header|XML parse error/i.test(message)
+  ) {
+    return "unreadable";
+  }
+  return null;
+}
+
 async function main() {
+  // One libvips worker thread: each holds its own memory arena, and the
+  // process runs under an address-space limit on Linux.
+  sharp.concurrency(1);
   const { size, maxPixels } = JSON.parse(process.argv[2] ?? "{}") as {
     size: number;
     maxPixels: number;
@@ -41,6 +64,12 @@ function fail(code: string) {
   process.exitCode = 1;
 }
 
-main().catch((error: Error) => {
-  fail(/pixel limit/i.test(error.message) ? "too-many-pixels" : "unreadable");
-});
+// Runs only when started as the render process, not when a test imports it.
+if (/svg-render-child\.[jt]s$/.test(process.argv[1] ?? "")) {
+  main().catch((error: Error) => {
+    const code = classifyRenderError(error.message);
+    if (code) return fail(code);
+    process.stderr.write(error.stack ?? error.message);
+    process.exitCode = 70;
+  });
+}
