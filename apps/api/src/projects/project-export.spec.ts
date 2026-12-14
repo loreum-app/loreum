@@ -1,4 +1,4 @@
-import { INestApplication } from "@nestjs/common";
+import { INestApplication, Logger } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
 import sharp from "sharp";
 import request from "supertest";
@@ -773,6 +773,37 @@ describe("Project export (integration)", () => {
         stalled.map(() => true),
       );
       await exportOf("yavin-world").expect(200);
+    });
+
+    it("gives back the day's full export when one stops at its time limit", async () => {
+      const stalled = startStalled(projectId, "caller-1", 300);
+      await stalled.done;
+      expect(stalled.res.destroyed).toBe(true);
+
+      await exportOf("yavin-world").expect(200);
+    });
+
+    it("gives back the day's full export when the database fails mid-stream", async () => {
+      const service = app.get(ProjectExportService);
+      vi.spyOn(
+        service as unknown as { writeImages: () => Promise<void> },
+        "writeImages",
+      ).mockRejectedValueOnce(new Error("connection to the database lost"));
+      vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+
+      await exportOf("yavin-world").catch(() => undefined);
+
+      await exportOf("yavin-world").expect(200);
+    });
+
+    it("keeps the day's full export used when the client goes away", async () => {
+      const stalled = startStalled(projectId, "caller-1");
+      await vi.waitFor(() => expect(stalled.res.headersSent).toBe(true));
+
+      stalled.res.destroy();
+      await stalled.done;
+
+      await exportOf("yavin-world").expect(429);
     });
 
     it("refuses a second export from the same caller while one is running", async () => {

@@ -439,10 +439,19 @@ export class ProjectExportService {
     const limitMs = options.deadlineMs ?? EXPORT_TIMEOUT_MS;
     const deadline = Date.now() + limitMs;
     res.setTimeout(EXPORT_IDLE_MS, () => res.destroy());
+    const allowance = { claimed: false };
     try {
       await this.prisma.$transaction(
         (tx) =>
-          this.writeFromSnapshot(tx, projectId, since, options, res, deadline),
+          this.writeFromSnapshot(
+            tx,
+            projectId,
+            since,
+            options,
+            res,
+            deadline,
+            allowance,
+          ),
         {
           isolationLevel: "RepeatableRead",
           timeout: limitMs + 5_000,
@@ -450,6 +459,14 @@ export class ProjectExportService {
         },
       );
     } catch (error) {
+      // A full export that failed on this side (its time limit, a database
+      // error) gives back the day's allowance, so the client can try again.
+      // One the client abandoned keeps it used.
+      const clientLeft =
+        error instanceof ExportStopped && error.reason === "client-gone";
+      if (allowance.claimed && !clientLeft) {
+        await this.releaseDailyFullExport(projectId);
+      }
       if (!res.headersSent) throw error;
       // The status line is gone; ending the connection early is the only way
       // left to tell the client the body is incomplete.
@@ -479,6 +496,7 @@ export class ProjectExportService {
     options: { ifNoneMatch?: string; since?: string },
     res: Response,
     deadline: number,
+    allowance: { claimed: boolean },
   ) {
     // The first statement fixes the transaction's snapshot. Its xmin is the
     // oldest transaction still running then: everything older is committed
@@ -501,7 +519,10 @@ export class ProjectExportService {
     }
 
     const changed = since ? await this.changedIds(tx, projectId, since) : null;
-    if (!since) await this.claimDailyFullExport(projectId, res);
+    if (!since) {
+      await this.claimDailyFullExport(projectId, res);
+      allowance.claimed = true;
+    }
     res.setHeader("ETag", etag);
     res.setHeader("Cache-Control", "private, no-cache");
     const project = await tx.project.findUniqueOrThrow({
@@ -907,6 +928,16 @@ export class ProjectExportService {
         });
     if (!creation && !beforeCursor) {
       throw cursorTooOld();
+    }
+  }
+
+  private async releaseDailyFullExport(projectId: string) {
+    try {
+      if (this.redis.ready) await this.redis.del(fullExportKey(projectId));
+    } catch (error) {
+      this.logger.warn(
+        `Could not give back project ${projectId}'s daily full export: ${(error as Error).message}`,
+      );
     }
   }
 
