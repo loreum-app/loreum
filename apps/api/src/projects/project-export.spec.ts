@@ -518,6 +518,34 @@ describe("Project export (integration)", () => {
       });
     });
 
+    it("finds changes when the database's clock runs ahead of the API's", async () => {
+      // History entries take their time from the API process; a cursor taken
+      // from the database would be ten minutes past them here.
+      vi.useFakeTimers({
+        now: Date.now() - 10 * 60_000,
+        toFake: ["Date"],
+      });
+      try {
+        // A project of its own, so all of its history uses the API's clock.
+        await createProject(owner, "Bespin World");
+        const full = await exportOf("bespin-world").expect(200);
+        const han = (
+          await send("post", "/v1/projects/bespin-world/entities", {
+            type: "CHARACTER",
+            name: "Han Solo",
+          }).expect(201)
+        ).body;
+
+        const changes = await exportOf("bespin-world")
+          .query({ since: full.body.cursor })
+          .expect(200);
+
+        expect(ids(changes.body.entities)).toEqual([han.id]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("refuses a cursor older than the history the project keeps", async () => {
       await prisma.ledgerEntry.deleteMany({
         where: { projectId, targetModel: "Project", operation: "CREATE" },

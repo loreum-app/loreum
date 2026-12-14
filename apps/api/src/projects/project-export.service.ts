@@ -456,9 +456,11 @@ export class ProjectExportService {
     res: Response,
     deadline: number,
   ) {
-    // The transaction's start time; every row read below is as of then.
-    const [snapshot] = await tx.$queryRaw<{ now: Date }[]>`SELECT now() AS now`;
-    const now = snapshot!.now;
+    // The cursor is taken from this process's clock, the clock Prisma uses
+    // for history entries' createdAt, so the two compare correctly even when
+    // the database's clock drifts. It is read before the first query starts
+    // the snapshot; anything written between the two is sent again next time.
+    const now = new Date();
     const etag = await this.etag(tx, projectId, since);
     if (options.ifNoneMatch === etag) {
       res.setHeader("ETag", etag);
