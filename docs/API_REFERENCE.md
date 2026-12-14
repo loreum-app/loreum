@@ -235,13 +235,15 @@ Delete a project and all nested resources.
 
 Get timeline configuration for a project.
 
-**Response:** `{ timelineMode, timelineStart, timelineEnd, timelineLabelPrefix, timelineLabelSuffix, timelineBeforeZeroPrefix, timelineBeforeZeroSuffix, timelineZeroSide }`
+**Response:** `{ timelineMode, timelineStart, timelineEnd, timelineLabelPrefix, timelineLabelSuffix, timelineBeforeZeroPrefix, timelineBeforeZeroSuffix, timelineZeroSide, publicUntilDate, publicUntilValue }`
 
 #### `PUT /projects/:slug/timeline-config` - Built
 
 Save timeline configuration.
 
-**Body:** `{ timelineMode?, timelineStart?, timelineEnd?, timelineLabelPrefix?, timelineLabelSuffix?, timelineBeforeZeroPrefix?, timelineBeforeZeroSuffix?, timelineZeroSide? }`
+**Body:** `{ timelineMode?, timelineStart?, timelineEnd?, timelineLabelPrefix?, timelineLabelSuffix?, timelineBeforeZeroPrefix?, timelineBeforeZeroSuffix?, timelineZeroSide?, publicUntil? }`
+
+`publicUntil` sets the [story cutoff](#story-cutoff): `{ date }` with an ISO date in a standard calendar, `{ dateValue }` in a custom one, or `null` to show everything. A cutoff that doesn't fit the calendar is refused with 400. The response gives it as `publicUntilDate` (the ISO date, or the value's label in a custom calendar) and `publicUntilValue`.
 
 In a custom calendar, a value is labeled `prefix + value + suffix`, with whole values as they are and others to one decimal place. When `timelineBeforeZeroPrefix` or `timelineBeforeZeroSuffix` is set, a value below zero is labeled by its absolute value with those instead: with the suffix `" ABY"` and the before-zero suffix `" BBY"`, -19 is `19 BBY` and 4 is `4 ABY`. While both are null, -19 is `-19 ABY`. `timelineZeroSide` says which side of zero the value 0 is labeled on while before-zero labels are set: `"after"` (the default) writes `0 ABY`, and `"before"` writes `0 BBY`. Any other value is refused with 400. A value below 0 always takes the before-zero labels, even when it rounds to 0, and a value above 0 takes the regular ones, so year 0 has two sides: with the default zero side, `0` is `0 ABY` and `-0.01` is `0 BBY`; with `"before"`, `0` is `0 BBY` and `0.01` is `0 ABY`. Without before-zero labels, 0 always takes the regular labels. Events may lie outside `timelineStart` and `timelineEnd`; the chart widens to show them. The API writes these labels when it moves an era's events. Event `dateValue` and `endDateValue`, and the values an era move computes, are stored rounded to six decimal places, so floating-point noise such as `4.699999999999999` is stored as `4.7`.
 
@@ -405,7 +407,9 @@ Renaming an entity can change its slug. Reads by slug accept these addresses, an
 
 1. The slug an entity has now.
 2. A slug an entity had before a rename. Each old slug leads to the entity that gave it up most recently; undoing a rename that took over another entity's old slug gives it back to that entity. History starts with release 0.5.2; renames before it left no record.
-3. The slug form of an other name, when exactly one entity in the world has an other name with that slug form. A shared other name matches nothing.
+3. An other name's address, when exactly one entity in the world has an other name with that address. A shared other name matches nothing.
+
+An other name's address is its slug form, with a counter (`old-ben-1`, `old-ben-2`) when another entity already has that address as its slug or an old slug. A name keeps its address when its entity is saved again with the same name, and a new or renamed entity skips the addresses of other entities' public other names, so a name's address doesn't move.
 
 Otherwise the read returns 404. Deleting an entity removes its old slugs, and undoing the delete puts back those that no other entity has taken since. `GET /projects/:projectSlug/entities/:slug`, `GET /worlds/:slug/entities/:entitySlug`, and MCP `get_entity` use these rules, and their responses carry the current `slug`; the web app redirects to it with a temporary redirect, because an address can later lead elsewhere. Writes (`PATCH`, `DELETE`, members, gallery) take the current slug only; for another address of an entity they return 404 with a message naming the current slug.
 
@@ -1043,6 +1047,12 @@ Same fields, all optional. Nullable fields accept `null` to clear.
 
 No authentication required. Only returns data from projects with `PUBLIC` or `UNLISTED` visibility. The `secrets` field, secret other names, secret status changes, and the deprecated `status` field are never exposed.
 
+#### Story cutoff
+
+A world can show its story on the wiki up to a date (`publicUntil` in the [timeline config](#put-projectsslugtimeline-config---built)). Every route under `/worlds/:slug` then leaves out what is dated after it: timeline events and eras that start later, status changes and other names that start later, relationships that start later, and lore articles, scenes, and plot points tied to a hidden event, era, or scene. An event, era, name, or relationship that starts before the cutoff and ends after it is shown as still running, with its end left out (null; the relationship map draws it up to the cutoff). Entities whose life starts after the cutoff (by their public status changes) are left out everywhere, like a secret: their page answers 404, and lists, links, backlinks, search, and the map leave them out. Every other entity is shown by the name it goes by at the cutoff when an other name applies then, and its address is that name's slug; its main name, which may be a later one, isn't shown, and its stored slug still leads to the page. A custom calendar's cutoff is labelled with the world's current labels. Records without a date are shown. The world overview gives the cutoff as `publicUntil` and counts only what is shown; an entity article adds `asOf: { date, displayName, age }`, the name that applies at the cutoff and the age then. Search, the search index, reference resolution (a reference to a hidden record or through a later name resolves to nothing), backlinks, and the relationship map follow it too. Lore articles and addresses made from a hidden name answer 404. The workspace, REST routes under `/projects`, and MCP always see everything.
+
+Text is shown as written: a description written before the cutoff that names a later event or name still shows those words, unlinked. A scene published later but set before the cutoff (a flashback) is shown, because only its event's date counts.
+
 #### `GET /worlds` - Built
 
 List public worlds a page at a time. Unlisted and private worlds are never listed.
@@ -1058,7 +1068,7 @@ Response: `{ worlds, nextOffset }`. Each world has `id`, `name`, `slug`, `descri
 
 #### `GET /worlds/:slug` - Built
 
-Get the public world overview: `{ id, name, slug, description, visibility, theme, updatedAt, credit, types, counts, calendar }`. `calendar` says how the world writes dates: `mode`, `prefix`, `suffix`, `beforeZeroPrefix`, `beforeZeroSuffix`, and `zeroSide`, as in the [timeline config](#get-projectsslugtimeline-config---built), plus `start` and `end`, the world's timeline range as positions (era years in a standard calendar, the world's own values in a custom one), each null when the author hasn't set it.
+Get the public world overview: `{ id, name, slug, description, visibility, theme, updatedAt, credit, types, counts, publicUntil, calendar }`. `calendar` says how the world writes dates: `mode`, `prefix`, `suffix`, `beforeZeroPrefix`, `beforeZeroSuffix`, and `zeroSide`, as in the [timeline config](#get-projectsslugtimeline-config---built), plus `start` and `end`, the world's timeline range as positions (era years in a standard calendar, the world's own values in a custom one), each null when the author hasn't set it.
 
 #### `GET /worlds/:slug/entities` - Built
 

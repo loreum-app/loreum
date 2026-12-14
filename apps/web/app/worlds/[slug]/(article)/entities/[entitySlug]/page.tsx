@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { referenceWords } from "@/lib/article-outline";
+import { ageText } from "@loreum/references";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import type {
@@ -70,14 +71,15 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug, entitySlug } = decodeRouteParams(await params);
   const [world, entity] = await load(slug, entitySlug);
   if (!world || !entity) return {};
+  const name = shownName(entity);
   const description = entity.summary
     ? referenceWords(entity.summary)
-    : `${entity.name}, from the ${world.name} wiki.`;
+    : `${name}, from the ${world.name} wiki.`;
   return {
-    title: entity.name,
+    title: name,
     description,
     openGraph: {
-      title: `${entity.name} · ${world.name}`,
+      title: `${name} · ${world.name}`,
       description,
       type: "article",
       // Link previews show images up to about 1200 pixels wide.
@@ -86,6 +88,14 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
         : {}),
     },
   };
+}
+
+/**
+ * The name the page leads with: the one that applies at the wiki's cutoff,
+ * so a later name doesn't give the story away, or the main name.
+ */
+function shownName(entity: WikiEntityArticle) {
+  return entity.asOf?.displayName ?? entity.name;
 }
 
 function typeLabel(entity: WikiEntityArticle) {
@@ -313,9 +323,9 @@ export default async function EntityArticlePage({ params }: Props) {
           trail={[
             { label: world.name, href: base },
             { label: listLabel, href: `${base}/entities?${listQuery}` },
-            { label: entity.name },
+            { label: shownName(entity) },
           ]}
-          title={entity.name}
+          title={shownName(entity)}
           subtitle={
             entity.names.length > 0 && (
               <p className="mt-2 text-base leading-relaxed">
@@ -350,6 +360,12 @@ export default async function EntityArticlePage({ params }: Props) {
             {typeLabel(entity)}
             {entity.kind && ` · ${entity.kind}`}
           </p>
+          {entity.asOf && (
+            <p className="mt-2 text-sm text-muted-foreground">
+              As of {entity.asOf.date}
+              {entity.asOf.age && `: ${ageText(entity.asOf.age)}`}
+            </p>
+          )}
         </WikiPageHeader>
       </div>
 

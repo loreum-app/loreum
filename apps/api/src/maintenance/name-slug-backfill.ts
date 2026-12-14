@@ -1,5 +1,5 @@
 import type { PrismaClient } from "../../generated/prisma/client";
-import { slugify } from "../common/utils/slug";
+import { fillLegacyNameSlugs } from "../entities/entity-slugs";
 
 export interface NameSlugChange {
   id: string;
@@ -8,28 +8,24 @@ export interface NameSlugChange {
 }
 
 /**
- * Stores the slug form of every other name saved before slug forms were
- * stored (see EntityName.slug). Names written since store it themselves.
- * Without `apply`, returns the changes and writes nothing. Safe to run again:
- * a second run finds nothing to change.
+ * Stores a slug for every other name saved before slugs were stored (see
+ * EntityName.slug), world by world, with the rule a save uses now (see
+ * fillLegacyNameSlugs). Names written since store it themselves. Without
+ * `apply`, returns the changes and writes nothing. Safe to run again: a second
+ * run finds nothing to change.
  */
 export async function backfillNameSlugs(
-  prisma: Pick<PrismaClient, "entityName">,
+  prisma: PrismaClient,
   { apply }: { apply: boolean },
 ): Promise<NameSlugChange[]> {
-  const rows = await prisma.entityName.findMany({
-    where: { slug: null },
-    orderBy: [{ entityId: "asc" }, { position: "asc" }],
-    select: { id: true, name: true },
+  const projects = await prisma.project.findMany({
+    where: { entities: { some: { names: { some: { slug: null } } } } },
+    orderBy: { id: "asc" },
+    select: { id: true },
   });
-  const changes = rows.map((row) => ({ ...row, slug: slugify(row.name) }));
-  if (apply) {
-    for (const change of changes) {
-      await prisma.entityName.update({
-        where: { id: change.id },
-        data: { slug: change.slug },
-      });
-    }
+  const changes: NameSlugChange[] = [];
+  for (const { id } of projects) {
+    changes.push(...(await fillLegacyNameSlugs(prisma, id, { apply })));
   }
   return changes;
 }

@@ -325,6 +325,12 @@ const phases: RoadmapPhase[] = [
           "Group characters, locations, and organizations into kinds such as Droid or Superweapon, each with its own fields, and filter lists by kind.",
         status: "done",
       },
+      {
+        title: "Spoiler-free public wiki",
+        description:
+          "Show the story on the public wiki only up to a date you choose, with each character shown as of then.",
+        status: "done",
+      },
     ],
   },
   {

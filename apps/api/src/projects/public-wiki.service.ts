@@ -1,4 +1,14 @@
 import { visiblePronouns } from "../entities/pronouns";
+import {
+  hides,
+  loadStoryCutoff,
+  openEventEnd,
+  showAsOf,
+  shownRelationships,
+  type StoryCutoff,
+} from "./story-cutoff";
+import { ageAt } from "../entities/entity-life";
+import { nameAt, periodOf } from "../entities/entity-names";
 import { withCastNamesAndAges } from "../entities/entity-moments";
 import { Injectable, NotFoundException } from "@nestjs/common";
 import type { EntityType, Prisma } from "../../generated/prisma/client";
@@ -82,7 +92,7 @@ const entityListSelect = {
   names: {
     where: { secret: false },
     orderBy: { position: "asc" },
-    select: { name: true },
+    select: { id: true, name: true },
   },
 } as const;
 
@@ -263,6 +273,9 @@ export class PublicWikiService {
     const project = await this.projects.findPublicBySlug(slug);
     const projectId = project.id;
 
+    // Every count leaves out the entities the cutoff hides.
+    const cutoff = await loadStoryCutoff(this.prisma, projectId);
+    const hiddenEntities = [...(cutoff?.entities ?? [])];
     const [
       creditSource,
       byType,
@@ -277,7 +290,7 @@ export class PublicWikiService {
       }),
       this.prisma.entity.groupBy({
         by: ["type"],
-        where: { projectId },
+        where: { projectId, id: { notIn: hiddenEntities } },
         _count: { _all: true },
       }),
       this.prisma.builtInTypeAppearance.findMany({
@@ -291,11 +304,19 @@ export class PublicWikiService {
           name: true,
           slug: true,
           color: true,
-          _count: { select: { items: true } },
+          _count: {
+            select: {
+              items: { where: { entityId: { notIn: hiddenEntities } } },
+            },
+          },
         },
       }),
       this.prisma.item.count({
-        where: { itemTypeId: null, entity: { projectId } },
+        where: {
+          itemTypeId: null,
+          entity: { projectId },
+          entityId: { notIn: hiddenEntities },
+        },
       }),
       Promise.all([
         this.prisma.loreArticle.count({ where: { projectId } }),
@@ -350,14 +371,38 @@ export class PublicWikiService {
       updatedAt: project.updatedAt,
       credit: worldCredit(creditSource, (id) => this.imageUrls.urlFor(id)),
       types,
-      counts: { lore, events, eras, relationships, plotlines, works },
+      counts: {
+        lore: lore - (cutoff?.lore.size ?? 0),
+        events: events - (cutoff?.events.size ?? 0),
+        eras: eras - (cutoff?.eras.size ?? 0),
+        relationships: cutoff
+          ? await this.prisma.relationship.count({
+              where: {
+                projectId,
+                id: { notIn: [...cutoff.relationships] },
+                sourceEntityId: { notIn: [...cutoff.entities] },
+                targetEntityId: { notIn: [...cutoff.entities] },
+              },
+            })
+          : relationships,
+        plotlines,
+        works,
+      },
+      // The date up to which the wiki shows the story, as the world writes
+      // dates, or null when it shows everything.
+      publicUntil: cutoff ? cutoff.label : null,
       // The wiki labels custom-calendar dates from their values, so they
       // follow the calendar's current labels.
       calendar: {
         mode: timelineMode(project.timelineMode),
         ...calendarLabels(project),
         start: project.timelineStart,
-        end: project.timelineEnd,
+        // The range stops at the cutoff, so it doesn't show how far the
+        // story runs.
+        end:
+          cutoff && project.timelineEnd !== null
+            ? Math.min(project.timelineEnd, cutoff.at)
+            : project.timelineEnd,
       },
     };
   }
@@ -377,7 +422,19 @@ export class PublicWikiService {
       orderBy: { name: "asc" },
       select: entityListSelect,
     });
-    return this.imageUrls.resolve(entities);
+    const cutoff = await loadStoryCutoff(this.prisma, project.id);
+    // In the order of the names entities go by at the cutoff.
+    return this.imageUrls.resolve(
+      showAsOf(
+        cutoff,
+        entities.map((entity) => ({
+          ...entity,
+          names: entity.names
+            .filter((n) => !hides(cutoff, "names", n.id))
+            .map(({ name }) => ({ name })),
+        })),
+      ).sort((a, b) => (cutoff ? a.name.localeCompare(b.name) : 0)),
+    );
   }
 
   /**
@@ -387,6 +444,7 @@ export class PublicWikiService {
    */
   async entityArticle(slug: string, entitySlug: string) {
     const project = await this.projects.findPublicBySlug(slug);
+    const cutoff = await loadStoryCutoff(this.prisma, project.id);
     const id = await resolveEntitySlug(this.prisma, project.id, entitySlug, {
       includeSecretNames: false,
     });
@@ -396,7 +454,13 @@ export class PublicWikiService {
         where: { id },
         select: entityArticleSelect,
       }));
-    if (!entity) throw new NotFoundException("Entity not found");
+    // An entity whose life starts after the cutoff isn't published yet.
+    if (!entity || hides(cutoff, "entities", entity.id)) {
+      throw new NotFoundException("Entity not found");
+    }
+    if (cutoff && !shownAddress(cutoff, entity, entitySlug)) {
+      throw new NotFoundException("Entity not found");
+    }
 
     // Built-in types keep their custom field definitions per project; items
     // carry theirs on the custom type.
@@ -447,6 +511,7 @@ export class PublicWikiService {
         })
       : [];
 
+    const shown = shownAsOfCutoff(entity, cutoff);
     const {
       gallery,
       names,
@@ -455,16 +520,44 @@ export class PublicWikiService {
       targetRelationships,
       sceneSettings,
       ...rest
-    } = entity;
+    } = shown;
     const calendar = await loadStatusCalendar(this.prisma, project.id);
     const lives = await loadEntityLives(
       this.prisma,
       project.id,
-      relationshipEntityIds([...sourceRelationships, ...targetRelationships]),
-      { includeSecret: false, calendar },
+      [
+        ...new Set([
+          entity.id,
+          ...relationshipEntityIds([
+            ...sourceRelationships,
+            ...targetRelationships,
+          ]),
+        ]),
+      ],
+      { includeSecret: false, calendar, hiddenStatuses: cutoff?.statuses },
     );
     return this.imageUrls.resolve({
       ...rest,
+      // The entity as of the cutoff: the name that applies then, and its age
+      // then. Null when the wiki shows the whole story.
+      asOf: cutoff
+        ? {
+            date: cutoff.label,
+            displayName: nameAt(
+              names.flatMap((row) => {
+                const period = periodOf(row, calendar.mode);
+                return period ? [{ name: row.name, period }] : [];
+              }),
+              cutoff.at,
+            ),
+            age: ageAt(
+              lives.get(entity.id),
+              entity.type,
+              cutoff.at,
+              calendar.mode,
+            ),
+          }
+        : null,
       sourceRelationships: sourceRelationships.map((row) => ({
         ...relationshipCore(row, calendar, lives),
         targetEntity: row.targetEntity,
@@ -475,8 +568,9 @@ export class PublicWikiService {
       })),
       names: names.map((row) => publicEntityNameView(row, calendar)),
       statuses: publicStatusChangeViews(statuses, calendar),
+      // Scenes set here as the main location or one of the others.
       locationScenes: [
-        ...entity.locationScenes,
+        ...shown.locationScenes,
         ...sceneSettings.map((setting) => setting.scene),
       ],
       gallery: gallery.map(({ image, cropX, cropY, ...entry }) => ({
@@ -486,7 +580,7 @@ export class PublicWikiService {
         width: image.width,
         height: image.height,
       })),
-      loreArticleEntities: entity.loreArticleEntities.map((link) => ({
+      loreArticleEntities: shown.loreArticleEntities.map((link) => ({
         loreArticle: {
           ...link.loreArticle,
           category: link.loreArticle.category?.name ?? null,
@@ -535,12 +629,14 @@ export class PublicWikiService {
     // Every relationship's entities, so the world's lives in one read
     // rather than a list of ids as long as the world.
     const calendar = await loadStatusCalendar(this.prisma, project.id);
+    const cutoff = await loadStoryCutoff(this.prisma, project.id);
     const lives = await loadEntityLives(this.prisma, project.id, "all", {
       includeSecret: false,
       calendar,
+      hiddenStatuses: cutoff?.statuses,
     });
     return this.imageUrls.resolve(
-      rows.map((row) => ({
+      shownRelationships(rows, cutoff).map((row) => ({
         ...relationshipCore(row, calendar, lives),
         sourceEntity: row.sourceEntity,
         targetEntity: row.targetEntity,
@@ -550,6 +646,7 @@ export class PublicWikiService {
 
   async listLore(slug: string) {
     const project = await this.projects.findPublicBySlug(slug);
+    const cutoff = await loadStoryCutoff(this.prisma, project.id);
     const articles = await this.prisma.loreArticle.findMany({
       where: { projectId: project.id },
       orderBy: { title: "asc" },
@@ -567,14 +664,27 @@ export class PublicWikiService {
         loreArticleTags: {
           select: { tag: { select: { id: true, name: true, color: true } } },
         },
-        _count: { select: { entities: true } },
+        // Counted without the entities the cutoff hides.
+        _count: {
+          select: {
+            entities: {
+              where: { entityId: { notIn: [...(cutoff?.entities ?? [])] } },
+            },
+          },
+        },
       },
     });
-    return articles.map(({ content, category, ...article }) => ({
-      ...article,
-      category: category?.name ?? null,
-      excerpt: excerpt(content),
-    }));
+    return articles
+      .filter((article) => !hides(cutoff, "lore", article.id))
+      .map(({ content, category, ...article }) => ({
+        ...article,
+        ...(hides(cutoff, "lore", article.parentArticleId) && {
+          parentArticleId: null,
+          parentArticle: null,
+        }),
+        category: category?.name ?? null,
+        excerpt: excerpt(content),
+      }));
   }
 
   /** The categories that order a public world's lore index. */
@@ -609,6 +719,7 @@ export class PublicWikiService {
         childArticles: {
           orderBy: { title: "asc" },
           select: {
+            id: true,
             title: true,
             slug: true,
             category: { select: { name: true } },
@@ -620,19 +731,36 @@ export class PublicWikiService {
         entities: { select: { entity: { select: entityRef } } },
       },
     });
-    if (!article) throw new NotFoundException("Lore article not found");
+    const cutoff = await loadStoryCutoff(this.prisma, project.id);
+    if (!article || hides(cutoff, "lore", article.id)) {
+      throw new NotFoundException("Lore article not found");
+    }
     const { parentArticleId, category, infobox, childArticles, ...rest } =
       article;
+    // A hidden article in the chain ends it there, so its title stays hidden.
     const ancestors = await ancestorsOf(this.prisma, parentArticleId);
+    let firstShown = 0;
+    ancestors.forEach((ancestor, index) => {
+      if (hides(cutoff, "lore", ancestor.id)) firstShown = index + 1;
+    });
+    const shownAncestors = ancestors.slice(firstShown);
     return this.imageUrls.resolve({
       ...rest,
+      parentArticle: hides(cutoff, "lore", parentArticleId)
+        ? null
+        : rest.parentArticle,
+      timelineEvent:
+        rest.timelineEvent && openEventEnd(rest.timelineEvent, cutoff),
       category: category?.name ?? null,
       infobox: infoboxOf(infobox),
-      ancestors: ancestors.map(({ title, slug }) => ({ title, slug })),
-      childArticles: childArticles.map((child) => ({
-        ...child,
-        category: child.category?.name ?? null,
-      })),
+      ancestors: shownAncestors.map(({ title, slug }) => ({ title, slug })),
+      childArticles: childArticles
+        .filter((child) => !hides(cutoff, "lore", child.id))
+        .map(({ title, slug, category }) => ({
+          title,
+          slug,
+          category: category?.name ?? null,
+        })),
     });
   }
 
@@ -700,20 +828,28 @@ export class PublicWikiService {
         },
       }),
     ]);
+    const cutoff = await loadStoryCutoff(this.prisma, project.id);
     return this.imageUrls.resolve({
-      plotlines,
+      plotlines: plotlines.map((plotline) => ({
+        ...plotline,
+        plotPoints: plotline.plotPoints.filter(
+          (p) => !hides(cutoff, "plotPoints", p.id),
+        ),
+      })),
       // Every location of each scene, main first, as `locations`.
       works: works.map((work) => ({
         ...work,
         chapters: work.chapters.map((chapter) => ({
           ...chapter,
-          scenes: chapter.scenes.map(({ settings, ...scene }) => ({
-            ...scene,
-            locations: [
-              ...(scene.location ? [scene.location] : []),
-              ...settings.map((setting) => setting.entity),
-            ],
-          })),
+          scenes: chapter.scenes
+            .filter((sc) => !hides(cutoff, "scenes", sc.id))
+            .map(({ settings, ...scene }) => ({
+              ...scene,
+              locations: [
+                ...(scene.location ? [scene.location] : []),
+                ...settings.map((setting) => setting.entity),
+              ],
+            })),
         })),
       })),
     });
@@ -751,7 +887,17 @@ export class PublicWikiService {
       },
     });
     if (!plotline) throw new NotFoundException("Plotline not found");
-    return this.imageUrls.resolve(plotline);
+    const cutoff = await loadStoryCutoff(this.prisma, project.id);
+    return this.imageUrls.resolve({
+      ...plotline,
+      plotPoints: plotline.plotPoints
+        .filter((p) => !hides(cutoff, "plotPoints", p.id))
+        .map((p) => ({
+          ...p,
+          timelineEvent:
+            p.timelineEvent && openEventEnd(p.timelineEvent, cutoff),
+        })),
+    });
   }
 
   /**
@@ -819,19 +965,30 @@ export class PublicWikiService {
       },
     });
     if (!work) throw new NotFoundException("Work not found");
+    const cutoff = await loadStoryCutoff(this.prisma, project.id);
+    const chapters = work.chapters.map((chapter) => ({
+      ...chapter,
+      scenes: chapter.scenes
+        .filter((scene) => !hides(cutoff, "scenes", scene.id))
+        .map((scene) => ({
+          ...scene,
+          timelineEvent:
+            scene.timelineEvent && openEventEnd(scene.timelineEvent, cutoff),
+        })),
+    }));
     // Each cast member's name and age at the scene's event, from public
-    // names and status changes only.
+    // names and status changes only, and none the cutoff hides.
     const scenes = await withCastNamesAndAges(
       this.prisma,
       project.id,
-      work.chapters.flatMap((chapter) => chapter.scenes),
-      { includeSecret: false },
+      chapters.flatMap((chapter) => chapter.scenes),
+      { includeSecret: false, cutoff },
     );
     let next = 0;
     // Every location and plotline, main first, as `locations` and `plotlines`.
     const listed = {
       ...work,
-      chapters: work.chapters.map((chapter) => ({
+      chapters: chapters.map((chapter) => ({
         ...chapter,
         scenes: chapter.scenes.map(() => {
           const { settings, arcs, ...scene } = scenes[next++]!;
@@ -890,7 +1047,7 @@ export class PublicWikiService {
             names: {
               where: { secret: false },
               orderBy: { position: "asc" },
-              select: { name: true },
+              select: { id: true, name: true },
             },
           },
         }),
@@ -941,34 +1098,47 @@ export class PublicWikiService {
           },
         }),
       ]);
+    const cutoff = await loadStoryCutoff(this.prisma, projectId);
 
-    return this.imageUrls.resolve([
-      ...entities.map((entity) => ({
+    // Entities in the order of the names they go by at the cutoff.
+    const entityEntries = showAsOf(
+      cutoff,
+      entities.map((entity) => ({
         kind: "entity" as const,
         id: entity.id,
         slug: entity.slug,
         title: entity.name,
         entityType: entity.type,
         label: entity.item?.itemType?.name ?? null,
-        otherNames: entity.names.map((n) => n.name),
+        otherNames: entity.names
+          .filter((n) => !hides(cutoff, "names", n.id))
+          .map((n) => n.name),
         summary: excerpt(entity.summary, 160),
         imageUrl: entity.imageUrl,
       })),
-      ...lore.map((article) => ({
-        kind: "lore" as const,
-        id: article.id,
-        slug: article.slug,
-        title: article.title,
-        label: article.category?.name ?? null,
-        summary: excerpt(article.content, 160),
-      })),
-      ...events.map((event) => ({
-        kind: "event" as const,
-        id: event.id,
-        title: event.name,
-        label: event.date,
-        summary: excerpt(event.description, 160),
-      })),
+    ).sort((a, b) => (cutoff ? a.title.localeCompare(b.title) : 0));
+
+    return this.imageUrls.resolve([
+      ...entityEntries,
+      ...lore
+        .filter((article) => !hides(cutoff, "lore", article.id))
+        .map((article) => ({
+          kind: "lore" as const,
+          id: article.id,
+          slug: article.slug,
+          title: article.title,
+          label: article.category?.name ?? null,
+          summary: excerpt(article.content, 160),
+        })),
+      ...events
+        .filter((event) => !hides(cutoff, "events", event.id))
+        .map((event) => ({
+          kind: "event" as const,
+          id: event.id,
+          title: event.name,
+          label: event.date,
+          summary: excerpt(event.description, 160),
+        })),
       ...plotlines.map((plotline) => ({
         kind: "plotline" as const,
         id: plotline.id,
@@ -983,14 +1153,104 @@ export class PublicWikiService {
         title: work.title,
         summary: excerpt(work.synopsis, 160),
       })),
-      ...scenes.map((scene) => ({
-        kind: "scene" as const,
-        id: scene.id,
-        title: scene.title ?? `Scene ${scene.sequenceNumber}`,
-        workSlug: scene.chapter.work.slug,
-        label: `${scene.chapter.work.title}, chapter ${scene.chapter.sequenceNumber}`,
-        summary: excerpt(scene.description, 160),
-      })),
+      ...scenes
+        .filter((scene) => !hides(cutoff, "scenes", scene.id))
+        .map((scene) => ({
+          kind: "scene" as const,
+          id: scene.id,
+          title: scene.title ?? `Scene ${scene.sequenceNumber}`,
+          workSlug: scene.chapter.work.slug,
+          label: `${scene.chapter.work.title}, chapter ${scene.chapter.sequenceNumber}`,
+          summary: excerpt(scene.description, 160),
+        })),
     ]);
   }
+}
+
+/**
+ * An entity article's lists without what the cutoff hides: later names,
+ * status changes, relationships, events, lore, scenes, and plot points. A
+ * name or relationship that ends after the cutoff reads as still running.
+ */
+function shownAsOfCutoff<
+  E extends {
+    names: { id: string }[];
+    statuses: { id: string }[];
+    sourceRelationships: { id: string }[];
+    targetRelationships: { id: string }[];
+    timelineEventEntities: { timelineEvent: { id: string } }[];
+    loreArticleEntities: { loreArticle: { id: string } }[];
+    sceneCharacters: { scene: { id: string } }[];
+    locationScenes: { id: string }[];
+    sceneSettings: { scene: { id: string } }[];
+    plotPointEntities: { plotPoint: { id: string } }[];
+  },
+>(entity: E, cutoff: StoryCutoff | null): E {
+  if (!cutoff) return entity;
+  const openEnd = <R extends { id: string }>(row: R, open: Set<string>): R =>
+    open.has(row.id)
+      ? {
+          ...row,
+          endEvent: null,
+          endEventId: null,
+          endDate: null,
+          endDateValue: null,
+          endDetachedEventId: null,
+        }
+      : row;
+  return {
+    ...entity,
+    names: entity.names
+      .filter((n) => !cutoff.names.has(n.id))
+      .map((n) => openEnd(n, cutoff.openNames)),
+    statuses: entity.statuses.filter((s) => !cutoff.statuses.has(s.id)),
+    sourceRelationships: entity.sourceRelationships
+      .filter((r) => !cutoff.relationships.has(r.id))
+      .map((r) => openEnd(r, cutoff.openRelationships)),
+    targetRelationships: entity.targetRelationships
+      .filter((r) => !cutoff.relationships.has(r.id))
+      .map((r) => openEnd(r, cutoff.openRelationships)),
+    timelineEventEntities: entity.timelineEventEntities.filter(
+      (l) => !cutoff.events.has(l.timelineEvent.id),
+    ),
+    loreArticleEntities: entity.loreArticleEntities.filter(
+      (l) => !cutoff.lore.has(l.loreArticle.id),
+    ),
+    sceneCharacters: entity.sceneCharacters.filter(
+      (l) => !cutoff.scenes.has(l.scene.id),
+    ),
+    locationScenes: entity.locationScenes.filter(
+      (s) => !cutoff.scenes.has(s.id),
+    ),
+    sceneSettings: entity.sceneSettings.filter(
+      (l) => !cutoff.scenes.has(l.scene.id),
+    ),
+    plotPointEntities: entity.plotPointEntities.filter(
+      (l) => !cutoff.plotPoints.has(l.plotPoint.id),
+    ),
+  };
+}
+
+/**
+ * Whether an address leads to an entity's page under the cutoff. An entity
+ * that goes by another name at the cutoff answers only at that name's
+ * address: its stored slug, former slugs, and other names' slugs would show
+ * the name it has later. Otherwise any address works except one made from a
+ * name the cutoff hides.
+ */
+function shownAddress(
+  cutoff: StoryCutoff,
+  entity: {
+    id: string;
+    slug: string;
+    names: { id: string; slug: string | null }[];
+  },
+  address: string,
+): boolean {
+  // Never the entity's own slug, made from its main name, a later one.
+  const asOf = cutoff.asOf.get(entity.id);
+  if (asOf) return address === asOf.slug;
+  if (address === entity.slug) return true;
+  const named = entity.names.filter((n) => n.slug === address);
+  return named.length === 0 || named.some((n) => !cutoff.names.has(n.id));
 }

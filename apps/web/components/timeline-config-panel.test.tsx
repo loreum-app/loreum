@@ -222,6 +222,7 @@ describe("TimelineConfigPanel", () => {
             timelineBeforeZeroPrefix: null,
             timelineBeforeZeroSuffix: " BBY",
             timelineZeroSide: "before",
+            publicUntil: null,
           }),
         },
       ],
@@ -254,5 +255,37 @@ describe("TimelineConfigPanel", () => {
     expect(
       screen.queryByText("Restored unsaved changes from your last visit."),
     ).toBeNull();
+  });
+
+  it("saves the date up to which the public wiki shows the story, and clears it when emptied", async () => {
+    vi.mocked(api).mockImplementation((async (
+      _url: string,
+      init?: RequestInit,
+    ) => JSON.parse(String(init?.body))) as typeof api);
+    renderPanel();
+
+    fireEvent.change(
+      screen.getByLabelText("Public wiki shows the story up to"),
+      { target: { value: "2077-06-01" } },
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+    const sent = () =>
+      JSON.parse(String(vi.mocked(api).mock.calls.at(-1)?.[1]?.body))
+        .publicUntil;
+
+    expect(sent()).toEqual({ date: "2077-06-01" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.change(
+      screen.getByLabelText("Public wiki shows the story up to"),
+      { target: { value: "" } },
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+
+    expect(sent()).toBeNull();
   });
 });

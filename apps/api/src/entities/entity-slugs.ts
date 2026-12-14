@@ -132,3 +132,131 @@ export async function recordFormerSlug(
     update: change.keepOtherEntity ? {} : { entityId, name },
   });
 }
+
+/*
+ * Slugs for other names. An other name's slug is its slug form, with the
+ * counter rule entity slugs use (base, base-1, base-2, ...) when that address
+ * already leads to another entity by a step that wins over names: its current
+ * slug or a former slug. Other entities' other names don't count, so a name
+ * two entities share still leads nowhere. A name keeps its stored slug while
+ * its text is unchanged and the slug still leads to no other entity, so its
+ * address stays put. New entity slugs skip other entities' public name slugs
+ * (see uniqueEntitySlug), so a later entity can't take a name's address.
+ */
+
+/**
+ * Whether `slug` leads to an entity other than `entityId` ahead of names: as
+ * that entity's current slug or one of its former slugs.
+ */
+async function leadsAheadOfNames(
+  db: Tx,
+  projectId: string,
+  entityId: string,
+  slug: string,
+): Promise<boolean> {
+  const current = await db.entity.findUnique({
+    where: { projectId_slug: { projectId, slug } },
+    select: { id: true },
+  });
+  if (current) return current.id !== entityId;
+  const former = await db.entityFormerSlug.findUnique({
+    where: { projectId_slug: { projectId, slug } },
+    select: { entityId: true },
+  });
+  return former !== null && former.entityId !== entityId;
+}
+
+/** The first of base, base-1, base-2, ... that `taken` doesn't reject. */
+async function firstFree(
+  base: string,
+  taken: (slug: string) => Promise<boolean>,
+): Promise<string> {
+  let slug = base;
+  for (let counter = 1; await taken(slug); counter++) {
+    slug = `${base}-${counter}`;
+  }
+  return slug;
+}
+
+/**
+ * The slug an other name of `entityId` is saved with. `stored` is the row's
+ * stored name and slug when the save updates a row.
+ */
+export async function otherNameSlug(
+  db: Tx,
+  projectId: string,
+  entityId: string,
+  name: string,
+  stored?: { name: string; slug: string | null },
+): Promise<string> {
+  const taken = (slug: string) =>
+    leadsAheadOfNames(db, projectId, entityId, slug);
+  const base = slugify(name);
+  if (
+    stored?.slug != null &&
+    slugify(stored.name) === base &&
+    !(await taken(stored.slug))
+  ) {
+    return stored.slug;
+  }
+  return firstFree(base, taken);
+}
+
+export interface NameSlugFill {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+/**
+ * Gives a project's other names that were saved before names had slugs the
+ * slug a save would give them now (see otherNameSlug), so their addresses are
+ * stored and stable. Saving a story cutoff runs it, since the public wiki
+ * then addresses an entity by its name at the cutoff. Without `apply`,
+ * returns the slugs and writes nothing. A second run finds nothing to fill.
+ */
+export async function fillLegacyNameSlugs(
+  db: Tx,
+  projectId: string,
+  { apply }: { apply: boolean },
+): Promise<NameSlugFill[]> {
+  const rows = await db.entityName.findMany({
+    where: { slug: null, entity: { projectId } },
+    orderBy: [{ entityId: "asc" }, { position: "asc" }],
+    select: { id: true, name: true, entityId: true },
+  });
+  const fills: NameSlugFill[] = [];
+  for (const row of rows) {
+    const slug = await otherNameSlug(db, projectId, row.entityId, row.name);
+    fills.push({ id: row.id, name: row.name, slug });
+    if (apply) {
+      await db.entityName.update({ where: { id: row.id }, data: { slug } });
+    }
+  }
+  return fills;
+}
+
+/**
+ * A slug for an entity named `name` that no other entity in the project has
+ * as its slug or as a public other name's slug.
+ */
+export async function uniqueEntitySlug(
+  db: Tx,
+  projectId: string,
+  name: string,
+  entityId?: string,
+): Promise<string> {
+  const others = entityId ? { id: { not: entityId } } : {};
+  return firstFree(slugify(name), async (slug) => {
+    const entity = await db.entity.findFirst({
+      where: { projectId, slug, ...others },
+      select: { id: true },
+    });
+    if (entity) return true;
+    const name = await db.entityName.findFirst({
+      where: { slug, secret: false, entity: { projectId, ...others } },
+      select: { id: true },
+    });
+    return name !== null;
+  });
+}

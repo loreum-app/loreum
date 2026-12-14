@@ -47,6 +47,10 @@
 - AI clients and the API can name a parent organization or an entity reference field's value by the entity's slug.
 - Characters, locations, and organizations can have a kind, such as Droid, with its own custom fields, and lists can be filtered by kind.
 - Breaking (MCP): the field schema read returns the type's kinds with its fields instead of a plain list.
+- A world can have its public wiki show the story only up to a chosen date.
+- Timeline events and scenes show each character's age then and the name they go by then.
+- A lore article can be about a timeline event or era, and the timeline lists it there.
+- Public wiki pages show a change on the next visit instead of up to a minute later.
 
 ## [0.9.1] - 2026-12-09
 

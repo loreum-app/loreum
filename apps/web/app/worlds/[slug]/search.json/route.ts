@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { WikiSearchEntry } from "@loreum/types";
-import { WIKI_REVALIDATE_SECONDS, wikiGet } from "@/lib/wiki-api";
+import { wikiGet } from "@/lib/wiki-api";
 import { decodeRouteParams } from "@/lib/route-params";
 
 /**
@@ -21,7 +21,10 @@ export async function GET(
   }
   return NextResponse.json(index, {
     headers: {
-      "Cache-Control": `public, max-age=${WIKI_REVALIDATE_SECONDS}, stale-while-revalidate=600`,
+      // Browsers check back on every use, so a change to the world (such as
+      // its story cutoff, which renames entities) isn't served stale; the
+      // server keeps its own copy, refreshed when the world changes.
+      "Cache-Control": "public, no-cache",
     },
   });
 }

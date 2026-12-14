@@ -206,6 +206,15 @@ model Project {
   /// Custom calendars only: which side of zero the value 0 is labeled on when
   /// before-zero labels are set, "before" ("0 BBY") or "after" ("0 ABY").
   timelineZeroSide         String  @default("after")
+  /// The public wiki shows the story up to this date and leaves out what is
+  /// dated after it: an ISO date in standard-calendar worlds, or the label
+  /// of publicUntilValue in custom-calendar ones. Both null show everything.
+  publicUntilDate          String?
+  publicUntilValue         Float?
+  /// Entities the story cutoff hides (whose life starts after it), kept so
+  /// the worlds directory can count and sort by the public number. Refreshed
+  /// after every committed change to the world.
+  hiddenRecordCount        Int     @default(0)
 
   creditKind WorldCreditKind @default(NONE)
   /// Set only when creditKind is CUSTOM.
@@ -329,9 +338,10 @@ model EntityName {
   id             String  @id @default(cuid())
   entityId       String
   name           String
-  /// The slug form of `name`, so an address can find the entity by index.
-  /// Written with every name; null only for names stored before it existed,
-  /// until `pnpm db:backfill-name-slugs --apply` fills them in.
+  /// The name's address: the slug form of `name`, with a counter when another
+  /// entity has it as its slug or a former slug (see otherNameSlug). Written
+  /// with every name; null only for names stored before it existed, until
+  /// `pnpm db:backfill-name-slugs --apply` or a story cutoff save fills it.
   slug           String?
   /// 0-based order among the entity's other names.
   position       Int

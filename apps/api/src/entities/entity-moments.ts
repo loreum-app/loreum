@@ -14,6 +14,7 @@ import {
   type EntityNameRow,
 } from "./entity-names";
 import type { Period } from "@loreum/references";
+import type { StoryCutoff } from "../projects/story-cutoff";
 
 /*
  * What an entity is at a moment of the timeline: the name it goes by then and
@@ -34,6 +35,12 @@ export interface MomentFacts {
   age: EntityAge | null;
 }
 
+export interface MomentOptions {
+  includeSecret: boolean;
+  /** The public wiki's cutoff; names and statuses it hides don't count. */
+  cutoff?: StoryCutoff | null;
+}
+
 interface MomentEntity {
   id: string;
   name: string;
@@ -49,7 +56,7 @@ async function factsAt(
   db: Tx,
   projectId: string,
   wanted: { entity: MomentEntity; at: number | null }[],
-  { includeSecret }: { includeSecret: boolean },
+  { includeSecret, cutoff }: MomentOptions,
 ): Promise<MomentFacts[]> {
   const entityIds = [...new Set(wanted.map((w) => w.entity.id))];
   if (entityIds.length === 0) return [];
@@ -65,7 +72,10 @@ async function factsAt(
       },
       ...entityNamesInclude,
     }) as Promise<EntityNameRow[]>,
-    loadEntityLives(db, projectId, entityIds, { includeSecret }),
+    loadEntityLives(db, projectId, entityIds, {
+      includeSecret,
+      hiddenStatuses: cutoff?.statuses,
+    }),
   ]);
   const mode = timelineMode(project.timelineMode);
   const namesByEntity = new Map<
@@ -73,6 +83,7 @@ async function factsAt(
     { name: string; period: Period | null }[]
   >();
   for (const row of rows) {
+    if (cutoff?.names.has(row.id)) continue;
     const list = namesByEntity.get(row.entityId) ?? [];
     list.push({ name: row.name, period: periodOf(row, mode) });
     namesByEntity.set(row.entityId, list);
@@ -106,7 +117,7 @@ export async function withNamesAndAges<
   db: Tx,
   projectId: string,
   events: E[],
-  options: { includeSecret: boolean },
+  options: MomentOptions,
 ): Promise<WithMomentFacts<E>[]> {
   if (events.length === 0) return [];
   const project = await db.project.findUniqueOrThrow({
@@ -155,7 +166,7 @@ export async function withCastNamesAndAges<
   db: Tx,
   projectId: string,
   scenes: S[],
-  options: { includeSecret: boolean },
+  options: MomentOptions,
 ): Promise<WithCastFacts<S>[]> {
   if (scenes.length === 0) return [];
   const project = await db.project.findUniqueOrThrow({

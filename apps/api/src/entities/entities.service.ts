@@ -25,7 +25,6 @@ import {
 } from "../entity-field-schemas/field-schema";
 import { CreateEntityDto } from "./dto/create-entity.dto";
 import { UpdateEntityDto } from "./dto/update-entity.dto";
-import { generateUniqueSlug } from "../common/utils/slug";
 import {
   genderColumn,
   relabelCandidates,
@@ -77,6 +76,7 @@ import {
   ownerFormerSlugs,
   recordFormerSlug,
   resolveEntitySlug,
+  uniqueEntitySlug,
 } from "./entity-slugs";
 
 const listInclude = {
@@ -628,7 +628,7 @@ export class EntitiesService {
       const statuses = dto.statuses
         ? await prepareStatuses(tx, projectId, null, dto.statuses)
         : [];
-      const slug = await generateUniqueSlug(tx, "entity", dto.name, projectId);
+      const slug = await uniqueEntitySlug(tx, projectId, dto.name);
       const kind = await this.checkedKind(tx, projectId, dto.type, dto.kind);
 
       const entity = await tx.entity.create({
@@ -1168,13 +1168,7 @@ export class EntitiesService {
 
     if (dto.name !== undefined) {
       data.name = dto.name;
-      data.slug = await generateUniqueSlug(
-        tx,
-        "entity",
-        dto.name,
-        projectId,
-        entity.id,
-      );
+      data.slug = await uniqueEntitySlug(tx, projectId, dto.name, entity.id);
     }
 
     await tx.entity.update({ where: { id: entity.id }, data });

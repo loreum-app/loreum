@@ -142,7 +142,7 @@ fresh database, is harmless.
 | Manuscripts (`scene_manuscript`)  | `pnpm --filter api db:backfill-word-counts`        | Stores the word count of scene prose written before the release, so scene, chapter, and work totals include it.                                                                                                                                                                                                                                                                                                                 |
 | Image sizes (`image_variants`)    | `pnpm --filter api images:backfill-variants`       | Generates the 160, 640, and 1600 pixel WebP copies of images uploaded before the release. Reads and writes R2, so it needs the R2 variables; until an image is processed, every size request gets its original. Exits non-zero and names any image it could not process; run it again to retry them.                                                                                                                            |
 | Native-script slugs               | `pnpm --filter api db:backfill-slugs --apply`      | Gives records whose slug is empty or starts with "-" (names the old slug rules emptied, such as "Фортуна") a slug from the current rules. Without `--apply` it prints the changes and writes nothing. `--include-accented` also re-slugs names with accented Latin letters whose slug lost the letter ("padm-amidala" becomes "padme-amidala"); old addresses of re-slugged records stop working. It writes no history entries. |
-| Other-name slugs (`name_slugs`)   | `pnpm --filter api db:backfill-name-slugs --apply` | Stores the slug form of other names saved before the release, so their addresses lead to their entities again. Until it runs, an address made from an older other name returns 404. Without `--apply` it prints the changes and writes nothing.                                                                                                                                                                                 |
+| Other-name slugs (`name_slugs`)   | `pnpm --filter api db:backfill-name-slugs --apply` | Stores the address of other names saved before the release, so their addresses lead to their entities again. Until it runs, an address made from an older other name returns 404. Without `--apply` it prints the changes and writes nothing.                                                                                                                                                                                   |
 
 The references migration also creates `ledger_entries_operationId_idx` with a
 plain `CREATE INDEX`, which blocks writes to `ledger_entries` while it builds.
@@ -182,6 +182,20 @@ are manual.
 - **Unreleased:** Migration `20261216000200_entity_kinds` adds an empty
   `kinds` array to `entity_field_schemas` and a nullable `kind` column, with
   an index, to `entities`. Existing entities have no kind. No backfill.
+- **Unreleased:** Migration `20261216000000_lore_timeline_anchor` adds
+  nullable `timelineEventId` and `eraId` columns with indexes to
+  `lore_articles`. Existing articles keep both empty. No backfill.
+  Migration `20261216000300_public_until` adds nullable `publicUntilDate`
+  and `publicUntilValue` columns to `projects`. Existing worlds have no
+  cutoff. No backfill.
+  Migration `20261216000400_hidden_record_count` adds `hiddenRecordCount`
+  (0) to `projects`, refreshed after each change to a world.
+  Required: run `pnpm --filter api db:backfill-name-slugs --apply`. Until it
+  runs, addresses made from other names saved before this release return 404. Saving a world's story cutoff
+  stores the addresses of that world's names. Optional new variable `WIKI_REVALIDATE_SECRET`:
+  generate a random value (for example `openssl rand -hex 32`), set it in
+  both `apps/api/.env` and `apps/web/.env`, and restart both apps. Check
+  that `WEB_URL` in the API's environment reaches the web app.
 - **0.9.0:** This note covers every 0.9.0 migration. The relationship
   migrations move organization members into relationships and drop the old
   table, the theme migration adds the project theme, and the last migration

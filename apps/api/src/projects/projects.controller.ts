@@ -150,6 +150,8 @@ export class ProjectsController {
       timelineBeforeZeroPrefix: project.timelineBeforeZeroPrefix,
       timelineBeforeZeroSuffix: project.timelineBeforeZeroSuffix,
       timelineZeroSide: project.timelineZeroSide,
+      publicUntilDate: project.publicUntilDate,
+      publicUntilValue: project.publicUntilValue,
     };
   }
 
@@ -168,6 +170,7 @@ export class ProjectsController {
       timelineBeforeZeroPrefix?: string;
       timelineBeforeZeroSuffix?: string;
       timelineZeroSide?: string;
+      publicUntil?: { date?: string | null; dateValue?: number | null } | null;
     },
   ) {
     return this.projectsService.saveTimelineConfig(

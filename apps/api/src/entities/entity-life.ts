@@ -84,7 +84,12 @@ export async function loadEntityLives(
   db: Tx,
   projectId: string,
   entityIds: readonly string[] | "all",
-  options: { includeSecret: boolean; calendar?: StatusCalendar },
+  options: {
+    includeSecret: boolean;
+    calendar?: StatusCalendar;
+    /** Status changes to leave out, by id (see story-cutoff.ts). */
+    hiddenStatuses?: ReadonlySet<string>;
+  },
 ): Promise<Map<string, EntityLife>> {
   const lives = new Map<string, EntityLife>();
   if (entityIds !== "all" && entityIds.length === 0) return lives;
@@ -101,6 +106,7 @@ export async function loadEntityLives(
   ]);
   const byEntity = new Map<string, EntityStatusRow[]>();
   for (const row of rows) {
+    if (options.hiddenStatuses?.has(row.id)) continue;
     const entityRows = byEntity.get(row.entityId);
     if (entityRows) entityRows.push(row);
     else byEntity.set(row.entityId, [row]);

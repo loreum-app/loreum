@@ -5,7 +5,9 @@ import {
   Param,
   Query,
   UseGuards,
+  UseInterceptors,
 } from "@nestjs/common";
+import { StoryCutoffInterceptor } from "../projects/story-cutoff.interceptor";
 import { ApiCookieAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
@@ -91,6 +93,7 @@ export class ReferencesController {
 /** Read-only variants for public and unlisted worlds. Secrets never appear. */
 @ApiTags("Public Wiki")
 @Controller("worlds/:slug/references")
+@UseInterceptors(StoryCutoffInterceptor)
 export class PublicReferencesController {
   constructor(
     private projects: ProjectsService,
