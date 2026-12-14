@@ -14,7 +14,7 @@ Complete reference for the Loreum REST API and MCP tools, plus the planned real-
 | Auth          | Cookie-based JWT (`auth_token`) or Bearer token                                     |
 | Content-Type  | `application/json`                                                                  |
 | CSRF          | Required for state-changing requests when using cookie auth (`x-csrf-token` header) |
-| Rate Limiting | 10 req/sec, 50 req/10s, 200 req/min (global)                                        |
+| Rate Limiting | Per credential or IP; see [Rate limits and fair use](#rate-limits-and-fair-use)     |
 | Docs (local)  | `http://localhost:3021/docs` (Swagger, dev only)                                    |
 
 ### Slugs
@@ -192,6 +192,24 @@ List all projects owned by the current user.
 #### `GET /projects/:slug` - Built
 
 Get a project by slug. The response includes `theme`, one of `loreum` (the default), `flat`, `fantasy`, or `console`, which sets the look of the workspace and the public wiki. Changing it is saved without a history entry, so it can't be undone from History.
+
+#### `GET /projects/:slug/export` - Built
+
+Everything in the project as one JSON document, for backups. The project owner can call it, and so can an API key for the project, including a read-only key. Secrets are included.
+
+The response has `format` (`loreum-export`), `version` (`1`), `exportedAt`, `since`, `cursor`, `project`, and an array for each kind of record: `entities` (each with its type record, other names, status changes, gallery, tag links, and former slugs), `itemTypes`, `entityFieldSchemas`, `builtInTypeAppearances`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotPoints`, `works`, `chapters`, `scenes`, `maps`, and `images`. Records in each array are in id order. All tables are read from one database snapshot, and the body is streamed as it is read.
+
+Images are listed, not embedded. Each entry in `images` has `id`, `contentType`, `byteSize`, `width`, `height`, `createdAt`, `url` (the image's API address), and `files`: the original (`variant: "original"`) and each resized WebP copy (`variant: "w640"` and so on), each with `contentType`, `byteSize`, `width`, an `etag`, and a `downloadUrl` that fetches the file straight from storage without authentication until `imageLinksExpireAt` (1 hour by default). An image's files never change, so a backup job downloads only files whose `etag` it does not have yet.
+
+#### `POST /projects/:slug/export/image-links` - Built
+
+Fresh `downloadUrl`s for a long backup whose links expired, without another full export. The body is `{ "imageIds": [...] }` (1 to 500 ids from an export). The answer is `{ imageLinksExpireAt, images, missing }`: `images` has one entry per image of the project in the same shape as the export's, and `missing` lists ids that are not images of this project. Only the project's owner or a key for the project can call it, with the export's rate limit. Download links are never logged.
+
+The response carries an `ETag` that changes only when the project's content does. Send it back as `If-None-Match` to get `304` with no body when nothing changed; the API answers that before reading any records. History, API keys, connected apps, and resized image copies are not included.
+
+**Incremental exports.** Pass the previous export's `cursor` as `?since=<cursor>` to get only what changed after it. The cursor is opaque and signed by the server for one project; an edited cursor, or another project's, gets `400`, and one more than a week old gets `410`. `entities`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotPoints`, `works`, `chapters`, and `scenes` then hold the records created or changed since, and `deleted` lists the ones removed as `{ type, id }`, where `type` is the array's name. Records deleted along with another (an entity's relationships, a work's chapters and scenes) are listed too, and records whose links or references a change removed (an event's entity list after an entity is deleted, a relationship that started at a deleted event) are sent again, so applying an incremental export to the previous one gives the same records as a new full export. The other arrays and `project` are always complete. A change is found however long the transaction that made it ran; records that changed around the time of the previous export may be sent again, so save records by id. The changes come from the project's history; a cursor older than the history the project keeps gets `410 Gone`, and the client runs a full export instead. A malformed `since` gets `400`.
+
+A project can have one full export (without `since`) a day, counted from the last one that sent a body; a `304` does not count. Another full export within the day gets `429` with `Retry-After` set to the seconds until the next is allowed. Incremental exports are not limited this way. Exports are limited to 10 a minute per client. Each user and each project has one export running at a time (another request gets `429` with `Retry-After`), and each API process streams at most 2 at a time (`503` with `Retry-After`). An export that runs for 10 minutes, or whose client reads nothing for a minute, is closed. See [Rate limits and fair use](#rate-limits-and-fair-use).
 
 #### `PATCH /projects/:slug` - Built
 
@@ -447,7 +465,7 @@ pnpm --filter api admin:storage <email> clear   # back to the plan
 
 #### `GET /images/:imageId` - Built
 
-The image's bytes, streamed from private storage. Images of `PUBLIC` and `UNLISTED` projects need no auth and are served with `Cache-Control: public, max-age=300, must-revalidate`. Images of private projects need the owner's session or an API key of the project, and are served with `Cache-Control: private, max-age=300, must-revalidate`. Any refusal is a 404. The ETag is the image id, and `If-None-Match` is answered with 304 only after access is checked, so revalidating an image whose project has become private gets a 404.
+The image's bytes, streamed from private storage. Images of `PUBLIC` and `UNLISTED` projects need no auth and are served with `Cache-Control: public, max-age=300, s-maxage=86400, must-revalidate`; a shared cache such as Cloudflare's may keep them for a day, and the API purges an image from Cloudflare's cache when it stops being public. Images of private projects need the owner's session or an API key of the project, and are served with `Cache-Control: private, max-age=300, must-revalidate` and `Vary: Cookie, Authorization`. Any refusal is a 404. The ETag is the image id, and `If-None-Match` is answered with 304 only after access is checked, so revalidating an image whose project has become private gets a 404.
 
 An image's bytes never change, but its project can go from public to private, so caches keep images for five minutes and then revalidate rather than keeping them as immutable. The cost is one small conditional request per image every five minutes; the limit is that a copy a browser or CDN already holds can be shown for up to five minutes after the project goes private. Responses carry `Cross-Origin-Resource-Policy: cross-origin` so the web app can display them.
 
@@ -1224,7 +1242,32 @@ Resource: `loreum://project/overview` (same payload as `get_project`).
 
 ### Rate limiting
 
-Requests are rate limited per credential (hash of the bearer token) rather than per IP, so many users behind one hosted assistant's egress range do not throttle each other.
+Requests with a valid credential are rate limited per credential rather than per IP, so many users behind one hosted assistant's egress range do not throttle each other. See Rate limits and fair use.
+
+---
+
+## Rate limits and fair use
+
+A valid API key or OAuth access token is counted on its own, so many users behind one hosted assistant do not throttle each other. Everything else is counted per client IP, including a bearer token that is unknown, expired, or revoked: sending a different made-up token with each request does not escape the IP limit. The counters are shared by every API process. Going over any one window answers `429 Too Many Requests` with a `Retry-After` header in seconds; wait that long before retrying.
+
+| Route class     | Per second | Per 10 seconds | Per minute |
+| --------------- | ---------- | -------------- | ---------- |
+| Default         | 10         | 50             | 200        |
+| MCP             | 40         | 200            | 1,000      |
+| Image downloads | 60         | 300            | 1,200      |
+| Project export  | 2          | 5              | 10         |
+| Metrics scrape  | 2          | 10             | 30         |
+
+Each window starts at a client's first request in it and resets when it ends. If Redis is unavailable, the API allows requests instead of refusing them.
+
+Scheduled backups of your own projects are fine. A well-behaved job:
+
+- Uses a read-only API key for the project.
+- Runs one full export of a project a day at most, and otherwise calls `GET /projects/:slug/export` with `since` set to the last cursor and `If-None-Match` set to the last ETag, running a full export only after a `410`.
+- Downloads only the image ids missing from its last backup.
+- Waits for `Retry-After` after a `429`, and backs off exponentially after a `5xx`.
+
+A project with thousands of entities and images fits these limits: the data is one request, and each new image is one request. There is no separate bandwidth quota. Operators are alerted when one client is refused repeatedly, downloads an unusually large number of image bytes in an hour, or requests many exports in a day.
 
 ---
 
@@ -1249,22 +1292,35 @@ Requests are rate limited per credential (hash of the bearer token) rather than 
 
 ### Optional Environment Variables
 
-| Variable                          | Default                  | Description                                                                                   |
-| --------------------------------- | ------------------------ | --------------------------------------------------------------------------------------------- |
-| `JWT_ACCESS_TTL`                  | `2h`                     | JWT expiration                                                                                |
-| `TOKEN_ROTATION_MINUTES`          | `100`                    | Token rotation interval                                                                       |
-| `SESSION_TTL_DAYS`                | `60`                     | Session TTL                                                                                   |
-| `REDIS_URL`                       | `redis://localhost:6379` | Redis connection                                                                              |
-| `COOKIE_DOMAIN`                   | -                        | Cookie domain scope                                                                           |
-| `PUBLIC_API_URL`                  | `http://localhost:3021`  | Public API origin; OAuth issuer and base of every MCP URL. Must be exactly what clients paste |
-| `WEB_URL`                         | `CORS_ORIGIN`            | Web app origin (consent page, post-login redirect)                                            |
-| `OAUTH_ACCESS_TOKEN_TTL_SECONDS`  | `3600`                   | MCP OAuth access token lifetime                                                               |
-| `OAUTH_REFRESH_TOKEN_TTL_SECONDS` | `7776000`                | MCP OAuth refresh token lifetime (90 days)                                                    |
-| `OAUTH_ALLOWED_REDIRECT_URIS`     | -                        | Extra redirect URIs accepted for any client (comma separated)                                 |
-| `BILLING_ENABLED`                 | `false`                  | Enforce plan features/limits. Off = every account has everything                              |
-| `R2_KEY_PREFIX`                   | (empty)                  | Folder for new image objects, e.g. `dev/` to keep development uploads apart                   |
-| `DATABASE_POOL_SIZE`              | `10`                     | Postgres connections per API process; all processes together must fit `max_connections`       |
-| `DATABASE_LOCK_TIMEOUT_MS`        | `10000`                  | How long a request waits for a lock held by other work before it gets a retryable 409         |
+| Variable                                     | Default                  | Description                                                                                                                               |
+| -------------------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `JWT_ACCESS_TTL`                             | `2h`                     | JWT expiration                                                                                                                            |
+| `TOKEN_ROTATION_MINUTES`                     | `100`                    | Token rotation interval                                                                                                                   |
+| `SESSION_TTL_DAYS`                           | `60`                     | Session TTL                                                                                                                               |
+| `REDIS_URL`                                  | `redis://localhost:6379` | Redis connection                                                                                                                          |
+| `COOKIE_DOMAIN`                              | -                        | Cookie domain scope                                                                                                                       |
+| `PUBLIC_API_URL`                             | `http://localhost:3021`  | Public API origin; OAuth issuer and base of every MCP URL. Must be exactly what clients paste                                             |
+| `WEB_URL`                                    | `CORS_ORIGIN`            | Web app origin (consent page, post-login redirect)                                                                                        |
+| `OAUTH_ACCESS_TOKEN_TTL_SECONDS`             | `3600`                   | MCP OAuth access token lifetime                                                                                                           |
+| `OAUTH_REFRESH_TOKEN_TTL_SECONDS`            | `7776000`                | MCP OAuth refresh token lifetime (90 days)                                                                                                |
+| `OAUTH_ALLOWED_REDIRECT_URIS`                | -                        | Extra redirect URIs accepted for any client (comma separated)                                                                             |
+| `BILLING_ENABLED`                            | `false`                  | Enforce plan features/limits. Off = every account has everything                                                                          |
+| `R2_KEY_PREFIX`                              | (empty)                  | Folder for new image objects, e.g. `dev/` to keep development uploads apart                                                               |
+| `DATABASE_POOL_SIZE`                         | `10`                     | Postgres connections per API process; all processes together must fit `max_connections`                                                   |
+| `DATABASE_LOCK_TIMEOUT_MS`                   | `10000`                  | How long a request waits for a lock held by other work before it gets a retryable 409                                                     |
+| `TRUST_PROXY`                                | -                        | Proxies whose forwarding headers name the client: `loopback` (the default), `cloudflare`, IP addresses, or CIDR ranges. See DEPLOYMENT.md |
+| `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_API_TOKEN` | -                        | Zone and API token (Cache Purge permission) used to purge images from Cloudflare's cache; purges are skipped without them                 |
+| `BULLMQ_PREFIX`                              | `bull`                   | Optional prefix of the job queue keys in Redis, to separate several Loreum instances on one Redis server                                  |
+| `IMAGE_LINK_TTL_SECONDS`                     | `3600`                   | How long the signed image links in a project export work, from 60 seconds to 7 days                                                       |
+| `EXPORT_CURSOR_SECRET`                       | -                        | Key that signs project export cursors. Required in production                                                                             |
+| `METRICS_TOKEN`                              | -                        | Bearer token for `GET /v1/metrics` (Prometheus). The endpoint is off without it                                                           |
+| `ALERT_WEBHOOK_URL`                          | -                        | Slack- or Discord-compatible webhook that receives alerts                                                                                 |
+| `ALERT_EMAIL_TO`                             | -                        | Comma-separated addresses that receive operator alerts by email                                                                           |
+| `RESEND_API_KEY`                             | -                        | Resend API key for outbound email; without it emails are logged, not sent                                                                 |
+| `MAIL_FROM`                                  | -                        | Sender for outbound email; required with `RESEND_API_KEY`, as is `ALERT_EMAIL_TO`                                                         |
+| `ABUSE_THROTTLED_PER_5_MIN`                  | `100`                    | Refused requests from one client in 5 minutes that raise an alert                                                                         |
+| `ABUSE_IMAGE_GIB_PER_HOUR`                   | `5`                      | GiB of images sent to one client in an hour that raise an alert                                                                           |
+| `ABUSE_EXPORTS_PER_DAY`                      | `50`                     | Exports requested by one client in a day that raise an alert                                                                              |
 
 ---
 

@@ -237,8 +237,9 @@ const phases: RoadmapPhase[] = [
       },
       {
         title: "Export",
-        description: "JSON and Markdown export for backup and portability",
-        status: "planned",
+        description:
+          "Full and incremental JSON export through the API for backups, with download links for every image; Markdown export and a download button are planned",
+        status: "in-progress",
       },
       {
         title: "Full-text search",
@@ -460,6 +461,12 @@ const phases: RoadmapPhase[] = [
     name: "Platform",
     description: "Desktop support, webhooks, and an ecosystem.",
     items: [
+      {
+        title: "Usage limits and monitoring",
+        description:
+          "Rate limits shared across servers, request metrics, and alerts when one client floods the API",
+        status: "done",
+      },
       {
         title: "Offline desktop app",
         description: "Work without internet and sync when you reconnect",

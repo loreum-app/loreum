@@ -46,8 +46,9 @@ export class PrismaService
       // as long as the batch runs, and enough of them would starve the pool.
       lock_timeout: positiveIntegerFromEnv("DATABASE_LOCK_TIMEOUT_MS", 10_000),
     });
-    // `sequence` is a BigInt only used for ordering; JSON can't encode it.
-    super({ adapter, omit: { ledgerEntry: { sequence: true } } });
+    // `sequence` and `xactId` are BigInts used only for ordering and export
+    // cursors; JSON cannot encode them.
+    super({ adapter, omit: { ledgerEntry: { sequence: true, xactId: true } } });
 
     // Routes queries to the shared transaction while one is active. Methods
     // are bound to the real client, whose internals don't work on a proxy.

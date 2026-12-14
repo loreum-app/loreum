@@ -55,6 +55,37 @@ DATABASE_LOCK_TIMEOUT_MS=10000
 # Optional. The same random value as the web app's. With it, the API asks
 # the web app at WEB_URL to refresh a world's wiki pages after each change.
 WIKI_REVALIDATE_SECRET=
+# Optional. Proxies whose forwarding headers name the client: loopback,
+# cloudflare, IP addresses, or CIDR ranges, comma-separated. Defaults to
+# loopback. See "Client IPs" below.
+TRUST_PROXY=loopback,cloudflare
+# Optional. Turns on GET /v1/metrics for Prometheus; sent as a Bearer token.
+# Required in production. Signs project export cursors so clients cannot
+# forge them; a random string of 32 or more characters.
+EXPORT_CURSOR_SECRET=
+# Optional. Prefix of every job queue key in Redis; "bull" (BullMQ's own
+# default) when unset. Only needed to separate several Loreum instances
+# (staging, review) that share one Redis server: give each its own.
+BULLMQ_PREFIX=
+# Optional. How long a project export's signed image links work, in seconds
+# (60 to 604800); 3600 by default.
+IMAGE_LINK_TTL_SECONDS=
+# Optional. Cloudflare zone id and an API token with the Zone > Cache Purge
+# permission, so the API can remove images from the edge cache when they stop
+# being public. Without them, purges are skipped and logged.
+CLOUDFLARE_ZONE_ID=
+CLOUDFLARE_API_TOKEN=
+METRICS_TOKEN=
+# Optional. Slack- or Discord-compatible URL that receives abuse alerts.
+ALERT_WEBHOOK_URL=
+# Optional. Email through Resend's API (https://resend.com). Without
+# RESEND_API_KEY the API logs each email instead of sending it. With the key,
+# MAIL_FROM (on a domain verified in Resend) and ALERT_EMAIL_TO (the
+# comma-separated addresses that receive operator alerts) are required, and
+# the API refuses to start without them.
+RESEND_API_KEY=
+MAIL_FROM=Loreum alerts <alerts@example.com>
+ALERT_EMAIL_TO=ops@example.com
 ```
 
 `DATABASE_POOL_SIZE` times the number of API processes, plus room for
@@ -134,6 +165,20 @@ are manual.
   `scene_settings` and `scene_arcs` for a scene's locations and plotlines
   besides the main ones. Existing scenes keep their main location and
   plotline and have no others. No backfill.
+- **Unreleased:** Two migrations. `20261215000700_ledger_transaction_ids`
+  adds a nullable column and an index to `ledger_entries`; existing rows
+  stay null and the table is not rewritten, so no backfill is needed. Run
+  `pnpm install`: the API has new dependencies. Rate limits now keep their counters in Redis, which
+  the API already needs for its job queue. Set `TRUST_PROXY` before relying
+  on per-IP limits (see "Client IPs"); the API refuses to start with the
+  old forms `true` or a hop count. Set `EXPORT_CURSOR_SECRET` (any random
+  string of 32 or more characters): the API refuses to start in production
+  without it. `METRICS_TOKEN`
+  and `ALERT_WEBHOOK_URL` are optional, as are `RESEND_API_KEY`,
+  `MAIL_FROM`, and `ALERT_EMAIL_TO` for email alerts. This is the first
+  release that sends email: migration `20261215000800_outbound_emails` adds
+  the table that records each attempt.
+
 - **0.9.0:** This note covers every 0.9.0 migration. The relationship
   migrations move organization members into relationships and drop the old
   table, the theme migration adds the project theme, and the last migration
@@ -376,6 +421,130 @@ Production deployment is handled by a separate private repository that:
 4. Runs database migrations
 
 This separation keeps deployment secrets and infrastructure config out of the open source codebase.
+
+## Rate limits, metrics, and alerts
+
+Limits are listed in [API_REFERENCE.md](API_REFERENCE.md#rate-limits-and-fair-use).
+Their counters live in Redis, so several API processes share them. Limits
+fail open: while Redis is down the API allows requests, counts every bearer
+token against its sender's IP, does not apply the one-full-export-a-day limit,
+and logs the failure once a minute. Commands
+are never queued while the connection is down, so an outage adds no delay to
+requests. At startup the API waits up to five seconds for Redis.
+
+**Client IPs.** The API takes a request's client address from the
+connection, then walks back through the proxies listed in `TRUST_PROXY`:
+each trusted proxy's last `X-Forwarded-For` entry is the address it received
+the request from. When the walk reaches a Cloudflare edge address and
+`cloudflare` is listed, the client is the address in `CF-Connecting-IP`.
+Forwarding headers from any other sender are ignored, so a client cannot
+choose its own address.
+
+Choose the value from the path a request takes:
+
+- Cloudflare, then a reverse proxy on the same host: `loopback,cloudflare`.
+  The proxy must append to `X-Forwarded-For` (nginx:
+  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`) and pass
+  `CF-Connecting-IP` through.
+- A reverse proxy on the same host, no Cloudflare: `loopback` (the default).
+- A proxy on another host: its address or subnet, such as `10.0.0.5`.
+
+The Cloudflare ranges are compiled into the API from
+<https://www.cloudflare.com/ips/>; update `CLOUDFLARE_RANGES` in
+`apps/api/src/common/client-ip.ts` when Cloudflare announces a change. With `cloudflare` listed, each process fetches the published lists in the
+background at startup and logs a warning if they differ from the compiled
+ones; it never delays startup or changes which ranges are trusted. If the
+origin can be reached without Cloudflare, a client that connects to it
+directly is counted by its own address, which is correct, but it skips
+Cloudflare's own protections; restrict the origin's firewall to Cloudflare's
+ranges or use Cloudflare Tunnel. Failed and slow requests are logged with
+`ip=`; check that it shows client addresses, not the proxy's. Requests with a
+valid credential are counted per credential and are not affected. To decide which
+bucket a bearer token belongs in, the API checks its hash against a set of
+live API key and OAuth access token hashes kept in Redis
+(`credentials:live`), so made-up tokens cost no database query and count
+against the sender's IP. Issuing and revoking a credential updates the set
+immediately. Every five minutes, one API process
+rebuilds the set from the database, which picks up changes the set missed,
+such as writes made while Redis was down. Deleting a project removes its
+credentials from the set at once. The set only
+chooses the bucket; the route's auth check still verifies every token.
+
+**Metrics.** Set `METRICS_TOKEN` to turn on `GET /v1/metrics`, which
+Prometheus can scrape with `authorization: { credentials: <token> }`.
+Series: `loreum_http_requests_total` and
+`loreum_http_request_duration_seconds` by method, route pattern, and
+status; `loreum_http_throttled_total` by route and whether the client was a
+credential or an IP; `loreum_image_bytes_served_total`;
+`loreum_project_exports_total`; `loreum_redis_up` (1 while the process is
+connected to Redis); `loreum_rate_limit_storage_failures_total` (rate limit
+checks that could not reach Redis and allowed the request); and Node process
+metrics. Which client is
+responsible appears in the alerts and logs, not in labels. Counters belong to
+one API process, so scrape each process.
+
+**Alerts.** The API counts, per credential or IP and across processes,
+refused requests (5 minutes), image bytes sent (1 hour), and exports (1 day).
+The first time a client reaches a limit in a window, a message such as
+"Possible abuse: bearer:1a2b3c4d... was refused by the rate limiter
+repeatedly" is logged, emailed to `ALERT_EMAIL_TO` when it is set (see
+"Email" below), and posted
+to `ALERT_WEBHOOK_URL` when that is set, as JSON with `text` (Slack) and
+`content` (Discord). The credential is shortened so the message cannot be
+used to look it up, and messages never contain tokens or passwords. When an
+API process loses Redis for 30 seconds it sends one alert that rate limits
+are off, and another when Redis is back; each process alerts for itself.
+
+Each process sends one alert per subject (a kind of abuse and a client, or a
+Redis outage) an hour, and at most ten alerts an hour in all. Alerts held
+back are listed in one summary at the end of the hour, so a sustained attack
+sends a few messages, not one per window. A Redis outage that ends and starts
+again is a new alert even within the hour. Limits are
+`ABUSE_THROTTLED_PER_5_MIN`, `ABUSE_IMAGE_GIB_PER_HOUR`, and
+`ABUSE_EXPORTS_PER_DAY`.
+
+**Email.** Operator alerts are the first email the API sends. It sends
+through Resend's API, as plain text, and records every attempt in the
+`outbound_emails` table (kind, recipient count, subject, outcome) without
+its body. An abuse alert is queued: the request that crossed a limit only
+adds a `send-email` job to the `notifications` queue, and the queue's worker,
+which runs inside each API process, sends it. A failed send is tried again 5
+minutes, 20 minutes, 1 hour, 2 hours, and 4 hours after the first try; a job
+that fails every try stays in the queue's failed set for 30 days (up to 10,000 per queue; an alert goes out when a queue holds 1,000), its last error is
+logged, and `loreum_queue_failed_jobs` in `/v1/metrics` counts it. The Redis
+outage alert cannot use a queue kept in Redis, so the API process sends it
+directly, in the background, with a 10-second timeout. At most 24 alert
+emails go out per UTC day across all processes; alerts past that are
+recorded as held back and listed in a digest, sent hourly once the day's
+limit allows. Without `RESEND_API_KEY` each email is written to the log
+instead.
+
+## Cloudflare edge caching of images
+
+Public image responses (`GET /v1/images/:id` of public and unlisted worlds,
+and published profile avatars) say `s-maxage=86400`, so Cloudflare may keep
+them for a day; private ones say `private` with `Vary: Cookie,
+Authorization`, which Cloudflare never caches. When an image stops being
+public, the API queues a purge of every URL it is served at (the original and
+each `?w=` width) through Cloudflare's purge API: a world going from public or
+unlisted to private, a public world deleted, an image removed from a public
+world's gallery, an image deleted by the nightly sweep, and an avatar
+unpublished or replaced. Purges run on the maintenance queue's retry ladder;
+one that fails every try stays in the failed set and is counted in
+`loreum_queue_failed_jobs`.
+
+Dashboard steps (once, at deploy):
+
+1. Set `CLOUDFLARE_ZONE_ID` and `CLOUDFLARE_API_TOKEN` (a token limited to
+   Zone > Cache Purge on the API's zone), and restart.
+2. Add a Cache Rule for the API's hostname matching URI path starts with
+   `/v1/images/`: eligible for cache, edge TTL "Use cache-control header if
+   present", browser TTL "Respect origin", and a cache key that includes the
+   query string (the `w` width). Do not use "Ignore cache-control header" or
+   "Cache everything" with an override: the `private` answers must stay out of
+   the cache.
+3. Check: request a public image twice and look for `cf-cache-status: HIT`;
+   request a private project's image and look for `DYNAMIC` or `BYPASS`.
 
 ## Cloudflare and hosted AI clients
 

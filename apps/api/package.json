@@ -25,6 +25,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1180.0",
+    "@aws-sdk/s3-request-presigner": "3.1180.0",
     "@loreum/references": "workspace:*",
     "@loreum/types": "workspace:*",
     "@modelcontextprotocol/node": "2.0.0",
@@ -42,6 +43,7 @@
     "@nestjs/throttler": "^6.5.0",
     "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "^7.10.0",
+    "@prometheus-io/client": "^0.16.1",
     "bullmq": "^6.3.4",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",

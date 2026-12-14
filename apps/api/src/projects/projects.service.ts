@@ -14,6 +14,12 @@ import { UpdateProjectDto } from "./dto/update-project.dto";
 import { PLAIN_PROJECT_SETTINGS } from "./plain-settings";
 import { UpdateWorldCreditDto } from "./dto/update-world-credit.dto";
 import { generateUniqueProjectSlug } from "../common/utils/slug";
+import { LiveCredentials } from "../throttle/live-credentials";
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import {
+  PURGE_IMAGE_CACHE_EVENT,
+  PurgeImageCache,
+} from "../images/edge-cache-purger";
 import {
   ImagesService,
   lockProjectImageObjectKeys,
@@ -101,6 +107,8 @@ export class ProjectsService {
     private auditLedger: AuditLedgerService,
     private images: ImagesService,
     private wikiRevalidation: WikiRevalidationService,
+    private liveCredentials: LiveCredentials,
+    private events: EventEmitter2,
   ) {}
 
   async create(userId: string, dto: CreateProjectDto, audit?: AuditContext) {
@@ -312,6 +320,8 @@ export class ProjectsService {
       },
     );
     refreshFormerWikiPages();
+    // A change to private is announced by the ledger after commit (see
+    // AuditLedgerService), which also covers undo.
     return updated;
   }
 
@@ -319,20 +329,49 @@ export class ProjectsService {
    * Deletes the project and every row it owns, then its uploaded image files
    * and their resized variants. Project deletion is not recorded in the
    * ledger and cannot be undone, so nothing can refer to those files
-   * afterwards.
+   * afterwards. The project's API keys and OAuth tokens are deleted with it
+   * and leave the set of live credentials.
    */
   async delete(slug: string, userId: string) {
     const project = await this.findBySlug(slug, userId);
 
-    const objectKeys = await this.prisma.$transaction(async (tx) => {
-      const keys = await lockProjectImageObjectKeys(tx, project.id);
-      await tx.project.delete({ where: { id: project.id } });
-      return keys;
-    });
+    const { objectKeys, credentialHashes, imageIds } =
+      await this.prisma.$transaction(async (tx) => {
+        const keys = await lockProjectImageObjectKeys(tx, project.id);
+        // A public or unlisted world's images may be cached at the edge.
+        const images =
+          project.visibility === "PRIVATE"
+            ? []
+            : await tx.image.findMany({
+                where: { projectId: project.id },
+                select: { id: true },
+              });
+        const apiKeys = await tx.apiKey.findMany({
+          where: { projectId: project.id },
+          select: { keyHash: true },
+        });
+        const tokens = await tx.oAuthAccessToken.findMany({
+          where: { connection: { projectId: project.id } },
+          select: { tokenHash: true },
+        });
+        await tx.project.delete({ where: { id: project.id } });
+        return {
+          objectKeys: keys,
+          credentialHashes: [
+            ...apiKeys.map((k) => k.keyHash),
+            ...tokens.map((t) => t.tokenHash),
+          ],
+          imageIds: images.map((image) => image.id),
+        };
+      });
+    await this.liveCredentials.remove(credentialHashes);
     if (project.visibility !== "PRIVATE") {
       void this.wikiRevalidation.worldChanged(project.slug);
     }
     await this.images.deleteObjects(objectKeys);
+    this.events.emit(PURGE_IMAGE_CACHE_EVENT, {
+      imageIds,
+    } satisfies PurgeImageCache);
   }
 
   async saveTimelineConfig(

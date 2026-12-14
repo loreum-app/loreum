@@ -1,6 +1,5 @@
 import { Module } from "@nestjs/common";
 import { EventEmitterModule } from "@nestjs/event-emitter";
-import { ThrottlerModule } from "@nestjs/throttler";
 import { APP_GUARD } from "@nestjs/core";
 import { AppConfigModule } from "./config/config.module";
 import { PrismaModule } from "./prisma/prisma.module";
@@ -10,7 +9,11 @@ import { OAuthModule } from "./oauth/oauth.module";
 import { BillingModule } from "./billing/billing.module";
 import { SearchModule } from "./search/search.module";
 import { AppThrottlerGuard } from "./common/guards/app-throttler.guard";
+import { SharedRedisModule } from "./redis/shared-redis";
+import { ThrottleModule } from "./throttle/throttle.module";
+import { ObservabilityModule } from "./observability/observability.module";
 import { QueueModule } from "./queue/queue.module";
+import { MailModule } from "./mail/mail.module";
 import { ProjectsModule } from "./projects/projects.module";
 import { ProfilesModule } from "./profiles/profiles.module";
 import { EntityTypesModule } from "./entity-types/entity-types.module";
@@ -38,13 +41,10 @@ import { AppController } from "./app.controller";
     PrismaModule,
     WikiRevalidationModule,
     EventEmitterModule.forRoot(),
-    ThrottlerModule.forRoot({
-      throttlers: [
-        { name: "short", ttl: 1000, limit: 10 }, // 10 req/sec
-        { name: "medium", ttl: 10000, limit: 50 }, // 50 req/10s
-        { name: "long", ttl: 60000, limit: 200 }, // 200 req/min
-      ],
-    }),
+    SharedRedisModule,
+    ThrottleModule,
+    MailModule,
+    ObservabilityModule,
 
     // Auth + plans
     AuthModule,

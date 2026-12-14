@@ -73,6 +73,7 @@ import {
   Tx,
   viewOf,
 } from "./record-snapshot";
+import { EventEmitter2 } from "@nestjs/event-emitter";
 
 export type LedgerChange = "CREATE" | "UPDATE" | "DELETE";
 
@@ -105,6 +106,12 @@ export interface LedgerRecordInput {
  */
 export interface LedgerWriter {
   readonly enabled: boolean;
+  /**
+   * Marks a project's own row as changed in this transaction, so its
+   * visibility is compared before commit (see projectsMadePrivate). record
+   * calls it for Project entries; undo calls it when it reverses one.
+   */
+  projectChanged(projectId: string): void;
   /**
    * Locks the record until the transaction ends, then snapshots it. Call it
    * before reading anything the write depends on, so a concurrent undo of the
@@ -199,6 +206,7 @@ export class AuditLedgerService {
     private prisma: PrismaService,
     private entitlements: EntitlementsService,
     private wikiRevalidation: WikiRevalidationService,
+    private events: EventEmitter2,
   ) {}
 
   /**
@@ -225,11 +233,17 @@ export class AuditLedgerService {
 
     return this.retryConflicts(async () => {
       const touchedProjects = new Set<string>();
-      const result = await this.prisma.$transaction(
-        (tx) => work(tx, this.writer(tx, audit, touchedProjects, null)),
-        TRANSACTION_OPTIONS,
-      );
-      this.afterCommit(touchedProjects);
+      const changedProjects = new Set<string>();
+      let madePrivate: string[] = [];
+      const result = await this.prisma.$transaction(async (tx) => {
+        const done = await work(
+          tx,
+          this.writer(tx, audit, touchedProjects, changedProjects, null),
+        );
+        madePrivate = await projectsMadePrivate(tx, changedProjects);
+        return done;
+      }, TRANSACTION_OPTIONS);
+      this.afterCommit(touchedProjects, madePrivate);
       return result;
     });
   }
@@ -285,6 +299,8 @@ export class AuditLedgerService {
     const deadline = Date.now() + this.batchLockWaitMs;
     for (let attempt = 0; ; attempt++) {
       const touchedProjects = new Set<string>();
+      const changedProjects = new Set<string>();
+      let madePrivate: string[] = [];
       const operation: BatchOperation = {
         id: undefined,
         renameLocked: lockRenames,
@@ -295,12 +311,19 @@ export class AuditLedgerService {
           if (lockRenames && !(await tryLockRenames(tx, projectId))) {
             throw new RenameLockBusy();
           }
-          const ledger = this.writer(tx, audit, touchedProjects, operation);
+          const ledger = this.writer(
+            tx,
+            audit,
+            touchedProjects,
+            changedProjects,
+            operation,
+          );
           const done = await this.batches.run({ tx, ledger }, work);
           await this.assertFitsHistory(tx, projectId, operation.entries);
+          madePrivate = await projectsMadePrivate(tx, changedProjects);
           return done;
         }, BATCH_TRANSACTION_OPTIONS);
-        this.afterCommit(touchedProjects);
+        this.afterCommit(touchedProjects, madePrivate);
         return { result, historyEntryId: operation.id ?? null };
       } catch (err) {
         if (!(err instanceof RenameLockBusy)) throw err;
@@ -314,6 +337,21 @@ export class AuditLedgerService {
         const pause = Math.min(BATCH_LOCK_RETRY_MAX_MS, 50 * 2 ** attempt);
         await sleep(Math.min(left, pause * (0.5 + Math.random() / 2)));
       }
+    }
+  }
+
+  /**
+   * Tells listeners, after the transaction committed, that projects went
+   * from public or unlisted to private, so images cached as public can be
+   * purged. Every write that changes a project's visibility, an edit, an
+   * undo, or a batch, goes through transact or batch, so this is the one
+   * place it is checked.
+   */
+  private announcePrivate(projectIds: string[]) {
+    for (const projectId of projectIds) {
+      this.events.emit(PROJECT_MADE_PRIVATE_EVENT, {
+        projectId,
+      } satisfies ProjectMadePrivate);
     }
   }
 
@@ -366,6 +404,7 @@ export class AuditLedgerService {
     tx: Tx,
     audit: AuditContext | undefined,
     touchedProjects: Set<string>,
+    changedProjects: Set<string>,
     batch: BatchOperation | null,
   ): LedgerWriter {
     // Names of records locked for update, so a write that renames one can
@@ -378,6 +417,9 @@ export class AuditLedgerService {
 
     const ledger: LedgerWriter = {
       enabled: audit !== undefined,
+      projectChanged: (projectId) => {
+        changedProjects.add(projectId);
+      },
       capture: async (projectId, model, targetId, purpose, options) => {
         const ref = { projectId, model, targetId };
         const newName = isRenameableModel(model) ? options?.newName : undefined;
@@ -433,6 +475,7 @@ export class AuditLedgerService {
           );
           recordedEntries.set(`${input.model}:${input.targetId}`, id);
           touchedProjects.add(input.projectId);
+          if (input.model === "Project") changedProjects.add(input.projectId);
           if (batch) batch.entries += 1;
           const opens = batch
             ? batch.id === undefined
@@ -741,7 +784,7 @@ export class AuditLedgerService {
     actor: AuditContext,
   ) {
     const retained = await this.retainedFilter(projectId);
-    return this.transact(actor, async (tx) => {
+    return this.transact(actor, async (tx, ledger) => {
       const found = await tx.ledgerEntry.findFirst({
         where: {
           id: entryId,
@@ -812,6 +855,9 @@ export class AuditLedgerService {
       }
 
       await lockRestoredMemberships(tx, projectId, [...group, entry]);
+      if ([entry, ...group].some((e) => e.targetModel === "Project")) {
+        ledger.projectChanged(projectId);
+      }
       for (const member of group) await reverseEntry(tx, member, actor);
       return reverseEntry(tx, entry, actor);
     });
@@ -883,11 +929,12 @@ export class AuditLedgerService {
   }
 
   /** Follow-up work for the projects a committed transaction changed. */
-  private afterCommit(touchedProjects: Set<string>) {
+  private afterCommit(touchedProjects: Set<string>, madePrivate: string[]) {
     for (const projectId of touchedProjects) {
       this.schedulePrune(projectId);
       this.wikiRevalidation.projectChanged(projectId);
     }
+    this.announcePrivate(madePrivate);
   }
 
   private schedulePrune(projectId: string) {
@@ -946,6 +993,49 @@ export class AuditLedgerService {
     }
     return pruned;
   }
+}
+
+/** Emitted after commit when a project goes from public or unlisted to private. */
+export const PROJECT_MADE_PRIVATE_EVENT = "project.made-private";
+export interface ProjectMadePrivate {
+  projectId: string;
+}
+
+/**
+ * Projects this transaction moved from public or unlisted to private, read
+ * just before it commits. Its own Project history entries (found by the
+ * transaction id each entry records) hold each project's view before the
+ * first of them; the row holds the visibility it is about to commit.
+ */
+async function projectsMadePrivate(
+  tx: Tx,
+  changedProjects: Set<string>,
+): Promise<string[]> {
+  if (changedProjects.size === 0) return [];
+  // Filtered by project first, so the (projectId, xactId) index serves it.
+  const entries = await tx.$queryRaw<
+    { targetId: string; beforeData: unknown }[]
+  >`SELECT "targetId", "beforeData" FROM ledger_entries
+     WHERE "projectId" = ANY(${[...changedProjects]})
+       AND "xactId" = pg_current_xact_id()::text::bigint
+       AND "targetModel" = 'Project'
+     ORDER BY sequence`;
+  const before = new Map<string, unknown>();
+  for (const { targetId, beforeData } of entries) {
+    if (before.has(targetId)) continue;
+    const view = beforeData as { visibility?: unknown } | null;
+    before.set(targetId, view?.visibility);
+  }
+  const madePrivate: string[] = [];
+  for (const [projectId, visibility] of before) {
+    if (visibility === undefined || visibility === "PRIVATE") continue;
+    const now = await tx.project.findUnique({
+      where: { id: projectId },
+      select: { visibility: true },
+    });
+    if (now?.visibility === "PRIVATE") madePrivate.push(projectId);
+  }
+  return madePrivate;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;

@@ -18,4 +18,9 @@ export class InMemoryImageStorage implements ImageStorage {
   async delete(key: string): Promise<void> {
     this.objects.delete(key);
   }
+
+  /** Shaped like an R2 presigned link, so tests can read the key and expiry. */
+  async signedGetUrl(key: string, expiresInSeconds: number): Promise<string> {
+    return `https://storage.test/${key}?X-Amz-Expires=${expiresInSeconds}&X-Amz-Signature=test`;
+  }
 }

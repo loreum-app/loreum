@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { isProxyTrustEntry } from "../common/client-ip";
 import { R2Settings, r2SettingsFromEnv } from "../images/image-storage";
 
 @Injectable()
@@ -49,6 +50,18 @@ export class AppConfig {
    */
   imageUrl(imageId: string): string {
     return `${this.publicUrl}/v1/images/${imageId}`;
+  }
+
+  /**
+   * Cloudflare zone and API token for purging cached image responses; null
+   * when either is unset, and purges are then skipped.
+   */
+  get cloudflarePurge(): { zoneId: string; apiToken: string } | null {
+    const zoneId = this.configService.get<string>("CLOUDFLARE_ZONE_ID")?.trim();
+    const apiToken = this.configService
+      .get<string>("CLOUDFLARE_API_TOKEN")
+      ?.trim();
+    return zoneId && apiToken ? { zoneId, apiToken } : null;
   }
 
   /** Cloudflare R2 settings; throws naming any missing variable. */
@@ -147,6 +160,51 @@ export class AppConfig {
     };
   }
 
+  /**
+   * Key for signing project export cursors, so a client cannot write its own
+   * cursor. Required in production; development and tests use a fixed key.
+   */
+  get exportCursorSecret(): string {
+    const secret = this.configService.get<string>("EXPORT_CURSOR_SECRET");
+    if (secret) return secret;
+    if (this.isProduction) {
+      throw new Error("EXPORT_CURSOR_SECRET must be set in production.");
+    }
+    return "loreum-development-export-cursor-key";
+  }
+
+  /**
+   * How long the signed image links in a project export work, in seconds:
+   * long enough to download a large first backup. IMAGE_LINK_TTL_SECONDS,
+   * from 60 to 7 days (R2's limit); 1 hour by default.
+   */
+  get imageLinkTtlSeconds(): number {
+    const value = parseInt(
+      this.configService.get<string>("IMAGE_LINK_TTL_SECONDS") ?? "",
+      10,
+    );
+    return Number.isFinite(value) && value >= 60 && value <= 7 * 24 * 3600
+      ? value
+      : 3600;
+  }
+
+  /**
+   * Prefix of every BullMQ key (BULLMQ_PREFIX). The default is BullMQ's own,
+   * "bull", so existing queues keep their keys. Loreum processes that share a
+   * Redis server keep separate queues only with different prefixes: a test
+   * run or a review API must not run another process's jobs.
+   */
+  get queuePrefix(): string {
+    const prefix = this.configService.get<string>("BULLMQ_PREFIX")?.trim();
+    if (!prefix) return "bull";
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(prefix)) {
+      throw new Error(
+        "BULLMQ_PREFIX may hold only letters, digits, hyphens, and underscores.",
+      );
+    }
+    return prefix;
+  }
+
   get jwt() {
     return {
       secret: this.configService.getOrThrow<string>("JWT_SECRET"),
@@ -197,6 +255,77 @@ export class AppConfig {
   get redis() {
     return {
       url: this.configService.get("REDIS_URL") ?? "redis://localhost:6379",
+    };
+  }
+
+  /**
+   * The proxies whose forwarding headers decide a request's client address
+   * (see common/client-ip.ts): a comma-separated list of "loopback",
+   * "cloudflare" (Cloudflare's published edge ranges), IP addresses, and CIDR
+   * ranges. Defaults to "loopback". An unknown entry stops startup, since a
+   * typo would silently put every client in one rate-limit bucket.
+   */
+  get trustedProxies(): string[] {
+    const raw = this.configService.get<string>("TRUST_PROXY")?.trim();
+    const entries = (raw || "loopback")
+      .split(",")
+      .map((entry) => entry.trim().toLowerCase())
+      .filter(Boolean);
+    const invalid = entries.filter((entry) => !isProxyTrustEntry(entry));
+    if (invalid.length) {
+      throw new Error(
+        `TRUST_PROXY has ${invalid.map((e) => `"${e}"`).join(", ")}; use loopback, cloudflare, IP addresses, or CIDR ranges, separated by commas.`,
+      );
+    }
+    return entries;
+  }
+
+  get observability() {
+    const int = (name: string, fallback: number) => {
+      const value = parseInt(this.configService.get(name) ?? "", 10);
+      return Number.isFinite(value) && value > 0 ? value : fallback;
+    };
+    return {
+      /** Bearer token for GET /v1/metrics; the endpoint is off without it. */
+      metricsToken: this.configService.get<string>("METRICS_TOKEN") || null,
+      /** Where alerts are posted, alongside or instead of email. */
+      alertWebhookUrl:
+        this.configService.get<string>("ALERT_WEBHOOK_URL") || null,
+      abuse: {
+        /** Rate-limit refusals for one client within 5 minutes. */
+        throttledPerFiveMinutes: int("ABUSE_THROTTLED_PER_5_MIN", 100),
+        /** Image bytes served to one client within an hour. */
+        imageBytesPerHour: int("ABUSE_IMAGE_GIB_PER_HOUR", 5) * 1024 ** 3,
+        /** Project exports requested by one client within a day. */
+        exportsPerDay: int("ABUSE_EXPORTS_PER_DAY", 50),
+      },
+    };
+  }
+
+  /**
+   * Outbound email through Resend's API (see OutboundMail). Without
+   * RESEND_API_KEY nothing is sent and each email is logged instead.
+   */
+  get mail() {
+    const get = (name: string) =>
+      this.configService.get<string>(name)?.trim() || null;
+    const apiKey = get("RESEND_API_KEY");
+    const from = get("MAIL_FROM");
+    const alertTo = (get("ALERT_EMAIL_TO") ?? "")
+      .split(",")
+      .map((address) => address.trim())
+      .filter(Boolean);
+    if (apiKey && (!from || alertTo.length === 0)) {
+      throw new Error(
+        "MAIL_FROM and ALERT_EMAIL_TO must be set when RESEND_API_KEY is.",
+      );
+    }
+    return {
+      apiKey,
+      from: from ?? "",
+      baseUrl: "https://api.resend.com",
+      /** Addresses that receive operator alerts; none turns alert email off. */
+      alertTo,
     };
   }
 

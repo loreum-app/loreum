@@ -8,15 +8,25 @@ import {
   Body,
   Param,
   Query,
+  Req,
+  Res,
   UseGuards,
   HttpCode,
   HttpStatus,
 } from "@nestjs/common";
 import { ApiTags, ApiOperation, ApiCookieAuth } from "@nestjs/swagger";
+import { Throttle } from "@nestjs/throttler";
+import type { Request, Response } from "express";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
+import { ReadRoute } from "../auth/decorators/read-route.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
 import { ProjectsService } from "./projects.service";
+import { ProjectExportService } from "./project-export.service";
+import { AbuseMonitor } from "../observability/abuse-monitor";
+import { MetricsService } from "../observability/metrics.service";
+import { THROTTLE_TIERS } from "../throttle/throttle-tiers";
+import { trackerOf } from "../common/utils/tracker";
 import {
   SEARCH_KINDS,
   SearchKind,
@@ -27,6 +37,7 @@ import { CreateProjectDto } from "./dto/create-project.dto";
 import { UpdateProjectDto } from "./dto/update-project.dto";
 import { UpdateWorldCreditDto } from "./dto/update-world-credit.dto";
 import { SearchQueryDto } from "./dto/search-query.dto";
+import { ExportImageLinksDto } from "./dto/export-image-links.dto";
 
 @ApiTags("Projects")
 @Controller("projects")
@@ -36,6 +47,9 @@ export class ProjectsController {
   constructor(
     private projectsService: ProjectsService,
     private searchService: SearchService,
+    private exportService: ProjectExportService,
+    private metrics: MetricsService,
+    private abuse: AbuseMonitor,
   ) {}
 
   @Post()
@@ -52,6 +66,48 @@ export class ProjectsController {
   @ApiOperation({ summary: "List all projects for the current user" })
   findAll(@User() user: AuthUser) {
     return this.projectsService.findAllByUser(user.id);
+  }
+
+  @Get(":slug/export")
+  @Throttle(THROTTLE_TIERS.export)
+  @ApiOperation({
+    summary:
+      "Export everything in a project as JSON, with a list of its images. Send If-None-Match with the previous ETag to get 304 when nothing changed, and since with the previous export's cursor to get only what changed.",
+  })
+  async exportProject(
+    @User() user: AuthUser,
+    @Param("slug") slug: string,
+    @Query("since") since: string | undefined,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const project = await this.projectsService.findBySlug(slug, user.id);
+    this.metrics.exports.inc();
+    void this.abuse.record("export", trackerOf(req));
+
+    await this.exportService.write(
+      project.id,
+      { caller: user.id, since, ifNoneMatch: req.headers["if-none-match"] },
+      res,
+    );
+  }
+
+  @Post(":slug/export/image-links")
+  // A POST only because the id list is too long for a query string.
+  @ReadRoute()
+  @HttpCode(200)
+  @Throttle(THROTTLE_TIERS.export)
+  @ApiOperation({
+    summary:
+      "Fresh signed download links for images of a project, for a backup whose export links expired",
+  })
+  async exportImageLinks(
+    @User() user: AuthUser,
+    @Param("slug") slug: string,
+    @Body() dto: ExportImageLinksDto,
+  ) {
+    const project = await this.projectsService.findBySlug(slug, user.id);
+    return this.exportService.imageLinks(project.id, dto.imageIds);
   }
 
   @Get(":slug/search")

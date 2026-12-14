@@ -10,6 +10,8 @@ import { Request } from "express";
 import { ApiKeysService } from "../../api-keys/api-keys.service";
 import { AuthUser } from "../types/jwt.types";
 import { extractBearerToken } from "../../common/utils/bearer";
+import { Reflector } from "@nestjs/core";
+import { READ_ROUTE } from "../decorators/read-route.decorator";
 
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -17,12 +19,16 @@ const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
  * Combined auth guard: cookie → JWT (Passport), Bearer → API key (SHA-256).
  *
  * API keys are scoped to a single project: the route's project slug must
- * match the key's project, and READ_ONLY keys may only use read methods.
+ * match the key's project, and READ_ONLY keys may only use read methods and
+ * routes marked @ReadRoute().
  * (The MCP endpoint uses its own McpAuthGuard, which also accepts OAuth tokens.)
  */
 @Injectable()
 export class ApiKeyAuthGuard extends AuthGuard("jwt") implements CanActivate {
-  constructor(private apiKeysService: ApiKeysService) {
+  constructor(
+    private apiKeysService: ApiKeysService,
+    private reflector: Reflector,
+  ) {
     super();
   }
 
@@ -51,10 +57,13 @@ export class ApiKeyAuthGuard extends AuthGuard("jwt") implements CanActivate {
         "API key does not grant access to this project",
       );
     }
-    if (
-      apiKey.permissions === "READ_ONLY" &&
-      !READ_METHODS.has(request.method)
-    ) {
+    const isRead =
+      READ_METHODS.has(request.method) ||
+      this.reflector.getAllAndOverride<boolean>(READ_ROUTE, [
+        context.getHandler(),
+        context.getClass(),
+      ]) === true;
+    if (apiKey.permissions === "READ_ONLY" && !isRead) {
       throw new ForbiddenException("This API key is read-only");
     }
 

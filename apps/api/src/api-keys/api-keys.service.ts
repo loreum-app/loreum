@@ -5,6 +5,7 @@ import {
 } from "@nestjs/common";
 import * as crypto from "crypto";
 import { PrismaService } from "../prisma/prisma.service";
+import { LiveCredentials } from "../throttle/live-credentials";
 import { CreateApiKeyDto } from "./dto/create-api-key.dto";
 
 const KEY_PREFIX = "lrm_";
@@ -16,17 +17,21 @@ function hashKey(rawKey: string): string {
 
 @Injectable()
 export class ApiKeysService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private liveCredentials: LiveCredentials,
+  ) {}
 
   async create(projectId: string, userId: string, dto: CreateApiKeyDto) {
     const rawKey = KEY_PREFIX + crypto.randomBytes(KEY_BYTES).toString("hex");
 
+    const keyHash = hashKey(rawKey);
     const apiKey = await this.prisma.apiKey.create({
       data: {
         projectId,
         userId,
         name: dto.name,
-        keyHash: hashKey(rawKey),
+        keyHash,
         permissions: dto.permissions ?? "READ_WRITE",
         expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : undefined,
       },
@@ -38,6 +43,7 @@ export class ApiKeysService {
         createdAt: true,
       },
     });
+    await this.liveCredentials.add(keyHash, apiKey.expiresAt);
 
     // Return the raw key exactly once — it cannot be recovered after this
     return { ...apiKey, key: rawKey };
@@ -61,7 +67,7 @@ export class ApiKeysService {
   async revoke(keyId: string, projectId: string) {
     const apiKey = await this.prisma.apiKey.findUnique({
       where: { id: keyId },
-      select: { id: true, projectId: true, revokedAt: true },
+      select: { id: true, projectId: true, revokedAt: true, keyHash: true },
     });
 
     if (!apiKey || apiKey.projectId !== projectId) {
@@ -76,6 +82,7 @@ export class ApiKeysService {
       where: { id: keyId },
       data: { revokedAt: new Date() },
     });
+    await this.liveCredentials.remove([apiKey.keyHash]);
   }
 
   /**

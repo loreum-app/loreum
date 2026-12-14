@@ -6,7 +6,6 @@ import {
   Logger,
   Param,
   Post,
-  Query,
   Req,
   Res,
   UploadedFile,
@@ -15,6 +14,7 @@ import {
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { Throttle } from "@nestjs/throttler";
+import { THROTTLE_TIERS } from "../throttle/throttle-tiers";
 import {
   ApiBody,
   ApiConsumes,
@@ -30,34 +30,51 @@ import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
 import { ProjectsService } from "../projects/projects.service";
+import { AbuseMonitor } from "../observability/abuse-monitor";
+import { MetricsService } from "../observability/metrics.service";
+import { trackerOf } from "../common/utils/tracker";
 import { MAX_IMAGE_BYTES } from "./image-files";
 import { ImageReadGuard, ImageRequest } from "./image-read.guard";
 import { fileFor, ImagesService } from "./images.service";
-import { isVariantWidth, VARIANT_WIDTHS, VariantWidth } from "./image-variants";
+import { VARIANT_WIDTHS, VariantWidth } from "./image-variants";
 
 // An image's bytes never change, but who may read it can: a public project
-// can be made private. Caches therefore keep an image only briefly and then
+// can be made private. Browsers therefore keep an image only briefly and then
 // revalidate with its ETag. ImageReadGuard checks access before the ETag is
 // compared, so a revalidation of an image that is no longer readable gets a
-// 404, not a 304. The cost is a small conditional request per image every
-// five minutes; after a project goes private or a profile is unpublished,
-// copies already held by a browser or CDN can still be shown for up to that
-// long.
-const PUBLIC_CACHE = "public, max-age=300, must-revalidate";
-// Private images stay out of shared caches.
+// 404, not a 304. Shared caches (Cloudflare's edge) may keep a public image
+// for a day: whenever an image stops being public (its world goes private,
+// it leaves a public gallery, or it is deleted) EdgeCachePurger removes
+// every URL of it from the edge.
+const PUBLIC_CACHE = "public, max-age=300, s-maxage=86400, must-revalidate";
+// Private images are kept out of shared caches. The answer depends on who
+// asks, so caches that do store it must key it by the credentials.
 const PRIVATE_CACHE = "private, max-age=300, must-revalidate";
 
-/** The `w` query parameter: absent, or one of VARIANT_WIDTHS. */
-function parseWidth(w: unknown): VariantWidth | undefined {
-  if (w === undefined) return undefined;
-  const width = typeof w === "string" && /^\d+$/.test(w) ? Number(w) : NaN;
-  if (!isVariantWidth(width)) {
+/**
+ * The width a request asks for, read from its raw query string, which must
+ * be one of the forms EdgeCachePurger purges: none, or exactly `w=160`,
+ * `w=640`, or `w=1600`. Any other form (`w=0640`, another parameter, a
+ * repeat) would be a separate entry in an edge cache that a purge never
+ * reaches, so it is refused, and the refusal is not cacheable.
+ */
+function canonicalWidth(url: string, res: Response): VariantWidth | undefined {
+  const at = url.indexOf("?");
+  if (at === -1) return undefined;
+  const query = url.slice(at + 1);
+  const width = CANONICAL_WIDTH_QUERIES.get(query);
+  if (width === undefined) {
+    res.setHeader("Cache-Control", "no-store");
     throw new BadRequestException(
-      `w must be one of ${VARIANT_WIDTHS.join(", ")}.`,
+      `The only query an image address takes is w=${VARIANT_WIDTHS.join(", w=")}.`,
     );
   }
   return width;
 }
+
+const CANONICAL_WIDTH_QUERIES = new Map<string, VariantWidth>(
+  VARIANT_WIDTHS.map((width) => [`w=${width}`, width]),
+);
 
 @ApiTags("Images")
 @Controller()
@@ -67,6 +84,8 @@ export class ImagesController {
   constructor(
     private images: ImagesService,
     private projects: ProjectsService,
+    private metrics: MetricsService,
+    private abuse: AbuseMonitor,
   ) {}
 
   @Post("projects/:projectSlug/images")
@@ -129,11 +148,7 @@ export class ImagesController {
   @Get("images/:imageId")
   @UseGuards(ImageReadGuard)
   // A page can show dozens of images, so the per-IP limit is higher here.
-  @Throttle({
-    short: { limit: 60, ttl: 1000 },
-    medium: { limit: 300, ttl: 10000 },
-    long: { limit: 1200, ttl: 60000 },
-  })
+  @Throttle(THROTTLE_TIERS.images)
   @ApiQuery({
     name: "w",
     required: false,
@@ -145,18 +160,15 @@ export class ImagesController {
     summary:
       "Image bytes. Public and unlisted projects, and published profile avatars: no auth. Private projects: the owner's session or a project API key. Other account images: the owner's session.",
   })
-  async serve(
-    @Req() request: ImageRequest,
-    @Res() res: Response,
-    @Query("w") w: unknown,
-  ) {
+  async serve(@Req() request: ImageRequest, @Res() res: Response) {
     const image = request.image!;
-    const file = fileFor(image, parseWidth(w));
+    const file = fileFor(image, canonicalWidth(request.originalUrl, res));
     const etag = file.etag;
     res.setHeader(
       "Cache-Control",
       request.imageIsPublic ? PUBLIC_CACHE : PRIVATE_CACHE,
     );
+    if (!request.imageIsPublic) res.setHeader("Vary", "Cookie, Authorization");
     res.setHeader("ETag", etag);
     // Helmet's default (same-origin) would stop the web app, which runs on
     // another origin, from displaying the image.
@@ -173,6 +185,8 @@ export class ImagesController {
     res.setHeader("Content-Disposition", "inline");
     try {
       await pipeline(body, res);
+      this.metrics.imageBytes.inc(file.byteSize);
+      void this.abuse.record("image_bytes", trackerOf(request), file.byteSize);
     } catch (err) {
       // Headers are sent; the client sees a truncated body and may retry.
       this.logger.warn(

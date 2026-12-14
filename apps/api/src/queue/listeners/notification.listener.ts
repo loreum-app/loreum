@@ -2,6 +2,8 @@ import { Injectable, Logger } from "@nestjs/common";
 import { OnEvent } from "@nestjs/event-emitter";
 import { InjectQueue } from "@nestjs/bullmq";
 import { Queue } from "bullmq";
+import type { OutgoingMessage } from "../../mail/outbound-mail";
+import { LADDER_JOB_OPTIONS } from "../retry-ladder";
 
 @Injectable()
 export class NotificationListener {
@@ -24,16 +26,22 @@ export class NotificationListener {
     });
   }
 
+  /**
+   * Queues an email on the retry ladder. Errors are logged here: the caller
+   * emitted the event and moved on, so nothing else would see them.
+   */
   @OnEvent("email.send")
-  async handleEmailSend(payload: {
-    to: string;
-    subject: string;
-    template: string;
-    data: Record<string, unknown>;
-  }) {
-    await this.notificationsQueue.add("send-email", payload, {
-      attempts: 5,
-      backoff: { type: "exponential", delay: 2000 },
-    });
+  async handleEmailSend(message: OutgoingMessage) {
+    try {
+      await this.notificationsQueue.add(
+        "send-email",
+        message,
+        LADDER_JOB_OPTIONS,
+      );
+    } catch (error) {
+      this.logger.error(
+        `Could not queue a ${message.kind} email: ${(error as Error).message}`,
+      );
+    }
   }
 }

@@ -26,6 +26,17 @@
 - Timeline events and scenes show each character's age then and the name they go by then.
 - A scene can have several locations, plotlines, and POV characters.
 
+### API
+
+- Project owners can export everything in a project, with a list of its images, for backups.
+- Backup jobs can ask for only what changed since their last export, including what was deleted.
+- Exports include download links for every image, which backup jobs can renew.
+- Images of public worlds can be cached at the edge, and leave the cache when they stop being public.
+- Rate limits now hold across all API servers, and a refused request says when to retry.
+- Exports have a stricter limit than other requests, and a project can have one full export a day.
+- Rate limits can no longer be avoided by sending a different invalid token with each request.
+- Operators can watch request metrics and get an alert by email or webhook when one client floods the API or rate limiting stops working.
+
 ## [0.9.1] - 2026-12-09
 
 The landing and sign-in pages have new hero art.

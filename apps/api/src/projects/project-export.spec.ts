@@ -1,0 +1,1090 @@
+import { INestApplication, Logger } from "@nestjs/common";
+import { TestingModule } from "@nestjs/testing";
+import sharp from "sharp";
+import request from "supertest";
+import { EventEmitter } from "events";
+import type { Response } from "express";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { PrismaService } from "../prisma/prisma.service";
+import { SharedRedis } from "../redis/shared-redis";
+import {
+  MAX_CONCURRENT_EXPORTS,
+  ProjectExportService,
+} from "./project-export.service";
+import {
+  cleanDatabase,
+  createAuthenticatedUser,
+  createTestApp,
+  giveSubscription,
+} from "../test/helpers";
+
+interface Session {
+  userId: string;
+  cookie: string;
+  csrfToken: string;
+}
+
+describe("Project export (integration)", () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let module: TestingModule;
+  let owner: Session;
+  let projectId: string;
+  let imageId: string;
+
+  beforeAll(async () => {
+    ({ app, prisma, module } = await createTestApp());
+  });
+
+  afterAll(async () => {
+    await cleanDatabase(prisma);
+    await app.close();
+  });
+
+  async function signIn(email: string): Promise<Session> {
+    const auth = await createAuthenticatedUser(prisma, module, { email });
+    return {
+      userId: auth.user.id,
+      cookie: auth.cookie,
+      csrfToken: auth.csrfToken,
+    };
+  }
+
+  async function createProject(session: Session, name: string) {
+    const res = await request(app.getHttpServer())
+      .post("/v1/projects")
+      .set("Cookie", session.cookie)
+      .set("x-csrf-token", session.csrfToken)
+      .send({ name })
+      .expect(201);
+    return res.body as { id: string; slug: string };
+  }
+
+  /** Clears a project's daily full-export count, as the next day would. */
+  async function nextDay(id = projectId) {
+    await app.get(SharedRedis).del(`export:full:${id}`);
+  }
+
+  function exportOf(slug: string, headers: Record<string, string> = {}) {
+    return request(app.getHttpServer())
+      .get(`/v1/projects/${slug}/export`)
+      .set("Cookie", owner.cookie)
+      .set(headers);
+  }
+
+  beforeEach(async () => {
+    await cleanDatabase(prisma);
+    owner = await signIn("owner@example.com");
+    const project = await createProject(owner, "Yavin World");
+    projectId = project.id;
+
+    const png = await sharp({
+      create: { width: 8, height: 8, channels: 3, background: "#3366cc" },
+    })
+      .png()
+      .toBuffer();
+    const upload = await request(app.getHttpServer())
+      .post("/v1/projects/yavin-world/images")
+      .set("Cookie", owner.cookie)
+      .set("x-csrf-token", owner.csrfToken)
+      .attach("file", png, {
+        filename: "luke.png",
+        contentType: "application/octet-stream",
+      })
+      .expect(201);
+    imageId = upload.body.id;
+
+    const luke = await prisma.entity.create({
+      data: {
+        projectId,
+        type: "CHARACTER",
+        name: "Luke Skywalker",
+        slug: "luke-skywalker",
+        secrets: "Vader's son",
+        character: { create: {} },
+        names: { create: { name: "Farm Boy", position: 0 } },
+        statuses: { create: { status: "Alive", position: 0 } },
+        gallery: { create: { imageId, position: 0, isProfile: true } },
+      },
+    });
+    const leia = await prisma.entity.create({
+      data: {
+        projectId,
+        type: "CHARACTER",
+        name: "Leia Organa",
+        slug: "leia-organa",
+        character: { create: {} },
+      },
+    });
+    await prisma.relationship.create({
+      data: {
+        projectId,
+        sourceEntityId: luke.id,
+        targetEntityId: leia.id,
+        label: "twin",
+      },
+    });
+    await prisma.era.create({
+      data: {
+        projectId,
+        name: "Imperial Era",
+        slug: "imperial-era",
+        startDate: 0,
+        endDate: 10,
+      },
+    });
+    await prisma.timelineEvent.create({
+      data: {
+        projectId,
+        name: "Battle of Yavin",
+        date: "0",
+        sortOrder: 0,
+      },
+    });
+    await prisma.loreArticle.create({
+      data: {
+        projectId,
+        title: "The Force",
+        slug: "the-force",
+        content: "An energy field.",
+      },
+    });
+    await prisma.tag.create({ data: { projectId, name: "jedi" } });
+    const work = await prisma.work.create({
+      data: {
+        projectId,
+        title: "A New Hope",
+        slug: "a-new-hope",
+        chronologicalOrder: 1,
+        releaseOrder: 1,
+      },
+    });
+    const chapter = await prisma.chapter.create({
+      data: { workId: work.id, title: "Tatooine", sequenceNumber: 1 },
+    });
+    await prisma.scene.create({
+      data: { chapterId: chapter.id, sequenceNumber: 1, title: "Droids" },
+    });
+  });
+
+  it("returns every kind of record in the project, including secrets and the image list", async () => {
+    const { storageKey } = await prisma.image.findUniqueOrThrow({
+      where: { id: imageId },
+    });
+    const res = await exportOf("yavin-world").expect(200);
+
+    expect(Object.keys(res.body).sort()).toEqual(
+      [
+        "format",
+        "version",
+        "exportedAt",
+        "since",
+        "cursor",
+        "project",
+        "entities",
+        "itemTypes",
+        "entityFieldSchemas",
+        "builtInTypeAppearances",
+        "relationships",
+        "eras",
+        "timelineEvents",
+        "loreCategories",
+        "loreArticles",
+        "tags",
+        "plotlines",
+        "plotPoints",
+        "works",
+        "chapters",
+        "scenes",
+        "maps",
+        "images",
+        "imageLinksExpireAt",
+      ].sort(),
+    );
+    expect(res.body).toMatchObject({
+      format: "loreum-export",
+      version: 1,
+      project: { id: projectId, slug: "yavin-world" },
+    });
+    expect(
+      res.body.entities.map((e: { name: string }) => e.name).sort(),
+    ).toEqual(["Leia Organa", "Luke Skywalker"]);
+
+    const luke = res.body.entities.find(
+      (e: { slug: string }) => e.slug === "luke-skywalker",
+    );
+    expect(luke).toMatchObject({
+      secrets: "Vader's son",
+      names: [{ name: "Farm Boy" }],
+      statuses: [{ status: "Alive" }],
+      gallery: [{ imageId, isProfile: true }],
+    });
+    expect(luke.character).toBeTruthy();
+
+    expect(res.body.relationships).toMatchObject([{ label: "twin" }]);
+    expect(res.body.eras).toMatchObject([{ slug: "imperial-era" }]);
+    expect(res.body.timelineEvents).toMatchObject([
+      { name: "Battle of Yavin" },
+    ]);
+    expect(res.body.loreArticles).toMatchObject([{ slug: "the-force" }]);
+    expect(res.body.tags).toMatchObject([{ name: "jedi" }]);
+    expect(res.body.works).toMatchObject([{ slug: "a-new-hope" }]);
+    expect(res.body.chapters).toMatchObject([{ title: "Tatooine" }]);
+    expect(res.body.scenes).toMatchObject([{ title: "Droids" }]);
+    expect(res.body.images).toEqual([
+      {
+        id: imageId,
+        contentType: "image/png",
+        byteSize: expect.any(Number),
+        width: 8,
+        height: 8,
+        createdAt: expect.any(String),
+        url: expect.stringMatching(new RegExp(`/v1/images/${imageId}$`)),
+        files: [
+          {
+            variant: "original",
+            contentType: "image/png",
+            byteSize: expect.any(Number),
+            width: 8,
+            height: 8,
+            etag: `"${imageId}"`,
+            downloadUrl: `https://storage.test/${storageKey}?X-Amz-Expires=3600&X-Amz-Signature=test`,
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("leaves out other projects, including the owner's own", async () => {
+    const other = await createProject(owner, "Other World");
+    await prisma.entity.create({
+      data: {
+        projectId: other.id,
+        type: "CHARACTER",
+        name: "Stranger",
+        slug: "stranger",
+        character: { create: {} },
+      },
+    });
+
+    const res = await exportOf("yavin-world").expect(200);
+
+    expect(
+      res.body.entities.map((e: { name: string }) => e.name).sort(),
+    ).toEqual(["Leia Organa", "Luke Skywalker"]);
+  });
+
+  it("answers 304 to an unchanged export and a new ETag after an edit", async () => {
+    const first = await exportOf("yavin-world").expect(200);
+    const etag = first.headers.etag as string;
+    expect(etag).toBeTruthy();
+
+    const again = await exportOf("yavin-world", {
+      "If-None-Match": etag,
+    }).expect(304);
+    expect(again.text).toBe("");
+
+    await prisma.entity.update({
+      where: { projectId_slug: { projectId, slug: "leia-organa" } },
+      data: { summary: "Princess of Alderaan" },
+    });
+    await nextDay();
+    const changed = await exportOf("yavin-world", {
+      "If-None-Match": etag,
+    }).expect(200);
+    expect(changed.headers.etag).not.toBe(etag);
+  });
+
+  describe("incremental export", () => {
+    const entities = `/v1/projects/yavin-world/entities`;
+    const send = (
+      method: "post" | "patch" | "delete",
+      path: string,
+      body?: object,
+    ) =>
+      request(app.getHttpServer())
+        [method](path)
+        .set("Cookie", owner.cookie)
+        .set("x-csrf-token", owner.csrfToken)
+        .send(body);
+    const ids = (rows: { id: string }[]) => rows.map((row) => row.id);
+
+    it("sends only the records changed since the cursor, and lists the deleted ones", async () => {
+      const wedge = (
+        await send("post", entities, {
+          type: "CHARACTER",
+          name: "Wedge",
+        }).expect(201)
+      ).body;
+      const full = await exportOf("yavin-world").expect(200);
+      expect(full.body.since).toBeNull();
+      const leia = full.body.entities.find(
+        (e: { slug: string }) => e.slug === "leia-organa",
+      );
+
+      await send("patch", `${entities}/leia-organa`, {
+        summary: "Princess of Alderaan",
+      }).expect(200);
+      const han = (
+        await send("post", entities, {
+          type: "CHARACTER",
+          name: "Han Solo",
+        }).expect(201)
+      ).body;
+      await send("delete", `${entities}/wedge`).expect(204);
+
+      const changes = await request(app.getHttpServer())
+        .get(`/v1/projects/yavin-world/export`)
+        .query({ since: full.body.cursor })
+        .set("Cookie", owner.cookie)
+        .expect(200);
+
+      expect(changes.body.since).toBe(full.body.cursor);
+      expect(ids(changes.body.entities)).toEqual([leia.id, han.id].sort());
+      expect(
+        changes.body.entities.find((e: { id: string }) => e.id === leia.id)
+          .summary,
+      ).toBe("Princess of Alderaan");
+      expect(changes.body.deleted).toEqual([
+        { type: "entities", id: wedge.id },
+      ]);
+      for (const key of [
+        "relationships",
+        "eras",
+        "timelineEvents",
+        "loreArticles",
+        "tags",
+        "works",
+        "chapters",
+        "scenes",
+      ]) {
+        expect(changes.body[key]).toEqual([]);
+      }
+      // Small tables and the image list are always whole.
+      expect(changes.body.project.id).toBe(projectId);
+      expect(ids(changes.body.images)).toEqual([imageId]);
+      expect(changes.body.cursor).not.toBe(full.body.cursor);
+    });
+
+    describe("applied by a client to its last full export", () => {
+      // The arrays an incremental export trims to changes; the rest come whole.
+      const CHANGING = [
+        "entities",
+        "relationships",
+        "eras",
+        "timelineEvents",
+        "loreCategories",
+        "loreArticles",
+        "tags",
+        "plotlines",
+        "plotPoints",
+        "works",
+        "chapters",
+        "scenes",
+      ];
+      const WHOLE = [
+        "project",
+        "itemTypes",
+        "entityFieldSchemas",
+        "builtInTypeAppearances",
+        "maps",
+        "images",
+      ];
+      type Body = Record<string, unknown>;
+      type Row = { id: string };
+
+      /** What a backup job does: upsert changed records, drop deleted ones. */
+      function apply(base: Body, changes: Body): Body {
+        const result: Body = {};
+        const deleted = changes.deleted as { type: string; id: string }[];
+        for (const key of CHANGING) {
+          const rows = new Map(
+            (base[key] as Row[]).map((row) => [row.id, row]),
+          );
+          for (const row of changes[key] as Row[]) rows.set(row.id, row);
+          for (const gone of deleted.filter((d) => d.type === key)) {
+            rows.delete(gone.id);
+          }
+          result[key] = [...rows.values()].sort((a, b) =>
+            a.id < b.id ? -1 : 1,
+          );
+        }
+        for (const key of WHOLE) result[key] = changes[key];
+        return result;
+      }
+
+      function content(body: Body): Body {
+        return Object.fromEntries(
+          [...CHANGING, ...WHOLE].map((key) => [key, body[key]]),
+        );
+      }
+
+      async function syncAfter(change: () => Promise<void>) {
+        const before = await exportOf("yavin-world").expect(200);
+        await change();
+        const changes = await exportOf("yavin-world")
+          .query({ since: before.body.cursor })
+          .expect(200);
+        await nextDay();
+        const now = await exportOf("yavin-world").expect(200);
+        return { applied: apply(before.body, changes.body), now: now.body };
+      }
+
+      async function linkLuke() {
+        const luke = await prisma.entity.findUniqueOrThrow({
+          where: { projectId_slug: { projectId, slug: "luke-skywalker" } },
+        });
+        const event = await prisma.timelineEvent.findFirstOrThrow({
+          where: { projectId },
+        });
+        const article = await prisma.loreArticle.findFirstOrThrow({
+          where: { projectId },
+        });
+        const tag = await prisma.tag.findFirstOrThrow({ where: { projectId } });
+        const scene = await prisma.scene.findFirstOrThrow({
+          where: { chapter: { work: { projectId } } },
+        });
+        const plotline = await prisma.plotline.create({
+          data: { projectId, name: "Rebellion", slug: "rebellion" },
+        });
+        const point = await prisma.plotPoint.create({
+          data: {
+            plotlineId: plotline.id,
+            sequenceNumber: 1,
+            title: "Trench run",
+          },
+        });
+        await prisma.timelineEventEntity.create({
+          data: { timelineEventId: event.id, entityId: luke.id },
+        });
+        await prisma.loreArticleEntity.create({
+          data: { loreArticleId: article.id, entityId: luke.id },
+        });
+        await prisma.loreArticleTag.create({
+          data: { loreArticleId: article.id, tagId: tag.id },
+        });
+        await prisma.entityTag.create({
+          data: { entityId: luke.id, tagId: tag.id },
+        });
+        await prisma.sceneCharacter.create({
+          data: { sceneId: scene.id, entityId: luke.id },
+        });
+        await prisma.plotPointEntity.create({
+          data: { plotPointId: point.id, entityId: luke.id },
+        });
+        await prisma.relationship.updateMany({
+          where: { projectId },
+          data: { startEventId: event.id, endEventId: event.id },
+        });
+        return { event };
+      }
+
+      it("matches a fresh export after an entity with links is deleted", async () => {
+        await linkLuke();
+
+        const { applied, now } = await syncAfter(async () => {
+          await send("delete", `${entities}/luke-skywalker`).expect(204);
+        });
+
+        expect(applied).toEqual(content(now));
+      });
+
+      it("matches a fresh export after a tag is deleted", async () => {
+        await linkLuke();
+
+        const { applied, now } = await syncAfter(async () => {
+          await send("delete", `/v1/projects/yavin-world/tags/jedi`).expect(
+            204,
+          );
+        });
+
+        expect(applied).toEqual(content(now));
+      });
+
+      it("matches a fresh export after an event that relationships start and end at is deleted", async () => {
+        const { event } = await linkLuke();
+
+        const { applied, now } = await syncAfter(async () => {
+          await send(
+            "delete",
+            `/v1/projects/yavin-world/timeline/${event.id}`,
+          ).expect(204);
+        });
+
+        expect(applied).toEqual(content(now));
+      });
+
+      it("matches a fresh export after an entity delete is undone", async () => {
+        await linkLuke();
+        await send("delete", `${entities}/luke-skywalker`).expect(204);
+        const deletion = await prisma.ledgerEntry.findFirstOrThrow({
+          where: { projectId, operation: "DELETE", targetModel: "Entity" },
+        });
+
+        const { applied, now } = await syncAfter(async () => {
+          await send(
+            "post",
+            `/v1/projects/yavin-world/history/${deletion.id}/undo`,
+          ).expect(200);
+        });
+
+        expect(applied).toEqual(content(now));
+        expect(now.relationships).toHaveLength(1);
+      });
+    });
+
+    it("includes a change whose transaction was still open during the previous export, however old its timestamp", async () => {
+      let commit!: () => void;
+      const held = new Promise<void>((resolve) => (commit = resolve));
+      let written!: () => void;
+      const ready = new Promise<void>((resolve) => (written = resolve));
+      // A long write: it records its history entry, stamped ten minutes
+      // ago, and stays open while an export reads.
+      const transaction = prisma.$transaction(
+        async (tx) => {
+          const wedge = await tx.entity.create({
+            data: {
+              projectId,
+              type: "CHARACTER",
+              name: "Wedge Antilles",
+              slug: "wedge-antilles",
+              character: { create: {} },
+            },
+          });
+          await tx.ledgerEntry.create({
+            data: {
+              projectId,
+              operation: "CREATE",
+              targetModel: "Entity",
+              targetId: wedge.id,
+              actorType: "user",
+              actorId: owner.userId,
+              createdAt: new Date(Date.now() - 10 * 60_000),
+            },
+          });
+          written();
+          await held;
+          return wedge;
+        },
+        { timeout: 30_000 },
+      );
+      await ready;
+
+      const during = await exportOf("yavin-world").expect(200);
+      commit();
+      const wedge = await transaction;
+      const after = await exportOf("yavin-world")
+        .query({ since: during.body.cursor })
+        .expect(200);
+
+      expect(ids(during.body.entities)).not.toContain(wedge.id);
+      expect(ids(after.body.entities)).toEqual([wedge.id]);
+    });
+
+    it("finds changes however the API's clock differs from the database's", async () => {
+      // History entries take their time from the API process; a cursor taken
+      // from the database would be ten minutes past them here.
+      vi.useFakeTimers({
+        now: Date.now() - 10 * 60_000,
+        toFake: ["Date"],
+      });
+      try {
+        // A project of its own, so all of its history uses the API's clock.
+        await createProject(owner, "Bespin World");
+        const full = await exportOf("bespin-world").expect(200);
+        const han = (
+          await send("post", "/v1/projects/bespin-world/entities", {
+            type: "CHARACTER",
+            name: "Han Solo",
+          }).expect(201)
+        ).body;
+
+        const changes = await exportOf("bespin-world")
+          .query({ since: full.body.cursor })
+          .expect(200);
+
+        expect(ids(changes.body.entities)).toEqual([han.id]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    const TOO_OLD =
+      "This cursor is too old to export changes from. Run a full export (without since) and use its cursor; full exports are limited to one a day.";
+    const NOT_A_CURSOR =
+      "since must be the cursor of an earlier export of this project.";
+
+    it("refuses a cursor older than the history the project keeps", async () => {
+      const full = await exportOf("yavin-world").expect(200);
+      // As after retention: the project's creation and everything written
+      // before the cursor have been deleted.
+      await prisma.ledgerEntry.deleteMany({ where: { projectId } });
+      await send("post", entities, {
+        type: "CHARACTER",
+        name: "Wedge",
+      }).expect(201);
+      await prisma.ledgerEntry.updateMany({
+        where: { projectId },
+        data: { xactId: BigInt("9000000000000000000") },
+      });
+
+      const res = await exportOf("yavin-world")
+        .query({ since: full.body.cursor })
+        .expect(410);
+
+      expect(res.body.message).toBe(TOO_OLD);
+    });
+
+    it("refuses a cursor issued more than a week ago", async () => {
+      const full = await exportOf("yavin-world").expect(200);
+      vi.useFakeTimers({
+        now: Date.now() + 8 * 24 * 60 * 60_000,
+        toFake: ["Date"],
+      });
+      try {
+        const res = await exportOf("yavin-world")
+          .query({ since: full.body.cursor })
+          .expect(410);
+
+        expect(res.body.message).toBe(TOO_OLD);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("refuses a cursor whose contents were edited", async () => {
+      const full = await exportOf("yavin-world").expect(200);
+      const [payload, signature] = (full.body.cursor as string).split(".");
+      const body = JSON.parse(Buffer.from(payload!, "base64url").toString());
+      const edited = Buffer.from(JSON.stringify({ ...body, x: "1" })).toString(
+        "base64url",
+      );
+
+      const res = await exportOf("yavin-world")
+        .query({ since: `${edited}.${signature}` })
+        .expect(400);
+
+      expect(res.body.message).toBe(NOT_A_CURSOR);
+    });
+
+    it("refuses another project's cursor", async () => {
+      await createProject(owner, "Hoth World");
+      const other = await exportOf("hoth-world").expect(200);
+
+      const res = await exportOf("yavin-world")
+        .query({ since: other.body.cursor })
+        .expect(400);
+
+      expect(res.body.message).toBe(NOT_A_CURSOR);
+    });
+
+    it("refuses a since value that is not an export cursor", async () => {
+      const res = await exportOf("yavin-world")
+        .query({ since: "yesterday" })
+        .expect(400);
+
+      expect(res.body.message).toBe(
+        "since must be the cursor of an earlier export of this project.",
+      );
+    });
+  });
+
+  describe("running exports", () => {
+    /**
+     * A response that accepts the headers and then never drains, standing
+     * in for a client that stops reading.
+     */
+    function stalledResponse() {
+      const res = Object.assign(new EventEmitter(), {
+        destroyed: false,
+        headersSent: false,
+        statusCode: 200,
+        setHeader: () => res,
+        setTimeout: () => res,
+        status: () => res,
+        write: () => {
+          res.headersSent = true;
+          return false;
+        },
+        end: () => res,
+        destroy: () => {
+          if (res.destroyed) return;
+          res.destroyed = true;
+          res.emit("close");
+        },
+      });
+      return res;
+    }
+
+    function startStalled(
+      project: string,
+      caller: string,
+      deadlineMs?: number,
+    ) {
+      const res = stalledResponse();
+      const done = app
+        .get(ProjectExportService)
+        .write(project, { caller, deadlineMs }, res as unknown as Response);
+      return { res, done };
+    }
+
+    it("refuses an export while a process already runs as many as it allows, then accepts one", async () => {
+      const others = [
+        await createProject(owner, "Hoth World"),
+        await createProject(owner, "Endor World"),
+      ];
+      const stalled = others
+        .slice(0, MAX_CONCURRENT_EXPORTS)
+        .map((project, i) => startStalled(project.id, `caller-${i}`));
+      await vi.waitFor(() =>
+        expect(stalled.every(({ res }) => res.headersSent)).toBe(true),
+      );
+
+      const refused = await exportOf("yavin-world").expect(503);
+      expect(refused.headers["retry-after"]).toBe("30");
+
+      stalled.forEach(({ res }) => res.destroy());
+      await Promise.all(stalled.map(({ done }) => done));
+      await exportOf("yavin-world").expect(200);
+    });
+
+    it("closes an export whose client stops reading once its time limit passes, and frees its slot", async () => {
+      const others = [
+        await createProject(owner, "Hoth World"),
+        await createProject(owner, "Endor World"),
+      ];
+      const stalled = others
+        .slice(0, MAX_CONCURRENT_EXPORTS)
+        .map((project, i) => startStalled(project.id, `caller-${i}`, 300));
+      const started = Date.now();
+
+      await Promise.all(stalled.map(({ done }) => done));
+
+      expect(Date.now() - started).toBeLessThan(5000);
+      expect(stalled.map(({ res }) => res.destroyed)).toEqual(
+        stalled.map(() => true),
+      );
+      await exportOf("yavin-world").expect(200);
+    });
+
+    it("keeps the day's full export used when a slow reader makes it hit its time limit", async () => {
+      const stalled = startStalled(projectId, "caller-1", 300);
+      await stalled.done;
+      expect(stalled.res.destroyed).toBe(true);
+
+      await exportOf("yavin-world").expect(429);
+    });
+
+    it("gives back the day's full export when the server's own work runs past the time limit", async () => {
+      // A reader that keeps up: every write is accepted at once.
+      const res = Object.assign(stalledResponse(), {
+        write: () => {
+          res.headersSent = true;
+          return true;
+        },
+      });
+      const service = app.get(ProjectExportService);
+      vi.spyOn(
+        service as unknown as { writeImages: () => Promise<void> },
+        "writeImages",
+      ).mockImplementationOnce(
+        () => new Promise((resolve) => setTimeout(resolve, 600)),
+      );
+      vi.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+
+      await service.write(
+        projectId,
+        { caller: "caller-1", deadlineMs: 300 },
+        res as unknown as Response,
+      );
+
+      expect(res.destroyed).toBe(true);
+      await exportOf("yavin-world").expect(200);
+    });
+
+    it("gives back the day's full export when the database fails mid-stream", async () => {
+      const service = app.get(ProjectExportService);
+      vi.spyOn(
+        service as unknown as { writeImages: () => Promise<void> },
+        "writeImages",
+      ).mockRejectedValueOnce(new Error("connection to the database lost"));
+      vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+
+      await exportOf("yavin-world").catch(() => undefined);
+
+      await exportOf("yavin-world").expect(200);
+    });
+
+    it("gives back only its own claim, never one another export made", async () => {
+      const redis = app.get(SharedRedis);
+      await redis.set(
+        `export:full:${projectId}`,
+        "another-export",
+        "PX",
+        60_000,
+      );
+      const service = app.get(ProjectExportService) as unknown as {
+        releaseDailyFullExport(projectId: string, token: string): Promise<void>;
+      };
+
+      await service.releaseDailyFullExport(projectId, "this-export");
+
+      expect(await redis.get(`export:full:${projectId}`)).toBe(
+        "another-export",
+      );
+    });
+
+    it("keeps the day's full export used when the client goes away", async () => {
+      const stalled = startStalled(projectId, "caller-1");
+      await vi.waitFor(() => expect(stalled.res.headersSent).toBe(true));
+
+      stalled.res.destroy();
+      await stalled.done;
+
+      await exportOf("yavin-world").expect(429);
+    });
+
+    it("refuses a second export from the same caller while one is running", async () => {
+      const other = await createProject(owner, "Hoth World");
+      const first = startStalled(other.id, owner.userId);
+      await vi.waitFor(() => expect(first.res.headersSent).toBe(true));
+
+      const refused = await exportOf("yavin-world").expect(429);
+
+      expect(refused.body.message).toBe(
+        "One of your exports is still running. Wait for it to finish, then try again.",
+      );
+      expect(refused.headers["retry-after"]).toBe("30");
+      first.res.destroy();
+      await first.done;
+      await exportOf("yavin-world").expect(200);
+    });
+  });
+
+  describe("one full export a day", () => {
+    it("refuses a second full export of a project the same day, saying when the next is allowed", async () => {
+      await exportOf("yavin-world").expect(200);
+
+      const refused = await exportOf("yavin-world").expect(429);
+
+      expect(refused.body.message).toBe(
+        "One full export of a project is allowed per day. Pass the cursor from your last export as since to get what changed; incremental exports are not limited this way.",
+      );
+      const retryAfter = Number(refused.headers["retry-after"]);
+      expect(retryAfter).toBeGreaterThan(24 * 60 * 60 - 60);
+      expect(retryAfter).toBeLessThanOrEqual(24 * 60 * 60);
+    });
+
+    it("does not count an export answered with 304", async () => {
+      const first = await exportOf("yavin-world").expect(200);
+      await nextDay();
+
+      await exportOf("yavin-world", {
+        "If-None-Match": first.headers.etag as string,
+      }).expect(304);
+
+      await exportOf("yavin-world").expect(200);
+    });
+
+    it("still answers incremental exports after the day's full export", async () => {
+      const full = await exportOf("yavin-world").expect(200);
+
+      const changes = await exportOf("yavin-world")
+        .query({ since: full.body.cursor })
+        .expect(200);
+
+      expect(changes.body.since).toBe(full.body.cursor);
+    });
+  });
+
+  describe("signed image links", () => {
+    async function uploadTo(slug: string): Promise<string> {
+      const png = await sharp({
+        create: { width: 8, height: 8, channels: 3, background: "#cc3366" },
+      })
+        .png()
+        .toBuffer();
+      const res = await request(app.getHttpServer())
+        .post(`/v1/projects/${slug}/images`)
+        .set("Cookie", owner.cookie)
+        .set("x-csrf-token", owner.csrfToken)
+        .attach("file", png, { filename: "x.png", contentType: "image/png" })
+        .expect(201);
+      return res.body.id as string;
+    }
+
+    const storageKeyOf = async (id: string) =>
+      (await prisma.image.findUniqueOrThrow({ where: { id } })).storageKey;
+
+    const renew = (slug: string, imageIds: string[], as = owner) =>
+      request(app.getHttpServer())
+        .post(`/v1/projects/${slug}/export/image-links`)
+        .set("Cookie", as.cookie)
+        .set("x-csrf-token", as.csrfToken)
+        .send({ imageIds });
+
+    it("links only the project's own images", async () => {
+      await createProject(owner, "Hoth World");
+      const otherImage = await uploadTo("hoth-world");
+
+      const res = await exportOf("yavin-world").expect(200);
+
+      const links = res.body.images.flatMap(
+        (image: { files: { downloadUrl: string }[] }) =>
+          image.files.map((file) => file.downloadUrl),
+      );
+      expect(links).toEqual([
+        `https://storage.test/${await storageKeyOf(imageId)}?X-Amz-Expires=3600&X-Amz-Signature=test`,
+      ]);
+      expect(JSON.stringify(res.body)).not.toContain(otherImage);
+    });
+
+    it("signs links for as long as IMAGE_LINK_TTL_SECONDS says", async () => {
+      const saved = process.env.IMAGE_LINK_TTL_SECONDS;
+      process.env.IMAGE_LINK_TTL_SECONDS = "120";
+      try {
+        const started = Date.now();
+        const res = await exportOf("yavin-world").expect(200);
+
+        expect(res.body.images[0].files[0].downloadUrl).toContain(
+          "X-Amz-Expires=120&",
+        );
+        const expiresAt = new Date(res.body.imageLinksExpireAt).getTime();
+        expect(expiresAt).toBeGreaterThanOrEqual(started + 120_000);
+        expect(expiresAt).toBeLessThan(started + 130_000);
+      } finally {
+        if (saved === undefined) delete process.env.IMAGE_LINK_TTL_SECONDS;
+        else process.env.IMAGE_LINK_TTL_SECONDS = saved;
+      }
+    });
+
+    it("renews links for the project's images and names ids that are not its images", async () => {
+      await createProject(owner, "Hoth World");
+      const otherImage = await uploadTo("hoth-world");
+
+      const res = await renew("yavin-world", [imageId, otherImage]).expect(200);
+
+      expect(res.body.images.map((i: { id: string }) => i.id)).toEqual([
+        imageId,
+      ]);
+      expect(res.body.images[0].files[0].downloadUrl).toBe(
+        `https://storage.test/${await storageKeyOf(imageId)}?X-Amz-Expires=3600&X-Amz-Signature=test`,
+      );
+      expect(res.body.missing).toEqual([otherImage]);
+    });
+
+    it("refuses to renew links without authentication or for someone else's project", async () => {
+      const stranger = await signIn("stranger@example.com");
+
+      await request(app.getHttpServer())
+        .post("/v1/projects/yavin-world/export/image-links")
+        .send({ imageIds: [imageId] })
+        .expect(401);
+      await renew("yavin-world", [imageId], stranger).expect(403);
+    });
+  });
+
+  it("refuses someone who does not own the project", async () => {
+    const stranger = await signIn("stranger@example.com");
+
+    await request(app.getHttpServer())
+      .get("/v1/projects/yavin-world/export")
+      .set("Cookie", stranger.cookie)
+      .expect(403);
+  });
+
+  it("requires authentication", async () => {
+    await request(app.getHttpServer())
+      .get("/v1/projects/yavin-world/export")
+      .expect(401);
+  });
+
+  describe("with a project API key", () => {
+    async function readOnlyKey(slug: string): Promise<string> {
+      const res = await request(app.getHttpServer())
+        .post(`/v1/projects/${slug}/api-keys`)
+        .set("Cookie", owner.cookie)
+        .set("x-csrf-token", owner.csrfToken)
+        .send({ name: "Preservation job", permissions: "READ_ONLY" })
+        .expect(201);
+      return res.body.key as string;
+    }
+
+    beforeEach(async () => {
+      await giveSubscription(prisma, owner.userId, "PRO");
+    });
+
+    it("lets a read-only key for the project export it", async () => {
+      const key = await readOnlyKey("yavin-world");
+
+      const res = await request(app.getHttpServer())
+        .get("/v1/projects/yavin-world/export")
+        .set("Authorization", `Bearer ${key}`)
+        .expect(200);
+
+      expect(res.body.project.slug).toBe("yavin-world");
+    });
+
+    it("lets a read-only key renew image links, and still refuses it a write", async () => {
+      const key = await readOnlyKey("yavin-world");
+
+      const links = await request(app.getHttpServer())
+        .post("/v1/projects/yavin-world/export/image-links")
+        .set("Authorization", `Bearer ${key}`)
+        .send({ imageIds: [imageId] })
+        .expect(200);
+      const write = await request(app.getHttpServer())
+        .patch("/v1/projects/yavin-world")
+        .set("Authorization", `Bearer ${key}`)
+        .send({ description: "Changed by a read-only key" })
+        .expect(403);
+
+      expect(links.body.images.map((i: { id: string }) => i.id)).toEqual([
+        imageId,
+      ]);
+      expect(write.body.message).toBe("This API key is read-only");
+    });
+
+    it("refuses a key that belongs to another project", async () => {
+      await createProject(owner, "Other World");
+      const key = await readOnlyKey("other-world");
+
+      await request(app.getHttpServer())
+        .get("/v1/projects/yavin-world/export")
+        .set("Authorization", `Bearer ${key}`)
+        .expect(403);
+    });
+
+    it("rate limits exports far below the default limit", async () => {
+      const key = await readOnlyKey("yavin-world");
+      const throttleSetting = process.env.THROTTLE_DISABLED;
+      process.env.THROTTLE_DISABLED = "false";
+      try {
+        const statuses = await Promise.all(
+          Array.from({ length: 8 }, () =>
+            request(app.getHttpServer())
+              .get("/v1/projects/yavin-world/export")
+              .set("Authorization", `Bearer ${key}`)
+              .then((res) => res.status),
+          ),
+        );
+
+        // 2 a second; a window boundary during the burst can allow 2 more.
+        const allowed = statuses.filter((s) => s === 200).length;
+        expect(allowed).toBeGreaterThanOrEqual(1);
+        expect(allowed).toBeLessThanOrEqual(4);
+        expect(statuses.filter((s) => s === 429)).toHaveLength(8 - allowed);
+      } finally {
+        process.env.THROTTLE_DISABLED = throttleSetting;
+      }
+    });
+  });
+});
