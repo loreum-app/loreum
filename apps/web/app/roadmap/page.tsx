@@ -214,7 +214,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Full MCP write access",
         description:
-          "AI clients can edit and delete everything they can create, list recent changes and undo them, and make many changes in one all-or-nothing step.",
+          "AI clients can edit and delete everything they can create, list recent changes and undo them, and make many changes in one all-or-nothing step. Entities, parent organizations, and custom types can be named by slug wherever a write takes their id.",
         status: "done",
       },
       {
