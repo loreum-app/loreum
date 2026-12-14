@@ -19,6 +19,9 @@
 - Storyboard lists show links in plotline descriptions and work synopses as plain words instead of raw brackets.
   \=======
 - Public wiki pages show a change on the next visit instead of up to a minute later.
+  \=======
+- A link can name a record by the words in its name's closing parenthesis, such as Order 66 for The Jedi Purge (Order 66).
+- A link that names nothing suggests records with a similar name, in the editor and over MCP.
 
 ## [0.9.1] - 2026-12-09
 

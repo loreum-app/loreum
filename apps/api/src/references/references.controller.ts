@@ -79,9 +79,12 @@ export class ReferencesController {
     @Query("target") target?: string | string[],
   ) {
     const project = await this.projects.findBySlug(slug, user.id);
-    return this.references.resolve(project.id, targetsOf(target), {
-      includeSecretNames: true,
-    });
+    return this.references.resolve(
+      project.id,
+      targetsOf(target),
+      { includeSecretNames: true },
+      { suggest: true },
+    );
   }
 }
 

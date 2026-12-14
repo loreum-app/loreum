@@ -80,6 +80,28 @@ describe("ReferenceMarkdown", () => {
     );
   });
 
+  it("names the similar records an unresolved reference may have meant", () => {
+    const resolutions: ReferenceResolutions = {
+      "Order 66": {
+        status: "unresolved",
+        suggestions: [
+          target({ model: "TimelineEvent", name: "Execute Order 66" }),
+          target({ name: "Order 66 Memorial", kind: "LOCATION" }),
+        ],
+      },
+    };
+    render(
+      <ReferenceMarkdown resolutions={resolutions} hrefFor={hrefFor}>
+        {"It began with [[Order 66]]."}
+      </ReferenceMarkdown>,
+    );
+
+    expect(screen.getByText("Order 66")).toHaveAttribute(
+      "title",
+      'Nothing in this world is named "Order 66" yet. Did you mean: Execute Order 66, Order 66 Memorial?',
+    );
+  });
+
   it("keeps escaped brackets and references inside code as literal text", () => {
     const { container } = render(
       <ReferenceMarkdown resolutions={{}} hrefFor={hrefFor}>
