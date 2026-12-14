@@ -65,7 +65,12 @@ export class OperatorAlerts implements OnModuleDestroy {
     }
     this.lastSent.set(key, now);
     this.sentThisHour += 1;
-    this.deliver(key, message, options.direct ?? false);
+    try {
+      this.deliver(key, message, options.direct ?? false);
+    } catch (error) {
+      // Raised on the request path: a configuration error must not fail it.
+      this.logger.error(`Could not send an alert: ${(error as Error).message}`);
+    }
   }
 
   /**

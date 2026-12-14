@@ -19,6 +19,10 @@ async function bootstrap() {
   // Behind a reverse proxy every client would otherwise share the proxy's IP
   // and therefore one rate-limit bucket. See docs/DEPLOYMENT.md.
   installClientIp(app, config.trustedProxies);
+  // Read now, so a missing or inconsistent setting stops startup instead of
+  // failing on first use.
+  void config.exportCursorSecret;
+  void config.mail;
   if (config.trustedProxies.includes("cloudflare")) {
     const logger = new Logger("ClientIp");
     void checkCloudflareRanges((message) => logger.warn(message));

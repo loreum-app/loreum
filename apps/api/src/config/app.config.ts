@@ -301,18 +301,21 @@ export class AppConfig {
       this.configService.get<string>(name)?.trim() || null;
     const apiKey = get("RESEND_API_KEY");
     const from = get("MAIL_FROM");
-    if (apiKey && !from) {
-      throw new Error("MAIL_FROM must be set when RESEND_API_KEY is.");
+    const alertTo = (get("ALERT_EMAIL_TO") ?? "")
+      .split(",")
+      .map((address) => address.trim())
+      .filter(Boolean);
+    if (apiKey && (!from || alertTo.length === 0)) {
+      throw new Error(
+        "MAIL_FROM and ALERT_EMAIL_TO must be set when RESEND_API_KEY is.",
+      );
     }
     return {
       apiKey,
       from: from ?? "",
       baseUrl: "https://api.resend.com",
       /** Addresses that receive operator alerts; none turns alert email off. */
-      alertTo: (get("ALERT_EMAIL_TO") ?? "")
-        .split(",")
-        .map((address) => address.trim())
-        .filter(Boolean),
+      alertTo,
     };
   }
 

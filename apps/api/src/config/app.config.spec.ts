@@ -81,9 +81,12 @@ describe("AppConfig.mail", () => {
     });
   });
 
-  it("refuses RESEND_API_KEY without MAIL_FROM", () => {
-    expect(() => configWith({ RESEND_API_KEY: "re_test" }).mail).toThrow(
-      "MAIL_FROM must be set when RESEND_API_KEY is.",
+  it.each([
+    [{ RESEND_API_KEY: "re_test", ALERT_EMAIL_TO: "ops@example.test" }],
+    [{ RESEND_API_KEY: "re_test", MAIL_FROM: "alerts@example.test" }],
+  ])("refuses %j, which could not send alerts", (env) => {
+    expect(() => configWith(env).mail).toThrow(
+      "MAIL_FROM and ALERT_EMAIL_TO must be set when RESEND_API_KEY is.",
     );
   });
 });

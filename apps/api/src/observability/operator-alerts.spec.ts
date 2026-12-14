@@ -147,6 +147,24 @@ describe("OperatorAlerts", () => {
     ]);
   });
 
+  it("logs instead of throwing when the mail settings are inconsistent", () => {
+    const logged = vi
+      .spyOn(Logger.prototype, "error")
+      .mockImplementation(() => undefined);
+
+    expect(() =>
+      alertsWith({ RESEND_API_KEY: "re_test" }).raise(
+        "throttled by 203.0.113.9",
+        "Possible abuse: 203.0.113.9",
+      ),
+    ).not.toThrow();
+    expect(logged.mock.calls).toEqual([
+      [
+        "Could not send an alert: MAIL_FROM and ALERT_EMAIL_TO must be set when RESEND_API_KEY is.",
+      ],
+    ]);
+  });
+
   it("lets a forgotten subject alert again within the hour", () => {
     const alerts = alertsWith(EMAIL_ENV);
 

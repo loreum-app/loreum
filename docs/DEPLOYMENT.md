@@ -76,10 +76,10 @@ METRICS_TOKEN=
 # Optional. Slack- or Discord-compatible URL that receives abuse alerts.
 ALERT_WEBHOOK_URL=
 # Optional. Email through Resend's API (https://resend.com). Without
-# RESEND_API_KEY the API logs each email instead of sending it. MAIL_FROM is
-# required with the key and must be on a domain verified in Resend.
-# ALERT_EMAIL_TO lists the addresses (comma-separated) that receive operator
-# alerts; without it no alert is emailed.
+# RESEND_API_KEY the API logs each email instead of sending it. With the key,
+# MAIL_FROM (on a domain verified in Resend) and ALERT_EMAIL_TO (the
+# comma-separated addresses that receive operator alerts) are required, and
+# the API refuses to start without them.
 RESEND_API_KEY=
 MAIL_FROM=Loreum alerts <alerts@example.com>
 ALERT_EMAIL_TO=ops@example.com
