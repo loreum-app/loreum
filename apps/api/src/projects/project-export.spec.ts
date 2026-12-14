@@ -325,7 +325,7 @@ describe("Project export (integration)", () => {
         .set("Cookie", owner.cookie)
         .expect(200);
 
-      expect(changes.body.since).toBe(full.body.exportedAt);
+      expect(changes.body.since).toBe(full.body.cursor);
       expect(ids(changes.body.entities)).toEqual([leia.id, han.id].sort());
       expect(
         changes.body.entities.find((e: { id: string }) => e.id === leia.id)
@@ -518,7 +518,55 @@ describe("Project export (integration)", () => {
       });
     });
 
-    it("finds changes when the database's clock runs ahead of the API's", async () => {
+    it("includes a change whose transaction was still open during the previous export, however old its timestamp", async () => {
+      let commit!: () => void;
+      const held = new Promise<void>((resolve) => (commit = resolve));
+      let written!: () => void;
+      const ready = new Promise<void>((resolve) => (written = resolve));
+      // A long write: it records its history entry, stamped ten minutes
+      // ago, and stays open while an export reads.
+      const transaction = prisma.$transaction(
+        async (tx) => {
+          const wedge = await tx.entity.create({
+            data: {
+              projectId,
+              type: "CHARACTER",
+              name: "Wedge Antilles",
+              slug: "wedge-antilles",
+              character: { create: {} },
+            },
+          });
+          await tx.ledgerEntry.create({
+            data: {
+              projectId,
+              operation: "CREATE",
+              targetModel: "Entity",
+              targetId: wedge.id,
+              actorType: "user",
+              actorId: owner.userId,
+              createdAt: new Date(Date.now() - 10 * 60_000),
+            },
+          });
+          written();
+          await held;
+          return wedge;
+        },
+        { timeout: 30_000 },
+      );
+      await ready;
+
+      const during = await exportOf("yavin-world").expect(200);
+      commit();
+      const wedge = await transaction;
+      const after = await exportOf("yavin-world")
+        .query({ since: during.body.cursor })
+        .expect(200);
+
+      expect(ids(during.body.entities)).not.toContain(wedge.id);
+      expect(ids(after.body.entities)).toEqual([wedge.id]);
+    });
+
+    it("finds changes however the API's clock differs from the database's", async () => {
       // History entries take their time from the API process; a cursor taken
       // from the database would be ten minutes past them here.
       vi.useFakeTimers({
@@ -553,9 +601,9 @@ describe("Project export (integration)", () => {
       await send("post", entities, { type: "CHARACTER", name: "Wedge" }).expect(
         201,
       );
-      const old = Buffer.from(
-        JSON.stringify({ at: "2020-01-01T00:00:00.000Z" }),
-      ).toString("base64url");
+      const old = Buffer.from(JSON.stringify({ xmin: "1" })).toString(
+        "base64url",
+      );
 
       const res = await exportOf(`yavin-world`)
         .query({ since: old })

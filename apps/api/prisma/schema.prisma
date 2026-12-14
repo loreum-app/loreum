@@ -1121,6 +1121,11 @@ model LedgerEntry {
   // by (createdAt, sequence), and undoing an operation reverses its entries
   // by this, newest first.
   sequence        BigInt  @default(autoincrement())
+  // The Postgres transaction that wrote the entry. An incremental export's
+  // cursor is the oldest transaction still running when it read; entries at
+  // or past it may have committed afterwards, whatever their createdAt. Null
+  // for entries written before the column existed.
+  xactId          BigInt? @default(dbgenerated("((pg_current_xact_id())::text)::bigint"))
 
   undoneByEntry LedgerEntry?  @relation("UndoLink", fields: [undoneByEntryId], references: [id])
   undoTargets   LedgerEntry[] @relation("UndoLink")
@@ -1133,6 +1138,7 @@ model LedgerEntry {
 
   @@index([projectId, createdAt])
   @@index([projectId, targetModel, targetId])
+  @@index([projectId, xactId])
   @@index([undoneByEntryId])
   @@index([operationId])
   @@map("ledger_entries")

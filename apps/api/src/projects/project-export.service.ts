@@ -28,11 +28,6 @@ export const MAX_CONCURRENT_EXPORTS = 2;
 
 // Rows read per query while streaming.
 const ROW_BATCH = 500;
-// An incremental export re-reads changes from this long before its cursor:
-// a transaction that wrote its history entry just before the previous export
-// read its snapshot can commit just after it. Re-sent records are the same
-// records, so a client that saves by id is unaffected.
-const CHANGE_OVERLAP_MS = 2 * 60_000;
 // Wall-clock limit for a whole export, including time waiting on a slow
 // reader; past it the connection is closed and the slot freed.
 const EXPORT_TIMEOUT_MS = 10 * 60_000;
@@ -451,16 +446,23 @@ export class ProjectExportService {
   private async writeFromSnapshot(
     tx: Tx,
     projectId: string,
-    since: Date | null,
+    since: bigint | null,
     options: { ifNoneMatch?: string },
     res: Response,
     deadline: number,
   ) {
-    // The cursor is taken from this process's clock, the clock Prisma uses
-    // for history entries' createdAt, so the two compare correctly even when
-    // the database's clock drifts. It is read before the first query starts
-    // the snapshot; anything written between the two is sent again next time.
-    const now = new Date();
+    // The first statement fixes the transaction's snapshot. Its xmin is the
+    // oldest transaction still running then: everything older is committed
+    // and visible here. The next export reads history entries written by
+    // transactions from xmin on, so an entry that commits after this
+    // snapshot is found however long its transaction ran and whatever time
+    // it was stamped with. Entries already visible here may be sent again;
+    // a client saves by id, so that is harmless.
+    const [snapshot] = await tx.$queryRaw<
+      { xmin: string }[]
+    >`SELECT pg_snapshot_xmin(pg_current_snapshot())::text AS xmin`;
+    const cursor = BigInt(snapshot!.xmin);
+    const exportedAt = new Date();
     const etag = await this.etag(tx, projectId, since);
     if (options.ifNoneMatch === etag) {
       res.setHeader("ETag", etag);
@@ -485,9 +487,9 @@ export class ProjectExportService {
     const out = new JsonWriter(res, deadline);
     await out.write(
       `{"format":${JSON.stringify(EXPORT_FORMAT)},"version":${EXPORT_VERSION}` +
-        `,"exportedAt":${JSON.stringify(now.toISOString())}` +
-        `,"since":${JSON.stringify(since?.toISOString() ?? null)}` +
-        `,"cursor":${JSON.stringify(encodeCursor(now))}` +
+        `,"exportedAt":${JSON.stringify(exportedAt.toISOString())}` +
+        `,"since":${JSON.stringify(since === null ? null : encodeCursor(since))}` +
+        `,"cursor":${JSON.stringify(encodeCursor(cursor))}` +
         `,"project":${JSON.stringify(project)}` +
         `,"entityFieldSchemas":${JSON.stringify(entityFieldSchemas)}` +
         `,"builtInTypeAppearances":${JSON.stringify(builtInTypeAppearances)}`,
@@ -601,24 +603,33 @@ export class ProjectExportService {
   private async changedIds(
     tx: Tx,
     projectId: string,
-    since: Date,
+    since: bigint,
   ): Promise<Map<string, Set<string>>> {
-    const from = new Date(since.getTime() - CHANGE_OVERLAP_MS);
-    const oldest = await tx.ledgerEntry.findFirst({
-      where: { projectId },
-      orderBy: [{ createdAt: "asc" }, { sequence: "asc" }],
-      select: { createdAt: true, operation: true, targetModel: true },
+    // Retention deletes the oldest entries first. While the project's
+    // creation is kept, nothing has been deleted; otherwise history from the
+    // cursor on is complete while some kept entry was written before it, by
+    // an older transaction or before transactions were recorded.
+    const creation = await tx.ledgerEntry.findFirst({
+      where: { projectId, operation: "CREATE", targetModel: "Project" },
+      select: { id: true },
     });
-    const keepsWholeHistory =
-      oldest?.operation === "CREATE" && oldest.targetModel === "Project";
-    if (!keepsWholeHistory && (!oldest || oldest.createdAt > from)) {
+    const beforeCursor = creation
+      ? null
+      : await tx.ledgerEntry.findFirst({
+          where: {
+            projectId,
+            OR: [{ xactId: { lt: since } }, { xactId: null }],
+          },
+          select: { id: true },
+        });
+    if (!creation && !beforeCursor) {
       throw new GoneException(
         "This cursor is older than the history this project keeps. Run a full export (without since) and use its cursor.",
       );
     }
 
     const entries = await tx.ledgerEntry.findMany({
-      where: { projectId, createdAt: { gte: from } },
+      where: { projectId, xactId: { gte: since } },
       select: {
         targetModel: true,
         targetId: true,
@@ -752,7 +763,7 @@ export class ProjectExportService {
   private async etag(
     tx: Tx,
     projectId: string,
-    since: Date | null,
+    since: bigint | null,
   ): Promise<string> {
     const inProject = { projectId };
     const head = await tx.ledgerEntry.findFirst({
@@ -766,7 +777,7 @@ export class ProjectExportService {
     });
     const fingerprint = {
       version: EXPORT_VERSION,
-      since: since?.toISOString() ?? null,
+      since: since?.toString() ?? null,
       head: head?.id ?? null,
       project,
       entities: await tx.entity.aggregate({
@@ -885,30 +896,30 @@ class JsonWriter {
   }
 }
 
-/** An export's cursor: the snapshot time, opaque to clients. */
-export function encodeCursor(at: Date): string {
-  return Buffer.from(JSON.stringify({ at: at.toISOString() })).toString(
+/**
+ * An export's cursor, opaque to clients: the oldest transaction still running
+ * when the export read its snapshot.
+ */
+export function encodeCursor(xmin: bigint): string {
+  return Buffer.from(JSON.stringify({ xmin: xmin.toString() })).toString(
     "base64url",
   );
 }
 
-function parseCursor(cursor: string): Date {
+function parseCursor(cursor: string): bigint {
   const invalid = new BadRequestException(
     "since must be the cursor of an earlier export of this project.",
   );
-  let at: unknown;
+  let xmin: unknown;
   try {
-    at = (
+    xmin = (
       JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as {
-        at?: unknown;
+        xmin?: unknown;
       }
-    ).at;
+    ).xmin;
   } catch {
     throw invalid;
   }
-  const date = typeof at === "string" ? new Date(at) : null;
-  if (!date || Number.isNaN(date.getTime()) || date.getTime() > Date.now()) {
-    throw invalid;
-  }
-  return date;
+  if (typeof xmin !== "string" || !/^\d{1,19}$/.test(xmin)) throw invalid;
+  return BigInt(xmin);
 }
