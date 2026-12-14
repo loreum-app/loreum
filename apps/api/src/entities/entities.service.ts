@@ -134,6 +134,7 @@ const hubInclude = {
     },
   },
   timelineEventEntities: {
+    omit: { projectId: true },
     include: {
       timelineEvent: {
         select: { id: true, name: true, date: true, significance: true },
@@ -141,6 +142,7 @@ const hubInclude = {
     },
   },
   loreArticleEntities: {
+    omit: { projectId: true },
     include: {
       loreArticle: {
         select: {
