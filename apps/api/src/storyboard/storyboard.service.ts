@@ -1,6 +1,17 @@
 import { createHash } from "crypto";
 import { withCastNamesAndAges } from "../entities/entity-moments";
 import {
+  assertDistinct,
+  dropFromOthers,
+  promoteAfterDelete,
+  promoteOtherMains,
+  sceneListsInclude,
+  withSceneLists,
+  writeSceneLocations,
+  writeScenePlotlines,
+  writeScenePovs,
+} from "./scene-lists";
+import {
   BadRequestException,
   ConflictException,
   Injectable,
@@ -84,6 +95,7 @@ const sceneInclude = {
     },
   },
   location: { select: { id: true, name: true, slug: true } },
+  ...sceneListsInclude,
 };
 
 const workInclude = {
@@ -106,6 +118,7 @@ const sceneListInclude = {
     },
   },
   location: { select: { id: true, name: true, slug: true } },
+  ...sceneListsInclude,
 };
 
 @Injectable()
@@ -222,6 +235,60 @@ export class StoryboardService {
   }
 
   // ── Slug resolution ──
+
+  /**
+   * The ids a scene's list fields name, in order, or undefined for a list
+   * that was left out. A list sent with its single-value field is refused.
+   */
+  private async sceneListIds(
+    tx: Tx,
+    projectId: string,
+    dto: {
+      locationSlug?: string | null;
+      plotlineSlug?: string | null;
+      povCharacterSlug?: string | null;
+      locationSlugs?: string[];
+      plotlineSlugs?: string[];
+      povCharacterSlugs?: string[];
+    },
+  ) {
+    const pairs = [
+      ["locationSlugs", "locationSlug"],
+      ["plotlineSlugs", "plotlineSlug"],
+      ["povCharacterSlugs", "povCharacterSlug"],
+    ] as const;
+    for (const [list, single] of pairs) {
+      if (dto[list] !== undefined && dto[single] !== undefined) {
+        throw new BadRequestException(
+          `Send either ${list} (every one) or ${single} (the main one), not both.`,
+        );
+      }
+    }
+    const resolve = async (
+      field: string,
+      slugs: string[] | undefined,
+      one: (slug: string) => Promise<string>,
+    ) => {
+      if (slugs === undefined) return undefined;
+      assertDistinct(field, slugs);
+      const ids: string[] = [];
+      for (const slug of slugs) ids.push(await one(slug));
+      return ids;
+    };
+    return {
+      locationIds: await resolve("locationSlugs", dto.locationSlugs, (slug) =>
+        resolveEntitySlug(tx, projectId, slug, "locationSlugs", "LOCATION"),
+      ),
+      plotlineIds: await resolve("plotlineSlugs", dto.plotlineSlugs, (slug) =>
+        this.plotlineIdBySlug(tx, projectId, slug, "plotlineSlugs"),
+      ),
+      povIds: await resolve(
+        "povCharacterSlugs",
+        dto.povCharacterSlugs,
+        (slug) => resolveEntitySlug(tx, projectId, slug, "povCharacterSlugs"),
+      ),
+    };
+  }
 
   private async plotlineIdBySlug(
     db: Tx,
@@ -382,15 +449,28 @@ export class StoryboardService {
         "delete",
       );
 
+      // Scenes this was the main plotline of get their next one as main.
+      const mainOf = await tx.scene.findMany({
+        where: { plotlineId: plotline.id },
+        select: { id: true },
+      });
       await tx.plotline.delete({ where: { id: plotline.id } });
 
-      await ledger.record({
+      const operationId = await ledger.record({
         projectId,
         operation: "DELETE",
         model: "Plotline",
         targetId: plotline.id,
         before,
+        opensOperation: mainOf.length > 0,
       });
+      await promoteAfterDelete(
+        tx,
+        ledger,
+        projectId,
+        mainOf.map((scene) => scene.id),
+        operationId,
+      );
     });
   }
 
@@ -1039,6 +1119,8 @@ export class StoryboardService {
         dto.characterSlugs,
         "characterSlugs",
       );
+      const lists = await this.sceneListIds(tx, projectId, dto);
+      const povIds = lists.povIds ?? (povEntityId ? [povEntityId] : []);
 
       const scene = await tx.scene.create({
         data: {
@@ -1058,14 +1140,22 @@ export class StoryboardService {
 
       await tx.sceneCharacter.createMany({
         data: [
-          ...(povEntityId
-            ? [{ sceneId: scene.id, entityId: povEntityId, isPov: true }]
-            : []),
+          ...povIds.map((entityId) => ({
+            sceneId: scene.id,
+            entityId,
+            isPov: true,
+          })),
           ...characterIds
-            .filter((entityId) => entityId !== povEntityId)
+            .filter((entityId) => !povIds.includes(entityId))
             .map((entityId) => ({ sceneId: scene.id, entityId, isPov: false })),
         ],
       });
+      if (lists.locationIds) {
+        await writeSceneLocations(tx, scene.id, lists.locationIds);
+      }
+      if (lists.plotlineIds) {
+        await writeScenePlotlines(tx, scene.id, lists.plotlineIds);
+      }
 
       await ledger.record({
         projectId,
@@ -1113,7 +1203,7 @@ export class StoryboardService {
     const [withCast] = await withCastNamesAndAges(
       this.prisma,
       projectId,
-      [scene],
+      [withSceneLists(scene)],
       { includeSecret: true },
     );
     return {
@@ -1177,9 +1267,12 @@ export class StoryboardService {
       omit: { content: true },
       include: sceneListInclude,
     });
-    return withCastNamesAndAges(this.prisma, projectId, scenes, {
-      includeSecret: true,
-    });
+    return withCastNamesAndAges(
+      this.prisma,
+      projectId,
+      scenes.map(withSceneLists),
+      { includeSecret: true },
+    );
   }
 
   /**
@@ -1198,9 +1291,12 @@ export class StoryboardService {
       omit: { content: true },
       include: sceneListInclude,
     });
-    return withCastNamesAndAges(this.prisma, projectId, scenes, {
-      includeSecret: true,
-    });
+    return withCastNamesAndAges(
+      this.prisma,
+      projectId,
+      scenes.map(withSceneLists),
+      { includeSecret: true },
+    );
   }
 
   private async findSceneParent(db: Tx, projectId: string, id: string) {
@@ -1281,7 +1377,23 @@ export class StoryboardService {
               : await this.locationIdBySlug(tx, projectId, dto.locationSlug);
         }
 
+        const lists = await this.sceneListIds(tx, projectId, dto);
         await tx.scene.update({ where: { id }, data });
+        await dropFromOthers(tx, id, {
+          locationId: data.locationId as string | null | undefined,
+          plotlineId: data.plotlineId as string | null | undefined,
+        });
+        if (lists.locationIds) {
+          await writeSceneLocations(tx, id, lists.locationIds);
+        }
+        if (lists.plotlineIds) {
+          await writeScenePlotlines(tx, id, lists.plotlineIds);
+        }
+        if (lists.povIds) await writeScenePovs(tx, id, lists.povIds);
+        // Clearing the main location or plotline makes the next one the main.
+        if (data.locationId === null || data.plotlineId === null) {
+          await promoteOtherMains(tx, [id]);
+        }
 
         if (dto.povCharacterSlug !== undefined) {
           await tx.sceneCharacter.deleteMany({
@@ -1357,7 +1469,10 @@ export class StoryboardService {
           where: { id },
           include: sceneInclude,
         });
-        return { ...scene, contentHash: contentHash(scene.content) };
+        return {
+          ...withSceneLists(scene),
+          contentHash: contentHash(scene.content),
+        };
       },
     );
     const [withCast] = await withCastNamesAndAges(

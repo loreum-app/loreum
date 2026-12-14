@@ -37,6 +37,10 @@ export interface OutlineScene {
     entity: SceneCharacterRef["entity"];
   }[];
   location: { id: string; name: string; slug: string } | null;
+  /** Every location, main first. */
+  locations: { id: string; name: string; slug: string }[];
+  /** Every plotline, main first. */
+  plotlines: { id: string; name: string; slug: string }[];
   timelineEvent: { id: string; name: string; date: string } | null;
 }
 
@@ -44,9 +48,11 @@ export interface SceneFormValues {
   title: string;
   description: string;
   draftStatus: SceneDraftStatus;
-  plotlineSlug: string;
-  povSlug: string;
-  locationSlug: string;
+  /** Main first. */
+  plotlineSlugs: string[];
+  povSlugs: string[];
+  /** Main first. */
+  locationSlugs: string[];
   timelineEventId: string;
   characterSlugs: string[];
   styleNotes: string;
@@ -57,9 +63,10 @@ export function sceneFormValues(scene?: OutlineScene): SceneFormValues {
     title: scene?.title ?? "",
     description: scene?.description ?? "",
     draftStatus: scene?.draftStatus ?? "outline",
-    plotlineSlug: scene?.plotline?.slug ?? "",
-    povSlug: scene?.characters.find((c) => c.isPov)?.entity.slug ?? "",
-    locationSlug: scene?.location?.slug ?? "",
+    plotlineSlugs: scene?.plotlines.map((p) => p.slug) ?? [],
+    povSlugs:
+      scene?.characters.filter((c) => c.isPov).map((c) => c.entity.slug) ?? [],
+    locationSlugs: scene?.locations.map((l) => l.slug) ?? [],
     timelineEventId: scene?.timelineEvent?.id ?? "",
     characterSlugs:
       scene?.characters.filter((c) => !c.isPov).map((c) => c.entity.slug) ?? [],
@@ -73,9 +80,9 @@ export function sceneUpdateBody(values: SceneFormValues) {
     title: values.title.trim() || null,
     description: values.description.trim() || null,
     draftStatus: values.draftStatus,
-    plotlineSlug: values.plotlineSlug || null,
-    povCharacterSlug: values.povSlug || null,
-    locationSlug: values.locationSlug || null,
+    plotlineSlugs: values.plotlineSlugs,
+    povCharacterSlugs: values.povSlugs,
+    locationSlugs: values.locationSlugs,
     timelineEventId: values.timelineEventId || null,
     styleNotes: values.styleNotes.trim() || null,
     characterSlugs: values.characterSlugs,
@@ -88,16 +95,16 @@ export function sceneCreateBody(values: SceneFormValues) {
     title: values.title.trim() || undefined,
     description: values.description.trim() || undefined,
     draftStatus: values.draftStatus,
-    plotlineSlug: values.plotlineSlug || undefined,
-    povCharacterSlug: values.povSlug || undefined,
-    locationSlug: values.locationSlug || undefined,
+    plotlineSlugs: nonEmpty(values.plotlineSlugs),
+    povCharacterSlugs: nonEmpty(values.povSlugs),
+    locationSlugs: nonEmpty(values.locationSlugs),
     timelineEventId: values.timelineEventId || undefined,
     styleNotes: values.styleNotes.trim() || undefined,
-    characterSlugs: values.characterSlugs.length
-      ? values.characterSlugs
-      : undefined,
+    characterSlugs: nonEmpty(values.characterSlugs),
   };
 }
+
+const nonEmpty = (slugs: string[]) => (slugs.length ? slugs : undefined);
 
 interface EntityOption {
   id: string;
@@ -222,10 +229,6 @@ export function SceneForm({
     value: SceneFormValues[K],
   ) => onChange({ ...values, [key]: value });
   const id = (field: string) => `${idPrefix}-${field}`;
-  const addCharacter = (slug: string) =>
-    slug &&
-    !values.characterSlugs.includes(slug) &&
-    set("characterSlugs", [...values.characterSlugs, slug]);
 
   return (
     <form
@@ -278,62 +281,39 @@ export function SceneForm({
           placeholder="What happens in this scene"
         />
       </div>
+      <ChipPicker
+        label="POV characters"
+        selected={values.povSlugs}
+        options={pickers.characters}
+        onChange={(slugs) => set("povSlugs", slugs)}
+        addLabel="Add POV character..."
+        searchLabel="Search characters..."
+        createLabel="New character"
+        onCreate={(name, add) => pickers.createEntity(name, "CHARACTER", add)}
+      />
+      <ChipPicker
+        label="Locations"
+        hint="The first is the main location."
+        selected={values.locationSlugs}
+        options={pickers.locations}
+        onChange={(slugs) => set("locationSlugs", slugs)}
+        addLabel="Add location..."
+        searchLabel="Search locations..."
+        createLabel="New location"
+        onCreate={(name, add) => pickers.createEntity(name, "LOCATION", add)}
+      />
+      <ChipPicker
+        label="Plotlines"
+        hint="The first is the main plotline."
+        selected={values.plotlineSlugs}
+        options={pickers.plotlines}
+        onChange={(slugs) => set("plotlineSlugs", slugs)}
+        addLabel="Add plotline..."
+        searchLabel="Search plotlines..."
+        createLabel="New plotline"
+        onCreate={(name, add) => pickers.createPlotline(name, add)}
+      />
       <div className="grid gap-4 sm:grid-cols-2">
-        <div className="space-y-1.5">
-          <Label>POV character</Label>
-          <Combobox
-            options={pickers.characters.map((e) => ({
-              value: e.slug,
-              label: e.name,
-            }))}
-            value={values.povSlug}
-            onValueChange={(v) => set("povSlug", v)}
-            placeholder="None"
-            searchPlaceholder="Search characters..."
-            createLabel="New character"
-            onCreate={(name) =>
-              pickers.createEntity(name, "CHARACTER", (slug) =>
-                set("povSlug", slug),
-              )
-            }
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label>Location</Label>
-          <Combobox
-            options={pickers.locations.map((e) => ({
-              value: e.slug,
-              label: e.name,
-            }))}
-            value={values.locationSlug}
-            onValueChange={(v) => set("locationSlug", v)}
-            placeholder="None"
-            searchPlaceholder="Search locations..."
-            createLabel="New location"
-            onCreate={(name) =>
-              pickers.createEntity(name, "LOCATION", (slug) =>
-                set("locationSlug", slug),
-              )
-            }
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label>Plotline</Label>
-          <Combobox
-            options={pickers.plotlines.map((p) => ({
-              value: p.slug,
-              label: p.name,
-            }))}
-            value={values.plotlineSlug}
-            onValueChange={(v) => set("plotlineSlug", v)}
-            placeholder="None"
-            searchPlaceholder="Search plotlines..."
-            createLabel="New plotline"
-            onCreate={(name) =>
-              pickers.createPlotline(name, (slug) => set("plotlineSlug", slug))
-            }
-          />
-        </div>
         <div className="space-y-1.5">
           <Label>Timeline event</Label>
           <Combobox
@@ -355,53 +335,17 @@ export function SceneForm({
           />
         </div>
       </div>
-      <div className="space-y-1.5">
-        <Label>Characters</Label>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {values.characterSlugs.map((slug) => {
-            const name =
-              pickers.castMembers.find((c) => c.slug === slug)?.name ?? slug;
-            return (
-              <span
-                key={slug}
-                className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs"
-              >
-                {name}
-                <button
-                  type="button"
-                  aria-label={`Remove ${name}`}
-                  className="text-muted-foreground hover:text-foreground"
-                  onClick={() =>
-                    set(
-                      "characterSlugs",
-                      values.characterSlugs.filter((s) => s !== slug),
-                    )
-                  }
-                >
-                  <X aria-hidden className="size-3" />
-                </button>
-              </span>
-            );
-          })}
-          <Combobox
-            options={pickers.castMembers
-              .filter(
-                (c) =>
-                  c.slug !== values.povSlug &&
-                  !values.characterSlugs.includes(c.slug),
-              )
-              .map((c) => ({ value: c.slug, label: c.name }))}
-            value=""
-            onValueChange={addCharacter}
-            placeholder="Add character or item..."
-            searchPlaceholder="Search characters and items..."
-            createLabel="New character"
-            onCreate={(name) =>
-              pickers.createEntity(name, "CHARACTER", addCharacter)
-            }
-          />
-        </div>
-      </div>
+      <ChipPicker
+        label="Characters"
+        selected={values.characterSlugs}
+        options={pickers.castMembers}
+        exclude={values.povSlugs}
+        onChange={(slugs) => set("characterSlugs", slugs)}
+        addLabel="Add character or item..."
+        searchLabel="Search characters and items..."
+        createLabel="New character"
+        onCreate={(name, add) => pickers.createEntity(name, "CHARACTER", add)}
+      />
       <div className="space-y-1.5">
         <Label htmlFor={id("style")}>Style notes</Label>
         <ReferenceTextarea
@@ -422,5 +366,79 @@ export function SceneForm({
         </Button>
       </div>
     </form>
+  );
+}
+
+/**
+ * A list of chosen records as removable chips, with a picker that adds one.
+ * The order is kept: a list whose first entry is the main one shows it first.
+ */
+function ChipPicker({
+  label,
+  hint,
+  selected,
+  options,
+  exclude = [],
+  onChange,
+  addLabel,
+  searchLabel,
+  createLabel,
+  onCreate,
+}: {
+  label: string;
+  hint?: string;
+  selected: string[];
+  options: { slug: string; name: string }[];
+  /** Slugs the picker doesn't offer, such as the POV in the cast. */
+  exclude?: string[];
+  onChange: (slugs: string[]) => void;
+  addLabel: string;
+  searchLabel: string;
+  createLabel: string;
+  onCreate: (name: string, add: (slug: string) => void) => void;
+}) {
+  const add = (slug: string) =>
+    slug && !selected.includes(slug) && onChange([...selected, slug]);
+  return (
+    <div className="space-y-1.5">
+      <Label>{label}</Label>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {selected.map((slug) => {
+          const name = options.find((o) => o.slug === slug)?.name ?? slug;
+          return (
+            <span
+              key={slug}
+              className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs"
+            >
+              {name}
+              <button
+                type="button"
+                aria-label={`Remove ${name}`}
+                className="text-muted-foreground hover:text-foreground"
+                onClick={() => onChange(selected.filter((s) => s !== slug))}
+              >
+                <X aria-hidden className="size-3" />
+              </button>
+            </span>
+          );
+        })}
+        <Combobox
+          options={options
+            .filter(
+              (o) => !selected.includes(o.slug) && !exclude.includes(o.slug),
+            )
+            .map((o) => ({ value: o.slug, label: o.name }))}
+          value=""
+          onValueChange={add}
+          placeholder={addLabel}
+          searchPlaceholder={searchLabel}
+          createLabel={createLabel}
+          onCreate={(name) => onCreate(name, add)}
+        />
+      </div>
+      {hint && selected.length > 1 && (
+        <p className="text-xs text-muted-foreground">{hint}</p>
+      )}
+    </div>
   );
 }

@@ -358,7 +358,10 @@ export interface WikiStoryboard {
         title: string | null;
         sequenceNumber: number;
         characters: { entity: WikiEntityRef }[];
+        /** The main location (also first in `locations`). */
         location: WikiEntityRef | null;
+        /** Every location of the scene, main first. */
+        locations: WikiEntityRef[];
       }[];
     }[];
   }[];
@@ -428,6 +431,10 @@ export interface WikiWorkArticle {
       location: WikiEntityRef | null;
       timelineEvent: WikiEventRef | null;
       plotline: { name: string; slug: string } | null;
+      /** Every location of the scene, main first. */
+      locations: WikiEntityRef[];
+      /** Every plotline of the scene, main first. */
+      plotlines: { name: string; slug: string }[];
       /** Present only when the work publishes its manuscript. */
       content?: string | null;
       wordCount?: number;

@@ -89,6 +89,8 @@ export type Table =
   | "chapter"
   | "scene"
   | "sceneCharacter"
+  | "sceneSetting"
+  | "sceneArc"
   | "plotPoint"
   | "plotPointEntity";
 
@@ -157,6 +159,8 @@ const INSERT_ORDER: Table[] = [
   "chapter",
   "scene",
   "sceneCharacter",
+  "sceneSetting",
+  "sceneArc",
   "plotPoint",
   "plotPointEntity",
 ];
@@ -193,6 +197,8 @@ const TABLE_KEY: Record<Table, string[]> = {
   chapter: ["id"],
   scene: ["id"],
   sceneCharacter: ["sceneId", "entityId"],
+  sceneSetting: ["sceneId", "entityId"],
+  sceneArc: ["sceneId", "plotlineId"],
   plotPoint: ["id"],
   plotPointEntity: ["plotPointId", "entityId"],
 };
@@ -280,6 +286,14 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
     ["sceneId", "scene", "id"],
     ["entityId", "entity", "id"],
   ],
+  sceneSetting: [
+    ["sceneId", "scene", "id"],
+    ["entityId", "entity", "id"],
+  ],
+  sceneArc: [
+    ["sceneId", "scene", "id"],
+    ["plotlineId", "plotline", "id"],
+  ],
 };
 
 // Nullable Json columns must be written as DbNull, not null.
@@ -320,6 +334,8 @@ const NOUN: Record<Table, [string, string]> = {
   chapter: ["chapter", "chapters"],
   scene: ["scene", "scenes"],
   sceneCharacter: ["scene appearance", "scene appearances"],
+  sceneSetting: ["scene location", "scene locations"],
+  sceneArc: ["scene plotline", "scene plotlines"],
   plotPoint: ["plot point", "plot points"],
   plotPointEntity: ["plot point link", "plot point links"],
 };
@@ -392,7 +408,11 @@ function ownedSets(
     case "PlotPoint":
       return { plotPointEntity: { plotPointId: targetId } };
     case "Scene":
-      return { sceneCharacter: { sceneId: targetId } };
+      return {
+        sceneCharacter: { sceneId: targetId },
+        sceneSetting: { sceneId: targetId },
+        sceneArc: { sceneId: targetId },
+      };
     default:
       return {};
   }
@@ -557,6 +577,8 @@ async function captureOwnRows(
     case "Scene":
       return single("scene", { id }, async () => ({
         sceneCharacter: await rowsWhere(tx, "sceneCharacter", { sceneId: id }),
+        sceneSetting: await rowsWhere(tx, "sceneSetting", { sceneId: id }),
+        sceneArc: await rowsWhere(tx, "sceneArc", { sceneId: id }),
       }));
     case "ItemType":
       return single("itemType", { id });
@@ -701,6 +723,12 @@ async function scenesCascade(tx: Tx, sceneIds: string[]): Promise<Dependents> {
       sceneCharacter: sceneIds.length
         ? await rowsWhere(tx, "sceneCharacter", { sceneId: { in: sceneIds } })
         : [],
+      sceneSetting: sceneIds.length
+        ? await rowsWhere(tx, "sceneSetting", { sceneId: { in: sceneIds } })
+        : [],
+      sceneArc: sceneIds.length
+        ? await rowsWhere(tx, "sceneArc", { sceneId: { in: sceneIds } })
+        : [],
     },
     pointers,
   };
@@ -734,6 +762,7 @@ async function captureDependents(
           entityId: id,
         }),
         sceneCharacter: await rowsWhere(tx, "sceneCharacter", { entityId: id }),
+        sceneSetting: await rowsWhere(tx, "sceneSetting", { entityId: id }),
         // The entity's old addresses go with it, and an undone delete
         // brings them back (see restorableFormerSlugs).
         entityFormerSlug: await rowsWhere(tx, "entityFormerSlug", {
@@ -793,6 +822,7 @@ async function captureDependents(
                 plotPointId: { in: plotPoints.map((p) => p.id) },
               })
             : [],
+          sceneArc: await rowsWhere(tx, "sceneArc", { plotlineId: id }),
         },
         pointers: [
           ...(await pointersTo(tx, "plotline", "parentPlotlineId", id)),
@@ -1025,6 +1055,10 @@ function setView(
     case "timelineEventEntity":
     case "plotPointEntity":
       return ["entities", withRole(labelOf(snapshot, row.entityId))];
+    case "sceneSetting":
+      return ["other locations", labelOf(snapshot, row.entityId)];
+    case "sceneArc":
+      return ["other plotlines", labelOf(snapshot, row.plotlineId)];
     case "sceneCharacter":
       return [
         "characters",

@@ -199,6 +199,8 @@ const entityArticleSelect = {
     select: { isPov: true, role: true, scene: { select: sceneRef } },
   },
   locationScenes: { select: sceneRef },
+  // Scenes that take place here besides their main location.
+  sceneSettings: { select: { scene: { select: sceneRef } } },
   plotPointEntities: {
     select: {
       plotPoint: {
@@ -435,6 +437,7 @@ export class PublicWikiService {
       statuses,
       sourceRelationships,
       targetRelationships,
+      sceneSettings,
       ...rest
     } = entity;
     const calendar = await loadStatusCalendar(this.prisma, project.id);
@@ -456,6 +459,10 @@ export class PublicWikiService {
       })),
       names: names.map((row) => publicEntityNameView(row, calendar)),
       statuses: publicStatusChangeViews(statuses, calendar),
+      locationScenes: [
+        ...entity.locationScenes,
+        ...sceneSettings.map((setting) => setting.scene),
+      ],
       gallery: gallery.map(({ image, cropX, cropY, ...entry }) => ({
         ...entry,
         crop: cropOf({ cropX, cropY }),
@@ -666,6 +673,10 @@ export class PublicWikiService {
                     select: { entity: { select: entityRef } },
                   },
                   location: { select: entityRef },
+                  settings: {
+                    orderBy: { position: "asc" },
+                    select: { entity: { select: entityRef } },
+                  },
                 },
               },
             },
@@ -673,7 +684,23 @@ export class PublicWikiService {
         },
       }),
     ]);
-    return this.imageUrls.resolve({ plotlines, works });
+    return this.imageUrls.resolve({
+      plotlines,
+      // Every location of each scene, main first, as `locations`.
+      works: works.map((work) => ({
+        ...work,
+        chapters: work.chapters.map((chapter) => ({
+          ...chapter,
+          scenes: chapter.scenes.map(({ settings, ...scene }) => ({
+            ...scene,
+            locations: [
+              ...(scene.location ? [scene.location] : []),
+              ...settings.map((setting) => setting.entity),
+            ],
+          })),
+        })),
+      })),
+    });
   }
 
   async plotlineArticle(slug: string, plotlineSlug: string) {
@@ -761,6 +788,14 @@ export class PublicWikiService {
                   },
                 },
                 plotline: { select: { name: true, slug: true } },
+                settings: {
+                  orderBy: { position: "asc" },
+                  select: { entity: { select: entityRef } },
+                },
+                arcs: {
+                  orderBy: { position: "asc" },
+                  select: { plotline: { select: { name: true, slug: true } } },
+                },
               },
             },
           },
@@ -777,14 +812,28 @@ export class PublicWikiService {
       { includeSecret: false },
     );
     let next = 0;
-    const withCast = {
+    // Every location and plotline, main first, as `locations` and `plotlines`.
+    const listed = {
       ...work,
       chapters: work.chapters.map((chapter) => ({
         ...chapter,
-        scenes: chapter.scenes.map(() => scenes[next++]!),
+        scenes: chapter.scenes.map(() => {
+          const { settings, arcs, ...scene } = scenes[next++]!;
+          return {
+            ...scene,
+            locations: [
+              ...(scene.location ? [scene.location] : []),
+              ...settings.map((s) => s.entity),
+            ],
+            plotlines: [
+              ...(scene.plotline ? [scene.plotline] : []),
+              ...arcs.map((a) => a.plotline),
+            ],
+          };
+        }),
       })),
     };
-    if (!work.publishManuscript) return this.imageUrls.resolve(withCast);
+    if (!work.publishManuscript) return this.imageUrls.resolve(listed);
 
     const prose = new Map(
       (
@@ -795,8 +844,8 @@ export class PublicWikiService {
       ).map((scene) => [scene.id, scene]),
     );
     return this.imageUrls.resolve({
-      ...withCast,
-      chapters: withCast.chapters.map((chapter) => ({
+      ...listed,
+      chapters: listed.chapters.map((chapter) => ({
         ...chapter,
         scenes: chapter.scenes.map((scene) => ({
           ...scene,

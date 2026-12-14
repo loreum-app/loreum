@@ -229,7 +229,12 @@ export function registerChatGptTools(
       const title = s.title ?? `Scene ${s.sequenceNumber}`;
       const text =
         `# ${title}\n\n${s.chapter.work.title} › ${s.chapter.title}` +
-        (s.location ? `\nLocation: ${s.location.name}` : "") +
+        (s.locations.length
+          ? `\n${s.locations.length > 1 ? "Locations" : "Location"}: ${s.locations.map((l) => l.name).join(", ")}`
+          : "") +
+        (s.plotlines.length
+          ? `\n${s.plotlines.length > 1 ? "Plotlines" : "Plotline"}: ${s.plotlines.map((p) => p.name).join(", ")}`
+          : "") +
         (s.characters.length
           ? `\nCharacters: ${s.characters.map((c) => `${c.entity.name}${c.isPov ? " (POV)" : ""}`).join(", ")}`
           : "") +

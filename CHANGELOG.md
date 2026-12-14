@@ -24,6 +24,7 @@
 - A link that names nothing suggests records with a similar name, in the editor and over MCP.
 - A lore article can be about a timeline event or era, and the timeline lists it there.
 - Timeline events and scenes show each character's age then and the name they go by then.
+- A scene can have several locations, plotlines, and POV characters.
 
 ## [0.9.1] - 2026-12-09
 

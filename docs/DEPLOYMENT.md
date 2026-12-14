@@ -130,6 +130,10 @@ are manual.
 - **Unreleased:** Migration `20261216000000_lore_timeline_anchor` adds
   nullable `timelineEventId` and `eraId` columns with indexes to
   `lore_articles`. Existing articles keep both empty. No backfill.
+- **Unreleased:** Migration `20261216000100_scene_settings_and_arcs` creates
+  `scene_settings` and `scene_arcs` for a scene's locations and plotlines
+  besides the main ones. Existing scenes keep their main location and
+  plotline and have no others. No backfill.
 - **0.9.0:** This note covers every 0.9.0 migration. The relationship
   migrations move organization members into relationships and drop the old
   table, the theme migration adds the project theme, and the last migration

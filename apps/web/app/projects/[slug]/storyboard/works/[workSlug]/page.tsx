@@ -1397,12 +1397,12 @@ function SceneRow({
   onEdit: () => void;
   onDelete: () => void;
 }) {
-  const pov = scene.characters.find((c) => c.isPov);
+  const povs = scene.characters.filter((c) => c.isPov);
   const others = scene.characters.filter((c) => !c.isPov);
   const facts = [
-    pov && `POV ${pov.entity.name}`,
-    scene.location?.name,
-    scene.plotline?.name,
+    povs.length > 0 && `POV ${povs.map((c) => c.entity.name).join(", ")}`,
+    scene.locations.length > 0 && scene.locations.map((l) => l.name).join(", "),
+    scene.plotlines.length > 0 && scene.plotlines.map((p) => p.name).join(", "),
     scene.timelineEvent?.name,
     others.length > 0 && others.map((c) => c.entity.name).join(", "),
   ].filter((fact): fact is string => Boolean(fact));

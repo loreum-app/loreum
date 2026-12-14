@@ -232,15 +232,20 @@ export default async function StoryboardPage({ params }: Props) {
                                     ))}
                                   </span>
                                 )}
-                                {scene.location && (
+                                {scene.locations.length > 0 && (
                                   <span className="text-xs text-muted-foreground">
                                     at{" "}
-                                    <EntityLink
-                                      slug={scene.location.slug}
-                                      className={linkClass}
-                                    >
-                                      {scene.location.name}
-                                    </EntityLink>
+                                    {scene.locations.map((location, i) => (
+                                      <span key={location.id}>
+                                        {i > 0 && ", "}
+                                        <EntityLink
+                                          slug={location.slug}
+                                          className={linkClass}
+                                        >
+                                          {location.name}
+                                        </EntityLink>
+                                      </span>
+                                    ))}
                                   </span>
                                 )}
                               </li>

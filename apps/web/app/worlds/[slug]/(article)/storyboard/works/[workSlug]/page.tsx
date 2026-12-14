@@ -217,16 +217,19 @@ export default async function WorkPage({ params }: Props) {
                             </dd>
                           </>
                         )}
-                        {scene.location && (
+                        {scene.locations.length > 0 && (
                           <>
                             <dt className="text-muted-foreground">Where</dt>
-                            <dd>
-                              <EntityLink
-                                slug={scene.location.slug}
-                                className={linkClass}
-                              >
-                                {scene.location.name}
-                              </EntityLink>
+                            <dd className="flex flex-wrap gap-x-4 gap-y-1">
+                              {scene.locations.map((location) => (
+                                <EntityLink
+                                  key={location.id}
+                                  slug={location.slug}
+                                  className={linkClass}
+                                >
+                                  {location.name}
+                                </EntityLink>
+                              ))}
                             </dd>
                           </>
                         )}
@@ -250,16 +253,23 @@ export default async function WorkPage({ params }: Props) {
                             </dd>
                           </>
                         )}
-                        {scene.plotline && (
+                        {scene.plotlines.length > 0 && (
                           <>
-                            <dt className="text-muted-foreground">Plotline</dt>
-                            <dd>
-                              <Link
-                                href={plotlinePath(slug, scene.plotline.slug)}
-                                className={linkClass}
-                              >
-                                {scene.plotline.name}
-                              </Link>
+                            <dt className="text-muted-foreground">
+                              {scene.plotlines.length === 1
+                                ? "Plotline"
+                                : "Plotlines"}
+                            </dt>
+                            <dd className="flex flex-wrap gap-x-4 gap-y-1">
+                              {scene.plotlines.map((plotline) => (
+                                <Link
+                                  key={plotline.slug}
+                                  href={plotlinePath(slug, plotline.slug)}
+                                  className={linkClass}
+                                >
+                                  {plotline.name}
+                                </Link>
+                              ))}
                             </dd>
                           </>
                         )}

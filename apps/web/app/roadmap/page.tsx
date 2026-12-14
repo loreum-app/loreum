@@ -312,6 +312,12 @@ const phases: RoadmapPhase[] = [
           "Events and scenes show each character by the name they go by then, with their age then from their birth and death.",
         status: "done",
       },
+      {
+        title: "Scenes in several places",
+        description:
+          "A scene can take place in several locations, advance several plotlines, and be told from several points of view.",
+        status: "done",
+      },
     ],
   },
   {
