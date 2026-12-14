@@ -775,11 +775,38 @@ describe("Project export (integration)", () => {
       await exportOf("yavin-world").expect(200);
     });
 
-    it("gives back the day's full export when one stops at its time limit", async () => {
+    it("keeps the day's full export used when a slow reader makes it hit its time limit", async () => {
       const stalled = startStalled(projectId, "caller-1", 300);
       await stalled.done;
       expect(stalled.res.destroyed).toBe(true);
 
+      await exportOf("yavin-world").expect(429);
+    });
+
+    it("gives back the day's full export when the server's own work runs past the time limit", async () => {
+      // A reader that keeps up: every write is accepted at once.
+      const res = Object.assign(stalledResponse(), {
+        write: () => {
+          res.headersSent = true;
+          return true;
+        },
+      });
+      const service = app.get(ProjectExportService);
+      vi.spyOn(
+        service as unknown as { writeImages: () => Promise<void> },
+        "writeImages",
+      ).mockImplementationOnce(
+        () => new Promise((resolve) => setTimeout(resolve, 600)),
+      );
+      vi.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+
+      await service.write(
+        projectId,
+        { caller: "caller-1", deadlineMs: 300 },
+        res as unknown as Response,
+      );
+
+      expect(res.destroyed).toBe(true);
       await exportOf("yavin-world").expect(200);
     });
 
@@ -794,6 +821,25 @@ describe("Project export (integration)", () => {
       await exportOf("yavin-world").catch(() => undefined);
 
       await exportOf("yavin-world").expect(200);
+    });
+
+    it("gives back only its own claim, never one another export made", async () => {
+      const redis = app.get(SharedRedis);
+      await redis.set(
+        `export:full:${projectId}`,
+        "another-export",
+        "PX",
+        60_000,
+      );
+      const service = app.get(ProjectExportService) as unknown as {
+        releaseDailyFullExport(projectId: string, token: string): Promise<void>;
+      };
+
+      await service.releaseDailyFullExport(projectId, "this-export");
+
+      expect(await redis.get(`export:full:${projectId}`)).toBe(
+        "another-export",
+      );
     });
 
     it("keeps the day's full export used when the client goes away", async () => {

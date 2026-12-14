@@ -1,4 +1,4 @@
-import { createHash, createHmac, timingSafeEqual } from "crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "crypto";
 import {
   BadRequestException,
   GoneException,
@@ -360,7 +360,12 @@ async function entityIdsOf(
 
 /** Ends an export mid-stream: the client left, or time ran out. */
 class ExportStopped extends Error {
-  constructor(readonly reason: "client-gone" | "deadline") {
+  constructor(
+    readonly reason: "client-gone" | "deadline",
+    /** Of the export's time, how much went to waiting for the client to read. */
+    readonly waitedOnClientMs = 0,
+    readonly elapsedMs = 0,
+  ) {
     super(reason);
   }
 }
@@ -439,7 +444,7 @@ export class ProjectExportService {
     const limitMs = options.deadlineMs ?? EXPORT_TIMEOUT_MS;
     const deadline = Date.now() + limitMs;
     res.setTimeout(EXPORT_IDLE_MS, () => res.destroy());
-    const allowance = { claimed: false };
+    const allowance: { token: string | null } = { token: null };
     try {
       await this.prisma.$transaction(
         (tx) =>
@@ -459,13 +464,8 @@ export class ProjectExportService {
         },
       );
     } catch (error) {
-      // A full export that failed on this side (its time limit, a database
-      // error) gives back the day's allowance, so the client can try again.
-      // One the client abandoned keeps it used.
-      const clientLeft =
-        error instanceof ExportStopped && error.reason === "client-gone";
-      if (allowance.claimed && !clientLeft) {
-        await this.releaseDailyFullExport(projectId);
+      if (allowance.token && serverFault(error)) {
+        await this.releaseDailyFullExport(projectId, allowance.token);
       }
       if (!res.headersSent) throw error;
       // The status line is gone; ending the connection early is the only way
@@ -496,7 +496,7 @@ export class ProjectExportService {
     options: { ifNoneMatch?: string; since?: string },
     res: Response,
     deadline: number,
-    allowance: { claimed: boolean },
+    allowance: { token: string | null },
   ) {
     // The first statement fixes the transaction's snapshot. Its xmin is the
     // oldest transaction still running then: everything older is committed
@@ -520,8 +520,7 @@ export class ProjectExportService {
 
     const changed = since ? await this.changedIds(tx, projectId, since) : null;
     if (!since) {
-      await this.claimDailyFullExport(projectId, res);
-      allowance.claimed = true;
+      allowance.token = await this.claimDailyFullExport(projectId, res);
     }
     res.setHeader("ETag", etag);
     res.setHeader("Cache-Control", "private, no-cache");
@@ -931,9 +930,21 @@ export class ProjectExportService {
     }
   }
 
-  private async releaseDailyFullExport(projectId: string) {
+  /**
+   * Gives back the day's full export claimed with `token`. Compare-and-delete,
+   * so a request can only remove its own claim, never one a later export
+   * made after this claim expired.
+   */
+  private async releaseDailyFullExport(projectId: string, token: string) {
     try {
-      if (this.redis.ready) await this.redis.del(fullExportKey(projectId));
+      if (this.redis.ready) {
+        await this.redis.eval(
+          RELEASE_OWN_CLAIM,
+          1,
+          fullExportKey(projectId),
+          token,
+        );
+      }
     } catch (error) {
       this.logger.warn(
         `Could not give back project ${projectId}'s daily full export: ${(error as Error).message}`,
@@ -948,27 +959,30 @@ export class ProjectExportService {
    * The counter is in Redis, shared by every API process; while Redis cannot
    * answer, the export is allowed, as rate limits are.
    */
-  private async claimDailyFullExport(projectId: string, res: Response) {
+  private async claimDailyFullExport(
+    projectId: string,
+    res: Response,
+  ): Promise<string | null> {
     const key = fullExportKey(projectId);
-    let claimed: boolean;
+    const token = randomUUID();
     let waitMs: number;
     try {
-      if (!this.redis.ready) return;
-      claimed =
+      if (!this.redis.ready) return null;
+      const claimed =
         (await this.redis.set(
           key,
-          "1",
+          token,
           "PX",
           FULL_EXPORT_INTERVAL_MS,
           "NX",
         )) === "OK";
-      if (claimed) return;
+      if (claimed) return token;
       waitMs = await this.redis.pttl(key);
     } catch (error) {
       this.logger.warn(
         `Could not check the daily full export limit, allowing it: ${(error as Error).message}`,
       );
-      return;
+      return null;
     }
     throw fullExportRefused(res, waitMs);
   }
@@ -1083,6 +1097,9 @@ export class ProjectExportService {
  * export slot forever.
  */
 class JsonWriter {
+  private readonly startedAt = Date.now();
+  private waitedMs = 0;
+
   constructor(
     private readonly res: Response,
     private readonly deadline: number,
@@ -1091,6 +1108,7 @@ class JsonWriter {
   async write(text: string) {
     this.check();
     if (this.res.write(text)) return;
+    const waitStarted = Date.now();
     await new Promise<void>((resolve) => {
       const done = () => {
         clearTimeout(timer);
@@ -1102,6 +1120,7 @@ class JsonWriter {
       this.res.on("drain", done);
       this.res.on("close", done);
     });
+    this.waitedMs += Date.now() - waitStarted;
     this.check();
   }
 
@@ -1109,9 +1128,34 @@ class JsonWriter {
     if (this.res.destroyed) throw new ExportStopped("client-gone");
     if (Date.now() >= this.deadline) {
       this.res.destroy();
-      throw new ExportStopped("deadline");
+      throw new ExportStopped(
+        "deadline",
+        this.waitedMs,
+        Date.now() - this.startedAt,
+      );
     }
   }
+}
+
+// Deletes the key only while it still holds the caller's token.
+const RELEASE_OWN_CLAIM = `
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+  return redis.call("DEL", KEYS[1])
+end
+return 0`;
+
+/**
+ * Whether a failed full export failed on the server's side, and so gives
+ * back the day's allowance: a database or internal error, or the time limit
+ * reached while the server was producing the body. A limit reached while
+ * mostly waiting for the client to read, or a client that went away, keeps
+ * the allowance used; otherwise a client could read slowly on purpose and
+ * take full exports without limit.
+ */
+function serverFault(error: unknown): boolean {
+  if (!(error instanceof ExportStopped)) return true;
+  if (error.reason === "client-gone") return false;
+  return error.waitedOnClientMs * 2 < error.elapsedMs;
 }
 
 function fullExportKey(projectId: string): string {
