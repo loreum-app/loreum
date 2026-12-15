@@ -73,14 +73,16 @@ ping() {
     log "warning: healthcheck ping ${suffix:-success} failed"
 }
 
-stamp=$(date -u +%Y-%m-%dT%H%M%SZ)
-work="$BACKUP_WORK_DIR/$stamp"
+# Set once this run holds the lock. A run that loses the lock to another
+# must not delete the work directory, which may have the same name.
+stamp=""
+work=""
 
 finish() {
   local status=$?
-  rm -rf "$work"
+  if [[ -n $work ]]; then rm -rf "$work"; fi
   if ((status != 0)); then
-    log "backup $stamp failed"
+    log "backup${stamp:+ $stamp} failed"
   fi
   exec 2>&3
   wait "$tee_pid" || true
@@ -97,6 +99,8 @@ mkdir -p "$BACKUP_WORK_DIR"
 # another run is still uploading.
 exec 9>"$BACKUP_WORK_DIR/lock"
 flock -n 9 || die "another loreum-backup is running"
+stamp=$(date -u +%Y-%m-%dT%H%M%SZ)
+work="$BACKUP_WORK_DIR/$stamp"
 [[ -s $BACKUP_AGE_RECIPIENTS_FILE ]] || die "$BACKUP_AGE_RECIPIENTS_FILE is missing or empty"
 [[ -r $BACKUP_SIGNING_KEY ]] || die "cannot read the signing key $BACKUP_SIGNING_KEY"
 log "backup $stamp: dumping $BACKUP_PG_DATABASE from $BACKUP_PG_CONTAINER"

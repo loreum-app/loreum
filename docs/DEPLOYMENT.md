@@ -306,17 +306,19 @@ note and needs a maintenance window.
      `BILLING_ENABLED` off.
   3. Continue "Moving to blue/green" from step 4. The deploy installs the
      new packages (`@sentry/node` and `stripe` in the API, `@sentry/nextjs`
-     in the web app) and applies these migrations:
+     in the web app) and applies these migrations, in this order.
+     `20261220000000_billing`, `20261222000000_operator_alert_settings`,
+     `20261224000200_user_email_verified`, and
+     `20261224000300_session_previous_token_iat` each wait at most 5
+     seconds for their table locks, because 0.11.2 keeps querying those
+     tables. If a long transaction holds one, the migration fails with
+     nothing changed; run
+     `pnpm --filter api exec prisma migrate resolve --rolled-back <migration name>`
+     in the new slot's checkout and deploy again.
      - `20261220000000_billing` marks every existing world as
        grandfathered: it never counts toward a plan's world limit. Worlds
        created while `BILLING_ENABLED` is off are grandfathered too, so
-       turning billing on is the moment the limit starts. It waits at most
-       5 seconds for its table locks; if a long transaction holds one, the
-       deploy fails and can be run again.
-     - `20261224100000_billing_start` adds the table where the API records
-       when billing first started. Worlds the old slot creates during the
-       deploy are not marked as grandfathered, and the API marks them when
-       billing starts.
+       turning billing on is the moment the limit starts.
      - `20261220000100_subscription_customer_index` builds a unique index
        on `subscriptions` concurrently; if it fails, follow the note in its
        migration file.
@@ -336,6 +338,10 @@ note and needs a maintenance window.
        either way.
      - `20261224000300_session_previous_token_iat` adds a nullable column
        to `sessions`.
+     - `20261224100000_billing_start` adds the table where the API records
+       when billing first started. Worlds the old slot creates during the
+       deploy are not marked as grandfathered, and the API marks them when
+       billing starts.
 
      The API's queue workers now run only in the live slot, and
      `GET /v1/health` adds `queueWorkers`.
@@ -361,8 +367,11 @@ note and needs a maintenance window.
      Don't describe removal as a lockout to users until 0.12.0 serves every
      request and no rollback is planned.
   6. Have an admin turn on operator alerts in account settings, then remove
-     `ALERT_EMAIL_TO` from `api.env` and restart the live API
-     (`pm2 restart loreum-api-blue --update-env`).
+     `ALERT_EMAIL_TO` from `api.env`. The live API keeps the old value until
+     its slot next starts, which does no harm: it sends to that address only
+     while no admin has alerts on. Don't restart the live slot for this (see
+     "Env files" under "Blue/green deploys"); the next deploy starts without
+     it.
   7. Set up "Monitoring" and then "Backups".
   8. Billing stays off until you set it up as "Billing with Stripe"
      describes.
@@ -1010,8 +1019,20 @@ Both slots use the same `WIKI_REVALIDATE_SECRET` from `web.env` and
 `.env`, `apps/api/.env`, and `apps/web/.env` link to it. The PM2 config
 adds only per-slot values: `API_PORT`, `METRICS_PORT`, `LOREUM_SLOT`, and
 `LOREUM_LIVE_SLOT_FILE` for the API, and `API_INTERNAL_URL` and the port for
-the web app. A changed env file takes effect when a slot starts, so restart
-the live slot (`pm2 restart loreum-api-blue --update-env`) or deploy.
+the web app. A changed env file takes effect when a slot starts. To apply
+one without dropping requests, deploy the live release again
+(`loreum-deploy deploy <live tag>`): the deploy starts the idle slot with the
+new env, checks it, and switches to it. The slot that was live keeps the old
+env until it next starts, so a rollback to it runs with the old values; run
+the same deploy again once the change is confirmed to give both slots the
+new env. Web variables named `NEXT_PUBLIC_*` are built into the bundle, and
+the deploy's build picks them up.
+
+Restarting the live slot in place (`pm2 restart loreum-api-blue --update-env`)
+also applies the change, but PM2 stops the old process first, and the API
+finishes its open requests and jobs for up to 60 seconds before the new one
+starts. Caddy has no other upstream for the live slot, so requests fail with
+502 for up to a minute.
 
 **Releases that need a maintenance window.** `deploy <ref> --maintenance`
 stops the live API before migrating (the old web app keeps serving cached

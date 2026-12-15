@@ -208,6 +208,22 @@ expect_eq "the next run deletes it, and prunes the older backup of the same day"
   "$(remote_backups | tr '\n' ' ' | sed 's/ $//')"
 expect_eq "and counts both as pruned" "/hc backup $latest uploaded; pruned 2; 7 kept" "$(sed -n 2p "$t/pings")"
 
+echo "--- loreum-backup while another run holds the lock"
+# The other run's work directory is named after the second it started in,
+# which a run starting in the same second would compute too.
+exec 8>"$t/work/lock"
+flock -n 8
+now=$(date -u +%s)
+for offset in 0 1 2 3 4 5; do
+  mkdir -p "$t/work/$(date -u -d "@$((now + offset))" +%Y-%m-%dT%H%M%SZ)"
+done
+: >"$t/pings"
+expect_refusal "a second run is refused" "another loreum-backup is running" "$backup_cmd"
+exec 8>&-
+expect_eq "it leaves the other run's work directory in place" 7 "$(find "$t/work" -mindepth 1 | wc -l)"
+expect_eq "it pings start, then fail" "/hc/start|/hc/fail" "$(cut -d' ' -f1 "$t/pings" | paste -sd '|')"
+find "$t/work" -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
+
 echo "--- loreum-backup with a broken database setting"
 : >"$t/pings"
 sed -i "s/^BACKUP_PG_CONTAINER=.*/BACKUP_PG_CONTAINER=no-such-container/" "$t/etc/backup.env"

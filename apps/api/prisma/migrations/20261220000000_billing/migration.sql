@@ -3,9 +3,10 @@
 
 -- The ALTERs take ACCESS EXCLUSIVE locks on "projects" and "subscriptions".
 -- Waiting behind a long transaction would queue every query on those tables
--- behind this one, so give up after 5 seconds instead; the deploy then
--- fails and can be run again. Reset at the end so later migrations in the
--- same session keep the default.
+-- behind this one, so give up after 5 seconds instead. The migration runs
+-- as one transaction, so it then fails with nothing changed: mark it rolled
+-- back with `prisma migrate resolve --rolled-back`, and deploy again. Reset
+-- at the end so later migrations in the same session keep the default.
 SET lock_timeout = '5s';
 
 -- Every world that exists now predates billing and stays exempt from plan
