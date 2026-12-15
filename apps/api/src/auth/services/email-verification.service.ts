@@ -159,18 +159,33 @@ export class EmailVerificationService {
         message: "That code no longer works. Send a new one.",
       });
     }
-    if (!safeEqual(pending.codeHash, this.hash(userId, user.email, code))) {
-      // Conditional, so parallel wrong guesses can't go past the limit.
-      const counted = await this.prisma.emailVerification.updateMany({
-        where: { userId, attempts: { lt: MAX_CODE_ATTEMPTS } },
-        data: { attempts: { increment: 1 } },
+    // Count the attempt before comparing, in one conditional update, so
+    // parallel requests get at most MAX_CODE_ATTEMPTS comparisons between
+    // them. Checking the count first and incrementing after a wrong guess
+    // would let every request that read the old count compare a code.
+    const claimed = await this.prisma.emailVerification.updateMany({
+      where: {
+        userId,
+        codeHash: pending.codeHash,
+        attempts: { lt: MAX_CODE_ATTEMPTS },
+        expiresAt: { gt: now },
+      },
+      data: { attempts: { increment: 1 } },
+    });
+    if (claimed.count === 0) {
+      throw new BadRequestException({
+        statusCode: 400,
+        error: "code_expired",
+        message: "That code no longer works. Send a new one.",
       });
+    }
+    if (!safeEqual(pending.codeHash, this.hash(userId, user.email, code))) {
       const left = MAX_CODE_ATTEMPTS - pending.attempts - 1;
       throw new BadRequestException({
         statusCode: 400,
-        error: counted.count === 1 && left > 0 ? "code_wrong" : "code_expired",
+        error: left > 0 ? "code_wrong" : "code_expired",
         message:
-          counted.count === 1 && left > 0
+          left > 0
             ? "That code isn't right. Check the email and try again."
             : "That code no longer works. Send a new one.",
       });

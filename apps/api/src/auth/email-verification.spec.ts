@@ -229,6 +229,39 @@ describe("Email verification (integration)", () => {
       ).toBe(false);
     });
 
+    it("compares at most 5 codes even when many guesses arrive at once", async () => {
+      const auth = await unverifiedUser();
+      const verification = module.get(EmailVerificationService);
+      await verification.sendCode(auth.user.id);
+      const code = lastCode();
+      const wrong = code === "000000" ? "111111" : "000000";
+      // Every comparison hashes the guessed code, so counting hash calls
+      // counts the guesses that were actually checked.
+      const hash = vi.spyOn(
+        verification as unknown as { hash: () => string },
+        "hash",
+      );
+
+      const results = await Promise.allSettled(
+        Array.from({ length: 20 }, () =>
+          verification.verify(auth.user.id, wrong),
+        ),
+      );
+
+      expect(results.every((r) => r.status === "rejected")).toBe(true);
+      expect(hash).toHaveBeenCalledTimes(5);
+      expect(
+        (
+          await prisma.emailVerification.findUniqueOrThrow({
+            where: { userId: auth.user.id },
+          })
+        ).attempts,
+      ).toBe(5);
+      await expect(
+        verification.verify(auth.user.id, code),
+      ).rejects.toMatchObject({ response: { error: "code_expired" } });
+    });
+
     it("refuses a code 15 minutes after it was sent", async () => {
       const auth = await unverifiedUser();
       const verification = module.get(EmailVerificationService);
