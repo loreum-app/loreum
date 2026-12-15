@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Reliability
+
+- The database keeps every link between records, such as tags, scene casts, and gallery images, inside one world.
+
 ## [0.10.0] - 2026-12-14
 
 Dates, names, and ages that follow the story, richer scenes, a spoiler-free public wiki, SVG uploads, and backups through the API.
