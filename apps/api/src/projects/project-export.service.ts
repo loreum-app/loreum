@@ -64,6 +64,10 @@ interface Section {
 
 const byId = { id: "asc" } as const;
 
+// Records are exported as stored, including the copy of the world's projectId
+// that PrismaService omits from query results (see WORLD_COPY_MODELS).
+const AS_STORED = { omit: { projectId: false } } as const;
+
 const EXPORTED_IMAGE = {
   id: true,
   contentType: true,
@@ -92,8 +96,8 @@ const SECTIONS: Section[] = [
           names: true,
           statuses: true,
           formerSlugs: true,
-          gallery: true,
-          entityTags: true,
+          gallery: AS_STORED,
+          entityTags: AS_STORED,
         },
       }),
   },
@@ -135,7 +139,7 @@ const SECTIONS: Section[] = [
         where: { projectId, ...where },
         orderBy: byId,
         take: ROW_BATCH,
-        include: { entities: true },
+        include: { entities: AS_STORED },
       }),
   },
   {
@@ -156,7 +160,7 @@ const SECTIONS: Section[] = [
         where: { projectId, ...where },
         orderBy: byId,
         take: ROW_BATCH,
-        include: { entities: true, loreArticleTags: true },
+        include: { entities: AS_STORED, loreArticleTags: AS_STORED },
       }),
   },
   {
@@ -187,7 +191,8 @@ const SECTIONS: Section[] = [
         where: { plotline: { projectId }, ...where },
         orderBy: byId,
         take: ROW_BATCH,
-        include: { entities: true },
+        ...AS_STORED,
+        include: { entities: AS_STORED },
       }),
   },
   {
@@ -208,6 +213,7 @@ const SECTIONS: Section[] = [
         where: { work: { projectId }, ...where },
         orderBy: byId,
         take: ROW_BATCH,
+        ...AS_STORED,
       }),
   },
   {
@@ -218,7 +224,12 @@ const SECTIONS: Section[] = [
         where: { chapter: { work: { projectId } }, ...where },
         orderBy: byId,
         take: ROW_BATCH,
-        include: { characters: true, settings: true, arcs: true },
+        ...AS_STORED,
+        include: {
+          characters: AS_STORED,
+          settings: AS_STORED,
+          arcs: AS_STORED,
+        },
       }),
   },
   {

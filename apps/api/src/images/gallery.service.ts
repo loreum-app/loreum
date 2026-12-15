@@ -88,6 +88,7 @@ export class GalleryService {
         }
         await tx.entityImage.create({
           data: {
+            projectId,
             entityId,
             imageId: input.imageId,
             label: clean(input.label),

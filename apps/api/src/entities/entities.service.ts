@@ -86,8 +86,7 @@ const listInclude = {
   location: true,
   organization: true,
   item: { include: { itemType: true } },
-  // projectId repeats the entity's own; responses keep their earlier shape.
-  entityTags: { omit: { projectId: true }, include: { tag: true } },
+  entityTags: { include: { tag: true } },
   names: entityNamesInclude,
   statuses: entityStatusesInclude,
 } as const;
@@ -134,7 +133,6 @@ const hubInclude = {
     },
   },
   timelineEventEntities: {
-    omit: { projectId: true },
     include: {
       timelineEvent: {
         select: { id: true, name: true, date: true, significance: true },
@@ -142,7 +140,6 @@ const hubInclude = {
     },
   },
   loreArticleEntities: {
-    omit: { projectId: true },
     include: {
       loreArticle: {
         select: {
@@ -155,7 +152,6 @@ const hubInclude = {
     },
   },
   entityTags: {
-    omit: { projectId: true },
     include: {
       tag: { select: { id: true, name: true, color: true } },
     },

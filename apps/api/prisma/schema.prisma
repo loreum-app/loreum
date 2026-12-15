@@ -431,7 +431,9 @@ model EntityFormerSlug {
   createdAt DateTime @default(now())
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  entity  Entity  @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  // Keyed on projectId as well, so a world's old address leads only to an
+  // entity of that world.
+  entity  Entity  @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
 
   @@unique([projectId, slug])
   @@index([entityId])
@@ -856,6 +858,10 @@ model Image {
   variants       ImageVariant[]
 
   @@unique([id, accountOwnerId])
+  /// Target of the gallery's composite foreign key, which keeps a gallery's
+  /// images in the entity's world. Account images have no projectId, so no
+  /// gallery can use one.
+  @@unique([projectId, id])
   @@index([projectId, createdAt])
   @@index([accountOwnerId])
   @@index([uploadedById])
@@ -883,8 +889,10 @@ model ImageVariant {
 /// changes are recorded as UPDATEs of the entity in the audit ledger. At most
 /// one row per entity has isProfile set, enforced by the partial unique index
 /// entity_images_one_profile_per_entity (created in SQL; Prisma cannot
-/// express partial indexes).
+/// express partial indexes). projectId is part of both foreign keys, so the
+/// image is always one of the entity's world's images.
 model EntityImage {
+  projectId String
   entityId  String
   imageId   String
   label     String?
@@ -898,11 +906,11 @@ model EntityImage {
   cropY     Float    @default(50)
   createdAt DateTime @default(now())
 
-  entity Entity @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  entity Entity @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
   // NoAction: an image row is only deleted once no gallery uses it. Unlike
   // Restrict it is checked at the end of the statement, so deleting a project
   // (which cascades to both tables) is not refused.
-  image  Image  @relation(fields: [imageId], references: [id], onDelete: NoAction)
+  image  Image  @relation(fields: [projectId, imageId], references: [projectId, id], onDelete: NoAction)
 
   @@id([entityId, imageId])
   @@index([imageId])
@@ -936,12 +944,17 @@ model Plotline {
   sceneArcs  SceneArc[]
 
   @@unique([projectId, slug])
+  /// Target of the composite foreign keys that keep links inside one world.
+  @@unique([projectId, id])
   @@map("plotlines")
 }
 
+/// projectId repeats the plotline's, and is part of the plotline foreign key so
+/// it always matches; the plot point's links key on it.
 model PlotPoint {
   id              String             @id @default(cuid())
   referencesFrom  ContentReference[] @relation("ReferenceFromPlotPoint")
+  projectId       String
   plotlineId      String
   sequenceNumber  Int
   title           String
@@ -954,23 +967,28 @@ model PlotPoint {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  plotline      Plotline          @relation(fields: [plotlineId], references: [id], onDelete: Cascade)
+  plotline      Plotline          @relation(fields: [projectId, plotlineId], references: [projectId, id], onDelete: Cascade)
   scene         Scene?            @relation(fields: [sceneId], references: [id], onDelete: SetNull)
   timelineEvent TimelineEvent?    @relation(fields: [timelineEventId], references: [id], onDelete: SetNull)
   location      Entity?           @relation("PlotPointLocation", fields: [locationId], references: [id], onDelete: SetNull)
   entities      PlotPointEntity[]
 
+  /// Target of the composite foreign keys that keep links inside one world.
+  @@unique([projectId, id])
   @@index([plotlineId, sequenceNumber])
   @@map("plot_points")
 }
 
+/// An entity in a plot point. projectId is part of both foreign keys, so the
+/// plot point and the entity are always in the same world.
 model PlotPointEntity {
+  projectId   String
   plotPointId String
   entityId    String
   role        String?
 
-  plotPoint PlotPoint @relation(fields: [plotPointId], references: [id], onDelete: Cascade)
-  entity    Entity    @relation("PlotPointEntities", fields: [entityId], references: [id], onDelete: Cascade)
+  plotPoint PlotPoint @relation(fields: [projectId, plotPointId], references: [projectId, id], onDelete: Cascade)
+  entity    Entity    @relation("PlotPointEntities", fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
 
   @@id([plotPointId, entityId])
   @@index([entityId])
@@ -998,12 +1016,17 @@ model Work {
   chapters Chapter[]
 
   @@unique([projectId, slug])
+  /// Target of the chapters' composite foreign key.
+  @@unique([projectId, id])
   @@map("works")
 }
 
+/// projectId repeats the work's, and is part of the work foreign key so it
+/// always matches; the chapter's scenes key on it.
 model Chapter {
   id             String             @id @default(cuid())
   referencesFrom ContentReference[] @relation("ReferenceFromChapter")
+  projectId      String
   workId         String
   title          String
   sequenceNumber Int
@@ -1012,16 +1035,21 @@ model Chapter {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  work   Work    @relation(fields: [workId], references: [id], onDelete: Cascade)
+  work   Work    @relation(fields: [projectId, workId], references: [projectId, id], onDelete: Cascade)
   scenes Scene[]
 
+  /// Target of the scenes' composite foreign key.
+  @@unique([projectId, id])
   @@index([workId, sequenceNumber])
   @@map("chapters")
 }
 
+/// projectId repeats the chapter's, and is part of the chapter foreign key so
+/// it always matches; the scene's links key on it.
 model Scene {
   id              String             @id @default(cuid())
   referencesFrom  ContentReference[] @relation("ReferenceFromScene")
+  projectId       String
   chapterId       String
   title           String?
   sequenceNumber  Int
@@ -1039,7 +1067,7 @@ model Scene {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  chapter       Chapter          @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  chapter       Chapter          @relation(fields: [projectId, chapterId], references: [projectId, id], onDelete: Cascade)
   plotline      Plotline?        @relation(fields: [plotlineId], references: [id], onDelete: SetNull)
   location      Entity?          @relation("SceneLocation", fields: [locationId], references: [id], onDelete: SetNull)
   timelineEvent TimelineEvent?   @relation(fields: [timelineEventId], references: [id], onDelete: SetNull)
@@ -1050,32 +1078,40 @@ model Scene {
   /// Plotlines besides the main one (plotlineId), in order.
   arcs          SceneArc[]
 
+  /// Target of the composite foreign keys that keep links inside one world.
+  @@unique([projectId, id])
   @@index([chapterId, sequenceNumber])
   @@map("scenes")
 }
 
-/// A location a scene also takes place in, after its main location.
+/// A location a scene also takes place in, after its main location. projectId
+/// is part of both foreign keys, so the scene and the location are always in
+/// the same world.
 model SceneSetting {
+  projectId String
   sceneId  String
   entityId String
   position Int
 
-  scene  Scene  @relation(fields: [sceneId], references: [id], onDelete: Cascade)
-  entity Entity @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  scene  Scene  @relation(fields: [projectId, sceneId], references: [projectId, id], onDelete: Cascade)
+  entity Entity @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
 
   @@id([sceneId, entityId])
   @@index([entityId])
   @@map("scene_settings")
 }
 
-/// A plotline a scene also advances, after its main plotline.
+/// A plotline a scene also advances, after its main plotline. projectId is
+/// part of both foreign keys, so the scene and the plotline are always in the
+/// same world.
 model SceneArc {
+  projectId  String
   sceneId    String
   plotlineId String
   position   Int
 
-  scene    Scene    @relation(fields: [sceneId], references: [id], onDelete: Cascade)
-  plotline Plotline @relation(fields: [plotlineId], references: [id], onDelete: Cascade)
+  scene    Scene    @relation(fields: [projectId, sceneId], references: [projectId, id], onDelete: Cascade)
+  plotline Plotline @relation(fields: [projectId, plotlineId], references: [projectId, id], onDelete: Cascade)
 
   @@id([sceneId, plotlineId])
   @@index([plotlineId])
@@ -1090,14 +1126,17 @@ enum SceneDraftStatus {
   final
 }
 
+/// A member of a scene's cast. projectId is part of both foreign keys, so the
+/// scene and the cast member are always in the same world.
 model SceneCharacter {
+  projectId String
   sceneId  String
   entityId String
   role     String?
   isPov    Boolean @default(false)
 
-  scene  Scene  @relation(fields: [sceneId], references: [id], onDelete: Cascade)
-  entity Entity @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  scene  Scene  @relation(fields: [projectId, sceneId], references: [projectId, id], onDelete: Cascade)
+  entity Entity @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
 
   @@id([sceneId, entityId])
   @@index([entityId])
@@ -1417,7 +1456,8 @@ model Notification {
 /// whenever it is written. What a reference points at is resolved when read,
 /// against current names, so creating, renaming, or deleting a target never
 /// leaves stale rows. Exactly one of the source foreign keys is set; it
-/// cascades, so a deleted record takes its references with it.
+/// cascades, so a deleted record takes its references with it. Each source
+/// key includes projectId, so the source is always in the reference's world.
 model ContentReference {
   id          String   @id @default(cuid())
   projectId   String
@@ -1447,14 +1487,14 @@ model ContentReference {
   sceneId         String?
 
   project       Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  entity        Entity?        @relation("ReferenceFromEntity", fields: [entityId], references: [id], onDelete: Cascade)
-  loreArticle   LoreArticle?   @relation("ReferenceFromLoreArticle", fields: [loreArticleId], references: [id], onDelete: Cascade)
-  timelineEvent TimelineEvent? @relation("ReferenceFromTimelineEvent", fields: [timelineEventId], references: [id], onDelete: Cascade)
-  plotline      Plotline?      @relation("ReferenceFromPlotline", fields: [plotlineId], references: [id], onDelete: Cascade)
-  plotPoint     PlotPoint?     @relation("ReferenceFromPlotPoint", fields: [plotPointId], references: [id], onDelete: Cascade)
-  work          Work?          @relation("ReferenceFromWork", fields: [workId], references: [id], onDelete: Cascade)
-  chapter       Chapter?       @relation("ReferenceFromChapter", fields: [chapterId], references: [id], onDelete: Cascade)
-  scene         Scene?         @relation("ReferenceFromScene", fields: [sceneId], references: [id], onDelete: Cascade)
+  entity        Entity?        @relation("ReferenceFromEntity", fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
+  loreArticle   LoreArticle?   @relation("ReferenceFromLoreArticle", fields: [projectId, loreArticleId], references: [projectId, id], onDelete: Cascade)
+  timelineEvent TimelineEvent? @relation("ReferenceFromTimelineEvent", fields: [projectId, timelineEventId], references: [projectId, id], onDelete: Cascade)
+  plotline      Plotline?      @relation("ReferenceFromPlotline", fields: [projectId, plotlineId], references: [projectId, id], onDelete: Cascade)
+  plotPoint     PlotPoint?     @relation("ReferenceFromPlotPoint", fields: [projectId, plotPointId], references: [projectId, id], onDelete: Cascade)
+  work          Work?          @relation("ReferenceFromWork", fields: [projectId, workId], references: [projectId, id], onDelete: Cascade)
+  chapter       Chapter?       @relation("ReferenceFromChapter", fields: [projectId, chapterId], references: [projectId, id], onDelete: Cascade)
+  scene         Scene?         @relation("ReferenceFromScene", fields: [projectId, sceneId], references: [projectId, id], onDelete: Cascade)
 
   @@index([projectId, targetKey])
   @@index([projectId, nameKey])

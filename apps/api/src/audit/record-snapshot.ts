@@ -2,6 +2,7 @@ import { ConflictException } from "@nestjs/common";
 import { Prisma } from "../../generated/prisma/client";
 import { slugify } from "../common/utils/slug";
 import { PLAIN_PROJECT_SETTINGS } from "../projects/plain-settings";
+import { WORLD_COPY_MODELS } from "../prisma/world-copy";
 
 /**
  * Row-level snapshots of the records the audit ledger tracks, and the
@@ -202,6 +203,9 @@ const TABLE_KEY: Record<Table, string[]> = {
   plotPoint: ["id"],
   plotPointEntity: ["plotPointId", "entityId"],
 };
+
+/** Tables whose rows hold a copy of their world's projectId. */
+const WORLD_COPY_TABLES = new Set<Table>(WORLD_COPY_MODELS);
 
 /** [column, referenced table, referenced key column] for every foreign key. */
 const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
@@ -445,7 +449,12 @@ function plain<T>(value: T): T {
 }
 
 async function rowsWhere(tx: Tx, table: Table, where: object): Promise<Row[]> {
-  return plain(await db(tx, table).findMany({ where }));
+  // Snapshots hold whole rows, including the world copy that PrismaService
+  // omits from query results.
+  const omit = WORLD_COPY_TABLES.has(table)
+    ? { omit: { projectId: false } }
+    : {};
+  return plain(await db(tx, table).findMany({ where, ...omit }));
 }
 
 /** The key column of a table with a single-column key. */
@@ -1454,24 +1463,13 @@ function withNameSlugs(table: Table, row: Row): Row {
 }
 
 /**
- * Link tables whose rows carry their world's projectId, which both of their
- * foreign keys include. History entries recorded before the column existed
- * hold these rows without it.
- */
-const WORLD_SCOPED_LINKS = new Set<Table>([
-  "entityTag",
-  "loreArticleTag",
-  "timelineEventEntity",
-  "loreArticleEntity",
-]);
-
-/**
- * Gives a link row from an older entry the world it was recorded in. A ledger
- * entry only ever holds rows of its own world, and the foreign keys refuse
- * the insert if either linked record is in another one.
+ * Gives a row from an entry recorded before its table had a projectId (see
+ * WORLD_COPY_MODELS) the world it was recorded in. A ledger entry only ever
+ * holds rows of its own world, and the foreign keys refuse the insert if a
+ * linked record is in another one.
  */
 function withProjectId(table: Table, row: Row, projectId: string): Row {
-  if (!WORLD_SCOPED_LINKS.has(table) || row.projectId != null) return row;
+  if (!WORLD_COPY_TABLES.has(table) || row.projectId != null) return row;
   return { ...row, projectId };
 }
 

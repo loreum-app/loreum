@@ -12,11 +12,10 @@ import {
 import { TestMcpClient } from "../test/mcp-client";
 
 /**
- * Links (tags, event and lore entities, scene casts, plot point entities,
- * relationships) only ever join records of one world. The application
- * resolves every reference inside the caller's world, and for tag, timeline,
- * lore, and relationship links the database refuses a row that joins two
- * worlds.
+ * Links (tags, event and lore entities, scene casts, locations and plotlines,
+ * plot point entities, gallery images, relationships) only ever join records
+ * of one world. The application resolves every reference inside the caller's
+ * world, and the database refuses a row that joins two worlds.
  */
 describe("Links between records stay inside one world (integration)", () => {
   let app: INestApplication;
@@ -90,19 +89,40 @@ describe("Links between records stay inside one world (integration)", () => {
         tags: ["Navigator"],
       },
     );
-    const work = await write<{ slug: string }>(world, "create_work", {
-      title: `${prefix} Saltway`,
-    });
+    const harbor = await write<{ id: string; slug: string }>(
+      world,
+      "create_entity",
+      { type: "LOCATION", name: `${prefix} Harbor` },
+    );
+    const reef = await write<{ id: string; slug: string }>(
+      world,
+      "create_entity",
+      { type: "LOCATION", name: `${prefix} Reef` },
+    );
+    const work = await write<{ id: string; slug: string }>(
+      world,
+      "create_work",
+      { title: `${prefix} Saltway` },
+    );
     const chapter = await write<{ id: string }>(world, "create_chapter", {
       workSlug: work.slug,
       title: "Low Tide",
     });
+    const plotline = await write<{ id: string; slug: string }>(
+      world,
+      "create_plotline",
+      { name: `${prefix} Rebellion` },
+    );
+    const subplot = await write<{ id: string; slug: string }>(
+      world,
+      "create_plotline",
+      { name: `${prefix} Exile` },
+    );
     const scene = await write<{ id: string }>(world, "create_scene", {
       chapterId: chapter.id,
       characterSlugs: [character.slug],
-    });
-    const plotline = await write<{ slug: string }>(world, "create_plotline", {
-      name: `${prefix} Rebellion`,
+      locationSlugs: [harbor.slug, reef.slug],
+      plotlineSlugs: [plotline.slug, subplot.slug],
     });
     const point = await write<{ id: string }>(world, "create_plot_point", {
       plotlineSlug: plotline.slug,
@@ -113,7 +133,39 @@ describe("Links between records stay inside one world (integration)", () => {
       where: { projectId: world.id, name: "Navigator" },
       select: { id: true },
     });
-    return { character, event, article, scene, point, tag };
+    const image = await prisma.image.create({
+      data: {
+        projectId: world.id,
+        storageKey: `${prefix}/portrait.png`,
+        contentType: "image/png",
+        byteSize: 1,
+        width: 1,
+        height: 1,
+      },
+    });
+    await prisma.entityImage.create({
+      data: {
+        projectId: world.id,
+        entityId: character.id,
+        imageId: image.id,
+        position: 0,
+      },
+    });
+    return {
+      character,
+      event,
+      article,
+      harbor,
+      reef,
+      work,
+      chapter,
+      plotline,
+      subplot,
+      scene,
+      point,
+      tag,
+      image,
+    };
   }
 
   type Populated = Awaited<ReturnType<typeof populate>>;
@@ -187,6 +239,163 @@ describe("Links between records stay inside one world (integration)", () => {
             projectId: home.id,
             loreArticleId: homeRecords.article.id,
             entityId: otherRecords.character.id,
+          },
+        }),
+      ).rejects.toMatchObject({ code: "P2003" });
+    });
+
+    it("refuses casting a character of another world in a scene", async () => {
+      await expect(
+        prisma.sceneCharacter.create({
+          data: {
+            projectId: home.id,
+            sceneId: homeRecords.scene.id,
+            entityId: otherRecords.character.id,
+          },
+        }),
+      ).rejects.toMatchObject({ code: "P2003" });
+    });
+
+    it("refuses a scene location of another world", async () => {
+      await expect(
+        prisma.sceneSetting.create({
+          data: {
+            projectId: home.id,
+            sceneId: homeRecords.scene.id,
+            entityId: otherRecords.harbor.id,
+            position: 1,
+          },
+        }),
+      ).rejects.toMatchObject({ code: "P2003" });
+    });
+
+    it("refuses a scene plotline of another world", async () => {
+      await expect(
+        prisma.sceneArc.create({
+          data: {
+            projectId: home.id,
+            sceneId: homeRecords.scene.id,
+            plotlineId: otherRecords.plotline.id,
+            position: 1,
+          },
+        }),
+      ).rejects.toMatchObject({ code: "P2003" });
+    });
+
+    it("refuses linking a plot point to an entity of another world", async () => {
+      await expect(
+        prisma.plotPointEntity.create({
+          data: {
+            projectId: home.id,
+            plotPointId: homeRecords.point.id,
+            entityId: otherRecords.character.id,
+          },
+        }),
+      ).rejects.toMatchObject({ code: "P2003" });
+    });
+
+    it("refuses a gallery image uploaded to another world", async () => {
+      await expect(
+        prisma.entityImage.create({
+          data: {
+            projectId: home.id,
+            entityId: homeRecords.character.id,
+            imageId: otherRecords.image.id,
+            position: 1,
+          },
+        }),
+      ).rejects.toMatchObject({ code: "P2003" });
+    });
+
+    it("refuses an account image, such as an avatar, in a gallery", async () => {
+      const owner = await prisma.project.findUniqueOrThrow({
+        where: { id: home.id },
+        select: { ownerId: true },
+      });
+      const avatar = await prisma.image.create({
+        data: {
+          accountOwnerId: owner.ownerId,
+          storageKey: "accounts/avatar.png",
+          contentType: "image/png",
+          byteSize: 1,
+          width: 1,
+          height: 1,
+        },
+      });
+      await expect(
+        prisma.entityImage.create({
+          data: {
+            projectId: home.id,
+            entityId: homeRecords.character.id,
+            imageId: avatar.id,
+            position: 1,
+          },
+        }),
+      ).rejects.toMatchObject({ code: "P2003" });
+    });
+
+    it("refuses a chapter that names another world than its work's", async () => {
+      await expect(
+        prisma.chapter.create({
+          data: {
+            projectId: other.id,
+            workId: homeRecords.work.id,
+            title: "Stray",
+            sequenceNumber: 2,
+          },
+        }),
+      ).rejects.toMatchObject({ code: "P2003" });
+    });
+
+    it("refuses a scene that names another world than its chapter's", async () => {
+      await expect(
+        prisma.scene.create({
+          data: {
+            projectId: other.id,
+            chapterId: homeRecords.chapter.id,
+            sequenceNumber: 2,
+          },
+        }),
+      ).rejects.toMatchObject({ code: "P2003" });
+    });
+
+    it("refuses a plot point that names another world than its plotline's", async () => {
+      await expect(
+        prisma.plotPoint.create({
+          data: {
+            projectId: other.id,
+            plotlineId: homeRecords.plotline.id,
+            sequenceNumber: 2,
+            title: "Stray",
+          },
+        }),
+      ).rejects.toMatchObject({ code: "P2003" });
+    });
+
+    it("refuses an old address of one world that leads to an entity of another", async () => {
+      await expect(
+        prisma.entityFormerSlug.create({
+          data: {
+            projectId: home.id,
+            slug: "old-ilsa",
+            entityId: otherRecords.character.id,
+          },
+        }),
+      ).rejects.toMatchObject({ code: "P2003" });
+    });
+
+    it("refuses a reference row whose source record is in another world", async () => {
+      await expect(
+        prisma.contentReference.create({
+          data: {
+            projectId: home.id,
+            sourceModel: "Scene",
+            sourceId: otherRecords.scene.id,
+            sceneId: otherRecords.scene.id,
+            field: "description",
+            position: 0,
+            target: "Ilsa",
+            targetKey: "ilsa",
           },
         }),
       ).rejects.toMatchObject({ code: "P2003" });
@@ -335,14 +544,68 @@ describe("Links between records stay inside one world (integration)", () => {
           prisma.loreArticleEntity.count({ where: { entityId } }),
           prisma.sceneCharacter.count({ where: { entityId } }),
           prisma.plotPointEntity.count({ where: { entityId } }),
+          prisma.entityImage.count({ where: { entityId } }),
           prisma.relationship.count({ where: { projectId: home.id } }),
         ]),
-      ).toEqual([0, 0, 0, 0, 0, 0]);
+      ).toEqual([0, 0, 0, 0, 0, 0, 0]);
       expect(
-        await prisma.entityTag.count({
-          where: { entityId: otherRecords.character.id },
+        await Promise.all([
+          prisma.entityTag.count({
+            where: { entityId: otherRecords.character.id },
+          }),
+          prisma.entityImage.count({
+            where: { entityId: otherRecords.character.id },
+          }),
+        ]),
+      ).toEqual([1, 1]);
+    });
+
+    it("removes a deleted location from the scenes that list it", async () => {
+      await write(home, "delete_entity", { entitySlug: homeRecords.reef.slug });
+
+      expect(
+        await prisma.sceneSetting.findMany({
+          where: { sceneId: homeRecords.scene.id },
+        }),
+      ).toEqual([]);
+      expect(
+        await prisma.sceneSetting.count({
+          where: { sceneId: otherRecords.scene.id },
         }),
       ).toBe(1);
+    });
+
+    it("removes a deleted plotline from scenes, with its plot points and their links", async () => {
+      await write(home, "delete_plotline", {
+        plotlineSlug: homeRecords.subplot.slug,
+      });
+      await write(home, "delete_plotline", {
+        plotlineSlug: homeRecords.plotline.slug,
+      });
+
+      expect(
+        await Promise.all([
+          prisma.sceneArc.count({ where: { sceneId: homeRecords.scene.id } }),
+          prisma.plotPoint.count({ where: { projectId: home.id } }),
+          prisma.plotPointEntity.count({ where: { projectId: home.id } }),
+          prisma.plotPoint.count({ where: { projectId: other.id } }),
+        ]),
+      ).toEqual([0, 0, 0, 1]);
+    });
+
+    it("removes a deleted work's chapters, scenes, and scene links", async () => {
+      await write(home, "delete_work", { workSlug: homeRecords.work.slug });
+
+      expect(
+        await Promise.all([
+          prisma.chapter.count({ where: { projectId: home.id } }),
+          prisma.scene.count({ where: { projectId: home.id } }),
+          prisma.sceneCharacter.count({ where: { projectId: home.id } }),
+          prisma.sceneSetting.count({ where: { projectId: home.id } }),
+          prisma.sceneArc.count({ where: { projectId: home.id } }),
+          prisma.scene.count({ where: { projectId: other.id } }),
+        ]),
+      ).toEqual([0, 0, 0, 0, 0, 1]);
     });
 
     it("removes a deleted tag from the entities and articles that had it", async () => {

@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { Injectable, OnModuleInit, OnModuleDestroy } from "@nestjs/common";
 import { Prisma, PrismaClient } from "../../generated/prisma/client";
 import { createPgAdapter } from "./pg-adapter";
+import { WORLD_COPY_MODELS } from "./world-copy";
 
 type Tx = Prisma.TransactionClient;
 
@@ -47,8 +48,17 @@ export class PrismaService
       lock_timeout: positiveIntegerFromEnv("DATABASE_LOCK_TIMEOUT_MS", 10_000),
     });
     // `sequence` and `xactId` are BigInts used only for ordering and export
-    // cursors; JSON cannot encode them.
-    super({ adapter, omit: { ledgerEntry: { sequence: true, xactId: true } } });
+    // cursors; JSON cannot encode them. For the world copies, see
+    // WORLD_COPY_MODELS.
+    super({
+      adapter,
+      omit: {
+        ledgerEntry: { sequence: true, xactId: true },
+        ...Object.fromEntries(
+          WORLD_COPY_MODELS.map((model) => [model, { projectId: true }]),
+        ),
+      },
+    });
 
     // Routes queries to the shared transaction while one is active. Methods
     // are bound to the real client, whose internals don't work on a proxy.

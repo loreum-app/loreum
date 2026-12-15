@@ -154,36 +154,58 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 `prisma migrate deploy` applies every migration listed here. The other steps
 are manual.
 
-- **0.10.1:** Do these in order.
+- **0.10.1:** Needs a maintenance window: the API must be stopped while
+  the migrations run (see "Database migrations"). Do these in order.
   1. Run the cross-world link check below on the production database and
-     confirm it returns no rows. The migration refuses to run while any
+     confirm it returns no rows. The migrations refuse to run while any
      exist.
-  2. Build, then stop the API (including the MCP endpoint) before migrating.
-     After the migration, the running API's link writes fail until it is
+  2. Build, then stop the API (including the MCP endpoint). After the
+     migrations, an API still running the old release fails to create
+     links, chapters, scenes, plot points, and gallery images until it is
      restarted.
-  3. `prisma migrate deploy` applies
-     `20261218000000_join_table_project_scope`. It adds `projectId` to
-     `entity_tags`, `lore_article_tags`, `timeline_event_entities`, and
-     `lore_article_entities`, fills it from the article, event, or entity
-     each row belongs to, and makes both foreign keys of those tables, and
-     the source and target keys of `relationships`, include `projectId`. It
-     also adds reverse-lookup indexes to those tables and to
-     `plot_point_entities` and `scene_characters`. Its first statement
-     counts link rows that join two worlds and stops with an error if there
-     are any, before anything is changed; the rest runs in one transaction.
-     If it stopped, fix or delete the rows the check lists, then run
-     `pnpm --filter api exec prisma migrate resolve --rolled-back 20261218000000_join_table_project_scope`
+  3. `prisma migrate deploy` applies these migrations, in this order. Each
+     checks for rows that join two worlds before it changes anything and
+     stops with an error naming the check below if there are any; the rest
+     of each runs in one transaction. If one stopped, fix or delete the rows
+     the check lists, run
+     `pnpm --filter api exec prisma migrate resolve --rolled-back <migration name>`,
      and migrate again.
+     - `20261218000000_join_table_project_scope` adds `projectId` to
+       `entity_tags`, `lore_article_tags`, `timeline_event_entities`, and
+       `lore_article_entities`, fills it from the article, event, or entity
+       each row belongs to, and makes both foreign keys of those tables, and
+       the source and target keys of `relationships`, include `projectId`.
+       It also adds reverse-lookup indexes to those tables and to
+       `plot_point_entities` and `scene_characters`.
+     - `20261218000100_story_and_gallery_project_scope` adds `projectId` to
+       `chapters`, `scenes`, and `plot_points`, filled from the work,
+       chapter, or plotline, and to `scene_characters`, `scene_settings`,
+       `scene_arcs`, `plot_point_entities`, and `entity_images`, filled from
+       the scene, plot point, or entity. Every foreign key of those tables
+       that leads to a record of the world includes `projectId`, as do the
+       entity key of `entity_former_slugs` and the source keys of
+       `content_references`. A gallery image must be an image uploaded to
+       the entity's world.
+  4. Start both apps.
 
   **Cross-world link check.** Each row is a link between records of two
-  worlds: a tag on an entity or article, an entity on an event or article,
-  or a relationship whose end is in another world than the relationship.
-  Run it with `psql "$DATABASE_URL"` before migrating; the migration runs
-  only when it returns no rows. Loreum never writes such links, so a row
-  here comes from an older bug or a manual edit, and the author should
-  decide whether to recreate the link inside one world before you delete it.
+  worlds: a tag on an entity or article; an entity on an event, article,
+  scene, or plot point; a scene's location or plotline; a gallery image from
+  another world or from an account; a relationship whose end is in another
+  world than the relationship; an old address or a reference row whose
+  record is in another world. Run it with `psql "$DATABASE_URL"` before
+  migrating. Loreum never writes such rows, so a row here comes from an
+  older bug or a manual edit, and the author should decide whether to
+  recreate the link inside one world before you delete it.
 
   ```sql
+  WITH scene_world AS (
+         SELECT s.id, w."projectId" FROM scenes s
+           JOIN chapters c ON c.id = s."chapterId"
+           JOIN works w ON w.id = c."workId"),
+       point_world AS (
+         SELECT p.id, pl."projectId" FROM plot_points p
+           JOIN plotlines pl ON pl.id = p."plotlineId")
   SELECT 'entity_tags' AS link, l."entityId" AS owner_id, l."tagId" AS linked_id,
          e."projectId" AS owner_world, t."projectId" AS linked_world
     FROM entity_tags l
@@ -214,7 +236,60 @@ are manual.
     FROM relationships r
     JOIN entities s ON s.id = r."sourceEntityId"
     JOIN entities t ON t.id = r."targetEntityId"
-   WHERE s."projectId" <> r."projectId" OR t."projectId" <> r."projectId";
+   WHERE s."projectId" <> r."projectId" OR t."projectId" <> r."projectId"
+  UNION ALL
+  SELECT 'scene_characters', l."sceneId", l."entityId", s."projectId", e."projectId"
+    FROM scene_characters l
+    JOIN scene_world s ON s.id = l."sceneId"
+    JOIN entities e ON e.id = l."entityId"
+   WHERE s."projectId" <> e."projectId"
+  UNION ALL
+  SELECT 'scene_settings', l."sceneId", l."entityId", s."projectId", e."projectId"
+    FROM scene_settings l
+    JOIN scene_world s ON s.id = l."sceneId"
+    JOIN entities e ON e.id = l."entityId"
+   WHERE s."projectId" <> e."projectId"
+  UNION ALL
+  SELECT 'scene_arcs', l."sceneId", l."plotlineId", s."projectId", pl."projectId"
+    FROM scene_arcs l
+    JOIN scene_world s ON s.id = l."sceneId"
+    JOIN plotlines pl ON pl.id = l."plotlineId"
+   WHERE s."projectId" <> pl."projectId"
+  UNION ALL
+  SELECT 'plot_point_entities', l."plotPointId", l."entityId", p."projectId", e."projectId"
+    FROM plot_point_entities l
+    JOIN point_world p ON p.id = l."plotPointId"
+    JOIN entities e ON e.id = l."entityId"
+   WHERE p."projectId" <> e."projectId"
+  UNION ALL
+  SELECT 'entity_images', l."entityId", l."imageId", e."projectId",
+         coalesce(i."projectId", 'account ' || i."accountOwnerId")
+    FROM entity_images l
+    JOIN entities e ON e.id = l."entityId"
+    JOIN images i ON i.id = l."imageId"
+   WHERE i."projectId" IS DISTINCT FROM e."projectId"
+  UNION ALL
+  SELECT 'entity_former_slugs', f.slug, f."entityId", f."projectId", e."projectId"
+    FROM entity_former_slugs f
+    JOIN entities e ON e.id = f."entityId"
+   WHERE f."projectId" <> e."projectId"
+  UNION ALL
+  SELECT 'content_references', r.id, r."sourceModel" || ' ' || r."sourceId", r."projectId",
+         coalesce(e."projectId", a."projectId", ev."projectId", pl."projectId",
+                  p."projectId", w."projectId", cw."projectId", s."projectId")
+    FROM content_references r
+    LEFT JOIN entities e ON e.id = r."entityId"
+    LEFT JOIN lore_articles a ON a.id = r."loreArticleId"
+    LEFT JOIN timeline_events ev ON ev.id = r."timelineEventId"
+    LEFT JOIN plotlines pl ON pl.id = r."plotlineId"
+    LEFT JOIN point_world p ON p.id = r."plotPointId"
+    LEFT JOIN works w ON w.id = r."workId"
+    LEFT JOIN chapters c ON c.id = r."chapterId"
+    LEFT JOIN works cw ON cw.id = c."workId"
+    LEFT JOIN scene_world s ON s.id = r."sceneId"
+   WHERE coalesce(e."projectId", a."projectId", ev."projectId", pl."projectId",
+                  p."projectId", w."projectId", cw."projectId", s."projectId")
+         <> r."projectId";
   ```
 
 - **0.10.0:** Do these in order.

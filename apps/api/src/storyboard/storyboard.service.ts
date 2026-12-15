@@ -548,6 +548,7 @@ export class StoryboardService {
 
       const created = await tx.plotPoint.create({
         data: {
+          projectId,
           plotlineId: plotline.id,
           sequenceNumber,
           title: dto.title,
@@ -620,7 +621,11 @@ export class StoryboardService {
         await tx.plotPointEntity.deleteMany({ where: { plotPointId: id } });
         if (entityIds.length) {
           await tx.plotPointEntity.createMany({
-            data: entityIds.map((entityId) => ({ plotPointId: id, entityId })),
+            data: entityIds.map((entityId) => ({
+              projectId,
+              plotPointId: id,
+              entityId,
+            })),
           });
         }
       }
@@ -901,6 +906,7 @@ export class StoryboardService {
 
       const created = await tx.chapter.create({
         data: {
+          projectId,
           workId: work.id,
           title: dto.title,
           sequenceNumber: dto.sequenceNumber,
@@ -1157,6 +1163,7 @@ export class StoryboardService {
 
       const scene = await tx.scene.create({
         data: {
+          projectId,
           chapterId: dto.chapterId,
           sequenceNumber: dto.sequenceNumber,
           title: dto.title,
@@ -1174,20 +1181,26 @@ export class StoryboardService {
       await tx.sceneCharacter.createMany({
         data: [
           ...povIds.map((entityId) => ({
+            projectId,
             sceneId: scene.id,
             entityId,
             isPov: true,
           })),
           ...characterIds
             .filter((entityId) => !povIds.includes(entityId))
-            .map((entityId) => ({ sceneId: scene.id, entityId, isPov: false })),
+            .map((entityId) => ({
+              projectId,
+              sceneId: scene.id,
+              entityId,
+              isPov: false,
+            })),
         ],
       });
       if (lists.locationIds) {
-        await writeSceneLocations(tx, scene.id, lists.locationIds);
+        await writeSceneLocations(tx, projectId, scene.id, lists.locationIds);
       }
       if (lists.plotlineIds) {
-        await writeScenePlotlines(tx, scene.id, lists.plotlineIds);
+        await writeScenePlotlines(tx, projectId, scene.id, lists.plotlineIds);
       }
 
       await ledger.record({
@@ -1417,12 +1430,12 @@ export class StoryboardService {
           plotlineId: data.plotlineId as string | null | undefined,
         });
         if (lists.locationIds) {
-          await writeSceneLocations(tx, id, lists.locationIds);
+          await writeSceneLocations(tx, projectId, id, lists.locationIds);
         }
         if (lists.plotlineIds) {
-          await writeScenePlotlines(tx, id, lists.plotlineIds);
+          await writeScenePlotlines(tx, projectId, id, lists.plotlineIds);
         }
-        if (lists.povIds) await writeScenePovs(tx, id, lists.povIds);
+        if (lists.povIds) await writeScenePovs(tx, projectId, id, lists.povIds);
         // Clearing the main location or plotline makes the next one the main.
         if (data.locationId === null || data.plotlineId === null) {
           await promoteOtherMains(tx, [id]);
@@ -1441,7 +1454,7 @@ export class StoryboardService {
             );
             await tx.sceneCharacter.upsert({
               where: { sceneId_entityId: { sceneId: id, entityId: povId } },
-              create: { sceneId: id, entityId: povId, isPov: true },
+              create: { projectId, sceneId: id, entityId: povId, isPov: true },
               update: { isPov: true },
             });
           }
@@ -1460,6 +1473,7 @@ export class StoryboardService {
           if (characterIds.length) {
             await tx.sceneCharacter.createMany({
               data: characterIds.map((entityId) => ({
+                projectId,
                 sceneId: id,
                 entityId,
                 isPov: false,
@@ -1481,6 +1495,7 @@ export class StoryboardService {
           );
           await tx.sceneCharacter.createMany({
             data: addedIds.map((entityId) => ({
+              projectId,
               sceneId: id,
               entityId,
               isPov: false,

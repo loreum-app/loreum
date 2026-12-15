@@ -229,10 +229,20 @@ describe("Project export (integration)", () => {
       },
     });
     const chapter = await prisma.chapter.create({
-      data: { workId: work.id, title: "Tatooine", sequenceNumber: 1 },
+      data: {
+        projectId,
+        workId: work.id,
+        title: "Tatooine",
+        sequenceNumber: 1,
+      },
     });
     await prisma.scene.create({
-      data: { chapterId: chapter.id, sequenceNumber: 1, title: "Droids" },
+      data: {
+        projectId,
+        chapterId: chapter.id,
+        sequenceNumber: 1,
+        title: "Droids",
+      },
     });
   });
 
@@ -286,7 +296,7 @@ describe("Project export (integration)", () => {
       secrets: "Vader's son",
       names: [{ name: "Farm Boy" }],
       statuses: [{ status: "Alive" }],
-      gallery: [{ imageId, isProfile: true }],
+      gallery: [{ projectId, imageId, isProfile: true }],
     });
     expect(luke.character).toBeTruthy();
 
@@ -298,8 +308,9 @@ describe("Project export (integration)", () => {
     expect(res.body.loreArticles).toMatchObject([{ slug: "the-force" }]);
     expect(res.body.tags).toMatchObject([{ name: "jedi" }]);
     expect(res.body.works).toMatchObject([{ slug: "a-new-hope" }]);
-    expect(res.body.chapters).toMatchObject([{ title: "Tatooine" }]);
-    expect(res.body.scenes).toMatchObject([{ title: "Droids" }]);
+    // Exported as stored, with the world copy that API responses leave out.
+    expect(res.body.chapters).toMatchObject([{ projectId, title: "Tatooine" }]);
+    expect(res.body.scenes).toMatchObject([{ projectId, title: "Droids" }]);
     expect(res.body.images).toEqual([
       {
         id: imageId,
@@ -558,6 +569,7 @@ describe("Project export (integration)", () => {
         });
         const point = await prisma.plotPoint.create({
           data: {
+            projectId,
             plotlineId: plotline.id,
             sequenceNumber: 1,
             title: "Trench run",
@@ -576,10 +588,10 @@ describe("Project export (integration)", () => {
           data: { projectId, entityId: luke.id, tagId: tag.id },
         });
         await prisma.sceneCharacter.create({
-          data: { sceneId: scene.id, entityId: luke.id },
+          data: { projectId, sceneId: scene.id, entityId: luke.id },
         });
         await prisma.plotPointEntity.create({
-          data: { plotPointId: point.id, entityId: luke.id },
+          data: { projectId, plotPointId: point.id, entityId: luke.id },
         });
         await prisma.relationship.updateMany({
           where: { projectId },

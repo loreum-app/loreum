@@ -18,11 +18,8 @@ import { LoreCategoriesService } from "./lore-categories.service";
 import { LoreInfoboxFieldDto } from "./dto/lore-infobox-field.dto";
 import { infoboxOf } from "./infobox";
 
-// The link rows' projectId repeats the article's own; responses keep their
-// earlier shape.
 const articleInclude = {
   entities: {
-    omit: { projectId: true },
     include: {
       entity: {
         select: {
@@ -36,7 +33,6 @@ const articleInclude = {
     },
   },
   loreArticleTags: {
-    omit: { projectId: true },
     include: {
       tag: { select: { id: true, name: true, color: true } },
     },

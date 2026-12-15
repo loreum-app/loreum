@@ -293,6 +293,7 @@ describe("Public wiki (integration)", () => {
       // Created out of order, so the response must sort by sequence.
       await prisma.plotPoint.create({
         data: {
+          projectId: plotline.projectId,
           plotlineId: plotline.id,
           sequenceNumber: 3,
           title: "The drowned towers",
@@ -300,6 +301,7 @@ describe("Public wiki (integration)", () => {
       });
       await prisma.plotPoint.create({
         data: {
+          projectId: plotline.projectId,
           plotlineId: plotline.id,
           sequenceNumber: 2,
           title: "Passage to Saltmere",
@@ -384,6 +386,7 @@ describe("Public wiki (integration)", () => {
       // Chapter 2 first and its scenes out of order, so sorting is tested.
       await prisma.chapter.create({
         data: {
+          projectId: work.projectId,
           workId: work.id,
           title: "The drowned towers",
           sequenceNumber: 2,
