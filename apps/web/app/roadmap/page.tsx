@@ -375,66 +375,89 @@ const phases: RoadmapPhase[] = [
   },
   {
     version: "v0.12",
-    name: "Pro and billing",
+    name: "Pro, sign-in, and templates",
     description:
-      "Paid plans for more worlds, storage, and history, and more sign-in options.",
+      "Paid plans for more worlds and storage, more ways to sign in, and worlds that start from a template.",
     items: [
       {
         title: "Stripe integration",
-        description: "Checkout, webhooks, and subscription management",
-        status: "planned",
+        description:
+          "Checkout with tax, billing management, and storage add-ons, monthly or yearly",
+        status: "done",
       },
       {
         title: "Free and Pro plans",
         description:
-          "Pro at $8 a month or $80 a year: unlimited projects, 10 GB of image storage, and 30 days of history. More storage at $2 a month per 10 GB.",
-        status: "planned",
-      },
-      {
-        title: "Optional in-app AI",
-        description:
-          "AI built into the app, paid for with token packages. Bringing your own AI through MCP stays free.",
-        status: "planned",
+          "Pro at $8 a month or $80 a year: unlimited projects, 10 GB of image storage, and 30 days of history. More storage at $2 a month per 10 GB. Worlds made before billing opens stay editable on every plan.",
+        status: "done",
       },
       {
         title: "More sign-in options",
-        description: "Discord and GitHub login",
-        status: "planned",
+        description:
+          "Discord and LinkedIn sign-in, and several sign-in methods on one account",
+        status: "done",
       },
       {
-        title: "Email notifications",
-        description: "Collaboration triggers and updates",
-        status: "planned",
+        title: "World templates",
+        description:
+          "Start a world from a 5e campaign or fantasy novel template, with a guided setup",
+        status: "done",
+      },
+      {
+        title: "Monitoring, backups, and deploys",
+        description:
+          "Health and error monitoring, nightly off-site backups, and releases without downtime",
+        status: "done",
       },
     ],
   },
   {
     version: "v0.13",
-    name: "Collaboration",
-    description: "The Team plan: shared worlds with collaborators.",
+    name: "Players and co-authors",
+    description:
+      "Share a world with your players or co-authors, each with the access they need.",
     items: [
+      {
+        title: "World members",
+        description:
+          "Invite people to a world with an invite link and give each a role",
+        status: "planned",
+      },
+      {
+        title: "Players and their characters",
+        description: "Players edit their own characters and nothing else",
+        status: "planned",
+      },
+      {
+        title: "Comments and session notes",
+        description:
+          "Discuss any page, and keep notes for each game session linked to the timeline",
+        status: "planned",
+      },
+      {
+        title: "GM secrets",
+        description:
+          "Hide secrets from players, and view the world as a player sees it",
+        status: "planned",
+      },
       {
         title: "Team plan",
         description:
-          "$12 per seat a month or $120 per seat a year, with 25 GB of image storage per seat and 60 days of history",
+          "For co-authors: $12 per seat a month or $120 per seat a year, with 25 GB of image storage per seat and 60 days of history",
         status: "planned",
       },
       {
-        title: "Team invitations",
-        description: "Invite editors, viewers, and commenters",
-        status: "planned",
-      },
-      {
-        title: "Real-time co-editing",
-        description: "Live shared editing for teams",
+        title: "Email notifications",
+        description: "Invitations, comments, and changes to shared worlds",
         status: "planned",
       },
     ],
   },
   {
     version: "v0.14",
-    name: "Game design",
-    description: "Tools for RPG designers and game masters.",
+    name: "Maps and game design",
+    description:
+      "Maps, knowledge, and tools for RPG designers and game masters.",
     items: [
       {
         title: "Quest flowchart",
@@ -450,7 +473,12 @@ const phases: RoadmapPhase[] = [
       {
         title: "Interactive maps",
         description:
-          "Pan and zoom, pinned entity locations, multiple layers, and drawing tools",
+          "Pan and zoom, pinned entity locations, multiple layers, drawing tools, and events that appear on the map at their time",
+        status: "planned",
+      },
+      {
+        title: "Who knows what",
+        description: "Track which characters know each secret, and since when",
         status: "planned",
       },
       {
@@ -466,6 +494,12 @@ const phases: RoadmapPhase[] = [
     name: "AI and advanced",
     description: "AI-powered features for Pro.",
     items: [
+      {
+        title: "Optional in-app AI",
+        description:
+          "AI built into the app, paid for with token packages. Bringing your own AI through MCP stays free.",
+        status: "planned",
+      },
       {
         title: "In-app AI chat",
         description:
@@ -520,6 +554,11 @@ const phases: RoadmapPhase[] = [
         status: "done",
       },
       {
+        title: "Real-time co-editing",
+        description: "Live shared editing for co-authors",
+        status: "planned",
+      },
+      {
         title: "Offline desktop app",
         description: "Work without internet and sync when you reconnect",
         status: "planned",
@@ -540,12 +579,6 @@ const phases: RoadmapPhase[] = [
         title: "Discovery and magic systems",
         description:
           "Track technologies, magic schools, spells, and their interactions",
-        status: "planned",
-      },
-      {
-        title: "Session notes (TTRPG)",
-        description:
-          "Per-session notes linked to timeline events, with audio summary import",
         status: "planned",
       },
     ],

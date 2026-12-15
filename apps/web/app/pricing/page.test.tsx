@@ -106,6 +106,30 @@ describe("Pricing page", () => {
     ]);
   });
 
+  it("lists players per world as arriving with collaboration", () => {
+    render(<PricingPage />);
+
+    const row = screen.getByRole("row", { name: /Players per world/ });
+    expect(
+      within(row)
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent),
+    ).toEqual([
+      "Players per world (arriving with collaboration)",
+      "3",
+      "Up to 10",
+      "Up to 10",
+    ]);
+    expect(
+      screen.getByText("3 players per world, arriving with collaboration"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Up to 10 players per world, arriving with collaboration",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("works out the Team price for a team of five", () => {
     render(<PricingPage />);
 

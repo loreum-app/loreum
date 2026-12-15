@@ -45,6 +45,7 @@ const tiers: Tier[] = [
       "Connect Claude, Cursor, and other AI apps with OAuth",
       "Public wiki",
       "7 days of change history, and always your last 100 changes",
+      "3 players per world, arriving with collaboration",
     ],
   },
   {
@@ -61,6 +62,7 @@ const tiers: Tier[] = [
       "10 GB of image storage",
       "More storage at $2 a month or $20 a year per 10 GB",
       "30 days of change history, and always your last 1,000 changes",
+      "Up to 10 players per world, arriving with collaboration",
     ],
   },
   {
@@ -68,13 +70,13 @@ const tiers: Tier[] = [
     price: "$12",
     period: "/seat/month",
     yearly: "or $120 per seat a year, two months free",
-    description: "Build shared worlds with collaborators.",
+    description: "For co-authors who build worlds together.",
     // Team is sold once collaboration exists.
     action: { soon: "Arrives with collaboration" },
     highlighted: false,
     features: [
       "Everything in Pro, plus:",
-      "Invite editors, viewers, and commenters",
+      "Invite co-authors to edit your worlds with you",
       "Role-based permissions",
       "25 GB of image storage per seat, shared by the team",
       "More storage at $2 a month or $20 a year per 10 GB",
@@ -136,7 +138,13 @@ const comparison: ComparisonRow[] = [
     pro: "Last 1,000",
     team: "Last 5,000",
   },
-  { feature: "Collaborators", free: false, pro: false, team: true },
+  {
+    feature: "Players per world (arriving with collaboration)",
+    free: "3",
+    pro: "Up to 10",
+    team: "Up to 10",
+  },
+  { feature: "Co-authors", free: false, pro: false, team: true },
   { feature: "Role-based permissions", free: false, pro: false, team: true },
 ];
 
