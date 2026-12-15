@@ -230,6 +230,9 @@ export class ImagesService {
                   })
                 ).ownerId
               : owner.accountOwnerId;
+          if ("projectId" in owner) {
+            await this.entitlements.assertProjectWritable(tx, owner.projectId);
+          }
           await this.entitlements.reserveImageStorage(tx, ownerId, byteSize);
           written.push(storageKey);
           await this.storage.put(storageKey, file.buffer, detected.contentType);

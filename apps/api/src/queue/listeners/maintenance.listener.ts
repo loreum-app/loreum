@@ -39,6 +39,14 @@ export class MaintenanceListener implements OnModuleInit {
       { name: "ops-alert-digest", data: {} },
     );
 
+    // Makes worlds past a plan's limit read-only once their notice period
+    // ends (PlanLimitsService). Hourly, so the switch is at most an hour late.
+    await this.maintenanceQueue.upsertJobScheduler(
+      "plan-limits-scheduler",
+      { pattern: "20 * * * *" }, // 20 minutes past every hour
+      { name: "plan-limits", data: {} },
+    );
+
     this.logger.log("Registered maintenance job schedulers");
   }
 }

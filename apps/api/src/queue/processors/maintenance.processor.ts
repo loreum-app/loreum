@@ -5,6 +5,7 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { ImageSweepService } from "../../images/image-sweep.service";
 import { AuditLedgerService } from "../../audit/audit-ledger.service";
 import { OutboundMail } from "../../mail/outbound-mail";
+import { PlanLimitsService } from "../../billing/plan-limits.service";
 import {
   EdgeCachePurger,
   PurgeImageCache,
@@ -22,6 +23,7 @@ export class MaintenanceProcessor extends WorkerHost {
     private auditLedger: AuditLedgerService,
     private mail: OutboundMail,
     private edgeCache: EdgeCachePurger,
+    private planLimits: PlanLimitsService,
   ) {
     super();
   }
@@ -55,6 +57,14 @@ export class MaintenanceProcessor extends WorkerHost {
           this.logger.log(
             `Pruned ${pruned} history entries across ${projects} projects`,
           );
+          break;
+        }
+
+        case "plan-limits": {
+          const accounts = await this.planLimits.reconcileAll();
+          if (accounts) {
+            this.logger.log(`Checked plan limits of ${accounts} accounts`);
+          }
           break;
         }
 
