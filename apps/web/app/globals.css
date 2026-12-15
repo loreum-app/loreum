@@ -7,6 +7,15 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/*
+ * A wiki article with headings, which On this page lists (see
+ * usePageSections). The wiki grid matches it on the grid itself and on the
+ * aside after the article, so a page without headings gets no empty column,
+ * decided by CSS from the server-rendered page without a shift on hydration.
+ */
+@custom-variant wiki-has-sections (&:has(> [data-wiki-article] :is(h2, h3)[id]));
+@custom-variant after-wiki-sections ([data-wiki-article]:has(:is(h2, h3)[id]) ~ &);
+
 @theme inline {
   --font-sans: var(--font-sans);
   --font-display: var(--font-heading);

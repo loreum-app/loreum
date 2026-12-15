@@ -450,6 +450,25 @@ describe("Wiki entity article infobox", () => {
     expect(features.className).toContain("whitespace-pre-line");
   });
 
+  it("shows no infobox for an entry with nothing to show beyond its name", async () => {
+    await renderArticle(article(han, {}));
+
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(
+      screen.getByText("There's nothing more about Han Solo in this wiki yet."),
+    ).toBeTruthy();
+  });
+
+  it("shows an infobox for an entry whose only detail is its image", async () => {
+    await renderArticle(
+      article({ ...han, imageUrl: "https://images.example/han.webp" }, {}),
+    );
+
+    expect(
+      screen.getByRole("complementary", { name: "Han Solo at a glance" }),
+    ).toBeTruthy();
+  });
+
   it("names the type and kind once, under the title", async () => {
     await renderArticle(fighter);
 

@@ -259,6 +259,13 @@ export default async function EntityArticlePage({ params }: Props) {
     else infoboxGroups.push({ section: row.section, rows: [row] });
   }
   const tags = entity.entityTags.map(({ tag }) => tag);
+  // An infobox with nothing but the name would repeat the title, so the
+  // article takes the full width instead.
+  const hasInfobox =
+    entity.gallery.length > 0 ||
+    Boolean(entity.imageUrl) ||
+    infobox.length > 0 ||
+    tags.length > 0;
 
   // Relationships read from this entity's side. Memberships get their own
   // sections; the chart covers every relationship with a period.
@@ -305,12 +312,19 @@ export default async function EntityArticlePage({ params }: Props) {
     .map((link) => link.timelineEvent)
     .sort((a, b) => (a.dateValue ?? 0) - (b.dateValue ?? 0));
 
-  // The infobox spans the full height beside the header and article on wide
-  // screens, as on Wikipedia; on phones it sits between the header and text.
-  // The article row takes any height the infobox adds, so the header row
-  // keeps its own height and the article starts right under it.
+  // The infobox has a fixed width and spans the full height beside the header
+  // and article on wide screens, as on Wikipedia; the article takes the rest.
+  // On phones the infobox sits between the header and text. The article row
+  // takes any height the infobox adds, so the header row keeps its own height
+  // and the article starts right under it.
   return (
-    <div className="grid gap-x-8 md:grid-cols-[minmax(0,1fr)_16rem] md:grid-rows-[auto_1fr] xl:grid-cols-[minmax(0,1fr)_18rem]">
+    <div
+      className={
+        hasInfobox
+          ? "grid gap-x-8 md:grid-cols-[minmax(0,1fr)_16rem] md:grid-rows-[auto_1fr] xl:grid-cols-[minmax(0,1fr)_18rem]"
+          : "grid"
+      }
+    >
       <div className="order-1 min-w-0 md:order-none md:col-start-1 md:row-start-1">
         <WikiPageHeader
           trail={[
@@ -607,54 +621,56 @@ export default async function EntityArticlePage({ params }: Props) {
           )}
       </div>
 
-      <aside
-        aria-label={`${entity.name} at a glance`}
-        className="order-2 mt-8 w-full self-start overflow-hidden md:order-none rounded-xl border bg-card md:col-start-2 md:row-span-2 md:row-start-1 md:mt-0"
-      >
-        <InfoboxGallery
-          gallery={entity.gallery}
-          imageUrl={entity.imageUrl}
-          imageCrop={entity.imageCrop}
-          name={entity.name}
-        />
-        <p className="p-4 font-display font-semibold tracking-[-0.02em]">
-          {entity.name}
-        </p>
-        {infoboxGroups.map((group, index) => (
-          <div key={group.section ?? `group-${index}`} className="border-t">
-            {group.section && (
-              <p className="eyebrow bg-muted/40 px-4 py-1.5 text-muted-foreground">
-                {group.section}
-              </p>
-            )}
-            <dl className="divide-y text-sm">
-              {group.rows.map((row) =>
-                row.block ? (
-                  <div key={row.label} className="px-4 py-2">
-                    <dt className="text-muted-foreground">{row.label}</dt>
-                    <dd className="mt-1 whitespace-pre-line break-words">
-                      {row.value}
-                    </dd>
-                  </div>
-                ) : (
-                  <div
-                    key={row.label}
-                    className="grid grid-cols-[6.5rem_1fr] gap-3 px-4 py-2"
-                  >
-                    <dt className="text-muted-foreground">{row.label}</dt>
-                    <dd className="min-w-0 break-words">{row.value}</dd>
-                  </div>
-                ),
+      {hasInfobox && (
+        <aside
+          aria-label={`${entity.name} at a glance`}
+          className="order-2 mt-8 w-full self-start overflow-hidden md:order-none rounded-xl border bg-card md:col-start-2 md:row-span-2 md:row-start-1 md:mt-0"
+        >
+          <InfoboxGallery
+            gallery={entity.gallery}
+            imageUrl={entity.imageUrl}
+            imageCrop={entity.imageCrop}
+            name={entity.name}
+          />
+          <p className="p-4 font-display font-semibold tracking-[-0.02em]">
+            {entity.name}
+          </p>
+          {infoboxGroups.map((group, index) => (
+            <div key={group.section ?? `group-${index}`} className="border-t">
+              {group.section && (
+                <p className="eyebrow bg-muted/40 px-4 py-1.5 text-muted-foreground">
+                  {group.section}
+                </p>
               )}
-            </dl>
-          </div>
-        ))}
-        {tags.length > 0 && (
-          <div className="border-t p-4">
-            <TagList tags={tags} />
-          </div>
-        )}
-      </aside>
+              <dl className="divide-y text-sm">
+                {group.rows.map((row) =>
+                  row.block ? (
+                    <div key={row.label} className="px-4 py-2">
+                      <dt className="text-muted-foreground">{row.label}</dt>
+                      <dd className="mt-1 whitespace-pre-line break-words">
+                        {row.value}
+                      </dd>
+                    </div>
+                  ) : (
+                    <div
+                      key={row.label}
+                      className="grid grid-cols-[6.5rem_1fr] gap-3 px-4 py-2"
+                    >
+                      <dt className="text-muted-foreground">{row.label}</dt>
+                      <dd className="min-w-0 break-words">{row.value}</dd>
+                    </div>
+                  ),
+                )}
+              </dl>
+            </div>
+          ))}
+          {tags.length > 0 && (
+            <div className="border-t p-4">
+              <TagList tags={tags} />
+            </div>
+          )}
+        </aside>
+      )}
     </div>
   );
 }
