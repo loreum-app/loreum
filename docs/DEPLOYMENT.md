@@ -325,6 +325,12 @@ note and needs a maintenance window.
   6. Set up "Monitoring" and then "Backups".
   7. Billing stays off until you set it up as "Billing with Stripe"
      describes.
+- **0.11.2:** One expand-only migration and no maintenance window.
+  `20261223000000_oauth_client_last_authorize` adds a nullable column to
+  `oauth_clients`. Dynamic OAuth client registration gets its own rate
+  limit, and a daily maintenance job deletes registered MCP clients that
+  never received a grant. The MCP endpoint refuses JSON-RPC batch requests,
+  so a client that sends one gets an error instead of the batched calls.
 - **0.11.1:** No migrations and no maintenance window. Wiki pages are now
   rendered for each request from cached API data, so the first page views
   after the restart are slower while the cache fills. While the API is
