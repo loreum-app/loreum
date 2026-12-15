@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { WikiEntityListItem, WikiOverview, WikiTag } from "@loreum/types";
 import { cn } from "@/lib/utils";
-import { wikiGet, wikiGetForVisitor } from "@/lib/wiki-api";
+import { wikiGet } from "@/lib/wiki-api";
 import {
   EntityRow,
   OtherNameRow,
@@ -16,8 +16,7 @@ import { nameEntries, type NameEntry } from "@/lib/entity-names";
 
 /**
  * Sorting and filtering come from the query string, so this page renders per
- * request. The world is cached and shared (see WIKI_REVALIDATE_SECONDS); the
- * filtered list is fetched for the visitor, whose query string decides it.
+ * request; its API data is still cached (see WIKI_REVALIDATE_SECONDS).
  */
 export const dynamic = "force-dynamic";
 
@@ -40,9 +39,7 @@ async function load(slug: string, searchParams: SearchParams) {
 
   const [world, entities] = await Promise.all([
     wikiGet<WikiOverview>(`/worlds/${slug}`),
-    wikiGetForVisitor<WikiEntityListItem[]>(
-      `/worlds/${slug}/entities?${query}`,
-    ),
+    wikiGet<WikiEntityListItem[]>(`/worlds/${slug}/entities?${query}`),
   ]);
   const nav = world?.types.find(
     (t) =>

@@ -49,15 +49,6 @@ import { decodeRouteParams } from "@/lib/route-params";
 import { namePeriod } from "@/lib/entity-names";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 
-/**
- * No worlds are rendered at build time; each page is rendered on its first
- * visit and then served from cache, refreshed with the wiki API data
- * (see WIKI_REVALIDATE_SECONDS).
- */
-export function generateStaticParams() {
-  return [];
-}
-
 type Props = { params: Promise<{ slug: string; entitySlug: string }> };
 
 async function load(slug: string, entitySlug: string) {

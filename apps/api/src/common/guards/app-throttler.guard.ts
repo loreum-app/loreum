@@ -6,14 +6,18 @@ import {
   ThrottlerStorage,
 } from "@nestjs/throttler";
 import { THROTTLER_OPTIONS } from "@nestjs/throttler/dist/throttler.constants";
-import type { ThrottlerLimitDetail } from "@nestjs/throttler/dist/throttler.guard.interface";
+import type {
+  ThrottlerLimitDetail,
+  ThrottlerRequest,
+} from "@nestjs/throttler/dist/throttler.guard.interface";
 import { Request, Response } from "express";
 import { AbuseMonitor } from "../../observability/abuse-monitor";
 import { MetricsService } from "../../observability/metrics.service";
 import {
   ClientIdentity,
-  WEB_SERVER_TRACKER,
+  INTERNAL_TRACKER,
 } from "../../throttle/client-identity";
+import { INTERNAL_TIER } from "../../throttle/throttle-tiers";
 import { trackerOf } from "../utils/tracker";
 
 /**
@@ -21,9 +25,9 @@ import { trackerOf } from "../utils/tracker";
  * ClientIdentity) gets its own bucket instead of the IP's: hosted assistants
  * such as claude.ai fan many users out of a small egress range, so per-IP
  * limits would throttle unrelated users together. Everything else, including
- * unverified tokens, counts against the IP. The web app's server, reading
- * shared wiki data with no visitor, is not limited (see ClientIdentity).
- * Every refusal is counted for the abuse monitor.
+ * unverified tokens, counts against the IP. An internal caller with no
+ * visitor (see ClientIdentity) gets INTERNAL_TIER in place of the route's
+ * limits. Every refusal is counted for the abuse monitor.
  */
 @Injectable()
 export class AppThrottlerGuard extends ThrottlerGuard {
@@ -38,11 +42,24 @@ export class AppThrottlerGuard extends ThrottlerGuard {
     super(options, storageService, reflector);
   }
 
-  protected async shouldSkip(context: ExecutionContext): Promise<boolean> {
-    // Integration tests fire hundreds of requests per second from one IP.
-    if (process.env.THROTTLE_DISABLED === "true") return true;
-    const req = context.switchToHttp().getRequest<Request>();
-    return (await this.identity.trackerOf(req)) === WEB_SERVER_TRACKER;
+  /** Integration tests fire hundreds of requests per second from one IP. */
+  protected async shouldSkip(): Promise<boolean> {
+    return process.env.THROTTLE_DISABLED === "true";
+  }
+
+  protected async handleRequest(
+    requestProps: ThrottlerRequest,
+  ): Promise<boolean> {
+    const req = requestProps.context.switchToHttp().getRequest<Request>();
+    const internal = INTERNAL_TIER[requestProps.throttler.name ?? ""];
+    if (internal && (await this.identity.trackerOf(req)) === INTERNAL_TRACKER) {
+      return super.handleRequest({
+        ...requestProps,
+        ...internal,
+        blockDuration: internal.ttl,
+      });
+    }
+    return super.handleRequest(requestProps);
   }
 
   protected async getTracker(req: Request): Promise<string> {

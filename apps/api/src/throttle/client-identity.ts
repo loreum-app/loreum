@@ -10,10 +10,11 @@ const API_KEY_PREFIX = "lrm_";
 const OAUTH_ACCESS_PREFIX = "lrma_";
 
 /**
- * The tracker of the web app's server rendering shared, cached wiki pages.
- * The rate limiter skips it; see ClientIdentity.
+ * The tracker of a server-side caller on this machine that reads with no
+ * visitor behind it. The rate limiter gives it INTERNAL_TIER; see
+ * ClientIdentity.
  */
-export const WEB_SERVER_TRACKER = "web-server";
+export const INTERNAL_TRACKER = "internal";
 
 /**
  * Who a request counts against for rate limiting and abuse counting.
@@ -25,14 +26,13 @@ export const WEB_SERVER_TRACKER = "web-server";
  * fresh bucket by changing the token it sends, and made-up tokens cost no
  * database query.
  *
- * The web app's server reads public wiki data that Next caches and shares
- * between visitors, so those reads belong to no visitor. It sends
- * API_INTERNAL_SECRET in the Loreum-Internal-Secret header and names no
- * client, and such a request is WEB_SERVER_TRACKER, which is not limited.
- * When it fetches for one visitor it forwards the visitor's address in
- * X-Forwarded-For instead, and the request counts against that address.
- * A request that forwards any client, or that came through Cloudflare, is
- * never the web server's, even with the secret.
+ * A request that carries API_INTERNAL_SECRET in the Loreum-Internal-Secret
+ * header and names no client (no X-Forwarded-For or CF-Connecting-IP) is
+ * INTERNAL_TRACKER: a caller on this machine with no visitor behind it. With
+ * a forwarded client the secret changes nothing, and the request counts
+ * against that client's address as usual. Without the secret, even from
+ * loopback, a request is never internal. The web app reads on behalf of
+ * visitors and forwards their address, so it does not send the secret.
  *
  * Only the choice of bucket is decided here; authentication still happens in
  * the route's own guard.
@@ -57,7 +57,7 @@ export class ClientIdentity {
   }
 
   private async resolve(req: Request): Promise<string> {
-    if (this.isWebServer(req)) return WEB_SERVER_TRACKER;
+    if (this.isInternal(req)) return INTERNAL_TRACKER;
     const fallback = ipTracker(req);
     const token = extractBearerToken(req.headers.authorization);
     if (
@@ -75,7 +75,7 @@ export class ClientIdentity {
       : fallback;
   }
 
-  private isWebServer(req: Request): boolean {
+  private isInternal(req: Request): boolean {
     const secret = this.config.internalSecret;
     const given = req.headers["loreum-internal-secret"];
     if (!secret || typeof given !== "string") return false;

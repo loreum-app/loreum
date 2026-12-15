@@ -74,9 +74,9 @@ DATABASE_LOCK_TIMEOUT_MS=10000
 # Optional. The same random value as the web app's. With it, the API asks
 # the web app at WEB_URL to refresh a world's wiki pages after each change.
 WIKI_REVALIDATE_SECRET=
-# Optional. The same random value as the web app's. The web app's server
-# sends it on its own wiki reads, which the API then does not rate-limit.
-# See "Requests from the web app's server" below.
+# Optional. For a caller on this machine that reads with no visitor behind
+# it; the web app does not need it. See "Requests from the web app's
+# server" below.
 API_INTERNAL_SECRET=
 # Optional. Proxies whose forwarding headers name the client: loopback,
 # cloudflare, IP addresses, or CIDR ranges, comma-separated. Defaults to
@@ -135,13 +135,11 @@ WIKI_REVALIDATE_SECRET=
 # Optional. The API's address on this machine, used by server-side
 # rendering; NEXT_PUBLIC_API_URL when unset. Production: the API's port.
 API_INTERNAL_URL=http://127.0.0.1:3021/v1
-# Optional; must equal the API's API_INTERNAL_SECRET
-API_INTERNAL_SECRET=
 ```
 
-The web app reads `API_INTERNAL_URL` and `API_INTERNAL_SECRET` when it
-starts (`next start` loads `.env`); they are not built into the bundle, so
-changing them needs a restart, not a rebuild. `NEXT_PUBLIC_API_URL` is built
+The web app reads `API_INTERNAL_URL` when it starts (`next start` loads
+`.env`); it is not built into the bundle, so changing it needs a restart,
+not a rebuild. `NEXT_PUBLIC_API_URL` is built
 in, so changing it needs a rebuild.
 
 Without `WIKI_REVALIDATE_SECRET`, public wiki pages show a change up to a
@@ -199,22 +197,21 @@ migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
 - **0.11.1:** No migrations and no maintenance window. The apps can be
-  restarted in either order: until both have the secret, wiki reads are
-  limited as before.
-  1. Generate a secret, for example `openssl rand -hex 32`, and set it as
-     `API_INTERNAL_SECRET` in both `apps/api/.env` and `apps/web/.env`.
-  2. In `apps/web/.env`, set `API_INTERNAL_URL` to the API's own address,
+  restarted in either order. Wiki pages are now rendered for each request
+  from cached API data, so the first page views after the restart are
+  slower while the cache fills.
+  1. In `apps/web/.env`, set `API_INTERNAL_URL` to the API's own address,
      `http://127.0.0.1:<API_PORT>/v1` (production: `http://127.0.0.1:3021/v1`).
-  3. Build both apps as usual (this release changes the web app's code;
-     the two settings themselves are read at startup), then restart the API
-     and the web app.
-  4. Make the web app reachable only through the tunnel, since it trusts
+     `API_INTERNAL_SECRET` is not needed.
+  2. Build both apps as usual (this release changes their code; the setting
+     itself is read at startup), then restart the API and the web app.
+  3. Make the web app reachable only through the tunnel, since it trusts
      `CF-Connecting-IP`: in the PM2 command, start it with
      `next start -p 3020 -H 127.0.0.1`, and in the tunnel's public hostname
      settings point the service at `http://127.0.0.1:3020` (a `localhost`
      target may resolve to `::1`, where the app no longer listens). Check
      that `ss -ltn` shows `127.0.0.1:3020` and that the site still loads.
-  5. Check: open a few wiki pages, then confirm the web log has no
+  4. Check: open a few wiki pages, then confirm the web log has no
      "Public wiki API returned 429" and the API's failed-request log shows
      no `ip=` of the server's own public address.
 
@@ -831,30 +828,30 @@ credentials from the set at once. The set only
 chooses the bucket; the route's auth check still verifies every token.
 
 **Requests from the web app's server.** The web app renders wiki pages on
-the server and reaches the API at `API_INTERNAL_URL` over loopback, so those
-requests do not leave through the public hostname and come back through
-Cloudflare as the server's public IP. They are of two kinds:
+the server for each request and reaches the API at `API_INTERNAL_URL` over
+loopback, so those requests do not leave through the public hostname and
+come back through Cloudflare as the server's public IP. Every read is made
+for the visitor whose request is being rendered: the web app forwards the
+visitor's address in `X-Forwarded-For`, which the API believes from a
+loopback peer (`TRUST_PROXY` includes `loopback`), so the read counts
+against the visitor's own limit. The address is the request's
+`CF-Connecting-IP`, which Cloudflare sets; the web app never passes on a
+client's own forwarding headers. A request with no valid `CF-Connecting-IP`
+names no visitor and counts against the server's loopback address. That
+header can be trusted only while the web app is reachable through the
+tunnel alone, so bind it to `127.0.0.1`.
 
-- Reads of public wiki data that Next caches and serves to every visitor,
-  including static pages refreshed with no visitor present. The web app
-  sends them with `API_INTERNAL_SECRET` in the `Loreum-Internal-Secret`
-  header and names no client. The API does not rate-limit a request that
-  carries the right secret and has no `X-Forwarded-For` or
-  `CF-Connecting-IP`; one that forwards a client, or arrives through
-  Cloudflare, is limited as usual even with the secret. Without the secret,
-  even from loopback, a request is limited by its address. Next's cache
-  makes at most one API read per address a minute, plus one after each
-  change to the world, so a shared bucket would only let one busy reader
-  refuse pages to everyone.
-- Reads whose address the visitor chooses, such as the entity list's
-  filters. The web app sends them without the secret and forwards the
-  visitor's address in `X-Forwarded-For`, which the API believes from a
-  loopback peer (`TRUST_PROXY` includes `loopback`). The address is the
-  request's `CF-Connecting-IP`, which Cloudflare sets; the web app never
-  passes on a client's own forwarding headers. A request with no valid
-  `CF-Connecting-IP` names no visitor and counts against the server's
-  loopback address. That header can be trusted only while the web app is
-  reachable through the tunnel alone, so bind it to `127.0.0.1`.
+The answers are cached by path and shared by every visitor for a minute, or
+until the world changes, so only the visitor who finds an answer missing or
+stale causes an API read. The web app reads nothing outside a visitor's
+request.
+
+`API_INTERNAL_SECRET` is for a caller on this machine that reads with no
+visitor behind it, such as a script. A request that carries it in the
+`Loreum-Internal-Secret` header and has no `X-Forwarded-For` or
+`CF-Connecting-IP` gets the internal limits (10 times the default) in place
+of the route's own. With a forwarded client the secret changes nothing.
+Without it, even from loopback, a request is never internal.
 
 **Metrics.** Set `METRICS_TOKEN` to turn on `GET /v1/metrics`, which
 Prometheus can scrape with `authorization: { credentials: <token> }`.

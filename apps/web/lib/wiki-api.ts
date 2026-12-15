@@ -1,4 +1,5 @@
 import { isIP } from "node:net";
+import { unstable_cache } from "next/cache";
 import { headers } from "next/headers";
 import { API_URL } from "./api";
 
@@ -14,7 +15,7 @@ export {
 } from "./wiki-paths";
 
 /**
- * How long a rendered wiki page may be served before it is rebuilt. The API
+ * How long cached wiki API data is served before it is read again. The API
  * also asks the web app to drop a world's cached data when the world changes
  * (see app/api/wiki-revalidate), so this is the delay only when that request
  * fails or isn't configured.
@@ -42,43 +43,50 @@ function serverApiUrl(): string {
   return process.env.API_INTERNAL_URL || API_URL;
 }
 
+/** A wiki API answer as the cache stores it: the body, or null for 404. */
+type WikiAnswer = { found: true; body: unknown } | { found: false };
+
 /**
- * Server-side fetch for public wiki data that every visitor sees alike. Next
- * caches it and shares it between visitors, and static pages render it with
- * no visitor at all, so the web server reads it as itself, naming no
- * visitor, with API_INTERNAL_SECRET; the API does not rate-limit those reads.
- * Returns null on 404 so pages can call notFound(); any other failure throws,
- * so the error boundary renders instead of an empty page that looks like a
- * world with no content.
+ * Server-side read of the public wiki API, made while rendering a visitor's
+ * request. Returns null on 404 so pages can call notFound(); any other
+ * failure throws, so the error boundary renders instead of an empty page
+ * that looks like a world with no content.
+ *
+ * The answer is cached by path and shared by every visitor for
+ * WIKI_REVALIDATE_SECONDS, or until the world changes. When it is missing or
+ * stale, the API is asked on behalf of the visitor whose request needs it:
+ * their address goes in X-Forwarded-For (see visitorAddress), so the read
+ * counts against their own rate limit. The address is kept out of the cache
+ * key, so it does not split the cache per visitor.
  */
 export async function wikiGet<T>(path: string): Promise<T | null> {
   const worldSlug = worldSlugOf(path);
-  const secret = process.env.API_INTERNAL_SECRET;
-  const response = await fetch(`${serverApiUrl()}${path}`, {
-    headers: secret ? { "Loreum-Internal-Secret": secret } : {},
-    next: {
+  const visitor = await visitorAddress();
+  const read = unstable_cache(
+    () => fetchWikiAnswer(path, visitor),
+    ["wiki-api", path],
+    {
       revalidate: WIKI_REVALIDATE_SECONDS,
       tags: worldSlug ? [worldCacheTag(worldSlug)] : [],
     },
-  });
-  return wikiResult<T>(response, path);
+  );
+  const answer = await read();
+  return answer.found ? (answer.body as T) : null;
 }
 
-/**
- * Server-side fetch whose path the visitor chooses, such as a filter in the
- * query string, made during that visitor's request. It counts against the
- * visitor's own rate limit, so nobody can make the web server send the API
- * an endless series of different requests. It is not cached: a cached copy
- * would be keyed by the visitor's address and never shared. Only callable
- * while rendering a request (it reads the request's headers).
- */
-export async function wikiGetForVisitor<T>(path: string): Promise<T | null> {
-  const visitor = await visitorAddress();
+async function fetchWikiAnswer(
+  path: string,
+  visitor: string | null,
+): Promise<WikiAnswer> {
   const response = await fetch(`${serverApiUrl()}${path}`, {
     headers: visitor ? { "X-Forwarded-For": visitor } : {},
     cache: "no-store",
   });
-  return wikiResult<T>(response, path);
+  if (response.status === 404) return { found: false };
+  if (!response.ok) {
+    throw new Error(`Public wiki API returned ${response.status} for ${path}`);
+  }
+  return { found: true, body: await response.json() };
 }
 
 /**
@@ -87,21 +95,11 @@ export async function wikiGetForVisitor<T>(path: string): Promise<T | null> {
  * client sent. Null when the header is missing or not one address. Other
  * forwarding headers are client-controlled (Next keeps a client's own
  * X-Forwarded-For), so they are never read. Without an address the request
- * names no visitor and, sent without the internal secret, the API counts it
- * against the web server's own address like any other client.
+ * names no visitor, and the API counts it against the web server's loopback
+ * address like any other client. Throws outside a request, so a read can
+ * never be made without a visitor's request behind it.
  */
 async function visitorAddress(): Promise<string | null> {
   const value = (await headers()).get("cf-connecting-ip")?.trim();
   return value && isIP(value) ? value : null;
-}
-
-async function wikiResult<T>(
-  response: Response,
-  path: string,
-): Promise<T | null> {
-  if (response.status === 404) return null;
-  if (!response.ok) {
-    throw new Error(`Public wiki API returned ${response.status} for ${path}`);
-  }
-  return (await response.json()) as T;
 }

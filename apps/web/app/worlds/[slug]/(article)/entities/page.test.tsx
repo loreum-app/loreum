@@ -1,13 +1,12 @@
 import { render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WikiEntityListItem, WikiOverview } from "@loreum/types";
-import { wikiGet, wikiGetForVisitor } from "@/lib/wiki-api";
+import { wikiGet } from "@/lib/wiki-api";
 import EntityListPage from "./page";
 
 vi.mock("@/lib/wiki-api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/wiki-api")>()),
   wikiGet: vi.fn(),
-  wikiGetForVisitor: vi.fn(),
 }));
 
 const world = {
@@ -92,12 +91,8 @@ describe("Wiki entity list", () => {
     vi.mocked(wikiGet).mockReset();
     vi.mocked(wikiGet).mockImplementation(async (path: string) => {
       if (path === "/worlds/star-wars") return world;
-      throw new Error(`unexpected shared request ${path}`);
-    });
-    vi.mocked(wikiGetForVisitor).mockReset();
-    vi.mocked(wikiGetForVisitor).mockImplementation(async (path: string) => {
       if (path.startsWith("/worlds/star-wars/entities?")) return entities;
-      throw new Error(`unexpected visitor request ${path}`);
+      throw new Error(`unexpected request ${path}`);
     });
   });
 

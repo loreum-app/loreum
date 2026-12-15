@@ -10,13 +10,11 @@ import { ProjectThemeScope } from "@/lib/themes/project-theme-scope";
 import { ProjectThemeScript } from "@/lib/themes/project-theme-script";
 
 /**
- * No worlds are rendered at build time; each page is rendered on its first
- * visit and then served from cache, refreshed with the wiki API data
- * (see WIKI_REVALIDATE_SECONDS).
+ * Rendered for each request, because the wiki's API reads are made for the
+ * visitor and count against their own rate limit (see wikiGet). The data
+ * itself is cached and shared between visitors.
  */
-export function generateStaticParams() {
-  return [];
-}
+export const dynamic = "force-dynamic";
 
 type Params = { params: Promise<{ slug: string }> };
 

@@ -5,6 +5,12 @@ import { API_URL } from "@/lib/api";
 import { headingId, RichText } from "./rich-text";
 import { SearchIndexProvider } from "./search-index";
 
+// Rendered for a visitor's request, with Next's data cache passed through.
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
+vi.mock("next/cache", () => ({
+  unstable_cache: (read: () => Promise<unknown>) => read,
+}));
+
 const target = (overrides: Partial<ReferenceTarget>): ReferenceTarget => ({
   model: "Entity",
   id: "e1",

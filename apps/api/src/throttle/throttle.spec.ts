@@ -285,22 +285,36 @@ describe("Rate limiting (integration)", () => {
     }
   });
 
-  describe("requests from the web server", () => {
-    const secret = "web-server-secret-for-rate-limit-tests";
+  describe("server-side callers on loopback", () => {
+    const secret = "internal-secret-for-rate-limit-tests";
     const secretSetting = process.env.API_INTERNAL_SECRET;
+    let worldPath: string;
 
-    beforeAll(() => {
+    beforeAll(async () => {
       process.env.API_INTERNAL_SECRET = secret;
+      const world = await prisma.project.create({
+        data: {
+          name: "Open World",
+          slug: "open-limit-world",
+          ownerId: userId,
+          visibility: "PUBLIC",
+        },
+      });
+      worldPath = `/v1/worlds/${world.slug}`;
     });
 
     afterAll(() => {
       process.env.API_INTERNAL_SECRET = secretSetting;
     });
 
-    function burstWith(count: number, headers: Record<string, string>) {
+    function burstWith(
+      count: number,
+      headers: Record<string, string>,
+      path = "/v1/health",
+    ) {
       return Promise.all(
         Array.from({ length: count }, () =>
-          request(app.getHttpServer()).get("/v1/health").set(headers),
+          request(app.getHttpServer()).get(path).set(headers),
         ),
       ).then((responses) => responses.map((res) => res.status));
     }
@@ -312,43 +326,24 @@ describe("Rate limiting (integration)", () => {
       return counts.reduce((sum, n) => sum + Number(n), 0);
     }
 
-    it("limits each visitor the web server forwards over loopback separately", async () => {
-      // The test client connects from loopback, as the web server does.
-      const busy = await burstWith(40, { "X-Forwarded-For": "198.51.100.10" });
+    it("refuses a visitor whose forwarded reads of one wiki page pass their own limit, and serves another visitor", async () => {
+      // The test client connects from loopback, as the web app's server does.
+      const hammering = await burstWith(
+        40,
+        { "X-Forwarded-For": "198.51.100.10" },
+        worldPath,
+      );
       const other = await request(app.getHttpServer())
-        .get("/v1/health")
+        .get(worldPath)
         .set("X-Forwarded-For", "198.51.100.11");
 
-      expect(busy).toContain(429);
+      // 10 a second; a window boundary during the burst can allow 10 more.
+      expect(hammering.filter((s) => s === 200).length).toBeLessThanOrEqual(20);
+      expect(hammering.filter((s) => s !== 200 && s !== 429)).toEqual([]);
       expect(other.status).toBe(200);
     });
 
-    it("never refuses the web server's own requests that carry the internal secret and name no visitor", async () => {
-      const before = await abuseCountOf("127.0.0.1");
-
-      const statuses = await burstWith(60, {
-        "Loreum-Internal-Secret": secret,
-      });
-
-      expect(statuses.filter((s) => s !== 200)).toEqual([]);
-      expect(await abuseCountOf("127.0.0.1")).toBe(before);
-    });
-
-    it("limits requests that name no visitor and carry a wrong secret", async () => {
-      const statuses = await burstWith(40, {
-        "Loreum-Internal-Secret": `${secret}-wrong`,
-      });
-
-      expect(statuses).toContain(429);
-    });
-
-    it("limits requests that name no visitor and carry no secret", async () => {
-      const statuses = await burstWith(40, {});
-
-      expect(statuses).toContain(429);
-    });
-
-    it("charges a forwarded visitor even when the request also carries the secret", async () => {
+    it("charges the forwarded visitor when the request also carries the secret", async () => {
       const visitor = "198.51.100.12";
       const before = await abuseCountOf(visitor);
 
@@ -357,18 +352,54 @@ describe("Rate limiting (integration)", () => {
         "X-Forwarded-For": visitor,
       });
 
-      expect(statuses).toContain(429);
-      expect((await abuseCountOf(visitor)) - before).toBe(
-        statuses.filter((s) => s === 429).length,
-      );
+      const refused = statuses.filter((s) => s === 429).length;
+      expect(refused).toBeGreaterThanOrEqual(20);
+      expect((await abuseCountOf(visitor)) - before).toBe(refused);
     });
 
-    it("ignores the secret when the API has none configured", async () => {
+    it("gives a request with the secret and no visitor the internal limit, which is higher than a visitor's but finite", async () => {
+      const statuses = await burstWith(60, {
+        "Loreum-Internal-Secret": secret,
+      });
+      const internal = await request(app.getHttpServer())
+        .get("/v1/health")
+        .set("Loreum-Internal-Secret", secret);
+      const visitor = await request(app.getHttpServer())
+        .get("/v1/health")
+        .set("X-Forwarded-For", "198.51.100.13");
+
+      expect(statuses.filter((s) => s !== 200)).toEqual([]);
+      const limits = (res: request.Response) => [
+        res.headers["x-ratelimit-limit-short"],
+        res.headers["x-ratelimit-limit-medium"],
+        res.headers["x-ratelimit-limit-long"],
+      ];
+      expect(limits(internal)).toEqual(["100", "500", "2000"]);
+      expect(limits(visitor)).toEqual(["10", "50", "200"]);
+    });
+
+    it("limits a request with a wrong secret and no visitor as an ordinary loopback client", async () => {
+      const statuses = await burstWith(40, {
+        "Loreum-Internal-Secret": `${secret}-wrong`,
+      });
+
+      expect(statuses.filter((s) => s === 200).length).toBeLessThanOrEqual(20);
+    });
+
+    it("limits a request with no secret and no visitor as an ordinary loopback client", async () => {
+      const statuses = await burstWith(40, {});
+
+      expect(statuses.filter((s) => s === 200).length).toBeLessThanOrEqual(20);
+    });
+
+    it("never treats a request as internal while the API has no secret configured", async () => {
       process.env.API_INTERNAL_SECRET = "";
       try {
         const statuses = await burstWith(40, { "Loreum-Internal-Secret": "" });
 
-        expect(statuses).toContain(429);
+        expect(statuses.filter((s) => s === 200).length).toBeLessThanOrEqual(
+          20,
+        );
       } finally {
         process.env.API_INTERNAL_SECRET = secret;
       }
@@ -396,18 +427,18 @@ describe("Rate limiting behind an untrusted peer (integration)", () => {
   });
 
   it("ignores the visitor address an untrusted peer forwards", async () => {
-    await Promise.all(
-      Array.from({ length: 40 }, () =>
+    // Were the addresses believed, each request would have its own bucket.
+    const statuses = await Promise.all(
+      Array.from({ length: 40 }, (_, i) =>
         request(app.getHttpServer())
           .get("/v1/health")
-          .set("X-Forwarded-For", "198.51.100.20"),
+          .set("X-Forwarded-For", `198.51.100.${100 + i}`)
+          .then((res) => res.status),
       ),
     );
 
-    const other = await request(app.getHttpServer())
-      .get("/v1/health")
-      .set("X-Forwarded-For", "198.51.100.21");
-
-    expect(other.status).toBe(429);
+    // 10 a second from the one peer; a window boundary can allow 10 more.
+    expect(statuses.filter((s) => s === 200).length).toBeLessThanOrEqual(20);
+    expect(statuses.filter((s) => s !== 200 && s !== 429)).toEqual([]);
   });
 });

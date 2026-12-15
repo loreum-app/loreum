@@ -11,11 +11,6 @@ import { WikiPageHeader, WikiSection } from "@/components/wiki/parts";
 import { RichText } from "@/components/wiki/rich-text";
 import { decodeRouteParams } from "@/lib/route-params";
 
-/** Rendered on first visit and then served from cache (see WIKI_REVALIDATE_SECONDS). */
-export function generateStaticParams() {
-  return [];
-}
-
 type Props = { params: Promise<{ slug: string; workSlug: string }> };
 
 const STATUS: Record<string, string> = {
