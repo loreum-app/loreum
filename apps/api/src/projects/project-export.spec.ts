@@ -73,44 +73,32 @@ describe("Project export (integration)", () => {
     "One completed full export of a project is allowed per day, and this project has had one. Pass the cursor from your last export as since to get what changed; incremental exports are not limited this way.";
 
   /**
-   * Waits until an export has finished on the server. A client has the whole
-   * body slightly before the server records it as sent and frees the
-   * caller's and the project's export.
+   * Waits until a full export's completion is recorded. The API records it
+   * once the response has gone out, which a client can see first.
    */
-  async function exportFinished(key: string) {
+  async function completionRecorded(id = projectId) {
     const redis = app.get(SharedRedis);
     await vi.waitFor(async () =>
-      expect(await redis.exists(`export:running:${key}`)).toBe(0),
+      expect(await redis.exists(`export:full:${id}`)).toBe(1),
     );
   }
 
-  /** Clears a project's full export limits, as the next day would. */
+  /**
+   * Clears a project's full export limits, as the next day would, after its
+   * last full export completed.
+   */
   async function nextDay(id = projectId) {
-    await exportFinished(`project:${id}`);
+    await completionRecorded(id);
     await app
       .get(SharedRedis)
       .del(`export:full:${id}`, `export:full-starts:${id}`);
   }
 
-  /**
-   * The owner's export request. Once it is answered with 200 or 304, it
-   * also waits for the server to finish with it, as a client's next request
-   * would otherwise find the owner's export still running.
-   */
   function exportOf(slug: string, headers: Record<string, string> = {}) {
-    const test = request(app.getHttpServer())
+    return request(app.getHttpServer())
       .get(`/v1/projects/${slug}/export`)
       .set("Cookie", owner.cookie)
       .set(headers);
-    const then = test.then.bind(test);
-    test.then = (resolve, reject) =>
-      then(async (res) => {
-        if (res.status === 200 || res.status === 304) {
-          await exportFinished(`caller:${owner.userId}`);
-        }
-        return res;
-      }).then(resolve, reject);
-    return test;
   }
 
   /**
@@ -374,6 +362,28 @@ describe("Project export (integration)", () => {
       "If-None-Match": etag,
     }).expect(200);
     expect(changed.headers.etag).not.toBe(etag);
+  });
+
+  it("answers a conditional export with 200 once resized copies of an image are stored", async () => {
+    const first = await exportOf("yavin-world").expect(200);
+    // As the variant backfill stores a copy, without a history entry.
+    await prisma.imageVariant.create({
+      data: {
+        imageId,
+        width: 160,
+        storageKey: `variants/${imageId}/w160.webp`,
+        byteSize: 42,
+      },
+    });
+    await nextDay();
+
+    const again = await exportOf("yavin-world", {
+      "If-None-Match": first.headers.etag as string,
+    }).expect(200);
+
+    expect(
+      again.body.images[0].files.map((f: { variant: string }) => f.variant),
+    ).toEqual(["original", "w160"]);
   });
 
   it("answers a conditional full export with 200 after a change that committed late", async () => {
@@ -928,47 +938,64 @@ describe("Project export (integration)", () => {
       }
     });
 
-    it("renews the cursor with a 304, so a world that does not change never needs a full export", async () => {
+    it("answers the documented backup loop with 304 and a renewed cursor while nothing changes, then 200 with the change", async () => {
       const full = await exportOf("yavin-world").expect(200);
-      vi.useFakeTimers({
-        now: Date.now() + 6 * 24 * 60 * 60_000,
-        toFake: ["Date"],
-      });
+      const etag = full.headers.etag as string;
+
+      const first = await exportOf("yavin-world", { "If-None-Match": etag })
+        .query({ since: full.body.cursor })
+        .expect(304);
+      const firstCursor = first.headers["loreum-export-cursor"] as string;
+      const second = await exportOf("yavin-world", { "If-None-Match": etag })
+        .query({ since: firstCursor })
+        .expect(304);
+      const secondCursor = second.headers["loreum-export-cursor"] as string;
+      const han = (
+        await send("post", entities, {
+          type: "CHARACTER",
+          name: "Han Solo",
+        }).expect(201)
+      ).body;
+      const changed = await exportOf("yavin-world", { "If-None-Match": etag })
+        .query({ since: secondCursor })
+        .expect(200);
+
+      expect(first.headers.etag).toBe(etag);
+      expect(firstCursor).toEqual(expect.any(String));
+      expect(secondCursor).toEqual(expect.any(String));
+      expect(ids(changed.body.entities)).toEqual([han.id]);
+      expect(changed.headers.etag).not.toBe(etag);
+    });
+
+    it("keeps a backup of a world that does not change going past the cursor's one-week lifetime", async () => {
+      const full = await exportOf("yavin-world").expect(200);
+      const later = (days: number) =>
+        vi.useFakeTimers({
+          now: Date.now() + days * 24 * 60 * 60_000,
+          toFake: ["Date"],
+        });
       let renewed: string;
+      later(6);
       try {
         const unchanged = await exportOf("yavin-world", {
           "If-None-Match": full.headers.etag as string,
         })
           .query({ since: full.body.cursor })
-          .expect(200);
-        const again = await exportOf("yavin-world", {
-          "If-None-Match": unchanged.headers.etag as string,
-        })
-          .query({ since: full.body.cursor })
           .expect(304);
-        renewed = again.headers["loreum-export-cursor"] as string;
+        renewed = unchanged.headers["loreum-export-cursor"] as string;
       } finally {
         vi.useRealTimers();
       }
-      await send("post", entities, {
-        type: "CHARACTER",
-        name: "Han Solo",
-      }).expect(201);
-      vi.useFakeTimers({
-        now: Date.now() + 12 * 24 * 60 * 60_000,
-        toFake: ["Date"],
-      });
+      later(12);
       try {
-        const changes = await exportOf("yavin-world")
+        await exportOf("yavin-world", {
+          "If-None-Match": full.headers.etag as string,
+        })
           .query({ since: renewed })
-          .expect(200);
+          .expect(304);
         await exportOf("yavin-world")
           .query({ since: full.body.cursor })
           .expect(410);
-
-        expect(
-          changes.body.entities.map((e: { name: string }) => e.name),
-        ).toEqual(["Han Solo"]);
       } finally {
         vi.useRealTimers();
       }
@@ -1094,7 +1121,14 @@ describe("Project export (integration)", () => {
      * A response whose client reads everything at once; `finish` decides
      * whether the last bytes go out when it ends.
      */
-    function keptUpResponse({ finish }: { finish: boolean }) {
+    function keptUpResponse({
+      finish,
+      onEnd,
+    }: {
+      finish: boolean;
+      /** Runs as the response ends: what a client does once it has it all. */
+      onEnd?: () => void;
+    }) {
       const res = Object.assign(stalledResponse(), {
         ended: false,
         write: () => {
@@ -1103,6 +1137,7 @@ describe("Project export (integration)", () => {
         },
         end: () => {
           res.ended = true;
+          onEnd?.();
           if (finish) {
             res.writableFinished = true;
             res.emit("finish");
@@ -1202,11 +1237,110 @@ describe("Project export (integration)", () => {
       );
       expect(refused.headers["retry-after"]).toBe("30");
     });
+
+    it("lets the caller start another export as soon as it has the whole body of one", async () => {
+      const other = await createProject(owner, "Hoth World");
+      const service = app.get(ProjectExportService);
+      let next!: Promise<unknown>;
+      const res = keptUpResponse({
+        finish: true,
+        onEnd: () => {
+          next = service
+            .write(
+              other.id,
+              { caller: "caller-1" },
+              keptUpResponse({ finish: true }) as unknown as Response,
+            )
+            .then(
+              () => "exported",
+              (error: Error) => error.message,
+            );
+        },
+      });
+
+      await service.write(
+        projectId,
+        { caller: "caller-1" },
+        res as unknown as Response,
+      );
+
+      expect(await next).toBe("exported");
+    });
+
+    it("frees the caller and the project when Redis took the lease but its answer timed out", async () => {
+      const redis = app.get(SharedRedis);
+      const original = redis.eval.bind(redis) as (
+        ...args: unknown[]
+      ) => Promise<unknown>;
+      vi.spyOn(redis, "eval").mockImplementationOnce(
+        async (...args: unknown[]) => {
+          await original(...args);
+          throw new Error("Command timed out");
+        },
+      );
+      vi.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+
+      // Conditional, so taking the lease is the export's first Redis call.
+      await exportOf("yavin-world", { "If-None-Match": '"stale"' }).expect(200);
+
+      expect(
+        await redis.exists(
+          `export:running:caller:${owner.userId}`,
+          `export:running:project:${projectId}`,
+        ),
+      ).toBe(0);
+    });
+
+    it("still runs one export per caller at a time while Redis is down", async () => {
+      const redis = app.get(SharedRedis);
+      vi.spyOn(redis, "ready", "get").mockReturnValue(false);
+      const other = await createProject(owner, "Hoth World");
+      const first = startStalled(other.id, owner.userId);
+      try {
+        await vi.waitFor(() => expect(first.res.headersSent).toBe(true));
+
+        const refused = await exportOf("yavin-world").expect(429);
+
+        expect(refused.body.message).toBe(
+          "One of your exports is still running. Wait for it to finish, then try again.",
+        );
+      } finally {
+        first.res.destroy();
+        await first.done;
+        vi.restoreAllMocks();
+      }
+    });
+
+    it("releases only its own lease, never one another export holds", async () => {
+      const redis = app.get(SharedRedis);
+      const keys = [
+        `export:running:caller:${owner.userId}`,
+        `export:running:project:${projectId}`,
+      ];
+      for (const key of keys) {
+        await redis.set(key, "another-export", "PX", 60_000);
+      }
+      const service = app.get(ProjectExportService) as unknown as {
+        releaseLease(
+          projectId: string,
+          caller: string,
+          token: string,
+        ): Promise<void>;
+      };
+
+      await service.releaseLease(projectId, owner.userId, "this-export");
+
+      expect(await redis.mget(...keys)).toEqual([
+        "another-export",
+        "another-export",
+      ]);
+    });
   });
 
   describe("full export limits", () => {
     it("refuses a second full export of a project the same day once one completed, saying when the next is allowed", async () => {
       await exportOf("yavin-world").expect(200);
+      await completionRecorded();
 
       const refused = await exportOf("yavin-world").expect(429);
 

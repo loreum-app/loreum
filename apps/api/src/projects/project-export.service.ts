@@ -26,9 +26,10 @@ export const EXPORT_VERSION = 1;
 
 /** Exports one API process streams at once; more get 503. */
 export const MAX_CONCURRENT_EXPORTS = 2;
-// A caller, or a project, has one export running at a time across every API
-// process, so one caller cannot take every slot. Each running export holds a
-// Redis lease per caller and per project.
+// A caller, or a project, has one export running at a time, so one caller
+// cannot take every slot. Each process keeps its own running exports, and
+// each running export also holds a Redis lease per caller and per project so
+// other processes see it.
 
 // Rows read per query while streaming.
 const ROW_BATCH = 500;
@@ -392,8 +393,10 @@ class ExportStopped extends Error {
 @Injectable()
 export class ProjectExportService {
   private readonly logger = new Logger("ProjectExport");
-  /** Exports this process is streaming. */
+  /** Exports this process is streaming, and their callers and projects. */
   private running = 0;
+  private readonly callers = new Set<string>();
+  private readonly projects = new Set<string>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -430,6 +433,9 @@ export class ProjectExportService {
     if (since === null && !options.ifNoneMatch) {
       await this.checkFullExportLimits(projectId, res, { countStart: false });
     }
+    if (this.callers.has(options.caller) || this.projects.has(projectId)) {
+      throw stillRunning(res, this.callers.has(options.caller));
+    }
     if (this.running >= MAX_CONCURRENT_EXPORTS) {
       res.setHeader("Retry-After", "30");
       throw new ServiceUnavailableException(
@@ -437,38 +443,22 @@ export class ProjectExportService {
       );
     }
     this.running += 1;
+    this.callers.add(options.caller);
+    this.projects.add(projectId);
     const limitMs = options.deadlineMs ?? EXPORT_TIMEOUT_MS;
-    let lease: string | null = null;
+    const lease = randomUUID();
+    let outcome: "not-modified" | "sent" | undefined;
+    let failure: { error: unknown } | null = null;
     try {
-      lease = await this.takeLease(
+      await this.takeLease(
         projectId,
         options.caller,
+        lease,
         limitMs + LEASE_MARGIN_MS,
         res,
       );
-      await this.streamExport(projectId, since, options, res, limitMs);
-    } finally {
-      this.running -= 1;
-      if (lease) await this.releaseLease(projectId, options.caller, lease);
-    }
-  }
-
-  /**
-   * Runs the export in its snapshot transaction, and counts a full export
-   * against the day's allowance once its whole body has been sent. An export
-   * that fails or stops before then only counts as a start.
-   */
-  private async streamExport(
-    projectId: string,
-    since: bigint | null,
-    options: { ifNoneMatch?: string; since?: string },
-    res: Response,
-    limitMs: number,
-  ) {
-    const deadline = Date.now() + limitMs;
-    res.setTimeout(EXPORT_IDLE_MS, () => res.destroy());
-    let outcome: "not-modified" | "sent";
-    try {
+      const deadline = Date.now() + limitMs;
+      res.setTimeout(EXPORT_IDLE_MS, () => res.destroy());
       outcome = await this.prisma.$transaction(
         (tx) =>
           this.writeFromSnapshot(tx, projectId, since, options, res, deadline),
@@ -479,28 +469,48 @@ export class ProjectExportService {
         },
       );
     } catch (error) {
-      if (!res.headersSent) throw error;
-      // The status line is gone; ending the connection early is the only way
-      // left to tell the client the body is incomplete.
-      if (error instanceof ExportStopped) {
-        if (error.reason === "deadline") {
-          this.logger.warn(
-            `Export of project ${projectId} stopped at its time limit`,
-          );
-        }
-      } else {
-        this.logger.error(
-          `Export of project ${projectId} failed mid-stream: ${(error as Error).message}`,
-        );
-      }
-      res.destroy();
-      return;
+      failure = { error };
+    } finally {
+      // Freed before the response ends, so a client that has the whole body
+      // and starts its next export at once never finds this one running.
+      this.running -= 1;
+      this.callers.delete(options.caller);
+      this.projects.delete(projectId);
+      // Also after a take whose answer was lost: Redis may have taken it.
+      await this.releaseLease(projectId, options.caller, lease);
     }
+    if (failure) return this.endFailed(projectId, res, failure.error);
+    res.end();
+    // A full export counts against the day's allowance once its whole body
+    // has gone out; one that stops before then only counts as a start.
     if (since === null && outcome === "sent" && (await sentInFull(res))) {
       await this.recordCompletedFullExport(projectId);
     }
   }
 
+  /** Answers an export that failed: an error, or a cut-off body. */
+  private endFailed(projectId: string, res: Response, error: unknown) {
+    if (!res.headersSent) throw error;
+    // The status line is gone; ending the connection early is the only way
+    // left to tell the client the body is incomplete.
+    if (error instanceof ExportStopped) {
+      if (error.reason === "deadline") {
+        this.logger.warn(
+          `Export of project ${projectId} stopped at its time limit`,
+        );
+      }
+    } else {
+      this.logger.error(
+        `Export of project ${projectId} failed mid-stream: ${(error as Error).message}`,
+      );
+    }
+    res.destroy();
+  }
+
+  /**
+   * Writes the export from one snapshot, all but ending the response: the
+   * caller ends it once the export no longer counts as running.
+   */
   private async writeFromSnapshot(
     tx: Tx,
     projectId: string,
@@ -522,7 +532,7 @@ export class ProjectExportService {
     const cursor = BigInt(snapshot!.xmin);
     const exportedAt = new Date();
     if (since !== null) await this.assertHistoryReaches(tx, projectId, since);
-    const etag = await this.etag(tx, projectId, since);
+    const etag = await this.etag(tx, projectId);
     if (options.ifNoneMatch === etag) {
       res.setHeader("ETag", etag);
       res.setHeader("Cache-Control", "private, no-cache");
@@ -530,7 +540,7 @@ export class ProjectExportService {
       // as good as the one it holds, and renewing it keeps a world that does
       // not change from running past the cursor's lifetime.
       res.setHeader(CURSOR_HEADER, this.issueCursor(projectId, cursor));
-      res.status(304).end();
+      res.status(304);
       return "not-modified";
     }
 
@@ -581,7 +591,6 @@ export class ProjectExportService {
     await this.writeImages(tx, projectId, out);
     if (changed) await out.write(`,"deleted":${JSON.stringify(deleted)}`);
     await out.write("}");
-    res.end();
     return "sent";
   }
 
@@ -907,21 +916,21 @@ export class ProjectExportService {
   }
 
   /**
-   * Takes the caller's and the project's export lease, or refuses with 429
-   * while another export holds either, in this process or another. Returns
-   * the lease's token, or null while Redis cannot answer: the export then
-   * runs, as rate limits do.
+   * Takes the caller's and the project's export lease under `token`, or
+   * refuses with 429 while an export in another process holds either. While
+   * Redis cannot answer, the export runs with only this process's guard, as
+   * rate limits do.
    */
   private async takeLease(
     projectId: string,
     caller: string,
+    token: string,
     ttlMs: number,
     res: Response,
-  ): Promise<string | null> {
-    const token = randomUUID();
+  ): Promise<void> {
     let held: number;
     try {
-      if (!this.redis.ready) return null;
+      if (!this.redis.ready) return;
       held = (await this.redis.eval(
         TAKE_LEASE,
         2,
@@ -934,19 +943,15 @@ export class ProjectExportService {
       this.logger.warn(
         `Could not check for running exports, allowing it: ${(error as Error).message}`,
       );
-      return null;
+      return;
     }
-    if (held === 0) return token;
-    res.setHeader("Retry-After", "30");
-    throw new HttpException(
-      held === 1
-        ? "One of your exports is still running. Wait for it to finish, then try again."
-        : "An export of this project is still running. Wait for it to finish, then try again.",
-      HttpStatus.TOO_MANY_REQUESTS,
-    );
+    if (held !== 0) throw stillRunning(res, held === 1);
   }
 
-  /** Gives back a lease; compare-and-delete, so only its own. */
+  /**
+   * Gives back the lease taken under `token`; compare-and-delete, so never
+   * one another export holds.
+   */
   private async releaseLease(projectId: string, caller: string, token: string) {
     try {
       if (!this.redis.ready) return;
@@ -1040,32 +1045,29 @@ export class ProjectExportService {
   }
 
   /**
-   * Changes whenever the export's content would: a write recorded in history
-   * changes the set of entries this snapshot sees, and the counts and
-   * last-update times catch writes that history does not record, such as
-   * image uploads. The set is digested whole, not by its newest entry, so a
-   * write whose transaction commits late, with an older entry, changes it
-   * too. An incremental export digests the entries it reads changes from.
+   * A fingerprint of the project as this snapshot sees it, the same for a
+   * full and an incremental request, so a client that has applied its last
+   * export can send that export's ETag with its new cursor. A write recorded
+   * in history changes the set of entries the snapshot sees, and the counts
+   * and last-update times catch writes that history does not record, such
+   * as image uploads and stored resized copies. The set is digested whole,
+   * not by its newest entry, so a write whose transaction commits late, with
+   * an older entry, changes it too. Retention pruning also changes it, which
+   * costs at most an unneeded 200.
    */
-  private async etag(
-    tx: Tx,
-    projectId: string,
-    since: bigint | null,
-  ): Promise<string> {
+  private async etag(tx: Tx, projectId: string): Promise<string> {
     const inProject = { projectId };
     const [history] = await tx.$queryRaw<{ entries: number; digest: string }[]>`
       SELECT count(*)::int AS entries,
              coalesce(bit_xor(hashtextextended(id, 0)), 0)::text AS digest
         FROM ledger_entries
-       WHERE "projectId" = ${projectId}
-         ${since === null ? Prisma.empty : Prisma.sql`AND "xactId" >= ${since}`}`;
+       WHERE "projectId" = ${projectId}`;
     const project = await tx.project.findUniqueOrThrow({
       where: { id: projectId },
       select: { updatedAt: true, styleGuide: { select: { updatedAt: true } } },
     });
     const fingerprint = {
       version: EXPORT_VERSION,
-      since: since?.toString() ?? null,
       history,
       project,
       entities: await tx.entity.aggregate({
@@ -1140,6 +1142,10 @@ export class ProjectExportService {
         where: inProject,
         _count: true,
         _max: { createdAt: true },
+      }),
+      // The variant backfill stores copies without touching their image.
+      imageVariants: await tx.imageVariant.count({
+        where: { image: inProject },
       }),
     };
     const hash = createHash("sha256").update(JSON.stringify(fingerprint));
@@ -1257,6 +1263,16 @@ function fullExportStartsKey(projectId: string): string {
 
 function fullExportKey(projectId: string): string {
   return `export:full:${projectId}`;
+}
+
+function stillRunning(res: Response, byCaller: boolean): HttpException {
+  res.setHeader("Retry-After", "30");
+  return new HttpException(
+    byCaller
+      ? "One of your exports is still running. Wait for it to finish, then try again."
+      : "An export of this project is still running. Wait for it to finish, then try again.",
+    HttpStatus.TOO_MANY_REQUESTS,
+  );
 }
 
 function fullExportRefused(

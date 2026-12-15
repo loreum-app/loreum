@@ -260,9 +260,10 @@ export async function loadStoryCutoff(
   for (const [entityId, list] of namesByEntity) {
     const applied = nameAt(list, at);
     const row = list.find((n) => n.name === applied);
-    // Saving the cutoff gives every name a slug (fillLegacyNameSlugs). A
-    // name restored without one since has no address yet, so its slug form
-    // stands in: the link leads nowhere rather than to the later name.
+    // Names saved since names had slugs store one, and the name-slug
+    // backfill gives older names theirs (fillLegacyNameSlugs). A name
+    // without one has no address yet, so its slug form stands in: the link
+    // leads nowhere rather than to the later name.
     if (row) {
       cutoff.asOf.set(entityId, {
         name: row.name,

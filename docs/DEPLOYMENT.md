@@ -192,12 +192,14 @@ are manual.
      - `20261217000000_map_range` adds nullable `mapRangeStart` and
        `mapRangeEnd` columns to `projects` for the relationship map's
        default range.
-  5. Build, then restart both apps.
-  6. Required: run `pnpm --filter api db:backfill-name-slugs --apply`. Until
-     it runs, addresses made from other names saved before this release
-     return 404. Run it before anyone exports a project: it writes no history
-     entries, so an incremental export from an earlier cursor would not
-     include the addresses it stores.
+  5. Build, then stop both apps.
+  6. Required: run `pnpm --filter api db:backfill-name-slugs --apply`, then
+     start both apps. Until it runs, addresses made from other names saved
+     before this release return 404. It runs before the new apps start
+     because it writes no history entries, so an incremental export from a
+     cursor issued before it ran would not include the addresses it stores;
+     with the old apps stopped, no name is saved without an address after it
+     runs.
   7. In Cloudflare, add the cache rule for public images described in
      "Cloudflare edge caching of images".
   8. Required: run the SVG emblem upload check from "Image resizing (sharp)"
