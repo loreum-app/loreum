@@ -101,6 +101,8 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
 const EXCLUDED_ROUTES: Record<string, string> = {
   "POST projects":
     "Creates a world. An MCP connection belongs to one existing world.",
+  "POST templates/:key/worlds":
+    "Creates a world from a template. An MCP connection belongs to one existing world; get_world_templates describes the templates.",
   "DELETE projects/:slug":
     "Deletes a whole world with its history; the owner does this in the web app.",
   "POST projects/:projectSlug/api-keys":
