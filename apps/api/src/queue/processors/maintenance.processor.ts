@@ -6,6 +6,7 @@ import { ImageSweepService } from "../../images/image-sweep.service";
 import { AuditLedgerService } from "../../audit/audit-ledger.service";
 import { OutboundMail } from "../../mail/outbound-mail";
 import { OperatorRecipients } from "../../observability/operator-recipients";
+import { PlanLimitsService } from "../../billing/plan-limits.service";
 import {
   EdgeCachePurger,
   PurgeImageCache,
@@ -30,6 +31,7 @@ export class MaintenanceProcessor extends WorkerHost {
     private edgeCache: EdgeCachePurger,
     private oauthClients: OAuthClientsService,
     private alertRecipients: OperatorRecipients,
+    private planLimits: PlanLimitsService,
   ) {
     super();
   }
@@ -71,6 +73,14 @@ export class MaintenanceProcessor extends WorkerHost {
         case "oauth-client-prune": {
           const pruned = await this.oauthClients.pruneUnusedDynamicClients();
           this.logger.log(`Deleted ${pruned} unused OAuth clients`);
+          break;
+        }
+
+        case "plan-limits": {
+          const accounts = await this.planLimits.reconcileAll();
+          if (accounts) {
+            this.logger.log(`Checked plan limits of ${accounts} accounts`);
+          }
           break;
         }
 

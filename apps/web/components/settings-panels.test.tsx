@@ -40,6 +40,8 @@ const REACH: Project = {
   creditKind: "CUSTOM",
   creditName: "Ash",
   creditUrl: null,
+  grandfathered: false,
+  readOnlySince: null,
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
 };

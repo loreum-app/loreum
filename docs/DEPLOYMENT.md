@@ -58,7 +58,15 @@ CSRF_SECRET=
 # MCP / OAuth: the exact public origins clients use (HTTPS in production)
 PUBLIC_API_URL=https://api.loreum.app
 WEB_URL=https://loreum.app
+# Plans and Stripe; see "Billing with Stripe" below. The six STRIPE_*
+# settings are all or nothing, and BILLING_ENABLED=true needs them.
 BILLING_ENABLED=false
+STRIPE_SECRET_KEY=
+STRIPE_WEBHOOK_SECRET=
+STRIPE_PRICE_PRO_MONTHLY=
+STRIPE_PRICE_PRO_YEARLY=
+STRIPE_PRICE_STORAGE_ADDON=
+STRIPE_PRICE_STORAGE_ADDON_YEARLY=
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GOOGLE_CALLBACK_URL=https://api.loreum.app/v1/auth/google/callback
@@ -288,14 +296,25 @@ note and needs a maintenance window.
      `ALERT_EMAIL_TO` is no longer required with `SMTP_HOST`; keep it until
      step 5. Optionally set `SENTRY_DSN` in `api.env` and
      `NEXT_PUBLIC_SENTRY_DSN` in `web.env` (read at build time), and the
-     Discord or LinkedIn sign-in variables (see "Sign-in providers").
+     Discord or LinkedIn sign-in variables (see "Sign-in providers"). Leave
+     `BILLING_ENABLED` off.
   3. Continue "Moving to blue/green" from step 4. The deploy installs the
-     new packages (`@sentry/node` in the API, `@sentry/nextjs` in the web
-     app) and applies `20261221000000_removed_sign_in_methods`, which adds a
-     table, and `20261222000000_operator_alert_settings`, which adds two
-     columns to `users` with constant defaults and rewrites nothing. The
-     API's queue workers now run only in the live slot, and
+     new packages (`@sentry/node` and `stripe` in the API, `@sentry/nextjs`
+     in the web app) and applies these migrations:
+     - `20261220000000_billing` marks every existing world as
+       grandfathered: it never counts toward a plan's world limit. Worlds
+       created while `BILLING_ENABLED` is off are grandfathered too, so
+       turning billing on is the moment the limit starts.
+     - `20261220000100_subscription_customer_index` builds a unique index
+       on `subscriptions` concurrently; if it fails, follow the note in its
+       migration file.
+     - `20261221000000_removed_sign_in_methods` adds a table.
+     - `20261222000000_operator_alert_settings` adds two columns to `users`
+       with constant defaults and rewrites nothing.
+
+     The API's queue workers now run only in the live slot, and
      `GET /v1/health` adds `queueWorkers`.
+
   4. After the cutover, session tokens stop working 60 seconds after they
      are rotated, and using one later ends its session. A browser holding a
      current cookie is unaffected; one whose last rotation response never
@@ -306,6 +325,8 @@ note and needs a maintenance window.
      `ALERT_EMAIL_TO` from `api.env` and restart the live API
      (`pm2 restart loreum-api-blue --update-env`).
   6. Set up "Monitoring" and then "Backups".
+  7. Billing stays off until you set it up as "Billing with Stripe"
+     describes.
 - **0.11.1:** No migrations and no maintenance window. Wiki pages are now
   rendered for each request from cached API data, so the first page views
   after the restart are slower while the cache fills. While the API is
@@ -1208,6 +1229,69 @@ On a new server, add `--env-dir <new directory>` to recover the env files.
 Start the live slot's API, and drop the renamed database once the restored
 one is confirmed. This path runs the dump's SQL as the Compose superuser,
 which is why it takes only a signed backup named on purpose.
+
+## Billing with Stripe
+
+Billing is off until `BILLING_ENABLED=true`. Before that, every account has
+every feature and Free's image storage, and no billing endpoint works. Set up
+Stripe in test mode first, then repeat in live mode with live keys.
+
+1. **Products and prices.** Create a product "Loreum Pro" with two recurring
+   prices in USD, $8 a month and $80 a year, and a product "Extra storage"
+   with two recurring prices billed per unit (one unit is one 10 GB block),
+   $2 a month and $20 a year. A subscription's items must share one billing
+   interval, so each Pro interval has its own add-on price. Set every
+   price's tax behavior to **exclusive**. Put the price ids in
+   `STRIPE_PRICE_PRO_MONTHLY`, `STRIPE_PRICE_PRO_YEARLY`,
+   `STRIPE_PRICE_STORAGE_ADDON` (monthly; the name predates the yearly
+   price), and `STRIPE_PRICE_STORAGE_ADDON_YEARLY`. Team is not sold yet.
+2. **Stripe Tax.** Turn on Stripe Tax, set the origin address and the
+   products' tax code (software as a service), and add a registration for
+   each place Loreum must collect tax. Checkout collects a billing address
+   and adds tax where a registration applies.
+3. **Customer portal** (Settings > Billing > Customer portal). Allow
+   updating payment methods and viewing invoices. Allow cancelling
+   subscriptions **at the end of the billing period**. Leave **switching
+   plans off**, and set the default return URL to
+   `https://loreum.app/account`. Owners switch between monthly and yearly
+   and change storage blocks on the account page: Loreum moves the add-on
+   to the new interval's price in the same update, which the portal can't
+   do, and the portal can't add an item to a subscription.
+4. **Failed payments** (Settings > Billing > Subscriptions and emails). Turn
+   on Stripe's emails for failed payments, set the retry schedule, and
+   choose to cancel the subscription when retries run out. A past-due
+   account keeps Pro during the retries.
+5. **Webhook.** Add an endpoint at `https://api.loreum.app/v1/billing/webhook`
+   on API version `2026-11-18.endive` (the version the API's SDK uses; see
+   `STRIPE_API_VERSION`), listening for `checkout.session.completed`,
+   `customer.subscription.created`, `customer.subscription.updated`,
+   `customer.subscription.deleted`, `invoice.paid`, and
+   `invoice.payment_failed`. Put its signing secret in
+   `STRIPE_WEBHOOK_SECRET`.
+6. **Keys.** Put the secret key (or a restricted key with write access to
+   Customers, Checkout Sessions, Customer portal, and Subscriptions) in
+   `STRIPE_SECRET_KEY`. The API refuses webhook events whose mode differs
+   from the key's.
+7. Set `BILLING_ENABLED=true` and restart the live slot's API
+   (`pm2 restart loreum-api-<slot> --update-env`). Every world that exists
+   at that moment stays editable on every plan.
+
+To test locally, install the Stripe CLI and forward events to the API; the
+command prints the `whsec_` secret to use as `STRIPE_WEBHOOK_SECRET`:
+
+```bash
+stripe listen --forward-to localhost:3021/v1/billing/webhook
+stripe trigger customer.subscription.updated
+```
+
+Checkout in test mode takes the card `4242 4242 4242 4242`; the card
+`4000 0000 0000 0341` attaches and then fails, which tests past-due accounts.
+
+When an account drops to a plan with fewer worlds than it has made since
+billing started, its owner is emailed and has 30 days to choose the world
+that stays editable. The hourly `plan-limits` maintenance job then makes the
+others read-only; nothing is deleted, and upgrading or deleting worlds makes
+them editable again.
 
 ## Releasing
 

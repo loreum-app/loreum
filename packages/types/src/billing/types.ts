@@ -25,9 +25,37 @@ export interface ImageStorageUsage {
   source: "override" | "plan";
 }
 
+export type SubscriptionStatus = "ACTIVE" | "PAST_DUE" | "CANCELED";
+
+/** A paid plan bought through Stripe. */
+export interface PaidSubscription {
+  /** PAST_DUE keeps the plan while Stripe retries a failed payment. */
+  status: SubscriptionStatus;
+  billingInterval: "month" | "year" | null;
+  /** When the plan renews, or ends when cancelAtPeriodEnd is set. ISO date. */
+  currentPeriodEnd: string | null;
+  cancelAtPeriodEnd: boolean;
+  /** Storage add-on blocks bought, each PlanLimits.addonBlockBytes. */
+  addonBlocks: number;
+}
+
+/** An account with more worlds than its plan allows (see the API's PlanLimitsService). */
+export interface OverLimitNotice {
+  /** When the owner was told. ISO date. */
+  since: string;
+  /** When the worlds past the limit become read-only, or became so. ISO date. */
+  readOnlyAfter: string;
+  /** Worlds created after billing started that the plan allows. */
+  maxProjects: number;
+  /** The world the owner chose to keep editing, if any. */
+  keptProjectId: string | null;
+  /** Worlds the limit applies to, most recently changed first. Grandfathered worlds are left out. */
+  worlds: { id: string; name: string; slug: string; readOnly: boolean }[];
+}
+
 /** Response of GET /billing/me. */
 export interface BillingSummary {
-  /** False until a payment provider is wired up; every account is then ungated. */
+  /** False while billing is off; every account is then ungated. */
   billingEnabled: boolean;
   /** The plan the user is subscribed to (FREE when there is no subscription). */
   plan: Plan;
@@ -43,4 +71,16 @@ export interface BillingSummary {
    * allowance unless an admin has set an override.
    */
   imageStorage: ImageStorageUsage;
+  /** The paid plan the account is on, or null on Free. */
+  subscription: PaidSubscription | null;
+  /** Whether the account has a Stripe customer, so the billing portal can open. */
+  canManageBilling: boolean;
+  /** Set while the account has more worlds than its plan allows. */
+  overLimit: OverLimitNotice | null;
+}
+
+/** Response of GET /billing/availability. */
+export interface BillingAvailability {
+  /** Whether plans can be bought on this server. */
+  checkout: boolean;
 }

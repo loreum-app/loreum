@@ -5,13 +5,10 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import type {
   BillingSummary,
-  ImageStorageUsage,
   MyProfile,
-  Plan,
   Project,
   Session,
 } from "@loreum/types";
-import { formatBytes } from "@/lib/images";
 import { Avatar, AvatarFallback, AvatarImage } from "@loreum/ui/avatar";
 import { Button } from "@loreum/ui/button";
 import { Laptop, LogOut } from "lucide-react";
@@ -23,12 +20,7 @@ import { PublicProfilePanel } from "@/components/public-profile-panel";
 import { SignInMethodsPanel } from "@/components/sign-in-methods-panel";
 import { OperatorAlertsPanel } from "@/components/operator-alerts-panel";
 import { CREDIT_LABELS } from "@/lib/profile";
-
-const PLAN_NAMES: Record<Plan, string> = {
-  FREE: "Free",
-  PRO: "Pro",
-  TEAM: "Team",
-};
+import { BillingPanel } from "@/components/billing/billing-panel";
 
 function describeDevice(userAgent: string | null): string {
   if (!userAgent) return "Unknown device";
@@ -74,6 +66,14 @@ export default function AccountPage() {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [signingOutOthers, setSigningOutOthers] = useState(false);
+  // Stripe Checkout sends the owner back here with ?checkout=success.
+  // The page renders "Loading..." until the session is known, so reading
+  // the address on the first render can't differ from the server's HTML.
+  const [checkoutReturned] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("checkout") === "success",
+  );
 
   useEffect(() => {
     if (!authLoading && !user)
@@ -182,27 +182,11 @@ export default function AccountPage() {
             <SignInMethodsPanel onRemoved={() => void loadSessions()} />
           </Suspense>
 
-          <SignalPanel label="Plan">
-            <div className="p-6">
-              {billing ? (
-                <>
-                  <p className="font-display text-2xl font-semibold tracking-[-0.03em]">
-                    {PLAN_NAMES[billing.plan]}
-                  </p>
-                  <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                    {billing.billingEnabled
-                      ? billing.limits.maxProjects === null
-                        ? "Unlimited projects."
-                        : `Up to ${billing.limits.maxProjects} ${billing.limits.maxProjects === 1 ? "project" : "projects"}.`
-                      : "Loreum is in early access, so every feature is open to you. Image storage is the one limit that applies: every account gets the Free allowance for now."}
-                  </p>
-                  <ImageStorageMeter usage={billing.imageStorage} />
-                </>
-              ) : (
-                <p className="text-sm text-muted-foreground">Loading...</p>
-              )}
-            </div>
-          </SignalPanel>
+          <BillingPanel
+            billing={billing}
+            onChange={setBilling}
+            checkoutReturned={checkoutReturned}
+          />
 
           {user.roles.includes("ADMIN") && <OperatorAlertsPanel />}
         </div>
@@ -305,40 +289,6 @@ export default function AccountPage() {
           </SignalPanel>
         </div>
       </div>
-    </div>
-  );
-}
-
-/** Uploaded image storage: every image in projects this account owns. */
-function ImageStorageMeter({ usage }: { usage: ImageStorageUsage }) {
-  const share =
-    usage.limitBytes > 0 ? Math.min(1, usage.usedBytes / usage.limitBytes) : 1;
-  const summary = `${formatBytes(usage.usedBytes)} of ${formatBytes(usage.limitBytes)} used`;
-  return (
-    <div className="mt-5 border-t pt-4">
-      <div className="flex items-baseline justify-between gap-3 text-sm">
-        <span className="font-medium">Image storage</span>
-        <span className="text-muted-foreground">{summary}</span>
-      </div>
-      <div
-        role="meter"
-        aria-label="Image storage"
-        aria-valuemin={0}
-        aria-valuemax={usage.limitBytes}
-        aria-valuenow={usage.usedBytes}
-        aria-valuetext={summary}
-        className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"
-      >
-        <div
-          className="h-full rounded-full bg-signal"
-          style={{ width: `${share * 100}%` }}
-        />
-      </div>
-      {usage.source === "override" && (
-        <p className="mt-2 text-xs text-muted-foreground">
-          Your storage limit was set for your account by the Loreum team.
-        </p>
-      )}
     </div>
   );
 }

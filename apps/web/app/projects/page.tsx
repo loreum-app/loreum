@@ -10,6 +10,7 @@ import type { BillingSummary, Project } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@loreum/ui/card";
 import { CreateProjectDialog } from "@/components/dialogs/create-project-dialog";
+import { OverLimitBanner } from "@/components/billing/plan-limit-banners";
 import { Plus, FolderOpen, TriangleAlert } from "lucide-react";
 
 export default function ProjectsPage() {
@@ -89,20 +90,23 @@ export default function ProjectsPage() {
           <TriangleAlert className="mt-0.5 h-5 w-5 shrink-0 text-destructive" />
           <div className="space-y-2">
             <p>
-              <span className="font-semibold text-destructive">Warning:</span>{" "}
-              early access. You can currently create multiple private projects
-              on the Free plan. That is temporary.
+              <span className="font-semibold text-destructive">Note:</span>{" "}
+              early access. You can create as many projects as you like on the
+              Free plan until billing starts, and they stay editable on every
+              plan after that.
             </p>
             <p className="font-medium">
-              Free will only include{" "}
+              Once billing starts, Free includes{" "}
               {pendingFreeLimit === 1
-                ? "1 project"
-                : `${pendingFreeLimit} projects`}
-              , so keep that in mind when building your worlds.
+                ? "1 new project"
+                : `${pendingFreeLimit} new projects`}
+              .
             </p>
           </div>
         </div>
       )}
+
+      {billing?.overLimit && <OverLimitBanner notice={billing.overLimit} />}
 
       {projects.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-16">

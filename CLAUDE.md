@@ -23,6 +23,7 @@ The monorepo holds `apps/api` (NestJS, Prisma on Postgres, BullMQ on Redis, imag
 - **MCP server:** `mcp/`, with one write tool per kind of record in `mcp/tools/`. When a record gains a field, update its MCP tool in the same change.
 - **Public wiki:** `projects/public-wiki.service.ts` decides what the public wiki shows, and `projects/story-cutoff.ts` leaves out what a world's story cutoff hides. `wiki-revalidation/` refreshes cached wiki pages after a change. `galaxy/` serves the relationship map.
 - **Backups:** `projects/project-export.service.ts` exports a whole project, or what changed since an earlier export.
+- **Plans and billing:** `billing/`. `entitlements.service.ts` holds each plan's limits and checks that a world is writable; `billing.service.ts` runs Stripe checkout, the portal, add-ons, and the webhook; `plan-limits.service.ts` moves an account over its world limit through the notice to read-only worlds.
 - **Sign-in and access:** `auth/` for accounts and sessions, `api-keys/` for API keys, and `oauth/` for the authorization server that MCP clients use.
 
 ### Web (`apps/web`)

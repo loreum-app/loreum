@@ -1,6 +1,50 @@
-import { describe, expect, it } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import PricingPage from "./page";
+
+const push = vi.fn();
+const replace = vi.fn();
+let searchParams = new URLSearchParams();
+let user: { id: string } | null = null;
+let checkoutAvailable = false;
+const apiCalls: [string, RequestInit | undefined][] = [];
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push, replace }),
+  useSearchParams: () => searchParams,
+}));
+
+vi.mock("@/lib/auth-context", () => ({
+  useAuth: () => ({ user, loading: false }),
+}));
+
+vi.mock("@/lib/api", () => ({
+  ApiError: class ApiError extends Error {},
+  api: async (path: string, options?: RequestInit) => {
+    apiCalls.push([path, options]);
+    if (path === "/billing/availability")
+      return { checkout: checkoutAvailable };
+    if (path === "/billing/checkout") {
+      return { url: "https://checkout.stripe.com/c/pay/cs_test_1" };
+    }
+    throw new Error(`unexpected ${path}`);
+  },
+}));
+
+beforeEach(() => {
+  push.mockReset();
+  replace.mockReset();
+  searchParams = new URLSearchParams();
+  user = null;
+  checkoutAvailable = false;
+  apiCalls.length = 0;
+});
 
 /** The text of a plan's card above its description: price and yearly price. */
 function cardPrices(plan: string): string {
@@ -57,8 +101,8 @@ describe("Pricing page", () => {
     ).toEqual([
       "Storage add-ons",
       "Not included",
-      "$2/month per 10 GB",
-      "$2/month per 10 GB",
+      "$2/month or $20/year per 10 GB",
+      "$2/month or $20/year per 10 GB",
     ]);
   });
 
@@ -72,11 +116,57 @@ describe("Pricing page", () => {
     );
   });
 
-  it("offers no way to buy a paid plan yet", () => {
+  it("shows Pro as coming soon while the server sells no plans, and Team as arriving with collaboration", async () => {
     render(<PricingPage />);
 
+    await waitFor(() =>
+      expect(apiCalls.map(([path]) => path)).toEqual(["/billing/availability"]),
+    );
     expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual(
       ["Get started free"],
     );
+    expect(screen.queryAllByRole("button")).toEqual([]);
+    expect(screen.getByText("Arrives with collaboration")).toHaveAttribute(
+      "aria-disabled",
+    );
+  });
+
+  it("sends a signed-out visitor to sign in, to come back to the chosen checkout", async () => {
+    checkoutAvailable = true;
+    render(<PricingPage />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Go Pro yearly" }),
+    );
+
+    expect(push).toHaveBeenCalledWith(
+      "/auth/signin?return_to=%2Fpricing%3Fcheckout%3Dyear",
+    );
+    expect(apiCalls.map(([path]) => path)).toEqual(["/billing/availability"]);
+  });
+
+  it("starts the chosen checkout when a visitor comes back signed in", async () => {
+    checkoutAvailable = true;
+    user = { id: "u1" };
+    searchParams = new URLSearchParams("checkout=month");
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+
+    render(<PricingPage />);
+
+    await waitFor(() =>
+      expect(assign).toHaveBeenCalledWith(
+        "https://checkout.stripe.com/c/pay/cs_test_1",
+      ),
+    );
+    expect(apiCalls).toEqual([
+      ["/billing/availability", undefined],
+      [
+        "/billing/checkout",
+        { method: "POST", body: JSON.stringify({ interval: "month" }) },
+      ],
+    ]);
+    expect(replace).toHaveBeenCalledWith("/pricing", { scroll: false });
+    vi.unstubAllGlobals();
   });
 });

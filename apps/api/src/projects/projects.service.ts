@@ -7,6 +7,7 @@ import {
 import { cutoffLabel, prepareCutoff } from "./story-cutoff";
 import { PrismaService } from "../prisma/prisma.service";
 import { EntitlementsService } from "../billing/entitlements.service";
+import { PlanLimitsService } from "../billing/plan-limits.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import { WikiRevalidationService } from "../wiki-revalidation/wiki-revalidation.service";
@@ -119,6 +120,7 @@ export class ProjectsService {
   constructor(
     private prisma: PrismaService,
     private entitlements: EntitlementsService,
+    private planLimits: PlanLimitsService,
     private auditLedger: AuditLedgerService,
     private images: ImagesService,
     private wikiRevalidation: WikiRevalidationService,
@@ -129,8 +131,9 @@ export class ProjectsService {
   async create(userId: string, dto: CreateProjectDto, audit?: AuditContext) {
     const { maxProjects } = await this.entitlements.limits(userId);
     if (maxProjects !== null) {
+      // Worlds made before billing started never count (see grandfathered).
       const count = await this.prisma.project.count({
-        where: { ownerId: userId },
+        where: { ownerId: userId, grandfathered: false },
       });
       if (count >= maxProjects) {
         throw new ForbiddenException(
@@ -150,6 +153,9 @@ export class ProjectsService {
           visibility: dto.visibility,
           theme: dto.theme,
           ownerId: userId,
+          // Billing has not started, so this world stays outside plan
+          // limits for good, like every world made before billing.
+          grandfathered: !this.entitlements.enabled,
         },
       });
 
@@ -306,9 +312,12 @@ export class ProjectsService {
 
     // A plain setting alone writes no history entry.
     if (Object.keys(plain).length > 0 && Object.keys(data).length === 0) {
-      const updated = await this.prisma.project.update({
-        where: { id: project.id },
-        data: plain,
+      const updated = await this.prisma.$transaction(async (tx) => {
+        await this.entitlements.assertProjectWritable(tx, project.id);
+        return tx.project.update({
+          where: { id: project.id },
+          data: plain,
+        });
       });
       refreshFormerWikiPages();
       return updated;
@@ -350,7 +359,8 @@ export class ProjectsService {
    * and their resized variants. Project deletion is not recorded in the
    * ledger and cannot be undone, so nothing can refer to those files
    * afterwards. The project's API keys and OAuth tokens are deleted with it
-   * and leave the set of live credentials.
+   * and leave the set of live credentials. A read-only world can be deleted
+   * too: that is one way back within a plan's world limit.
    */
   async delete(slug: string, userId: string) {
     const project = await this.findBySlug(slug, userId);
@@ -392,6 +402,9 @@ export class ProjectsService {
     this.events.emit(PURGE_IMAGE_CACHE_EVENT, {
       imageIds,
     } satisfies PurgeImageCache);
+    // Deleting a world can bring an account within its plan's world limit,
+    // which makes its read-only worlds editable again.
+    await this.planLimits.reconcile(userId);
   }
 
   async saveTimelineConfig(

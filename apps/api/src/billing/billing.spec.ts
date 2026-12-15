@@ -77,6 +77,9 @@ describe("Billing (integration)", () => {
         },
         // Storage is enforced with billing off: the Free allowance applies.
         imageStorage: { usedBytes: 0, limitBytes: 250 * MB, source: "plan" },
+        subscription: null,
+        canManageBilling: false,
+        overLimit: null,
       });
     });
 
@@ -98,6 +101,10 @@ describe("Billing (integration)", () => {
           limits: proLimits,
           planLimits: proLimits,
           imageStorage: { usedBytes: 0, limitBytes: 10 * GB, source: "plan" },
+          // Given by an admin, not bought through Stripe.
+          subscription: null,
+          canManageBilling: false,
+          overLimit: null,
         });
       } finally {
         delete process.env.BILLING_ENABLED;

@@ -37,6 +37,8 @@ const CREATED: Project = {
   creditKind: "NONE",
   creditName: null,
   creditUrl: null,
+  grandfathered: false,
+  readOnlySince: null,
   createdAt: "2026-09-16T00:00:00.000Z",
   updatedAt: "2026-09-16T00:00:00.000Z",
 };

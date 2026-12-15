@@ -4,11 +4,15 @@ import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
 import { MetricsService } from "../observability/metrics.service";
 
-export type OutboundEmailKind = "OPS_ALERT";
+/**
+ * OPS_ALERT goes to the operator; PLAN_LIMIT_NOTICE tells an account owner
+ * that their plan no longer covers all their worlds (PlanLimitsService).
+ */
+export type OutboundEmailKind = "OPS_ALERT" | "PLAN_LIMIT_NOTICE";
 
 export interface OutgoingMessage {
   kind: OutboundEmailKind;
-  /** The period a recurring email covers; at most one is sent per kind and period. Null for operator alerts. */
+  /** The period a recurring email covers, or the occasion of a one-off notice; at most one is sent per kind and period. Null for operator alerts. */
   periodKey: string | null;
   to: readonly string[];
   subject: string;

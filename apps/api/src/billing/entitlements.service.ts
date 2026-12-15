@@ -94,6 +94,9 @@ export function formatBytes(bytes: number): string {
   return `${Math.ceil(bytes / 1024)} KB`;
 }
 
+export const WORLD_READ_ONLY_MESSAGE =
+  "This world is read-only because your plan includes fewer worlds than you have. Upgrade to Pro, or choose this world as the one you keep editing on your account page.";
+
 /** The plan everyone is treated as while billing is disabled. */
 const UNGATED_PLAN: Plan = "TEAM";
 
@@ -101,9 +104,8 @@ const UNGATED_PLAN: Plan = "TEAM";
  * Plan gating. Dormant unless BILLING_ENABLED=true: with billing off every
  * user is treated as being on the top plan so no feature or limit applies,
  * except image storage, which is always enforced (see imageStorageLimit).
- * There is no payment provider yet; the Subscription row is the source of
- * truth for a user's plan and is meant to be written by a future Stripe (or
- * other) webhook handler.
+ * The Subscription row is the source of truth for a user's plan; the Stripe
+ * webhook writes it (see BillingService).
  */
 @Injectable()
 export class EntitlementsService {
@@ -147,6 +149,24 @@ export class EntitlementsService {
 
   async limits(userId: string): Promise<PlanLimits> {
     return PLAN_LIMITS[await this.getEffectivePlan(userId)];
+  }
+
+  /**
+   * Refuses a write to a world its owner's plan made read-only (see
+   * PlanLimitsService). Every write path calls it inside its transaction:
+   * the audit ledger for each record it captures or records, undo, plain
+   * project settings, and image uploads. Nothing is read-only while billing
+   * is off.
+   */
+  async assertProjectWritable(db: Tx, projectId: string): Promise<void> {
+    if (!this.enabled) return;
+    const project = await db.project.findUnique({
+      where: { id: projectId },
+      select: { readOnlySince: true },
+    });
+    if (project?.readOnlySince) {
+      throw new ForbiddenException(WORLD_READ_ONLY_MESSAGE);
+    }
   }
 
   /**
