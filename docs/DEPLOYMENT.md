@@ -56,7 +56,14 @@ CSRF_SECRET=
 # MCP / OAuth: the exact public origins clients use (HTTPS in production)
 PUBLIC_API_URL=https://api.loreum.app
 WEB_URL=https://loreum.app
+# Plans and Stripe; see "Billing with Stripe" below. The five STRIPE_*
+# settings are all or nothing, and BILLING_ENABLED=true needs them.
 BILLING_ENABLED=false
+STRIPE_SECRET_KEY=
+STRIPE_WEBHOOK_SECRET=
+STRIPE_PRICE_PRO_MONTHLY=
+STRIPE_PRICE_PRO_YEARLY=
+STRIPE_PRICE_STORAGE_ADDON=
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 DISCORD_CLIENT_ID=
@@ -200,6 +207,13 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
+- **0.12.0:** Two expand-only migrations, no maintenance window. The first
+  marks every existing world as grandfathered: it never counts toward a
+  plan's world limit. Worlds created while `BILLING_ENABLED` is off are
+  grandfathered too, so turning billing on is the moment the limit starts.
+  The second builds a unique index on `subscriptions` concurrently; if it
+  fails, follow the note in its migration file. Billing stays off until you
+  set it up as "Billing with Stripe" describes.
 - **0.11.1:** No migrations and no maintenance window. Wiki pages are now
   rendered for each request from cached API data, so the first page views
   after the restart are slower while the cache fills. While the API is
@@ -738,6 +752,65 @@ curl -sS -H "Authorization: Bearer $API_KEY" \
 ```
 
 The test image is not attached to anything, so it is deleted after a day.
+
+## Billing with Stripe
+
+Billing is off until `BILLING_ENABLED=true`. Before that, every account has
+every feature and Free's image storage, and no billing endpoint works. Set up
+Stripe in test mode first, then repeat in live mode with live keys.
+
+1. **Products and prices.** Create a product "Loreum Pro" with two recurring
+   prices in USD, $8 a month and $80 a year, and a product "Extra storage"
+   with one recurring price of $2 a month, billed per unit (one unit is one
+   10 GB block). Set every price's tax behavior to **exclusive**. Put the
+   price ids in `STRIPE_PRICE_PRO_MONTHLY`, `STRIPE_PRICE_PRO_YEARLY`, and
+   `STRIPE_PRICE_STORAGE_ADDON`. Team is not sold yet.
+2. **Stripe Tax.** Turn on Stripe Tax, set the origin address and the
+   products' tax code (software as a service), and add a registration for
+   each place Loreum must collect tax. Checkout collects a billing address
+   and adds tax where a registration applies.
+3. **Customer portal** (Settings > Billing > Customer portal). Allow
+   updating payment methods and viewing invoices. Allow cancelling
+   subscriptions **at the end of the billing period**. Allow switching plans
+   between the two Pro prices. Set the default return URL to
+   `https://loreum.app/account`. Storage blocks are changed on the account
+   page, not in the portal, because the portal can't add an item to a
+   subscription; the add-on is a monthly price, so yearly plans can't take
+   it.
+4. **Failed payments** (Settings > Billing > Subscriptions and emails). Turn
+   on Stripe's emails for failed payments, set the retry schedule, and
+   choose to cancel the subscription when retries run out. A past-due
+   account keeps Pro during the retries.
+5. **Webhook.** Add an endpoint at `https://api.loreum.app/v1/billing/webhook`
+   on API version `2026-11-18.endive` (the version the API's SDK uses; see
+   `STRIPE_API_VERSION`), listening for `checkout.session.completed`,
+   `customer.subscription.created`, `customer.subscription.updated`,
+   `customer.subscription.deleted`, `invoice.paid`, and
+   `invoice.payment_failed`. Put its signing secret in
+   `STRIPE_WEBHOOK_SECRET`.
+6. **Keys.** Put the secret key (or a restricted key with write access to
+   Customers, Checkout Sessions, Customer portal, and Subscriptions) in
+   `STRIPE_SECRET_KEY`. The API refuses webhook events whose mode differs
+   from the key's.
+7. Set `BILLING_ENABLED=true` and restart the API. Every world that exists
+   at that moment stays editable on every plan.
+
+To test locally, install the Stripe CLI and forward events to the API; the
+command prints the `whsec_` secret to use as `STRIPE_WEBHOOK_SECRET`:
+
+```bash
+stripe listen --forward-to localhost:3021/v1/billing/webhook
+stripe trigger customer.subscription.updated
+```
+
+Checkout in test mode takes the card `4242 4242 4242 4242`; the card
+`4000 0000 0000 0341` attaches and then fails, which tests past-due accounts.
+
+When an account drops to a plan with fewer worlds than it has made since
+billing started, its owner is emailed and has 30 days to choose the world
+that stays editable. The hourly `plan-limits` maintenance job then makes the
+others read-only; nothing is deleted, and upgrading or deleting worlds makes
+them editable again.
 
 ## Releasing
 
