@@ -436,17 +436,20 @@ each, saying what changed and not how; operator steps go under "Upgrade notes
 by release" above. GitHub release notes are the version's CHANGELOG section,
 unchanged.
 
-1. On a `release/vX.Y.Z` branch, rename `## Unreleased` in `CHANGELOG.md` to
+The release is the last commit of the PR that ships; it gets no PR of its
+own.
+
+1. As the last commit of that PR, rename `## Unreleased` in `CHANGELOG.md` to
    `## [X.Y.Z] - YYYY-MM-DD` with today's date, add a one-sentence summary
    beneath it, and add an empty `## Unreleased` above it. Bump `version` in
    `apps/api/package.json` and `apps/web/package.json`: a minor bump when the
    release has features, a patch bump when it has only fixes.
-2. In the same branch, add the release to the What's New page
+2. In the same commit, add the release to the What's New page
    (`apps/web/app/whats-new/page.tsx`) with a short title and highlights
    written for users, and update the Roadmap page
    (`apps/web/app/roadmap/page.tsx`): mark shipped items done and add items
    for shipped work it does not list.
-3. Open the release PR, wait for CI, and squash-merge it.
+3. Wait for CI, and squash-merge the PR.
 4. Deploy the merge commit.
 5. Tag it, push the tag, and publish the release:
 
