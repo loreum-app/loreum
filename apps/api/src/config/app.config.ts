@@ -3,6 +3,12 @@ import { ConfigService } from "@nestjs/config";
 import { isProxyTrustEntry } from "../common/client-ip";
 import { R2Settings, r2SettingsFromEnv } from "../images/image-storage";
 
+export interface OAuthClientSettings {
+  clientId: string;
+  clientSecret: string;
+  callbackUrl: string;
+}
+
 @Injectable()
 export class AppConfig {
   constructor(private configService: ConfigService) {}
@@ -250,6 +256,43 @@ export class AppConfig {
       ),
       callbackUrl: this.configService.getOrThrow<string>("GOOGLE_CALLBACK_URL"),
     };
+  }
+
+  /** Discord sign-in, or null when DISCORD_CLIENT_ID is unset. */
+  get discord(): OAuthClientSettings | null {
+    return this.optionalOAuthClient("DISCORD");
+  }
+
+  /** LinkedIn sign-in, or null when LINKEDIN_CLIENT_ID is unset. */
+  get linkedin(): OAuthClientSettings | null {
+    return this.optionalOAuthClient("LINKEDIN");
+  }
+
+  /**
+   * An optional sign-in provider's client: off when <PREFIX>_CLIENT_ID is
+   * unset. Setting the ID without the secret or callback URL stops startup,
+   * since the provider's button would otherwise appear and then fail.
+   */
+  private optionalOAuthClient(prefix: string): OAuthClientSettings | null {
+    const get = (name: string) =>
+      this.configService.get<string>(`${prefix}_${name}`)?.trim() || null;
+    const clientId = get("CLIENT_ID");
+    const clientSecret = get("CLIENT_SECRET");
+    const callbackUrl = get("CALLBACK_URL");
+    if (!clientId) {
+      if (clientSecret || callbackUrl) {
+        throw new Error(
+          `${prefix}_CLIENT_ID must be set when ${prefix}_CLIENT_SECRET or ${prefix}_CALLBACK_URL is.`,
+        );
+      }
+      return null;
+    }
+    if (!clientSecret || !callbackUrl) {
+      throw new Error(
+        `${prefix}_CLIENT_SECRET and ${prefix}_CALLBACK_URL must be set when ${prefix}_CLIENT_ID is.`,
+      );
+    }
+    return { clientId, clientSecret, callbackUrl };
   }
 
   get redis() {
