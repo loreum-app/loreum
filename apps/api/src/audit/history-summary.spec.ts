@@ -91,13 +91,13 @@ describe("Change history summaries (integration)", () => {
       {
         operation: "UPDATE",
         record: { kind: "character", name: "Brother Ostin" },
-        summary: "Changed Status and Mentor",
+        summary: "Changed status and mentor",
         changes: [
           {
             kind: "value",
             field: "status",
             label: "Status",
-            summary: "Changed Status from Alive to Deceased",
+            summary: "Changed status from Alive to Deceased",
             before: "Alive",
             after: "Deceased",
           },
@@ -105,7 +105,7 @@ describe("Change history summaries (integration)", () => {
             kind: "value",
             field: "customFields.mentor",
             label: "Mentor",
-            summary: "Set Mentor to Mother Vell",
+            summary: "Set mentor to Mother Vell",
             before: null,
             after: "Mother Vell",
           },

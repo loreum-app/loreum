@@ -253,3 +253,4 @@ export function snippetAround(
 export { countWords } from "./word-count";
 export * from "./relationship-labels";
 export * from "./entity-life";
+export * from "./field-values";

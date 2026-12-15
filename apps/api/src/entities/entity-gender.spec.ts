@@ -469,7 +469,7 @@ describe("Gender, pronouns, and the Use pronouns setting (integration)", () => {
           label: "Pronouns",
           before: "she/her",
           after: "xe/xem",
-          summary: "Changed Pronouns from she/her to xe/xem",
+          summary: "Changed pronouns from she/her to xe/xem",
         },
       ]);
     });
@@ -566,7 +566,7 @@ describe("Gender, pronouns, and the Use pronouns setting (integration)", () => {
         kind: "other",
         field: "pronouns",
         label: "Pronouns",
-        summary: "Changed Pronouns",
+        summary: "Changed pronouns",
       };
       expect(pronounChanges(res.body.entries)).toEqual([hidden]);
 

@@ -101,7 +101,7 @@ const CHARACTER_FIELDS: FieldConfig[] = [
   { key: "age", label: "Age", placeholder: "Age or age description" },
   {
     key: "role",
-    label: "Narrative Role",
+    label: "Narrative role",
     options: CHARACTER_ROLE_OPTIONS,
     placeholder: "Choose or type a role",
   },

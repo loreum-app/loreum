@@ -183,7 +183,7 @@ describe("describeEntry", () => {
           kind: "value",
           field: "period",
           label: "Period",
-          summary: "Set Period to from Battle of Yavin to 0004-05-01",
+          summary: "Set period to from Battle of Yavin to 0004-05-01",
           before: null,
           after: "from Battle of Yavin to 0004-05-01",
         },
@@ -198,13 +198,13 @@ describe("describeEntry", () => {
         ),
       ).toEqual({
         record: { kind: "character", name: "Brother Ostin" },
-        summary: "Changed Status from Alive to Deceased",
+        summary: "Changed status from Alive to Deceased",
         changes: [
           {
             kind: "value",
             field: "status",
             label: "Status",
-            summary: "Changed Status from Alive to Deceased",
+            summary: "Changed status from Alive to Deceased",
             before: "Alive",
             after: "Deceased",
           },
@@ -219,7 +219,7 @@ describe("describeEntry", () => {
           update("Entity", guild, { ...guild, status: "underground" }),
           noContext,
         ).summary,
-      ).toBe("Set Status to Underground");
+      ).toBe("Set status to Underground");
     });
 
     it("shows a stored value that is not a listed option as stored", () => {
@@ -232,7 +232,7 @@ describe("describeEntry", () => {
           ),
           noContext,
         ).summary,
-      ).toBe("Changed Status from Alive to Missing");
+      ).toBe("Changed status from Alive to Missing");
     });
 
     it("says a field was cleared when its new value is empty", () => {
@@ -244,7 +244,7 @@ describe("describeEntry", () => {
           kind: "value",
           field: "age",
           label: "Age",
-          summary: "Cleared Age",
+          summary: "Cleared age",
           before: "52",
           after: null,
         },
@@ -263,13 +263,13 @@ describe("describeEntry", () => {
         ),
       ).toEqual({
         record: { kind: "character", name: "Brother Ostin" },
-        summary: "Changed Status and Species",
+        summary: "Changed status and species",
         changes: [
           {
             kind: "value",
             field: "status",
             label: "Status",
-            summary: "Changed Status from Alive to Deceased",
+            summary: "Changed status from Alive to Deceased",
             before: "Alive",
             after: "Deceased",
           },
@@ -277,7 +277,7 @@ describe("describeEntry", () => {
             kind: "value",
             field: "species",
             label: "Species",
-            summary: "Changed Species from Human to Synth",
+            summary: "Changed species from Human to Synth",
             before: "Human",
             after: "Synth",
           },
@@ -296,7 +296,7 @@ describe("describeEntry", () => {
           }),
           noContext,
         ).summary,
-      ).toBe("Changed Status, Species, and Age");
+      ).toBe("Changed status, species, and age");
     });
 
     it("reports a long text field as edited and keeps both versions", () => {
@@ -305,13 +305,13 @@ describe("describeEntry", () => {
       expect(describeEntry(update("Entity", before, after), noContext)).toEqual(
         {
           record: { kind: "character", name: "Brother Ostin" },
-          summary: "Edited Description",
+          summary: "Edited description",
           changes: [
             {
               kind: "text",
               field: "description",
               label: "Description",
-              summary: "Edited Description",
+              summary: "Edited description",
               before: "An archivist.",
               after: "An archivist and a heretic.",
             },
@@ -336,7 +336,7 @@ describe("describeEntry", () => {
           kind: "text",
           field: "content",
           label: "Manuscript",
-          summary: "Added Manuscript",
+          summary: "Added manuscript",
           before: null,
           after: "The tide came in.",
         },
@@ -385,7 +385,7 @@ describe("describeEntry", () => {
           kind: "value",
           field: "location",
           label: "Location",
-          summary: "Changed Location from Saltmere to Emberhold",
+          summary: "Changed location from Saltmere to Emberhold",
           before: "Saltmere",
           after: "Emberhold",
         },
@@ -402,7 +402,7 @@ describe("describeEntry", () => {
           ),
           noContext,
         ).summary,
-      ).toBe("Cleared Location");
+      ).toBe("Cleared location");
       expect(
         describeEntry(
           update(
@@ -412,7 +412,7 @@ describe("describeEntry", () => {
           ),
           noContext,
         ).summary,
-      ).toBe("Set Location to a deleted location");
+      ).toBe("Set location to a deleted location");
     });
 
     it("ignores a referenced record's rename when the reference did not change", () => {
@@ -454,7 +454,7 @@ describe("describeEntry", () => {
           kind: "value",
           field: "date",
           label: "Date",
-          summary: "Changed Date from Year 468 AR to Year 470 AR",
+          summary: "Changed date from Year 468 AR to Year 470 AR",
           before: "Year 468 AR",
           after: "Year 470 AR",
         },
@@ -481,19 +481,19 @@ describe("describeEntry", () => {
         ),
       ).toEqual({
         record: { kind: "map", name: "Old Coast" },
-        summary: "Changed Grid and Layers",
+        summary: "Changed grid and layers",
         changes: [
           {
             kind: "other",
             field: "grid",
             label: "Grid",
-            summary: "Changed Grid",
+            summary: "Changed grid",
           },
           {
             kind: "other",
             field: "layers",
             label: "Layers",
-            summary: "Changed Layers",
+            summary: "Changed layers",
           },
         ],
       });
@@ -541,13 +541,13 @@ describe("describeEntry", () => {
         ),
       ).toEqual({
         record: { kind: "character", name: "Brother Ostin" },
-        summary: "Changed Rank, Mentor, Reach, and Skills",
+        summary: "Changed rank, mentor, reach, and skills",
         changes: [
           {
             kind: "value",
             field: "customFields.rank",
             label: "Rank",
-            summary: "Changed Rank from Novice to Elder",
+            summary: "Changed rank from Novice to Elder",
             before: "Novice",
             after: "Elder",
           },
@@ -555,7 +555,7 @@ describe("describeEntry", () => {
             kind: "value",
             field: "customFields.mentor",
             label: "Mentor",
-            summary: "Set Mentor to Mother Vell",
+            summary: "Set mentor to Mother Vell",
             before: null,
             after: "Mother Vell",
           },
@@ -563,7 +563,7 @@ describe("describeEntry", () => {
             kind: "value",
             field: "customFields.reach",
             label: "Reach",
-            summary: "Changed Reach from 3 leagues to 5 leagues",
+            summary: "Changed reach from 3 leagues to 5 leagues",
             before: "3 leagues",
             after: "5 leagues",
           },
@@ -571,12 +571,49 @@ describe("describeEntry", () => {
             kind: "list",
             field: "customFields.skills",
             label: "Skills",
-            summary: "Added Lore to Skills",
+            summary: "Added Lore to skills",
             added: ["Lore"],
             removed: [],
           },
         ],
       });
+    });
+
+    it("writes number values as the character sheet shows them", () => {
+      const sheet: FieldDefinition[] = [
+        { key: "xp", label: "Experience points", type: "number", unit: "XP" },
+        {
+          key: "initiative",
+          label: "Initiative bonus",
+          type: "number",
+          signed: true,
+        },
+        {
+          key: "strength",
+          label: "Strength",
+          type: "number",
+          abilityModifier: true,
+        },
+        { key: "ac", label: "AC", type: "number" },
+      ];
+      expect(
+        describeEntry(
+          update(
+            "Entity",
+            { ...ostin, customFields: {} },
+            {
+              ...ostin,
+              customFields: { xp: 6500, initiative: 1, strength: 8, ac: 18 },
+            },
+          ),
+          { ...context, fieldSchemas: new Map([["CHARACTER", sheet]]) },
+        ).changes.map((change) => change.summary),
+      ).toEqual([
+        "Set experience points to 6,500 XP",
+        "Set initiative bonus to +1",
+        "Set strength to 8 (-1)",
+        "Set AC to 18",
+      ]);
     });
 
     it("names a value of a field no longer in the schema from its key", () => {
@@ -589,7 +626,7 @@ describe("describeEntry", () => {
           ),
           context,
         ).summary,
-      ).toBe("Cleared Shield strength");
+      ).toBe("Cleared shield strength");
     });
 
     it("finds the entity ids that entity_ref values point at", () => {
@@ -821,7 +858,7 @@ describe("describeEntry", () => {
         ),
       ).toEqual({
         record: { kind: "lore article", name: "The Flood" },
-        summary: "Changed Infobox",
+        summary: "Changed infobox",
         changes: [
           {
             kind: "value",
@@ -866,7 +903,7 @@ describe("describeEntry", () => {
         ),
       ).toEqual({
         record: { kind: "entity type", name: "Relic" },
-        summary: "Changed Fields",
+        summary: "Changed fields",
         changes: [
           {
             kind: "other",
@@ -986,7 +1023,7 @@ describe("describeEntry", () => {
             kind: "value",
             field: "status",
             label: "Status",
-            summary: "Changed Status from Deceased to Alive",
+            summary: "Changed status from Deceased to Alive",
             before: "Deceased",
             after: "Alive",
           },

@@ -1,3 +1,4 @@
+import { formatFieldValue } from "@loreum/references";
 import type {
   FieldDefinition,
   HistoryChange,
@@ -195,7 +196,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     age: short("Age"),
     gender: short("Gender"),
     pronouns: short("Pronouns"),
-    role: short("Narrative Role", CHARACTER_ROLE),
+    role: short("Narrative role", CHARACTER_ROLE),
     region: short("Region"),
     condition: short("Condition", LOCATION_CONDITION),
     territory: short("Territory"),
@@ -529,9 +530,9 @@ function summarize(found: Found[]): string | null {
   if (labels.length === 1 && labels[0] === "Gallery")
     return "Updated the gallery";
   if (labels.length > 4) {
-    return `Changed ${labels.slice(0, 3).join(", ")}, and ${labels.length - 3} other fields`;
+    return `Changed ${labels.slice(0, 3).map(inSentence).join(", ")}, and ${labels.length - 3} other fields`;
   }
-  return `Changed ${joinNames(labels)}`;
+  return `Changed ${joinNames(labels.map(inSentence))}`;
 }
 
 // ── Built-in type colors ──────────────────────────────────────────────────
@@ -721,7 +722,7 @@ function diffField(
           kind: "other",
           field: key,
           label: "Pronouns",
-          summary: "Changed Pronouns",
+          summary: "Changed pronouns",
         },
       },
     ];
@@ -753,7 +754,7 @@ function diffField(
               kind: "other",
               field: key,
               label: spec.label,
-              summary: `Changed ${spec.label}`,
+              summary: `Changed ${inSentence(spec.label)}`,
             },
           },
         ];
@@ -804,7 +805,7 @@ function diffUnknown(
           kind: "other",
           field: key,
           label,
-          summary: `Changed ${label}`,
+          summary: `Changed ${inSentence(label)}`,
         },
       },
     ];
@@ -849,10 +850,10 @@ function valueChange(
   const to = after ?? null;
   const summary =
     from === null
-      ? `Set ${label} to ${to}`
+      ? `Set ${inSentence(label)} to ${to}`
       : to === null
-        ? `Cleared ${label}`
-        : `Changed ${label} from ${from} to ${to}`;
+        ? `Cleared ${inSentence(label)}`
+        : `Changed ${inSentence(label)} from ${from} to ${to}`;
   return {
     change: { kind: "value", field, label, summary, before: from, after: to },
   };
@@ -868,10 +869,10 @@ function textChange(
   const to = after ?? null;
   const summary =
     from === null
-      ? `Added ${label}`
+      ? `Added ${inSentence(label)}`
       : to === null
-        ? `Cleared ${label}`
-        : `Edited ${label}`;
+        ? `Cleared ${inSentence(label)}`
+        : `Edited ${inSentence(label)}`;
   return {
     change: { kind: "text", field, label, summary, before: from, after: to },
   };
@@ -895,7 +896,7 @@ function listChange(
 
   let summary: string;
   if (added.length === 0 && removed.length === 0) {
-    summary = `Reordered ${label}`;
+    summary = `Reordered ${inSentence(label)}`;
   } else if (noun) {
     summary = [
       added.length ? phrase("Added", added) : null,
@@ -906,11 +907,11 @@ function listChange(
       .filter(Boolean)
       .join(" and ");
   } else if (removed.length === 0) {
-    summary = `${phrase("Added", added)} to ${label}`;
+    summary = `${phrase("Added", added)} to ${inSentence(label)}`;
   } else if (added.length === 0) {
-    summary = `${phrase("Removed", removed)} from ${label}`;
+    summary = `${phrase("Removed", removed)} from ${inSentence(label)}`;
   } else {
-    summary = `${phrase("Added", added)} to ${label} and ${phrase("removed", removed)}`;
+    summary = `${phrase("Added", added)} to ${inSentence(label)} and ${phrase("removed", removed)}`;
   }
   return { change: { kind: "list", field, label, summary, added, removed } };
 }
@@ -997,24 +998,21 @@ function diffCustomFields(
           textChange(id, label, display(from[fieldKey]), display(to[fieldKey])),
         );
         break;
-      case "number": {
-        const unit = field.unit ? ` ${field.unit}` : "";
-        const withUnit = (value: unknown) => {
-          const shown = display(value);
-          return shown && typeof value === "number" ? `${shown}${unit}` : shown;
-        };
+      default: {
+        // Single values read as the sheet shows them (thousands separators,
+        // signs, ability modifiers, units); lists and unreadable values are
+        // left to diffUnknown.
+        const shown = (value: unknown) =>
+          field &&
+          (typeof value === "number" ||
+            typeof value === "string" ||
+            typeof value === "boolean")
+            ? formatFieldValue(field, value) || null
+            : value;
         found.push(
-          ...diffUnknown(
-            id,
-            label,
-            withUnit(from[fieldKey]),
-            withUnit(to[fieldKey]),
-          ),
+          ...diffUnknown(id, label, shown(from[fieldKey]), shown(to[fieldKey])),
         );
-        break;
       }
-      default:
-        found.push(...diffUnknown(id, label, from[fieldKey], to[fieldKey]));
     }
   }
   return found;
@@ -1564,6 +1562,17 @@ function joinNames(items: string[]): string {
 }
 
 /** "voiceNotes" and "shield_strength" as "Voice notes" and "Shield strength". */
+/**
+ * A field label as it reads inside a sentence: "Set experience points to
+ * 6,500 XP", like the rest of the sentence. A label that starts with an
+ * acronym, such as "XP total" or "AC", keeps its capitals.
+ */
+function inSentence(label: string): string {
+  return /^\p{Lu}\p{Lu}/u.test(label)
+    ? label
+    : label.charAt(0).toLowerCase() + label.slice(1);
+}
+
 function humanize(key: string): string {
   const words = key
     .replace(/[_-]+/g, " ")

@@ -1423,7 +1423,7 @@ describe("MCP write, delete, and history tools (integration)", () => {
             id: expect.any(String),
             at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
             operation: "UPDATE",
-            summary: "Added Summary",
+            summary: "Added summary",
             record: { kind: "character", name: "Ilsa" },
             targetModel: "Entity",
             targetId: ilsa.id,
