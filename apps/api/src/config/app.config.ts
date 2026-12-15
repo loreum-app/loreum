@@ -303,27 +303,49 @@ export class AppConfig {
   }
 
   /**
-   * Outbound email through Resend's API (see OutboundMail). Without
-   * RESEND_API_KEY nothing is sent and each email is logged instead.
+   * Outbound email over SMTP (see OutboundMail). Without SMTP_HOST nothing is
+   * sent and each email is logged instead. Port 465 uses implicit TLS; any
+   * other port must upgrade with STARTTLS, so credentials never cross the
+   * network unencrypted.
    */
   get mail() {
     const get = (name: string) =>
       this.configService.get<string>(name)?.trim() || null;
-    const apiKey = get("RESEND_API_KEY");
+    const host = get("SMTP_HOST");
+    const port = get("SMTP_PORT");
+    const user = get("SMTP_USER");
+    const password = get("SMTP_PASSWORD");
     const from = get("MAIL_FROM");
     const alertTo = (get("ALERT_EMAIL_TO") ?? "")
       .split(",")
       .map((address) => address.trim())
       .filter(Boolean);
-    if (apiKey && (!from || alertTo.length === 0)) {
+    if (!host && (port || user || password)) {
       throw new Error(
-        "MAIL_FROM and ALERT_EMAIL_TO must be set when RESEND_API_KEY is.",
+        "SMTP_HOST must be set when SMTP_PORT, SMTP_USER, or SMTP_PASSWORD is.",
       );
     }
+    if (host && (!from || alertTo.length === 0)) {
+      throw new Error(
+        "MAIL_FROM and ALERT_EMAIL_TO must be set when SMTP_HOST is.",
+      );
+    }
+    if (!user !== !password) {
+      throw new Error("SMTP_USER and SMTP_PASSWORD must be set together.");
+    }
+    const portNumber = port === null ? 465 : Number(port);
+    if (!Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65535) {
+      throw new Error(`SMTP_PORT must be a port number, got "${port}".`);
+    }
     return {
-      apiKey,
+      smtp: host
+        ? {
+            host,
+            port: portNumber,
+            auth: user && password ? { user, pass: password } : null,
+          }
+        : null,
       from: from ?? "",
-      baseUrl: "https://api.resend.com",
       /** Addresses that receive operator alerts; none turns alert email off. */
       alertTo,
     };

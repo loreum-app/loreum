@@ -11,7 +11,7 @@ How to deploy Loreum to production.
 | Cache/Queue | Redis 7       | Session cache, BullMQ job queue |
 | Storage     | Cloudflare R2 | Images, file uploads            |
 | CDN         | Cloudflare    | Static assets, tunnel/proxy     |
-| Email       | Resend        | Transactional email             |
+| Email       | Cloudflare    | Email Service, over SMTP        |
 | Payments    | Stripe        | Subscriptions, checkout         |
 | DNS         | Cloudflare    | loreum.app                      |
 
@@ -45,7 +45,6 @@ R2_ACCESS_KEY_ID=
 R2_SECRET_ACCESS_KEY=
 R2_BUCKET=
 R2_ENDPOINT=
-RESEND_API_KEY=
 STRIPE_SECRET_KEY=
 STRIPE_WEBHOOK_SECRET=
 # Optional, positive integers. Postgres connections per API process, and how
@@ -78,13 +77,22 @@ CLOUDFLARE_API_TOKEN=
 METRICS_TOKEN=
 # Optional. Slack- or Discord-compatible URL that receives abuse alerts.
 ALERT_WEBHOOK_URL=
-# Optional. Email through Resend's API (https://resend.com). Without
-# RESEND_API_KEY the API logs each email instead of sending it. With the key,
-# MAIL_FROM (on a domain verified in Resend) and ALERT_EMAIL_TO (the
+# Optional. Email over SMTP. Without SMTP_HOST the API logs each email
+# instead of sending it. With it, MAIL_FROM and ALERT_EMAIL_TO (the
 # comma-separated addresses that receive operator alerts) are required, and
-# the API refuses to start without them.
-RESEND_API_KEY=
-MAIL_FROM=Loreum alerts <alerts@example.com>
+# the API refuses to start without them. SMTP_PORT defaults to 465, which
+# uses implicit TLS; on any other port the server must offer STARTTLS.
+# SMTP_USER and SMTP_PASSWORD are set together, or both left empty for a
+# server that takes no login. Changing provider means changing these
+# settings only. For Cloudflare Email Service, MAIL_FROM must be on a domain
+# onboarded to Email Sending, and SMTP_PASSWORD is a Cloudflare API token
+# with the "Email Sending: Edit" permission; SMTP_USER is the literal string
+# api_token.
+SMTP_HOST=smtp.mx.cloudflare.net
+SMTP_PORT=465
+SMTP_USER=api_token
+SMTP_PASSWORD=
+MAIL_FROM=Loreum alerts <alerts@loreum.app>
 ALERT_EMAIL_TO=ops@example.com
 ```
 
@@ -154,20 +162,28 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 `prisma migrate deploy` applies every migration listed here. The other steps
 are manual.
 
-- **0.10.1:** Needs a maintenance window: the API must be stopped while
-  the migrations run (see "Database migrations"). Do these in order.
-  1. Run the cross-world link check below on the production database and
-     confirm it returns no rows. The migrations refuse to run while any
-     exist.
-  2. Build, then stop the API (including the MCP endpoint). After the
+- **0.10.1:** Needs a maintenance window. The two join-table migrations
+  add a column, fill it, make it NOT NULL, and change foreign keys in one
+  release, which the previous release's API cannot run against, so the API
+  must be stopped while they run (an exception to "Database migrations").
+  Do these in order.
+  1. Run `pnpm install`: the API adds `nodemailer`.
+  2. Set up email in Cloudflare and the API settings (see "Email" below).
+     Production never set `RESEND_API_KEY`, so there is no Resend setting to
+     move; delete it from `apps/api/.env` if it is there, since the API no
+     longer reads it.
+  3. Run the cross-world link check below on the production database and
+     confirm it returns no rows. The join-table migrations refuse to run
+     while any exist.
+  4. Build, then stop the API (including the MCP endpoint). After the
      migrations, an API still running the old release fails to create
      links, chapters, scenes, plot points, and gallery images until it is
      restarted.
-  3. `prisma migrate deploy` applies these migrations, in this order. Each
-     checks for rows that join two worlds before it changes anything and
-     stops with an error naming the check below if there are any; the rest
-     of each runs in one transaction. If one stopped, fix or delete the rows
-     the check lists, run
+  5. `prisma migrate deploy` applies these migrations, in this order. Each
+     join-table migration checks for rows that join two worlds before it
+     changes anything and stops with an error naming the check below if
+     there are any; the rest of each runs in one transaction. If one
+     stopped, fix or delete the rows the check lists, run
      `pnpm --filter api exec prisma migrate resolve --rolled-back <migration name>`,
      and migrate again.
      - `20261218000000_join_table_project_scope` adds `projectId` to
@@ -186,7 +202,33 @@ are manual.
        entity key of `entity_former_slugs` and the source keys of
        `content_references`. A gallery image must be an image uploaded to
        the entity's world.
-  4. Start both apps.
+     - `20261218000200_outbound_email_tries` adds nullable `idempotencyKey`
+       and `attempts` (1 for existing rows) to `outbound_emails`.
+     - `20261218000300_outbound_email_key_index` builds the unique index on
+       `idempotencyKey` with `CREATE INDEX CONCURRENTLY`.
+  6. Run the SMTP login check from "Email" below, then start both apps.
+
+  **Email.** In the Cloudflare dashboard, onboard the sending domain under
+  Email Service > Email Sending, so its DNS records are added, and wait
+  until the domain shows as verified. Create an API token (My Profile > API
+  Tokens > Create Custom Token) with the account permission "Email Sending:
+  Edit". In `apps/api/.env`, set `SMTP_HOST=smtp.mx.cloudflare.net`,
+  `SMTP_PORT=465`, `SMTP_USER=api_token`, `SMTP_PASSWORD` to the token,
+  `MAIL_FROM` to an address on the onboarded domain, and `ALERT_EMAIL_TO`.
+  This command connects with those settings and logs in without sending
+  anything; it prints `SMTP login OK`, or the error and reply codes:
+
+  ```sh
+  cd apps/api && node --env-file=.env -e '
+    require("nodemailer").createTransport({
+      host: process.env.SMTP_HOST, port: 465, secure: true,
+      auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD },
+    }).verify().then(() => console.log("SMTP login OK"),
+      (e) => { console.error(e.code, e.responseCode); process.exit(1); })'
+  ```
+
+  After the next alert, its row in `outbound_emails` shows `SENT`, or
+  `FAILED` with the SMTP reply code.
 
   **Cross-world link check.** Each row is a link between records of two
   worlds: a tag on an entity or article; an entity on an event, article,
@@ -703,11 +745,16 @@ again is a new alert even within the hour. Limits are
 `ABUSE_EXPORTS_PER_DAY`.
 
 **Email.** Operator alerts are the first email the API sends. It sends
-through Resend's API, as plain text, and records every attempt in the
-`outbound_emails` table (kind, recipient count, subject, outcome) without
-its body. An abuse alert is queued: the request that crossed a limit only
-adds a `send-email` job to the `notifications` queue, and the queue's worker,
-which runs inside each API process, sends it. A failed send is tried again 5
+over SMTP (Cloudflare Email Service in production), as plain text, and
+records every email in the `outbound_emails` table (kind, recipient count,
+subject, outcome, tries) without its body. An abuse alert is queued: the
+request that crossed a limit only adds a `send-email` job to the
+`notifications` queue, and the queue's worker, which runs inside each API
+process, sends it. Every try of a job updates one row, marked `SENDING`
+before the message goes to the server, so a try after a recorded send does
+not send again. An alert can still arrive twice when the server accepted it
+but its reply was lost, or when the row could not be updated after the
+send. A failed send is tried again 5
 minutes, 20 minutes, 1 hour, 2 hours, and 4 hours after the first try; a job
 that fails every try stays in the queue's failed set for 30 days (up to 10,000 per queue; an alert goes out when a queue holds 1,000), its last error is
 logged, and `loreum_queue_failed_jobs` in `/v1/metrics` counts it. The Redis
@@ -715,7 +762,7 @@ outage alert cannot use a queue kept in Redis, so the API process sends it
 directly, in the background, with a 10-second timeout. At most 24 alert
 emails go out per UTC day across all processes; alerts past that are
 recorded as held back and listed in a digest, sent hourly once the day's
-limit allows. Without `RESEND_API_KEY` each email is written to the log
+limit allows. Without `SMTP_HOST` each email is written to the log
 instead.
 
 ## Cloudflare edge caching of images

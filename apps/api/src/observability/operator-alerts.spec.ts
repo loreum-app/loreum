@@ -131,7 +131,7 @@ describe("OperatorAlerts", () => {
   it("logs a direct alert that could not be sent", async () => {
     directOutcome = {
       status: "FAILED",
-      error: "Resend could not be reached (TimeoutError)",
+      error: "SMTP send failed (ETIMEDOUT)",
     };
     const logged = vi
       .spyOn(Logger.prototype, "error")
@@ -143,7 +143,7 @@ describe("OperatorAlerts", () => {
     await vi.advanceTimersByTimeAsync(0);
 
     expect(logged.mock.calls).toEqual([
-      ["Alert email failed: Resend could not be reached (TimeoutError)"],
+      ["Alert email failed: SMTP send failed (ETIMEDOUT)"],
     ]);
   });
 
@@ -153,14 +153,14 @@ describe("OperatorAlerts", () => {
       .mockImplementation(() => undefined);
 
     expect(() =>
-      alertsWith({ RESEND_API_KEY: "re_test" }).raise(
+      alertsWith({ SMTP_HOST: "smtp.mx.cloudflare.net" }).raise(
         "throttled by 203.0.113.9",
         "Possible abuse: 203.0.113.9",
       ),
     ).not.toThrow();
     expect(logged.mock.calls).toEqual([
       [
-        "Could not send an alert: MAIL_FROM and ALERT_EMAIL_TO must be set when RESEND_API_KEY is.",
+        "Could not send an alert: MAIL_FROM and ALERT_EMAIL_TO must be set when SMTP_HOST is.",
       ],
     ]);
   });

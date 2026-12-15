@@ -19,8 +19,9 @@ export class NotificationProcessor extends WorkerHost {
         break;
 
       case "send-email": {
-        // The job id stays the same across retries, so Resend sends the
-        // email once even if a try timed out after Resend accepted it.
+        // The job id stays the same across retries, so every try updates
+        // one outbound_emails row and a try after a recorded send does not
+        // send again (see OutboundMail).
         const outcome = await this.mail.send({
           ...(job.data as OutgoingMessage),
           idempotencyKey: `loreum-email-${job.id}`,

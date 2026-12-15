@@ -20,7 +20,7 @@ C4Context
 
     System_Ext(google, "Google OAuth", "Authentication provider")
     System_Ext(cloudflare, "Cloudflare", "CDN, DNS, tunnel, R2 storage")
-    System_Ext(resend, "Resend", "Transactional email")
+    System_Ext(email, "Cloudflare Email Service", "Operator alert email")
     System_Ext(stripe, "Stripe", "Subscription billing")
 
     Rel(author, loreum, "Creates worlds, entities, stories", "HTTPS")
@@ -28,7 +28,7 @@ C4Context
     Rel(ai, loreum, "Queries/mutates world data", "MCP over Streamable HTTP")
     Rel(loreum, google, "OAuth2 login", "HTTPS")
     Rel(loreum, cloudflare, "CDN, file storage, DNS", "HTTPS")
-    Rel(loreum, resend, "Sends email", "HTTPS")
+    Rel(loreum, email, "Sends email", "SMTP over TLS")
     Rel(loreum, stripe, "Manages subscriptions", "HTTPS")
 ```
 
@@ -61,7 +61,7 @@ graph TB
     subgraph External
         R2["Cloudflare R2"]
         CF["Cloudflare CDN/Tunnel"]
-        RESEND["Resend"]
+        EMAIL["Cloudflare Email<br/>(SMTP)"]
         STRIPE["Stripe"]
         GOOGLE["Google OAuth"]
     end
@@ -79,7 +79,7 @@ graph TB
     WORKERS -- "Call domain services" --> PG
 
     API --> R2
-    API --> RESEND
+    API --> EMAIL
     API --> STRIPE
     API --> GOOGLE
 
@@ -252,7 +252,7 @@ graph TB
         REDIS[(Redis 7)]
         OS[(OpenSearch 2.14)]
         R2["Cloudflare R2<br/>File Storage"]
-        RESEND_SVC["Resend<br/>Email"]
+        EMAIL_SVC["Cloudflare Email<br/>(SMTP)"]
         STRIPE_SVC["Stripe<br/>Billing"]
     end
 
@@ -265,7 +265,7 @@ graph TB
     NEST --> REDIS
     NEST --> OS
     NEST --> R2
-    NEST --> RESEND_SVC
+    NEST --> EMAIL_SVC
     NEST --> STRIPE_SVC
 ```
 
@@ -281,7 +281,7 @@ graph TB
 | **Cache/Queue** | Redis 7                                      | BullMQ jobs, session store, rate limiting                                    |
 | **Search**      | OpenSearch 2.14                              | Full-text indexing of all content                                            |
 | **Storage**     | Cloudflare R2                                | Entity images, file uploads                                                  |
-| **Email**       | Resend                                       | Invitations, notifications                                                   |
+| **Email**       | Cloudflare Email Service, over SMTP          | Operator alerts                                                              |
 | **Billing**     | Stripe                                       | Checkout sessions, webhooks, subscription management                         |
 
 ### Local Development

@@ -562,7 +562,7 @@ Loreum is hosted at `loreum.app`. The codebase is open source, but self-hosting 
 | Storage     | Cloudflare R2                 | S3-compatible, no egress fees                                |
 | CDN         | Cloudflare                    | Tunnel layer, caching                                        |
 | Payments    | Stripe                        | Subscriptions, PayPal/Shop Pay via Checkout                  |
-| Email       | Resend                        | Transactional email (notifications, invites, receipts)       |
+| Email       | SMTP (Cloudflare Email)       | Transactional email (notifications, invites, receipts)       |
 | AI          | MCP protocol + Claude API     | External tool use + built-in assistant                       |
 | Graph       | three + React Three Fiber     | 3D relationship map, loaded only on the relationship pages   |
 | Rich Text   | Tiptap (ProseMirror)          | WYSIWYG, JSON doc storage, wiki-linking, collaboration-ready |

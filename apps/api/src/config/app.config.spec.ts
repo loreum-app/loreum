@@ -58,35 +58,76 @@ describe("AppConfig.observability", () => {
 
 describe("AppConfig.mail", () => {
   it("logs instead of sending, and emails no alerts, when nothing is set", () => {
-    expect(configWith({}).mail).toEqual({
-      apiKey: null,
-      from: "",
-      baseUrl: "https://api.resend.com",
-      alertTo: [],
-    });
+    expect(configWith({}).mail).toEqual({ smtp: null, from: "", alertTo: [] });
   });
 
-  it("reads the Resend key, sender, and alert addresses", () => {
+  it("reads Cloudflare's SMTP settings, the sender, and the alert addresses, with port 465 by default", () => {
     expect(
       configWith({
-        RESEND_API_KEY: "re_test",
+        SMTP_HOST: "smtp.mx.cloudflare.net",
+        SMTP_USER: "api_token",
+        SMTP_PASSWORD: "cf-token",
         MAIL_FROM: "Loreum <alerts@example.test>",
         ALERT_EMAIL_TO: "ops@example.test, oncall@example.test",
       }).mail,
     ).toEqual({
-      apiKey: "re_test",
+      smtp: {
+        host: "smtp.mx.cloudflare.net",
+        port: 465,
+        auth: { user: "api_token", pass: "cf-token" },
+      },
       from: "Loreum <alerts@example.test>",
-      baseUrl: "https://api.resend.com",
       alertTo: ["ops@example.test", "oncall@example.test"],
     });
   });
 
+  it("reads a server that takes no login on another port", () => {
+    expect(
+      configWith({
+        SMTP_HOST: "relay.internal",
+        SMTP_PORT: "587",
+        MAIL_FROM: "alerts@example.test",
+        ALERT_EMAIL_TO: "ops@example.test",
+      }).mail.smtp,
+    ).toEqual({ host: "relay.internal", port: 587, auth: null });
+  });
+
+  const server = {
+    SMTP_HOST: "smtp.mx.cloudflare.net",
+    SMTP_USER: "api_token",
+    SMTP_PASSWORD: "cf-token",
+  };
+  const addresses = {
+    MAIL_FROM: "alerts@example.test",
+    ALERT_EMAIL_TO: "ops@example.test",
+  };
+
   it.each([
-    [{ RESEND_API_KEY: "re_test", ALERT_EMAIL_TO: "ops@example.test" }],
-    [{ RESEND_API_KEY: "re_test", MAIL_FROM: "alerts@example.test" }],
-  ])("refuses %j, which could not send alerts", (env) => {
-    expect(() => configWith(env).mail).toThrow(
-      "MAIL_FROM and ALERT_EMAIL_TO must be set when RESEND_API_KEY is.",
-    );
+    [
+      { ...server, ALERT_EMAIL_TO: "ops@example.test" },
+      "MAIL_FROM and ALERT_EMAIL_TO must be set when SMTP_HOST is.",
+    ],
+    [
+      { ...server, MAIL_FROM: "alerts@example.test" },
+      "MAIL_FROM and ALERT_EMAIL_TO must be set when SMTP_HOST is.",
+    ],
+    [
+      { SMTP_PASSWORD: "cf-token", ...addresses },
+      "SMTP_HOST must be set when SMTP_PORT, SMTP_USER, or SMTP_PASSWORD is.",
+    ],
+    [
+      { ...server, SMTP_PASSWORD: "", ...addresses },
+      "SMTP_USER and SMTP_PASSWORD must be set together.",
+    ],
+    [
+      { ...server, SMTP_PORT: "smtps", ...addresses },
+      'SMTP_PORT must be a port number, got "smtps".',
+    ],
+    [
+      { ...server, SMTP_PORT: "70000", ...addresses },
+      'SMTP_PORT must be a port number, got "70000".',
+    ],
+  ])("refuses %j, which could not send alerts", (env, error) => {
+    expect(() => configWith(env).mail).toThrow(error);
   });
 });

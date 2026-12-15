@@ -1520,8 +1520,14 @@ model OutboundEmail {
   periodKey         String?
   recipientCount    Int
   subject           String
-  /// SENT, FAILED, or OVER_BUDGET.
+  /// SENDING, SENT, FAILED, or OVER_BUDGET. SENDING is written before a
+  /// queued email goes to the SMTP server and replaced by its outcome.
   status            String
+  /// Set for an email sent by a queue job: every try of the job updates this
+  /// one row, so a try after a recorded SENT does not send again.
+  idempotencyKey    String?   @unique
+  /// Tries recorded on this row.
+  attempts          Int       @default(1)
   providerMessageId String?
   error             String?
   /// When an OVER_BUDGET alert was listed in a digest.

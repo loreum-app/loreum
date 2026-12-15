@@ -55,7 +55,7 @@ describe("NotificationProcessor", () => {
   it("sends every try of a job with the same idempotency key", async () => {
     const { processor, sent } = processorAnswering({
       status: "FAILED",
-      error: "Resend could not be reached (TimeoutError)",
+      error: "SMTP send failed (ETIMEDOUT)",
     });
 
     await processor.process(sendEmailJob).catch(() => undefined);
@@ -72,11 +72,11 @@ describe("NotificationProcessor", () => {
   it("throws on a failed send, so the retry ladder tries again", async () => {
     const { processor } = processorAnswering({
       status: "FAILED",
-      error: "Resend answered 500",
+      error: "SMTP server answered 451 (EMESSAGE)",
     });
 
     await expect(processor.process(sendEmailJob)).rejects.toThrow(
-      "Resend answered 500",
+      "SMTP server answered 451 (EMESSAGE)",
     );
   });
 
