@@ -12,6 +12,7 @@ import { AuthUser } from "../types/jwt.types";
 import { extractBearerToken } from "../../common/utils/bearer";
 import { Reflector } from "@nestjs/core";
 import { READ_ROUTE } from "../decorators/read-route.decorator";
+import { SESSION_ONLY } from "../decorators/session-only.decorator";
 
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -19,8 +20,9 @@ const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
  * Combined auth guard: cookie → JWT (Passport), Bearer → API key (SHA-256).
  *
  * API keys are scoped to a single project: the route's project slug must
- * match the key's project, and READ_ONLY keys may only use read methods and
- * routes marked @ReadRoute().
+ * match the key's project, READ_ONLY keys may only use read methods and
+ * routes marked @ReadRoute(), and no key may use a route marked
+ * @SessionOnly().
  * (The MCP endpoint uses its own McpAuthGuard, which also accepts OAuth tokens.)
  */
 @Injectable()
@@ -55,6 +57,15 @@ export class ApiKeyAuthGuard extends AuthGuard("jwt") implements CanActivate {
     if (routeProjectSlug !== apiKey.project.slug) {
       throw new ForbiddenException(
         "API key does not grant access to this project",
+      );
+    }
+    const sessionOnly = this.reflector.getAllAndOverride<boolean>(
+      SESSION_ONLY,
+      [context.getHandler(), context.getClass()],
+    );
+    if (sessionOnly === true) {
+      throw new ForbiddenException(
+        "This action needs a signed-in session; API keys cannot use it",
       );
     }
     const isRead =

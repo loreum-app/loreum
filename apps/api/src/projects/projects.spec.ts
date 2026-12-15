@@ -621,5 +621,33 @@ describe("Projects (integration)", () => {
         .set("x-csrf-token", csrfToken)
         .expect(404);
     });
+
+    it("refuses a read-write API key and keeps the project", async () => {
+      await request(app.getHttpServer())
+        .post("/v1/projects")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ name: "Kept World" })
+        .expect(201);
+      await giveSubscription(prisma, userId, "PRO");
+      const key = await request(app.getHttpServer())
+        .post("/v1/projects/kept-world/api-keys")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ name: "Automation", permissions: "READ_WRITE" })
+        .expect(201);
+
+      const res = await request(app.getHttpServer())
+        .delete("/v1/projects/kept-world")
+        .set("Authorization", `Bearer ${key.body.key}`)
+        .expect(403);
+
+      expect(res.body.message).toBe(
+        "This action needs a signed-in session; API keys cannot use it",
+      );
+      expect(
+        await prisma.project.count({ where: { slug: "kept-world" } }),
+      ).toBe(1);
+    });
   });
 });

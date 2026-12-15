@@ -20,6 +20,7 @@ import type { Request, Response } from "express";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { ReadRoute } from "../auth/decorators/read-route.decorator";
+import { SessionOnly } from "../auth/decorators/session-only.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
 import { ProjectsService } from "./projects.service";
 import { ProjectExportService } from "./project-export.service";
@@ -239,8 +240,14 @@ export class ProjectsController {
   }
 
   @Delete(":slug")
+  // Deleting a project is outside the history and cannot be undone, so a
+  // leaked API key must not be able to do it.
+  @SessionOnly()
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: "Delete a project" })
+  @ApiOperation({
+    summary:
+      "Delete a project. Needs a signed-in session; API keys are refused.",
+  })
   remove(@Param("slug") slug: string, @User() user: AuthUser) {
     return this.projectsService.delete(slug, user.id);
   }
