@@ -24,6 +24,11 @@
 - Creating a world walks you through choosing a template and its setup.
 - Bonuses on character sheets show their sign, and long text shows at full width.
 - Loreum calls your worlds worlds everywhere, including on the pricing page.
+- The change history shows values the way character sheets do.
+
+### Wiki
+
+- Entry pages use the full width of the page, and an entry with nothing to show has no empty infobox.
 
 ### Security
 
