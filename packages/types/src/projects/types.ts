@@ -18,6 +18,10 @@ export interface Project {
   creditKind: WorldCreditKind;
   creditName: string | null;
   creditUrl: string | null;
+  /** Created before billing started: never counts toward a plan's world limit. */
+  grandfathered: boolean;
+  /** Set while the owner's plan doesn't cover this world; writes are refused. ISO date. */
+  readOnlySince: string | null;
   createdAt: string;
   updatedAt: string;
 }

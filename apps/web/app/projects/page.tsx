@@ -10,6 +10,7 @@ import type { BillingSummary, Project } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@loreum/ui/card";
 import { CreateProjectDialog } from "@/components/dialogs/create-project-dialog";
+import { OverLimitBanner } from "@/components/billing/plan-limit-banners";
 import { Plus, FolderOpen, TriangleAlert } from "lucide-react";
 
 export default function ProjectsPage() {
@@ -103,6 +104,8 @@ export default function ProjectsPage() {
           </div>
         </div>
       )}
+
+      {billing?.overLimit && <OverLimitBanner notice={billing.overLimit} />}
 
       {projects.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-16">

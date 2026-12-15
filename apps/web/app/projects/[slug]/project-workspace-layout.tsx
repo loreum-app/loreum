@@ -23,6 +23,7 @@ import { Separator } from "@loreum/ui/separator";
 import { RichTextImagesProvider } from "@/components/references/image-context";
 import { imageSrc, uploadImage } from "@/lib/images";
 import { ProjectThemeScope } from "@/lib/themes/project-theme-scope";
+import { ReadOnlyWorldBanner } from "@/components/billing/plan-limit-banners";
 
 /**
  * The workspace shell. It loads the project on the client and applies the
@@ -116,6 +117,8 @@ export function ProjectWorkspaceLayout({
                           projectSlug={project.slug}
                         />
                       </header>
+                      {/* The API refuses every write to a read-only world. */}
+                      {project.readOnlySince && <ReadOnlyWorldBanner />}
                       {/* The workspace owns its own scroll area rather than the page. */}
                       <div className="flex-1 overflow-y-auto pb-16 md:pb-0">
                         {children}
