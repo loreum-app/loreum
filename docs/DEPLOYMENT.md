@@ -184,7 +184,7 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
-- **Unreleased:** Needs a maintenance window. The two join-table
+- **0.11.0:** Needs a maintenance window. The two join-table
   migrations add a column, fill it, make it NOT NULL, and change foreign
   keys in one release, which the previous release's API cannot run against,
   so the API must be stopped while they run. Do these in order.

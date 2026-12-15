@@ -349,6 +349,26 @@ const phases: RoadmapPhase[] = [
   },
   {
     version: "v0.11",
+    name: "Reliability and admin",
+    description:
+      "Links that always stay inside their world, and a dashboard for running the site.",
+    items: [
+      {
+        title: "Links kept inside each world",
+        description:
+          "Every link between records, from tags to scene casts and gallery images, is checked by the database to stay inside its world.",
+        status: "done",
+      },
+      {
+        title: "Admin dashboard",
+        description:
+          "Site admins see sign-ups, active users, and the busiest public worlds at a glance.",
+        status: "done",
+      },
+    ],
+  },
+  {
+    version: "v0.12",
     name: "Pro and billing",
     description:
       "Paid plans for more worlds, storage, and history, and more sign-in options.",
@@ -383,7 +403,7 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "v0.12",
+    version: "v0.13",
     name: "Collaboration",
     description: "The Team plan: shared worlds with collaborators.",
     items: [
@@ -406,7 +426,7 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "v0.13",
+    version: "v0.14",
     name: "Game design",
     description: "Tools for RPG designers and game masters.",
     items: [
@@ -436,7 +456,7 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "v0.14",
+    version: "v0.15",
     name: "AI and advanced",
     description: "AI-powered features for Pro.",
     items: [
@@ -483,7 +503,7 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "v0.15",
+    version: "v0.16",
     name: "Platform",
     description: "Desktop support, webhooks, and an ecosystem.",
     items: [

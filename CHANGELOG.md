@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## [0.11.0] - 2026-12-15
+
+Links between records always stay inside their world, and admins have a usage dashboard.
+
 ### Admin
 
 - Admins have a dashboard of sign-ups and usage.
