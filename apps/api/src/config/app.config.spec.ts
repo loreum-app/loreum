@@ -199,3 +199,39 @@ describe("AppConfig optional sign-in providers", () => {
     );
   });
 });
+
+describe("AppConfig.deploymentSlot", () => {
+  it("is null when the API is not deployed in slots", () => {
+    expect(configWith({}).deploymentSlot).toBeNull();
+  });
+
+  it("reads the slot and the live-slot file", () => {
+    expect(
+      configWith({
+        LOREUM_SLOT: "green",
+        LOREUM_LIVE_SLOT_FILE: "/opt/loreum-shared/live-slot",
+      }).deploymentSlot,
+    ).toEqual({ slot: "green", liveSlotFile: "/opt/loreum-shared/live-slot" });
+  });
+
+  it.each([
+    [{ LOREUM_SLOT: "green" }],
+    [{ LOREUM_LIVE_SLOT_FILE: "/opt/loreum-shared/live-slot" }],
+  ])("refuses %j, which sets only one of the pair", (env) => {
+    expect(() => configWith(env).deploymentSlot).toThrow(
+      "LOREUM_SLOT and LOREUM_LIVE_SLOT_FILE must be set together.",
+    );
+  });
+
+  it("refuses a slot name with characters other than lowercase letters, digits, and hyphens", () => {
+    expect(
+      () =>
+        configWith({
+          LOREUM_SLOT: "Green Slot",
+          LOREUM_LIVE_SLOT_FILE: "/opt/loreum-shared/live-slot",
+        }).deploymentSlot,
+    ).toThrow(
+      "LOREUM_SLOT may hold only lowercase letters, digits, and hyphens.",
+    );
+  });
+});

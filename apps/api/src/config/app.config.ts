@@ -211,6 +211,31 @@ export class AppConfig {
     return prefix;
   }
 
+  /**
+   * The blue/green slot this process belongs to (LOREUM_SLOT) and the file
+   * that names the live slot (LOREUM_LIVE_SLOT_FILE), or null when the API
+   * is not deployed in slots. ops/deploy/ecosystem.config.cjs sets both.
+   * See QueueWorkerGate.
+   */
+  get deploymentSlot(): { slot: string; liveSlotFile: string } | null {
+    const slot = this.configService.get<string>("LOREUM_SLOT")?.trim();
+    const liveSlotFile = this.configService
+      .get<string>("LOREUM_LIVE_SLOT_FILE")
+      ?.trim();
+    if (!slot && !liveSlotFile) return null;
+    if (!slot || !liveSlotFile) {
+      throw new Error(
+        "LOREUM_SLOT and LOREUM_LIVE_SLOT_FILE must be set together.",
+      );
+    }
+    if (!/^[a-z0-9-]{1,32}$/.test(slot)) {
+      throw new Error(
+        "LOREUM_SLOT may hold only lowercase letters, digits, and hyphens.",
+      );
+    }
+    return { slot, liveSlotFile };
+  }
+
   get jwt() {
     return {
       secret: this.configService.getOrThrow<string>("JWT_SECRET"),

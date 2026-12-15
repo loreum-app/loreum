@@ -14,7 +14,11 @@ import { ladderBackoff } from "../retry-ladder";
 import { OAuthClientsService } from "../../oauth/oauth-clients.service";
 
 // Purges use the retry ladder; the scheduled jobs keep the queue's default.
-@Processor("maintenance", { settings: { backoffStrategy: ladderBackoff } })
+// QueueWorkerGate starts the worker (autorun: false).
+@Processor("maintenance", {
+  settings: { backoffStrategy: ladderBackoff },
+  autorun: false,
+})
 export class MaintenanceProcessor extends WorkerHost {
   private readonly logger = new Logger(MaintenanceProcessor.name);
 

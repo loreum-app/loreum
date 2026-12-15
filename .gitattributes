@@ -1,0 +1,3 @@
+# Operations scripts and configs run on Linux; keep LF line endings on every
+# checkout, including Windows with core.autocrlf.
+ops/** text eol=lf

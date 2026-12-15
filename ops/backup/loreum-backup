@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# Nightly off-server backup of the Loreum database and environment files.
+#
+# Dumps the database from the Compose Postgres container, encrypts the dump
+# and a tarball of the env files to the age recipients in
+# BACKUP_AGE_RECIPIENTS_FILE, signs a manifest of both with the SSH key in
+# BACKUP_SIGNING_KEY, uploads them with rclone to
+# BACKUP_REMOTE/<YYYY-MM-DDTHHMMSSZ>/, and prunes old backups (7 daily,
+# 4 weekly, 12 monthly by default). Pings HEALTHCHECK_BACKUP_URL at the start,
+# on success, and on failure.
+#
+# Usage: loreum-backup [--no-upload]
+#   --no-upload  dump, verify, and encrypt, then delete the result instead of
+#                uploading it and pruning; healthcheck pings are skipped.
+#
+# Settings are read from BACKUP_CONFIG (default /etc/loreum/backup.env); see
+# ops/backup/backup.env.example and "Backups" in docs/DEPLOYMENT.md.
+set -euo pipefail
+
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+# shellcheck source-path=SCRIPTDIR source=retention.sh
+. "$here/retention.sh"
+
+log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >&2; }
+die() { log "error: $*"; exit 1; }
+
+upload=1
+case ${1:-} in
+  "") ;;
+  --no-upload) upload=0 ;;
+  *) die "unknown argument: $1 (usage: loreum-backup [--no-upload])" ;;
+esac
+
+config=${BACKUP_CONFIG:-/etc/loreum/backup.env}
+[[ -r $config ]] || die "cannot read $config"
+set -a
+# shellcheck source=/dev/null
+. "$config"
+set +a
+# The remote is defined by RCLONE_CONFIG_* variables in the config; set
+# RCLONE_CONFIG there to use an rclone.conf instead.
+export RCLONE_CONFIG=${RCLONE_CONFIG:-/dev/null}
+
+: "${BACKUP_REMOTE:?must name the rclone destination, such as r2:loreum-backups/production}"
+: "${BACKUP_AGE_RECIPIENTS_FILE:?must name the file of age public keys}"
+: "${BACKUP_SIGNING_KEY:?must name the SSH private key that signs backups}"
+: "${BACKUP_PG_CONTAINER:=loreum-postgres}"
+: "${BACKUP_PG_USER:?must name the Postgres user}"
+: "${BACKUP_PG_DATABASE:?must name the database}"
+: "${BACKUP_WORK_DIR:=/var/lib/loreum-backup}"
+: "${BACKUP_ENV_FILES:=}"
+: "${BACKUP_KEEP_DAILY:=7}"
+: "${BACKUP_KEEP_WEEKLY:=4}"
+: "${BACKUP_KEEP_MONTHLY:=12}"
+if ((upload)); then
+  : "${HEALTHCHECK_BACKUP_URL:?must be the Healthchecks.io ping URL}"
+fi
+
+run_id=$(cat /proc/sys/kernel/random/uuid)
+run_log=$(mktemp)
+# Everything written to stderr also goes to run_log, which a failure ping
+# sends. finish waits for tee so the log is complete before it is read.
+exec 3>&2
+exec 2> >(tee -a "$run_log" >&3)
+tee_pid=$!
+
+# Healthchecks.io takes the request body as the run's log (the last 100 KB).
+ping() {
+  ((upload)) || return 0
+  local suffix=$1 body=${2:-}
+  curl -fsS -m 10 --retry 5 -o /dev/null --data-binary "$body" \
+    "${HEALTHCHECK_BACKUP_URL%/}${suffix}?rid=$run_id" ||
+    log "warning: healthcheck ping ${suffix:-success} failed"
+}
+
+stamp=$(date -u +%Y-%m-%dT%H%M%SZ)
+work="$BACKUP_WORK_DIR/$stamp"
+
+finish() {
+  local status=$?
+  rm -rf "$work"
+  if ((status != 0)); then
+    log "backup $stamp failed"
+  fi
+  exec 2>&3
+  wait "$tee_pid" || true
+  if ((status != 0)); then
+    ping /fail "$(tail -c 100000 "$run_log")"
+  fi
+  rm -f "$run_log"
+}
+trap finish EXIT
+
+ping /start
+[[ -s $BACKUP_AGE_RECIPIENTS_FILE ]] || die "$BACKUP_AGE_RECIPIENTS_FILE is missing or empty"
+[[ -r $BACKUP_SIGNING_KEY ]] || die "cannot read the signing key $BACKUP_SIGNING_KEY"
+log "backup $stamp: dumping $BACKUP_PG_DATABASE from $BACKUP_PG_CONTAINER"
+umask 077
+mkdir -p "$work"
+
+# The container's own pg_dump matches the server version. -Fc is compressed
+# and lets pg_restore pick tables.
+docker exec "$BACKUP_PG_CONTAINER" \
+  pg_dump -U "$BACKUP_PG_USER" -d "$BACKUP_PG_DATABASE" -Fc --no-password \
+  >"$work/db.dump"
+# Reading the archive's table of contents catches a truncated or corrupt dump
+# before it is encrypted, which the server cannot undo.
+entries=$(docker exec -i "$BACKUP_PG_CONTAINER" pg_restore --list <"$work/db.dump" | grep -c '^[0-9]')
+log "dump is $(stat -c %s "$work/db.dump") bytes with $entries archive entries"
+
+age -R "$BACKUP_AGE_RECIPIENTS_FILE" -o "$work/db.dump.age" "$work/db.dump"
+rm -f "$work/db.dump"
+
+if [[ -n $BACKUP_ENV_FILES ]]; then
+  # Member names are relative (opt/loreum-shared/env/api.env), so extracting
+  # them can only write below the directory a restore chooses.
+  env_files=()
+  # shellcheck disable=SC2086 # BACKUP_ENV_FILES is a space-separated list of paths
+  for file in $BACKUP_ENV_FILES; do
+    [[ $file == /* && -f $file ]] || die "BACKUP_ENV_FILES: $file is not an absolute path to a file"
+    env_files+=("${file#/}")
+  done
+  tar -cf - -C / -- "${env_files[@]}" |
+    age -R "$BACKUP_AGE_RECIPIENTS_FILE" -o "$work/env.tar.age"
+fi
+
+# The manifest names the backup and the checksum of each file, and the
+# signature proves the backup host wrote it: anyone can encrypt to the age
+# public key, so a valid ciphertext alone proves nothing about its origin.
+{
+  echo "loreum-backup v1"
+  echo "name $stamp"
+  (cd "$work" && sha256sum -- *.age)
+} >"$work/MANIFEST"
+ssh-keygen -q -Y sign -f "$BACKUP_SIGNING_KEY" -n loreum-backup "$work/MANIFEST"
+log "encrypted and signed: $(cd "$work" && du -b -- *.age | tr '\t\n' ' ')"
+
+if ((!upload)); then
+  log "backup $stamp verified and encrypted; --no-upload, so nothing was uploaded"
+  exit 0
+fi
+
+destination="${BACKUP_REMOTE%/}/$stamp"
+# copy checks each object's size and MD5 after uploading; --immutable refuses
+# to overwrite a backup that already exists under this name.
+rclone copy --immutable "$work" "$destination"
+log "uploaded to $destination"
+
+# Prune only after the upload succeeded. A listing that fails stops the run
+# (and alerts) rather than pruning from a partial list.
+listing=$(rclone lsf --dirs-only "${BACKUP_REMOTE%/}/" | sed 's#/$##')
+grep -qx "$stamp" <<<"$listing" || die "the new backup $stamp is missing from the listing"
+# Names sort by time. One dated after this run did not come from this host's
+# clock: someone else wrote to the bucket. Counting it would let it push real
+# backups out of the retention, so stop and alert instead of pruning.
+future=$(grep -E "$BACKUP_NAME_PATTERN" <<<"$listing" | awk -v now="$stamp" '$0 > now' | tr '\n' ' ')
+[[ -z $future ]] || die "backups dated after this run are in the bucket: $future; check for tampering; nothing was pruned"
+pruned=0
+while IFS= read -r old; do
+  [[ -n $old && $old != "$stamp" ]] || continue
+  rclone purge "${BACKUP_REMOTE%/}/$old"
+  log "pruned $old"
+  pruned=$((pruned + 1))
+done < <(retention_prune "$BACKUP_KEEP_DAILY" "$BACKUP_KEEP_WEEKLY" "$BACKUP_KEEP_MONTHLY" <<<"$listing")
+
+summary="backup $stamp uploaded; pruned $pruned; $(retention_keep "$BACKUP_KEEP_DAILY" "$BACKUP_KEEP_WEEKLY" "$BACKUP_KEEP_MONTHLY" <<<"$listing" | wc -l) kept"
+log "$summary"
+ping "" "$summary"

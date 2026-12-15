@@ -4,7 +4,11 @@ import { Job } from "bullmq";
 import { OutboundMail, OutgoingMessage } from "../../mail/outbound-mail";
 import { ladderBackoff } from "../retry-ladder";
 
-@Processor("notifications", { settings: { backoffStrategy: ladderBackoff } })
+// QueueWorkerGate starts the worker (autorun: false).
+@Processor("notifications", {
+  settings: { backoffStrategy: ladderBackoff },
+  autorun: false,
+})
 export class NotificationProcessor extends WorkerHost {
   private readonly logger = new Logger(NotificationProcessor.name);
 

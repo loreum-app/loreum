@@ -1,0 +1,23 @@
+# Installed as /etc/systemd/system/loreum-backup.service; started nightly by
+# loreum-backup.timer. See "Backups" in docs/DEPLOYMENT.md.
+[Unit]
+Description=Loreum database backup to R2
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/loreum-backup/loreum-backup
+Environment=BACKUP_CONFIG=/etc/loreum/backup.env
+StateDirectory=loreum-backup
+StateDirectoryMode=0700
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+NoNewPrivileges=true
+# A dump that hangs is killed and reported as a failure.
+TimeoutStartSec=2h

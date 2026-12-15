@@ -14,6 +14,7 @@ import { QueueWorkers } from "./queue-workers";
 import { FAILED_JOB_RETENTION } from "./retry-ladder";
 import { EdgeCacheListener } from "./listeners/edge-cache.listener";
 import { EdgeCachePurger } from "../images/edge-cache-purger";
+import { QueueWorkerGate } from "./queue-worker-gate";
 
 @Module({
   imports: [
@@ -63,7 +64,24 @@ import { EdgeCachePurger } from "../images/edge-cache-purger";
     QueueWorkers,
     EdgeCacheListener,
     EdgeCachePurger,
+    {
+      provide: QueueWorkerGate,
+      inject: [
+        AppConfig,
+        NotificationProcessor,
+        SearchIndexProcessor,
+        MaintenanceProcessor,
+      ],
+      useFactory: (
+        config: AppConfig,
+        ...processors: [
+          NotificationProcessor,
+          SearchIndexProcessor,
+          MaintenanceProcessor,
+        ]
+      ) => new QueueWorkerGate(config.deploymentSlot, processors),
+    },
   ],
-  exports: [BullModule, QueueWorkers],
+  exports: [BullModule, QueueWorkers, QueueWorkerGate],
 })
 export class QueueModule {}
