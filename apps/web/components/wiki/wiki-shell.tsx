@@ -97,6 +97,7 @@ function navGroups(
           href: `${base}/timeline`,
           count: world.counts.events,
         },
+        { label: "Maps", href: `${base}/maps`, count: world.counts.maps },
         { label: "Lore", href: `${base}/lore`, count: world.counts.lore },
         {
           label: "Storyboard",
@@ -227,7 +228,10 @@ export function WikiShell({
   const [searchUsed, setSearchUsed] = useState(false);
   const { sections, activeId } = usePageSections("[data-wiki-article]");
   const pathname = useDecodedPathname();
-  const onRelationshipMap = pathname === `/worlds/${world.slug}/relationships`;
+  // The relationship map and maps fill the window below the bar.
+  const onRelationshipMap =
+    pathname === `/worlds/${world.slug}/relationships` ||
+    pathname.startsWith(`/worlds/${world.slug}/maps/`);
 
   const openMenu = () => {
     setMenuUsed(true);

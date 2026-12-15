@@ -298,9 +298,54 @@ describe("creating from a dialog", () => {
 });
 
 describe("creating a timeline event", () => {
+  it("sends the location the event is set at", async () => {
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path.endsWith("/timeline/eras")) return [];
+      if (path.endsWith("/entities?type=LOCATION")) {
+        return [{ id: "loc-1", name: "Yavin 4", slug: "yavin-4" }];
+      }
+      if (path.endsWith("/timeline-config")) {
+        return { ...CONFIG, timelineMode: "custom" };
+      }
+      return { id: "event-1", name: "Battle of Yavin" };
+    });
+    render(
+      <CreateTimelineEventDialog
+        open
+        onOpenChange={vi.fn()}
+        projectSlug="reach"
+        onCreated={vi.fn()}
+      />,
+    );
+    const form = screen.getByRole("dialog", { name: "New timeline event" });
+    fireEvent.change(within(form).getByLabelText("Name"), {
+      target: { value: "Battle of Yavin" },
+    });
+    fireEvent.change(await within(form).findByLabelText("Start value"), {
+      target: { value: "0" },
+    });
+    fireEvent.click(
+      await within(form).findByRole("button", { name: /^Location/ }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Yavin 4" }));
+
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Create" }));
+    });
+
+    const post = vi
+      .mocked(api)
+      .mock.calls.find(([, init]) => init?.method === "POST");
+    expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
+      name: "Battle of Yavin",
+      locationSlug: "yavin-4",
+    });
+  });
+
   it("accepts a date before the start of the world's configured range", async () => {
     vi.mocked(api).mockImplementation(async (path: string) => {
       if (path.endsWith("/timeline/eras")) return [];
+      if (path.endsWith("/entities?type=LOCATION")) return [];
       if (path.endsWith("/timeline-config")) {
         return {
           ...CONFIG,

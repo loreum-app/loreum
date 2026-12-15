@@ -519,24 +519,25 @@ A named time period within a project's timeline. Renders as a colored background
 
 A point or span on the timeline. Can be linked to entities with roles.
 
-| Field          | Type           | Notes                                                  |
-| -------------- | -------------- | ------------------------------------------------------ |
-| `id`           | String (cuid)  | PK                                                     |
-| `projectId`    | String         | FK -> Project                                          |
-| `name`         | String         |                                                        |
-| `description`  | String? (Text) |                                                        |
-| `date`         | String         | Human-readable label ("19 BBY", "March 1945")          |
-| `dateValue`    | Float?         | Numeric value for positioning on Gantt                 |
-| `endDate`      | String?        | End label (for duration events)                        |
-| `endDateValue` | Float?         | End numeric value                                      |
-| `sortOrder`    | Int            | Orders events that start at the same place             |
-| `periodStart`  | String?        |                                                        |
-| `periodEnd`    | String?        |                                                        |
-| `significance` | String         | `"moderate"` default. minor, moderate, major, critical |
-| `eraId`        | String?        | FK -> Era (nullable, SetNull on delete)                |
-| `createdAt`    | DateTime       |                                                        |
+| Field          | Type           | Notes                                                    |
+| -------------- | -------------- | -------------------------------------------------------- |
+| `id`           | String (cuid)  | PK                                                       |
+| `projectId`    | String         | FK -> Project                                            |
+| `name`         | String         |                                                          |
+| `description`  | String? (Text) |                                                          |
+| `date`         | String         | Human-readable label ("19 BBY", "March 1945")            |
+| `dateValue`    | Float?         | Numeric value for positioning on Gantt                   |
+| `endDate`      | String?        | End label (for duration events)                          |
+| `endDateValue` | Float?         | End numeric value                                        |
+| `sortOrder`    | Int            | Orders events that start at the same place               |
+| `periodStart`  | String?        |                                                          |
+| `periodEnd`    | String?        |                                                          |
+| `significance` | String         | `"moderate"` default. minor, moderate, major, critical   |
+| `eraId`        | String?        | FK -> Era (nullable, SetNull on delete)                  |
+| `locationId`   | String?        | FK -> Entity (SetNull on delete): where the event is set |
+| `createdAt`    | DateTime       |                                                          |
 
-**Indexes:** `[projectId, sortOrder]`, `[projectId, dateValue]`
+**Indexes:** `[projectId, sortOrder]`, `[projectId, dateValue]`, `[locationId]`
 **Relations:** Era?, TimelineEventEntity[], Scene[], PlotPoint[]
 
 **Design rationale:** `date`/`endDate` are human-readable strings; `dateValue`/`endDateValue` are numeric floats for Gantt positioning. This dual representation supports both display ("19 BBY") and computation (grid column placement).
@@ -599,23 +600,41 @@ Custom calendar definition for fantasy/sci-fi worlds.
 
 ### Map `maps` - Built
 
-An uploaded map image with a coordinate grid. Locations can be pinned on it.
+A map image with location entities pinned on it (`map_placements`). A map can show a place (`locationId`): a city map shows its city, and every pin of that city on other maps opens it.
 
-| Field       | Type          | Notes                                     |
-| ----------- | ------------- | ----------------------------------------- |
-| `id`        | String (cuid) | PK                                        |
-| `projectId` | String        | FK -> Project                             |
-| `name`      | String        |                                           |
-| `slug`      | String        |                                           |
-| `imageUrl`  | String        | R2/S3 URL                                 |
-| `width`     | Int           | Image width in pixels                     |
-| `height`    | Int           | Image height in pixels                    |
-| `gridSize`  | Int           | `50` default. Grid cell size for snapping |
-| `createdAt` | DateTime      |                                           |
-| `updatedAt` | DateTime      |                                           |
+| Field        | Type          | Notes                                                                 |
+| ------------ | ------------- | --------------------------------------------------------------------- |
+| `id`         | String (cuid) | PK                                                                    |
+| `projectId`  | String        | FK -> Project                                                         |
+| `name`       | String        |                                                                       |
+| `slug`       | String        |                                                                       |
+| `imageId`    | String?       | FK -> Image of the same world (composite with `projectId`, no action) |
+| `width`      | Int           | Image width in pixels, copied from the image                          |
+| `height`     | Int           | Image height in pixels, copied from the image                         |
+| `locationId` | String?       | FK -> Entity (set null): the place the map shows                      |
+| `imageUrl`   | String?       | Deprecated, never written; dropped in a later release                 |
+| `gridSize`   | Int           | Deprecated, never used; dropped in a later release                    |
+| `createdAt`  | DateTime      |                                                                       |
+| `updatedAt`  | DateTime      |                                                                       |
 
-**Unique:** `[projectId, slug]`
-**Relations:** Location[]
+**Unique:** `[projectId, slug]`, `[projectId, id]`
+**Relations:** MapPlacement[]
+
+### MapPlacement `map_placements` - Built
+
+A location pinned on a map. Pins are part of their map in the history: placing, moving, or removing one is an update of the map.
+
+| Field       | Type   | Notes                                                          |
+| ----------- | ------ | -------------------------------------------------------------- |
+| `projectId` | String | Part of both composite foreign keys                            |
+| `mapId`     | String | FK -> Map (cascade)                                            |
+| `entityId`  | String | FK -> Entity (cascade), a location                             |
+| `x`         | Float  | 0 (left edge) to 1 (right edge) of the image; a CHECK keeps it |
+| `y`         | Float  | 0 (top edge) to 1 (bottom edge) of the image                   |
+
+**Primary key:** `[mapId, entityId]`
+
+**Design rationale:** A join table rather than `locations.mapId/x/y`, so one location can be pinned on several maps. Positions are fractions of the image, so a replaced image of the same area keeps its pins. `locations.mapId`, `x`, and `y` were never written and are dropped in a later release.
 
 ---
 

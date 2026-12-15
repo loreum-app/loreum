@@ -55,11 +55,14 @@ const FOUNDING: TimelineEvent = {
 
 beforeEach(() => {
   vi.mocked(api).mockReset();
-  // The event sheet loads eras, the calendar, and backlinks; there are none.
+  // The event sheet loads eras, the calendar, locations, and backlinks;
+  // there are none.
   vi.mocked(api).mockImplementation(async (path: string) =>
     path.endsWith("/timeline-config")
       ? CONFIG
-      : path.endsWith("/timeline/eras") || path.includes("/backlinks?")
+      : path.endsWith("/timeline/eras") ||
+          path.endsWith("/entities?type=LOCATION") ||
+          path.includes("/backlinks?")
         ? []
         : {},
   );

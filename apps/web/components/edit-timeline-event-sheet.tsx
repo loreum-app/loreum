@@ -9,6 +9,7 @@ import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { LinkedFromSection } from "@/components/references/linked-from";
+import { EventLocationField } from "@/components/maps/event-location-field";
 import { DatePicker } from "@loreum/ui/date-picker";
 import {
   Select,
@@ -44,6 +45,7 @@ interface EventSheetFields {
   description: string;
   significance: string;
   eraSlug: string;
+  locationSlug: string;
 }
 
 function storedFields(event: TimelineEvent): EventSheetFields {
@@ -56,6 +58,7 @@ function storedFields(event: TimelineEvent): EventSheetFields {
     description: event.description ?? "",
     significance: event.significance,
     eraSlug: event.era?.slug ?? "",
+    locationSlug: event.location?.slug ?? "",
   };
 }
 
@@ -84,6 +87,7 @@ export function EditTimelineEventSheet({
   const [description, setDescription] = useState("");
   const [significance, setSignificance] = useState("moderate");
   const [eraSlug, setEraSlug] = useState("");
+  const [locationSlug, setLocationSlug] = useState("");
   const [saving, setSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -101,6 +105,7 @@ export function EditTimelineEventSheet({
     description,
     significance,
     eraSlug,
+    locationSlug,
   };
   const dirty =
     stored !== null && JSON.stringify(fields) !== JSON.stringify(stored);
@@ -114,6 +119,7 @@ export function EditTimelineEventSheet({
     setDescription(from.description);
     setSignificance(from.significance);
     setEraSlug(from.eraSlug);
+    setLocationSlug(from.locationSlug);
   };
 
   useEffect(() => {
@@ -165,6 +171,7 @@ export function EditTimelineEventSheet({
             significance,
             // An empty slug clears the era.
             eraSlug,
+            locationSlug: locationSlug || null,
           }),
         },
       );
@@ -332,6 +339,13 @@ export function EditTimelineEventSheet({
               </Select>
             </div>
           )}
+
+          <EventLocationField
+            id="edit-te-location"
+            projectSlug={projectSlug}
+            value={locationSlug}
+            onChange={setLocationSlug}
+          />
 
           <div className="space-y-2">
             <Label htmlFor="edit-te-desc">Description</Label>

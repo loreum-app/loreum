@@ -50,6 +50,7 @@ import {
   Clock,
   ScrollText,
   Map,
+  MapPinned,
   ChevronRight,
   Plus,
   Check,
@@ -117,6 +118,7 @@ const builtInTypes: {
 const otherNav = [
   { icon: Network, label: "Relationships", href: "relationships" },
   { icon: Clock, label: "Timeline", href: "timeline" },
+  { icon: MapPinned, label: "Maps", href: "maps" },
   { icon: ScrollText, label: "Lore", href: "lore" },
   { icon: Map, label: "Storyboard", href: "storyboard" },
 ];

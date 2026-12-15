@@ -68,6 +68,7 @@ export interface WikiOverview {
     relationships: number;
     plotlines: number;
     works: number;
+    maps: number;
   };
   /**
    * The date up to which the wiki shows the story, as the world writes

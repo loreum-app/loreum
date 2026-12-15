@@ -635,6 +635,8 @@ describe("Maps (integration)", () => {
         "the-galaxy",
       ]);
       await wiki("/maps/echo-base").expect(404);
+      const overview = await wiki("").expect(200);
+      expect(overview.body.counts.maps).toBe(1);
     });
 
     it("shows every map and pin of a public world without a cutoff", async () => {

@@ -622,6 +622,7 @@ describe("Public wiki (integration)", () => {
           relationships: 2,
           plotlines: 1,
           works: 1,
+          maps: 0,
         },
       });
       expect(res.body.types).toEqual([

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { EventLocationField } from "@/components/maps/event-location-field";
 import { api } from "@/lib/api";
 import { useDialogCloseGuard } from "@/lib/unsaved-changes";
 import { Button } from "@loreum/ui/button";
@@ -58,6 +59,7 @@ export function CreateTimelineEventDialog({
   const [description, setDescription] = useState("");
   const [significance, setSignificance] = useState("moderate");
   const [eraSlug, setEraSlug] = useState("");
+  const [locationSlug, setLocationSlug] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -87,6 +89,7 @@ export function CreateTimelineEventDialog({
     setDescription("");
     setSignificance("moderate");
     setEraSlug("");
+    setLocationSlug("");
     setError(null);
   };
   const dirty =
@@ -97,7 +100,8 @@ export function CreateTimelineEventDialog({
     endDateValue !== "" ||
     description !== "" ||
     significance !== "moderate" ||
-    eraSlug !== "";
+    eraSlug !== "" ||
+    locationSlug !== "";
   const guardedOpenChange = useDialogCloseGuard(
     open,
     dirty,
@@ -154,6 +158,7 @@ export function CreateTimelineEventDialog({
             description: description.trim() || undefined,
             significance,
             eraSlug: eraSlug || undefined,
+            locationSlug: locationSlug || undefined,
           }),
         },
       );
@@ -345,6 +350,13 @@ export function CreateTimelineEventDialog({
                 </div>
               )}
             </div>
+
+            <EventLocationField
+              id="te-location"
+              projectSlug={projectSlug}
+              value={locationSlug}
+              onChange={setLocationSlug}
+            />
 
             <div className="space-y-2">
               <Label htmlFor="te-desc">Description</Label>

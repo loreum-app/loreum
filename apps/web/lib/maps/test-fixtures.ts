@@ -1,0 +1,127 @@
+import type { MapView } from "@loreum/types";
+
+/**
+ * A small custom-calendar galaxy: Tatooine, Yavin 4, and the Death Star are
+ * pinned; Dagobah is not. Luke goes Tatooine (-19) → Yavin 4 (0) → Dagobah
+ * (3); Obi-Wan goes Tatooine (-19) → Death Star (0), dies there, and appears
+ * on Dagobah (3) after his death. Han is in a scene on Yavin 4 at 0.
+ */
+export function mapFixture(): MapView {
+  const place = (id: string, name: string) => ({ id, name, slug: id });
+  const pin = (id: string, name: string, x: number, y: number) => ({
+    entityId: id,
+    name,
+    slug: id,
+    x,
+    y,
+    maps: [],
+  });
+  const event = (
+    id: string,
+    name: string,
+    at: number,
+    locationId: string,
+    entityIds: string[],
+  ) => ({
+    id,
+    name,
+    start: at,
+    end: at,
+    significance: "major" as const,
+    eraId: null,
+    locationId,
+    entityIds,
+  });
+  const visit = (
+    entityId: string,
+    locationId: string,
+    at: number,
+    id: string,
+    kind: "event" | "scene" = "event",
+  ) => ({ entityId, locationId, at, source: { kind, id } });
+
+  return {
+    map: {
+      id: "map-galaxy",
+      slug: "the-galaxy",
+      name: "The Galaxy",
+      imageId: "image-1",
+      width: 2000,
+      height: 1000,
+      location: null,
+      pinCount: 3,
+    },
+    calendar: {
+      timelineMode: "custom",
+      timelineStart: null,
+      timelineEnd: null,
+      timelineLabelPrefix: null,
+      timelineLabelSuffix: " ABY",
+      timelineBeforeZeroPrefix: null,
+      timelineBeforeZeroSuffix: " BBY",
+      timelineZeroSide: "after",
+      mapRange: null,
+    },
+    range: { start: -19, end: 3 },
+    eras: [
+      {
+        id: "era-rebellion",
+        slug: "rebellion",
+        name: "Rebellion",
+        color: "#ef4444",
+        start: 0,
+        end: 4,
+      },
+    ],
+    pins: [
+      pin("death-star", "Death Star", 0.5, 0.5),
+      pin("tatooine", "Tatooine", 0.2, 0.8),
+      pin("yavin", "Yavin 4", 0.8, 0.2),
+    ],
+    events: [
+      event("e-birth", "Twins born", -19, "tatooine", ["luke", "obi-wan"]),
+      event("e-yavin", "Battle of Yavin", 0, "yavin", ["luke"]),
+      event("e-duel", "Duel on the Death Star", 0, "death-star", ["obi-wan"]),
+      event("e-dagobah", "Training on Dagobah", 3, "dagobah", [
+        "luke",
+        "obi-wan",
+      ]),
+    ],
+    scenes: [
+      {
+        id: "s-throne",
+        title: "The throne room",
+        at: 0,
+        locationId: "yavin",
+        work: { slug: "a-new-hope", title: "A New Hope" },
+        entityIds: ["han"],
+      },
+    ],
+    visits: [
+      visit("luke", "tatooine", -19, "e-birth"),
+      visit("obi-wan", "tatooine", -19, "e-birth"),
+      visit("luke", "yavin", 0, "e-yavin"),
+      visit("obi-wan", "death-star", 0, "e-duel"),
+      visit("luke", "dagobah", 3, "e-dagobah"),
+      visit("obi-wan", "dagobah", 3, "e-dagobah"),
+      visit("han", "yavin", 0, "s-throne", "scene"),
+    ],
+    travelers: [
+      { id: "han", slug: "han", name: "Han", type: "CHARACTER", deaths: [] },
+      { id: "luke", slug: "luke", name: "Luke", type: "CHARACTER", deaths: [] },
+      {
+        id: "obi-wan",
+        slug: "obi-wan",
+        name: "Obi-Wan",
+        type: "CHARACTER",
+        deaths: [{ at: 0, until: null }],
+      },
+    ],
+    locations: [
+      place("dagobah", "Dagobah"),
+      place("death-star", "Death Star"),
+      place("tatooine", "Tatooine"),
+      place("yavin", "Yavin 4"),
+    ],
+  };
+}
