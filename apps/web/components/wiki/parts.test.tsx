@@ -22,6 +22,9 @@ describe("customFieldRows", () => {
       "https://mira.example/about",
     );
     expect(screen.getByRole("link").textContent).toBe("mira.example/about");
+    expect(screen.getByRole("link").getAttribute("rel")).toBe(
+      "noopener noreferrer nofollow ugc",
+    );
   });
 
   it("shows a stored javascript: URL as plain text, not a link", () => {

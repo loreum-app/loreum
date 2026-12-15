@@ -188,11 +188,14 @@ describe("missingRequiredFields", () => {
 });
 
 describe("httpUrl", () => {
-  it("returns an http or https address unchanged", () => {
+  it("returns an http or https address as the browser will read it", () => {
     expect(httpUrl("https://mira.example/about")).toBe(
       "https://mira.example/about",
     );
     expect(httpUrl("http://localhost:3000/x")).toBe("http://localhost:3000/x");
+    expect(httpUrl("  HTTPS://Mira.Example/a b\t")).toBe(
+      "https://mira.example/a%20b",
+    );
   });
 
   it("returns null for script, data, and relative values stored before URLs were checked", () => {

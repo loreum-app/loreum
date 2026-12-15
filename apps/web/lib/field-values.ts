@@ -132,8 +132,12 @@ export function missingRequiredFields(
 export function httpUrl(value: unknown): string | null {
   if (typeof value !== "string") return null;
   try {
-    const { protocol } = new URL(value);
-    return protocol === "http:" || protocol === "https:" ? value : null;
+    // Return the parsed form, not the stored text, so the link the browser
+    // follows is exactly the address that was checked.
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:"
+      ? url.href
+      : null;
   } catch {
     return null;
   }

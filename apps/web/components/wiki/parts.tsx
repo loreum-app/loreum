@@ -306,7 +306,7 @@ function formatValue(
       <a
         href={href}
         target="_blank"
-        rel="noopener noreferrer"
+        rel="noopener noreferrer nofollow ugc"
         className="underline decoration-signal/70 underline-offset-2"
       >
         {href.replace(/^https?:\/\//, "")}
