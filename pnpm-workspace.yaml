@@ -18,3 +18,10 @@ peerDependencyRules:
   allowedVersions:
     "@nestjs/throttler>@nestjs/common": "12"
     "@nestjs/throttler>@nestjs/core": "12"
+
+# Security floors for transitive dependencies of @nestjs/platform-express:
+# multer 2.5.0 and body-parser 2.4.0 fix upload and compressed-body DoS
+# advisories that the parent packages' own ranges still allow.
+overrides:
+  multer: "^2.5.0"
+  body-parser: "^2.4.0"
