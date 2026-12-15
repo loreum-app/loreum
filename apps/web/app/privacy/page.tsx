@@ -7,10 +7,11 @@ const sections = [
     body: (
       <>
         <p>
-          When you sign in with Google OAuth, we receive your email address,
-          display name, and profile picture. We store this to identify your
-          account. We do not access your Google contacts, calendar, or any other
-          data.
+          When you sign in with Google, Discord, or LinkedIn, we receive your
+          email address, whether that service has verified it, your display
+          name, and your profile picture. We store this to identify your
+          account. We do not access your contacts, calendar, messages, or any
+          other data from those services.
         </p>
         <p className="mt-3">
           We store the content you create: projects, entities, relationships,
@@ -103,9 +104,9 @@ const sections = [
     body: (
       <>
         <p>
-          We use Google for OAuth authentication, Cloudflare for CDN and file
-          storage, and Stripe for payment processing (Pro/Team). We do not sell,
-          share, or monetize your data in any other way.
+          We use Google, Discord, and LinkedIn for sign-in, Cloudflare for CDN
+          and file storage, and Stripe for payment processing (Pro/Team). We do
+          not sell, share, or monetize your data in any other way.
         </p>
       </>
     ),

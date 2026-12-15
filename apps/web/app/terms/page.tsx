@@ -63,9 +63,9 @@ const sections = [
     body: (
       <>
         <p>
-          You need a Google account to sign in. You&apos;re responsible for
-          maintaining the security of your Google account. One person, one
-          account. Don&apos;t share credentials.
+          You sign in with a Google, Discord, or LinkedIn account. You&apos;re
+          responsible for maintaining the security of each account you link. One
+          person, one account. Don&apos;t share credentials.
         </p>
       </>
     ),
