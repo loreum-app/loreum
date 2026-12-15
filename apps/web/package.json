@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "next dev --port 3020",
     "build": "next build",
-    "start": "next start",
+    "start": "next start -p 3020 -H 127.0.0.1",
     "check:boot-script": "node scripts/check-boot-script.mjs",
     "lint": "eslint --max-warnings 25",
     "check-types": "next typegen && tsc --noEmit",

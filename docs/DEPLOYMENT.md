@@ -167,6 +167,13 @@ pnpm --filter api start
 pnpm --filter web start
 ```
 
+`pnpm --filter web start` (or `npm run start` in `apps/web`) listens on
+`127.0.0.1:3020` only. The web app trusts `CF-Connecting-IP` to name the
+visitor, so nothing but the tunnel or a reverse proxy on the same host may
+reach it; point the tunnel at `http://localhost:3020` or
+`http://127.0.0.1:3020`. Don't start it with a bare `next start`, which
+listens on every interface.
+
 ### Backfills
 
 Some releases add an index over existing content and ask for a one-off backfill
@@ -193,23 +200,34 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
-- **0.11.1:** No migrations and no maintenance window. The apps can be
-  restarted in either order. Wiki pages are now rendered for each request
-  from cached API data, so the first page views after the restart are
-  slower while the cache fills.
+- **0.11.1:** No migrations and no maintenance window. Wiki pages are now
+  rendered for each request from cached API data, so the first page views
+  after the restart are slower while the cache fills. While the API is
+  down, wiki pages keep showing cached data for up to two minutes and then
+  show the error page; before, they kept serving the last rendered page.
+  The web app must start listening on loopback in the same restart that
+  starts its new code, which trusts `CF-Connecting-IP`, so the PM2 process
+  is replaced rather than restarted.
   1. In `apps/web/.env`, set `API_INTERNAL_URL` to the API's own address,
      `http://127.0.0.1:<API_PORT>/v1` (production: `http://127.0.0.1:3021/v1`).
-  2. Build both apps as usual (this release changes their code; the setting
-     itself is read at startup), then restart the API and the web app.
-  3. Make the web app reachable only through the tunnel, since it trusts
-     `CF-Connecting-IP`: in the PM2 command, start it with
-     `next start -p 3020 -H 127.0.0.1`, and in the tunnel's public hostname
-     settings point the service at `http://127.0.0.1:3020` (a `localhost`
-     target may resolve to `::1`, where the app no longer listens). Check
-     that `ss -ltn` shows `127.0.0.1:3020` and that the site still loads.
-  4. Check: open a few wiki pages, then confirm the web log has no
-     "Public wiki API returned 429" and the API's failed-request log shows
-     no `ip=` of the server's own public address.
+  2. Build both apps as usual while the old release runs.
+  3. Restart the API: `PM2_HOME=/opt/pm2 pm2 restart loreum-api`.
+  4. Replace the web process, which ran `bash -c "npx next start -p 3020"`
+     on every interface, with one that runs the package's start script:
+
+     ```sh
+     export PM2_HOME=/opt/pm2
+     pm2 delete loreum-web
+     pm2 start bash --name loreum-web --cwd /opt/loreum/apps/web -- -c "npm run start"
+     pm2 save
+     ```
+
+  5. Check that `ss -ltn | grep 3020` shows `127.0.0.1:3020` and no
+     `*:3020`, and that https://loreum.app loads through the tunnel (it
+     targets `http://localhost:3020`). Open a few wiki pages, then confirm
+     the web log (`pm2 logs loreum-web`) has no "Public wiki API returned
+     429" and the API's failed-request log shows no `ip=` of the server's
+     own public address.
 
 - **0.11.0:** Needs a maintenance window. The two join-table
   migrations add a column, fill it, make it NOT NULL, and change foreign
