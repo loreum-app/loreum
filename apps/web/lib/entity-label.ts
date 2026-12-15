@@ -5,6 +5,17 @@ const BUILT_IN_LABELS: Record<string, string> = {
   ITEM: "Item",
 };
 
+/**
+ * What each built-in type holds, in one phrase. The world dashboard, the
+ * entities overview, and each type's list page all use it, so they describe
+ * the type the same way.
+ */
+export const BUILT_IN_TYPE_DESCRIPTIONS = {
+  CHARACTER: "People, creatures, and other beings",
+  LOCATION: "Places, regions, and landmarks",
+  ORGANIZATION: "Factions, groups, and institutions",
+} as const;
+
 interface TypeNamed {
   type: string;
   item?: { itemType?: { name: string } | null } | null;
