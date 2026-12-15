@@ -33,7 +33,7 @@ echo none >"$LOREUM_SHARED/live-slot"
 
 start_slot() {
   env LOREUM_SLOT="$1" LOREUM_SLOT_DIR="/opt/loreum-$1" LOREUM_API_PORT="$2" \
-    LOREUM_WEB_PORT="$3" LOREUM_LIVE_SLOT_FILE="$LOREUM_SHARED/live-slot" pm2 start x
+    LOREUM_WEB_PORT="$3" LOREUM_METRICS_PORT="$4" LOREUM_LIVE_SLOT_FILE="$LOREUM_SHARED/live-slot" pm2 start x
 }
 slot_header() {
   curl -sS -o /dev/null -D - "http://127.0.0.1:$1/" | tr -d '\r' | sed -n 's/^[Ll]oreum-[Ss]lot: //p'
@@ -41,7 +41,7 @@ slot_header() {
 workers() { curl -sS "http://127.0.0.1:$1/v1/health" | sed -n 's/.*"queueWorkers":"\([a-z]*\)".*/\1/p'; }
 
 # --- cutover: blue starts behind a newly started Caddy ---------------------
-start_slot blue 3121 3120
+start_slot blue 3121 3120 9465
 sleep 1
 expect_eq "a slot started before the first switch keeps its workers paused" paused "$(workers 3121)"
 "$deploy" switch blue --cutover
@@ -60,7 +60,7 @@ expect_eq "CF-Connecting-IP reaches the API unchanged" \
   198.51.100.7 "$(sed -n 's/.*"cf-connecting-ip":"\([^"]*\)".*/\1/p' <<<"$headers")"
 
 # --- switch under load: no request fails ------------------------------------
-start_slot green 3221 3220
+start_slot green 3221 3220 9466
 sleep 1
 expect_eq "green, started while blue is live, keeps its workers paused" paused "$(workers 3221)"
 rm -f /tmp/load-*

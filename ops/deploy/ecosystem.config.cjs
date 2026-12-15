@@ -12,6 +12,7 @@ function required(name) {
 const slot = required("LOREUM_SLOT");
 const dir = required("LOREUM_SLOT_DIR");
 const apiPort = required("LOREUM_API_PORT");
+const metricsPort = required("LOREUM_METRICS_PORT");
 const webPort = required("LOREUM_WEB_PORT");
 const liveSlotFile = required("LOREUM_LIVE_SLOT_FILE");
 
@@ -23,6 +24,8 @@ module.exports = {
       script: "dist/src/main.js",
       env: {
         API_PORT: apiPort,
+        // Both slots run at once, so each needs its own metrics port.
+        METRICS_PORT: metricsPort,
         // The API runs its queue workers only while this slot is live.
         LOREUM_SLOT: slot,
         LOREUM_LIVE_SLOT_FILE: liveSlotFile,

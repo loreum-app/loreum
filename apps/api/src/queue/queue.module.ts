@@ -10,7 +10,6 @@ import { NotificationListener } from "./listeners/notification.listener";
 import { SearchIndexListener } from "./listeners/search-index.listener";
 import { MaintenanceListener } from "./listeners/maintenance.listener";
 import { QueueMetrics } from "./queue-metrics";
-import { QueueWorkers } from "./queue-workers";
 import { FAILED_JOB_RETENTION } from "./retry-ladder";
 import { EdgeCacheListener } from "./listeners/edge-cache.listener";
 import { EdgeCachePurger } from "../images/edge-cache-purger";
@@ -61,7 +60,6 @@ import { QueueWorkerGate } from "./queue-worker-gate";
     SearchIndexListener,
     MaintenanceListener,
     QueueMetrics,
-    QueueWorkers,
     EdgeCacheListener,
     EdgeCachePurger,
     {
@@ -82,6 +80,6 @@ import { QueueWorkerGate } from "./queue-worker-gate";
       ) => new QueueWorkerGate(config.deploymentSlot, processors),
     },
   ],
-  exports: [BullModule, QueueWorkers, QueueWorkerGate],
+  exports: [BullModule, QueueWorkerGate],
 })
 export class QueueModule {}

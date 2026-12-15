@@ -11,7 +11,7 @@ export type QueueWorkerState = "running" | "pausing" | "paused";
 
 /** A processor whose worker the gate starts and pauses. */
 export interface GatedWorker {
-  readonly worker: Pick<Worker, "pause" | "resume">;
+  readonly worker: Pick<Worker, "pause" | "resume" | "isRunning" | "isPaused">;
 }
 
 /** How often a process in a slot reads the live-slot file. */
@@ -41,6 +41,8 @@ export class QueueWorkerGate
 {
   private readonly logger = new Logger(QueueWorkerGate.name);
   private current: QueueWorkerState = "paused";
+  /** Whether the live-slot file last said to run; null before it was read. */
+  private shouldRunWorkers: boolean | null = null;
   private syncing: Promise<void> | null = null;
   private timer: NodeJS.Timeout | null = null;
   private readFailureLogged = false;
@@ -52,6 +54,28 @@ export class QueueWorkerGate
 
   get state(): QueueWorkerState {
     return this.current;
+  }
+
+  /**
+   * Whether the workers are doing what the gate wants, for the readiness
+   * check: true while the gate holds them paused in the idle slot, and
+   * otherwise only while every worker is running and not paused. A worker
+   * that lost Redis still counts as running; readiness tests Redis
+   * separately.
+   */
+  workersAsIntended(): boolean {
+    if (this.shouldRunWorkers === false) return true;
+    if (this.shouldRunWorkers === null || this.current !== "running") {
+      return false;
+    }
+    return this.processors.every((processor) => {
+      try {
+        return processor.worker.isRunning() && !processor.worker.isPaused();
+      } catch {
+        // WorkerHost throws until its worker has been created.
+        return false;
+      }
+    });
   }
 
   async onApplicationBootstrap(): Promise<void> {
@@ -85,6 +109,7 @@ export class QueueWorkerGate
   private async apply(): Promise<void> {
     const run = await this.shouldRun();
     if (run === undefined) return;
+    this.shouldRunWorkers = run;
     const where = this.deployment ? ` in slot ${this.deployment.slot}` : "";
     if (run && this.current !== "running") {
       await Promise.all(this.processors.map((p) => p.worker.resume()));

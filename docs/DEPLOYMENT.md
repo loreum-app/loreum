@@ -282,8 +282,9 @@ note and needs a maintenance window.
   1. Follow steps 1 to 3 of "Moving to blue/green": install Caddy, move the
      env files to `/opt/loreum-shared/env`, and clone both slots.
   2. Edit the shared env files before any slot starts.
-     `GET /v1/metrics` and `METRICS_TOKEN` are gone: remove `METRICS_TOKEN`
-     and set `METRICS_PORT` (9464) to serve metrics on loopback.
+     `GET /v1/metrics` and `METRICS_TOKEN` are gone: remove
+     `METRICS_TOKEN`. Each slot's API serves metrics on its own loopback
+     port, which the deploy script sets (see "Monitoring").
      `ALERT_EMAIL_TO` is no longer required with `SMTP_HOST`; keep it until
      step 5. Optionally set `SENTRY_DSN` in `api.env` and
      `NEXT_PUBLIC_SENTRY_DSN` in `web.env` (read at build time), and the
@@ -864,6 +865,7 @@ changes and a switch needs no Caddy reload.
 | 127.0.0.1:3020, 3021                    | Caddy: web and API of the live slot                                                |
 | 127.0.0.1:3120, 3121                    | Blue: web, API (`loreum-web-blue`, `loreum-api-blue` in PM2)                       |
 | 127.0.0.1:3220, 3221                    | Green: web, API (`loreum-web-green`, `loreum-api-green`)                           |
+| 127.0.0.1:9465, 9466                    | Blue and green API metrics, scraped by Alloy                                       |
 
 `loreum-deploy deploy <ref>` does this, in order, and stops at the first
 failure with the live slot still serving:
@@ -918,7 +920,7 @@ Both slots use the same `WIKI_REVALIDATE_SECRET` from `web.env` and
 
 **Env files.** `/opt/loreum-shared/env` holds the only copy, and each slot's
 `.env`, `apps/api/.env`, and `apps/web/.env` link to it. The PM2 config
-adds only per-slot values: `API_PORT`, `LOREUM_SLOT`, and
+adds only per-slot values: `API_PORT`, `METRICS_PORT`, `LOREUM_SLOT`, and
 `LOREUM_LIVE_SLOT_FILE` for the API, and `API_INTERNAL_URL` and the port for
 the web app. A changed env file takes effect when a slot starts, so restart
 the live slot (`pm2 restart loreum-api-blue --update-env`) or deploy.
@@ -1048,13 +1050,13 @@ that owns `/opt/loreum` and PM2, with `export PM2_HOME=/opt/pm2`.
 
    ```sh
    pm2 delete loreum-api loreum-web && pm2 save
-   mv /opt/loreum /opt/loreum-0.11.1
+   mv /opt/loreum /opt/loreum-0.11.2
    ln -s /opt/loreum-blue /opt/loreum
    sudo ln -s /opt/loreum/ops/deploy/loreum-deploy /usr/local/bin/loreum-deploy
    loreum-deploy status
    ```
 
-   Delete `/opt/loreum-0.11.1` after the next deploy succeeds. Compose
+   Delete `/opt/loreum-0.11.2` after the next deploy succeeds. Compose
    commands from now on: `cd /opt/loreum && docker compose -p loreum ...`.
 
 The next release deploys to green with `loreum-deploy deploy <ref>`.
@@ -1426,7 +1428,10 @@ everything works.
 
 - `ops/monitoring/alloy.alloy`: the Alloy configuration for the app server.
   Its header lists the environment variables to set (remote write and Loki
-  URLs and their basic auth). Set `METRICS_PORT=9464` in `apps/api/.env`.
+  URLs and their basic auth). It scrapes both blue/green slots, whose APIs
+  `loreum-deploy` starts with `METRICS_PORT` 9465 (blue) and 9466 (green);
+  `METRICS_PORT` in `api.env` applies only to an API started outside the
+  slots.
 - `ops/monitoring/alerts.yml`: alert rules for the API (down, not ready,
   Postgres or Redis unreachable, 5xx rate, p95 latency, database pool,
   queue backlog, failed jobs, email failures) and the host (CPU, memory,
@@ -1514,10 +1519,11 @@ GET /v1/ready
 
 Readiness, for an external uptime checker: `200 {"status":"ready"}` when
 Postgres answers a query, Redis answers `PING`, and the queue workers are
-running, each within 2 seconds; otherwise `503 {"status":"unavailable"}`.
-The body never says which check failed: the API logs that when the result
-changes, and `loreum_readiness_check` shows it. A result is reused for 5
-seconds, so frequent requests cost one round of checks.
+running (or, in the idle blue/green slot, paused), each within 2 seconds;
+otherwise `503 {"status":"unavailable"}`. The body never says which check
+failed: the API logs that when the result changes, and
+`loreum_readiness_check` shows it. A result is reused for 5 seconds, so
+frequent requests cost one round of checks.
 
 ```
 GET /v1/health

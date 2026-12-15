@@ -15,12 +15,15 @@ groups:
   - name: loreum-api
     rules:
       - alert: LoreumApiDown
-        expr: up{job="loreum-api"} == 0
+        # Neither blue/green slot answers. The idle slot is stopped during
+        # each deploy's build and after stop-idle, so one slot down is
+        # normal; LoreumPublicEndpointDown covers the live slot behind Caddy.
+        expr: max by (instance) (up{job="loreum-api"}) == 0
         for: 2m
         labels:
           severity: critical
         annotations:
-          summary: "The Loreum API on {{ $labels.instance }} has not answered a metrics scrape for 2 minutes."
+          summary: "No Loreum API process on {{ $labels.instance }} has answered a metrics scrape for 2 minutes."
 
       - alert: LoreumApiMetricsMissing
         # Alloy stopped sending: the API, Alloy, or the push path is down.
@@ -106,9 +109,11 @@ groups:
 
       - alert: LoreumQueueBacklog
         # Waiting jobs that keep growing: workers are stuck or too slow.
+        # Every API process reports the same Redis queues, so max, not sum,
+        # while both blue/green slots run.
         expr: |
-          sum by (instance, queue) (loreum_queue_jobs{state="waiting"}) > 100
-          and sum by (instance, queue) (delta(loreum_queue_jobs{state="waiting"}[30m])) > 0
+          max by (instance, queue) (loreum_queue_jobs{state="waiting"}) > 100
+          and max by (instance, queue) (delta(loreum_queue_jobs{state="waiting"}[30m])) > 0
         for: 30m
         labels:
           severity: warning
@@ -117,7 +122,8 @@ groups:
 
       - alert: LoreumFailedJobs
         # New jobs that failed every try. The API also emails at 1,000.
-        expr: sum by (instance, queue) (increase(loreum_queue_failed_jobs[1h])) > 10
+        # Each process reports the same queues, so max, not sum.
+        expr: max by (instance, queue) (increase(loreum_queue_failed_jobs[1h])) > 10
         for: 0m
         labels:
           severity: warning

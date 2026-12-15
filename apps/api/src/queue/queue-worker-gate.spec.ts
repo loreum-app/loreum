@@ -7,6 +7,8 @@ import { QueueWorkerGate, type GatedWorker } from "./queue-worker-gate";
 /** A worker that records what the gate asked of it. */
 function fakeWorker() {
   const calls: string[] = [];
+  let running = false;
+  let paused = false;
   let finishActiveJobs: () => void = () => {};
   let pauseRequested: () => void = () => {};
   const pauseCalled = new Promise<void>((resolve) => {
@@ -16,20 +18,29 @@ function fakeWorker() {
     worker: {
       resume: async () => {
         calls.push("resume");
+        running = true;
+        paused = false;
       },
       // Like BullMQ's, pause resolves once the worker's active jobs finish.
       pause: () => {
         calls.push("pause");
+        paused = true;
         pauseRequested();
         return new Promise<void>((resolve) => {
           finishActiveJobs = resolve;
         });
       },
+      isRunning: () => running,
+      isPaused: () => paused,
     },
   };
   return {
     processor,
     calls,
+    /** Stops the worker without the gate, as a crashed run loop would. */
+    stop: () => {
+      running = false;
+    },
     pauseCalled,
     finishActiveJobs: () => finishActiveJobs(),
   };
@@ -149,5 +160,49 @@ describe("QueueWorkerGate", () => {
 
     expect(w.calls).toEqual(["resume"]);
     expect(gate.state).toBe("running");
+  });
+
+  describe("readiness", () => {
+    it("counts running workers in the live slot as intended", async () => {
+      await writeFile(liveSlotFile, "blue");
+      const w = fakeWorker();
+      const gate = new QueueWorkerGate({ slot: "blue", liveSlotFile }, [
+        w.processor,
+      ]);
+
+      await gate.sync();
+
+      expect(gate.workersAsIntended()).toBe(true);
+    });
+
+    it("counts the idle slot's paused workers as intended", async () => {
+      await writeFile(liveSlotFile, "green");
+      const w = fakeWorker();
+      const gate = new QueueWorkerGate({ slot: "blue", liveSlotFile }, [
+        w.processor,
+      ]);
+
+      await gate.sync();
+
+      expect(gate.workersAsIntended()).toBe(true);
+      expect(w.calls).toEqual([]);
+    });
+
+    it("reports a worker of the live slot that stopped on its own", async () => {
+      const w = fakeWorker();
+      const gate = new QueueWorkerGate(null, [w.processor]);
+      await gate.sync();
+
+      w.stop();
+
+      expect(gate.workersAsIntended()).toBe(false);
+    });
+
+    it("reports workers whose slot has not been checked yet", () => {
+      const w = fakeWorker();
+      const gate = new QueueWorkerGate(null, [w.processor]);
+
+      expect(gate.workersAsIntended()).toBe(false);
+    });
   });
 });

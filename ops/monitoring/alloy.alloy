@@ -9,7 +9,6 @@
 //   LOKI_PUSH_URL           FILL IN: Loki push URL, e.g. https://.../loki/api/v1/push
 //   LOKI_USERNAME           FILL IN
 //   LOKI_PASSWORD           FILL IN
-//   LOREUM_METRICS_PORT     the API's METRICS_PORT (9464 unless changed)
 // Also FILL IN: the instance label below if the hostname is not the name
 // alerts should show.
 
@@ -24,11 +23,15 @@ prometheus.scrape "node" {
   forward_to      = [prometheus.relabel.instance.receiver]
 }
 
-// The API serves metrics on loopback only (see docs/DEPLOYMENT.md).
+// Each blue/green slot's API serves metrics on its own loopback port, set
+// in ops/deploy/loreum-deploy (see docs/DEPLOYMENT.md). The idle slot is
+// scraped too; while it is stopped its target is down, which the alert
+// rules allow for.
 prometheus.scrape "loreum_api" {
-  targets = [{
-    __address__ = "127.0.0.1:" + coalesce(sys.env("LOREUM_METRICS_PORT"), "9464"),
-  }]
+  targets = [
+    { __address__ = "127.0.0.1:9465", slot = "blue" },
+    { __address__ = "127.0.0.1:9466", slot = "green" },
+  ]
   job_name        = "loreum-api"
   metrics_path    = "/metrics"
   scrape_interval = "30s"

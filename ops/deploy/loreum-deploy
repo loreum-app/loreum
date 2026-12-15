@@ -38,6 +38,9 @@ export PM2_HOME
 # The ports are also written in ops/deploy/Caddyfile; change both together.
 readonly PROXY_WEB_PORT=3020 PROXY_API_PORT=3021
 readonly BLUE_WEB_PORT=3120 BLUE_API_PORT=3121 GREEN_WEB_PORT=3220 GREEN_API_PORT=3221
+# Each slot's API serves Prometheus metrics on its own loopback port; these
+# are also written in ops/monitoring/alloy.alloy.
+readonly BLUE_METRICS_PORT=9465 GREEN_METRICS_PORT=9466
 
 # Names the slot whose queue workers run (read by each API).
 live_slot_file="$LOREUM_SHARED/live-slot"
@@ -80,6 +83,7 @@ slot_dir() { printf '%s/loreum-%s' "$LOREUM_BASE" "$1"; }
 other_slot() { if [[ $1 == blue ]]; then echo green; else echo blue; fi; }
 web_port() { if [[ $1 == blue ]]; then echo "$BLUE_WEB_PORT"; else echo "$GREEN_WEB_PORT"; fi; }
 api_port() { if [[ $1 == blue ]]; then echo "$BLUE_API_PORT"; else echo "$GREEN_API_PORT"; fi; }
+metrics_port() { if [[ $1 == blue ]]; then echo "$BLUE_METRICS_PORT"; else echo "$GREEN_METRICS_PORT"; fi; }
 valid_slot() { [[ $1 == blue || $1 == green ]]; }
 
 # The live slot, or nothing before the first switch. The file holds "none"
@@ -124,6 +128,7 @@ start_slot() {
   done
   run env LOREUM_SLOT="$slot" LOREUM_SLOT_DIR="$dir" \
     LOREUM_API_PORT="$(api_port "$slot")" LOREUM_WEB_PORT="$(web_port "$slot")" \
+    LOREUM_METRICS_PORT="$(metrics_port "$slot")" \
     LOREUM_LIVE_SLOT_FILE="$live_slot_file" \
     pm2 start "$dir/ops/deploy/ecosystem.config.cjs" >/dev/null
 }

@@ -1,7 +1,7 @@
 import { Injectable, Logger, OnModuleInit } from "@nestjs/common";
 import { Gauge } from "@prometheus-io/client";
 import { PrismaService } from "../prisma/prisma.service";
-import { QueueWorkers } from "../queue/queue-workers";
+import { QueueWorkerGate } from "../queue/queue-worker-gate";
 import { SharedRedis } from "../redis/shared-redis";
 import { MetricsService } from "./metrics.service";
 
@@ -23,7 +23,8 @@ export const RESULT_REUSE_MS = 5000;
 
 /**
  * Whether this API process can serve requests: Postgres answers a query,
- * Redis answers PING, and the queue workers are running. The result is
+ * Redis answers PING, and the queue workers are running, or paused by the
+ * blue/green gate in the idle slot. The result is
  * served at GET /v1/ready for an external uptime checker, and published as
  * loreum_readiness_check for alert rules. Which check failed is logged when
  * the result changes and kept out of the public response.
@@ -37,7 +38,7 @@ export class Readiness implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: SharedRedis,
-    private readonly workers: QueueWorkers,
+    private readonly workers: QueueWorkerGate,
     private readonly metrics: MetricsService,
   ) {}
 
@@ -75,7 +76,7 @@ export class Readiness implements OnModuleInit {
     const checks = {
       postgres,
       redis,
-      queue_workers: this.workers.allRunning(),
+      queue_workers: this.workers.workersAsIntended(),
     };
     this.logChange(checks);
     return { ready: Object.values(checks).every(Boolean), checks };

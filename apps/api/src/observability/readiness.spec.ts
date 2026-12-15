@@ -10,7 +10,7 @@ import {
   vi,
 } from "vitest";
 import { PrismaService } from "../prisma/prisma.service";
-import type { QueueWorkers } from "../queue/queue-workers";
+import type { QueueWorkerGate } from "../queue/queue-worker-gate";
 import type { SharedRedis } from "../redis/shared-redis";
 import { createTestApp } from "../test/helpers";
 import { MetricsService } from "./metrics.service";
@@ -30,11 +30,13 @@ function readinessWith(clients: {
 }) {
   const prisma = { $queryRaw: clients.postgres ?? answers };
   const redis = { ping: clients.redis ?? answers };
-  const workers = { allRunning: () => clients.workersRunning ?? true };
+  const workers = {
+    workersAsIntended: () => clients.workersRunning ?? true,
+  };
   return new Readiness(
     prisma as unknown as PrismaService,
     redis as unknown as SharedRedis,
-    workers as unknown as QueueWorkers,
+    workers as unknown as QueueWorkerGate,
     new MetricsService(),
   );
 }
