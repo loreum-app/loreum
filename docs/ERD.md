@@ -114,22 +114,23 @@ A provider account its user removed as a sign-in method. It no longer signs in o
 
 JWT session with rotating refresh tokens. Token family enables refresh token reuse detection.
 
-| Field          | Type           | Notes                                        |
-| -------------- | -------------- | -------------------------------------------- |
-| `id`           | String (cuid)  | PK                                           |
-| `userId`       | String         | FK -> User                                   |
-| `tokenFamily`  | String (uuid)  | Groups refresh chain                         |
-| `lastTokenIat` | Int?           | Issued-at of the newest token (reuse check)  |
-| `ipAddress`    | String?        | Client IP                                    |
-| `userAgent`    | String? (Text) | Browser/device                               |
-| `lastActiveAt` | DateTime       | Rolling activity                             |
-| `expiresAt`    | DateTime       | Hard expiration                              |
-| `isValid`      | Boolean        | `true` default, set `false` on logout/revoke |
-| `createdAt`    | DateTime       |                                              |
+| Field              | Type           | Notes                                             |
+| ------------------ | -------------- | ------------------------------------------------- |
+| `id`               | String (cuid)  | PK                                                |
+| `userId`           | String         | FK -> User                                        |
+| `tokenFamily`      | String (uuid)  | Groups refresh chain                              |
+| `lastTokenIat`     | Int?           | Issued-at of the newest token (reuse check)       |
+| `previousTokenIat` | Int?           | Issued-at of the token the last rotation replaced |
+| `ipAddress`        | String?        | Client IP                                         |
+| `userAgent`        | String? (Text) | Browser/device                                    |
+| `lastActiveAt`     | DateTime       | Rolling activity                                  |
+| `expiresAt`        | DateTime       | Hard expiration                                   |
+| `isValid`          | Boolean        | `true` default, set `false` on logout/revoke      |
+| `createdAt`        | DateTime       |                                                   |
 
 **Indexes:** `userId`, `tokenFamily`, `expiresAt`
 
-**Design rationale:** Every sign-in creates its own session, so two browsers never share one and one's rotation never ends the other's. Each rotation issues a newer token, and the rotation is a compare-and-swap on `lastTokenIat`: of parallel requests that find the token aged, only the one that moves it forward sends a new cookie. For 60 seconds after a rotation, a token older than `lastTokenIat` is answered with the session's newest token (re-signed with the same issued-at), which covers requests in flight during the rotation and a browser whose rotation response was lost. After that, presenting it ends the session, so a copied cookie stops working once either holder rotates and its use signs both out. `tokenFamily` is still written to tokens but no longer checked.
+**Design rationale:** Every sign-in creates its own session, so two browsers never share one and one's rotation never ends the other's. Each rotation issues a newer token, and the rotation is a compare-and-swap on `lastTokenIat`: of parallel requests that find the token aged, only the one that moves it forward sends a new cookie. For 60 seconds after a rotation, the token it replaced (`previousTokenIat`, recorded by the compare-and-swap) is answered with the session's newest token (re-signed with the same issued-at), which covers requests in flight during the rotation and a browser whose rotation response was lost. Any older token, even within those 60 seconds, ends the session, so a cookie stolen earlier is not upgraded by waiting for the next rotation. After the 60 seconds, presenting the replaced token ends the session too, so a copied cookie stops working once either holder rotates and its use signs both out. `tokenFamily` is still written to tokens but no longer checked.
 
 ---
 

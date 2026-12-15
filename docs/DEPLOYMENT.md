@@ -328,6 +328,8 @@ note and needs a maintenance window.
        proven address. An account that 0.11.2 creates after the migration
        runs is not marked; its user signs in with the linked Google account
        either way.
+     - `20261224000300_session_previous_token_iat` adds a nullable column
+       to `sessions`.
 
      The API's queue workers now run only in the live slot, and
      `GET /v1/health` adds `queueWorkers`.
@@ -340,7 +342,9 @@ note and needs a maintenance window.
      both of those browsers are used after the cutover, the one holding the
      older token ends the shared session and both are signed out once.
      Signing in again gives each its own session. A browser whose last
-     rotation response from 0.11 never arrived is signed out once too.
+     rotation response from 0.11 never arrived is signed out once too, as
+     is one whose token 0.11.2 rotates during the cutover while another
+     of its requests is in flight.
      Everyone else stays signed in. A sign-in that is
      at the provider during the cutover comes back without the new state
      cookie and fails once; signing in again works.

@@ -192,13 +192,18 @@ describe("Auth (integration)", () => {
 
     /**
      * A signed-in user whose session's newest token was issued at
-     * `newestIat`, and a token for that session issued at `tokenIat`.
+     * `newestIat`, replacing one issued at `previousIat`, and a token for
+     * that session issued at `tokenIat`.
      */
-    async function sessionWithToken(newestIat: number, tokenIat: number) {
+    async function sessionWithToken(
+      newestIat: number,
+      tokenIat: number,
+      previousIat: number | null = null,
+    ) {
       const auth = await createAuthenticatedUser(prisma, module);
       await prisma.session.update({
         where: { id: auth.session.id },
-        data: { lastTokenIat: newestIat },
+        data: { lastTokenIat: newestIat, previousTokenIat: previousIat },
       });
       return { auth, cookie: cookieFor(auth, tokenIat) };
     }
@@ -241,11 +246,13 @@ describe("Auth (integration)", () => {
         .expect(200);
     });
 
-    it("answers a replaced token within the grace period after rotation with the session's newest token", async () => {
+    it("answers the token the last rotation replaced, within the grace period, with the session's newest token", async () => {
       const newestIat = nowSeconds() - 30;
+      const replacedIat = nowSeconds() - 3 * 60 * 60;
       const { auth, cookie } = await sessionWithToken(
         newestIat,
-        nowSeconds() - 3 * 60 * 60,
+        replacedIat,
+        replacedIat,
       );
 
       const res = await request(app.getHttpServer())
@@ -261,6 +268,31 @@ describe("Auth (integration)", () => {
         isValid: true,
         lastTokenIat: newestIat,
       });
+    });
+
+    it("ends the session when a token two rotations old is used within the grace period", async () => {
+      const newestIat = nowSeconds() - 30;
+      const previousIat = nowSeconds() - 2 * 60 * 60;
+      const { auth, cookie } = await sessionWithToken(
+        newestIat,
+        nowSeconds() - 4 * 60 * 60,
+        previousIat,
+      );
+
+      const res = await request(app.getHttpServer())
+        .get("/v1/auth/me")
+        .set("Cookie", cookie)
+        .expect(401);
+
+      expect(authCookieFrom(res)).toBeUndefined();
+      const session = await prisma.session.findUniqueOrThrow({
+        where: { id: auth.session.id },
+      });
+      expect(session.isValid).toBe(false);
+      await request(app.getHttpServer())
+        .get("/v1/auth/me")
+        .set("Cookie", cookieFor(auth, newestIat))
+        .expect(401);
     });
 
     it("lets a browser that missed its rotation response carry on within the grace period", async () => {

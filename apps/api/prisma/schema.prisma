@@ -20,17 +20,17 @@ enum Role {
 }
 
 model User {
-  id        String  @id @default(cuid())
-  email     String  @unique
+  id            String  @id @default(cuid())
+  email         String  @unique
   /// Google verified the address when this account was created with it or
   /// linked a Google account with it. Other providers' verification is not
   /// trusted, so an account without this can be moved off its address when
   /// someone signs up with Google and proves it (AuthService).
   emailVerified Boolean @default(false)
-  name      String?
-  username  String  @unique
-  avatarUrl String?
-  roles     Role[]  @default([USER])
+  name          String?
+  username      String  @unique
+  avatarUrl     String?
+  roles         Role[]  @default([USER])
 
   /// Image storage allowance set by an admin (scripts/admin-storage.ts),
   /// replacing the plan's for every plan and whether billing is on. Null
@@ -106,16 +106,19 @@ model RemovedSignInMethod {
 }
 
 model Session {
-  id           String   @id @default(cuid())
-  userId       String
-  tokenFamily  String   @default(uuid())
-  lastTokenIat Int?
-  ipAddress    String?
-  userAgent    String?  @db.Text
-  lastActiveAt DateTime @default(now())
-  expiresAt    DateTime
-  isValid      Boolean  @default(true)
-  createdAt    DateTime @default(now())
+  id               String   @id @default(cuid())
+  userId           String
+  tokenFamily      String   @default(uuid())
+  lastTokenIat     Int?
+  /// Issued-at of the token the last rotation replaced: the only superseded
+  /// token answered with the newest one during the grace period.
+  previousTokenIat Int?
+  ipAddress        String?
+  userAgent        String?  @db.Text
+  lastActiveAt     DateTime @default(now())
+  expiresAt        DateTime
+  isValid          Boolean  @default(true)
+  createdAt        DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -385,23 +388,23 @@ model Entity {
 /// date into them, so the period keeps its place, and undoing the delete links
 /// the event again.
 model EntityName {
-  id             String  @id @default(cuid())
-  entityId       String
-  name           String
+  id                   String  @id @default(cuid())
+  entityId             String
+  name                 String
   /// The name's address: the slug form of `name`, with a counter when another
   /// entity has it as its slug or a former slug (see otherNameSlug). Written
   /// with every name; null only for names stored before it existed, until
   /// `pnpm db:backfill-name-slugs --apply` or a story cutoff save fills it.
-  slug           String?
+  slug                 String?
   /// 0-based order among the entity's other names.
-  position       Int
-  secret         Boolean @default(false)
-  startEventId   String?
-  startDate      String?
-  startDateValue Float?
-  endEventId     String?
-  endDate        String?
-  endDateValue   Float?
+  position             Int
+  secret               Boolean @default(false)
+  startEventId         String?
+  startDate            String?
+  startDateValue       Float?
+  endEventId           String?
+  endDate              String?
+  endDateValue         Float?
   /// The event a bound was linked to until that event was deleted. Undoing
   /// the delete links the bound again while it still has this marker; the
   /// marker is cleared when the author moves the bound or links it to an
@@ -433,17 +436,17 @@ model EntityName {
 ///
 /// Secret changes never appear on the public wiki.
 model EntityStatus {
-  id        String  @id @default(cuid())
-  entityId  String
+  id              String  @id @default(cuid())
+  entityId        String
   /// Author-defined label. Labels that differ only in case or spacing are
   /// stored with the spelling the world already uses.
-  status    String
+  status          String
   /// 0-based order the author gave; breaks ties between changes at one date.
-  position  Int
-  secret    Boolean @default(false)
-  eventId   String?
-  date      String?
-  dateValue Float?
+  position        Int
+  secret          Boolean @default(false)
+  eventId         String?
+  date            String?
+  dateValue       Float?
   /// The event this change was at until that event was deleted; undoing the
   /// delete links it again while it is set. Cleared when the change gets an
   /// event. Not a foreign key: the event is gone while it is set.
@@ -616,24 +619,24 @@ enum RelationshipKind {
 }
 
 model Relationship {
-  id             String  @id @default(cuid())
-  projectId      String
-  sourceEntityId String
-  targetEntityId String
-  label          String
-  description    String? @db.Text
-  metadata       Json?
-  kind           RelationshipKind @default(general)
+  id                   String           @id @default(cuid())
+  projectId            String
+  sourceEntityId       String
+  targetEntityId       String
+  label                String
+  description          String?          @db.Text
+  metadata             Json?
+  kind                 RelationshipKind @default(general)
   /// The target side's label; null for a one-way relationship.
-  targetLabel    String?
+  targetLabel          String?
   /// A period, with the same rules as EntityName: each end is a timeline
   /// event or a date in the world's calendar format, and a null end is open.
-  startEventId   String?
-  startDate      String?
-  startDateValue Float?
-  endEventId     String?
-  endDate        String?
-  endDateValue   Float?
+  startEventId         String?
+  startDate            String?
+  startDateValue       Float?
+  endEventId           String?
+  endDate              String?
+  endDateValue         Float?
   /// See EntityName.startDetachedEventId.
   startDetachedEventId String?
   endDetachedEventId   String?
@@ -698,21 +701,21 @@ model TimelineEvent {
 
   createdAt DateTime @default(now())
 
-  project    Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  era        Era?                  @relation(fields: [eraId], references: [id], onDelete: SetNull)
-  entities   TimelineEventEntity[]
+  project      Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  era          Era?                  @relation(fields: [eraId], references: [id], onDelete: SetNull)
+  entities     TimelineEventEntity[]
   scenes       Scene[]
   plotPoints   PlotPoint[]
   loreArticles LoreArticle[]
 
   // Entity names whose period starts or ends at this event
-  nameStarts    EntityName[]   @relation("EntityNameStart")
-  nameEnds      EntityName[]   @relation("EntityNameEnd")
+  nameStarts         EntityName[]   @relation("EntityNameStart")
+  nameEnds           EntityName[]   @relation("EntityNameEnd")
   // Relationships whose period starts or ends at this event
   relationshipStarts Relationship[] @relation("RelationshipStart")
   relationshipEnds   Relationship[] @relation("RelationshipEnd")
   // Entity status changes that take effect at this event
-  statusChanges EntityStatus[]
+  statusChanges      EntityStatus[]
 
   /// Target of the composite foreign keys that keep links inside one world.
   @@unique([projectId, id])
@@ -1132,9 +1135,9 @@ model Scene {
 /// the same world.
 model SceneSetting {
   projectId String
-  sceneId  String
-  entityId String
-  position Int
+  sceneId   String
+  entityId  String
+  position  Int
 
   scene  Scene  @relation(fields: [projectId, sceneId], references: [projectId, id], onDelete: Cascade)
   entity Entity @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
@@ -1173,10 +1176,10 @@ enum SceneDraftStatus {
 /// scene and the cast member are always in the same world.
 model SceneCharacter {
   projectId String
-  sceneId  String
-  entityId String
-  role     String?
-  isPov    Boolean @default(false)
+  sceneId   String
+  entityId  String
+  role      String?
+  isPov     Boolean @default(false)
 
   scene  Scene  @relation(fields: [projectId, sceneId], references: [projectId, id], onDelete: Cascade)
   entity Entity @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
