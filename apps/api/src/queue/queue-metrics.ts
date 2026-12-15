@@ -4,6 +4,7 @@ import { Gauge } from "@prometheus-io/client";
 import { Queue } from "bullmq";
 import { MetricsService } from "../observability/metrics.service";
 import { OperatorAlerts } from "../observability/operator-alerts";
+import { QueueWorkerGate } from "./queue-worker-gate";
 import { FAILED_JOB_RETENTION } from "./retry-ladder";
 
 // A scrape must not wait on Redis: a count it cannot get in time is left out.
@@ -23,7 +24,8 @@ const BACKLOG_STATES = ["waiting", "active", "delayed"] as const;
  * it also raises an operator alert for a queue holding
  * FAILED_JOBS_ALERT_THRESHOLD or more, so a pile-up is noticed before the
  * failed set's count limit drops the oldest; the alert layer sends one an
- * hour per queue.
+ * hour per queue. Only a process whose queue workers run checks, so the idle
+ * blue/green slot does not send the same alert again.
  */
 @Injectable()
 export class QueueMetrics implements OnModuleInit, OnModuleDestroy {
@@ -32,6 +34,7 @@ export class QueueMetrics implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly metrics: MetricsService,
     private readonly alerts: OperatorAlerts,
+    private readonly workers: QueueWorkerGate,
     @InjectQueue("notifications") private readonly notifications: Queue,
     @InjectQueue("search-index") private readonly searchIndex: Queue,
     @InjectQueue("maintenance") private readonly maintenance: Queue,
@@ -87,6 +90,7 @@ export class QueueMetrics implements OnModuleInit, OnModuleDestroy {
 
   /** Raises an alert for each queue at or past the threshold. */
   async checkFailedJobs(): Promise<void> {
+    if (this.workers.state !== "running") return;
     for (const queue of this.queues) {
       const count = await failedCount(queue);
       if (count === null || count < FAILED_JOBS_ALERT_THRESHOLD) continue;

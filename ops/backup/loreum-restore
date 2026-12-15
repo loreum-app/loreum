@@ -5,7 +5,7 @@
 #        loreum-restore --backup NAME --identity FILE [--keep] [--env-dir DIR]
 #        loreum-restore --backup NAME --identity FILE --into-container NAME
 #                       --target-db NAME [--yes] [--env-dir DIR]
-#   --list            print the backup names in BACKUP_REMOTE, newest first
+#   --list            print the complete backups in BACKUP_REMOTE, newest first
 #   --backup NAME     the backup to restore (YYYY-MM-DDTHHMMSSZ); required
 #   --identity FILE   age private key file that decrypts the backups
 #   --keep            leave the scratch container running for inspection
@@ -57,15 +57,14 @@ export RCLONE_CONFIG=${RCLONE_CONFIG:-/dev/null}
 : "${BACKUP_REMOTE:?must name the rclone location of the backups}"
 
 if ((list)); then
-  rclone lsf --dirs-only "${BACKUP_REMOTE%/}/" | sed 's#/$##' |
-    grep -E "$BACKUP_NAME_PATTERN" | sort -r
+  complete_backups "$BACKUP_REMOTE"
   exit 0
 fi
 
 # A backup is restored only by name, so a newer object someone else put in
 # the bucket is never picked up by default.
 [[ -n $backup && -n $identity ]] || usage
-[[ $backup =~ $BACKUP_NAME_PATTERN ]] || die "--backup must look like 2026-12-15T023000Z"
+backup_name_valid "$backup" || die "--backup must be a UTC time like 2026-12-15T023000Z"
 # Names sort by time; allow five minutes of clock difference.
 [[ ! $backup > $(date -u -d '+5 min' +%Y-%m-%dT%H%M%SZ) ]] ||
   die "backup $backup is dated in the future; it was not made by the backup host"

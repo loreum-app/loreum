@@ -50,11 +50,27 @@ echo "loreum-backup namespaces=\"loreum-backup\" $(cat "$t/etc/signing-key.pub")
 printf 'JWT_SECRET=test-secret-1\n' >"$t/env/api.env"
 printf 'WIKI_REVALIDATE_SECRET=test-secret-2\n' >"$t/env/web.env"
 
-# Backups from January 2025, before this run's.
+# Backups from January 2025, before this run's, and one from January 11
+# whose upload failed before its signature.
 for day in 01 02 03 04 05 06 07 08 09 10; do
   mkdir -p "$t/remote/2025-01-${day}T031500Z"
   echo old >"$t/remote/2025-01-${day}T031500Z/db.dump.age"
+  echo old >"$t/remote/2025-01-${day}T031500Z/MANIFEST.sig"
 done
+mkdir -p "$t/remote/2025-01-11T031500Z"
+echo partial >"$t/remote/2025-01-11T031500Z/db.dump.age"
+
+# rclone, failing the signature upload while FAIL_SIGNATURE_UPLOAD is set.
+mkdir -p "$t/bin"
+cat >"$t/bin/rclone" <<'SHIM'
+#!/bin/sh
+if [ "$1" = copyto ] && [ -n "${FAIL_SIGNATURE_UPLOAD:-}" ]; then
+  echo "simulated upload failure" >&2
+  exit 1
+fi
+exec /usr/local/bin/rclone "$@"
+SHIM
+chmod +x "$t/bin/rclone"
 
 # Records each ping's path and the last line of its body.
 python3 - <<'EOF' &
@@ -87,6 +103,8 @@ EOF
 export BACKUP_CONFIG=$t/etc/backup.env
 
 echo "--- loreum-backup"
+expect_eq "--list leaves out a backup without a signature" \
+  "2025-01-10T031500Z" "$("$restore_cmd" --list | head -n 1)"
 "$backup_cmd"
 new=$(remote_backups | grep -v '^2025-' || true)
 expect_eq "one new backup is uploaded" 1 "$(grep -c . <<<"$new")"
@@ -100,12 +118,12 @@ if grep -q test-secret "$t/remote/$new/env.tar.age"; then
 else
   pass "env secrets are not readable in the bucket"
 fi
-expect_eq "retention prunes January 1-4 and keeps the newest of the 7 newest days" \
+expect_eq "retention ignores and deletes the incomplete backup, prunes January 1-4, and keeps the 7 newest days" \
   "2025-01-05T031500Z 2025-01-06T031500Z 2025-01-07T031500Z 2025-01-08T031500Z 2025-01-09T031500Z 2025-01-10T031500Z $new" \
   "$(remote_backups | tr '\n' ' ' | sed 's/ $//')"
-expect_eq "a successful run pings start, then success" "/hc/start |/hc backup $new uploaded; pruned 4; 7 kept" \
+expect_eq "a successful run pings start, then success" "/hc/start |/hc backup $new uploaded; pruned 5; 7 kept" \
   "$(cut -d' ' -f1 "$t/pings" | head -n 1) |$(sed -n 2p "$t/pings")"
-expect_eq "the work directory is emptied" "" "$(ls "$t/work")"
+expect_eq "the work directory keeps only the lock file" lock "$(ls "$t/work")"
 
 echo "--- loreum-restore drill into a scratch container"
 "$restore_cmd" --backup "$new" --identity "$t/key.txt" --env-dir "$t/restored-env"
@@ -170,6 +188,25 @@ expect_refusal "an env archive holding a link is not extracted" "links or specia
   "$restore_cmd" --backup "$evil" --identity "$t/key.txt" --env-dir "$t/evil-env"
 expect_eq "nothing is written for it" "" "$(ls -d "$t/evil-env" 2>/dev/null || true)"
 rm -rf "$t/remote/$evil"
+
+echo "--- loreum-backup whose upload fails before the signature"
+: >"$t/pings"
+expect_refusal "the run fails" "simulated upload failure" \
+  env PATH="$t/bin:$PATH" FAIL_SIGNATURE_UPLOAD=1 "$backup_cmd"
+partial=$(remote_backups | grep -vx -e "$new" -e '2025-.*')
+expect_eq "it uploads every file but the signature" "MANIFEST db.dump.age env.tar.age" \
+  "$(find "$t/remote/$partial" -type f -printf '%f\n' | sort | tr '\n' ' ' | sed 's/ $//')"
+expect_eq "it pings start, then fail" "/hc/start|/hc/fail" "$(cut -d' ' -f1 "$t/pings" | paste -sd '|')"
+expect_eq "--list leaves it out" "$new" "$("$restore_cmd" --list | head -n 1)"
+expect_refusal "restoring it is refused" "no signed MANIFEST" \
+  "$restore_cmd" --backup "$partial" --identity "$t/key.txt"
+: >"$t/pings"
+"$backup_cmd" 2>/dev/null
+latest=$(remote_backups | tail -n 1)
+expect_eq "the next run deletes it, and prunes the older backup of the same day" \
+  "2025-01-05T031500Z 2025-01-06T031500Z 2025-01-07T031500Z 2025-01-08T031500Z 2025-01-09T031500Z 2025-01-10T031500Z $latest" \
+  "$(remote_backups | tr '\n' ' ' | sed 's/ $//')"
+expect_eq "and counts both as pruned" "/hc backup $latest uploaded; pruned 2; 7 kept" "$(sed -n 2p "$t/pings")"
 
 echo "--- loreum-backup with a broken database setting"
 : >"$t/pings"

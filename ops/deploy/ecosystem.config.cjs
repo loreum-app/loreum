@@ -22,6 +22,11 @@ module.exports = {
       name: `loreum-api-${slot}`,
       cwd: `${dir}/apps/api`,
       script: "dist/src/main.js",
+      // PM2 stops a process with SIGINT and kills it after this many
+      // milliseconds. The API uses the time to finish open requests (MCP
+      // tool calls stream their answers) and running queue jobs; see
+      // shutdown.ts. A job still running at the kill is retried.
+      kill_timeout: 60_000,
       env: {
         API_PORT: apiPort,
         // Both slots run at once, so each needs its own metrics port.

@@ -18,6 +18,7 @@ import {
   stripeWebhookBody,
 } from "./billing/stripe-webhook-body";
 import { checkCloudflareRanges, installClientIp } from "./common/client-ip";
+import { shutDownOnSignals } from "./shutdown";
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -137,6 +138,7 @@ async function bootstrap() {
   }
 
   await app.listen(config.api.port);
+  shutDownOnSignals(app, new Logger("Shutdown"));
   console.log(`Loreum API running on http://localhost:${config.api.port}`);
   console.log(`MCP endpoint: ${config.mcp.resourceUrlTemplate}`);
   console.log(`OAuth issuer: ${config.mcp.issuer}`);

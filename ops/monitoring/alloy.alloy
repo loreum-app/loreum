@@ -58,7 +58,8 @@ prometheus.remote_write "monitoring" {
 }
 
 // PM2 writes each app's stdout and stderr under /opt/pm2/logs
-// (PM2_HOME=/opt/pm2), e.g. loreum-api-out.log and loreum-web-error.log.
+// (PM2_HOME=/opt/pm2), e.g. loreum-api-blue-out.log and
+// loreum-web-green-error.log.
 local.file_match "pm2" {
   path_targets = [{
     __path__ = "/opt/pm2/logs/*.log",
@@ -66,21 +67,28 @@ local.file_match "pm2" {
   }]
 }
 
-// Labels: app (loreum-api, loreum-web) and stream (out, error) from the file
-// name, and the host. Nothing from a log line becomes a label.
+// Labels: app (loreum-api, loreum-web), slot (blue, green; absent for a
+// process outside the slots), and stream (out, error) from the file name, and
+// the host. Nothing from a log line becomes a label.
 discovery.relabel "pm2" {
   targets = local.file_match.pm2.targets
   rule {
     source_labels = ["__path__"]
-    regex         = ".*/(.+?)-(out|error)(?:-\\d+)?\\.log"
+    regex         = ".*/(.+?)(?:-(?:blue|green))?-(out|error)(?:-\\d+)?\\.log"
     target_label  = "app"
     replacement   = "$1"
   }
   rule {
     source_labels = ["__path__"]
-    regex         = ".*/(.+?)-(out|error)(?:-\\d+)?\\.log"
+    regex         = ".*/.+?-(blue|green)-(?:out|error)(?:-\\d+)?\\.log"
+    target_label  = "slot"
+    replacement   = "$1"
+  }
+  rule {
+    source_labels = ["__path__"]
+    regex         = ".*/.+?-(out|error)(?:-\\d+)?\\.log"
     target_label  = "stream"
-    replacement   = "$2"
+    replacement   = "$1"
   }
   rule {
     target_label = "host"

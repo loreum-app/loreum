@@ -26,6 +26,7 @@ case $1 in
     if alive "$2"; then kill "$(cat "$state/$2.pid")"; fi
     rm -f "$state/$2.pid" "$state/$2.known"
     ;;
-  save | logs) ;;
+  save) echo save >>"$state/saves" ;;
+  logs) ;;
   *) echo "fake-pm2: unsupported $*" >&2; exit 1 ;;
 esac

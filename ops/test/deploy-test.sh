@@ -17,14 +17,20 @@ expect_eq() { if [[ $2 == "$3" ]]; then pass "$1"; else fail "$1: expected '$2',
 mkdir -p /tmp/bin
 ln -sf "$here/fake-pm2" /tmp/bin/pm2
 export PATH="/tmp/bin:$PATH"
-export LOREUM_SHARED=/opt/loreum-shared LOREUM_BASE=/opt LOREUM_CURRENT_LINK=/opt/loreum
+export LOREUM_SHARED=/opt/loreum-shared LOREUM_BASE=/opt
 export PROXY_START_CMD="caddy start --config /etc/caddy/Caddyfile --adapter caddyfile"
-export HEALTH_TIMEOUT=5 WORKER_PAUSE_TIMEOUT=10
+export HEALTH_TIMEOUT=5 WORKER_PAUSE_TIMEOUT=10 MIN_FREE_MB=0
 mkdir -p /etc/caddy "$LOREUM_SHARED/env"
 cp "$repo/ops/deploy/Caddyfile" /etc/caddy/Caddyfile
+# Each slot is a clone of a repository with one commit, so deploy can fetch.
+git init -q --bare /tmp/origin.git
+git clone -q /tmp/origin.git /tmp/seed 2>/dev/null
+git -C /tmp/seed -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m release
+git -C /tmp/seed push -q origin HEAD
 for slot in blue green; do
   dir=/opt/loreum-$slot
-  mkdir -p "$dir/.git" "$dir/apps/api/dist/src" "$dir/apps/web/.next"
+  git clone -q /tmp/origin.git "$dir"
+  mkdir -p "$dir/apps/api/dist/src" "$dir/apps/web/.next"
   touch "$dir/apps/api/dist/src/main.js"
   printf '{\n  "version": "0.12.0-%s"\n}\n' "$slot" >"$dir/apps/api/package.json"
 done
@@ -39,17 +45,22 @@ slot_header() {
   curl -sS -o /dev/null -D - "http://127.0.0.1:$1/" | tr -d '\r' | sed -n 's/^[Ll]oreum-[Ss]lot: //p'
 }
 workers() { curl -sS "http://127.0.0.1:$1/v1/health" | sed -n 's/.*"queueWorkers":"\([a-z]*\)".*/\1/p'; }
+saves() { cat /tmp/fake-pm2/saves 2>/dev/null | wc -l; }
 
 # --- cutover: blue starts behind a newly started Caddy ---------------------
 start_slot blue 3121 3120 9465
 sleep 1
 expect_eq "a slot started before the first switch keeps its workers paused" paused "$(workers 3121)"
+# Caddy runs as its own user, so the files it reads must stay readable under
+# an operator's strict umask.
+umask 077
 "$deploy" switch blue --cutover
 expect_eq "cutover sends the web port to blue" blue "$(slot_header 3020)"
 expect_eq "cutover sends the API port to blue" blue "$(slot_header 3021)"
 expect_eq "cutover marks blue live" blue "$(cat "$LOREUM_SHARED/live-slot")"
 expect_eq "blue's workers run once it is live" running "$(workers 3121)"
-expect_eq "the current link names blue" /opt/loreum-blue "$(readlink /opt/loreum)"
+expect_eq "the current link names blue" /opt/loreum-blue "$(readlink "$LOREUM_SHARED/current")"
+expect_eq "traffic-slot is readable by Caddy's user under umask 077" 644 "$(stat -c %a "$LOREUM_SHARED/traffic-slot")"
 
 # --- client address headers through the proxy ------------------------------
 headers=$(curl -sS -H 'X-Forwarded-For: 198.51.100.7' -H 'CF-Connecting-IP: 198.51.100.7' \
@@ -86,6 +97,24 @@ expect_eq "after a switch to green and ten rollbacks, green is live" green "$(sl
 expect_eq "the old slot's workers pause after the switch" paused "$(workers 3121)"
 expect_eq "the new slot's workers run" running "$(workers 3221)"
 
+# --- rollback while the old slot's workers still finish a job --------------
+touch /tmp/pausing-blue
+"$deploy" rollback 2>/tmp/rollback-err &
+rollback_pid=$!
+for _ in $(seq 1 8); do
+  [[ $(slot_header 3021) == blue ]] && break
+  sleep 1
+done
+expect_eq "traffic moves back without waiting for blue's last job" blue "$(slot_header 3021)"
+rm -f /tmp/pausing-blue
+if wait "$rollback_pid"; then
+  pass "the rollback finishes once blue's workers can run"
+else
+  fail "the rollback finishes once blue's workers can run: $(cat /tmp/rollback-err)"
+fi
+expect_eq "blue's workers run after the rollback" running "$(workers 3121)"
+"$deploy" rollback 2>/dev/null
+
 # --- a slot that fails its health check never gets traffic ------------------
 touch /tmp/unhealthy-blue
 if "$deploy" switch blue 2>/tmp/switch-err; then
@@ -110,8 +139,34 @@ expect_eq "stop-idle stops blue" 0 "$(pm2 pid loreum-api-blue)"
 "$deploy" rollback
 expect_eq "rollback starts the stopped slot and sends traffic to it" blue "$(slot_header 3020)"
 
+# --- a current link that can't be written doesn't stop the switch ----------
+saves_before=$(saves)
+if LOREUM_CURRENT_LINK=/no-such-dir/current "$deploy" rollback 2>/tmp/link-err; then
+  fail "a switch whose current link can't be written exits with an error"
+else
+  pass "a switch whose current link can't be written exits with an error"
+fi
+if grep -q "error: green is live, but /no-such-dir/current still names the previous slot" /tmp/link-err; then
+  pass "the error says the switch happened and the link did not"
+else
+  fail "the error says the switch happened and the link did not: $(cat /tmp/link-err)"
+fi
+expect_eq "traffic still moves to green" green "$(slot_header 3020)"
+expect_eq "the switch is still logged" "switch green" \
+  "$(tail -n 1 "$LOREUM_SHARED/deploy.log" | cut -d' ' -f2,3)"
+expect_eq "the PM2 process list is still saved" "$((saves_before + 1))" "$(saves)"
+"$deploy" rollback 2>/dev/null
+
 # --- no rollback past a maintenance-window deploy ---------------------------
 echo green >"$LOREUM_SHARED/no-rollback"
+# A deploy that fails before the idle slot gets a new release keeps the guard.
+if "$deploy" deploy no-such-ref 2>/tmp/deploy-err; then
+  fail "a deploy of a ref that doesn't exist fails"
+else
+  pass "a deploy of a ref that doesn't exist fails"
+fi
+expect_eq "it keeps the rollback guard on green" green "$(cat "$LOREUM_SHARED/no-rollback" 2>/dev/null)"
+expect_eq "blue stays live" blue "$(slot_header 3020)"
 if "$deploy" rollback 2>/tmp/rollback-err; then
   fail "rollback to a slot behind a maintenance-window deploy is refused"
 else

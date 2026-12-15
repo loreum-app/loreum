@@ -26,7 +26,7 @@ set -euo pipefail
 
 : "${LOREUM_BASE:=/opt}"
 : "${LOREUM_SHARED:=/opt/loreum-shared}"
-: "${LOREUM_CURRENT_LINK:=/opt/loreum}"
+: "${LOREUM_CURRENT_LINK:=$LOREUM_SHARED/current}"
 : "${PM2_HOME:=/opt/pm2}"
 : "${PROXY_START_CMD:=sudo systemctl start caddy}"
 : "${SMOKE_PATHS:=/}"
@@ -108,6 +108,9 @@ write_atomically() {
   mkdir -p "$(dirname "$path")"
   # No final newline: Caddy reads traffic-slot whole into a header value.
   printf '%s' "$content" >"$path.tmp"
+  # Caddy runs as its own user and reads traffic-slot; under a strict umask
+  # the new file would be private to this user.
+  chmod 644 "$path.tmp"
   mv -f "$path.tmp" "$path"
 }
 
@@ -161,8 +164,10 @@ wait_until() {
 }
 
 # The checks below are called through wait_until, which shellcheck can't see.
+# /v1/ready answers 200 only while Postgres and Redis answer and the queue
+# workers are running, or paused in the idle slot.
 # shellcheck disable=SC2329
-api_healthy() { api_health "$1" | grep -q '"status":"healthy"'; }
+api_ready() { curl -fsS -o /dev/null -m 5 "http://127.0.0.1:$(api_port "$1")/v1/ready" 2>/dev/null; }
 # shellcheck disable=SC2329
 web_serves() {
   local slot=$1 path code
@@ -178,11 +183,11 @@ workers_are() { [[ $(worker_state "$1") == "$2" ]]; }
 check_slot() {
   local slot=$1
   if ((dry_run)); then
-    log "would check $slot: API /v1/health healthy, web $SMOKE_PATHS"
+    log "would check $slot: API /v1/ready, web $SMOKE_PATHS"
     return
   fi
-  wait_until "$HEALTH_TIMEOUT" api_healthy "$slot" || {
-    log "$slot API did not report healthy within ${HEALTH_TIMEOUT}s: $(api_health "$slot" || echo 'no answer')"
+  wait_until "$HEALTH_TIMEOUT" api_ready "$slot" || {
+    log "$slot API was not ready within ${HEALTH_TIMEOUT}s (its log names the failing check): $(api_health "$slot" || echo 'no answer')"
     return 1
   }
   wait_until 30 web_serves "$slot" || {
@@ -204,6 +209,7 @@ proxy_serves() {
 
 # --- proxy -----------------------------------------------------------------
 
+# Points the current link at a slot; fails without stopping the script.
 update_current_link() {
   local target
   target=$(slot_dir "$1")
@@ -211,9 +217,12 @@ update_current_link() {
     log "warning: $LOREUM_CURRENT_LINK is not a link; left as it is"
     return
   fi
-  run ln -sfn "$target" "$LOREUM_CURRENT_LINK.tmp"
-  run mv -T "$LOREUM_CURRENT_LINK.tmp" "$LOREUM_CURRENT_LINK"
+  run ln -sfn "$target" "$LOREUM_CURRENT_LINK.tmp" && run mv -T "$LOREUM_CURRENT_LINK.tmp" "$LOREUM_CURRENT_LINK"
 }
+
+# Set when a step after a successful switch failed; main reports it and
+# exits non-zero once everything else is done.
+after_switch_error=""
 
 slot_version() {
   local dir
@@ -229,10 +238,14 @@ slot_version() {
 # same direction as an in-place restart, never the reverse. On any failure
 # the previous slot gets both back.
 switch_to() {
-  local target=$1 cutover=$2 previous
+  local target=$1 cutover=$2 previous target_pausing=0
   previous=$(live_slot)
   [[ $target != "$previous" ]] || die "$target is already live"
   check_slot "$target" || die "$target failed its checks; ${previous:-the current setup} keeps serving"
+  # A slot left moments ago may still be waiting for a job to end before
+  # its workers pause; they can't run again until then. A rollback should
+  # not wait for that job, so traffic moves without them.
+  if ((!dry_run)) && workers_are "$target" pausing; then target_pausing=1; fi
 
   revert() {
     log "reverting to ${previous:-no live slot}"
@@ -246,7 +259,9 @@ switch_to() {
 
   log "moving queue workers to $target"
   write_atomically "$live_slot_file" "$target"
-  if ((!dry_run)) && ! wait_until 30 workers_are "$target" running; then
+  if ((target_pausing)); then
+    log "$target's queue workers are still finishing a job from before the last switch; they start when it ends"
+  elif ((!dry_run)) && ! wait_until 30 workers_are "$target" running; then
     revert
     die "$target's queue workers did not start (state: $(worker_state "$target")); is LOREUM_SLOT set?"
   fi
@@ -263,11 +278,17 @@ switch_to() {
     revert
     die "the proxy did not serve $target"
   fi
-  update_current_link "$target"
   log "$target is live: $(slot_version "$target")"
   ((dry_run)) || printf '%s switch %s %s\n' "$(date -u +%FT%TZ)" "$target" \
     "$(slot_version "$target")" >>"$deploy_log"
+  if ! update_current_link "$target"; then
+    after_switch_error="$target is live, but $LOREUM_CURRENT_LINK still names the previous slot; fix it with: ln -sfn $(slot_dir "$target") $LOREUM_CURRENT_LINK"
+    log "error: $after_switch_error"
+  fi
 
+  if ((target_pausing)) && ! wait_until "$WORKER_PAUSE_TIMEOUT" workers_are "$target" running; then
+    log "warning: $target's workers are still $(worker_state "$target") after ${WORKER_PAUSE_TIMEOUT}s; they start when its last job ends"
+  fi
   if [[ -n $previous ]] && pm2_online "loreum-api-$previous"; then
     log "waiting for $previous's queue workers to finish their jobs and pause"
     if ((!dry_run)) && ! wait_until "$WORKER_PAUSE_TIMEOUT" workers_are "$previous" paused; then
@@ -308,7 +329,6 @@ cmd_deploy() {
   # The idle slot runs the release before the live one; nothing rolls back
   # to it once this deploy replaces it.
   stop_slot "$idle"
-  run rm -f "$no_rollback_file"
 
   run git -C "$dir" fetch --tags --force --prune origin
   local commit
@@ -349,6 +369,9 @@ cmd_deploy() {
     die "migration failed; traffic still goes to ${live:-the current setup}"
   fi
 
+  # The idle slot now holds the new release, so the guard against rolling
+  # back to its old one goes. Until here a failed deploy leaves it in place.
+  run rm -f "$no_rollback_file"
   start_slot "$idle"
   if ! check_slot "$idle"; then
     log "last API log lines:"
@@ -466,6 +489,7 @@ main() {
     status) cmd_status ;;
     *) sed -n '5,24p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
   esac
+  [[ -z $after_switch_error ]] || die "$after_switch_error"
 }
 
 # On one line, so bash has read it before main runs: a script edited while

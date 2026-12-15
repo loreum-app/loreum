@@ -27,11 +27,12 @@ const POLL_MS = 2000;
  * LOREUM_LIVE_SLOT_FILE; the deploy script rewrites that file when it moves
  * traffic. Only the live slot's workers take jobs, so the old release
  * stops taking them when a deploy moves on, and the idle slot keeps serving
- * HTTP so a rollback is a proxy switch. Pausing waits for the jobs a worker is running. The
- * file holds "none" between a slot's first start and the first switch, which
- * pauses every slot's workers. A missing file means the host is not managed
- * by the deploy script, and the workers run; an unreadable one leaves them
- * as they are. Without LOREUM_SLOT the workers always run.
+ * HTTP so a rollback is a proxy switch. Pausing waits for the jobs a worker
+ * is running. The file holds "none" between a slot's first start and the
+ * first switch, which pauses every slot's workers. A missing file pauses
+ * them too, and is logged: running them would let both slots take jobs. An
+ * unreadable file leaves them as they are. Without LOREUM_SLOT the workers
+ * always run.
  *
  * The processors are declared with `autorun: false`, so no job is taken
  * before the first check.
@@ -46,6 +47,7 @@ export class QueueWorkerGate
   private syncing: Promise<void> | null = null;
   private timer: NodeJS.Timeout | null = null;
   private readFailureLogged = false;
+  private stopped = false;
 
   constructor(
     private readonly deployment: { slot: string; liveSlotFile: string } | null,
@@ -96,6 +98,22 @@ export class QueueWorkerGate
   }
 
   /**
+   * Stops following the live-slot file and pauses the workers, resolving
+   * once their running jobs finish. Called at shutdown, before the
+   * application closes its database and Redis connections.
+   */
+  async stop(): Promise<void> {
+    this.stopped = true;
+    if (this.timer) clearInterval(this.timer);
+    await this.syncing;
+    if (this.current === "paused") return;
+    this.current = "pausing";
+    this.logger.log("Shutting down; waiting for active queue jobs");
+    await Promise.all(this.processors.map((p) => p.worker.pause()));
+    this.current = "paused";
+  }
+
+  /**
    * Starts or pauses the workers to match the live-slot file. Calls made
    * while one is under way wait for it instead of starting another.
    */
@@ -107,6 +125,7 @@ export class QueueWorkerGate
   }
 
   private async apply(): Promise<void> {
+    if (this.stopped) return;
     const run = await this.shouldRun();
     if (run === undefined) return;
     this.shouldRunWorkers = run;
@@ -134,14 +153,16 @@ export class QueueWorkerGate
       this.readFailureLogged = false;
       return live === this.deployment.slot;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+      const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
       if (!this.readFailureLogged) {
         this.readFailureLogged = true;
         this.logger.error(
-          `Cannot read ${this.deployment.liveSlotFile}; queue workers stay ${this.current}: ${(error as Error).message}`,
+          missing
+            ? `${this.deployment.liveSlotFile} is missing; queue workers pause until it names slot ${this.deployment.slot}`
+            : `Cannot read ${this.deployment.liveSlotFile}; queue workers stay ${this.current}: ${(error as Error).message}`,
         );
       }
-      return undefined;
+      return missing ? false : undefined;
     }
   }
 }
