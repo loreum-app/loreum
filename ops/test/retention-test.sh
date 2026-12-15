@@ -72,4 +72,24 @@ check "missed nights do not shorten the history" \
 
 check "no backups prunes nothing" "" "$(retention_prune 7 4 12 </dev/null)"
 
+check "names of times that do not exist are neither kept nor pruned, and the rest are unaffected" \
+  "$expected_keep|" \
+  "$({ year_of_nightlies; echo 2026-02-30T031500Z; } | retention_keep 7 4 12)|$({ echo 2026-02-30T031500Z; echo 2026-13-01T031500Z; echo 2026-12-15T246000Z; } | retention_prune 7 4 12)"
+
+check "only real UTC times are backup names" "2026-12-15T023000Z 2024-02-29T000000Z" \
+  "$(for name in 2026-12-15T023000Z 2024-02-29T000000Z 2026-02-29T000000Z 2026-12-15T240000Z \
+    2026-12-15T023060Z 2026-12-15T023000 notes; do
+    if backup_name_valid "$name"; then printf '%s ' "$name"; fi
+  done | sed 's/ $//')"
+
+if (
+  # shellcheck disable=SC2329 # replaces the function retention_prune calls
+  retention_keep() { return 1; }
+  retention_prune 7 4 12 <<<"2026-12-15T031500Z"
+) >/dev/null; then
+  check "retention_prune fails when the backups to keep can't be worked out" failure success
+else
+  check "retention_prune fails when the backups to keep can't be worked out" failure failure
+fi
+
 ((failures == 0)) || { echo "$failures retention test(s) failed"; exit 1; }
