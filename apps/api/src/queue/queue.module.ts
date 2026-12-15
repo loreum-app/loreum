@@ -10,6 +10,7 @@ import { NotificationListener } from "./listeners/notification.listener";
 import { SearchIndexListener } from "./listeners/search-index.listener";
 import { MaintenanceListener } from "./listeners/maintenance.listener";
 import { QueueMetrics } from "./queue-metrics";
+import { QueueWorkers } from "./queue-workers";
 import { FAILED_JOB_RETENTION } from "./retry-ladder";
 import { EdgeCacheListener } from "./listeners/edge-cache.listener";
 import { EdgeCachePurger } from "../images/edge-cache-purger";
@@ -59,9 +60,10 @@ import { EdgeCachePurger } from "../images/edge-cache-purger";
     SearchIndexListener,
     MaintenanceListener,
     QueueMetrics,
+    QueueWorkers,
     EdgeCacheListener,
     EdgeCachePurger,
   ],
-  exports: [BullModule],
+  exports: [BullModule, QueueWorkers],
 })
 export class QueueModule {}

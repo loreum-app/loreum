@@ -2,6 +2,7 @@ import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { AppConfig } from "../config/app.config";
 import { OutboundMail, OutgoingMessage } from "../mail/outbound-mail";
+import { OperatorRecipients } from "./operator-recipients";
 
 /** One alert per key is delivered in this window; repeats are summarized. */
 export const ALERT_KEY_WINDOW_MS = 60 * 60_000;
@@ -9,8 +10,9 @@ export const ALERT_KEY_WINDOW_MS = 60 * 60_000;
 export const MAX_ALERTS_PER_HOUR = 10;
 
 /**
- * Sends operator alerts by email to ALERT_EMAIL_TO (through OutboundMail)
- * and to ALERT_WEBHOOK_URL (Slack- or Discord-compatible, when set), and logs
+ * Sends operator alerts by email (through OutboundMail) to the admins who
+ * turned them on, or ALERT_EMAIL_TO while none has (see
+ * OperatorRecipients), and to ALERT_WEBHOOK_URL (Slack- or Discord-compatible, when set), and logs
  * every one. Callers pass a key naming what the alert is about, such as the abuse
  * kind and the shortened client; a key is delivered once per
  * ALERT_KEY_WINDOW_MS, and a process delivers at most MAX_ALERTS_PER_HOUR in
@@ -40,6 +42,7 @@ export class OperatorAlerts implements OnModuleDestroy {
     private readonly config: AppConfig,
     private readonly events: EventEmitter2,
     private readonly mail: OutboundMail,
+    private readonly recipients: OperatorRecipients,
   ) {}
 
   onModuleDestroy() {
@@ -65,12 +68,9 @@ export class OperatorAlerts implements OnModuleDestroy {
     }
     this.lastSent.set(key, now);
     this.sentThisHour += 1;
-    try {
-      this.deliver(key, message, options.direct ?? false);
-    } catch (error) {
-      // Raised on the request path: a configuration error must not fail it.
-      this.logger.error(`Could not send an alert: ${(error as Error).message}`);
-    }
+    // Delivery runs in the background and logs its own failures, so an
+    // alert raised on the request path never fails or delays the request.
+    this.deliver(key, message, options.direct ?? false);
   }
 
   /**
@@ -110,10 +110,14 @@ export class OperatorAlerts implements OnModuleDestroy {
     );
   }
 
-  /** `key` doubles as the email subject: it is short and names the cause. */
   private deliver(key: string, message: string, direct: boolean) {
     this.inBackground(this.webhook(message));
-    const to = this.config.mail.alertTo;
+    this.inBackground(this.email(key, message, direct));
+  }
+
+  /** `key` doubles as the email subject: it is short and names the cause. */
+  private async email(key: string, message: string, direct: boolean) {
+    const to = await this.recipients.list();
     if (to.length === 0) return;
     const email: OutgoingMessage = {
       kind: "OPS_ALERT",
@@ -123,13 +127,10 @@ export class OperatorAlerts implements OnModuleDestroy {
       text: `${message}\n\nSent by the Loreum API. Alerts on the same subject are sent at most once an hour.`,
     };
     if (direct) {
-      this.inBackground(
-        this.mail.send(email).then((outcome) => {
-          if (outcome.status === "FAILED") {
-            this.logger.error(`Alert email failed: ${outcome.error}`);
-          }
-        }),
-      );
+      const outcome = await this.mail.send(email);
+      if (outcome.status === "FAILED") {
+        this.logger.error(`Alert email failed: ${outcome.error}`);
+      }
     } else {
       this.events.emit("email.send", email);
     }

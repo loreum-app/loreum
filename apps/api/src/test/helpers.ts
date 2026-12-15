@@ -15,6 +15,8 @@ import { MCP_PATH, mcpJsonBody } from "../mcp/mcp-body-parser";
 import { McpCredentials } from "../mcp/mcp-auth.guard";
 import { installClientIp } from "../common/client-ip";
 import { PrismaExceptionFilter } from "../common/filters/prisma-exception.filter";
+import { ErrorReportingFilter } from "../common/filters/error-reporting.filter";
+import { HttpAdapterHost } from "@nestjs/core";
 import { assertTestDatabase } from "./db-guard";
 import { IMAGE_STORAGE, ImageStorage } from "../images/image-storage";
 import { InMemoryImageStorage } from "./in-memory-image-storage";
@@ -52,7 +54,10 @@ export async function createTestApp(options?: {
   // Authenticated MCP requests can carry base64 images; see mcp-body-parser.ts.
   app.use(MCP_PATH, mcpJsonBody(app.get(McpCredentials)));
   app.enableCors(corsOptionsDelegate(app.get(AppConfig)));
-  app.useGlobalFilters(new PrismaExceptionFilter());
+  app.useGlobalFilters(
+    new ErrorReportingFilter(app.get(HttpAdapterHost).httpAdapter),
+    new PrismaExceptionFilter(),
+  );
   app.useGlobalPipes(
     new ValidationPipe({
       transform: true,

@@ -32,6 +32,12 @@ model User {
   /// means the plan decides.
   imageStorageOverrideBytes BigInt?
 
+  /// An admin who turned this on receives operator alert emails (see
+  /// OperatorRecipients). Ignored for accounts without the ADMIN role.
+  operatorAlertsEnabled Boolean @default(false)
+  /// Where this admin's operator alerts are sent. Null means the sign-in email.
+  operatorAlertEmail    String?
+
   lastActiveAt DateTime?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt

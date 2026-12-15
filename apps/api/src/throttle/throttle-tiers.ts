@@ -29,11 +29,6 @@ export const THROTTLE_TIERS = {
   /** Project export: reads every table of a project. */
   export: tier(2, 5, 10),
   /**
-   * Metrics scrapes: a scraper asks a few times a minute. Low enough that
-   * the bearer token cannot be guessed by trying.
-   */
-  metrics: tier(2, 10, 30),
-  /**
    * OAuth dynamic client registration: open to anyone and writes a row, so
    * it gets less than the default. Hosted clients such as claude.ai register
    * from shared addresses, so it stays high enough for several people

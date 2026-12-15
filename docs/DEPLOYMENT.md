@@ -85,7 +85,6 @@ WIKI_REVALIDATE_SECRET=
 # cloudflare, IP addresses, or CIDR ranges, comma-separated. Defaults to
 # loopback. See "Client IPs" below.
 TRUST_PROXY=loopback,cloudflare
-# Optional. Turns on GET /v1/metrics for Prometheus; sent as a Bearer token.
 # Required in production. Signs project export cursors so clients cannot
 # forge them; a random string of 32 or more characters.
 EXPORT_CURSOR_SECRET=
@@ -101,13 +100,19 @@ IMAGE_LINK_TTL_SECONDS=
 # being public. Without them, purges are skipped and logged.
 CLOUDFLARE_ZONE_ID=
 CLOUDFLARE_API_TOKEN=
-METRICS_TOKEN=
-# Optional. Slack- or Discord-compatible URL that receives abuse alerts.
+# Optional. Port of the Prometheus metrics server, which listens on
+# 127.0.0.1 only. Off when unset. See "Monitoring" below.
+METRICS_PORT=9464
+# Optional. GlitchTip DSN for error reports; off when unset.
+# SENTRY_ENVIRONMENT defaults to NODE_ENV. SENTRY_TRACES_SAMPLE_RATE (0 to 1)
+# defaults to 0, which reports errors only.
+SENTRY_DSN=
+SENTRY_ENVIRONMENT=production
+# Optional. Slack- or Discord-compatible URL that receives operator alerts.
 ALERT_WEBHOOK_URL=
 # Optional. Email over SMTP. Without SMTP_HOST the API logs each email
-# instead of sending it. With it, MAIL_FROM and ALERT_EMAIL_TO (the
-# comma-separated addresses that receive operator alerts) are required, and
-# the API refuses to start without them. SMTP_PORT defaults to 465, which
+# instead of sending it. With it, MAIL_FROM is required, and the API refuses
+# to start without it. SMTP_PORT defaults to 465, which
 # uses implicit TLS; on any other port the server must offer STARTTLS.
 # SMTP_USER and SMTP_PASSWORD are set together, or both left empty for a
 # server that takes no login. Changing provider means changing these
@@ -120,6 +125,9 @@ SMTP_PORT=465
 SMTP_USER=api_token
 SMTP_PASSWORD=
 MAIL_FROM=Loreum alerts <alerts@loreum.app>
+# Optional, and deprecated. Comma-separated addresses that receive operator
+# alerts while no admin has turned them on (see "Operator alerts" below).
+# Remove it once an admin has; a later release stops reading it.
 ALERT_EMAIL_TO=ops@example.com
 ```
 
@@ -138,6 +146,11 @@ WIKI_REVALIDATE_SECRET=
 # Optional. The API's address on this machine, used by server-side
 # rendering; NEXT_PUBLIC_API_URL when unset. Production: the API's port.
 API_INTERNAL_URL=http://127.0.0.1:3021/v1
+# Optional. GlitchTip DSN for error reports from the browser and the server.
+# Built into the bundle, so set it before `next build`. Off when unset.
+NEXT_PUBLIC_SENTRY_DSN=
+# Optional. Defaults to NODE_ENV.
+NEXT_PUBLIC_SENTRY_ENVIRONMENT=production
 ```
 
 The web app reads `API_INTERNAL_URL` when it starts (`next start` loads
@@ -251,15 +264,27 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
-- **0.12.0:** One expand-only migration (`removed_sign_in_methods`, a new
-  table) and no maintenance window. To turn on Discord or LinkedIn sign-in,
-  set their variables (see "Sign-in providers") before restarting the API.
-  Session tokens now stop working 60 seconds after they are rotated, and
-  using one later ends its session. A browser holding a current cookie is
-  unaffected; one whose last rotation response never arrived is signed out
-  once. A sign-in that is at the provider during the restart
-  comes back without the new state cookie and fails once; signing in again
-  works.
+- **0.12.0:** Expand-only migrations and no maintenance window.
+  1. Run `pnpm install`: the API adds `@sentry/node` and the web app
+     `@sentry/nextjs`.
+  2. `prisma migrate deploy` applies
+     `20261221000000_removed_sign_in_methods`, which adds a table, and
+     `20261222000000_operator_alert_settings`, which adds two columns to
+     `users` with constant defaults and rewrites nothing.
+  3. `GET /v1/metrics` and `METRICS_TOKEN` are gone. Set `METRICS_PORT`
+     (9464) to serve metrics on loopback, and remove `METRICS_TOKEN`.
+  4. `ALERT_EMAIL_TO` is no longer required with `SMTP_HOST`. Keep it until
+     an admin turns on operator alerts in account settings, then remove it.
+  5. Optionally set `SENTRY_DSN` (API) and `NEXT_PUBLIC_SENTRY_DSN` (web,
+     before the build). To turn on Discord or LinkedIn sign-in, set their
+     variables (see "Sign-in providers").
+  6. Build and restart both apps. Session tokens now stop working 60
+     seconds after they are rotated, and using one later ends its session.
+     A browser holding a current cookie is unaffected; one whose last
+     rotation response never arrived is signed out once. A sign-in that is
+     at the provider during the restart comes back without the new state
+     cookie and fails once; signing in again works.
+  7. Set up monitoring as described under "Monitoring".
 - **0.11.1:** No migrations and no maintenance window. Wiki pages are now
   rendered for each request from cached API data, so the first page views
   after the restart are slower while the cache fills. While the API is
@@ -404,7 +429,7 @@ note and needs a maintenance window.
   Tokens > Create Custom Token) with the account permission "Email Sending:
   Edit". In `apps/api/.env`, set `SMTP_HOST=smtp.mx.cloudflare.net`,
   `SMTP_PORT=465`, `SMTP_USER=api_token`, `SMTP_PASSWORD` to the token,
-  `MAIL_FROM` to an address on the onboarded domain, and `ALERT_EMAIL_TO`.
+  `MAIL_FROM` to an address on the onboarded domain.
   This command connects with those settings and logs in without sending
   anything; it prints `SMTP login OK`, or the error and reply codes:
 
@@ -926,25 +951,40 @@ the API's server accepts are answered as not found without a read. An answer is 
 read, even if the cache still holds it. The web app reads nothing outside a
 visitor's request.
 
-**Metrics.** Set `METRICS_TOKEN` to turn on `GET /v1/metrics`, which
-Prometheus can scrape with `authorization: { credentials: <token> }`.
-Series: `loreum_http_requests_total` and
-`loreum_http_request_duration_seconds` by method, route pattern, and
-status; `loreum_http_throttled_total` by route and whether the client was a
-credential or an IP; `loreum_image_bytes_served_total`;
-`loreum_project_exports_total`; `loreum_redis_up` (1 while the process is
-connected to Redis); `loreum_rate_limit_storage_failures_total` (rate limit
-checks that could not reach Redis and allowed the request); and Node process
-metrics. Which client is
-responsible appears in the alerts and logs, not in labels. Counters belong to
-one API process, so scrape each process.
+**Metrics.** Set `METRICS_PORT` to serve `GET /metrics` for Prometheus on
+`127.0.0.1:<METRICS_PORT>`, a server separate from the public API. It
+listens on loopback only, so only a process on the same machine (Alloy, see
+"Monitoring") can reach it, and it needs no token. The public API has no
+metrics route. Series:
+
+- `loreum_http_requests_total` by method, route pattern, and status class
+  (`2xx`, `4xx`, `5xx`), and `loreum_http_request_duration_seconds` by
+  method and route pattern. Paths that match no route share the label
+  `unmatched`, and ids never appear in a label.
+- `loreum_http_throttled_total`: rate-limit refusals by route and whether
+  the client was a credential or an IP.
+- `loreum_queue_jobs` by queue and state (`waiting`, `active`, `delayed`),
+  and `loreum_queue_failed_jobs` by queue.
+- `loreum_readiness_check` by check (`postgres`, `redis`,
+  `queue_workers`): 1 while it passes.
+- `loreum_db_pool_connections` by state (`in_use`, `idle`),
+  `loreum_db_pool_waiting_queries`, and `loreum_db_connection_errors_total`.
+- `loreum_outbound_email_failures_total` by kind.
+- `loreum_image_bytes_served_total`, `loreum_project_exports_total`,
+  `loreum_redis_up`, `loreum_rate_limit_storage_failures_total` (rate limit
+  checks that could not reach Redis and allowed the request), and Node
+  process metrics.
+
+Which client is responsible appears in the alerts and logs, not in labels.
+Counters belong to one API process: give each process its own
+`METRICS_PORT` and scrape each one.
 
 **Alerts.** The API counts, per credential or IP and across processes,
 refused requests (5 minutes), image bytes sent (1 hour), and exports (1 day).
 The first time a client reaches a limit in a window, a message such as
 "Possible abuse: bearer:1a2b3c4d... was refused by the rate limiter
-repeatedly" is logged, emailed to `ALERT_EMAIL_TO` when it is set (see
-"Email" below), and posted
+repeatedly" is logged, emailed to the operator alert recipients (see
+"Operator alerts" below and "Email"), and posted
 to `ALERT_WEBHOOK_URL` when that is set, as JSON with `text` (Slack) and
 `content` (Discord). The credential is shortened so the message cannot be
 used to look it up, and messages never contain tokens or passwords. When an
@@ -972,7 +1012,7 @@ but its reply was lost, or when the row could not be updated after the
 send. A failed send is tried again 5
 minutes, 20 minutes, 1 hour, 2 hours, and 4 hours after the first try; a job
 that fails every try stays in the queue's failed set for 30 days (up to 10,000 per queue; an alert goes out when a queue holds 1,000), its last error is
-logged, and `loreum_queue_failed_jobs` in `/v1/metrics` counts it. The Redis
+logged, and the metric `loreum_queue_failed_jobs` counts it. The Redis
 outage alert cannot use a queue kept in Redis, so the API process sends it
 directly, in the background. Each step of a send has its own 10-second
 limit: connecting, the server's greeting, and each wait for the server's
@@ -981,6 +1021,47 @@ emails go out per UTC day across all processes; alerts past that are
 recorded as held back and listed in a digest, sent hourly once the day's
 limit allows. Without `SMTP_HOST` each email is written to the log
 instead.
+
+## Monitoring
+
+The app server runs Grafana Alloy, which scrapes the API's metrics port and
+the host's CPU, memory, and disk, tails the PM2 logs, and pushes both to the
+monitoring host. There, Prometheus and Grafana alerting evaluate the rules
+in `ops/monitoring/alerts.yml` and notify Discord and email; GlitchTip
+receives error reports from the API and the web app. An external uptime
+checker requests `GET https://api.loreum.app/v1/ready`. Nothing pages while
+everything works.
+
+- `ops/monitoring/alloy.alloy`: the Alloy configuration for the app server.
+  Its header lists the environment variables to set (remote write and Loki
+  URLs and their basic auth). Set `METRICS_PORT=9464` in `apps/api/.env`.
+- `ops/monitoring/alerts.yml`: alert rules for the API (down, not ready,
+  Postgres or Redis unreachable, 5xx rate, p95 latency, database pool,
+  queue backlog, failed jobs, email failures) and the host (CPU, memory,
+  disk). Lines marked `FILL IN` need values from the monitoring host. Check
+  them with `promtool check rules alerts.yml`.
+- Backups report to Healthchecks, which alerts on a missed run itself.
+- Error reports: set `SENTRY_DSN` for the API and `NEXT_PUBLIC_SENTRY_DSN`
+  for the web app to a GlitchTip project's DSN. Only errors are sent:
+  server errors and uncaught exceptions, never expected 4xx responses.
+  Events carry no cookies, request bodies, query strings, or headers other
+  than `Accept`, `Content-Type`, `Host`, and `User-Agent`. Tokens and
+  passwords in messages are replaced with `[redacted]`, URLs of other sites
+  (such as the alert webhook) are cut to their origin, and database errors
+  are reported by class, code, and model only, since their messages can
+  quote stored values. Releases are named
+  `loreum-api@<version>` and `loreum-web@<version>`. Browser stack traces
+  stay minified, since no source maps are uploaded.
+
+**Operator alerts.** The API's own alerts (possible abuse, a Redis outage,
+failed jobs piling up, and the daily digest of held-back alerts) are emailed
+to every admin who turned on "Email me operator alerts" in the Operator
+alerts section of their account page, at the address they entered there or
+their sign-in email. Accounts without the ADMIN role cannot see or use the
+setting. While no admin has turned it on, alerts go to `ALERT_EMAIL_TO`;
+once one has, remove `ALERT_EMAIL_TO`, which a later release stops reading.
+If the database cannot be read when an alert is sent, the API uses the last
+list it read.
 
 ## Cloudflare edge caching of images
 
@@ -1036,7 +1117,19 @@ curl -si -X POST https://api.loreum.app/v1/mcp/<slug> -H 'content-type: applicat
 ## Health Checks
 
 ```
+GET /v1/ready
+```
+
+Readiness, for an external uptime checker: `200 {"status":"ready"}` when
+Postgres answers a query, Redis answers `PING`, and the queue workers are
+running, each within 2 seconds; otherwise `503 {"status":"unavailable"}`.
+The body never says which check failed: the API logs that when the result
+changes, and `loreum_readiness_check` shows it. A result is reused for 5
+seconds, so frequent requests cost one round of checks.
+
+```
 GET /v1/health
 ```
 
-Returns status of database, Redis, and R2 connectivity.
+Liveness: answers while the process runs, with whether the database
+answered.

@@ -13,6 +13,7 @@ import {
   vi,
 } from "vitest";
 import { AppConfig } from "../config/app.config";
+import { MetricsService } from "../observability/metrics.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { NotificationProcessor } from "../queue/processors/notification.processor";
 import { LADDER_JOB_OPTIONS } from "../queue/retry-ladder";
@@ -68,8 +69,10 @@ describe("OutboundMail (integration)", () => {
     vi.restoreAllMocks();
   });
 
-  const mailWith = (env: Record<string, string>) =>
-    new OutboundMail(prisma, new AppConfig(new ConfigService(env)));
+  const mailWith = (
+    env: Record<string, string>,
+    metrics: MetricsService = new MetricsService(),
+  ) => new OutboundMail(prisma, new AppConfig(new ConfigService(env)), metrics);
 
   /**
    * Stands in for the SMTP server: each send takes the next answer, a
@@ -194,6 +197,20 @@ describe("OutboundMail (integration)", () => {
     ]);
   });
 
+  it("counts a failed send in the email failure metric", async () => {
+    smtpAnswers(smtpFailure("ECONNECTION"));
+    const metrics = new MetricsService();
+
+    await mailWith(ENV, metrics).send(alert);
+
+    const failures = await metrics.registry
+      .getSingleMetric("loreum_outbound_email_failures_total")!
+      .get();
+    expect(failures.values).toEqual([
+      { labels: { kind: "OPS_ALERT" }, value: 1 },
+    ]);
+  });
+
   it("holds operator alerts back past the daily cap", async () => {
     const { sendMail } = smtpAnswers({ messageId: "<m1@example.test>" });
     await prisma.outboundEmail.createMany({
@@ -248,7 +265,7 @@ describe("OutboundMail (integration)", () => {
       ],
     });
 
-    const listed = await mailWith(ENV).sendDigest();
+    const listed = await mailWith(ENV).sendDigest(["ops@example.test"]);
 
     expect(listed).toBe(2);
     expect(sendMail.mock.calls).toEqual([

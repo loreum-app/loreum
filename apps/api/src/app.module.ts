@@ -13,6 +13,7 @@ import { SharedRedisModule } from "./redis/shared-redis";
 import { ThrottleModule } from "./throttle/throttle.module";
 import { ObservabilityModule } from "./observability/observability.module";
 import { QueueModule } from "./queue/queue.module";
+import { ReadinessModule } from "./observability/readiness.module";
 import { MailModule } from "./mail/mail.module";
 import { ProjectsModule } from "./projects/projects.module";
 import { ProfilesModule } from "./profiles/profiles.module";
@@ -54,6 +55,7 @@ import { AppController } from "./app.controller";
 
     // Queue (centralized — imports domain modules for processor dispatch)
     QueueModule,
+    ReadinessModule,
 
     // Domain modules
     ProjectsModule,

@@ -8,11 +8,13 @@ import type {
   OutgoingMessage,
   SendOutcome,
 } from "../mail/outbound-mail";
+import type { PrismaService } from "../prisma/prisma.service";
 import {
   ALERT_KEY_WINDOW_MS,
   MAX_ALERTS_PER_HOUR,
   OperatorAlerts,
 } from "./operator-alerts";
+import { OperatorRecipients } from "./operator-recipients";
 
 const EMAIL_ENV = { ALERT_EMAIL_TO: "ops@example.test" };
 
@@ -57,18 +59,24 @@ describe("OperatorAlerts", () => {
         return directOutcome;
       },
     };
+    // No admin has turned alerts on, so they go to ALERT_EMAIL_TO; which
+    // admins receive them is tested in operator-recipients.spec.ts.
+    const prisma = { user: { findMany: async () => [] } };
+    const config = new AppConfig(new ConfigService(env));
     return new OperatorAlerts(
-      new AppConfig(new ConfigService(env)),
+      config,
       events as unknown as EventEmitter2,
       mail as unknown as OutboundMail,
+      new OperatorRecipients(prisma as unknown as PrismaService, config),
     );
   };
 
-  it("queues an alert email to the configured address", () => {
+  it("queues an alert email to the configured address", async () => {
     alertsWith(EMAIL_ENV).raise(
       "throttled by bearer:1a2b3c4",
       "Possible abuse: bearer:1a2b3c4 was refused by the rate limiter repeatedly (100 against a limit of 100 per 5 min)",
     );
+    await vi.advanceTimersByTimeAsync(0);
 
     expect(queued).toEqual([
       alertEmail(
@@ -147,7 +155,7 @@ describe("OperatorAlerts", () => {
     ]);
   });
 
-  it("logs instead of throwing when the mail settings are inconsistent", () => {
+  it("logs instead of throwing when the mail settings are inconsistent", async () => {
     const logged = vi
       .spyOn(Logger.prototype, "error")
       .mockImplementation(() => undefined);
@@ -158,19 +166,19 @@ describe("OperatorAlerts", () => {
         "Possible abuse: 203.0.113.9",
       ),
     ).not.toThrow();
+    await vi.advanceTimersByTimeAsync(0);
     expect(logged.mock.calls).toEqual([
-      [
-        "Could not send an alert: MAIL_FROM and ALERT_EMAIL_TO must be set when SMTP_HOST is.",
-      ],
+      ["Alert delivery failed: MAIL_FROM must be set when SMTP_HOST is."],
     ]);
   });
 
-  it("lets a forgotten subject alert again within the hour", () => {
+  it("lets a forgotten subject alert again within the hour", async () => {
     const alerts = alertsWith(EMAIL_ENV);
 
     alerts.raise("redis unreachable", "Redis has been unreachable");
     alerts.forget("redis unreachable");
     alerts.raise("redis unreachable", "Redis has been unreachable");
+    await vi.advanceTimersByTimeAsync(0);
 
     expect(queued.map((m) => m.subject)).toEqual([
       "Loreum alert: redis unreachable",

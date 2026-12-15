@@ -29,9 +29,9 @@ describe("AppConfig.trustedProxies", () => {
 });
 
 describe("AppConfig.observability", () => {
-  it("has the metrics endpoint and webhook off, and default abuse limits", () => {
+  it("has the metrics server and webhook off, and default abuse limits", () => {
     expect(configWith({}).observability).toEqual({
-      metricsToken: null,
+      metricsPort: null,
       alertWebhookUrl: null,
       abuse: {
         throttledPerFiveMinutes: 100,
@@ -54,6 +54,21 @@ describe("AppConfig.observability", () => {
       exportsPerDay: 50,
     });
   });
+
+  it("reads the metrics port", () => {
+    expect(configWith({ METRICS_PORT: "9464" }).observability.metricsPort).toBe(
+      9464,
+    );
+  });
+
+  it.each(["metrics", "70000", "-1"])(
+    "refuses METRICS_PORT=%s, which is not a port",
+    (value) => {
+      expect(() => configWith({ METRICS_PORT: value }).observability).toThrow(
+        `METRICS_PORT must be a port number, got "${value}".`,
+      );
+    },
+  );
 });
 
 describe("AppConfig.mail", () => {
@@ -102,14 +117,16 @@ describe("AppConfig.mail", () => {
     ALERT_EMAIL_TO: "ops@example.test",
   };
 
+  it("accepts a server and sender without ALERT_EMAIL_TO, since admins can receive alerts instead", () => {
+    expect(
+      configWith({ ...server, MAIL_FROM: "alerts@example.test" }).mail.alertTo,
+    ).toEqual([]);
+  });
+
   it.each([
     [
       { ...server, ALERT_EMAIL_TO: "ops@example.test" },
-      "MAIL_FROM and ALERT_EMAIL_TO must be set when SMTP_HOST is.",
-    ],
-    [
-      { ...server, MAIL_FROM: "alerts@example.test" },
-      "MAIL_FROM and ALERT_EMAIL_TO must be set when SMTP_HOST is.",
+      "MAIL_FROM must be set when SMTP_HOST is.",
     ],
     [
       { SMTP_PASSWORD: "cf-token", ...addresses },

@@ -9,8 +9,9 @@ import {
   PrismaClientKnownRequestError,
   PrismaClientValidationError,
 } from "../../../generated/prisma/internal/prismaNamespace";
-import { Response } from "express";
+import { Request, Response } from "express";
 import { isRetryableConflict, WORLD_BUSY_MESSAGE } from "../database-conflicts";
+import { reportServerError } from "./error-reporting.filter";
 
 /**
  * Global exception filter that catches Prisma errors and maps them
@@ -30,11 +31,12 @@ export class PrismaExceptionFilter implements ExceptionFilter {
     const response = ctx.getResponse<Response>();
 
     if (exception instanceof PrismaClientKnownRequestError) {
-      return this.handleKnownError(exception, response);
+      return this.handleKnownError(exception, response, ctx.getRequest());
     }
 
     // PrismaClientValidationError — bad query shape, a bug in this server
     this.logger.error("Prisma validation error", exception.message);
+    reportServerError(withoutQueryValues(exception), ctx.getRequest());
     response.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
       statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
       message: "Internal server error",
@@ -44,6 +46,7 @@ export class PrismaExceptionFilter implements ExceptionFilter {
   private handleKnownError(
     exception: PrismaClientKnownRequestError,
     response: Response,
+    request: Request,
   ) {
     // A lock timeout or deadlock with concurrent work; the request can be
     // sent again as it is.
@@ -103,6 +106,7 @@ export class PrismaExceptionFilter implements ExceptionFilter {
           `Unhandled Prisma error [${exception.code}]`,
           exception.message,
         );
+        reportServerError(withoutQueryValues(exception), request);
         response.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
           statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
           message: "Internal server error",
@@ -110,4 +114,29 @@ export class PrismaExceptionFilter implements ExceptionFilter {
       }
     }
   }
+}
+
+/**
+ * What is reported to the error tracker for a Prisma error: its class, code,
+ * and model, and its stack. Prisma's message and meta can quote the query's
+ * arguments, which hold user content, emails, and tokens, so they are left
+ * out. The full message is in the API log.
+ */
+function withoutQueryValues(
+  exception: PrismaClientKnownRequestError | PrismaClientValidationError,
+): Error {
+  const parts = [exception.name];
+  if (exception instanceof PrismaClientKnownRequestError) {
+    parts.push(exception.code);
+    const model = exception.meta?.modelName;
+    if (typeof model === "string") parts.push(`on ${model}`);
+  }
+  const report = new Error(parts.join(" "));
+  report.name = exception.name;
+  // The stack's first lines repeat the message; only the frames are kept.
+  const frames = (exception.stack ?? "")
+    .split("\n")
+    .filter((line) => /^\s+at /.test(line));
+  report.stack = [`${report.name}: ${report.message}`, ...frames].join("\n");
+  return report;
 }

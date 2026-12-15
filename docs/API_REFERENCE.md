@@ -122,6 +122,20 @@ Health check. No authentication required.
 }
 ```
 
+#### `GET /ready` - Built
+
+Readiness for an uptime checker. No authentication required. `200 {"status":"ready"}` when Postgres, Redis, and the queue workers answer; `503 {"status":"unavailable"}` otherwise, without naming the failed check. Sent with `Cache-Control: no-store`.
+
+#### `GET /admin/operator-alerts`, `PUT /admin/operator-alerts` - Built
+
+The signed-in admin's operator alert setting. Session auth and the ADMIN role (401 anonymous, 403 for other accounts).
+
+```json
+{ "enabled": true, "email": null, "signInEmail": "ada@example.com" }
+```
+
+`PUT` takes `{ "enabled": boolean, "email": string | null }`; a null or empty `email` sends alerts to the sign-in email, and an invalid address is refused with 400.
+
 ---
 
 ### Auth
@@ -1368,15 +1382,18 @@ A project with thousands of entities and images fits these limits: the data is o
 | `BULLMQ_PREFIX`                                                         | `bull`                   | Optional prefix of the job queue keys in Redis, to separate several Loreum instances on one Redis server                                  |
 | `IMAGE_LINK_TTL_SECONDS`                                                | `3600`                   | How long the signed image links in a project export work, from 60 seconds to 7 days                                                       |
 | `EXPORT_CURSOR_SECRET`                                                  | -                        | Key that signs project export cursors. Required in production                                                                             |
-| `METRICS_TOKEN`                                                         | -                        | Bearer token for `GET /v1/metrics` (Prometheus). The endpoint is off without it                                                           |
+| `METRICS_PORT`                                                          | -                        | Port of the Prometheus metrics server on 127.0.0.1. Off without it                                                                        |
+| `SENTRY_DSN`                                                            | -                        | GlitchTip or Sentry DSN for error reports. Off without it                                                                                 |
+| `SENTRY_ENVIRONMENT`                                                    | `NODE_ENV`               | Environment name on error reports                                                                                                         |
+| `SENTRY_TRACES_SAMPLE_RATE`                                             | `0`                      | Share of requests traced, 0 to 1; 0 reports errors only                                                                                   |
 | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `DISCORD_CALLBACK_URL`    | -                        | Discord sign-in; on when all three are set. See DEPLOYMENT.md                                                                             |
 | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `LINKEDIN_CALLBACK_URL` | -                        | LinkedIn sign-in; on when all three are set. See DEPLOYMENT.md                                                                            |
 | `ALERT_WEBHOOK_URL`                                                     | -                        | Slack- or Discord-compatible webhook that receives alerts                                                                                 |
-| `ALERT_EMAIL_TO`                                                        | -                        | Comma-separated addresses that receive operator alerts by email                                                                           |
+| `ALERT_EMAIL_TO`                                                        | -                        | Deprecated. Comma-separated addresses that receive operator alerts while no admin has turned them on                                      |
 | `SMTP_HOST`                                                             | -                        | SMTP server for outbound email; without it emails are logged, not sent                                                                    |
 | `SMTP_PORT`                                                             | `465`                    | SMTP port: 465 uses implicit TLS, any other port requires STARTTLS                                                                        |
 | `SMTP_USER`, `SMTP_PASSWORD`                                            | -                        | SMTP login, set together or not at all                                                                                                    |
-| `MAIL_FROM`                                                             | -                        | Sender for outbound email; required with `SMTP_HOST`, as is `ALERT_EMAIL_TO`                                                              |
+| `MAIL_FROM`                                                             | -                        | Sender for outbound email; required with `SMTP_HOST`                                                                                      |
 | `ABUSE_THROTTLED_PER_5_MIN`                                             | `100`                    | Refused requests from one client in 5 minutes that raise an alert                                                                         |
 | `ABUSE_IMAGE_GIB_PER_HOUR`                                              | `5`                      | GiB of images sent to one client in an hour that raise an alert                                                                           |
 | `ABUSE_EXPORTS_PER_DAY`                                                 | `50`                     | Exports requested by one client in a day that raise an alert                                                                              |

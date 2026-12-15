@@ -1,10 +1,28 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { Injectable, OnModuleInit, OnModuleDestroy } from "@nestjs/common";
+import {
+  Injectable,
+  Logger,
+  OnModuleInit,
+  OnModuleDestroy,
+} from "@nestjs/common";
+import { PrismaPg } from "@prisma/adapter-pg";
+import type pg from "pg";
 import { Prisma, PrismaClient } from "../../generated/prisma/client";
-import { createPgAdapter } from "./pg-adapter";
+import { createPgPool } from "./pg-adapter";
 import { WORLD_COPY_MODELS } from "./world-copy";
 
 type Tx = Prisma.TransactionClient;
+
+/** The connection pool's counts, read for metrics. */
+export interface ConnectionPoolStats {
+  /** Open connections, idle or in use. */
+  total: number;
+  idle: number;
+  /** Queries waiting for a free connection. */
+  waiting: number;
+  /** Errors reported by pooled connections since startup. */
+  connectionErrors: number;
+}
 
 /** Model delegate names on the client: "entity", "ledgerEntry", ... */
 const MODEL_DELEGATES = new Set<string>(
@@ -34,9 +52,13 @@ export class PrismaService
   implements OnModuleInit, OnModuleDestroy
 {
   private readonly shared = new AsyncLocalStorage<Tx>();
+  private readonly pool: pg.Pool;
+  private readonly errors: { count: number };
 
   constructor() {
-    const adapter = createPgAdapter({
+    // The service owns the pool, rather than the adapter, so it can report
+    // the pool's counts; onModuleDestroy ends it.
+    const pool = createPgPool({
       connectionString: process.env.DATABASE_URL,
       // Size it so every API process's pool fits in Postgres's
       // max_connections. 10 is pg's own default.
@@ -46,6 +68,18 @@ export class PrismaService
       // request queued behind a long batch would hold its pool connection for
       // as long as the batch runs, and enough of them would starve the pool.
       lock_timeout: positiveIntegerFromEnv("DATABASE_LOCK_TIMEOUT_MS", 10_000),
+    });
+    // A connection that breaks (Postgres restarted, the network dropped) is
+    // reported here; the pool replaces it on the next query.
+    const errors = { count: 0 };
+    const logger = new Logger("Database");
+    const onError = (error: Error) => {
+      errors.count += 1;
+      logger.warn(`A database connection failed: ${error.message}`);
+    };
+    const adapter = new PrismaPg(pool, {
+      onPoolError: onError,
+      onConnectionError: onError,
     });
     // `sequence` and `xactId` are BigInts used only for ordering and export
     // cursors; JSON cannot encode them. For the world copies, see
@@ -59,6 +93,8 @@ export class PrismaService
         ),
       },
     });
+    this.pool = pool;
+    this.errors = errors;
 
     // Routes queries to the shared transaction while one is active. Methods
     // are bound to the real client, whose internals don't work on a proxy.
@@ -83,6 +119,16 @@ export class PrismaService
 
   async onModuleDestroy() {
     await this.$disconnect();
+    await this.pool.end();
+  }
+
+  connectionPoolStats(): ConnectionPoolStats {
+    return {
+      total: this.pool.totalCount,
+      idle: this.pool.idleCount,
+      waiting: this.pool.waitingCount,
+      connectionErrors: this.errors.count,
+    };
   }
 
   /** The shared transaction the current call runs in, if any. */
