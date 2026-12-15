@@ -3,7 +3,8 @@
 #
 # Dumps the database from the Compose Postgres container, encrypts the dump
 # and a tarball of the env files to the age recipients in
-# BACKUP_AGE_RECIPIENTS_FILE, uploads both with rclone to
+# BACKUP_AGE_RECIPIENTS_FILE, signs a manifest of both with the SSH key in
+# BACKUP_SIGNING_KEY, uploads them with rclone to
 # BACKUP_REMOTE/<YYYY-MM-DDTHHMMSSZ>/, and prunes old backups (7 daily,
 # 4 weekly, 12 monthly by default). Pings HEALTHCHECK_BACKUP_URL at the start,
 # on success, and on failure.
@@ -42,6 +43,7 @@ export RCLONE_CONFIG=${RCLONE_CONFIG:-/dev/null}
 
 : "${BACKUP_REMOTE:?must name the rclone destination, such as r2:loreum-backups/production}"
 : "${BACKUP_AGE_RECIPIENTS_FILE:?must name the file of age public keys}"
+: "${BACKUP_SIGNING_KEY:?must name the SSH private key that signs backups}"
 : "${BACKUP_PG_CONTAINER:=loreum-postgres}"
 : "${BACKUP_PG_USER:?must name the Postgres user}"
 : "${BACKUP_PG_DATABASE:?must name the database}"
@@ -91,6 +93,7 @@ trap finish EXIT
 
 ping /start
 [[ -s $BACKUP_AGE_RECIPIENTS_FILE ]] || die "$BACKUP_AGE_RECIPIENTS_FILE is missing or empty"
+[[ -r $BACKUP_SIGNING_KEY ]] || die "cannot read the signing key $BACKUP_SIGNING_KEY"
 log "backup $stamp: dumping $BACKUP_PG_DATABASE from $BACKUP_PG_CONTAINER"
 umask 077
 mkdir -p "$work"
@@ -109,12 +112,28 @@ age -R "$BACKUP_AGE_RECIPIENTS_FILE" -o "$work/db.dump.age" "$work/db.dump"
 rm -f "$work/db.dump"
 
 if [[ -n $BACKUP_ENV_FILES ]]; then
+  # Member names are relative (opt/loreum-shared/env/api.env), so extracting
+  # them can only write below the directory a restore chooses.
+  env_files=()
   # shellcheck disable=SC2086 # BACKUP_ENV_FILES is a space-separated list of paths
-  tar -cf - --absolute-names $BACKUP_ENV_FILES |
+  for file in $BACKUP_ENV_FILES; do
+    [[ $file == /* && -f $file ]] || die "BACKUP_ENV_FILES: $file is not an absolute path to a file"
+    env_files+=("${file#/}")
+  done
+  tar -cf - -C / -- "${env_files[@]}" |
     age -R "$BACKUP_AGE_RECIPIENTS_FILE" -o "$work/env.tar.age"
 fi
-(cd "$work" && sha256sum -- *.age >SHA256SUMS)
-log "encrypted: $(cd "$work" && du -b -- *.age | tr '\t\n' ' ')"
+
+# The manifest names the backup and the checksum of each file, and the
+# signature proves the backup host wrote it: anyone can encrypt to the age
+# public key, so a valid ciphertext alone proves nothing about its origin.
+{
+  echo "loreum-backup v1"
+  echo "name $stamp"
+  (cd "$work" && sha256sum -- *.age)
+} >"$work/MANIFEST"
+ssh-keygen -q -Y sign -f "$BACKUP_SIGNING_KEY" -n loreum-backup "$work/MANIFEST"
+log "encrypted and signed: $(cd "$work" && du -b -- *.age | tr '\t\n' ' ')"
 
 if ((!upload)); then
   log "backup $stamp verified and encrypted; --no-upload, so nothing was uploaded"
@@ -131,6 +150,11 @@ log "uploaded to $destination"
 # (and alerts) rather than pruning from a partial list.
 listing=$(rclone lsf --dirs-only "${BACKUP_REMOTE%/}/" | sed 's#/$##')
 grep -qx "$stamp" <<<"$listing" || die "the new backup $stamp is missing from the listing"
+# Names sort by time. One dated after this run did not come from this host's
+# clock: someone else wrote to the bucket. Counting it would let it push real
+# backups out of the retention, so stop and alert instead of pruning.
+future=$(grep -E "$BACKUP_NAME_PATTERN" <<<"$listing" | awk -v now="$stamp" '$0 > now' | tr '\n' ' ')
+[[ -z $future ]] || die "backups dated after this run are in the bucket: $future; check for tampering; nothing was pruned"
 pruned=0
 while IFS= read -r old; do
   [[ -n $old && $old != "$stamp" ]] || continue

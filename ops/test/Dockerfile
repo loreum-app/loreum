@@ -9,7 +9,7 @@ FROM docker:cli AS docker
 FROM debian:bookworm-slim
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
-    age bash ca-certificates curl git procps python3 util-linux \
+    age bash ca-certificates curl git openssh-client procps python3 util-linux \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=caddy /usr/bin/caddy /usr/local/bin/caddy
 COPY --from=rclone /usr/local/bin/rclone /usr/local/bin/rclone

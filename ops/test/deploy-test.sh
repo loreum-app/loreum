@@ -18,7 +18,6 @@ mkdir -p /tmp/bin
 ln -sf "$here/fake-pm2" /tmp/bin/pm2
 export PATH="/tmp/bin:$PATH"
 export LOREUM_SHARED=/opt/loreum-shared LOREUM_BASE=/opt LOREUM_CURRENT_LINK=/opt/loreum
-export CADDYFILE=/etc/caddy/Caddyfile
 export PROXY_START_CMD="caddy start --config /etc/caddy/Caddyfile --adapter caddyfile"
 export HEALTH_TIMEOUT=5 WORKER_PAUSE_TIMEOUT=10
 mkdir -p /etc/caddy "$LOREUM_SHARED/env"
@@ -72,17 +71,18 @@ load() {
 }
 for _ in 1 2 3; do load 3020 /slow & load 3021 /slow & load 3021 /v1/health & done
 sleep 1
-"$deploy" switch green
-"$deploy" rollback
-"$deploy" rollback
+# Eleven switches: to green, then ten rollbacks back and forth, ending on green.
+"$deploy" switch green 2>/dev/null
+for _ in 1 2 3 4 5 6 7 8 9 10; do "$deploy" rollback 2>/dev/null; done
 sleep 1
 touch /tmp/load-stop
 wait
 total=$(cat /tmp/load-3020 /tmp/load-3021 | wc -l)
 bad=$(cat /tmp/load-3020 /tmp/load-3021 | grep -vcx 200 || true)
-echo "     $total requests through the proxy during three switches, $bad not 200"
-expect_eq "no request fails while the proxy switches slots three times" 0 "$bad"
-expect_eq "after switching to green and rolling back twice, green is live" green "$(slot_header 3021)"
+echo "     $total requests through the proxy during eleven switches, $bad not 200"
+cat /tmp/load-3020 /tmp/load-3021 | grep -vx 200 | sort | uniq -c | sed 's/^/     /' || true
+expect_eq "no request fails while traffic switches slots eleven times" 0 "$bad"
+expect_eq "after a switch to green and ten rollbacks, green is live" green "$(slot_header 3021)"
 expect_eq "the old slot's workers pause after the switch" paused "$(workers 3121)"
 expect_eq "the new slot's workers run" running "$(workers 3221)"
 
@@ -129,5 +129,5 @@ echo
 echo "--- deploy --dry-run"
 "$deploy" deploy v0.12.0 --dry-run 2>&1 | sed 's/^[0-9TZ:-]* //'
 
-caddy stop >/dev/null 2>&1 || true
+pkill -x caddy || true
 ((failures == 0)) || { echo "$failures deploy test(s) failed"; exit 1; }

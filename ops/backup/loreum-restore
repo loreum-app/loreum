@@ -1,18 +1,25 @@
 #!/usr/bin/env bash
-# Restores a Loreum backup made by loreum-backup into a new database and
-# checks it.
+# Restores a Loreum backup made by loreum-backup and checks it.
 #
-# Usage: loreum-restore --identity FILE --target-db NAME
-#                       [--backup NAME] [--drop-after] [--env-dir DIR]
+# Usage: loreum-restore --list
+#        loreum-restore --backup NAME --identity FILE [--keep] [--env-dir DIR]
+#        loreum-restore --backup NAME --identity FILE --into-container NAME
+#                       --target-db NAME [--yes] [--env-dir DIR]
+#   --list            print the backup names in BACKUP_REMOTE, newest first
+#   --backup NAME     the backup to restore (YYYY-MM-DDTHHMMSSZ); required
 #   --identity FILE   age private key file that decrypts the backups
-#   --target-db NAME  database to create and restore into; it must not exist
-#   --backup NAME     backup to restore (YYYY-MM-DDTHHMMSSZ); the newest if unset
-#   --drop-after      drop the target database after the checks pass (drills)
-#   --env-dir DIR     also decrypt the backed-up env files into DIR
+#   --keep            leave the scratch container running for inspection
+#   --env-dir DIR     also decrypt the env files into DIR, a new directory
+#   --into-container  restore into this running Postgres container instead
+#                     of a scratch one (disaster recovery)
+#   --target-db NAME  database to create there; it must not exist
+#   --yes             skip the confirmation --into-container asks for
 #
-# Settings are read from BACKUP_CONFIG (default /etc/loreum/backup.env):
-# BACKUP_REMOTE, BACKUP_PG_CONTAINER, BACKUP_PG_USER, and the rclone remote.
-# See "Restoring a backup" in docs/DEPLOYMENT.md.
+# Before decrypting anything, it checks the backup's manifest signature
+# against BACKUP_ALLOWED_SIGNERS and the checksum of every file. By default
+# it restores into a throwaway Postgres container with no network, which it
+# removes afterwards. Settings come from BACKUP_CONFIG (default
+# /etc/loreum/backup.env). See "Restoring a backup" in docs/DEPLOYMENT.md.
 set -euo pipefail
 
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
@@ -21,23 +28,22 @@ here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >&2; }
 die() { log "error: $*"; exit 1; }
-usage() { sed -n '5,11p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '4,16p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
-identity="" target="" backup="" drop_after=0 env_dir=""
+list=0 identity="" backup="" keep_container=0 env_dir="" into="" target="" yes=0
 while (($#)); do
   case $1 in
+    --list) list=1; shift ;;
     --identity) identity=${2:?}; shift 2 ;;
-    --target-db) target=${2:?}; shift 2 ;;
     --backup) backup=${2:?}; shift 2 ;;
-    --drop-after) drop_after=1; shift ;;
+    --keep) keep_container=1; shift ;;
     --env-dir) env_dir=${2:?}; shift 2 ;;
+    --into-container) into=${2:?}; shift 2 ;;
+    --target-db) target=${2:?}; shift 2 ;;
+    --yes) yes=1; shift ;;
     *) usage ;;
   esac
 done
-[[ -n $identity && -n $target ]] || usage
-[[ -r $identity ]] || die "cannot read the identity file $identity"
-# The name is spliced into SQL, so allow only a plain identifier.
-[[ $target =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || die "--target-db must be lowercase letters, digits, and underscores"
 
 config=${BACKUP_CONFIG:-/etc/loreum/backup.env}
 [[ -r $config ]] || die "cannot read $config"
@@ -49,58 +55,123 @@ set +a
 # RCLONE_CONFIG there to use an rclone.conf instead.
 export RCLONE_CONFIG=${RCLONE_CONFIG:-/dev/null}
 : "${BACKUP_REMOTE:?must name the rclone location of the backups}"
-: "${BACKUP_PG_CONTAINER:=loreum-postgres}"
-: "${BACKUP_PG_USER:?must name the Postgres user}"
-if [[ -n ${BACKUP_PG_DATABASE:-} && $target == "$BACKUP_PG_DATABASE" ]]; then
-  log "note: restoring into the configured live database name $target"
+
+if ((list)); then
+  rclone lsf --dirs-only "${BACKUP_REMOTE%/}/" | sed 's#/$##' |
+    grep -E "$BACKUP_NAME_PATTERN" | sort -r
+  exit 0
 fi
 
-psql_admin() {
-  docker exec -i "$BACKUP_PG_CONTAINER" \
-    psql -U "$BACKUP_PG_USER" -d postgres -v ON_ERROR_STOP=1 -Atq "$@"
-}
-psql_target() {
-  docker exec -i "$BACKUP_PG_CONTAINER" \
-    psql -U "$BACKUP_PG_USER" -d "$target" -v ON_ERROR_STOP=1 -Atq "$@"
-}
-
-if [[ -z $backup ]]; then
-  backup=$(rclone lsf --dirs-only "${BACKUP_REMOTE%/}/" | sed 's#/$##' |
-    grep -E "$BACKUP_NAME_PATTERN" | sort -r | head -n 1 || true)
-  [[ -n $backup ]] || die "no backups found in $BACKUP_REMOTE"
+# A backup is restored only by name, so a newer object someone else put in
+# the bucket is never picked up by default.
+[[ -n $backup && -n $identity ]] || usage
+[[ $backup =~ $BACKUP_NAME_PATTERN ]] || die "--backup must look like 2026-12-15T023000Z"
+# Names sort by time; allow five minutes of clock difference.
+[[ ! $backup > $(date -u -d '+5 min' +%Y-%m-%dT%H%M%SZ) ]] ||
+  die "backup $backup is dated in the future; it was not made by the backup host"
+[[ -r $identity ]] || die "cannot read the identity file $identity"
+: "${BACKUP_ALLOWED_SIGNERS:?must name the allowed signers file that holds the backup host public key}"
+[[ -r $BACKUP_ALLOWED_SIGNERS ]] || die "cannot read $BACKUP_ALLOWED_SIGNERS"
+if [[ -n $env_dir && -e $env_dir ]]; then die "--env-dir $env_dir already exists; name a new directory"; fi
+if [[ -n $into ]]; then
+  : "${BACKUP_PG_USER:?must name the Postgres user of --into-container}"
+  [[ -n $target ]] || die "--into-container needs --target-db"
+  pg_user=$BACKUP_PG_USER
+else
+  [[ -z $target ]] || die "--target-db applies only with --into-container"
+  target=loreum_restore
+  pg_user=postgres
 fi
-[[ $backup =~ $BACKUP_NAME_PATTERN ]] || die "--backup must look like 2026-12-15T031500Z"
-
-if [[ -n $(psql_admin -c "SELECT 1 FROM pg_database WHERE datname = '$target'") ]]; then
-  die "database $target already exists; restore only into a new database"
-fi
+# The name is spliced into SQL, so allow only a plain identifier.
+[[ $target =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || die "--target-db must be lowercase letters, digits, and underscores"
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+container=""
+cleanup() {
+  rm -rf "$work"
+  if [[ -n $container ]] && ((!keep_container)); then docker rm -f "$container" >/dev/null 2>&1 || true; fi
+}
+trap cleanup EXIT
 chmod 700 "$work"
 
 log "downloading backup $backup from $BACKUP_REMOTE"
 rclone copy "${BACKUP_REMOTE%/}/$backup" "$work"
-(cd "$work" && sha256sum --quiet -c SHA256SUMS) || die "checksum mismatch in backup $backup"
+
+# 1. The manifest is signed by the backup host's key and names this backup,
+#    so a manifest copied from another backup does not verify here.
+[[ -f $work/MANIFEST && -f $work/MANIFEST.sig ]] || die "backup $backup has no signed MANIFEST"
+ssh-keygen -q -Y verify -f "$BACKUP_ALLOWED_SIGNERS" -I loreum-backup -n loreum-backup \
+  -s "$work/MANIFEST.sig" <"$work/MANIFEST" >/dev/null ||
+  die "the signature of backup $backup does not verify against $BACKUP_ALLOWED_SIGNERS"
+[[ $(sed -n 1p "$work/MANIFEST") == "loreum-backup v1" &&
+  $(sed -n 2p "$work/MANIFEST") == "name $backup" ]] ||
+  die "the signed manifest does not describe backup $backup"
+# 2. Only the files the manifest lists are used, and each must match.
+checksums=$(tail -n +3 "$work/MANIFEST")
+if grep -Evq '^[0-9a-f]{64}  (db\.dump\.age|env\.tar\.age)$' <<<"$checksums"; then
+  die "the manifest lists unexpected files"
+fi
+grep -q '  db\.dump\.age$' <<<"$checksums" || die "the manifest lists no db.dump.age"
+(cd "$work" && sha256sum --quiet --strict -c - <<<"$checksums") ||
+  die "a file of backup $backup does not match its signed checksum"
+log "signature and checksums of $backup verified"
 
 age -d -i "$identity" -o "$work/db.dump" "$work/db.dump.age"
 log "decrypted dump: $(stat -c %s "$work/db.dump") bytes"
 
-psql_admin -c "CREATE DATABASE \"$target\""
-log "restoring into $target"
-# --no-owner and --no-privileges let the restore run as any superuser, under
-# a different user name than the backed-up server's.
-if ! docker exec -i "$BACKUP_PG_CONTAINER" \
-  pg_restore -U "$BACKUP_PG_USER" -d "$target" --no-owner --no-privileges \
+if [[ -n $into ]]; then
+  container=$into
+  keep_container=1
+  if ((!yes)); then
+    printf 'Restore backup %s into database %s in container %s? Type the backup name to go on: ' \
+      "$backup" "$target" "$container" >&2
+    read -r answer
+    [[ $answer == "$backup" ]] || die "not confirmed"
+  fi
+else
+  # A throwaway server with no network: the restore runs the dump's SQL as
+  # a superuser, and here that reaches nothing but this container.
+  image=${BACKUP_SCRATCH_IMAGE:-postgres:18-alpine}
+  container="loreum-restore-$(date -u +%Y%m%d%H%M%S)-$$"
+  log "starting scratch Postgres $container from $image"
+  docker run -d --name "$container" --network none \
+    -e POSTGRES_HOST_AUTH_METHOD=trust "$image" >/dev/null
+  # The image restarts the server once after initializing; wait for that.
+  for _ in $(seq 1 60); do
+    if docker logs "$container" 2>&1 | grep -q 'PostgreSQL init process complete' &&
+      docker exec "$container" pg_isready -U postgres -q 2>/dev/null; then
+      break
+    fi
+    sleep 1
+  done
+  docker exec "$container" pg_isready -U postgres -q || die "scratch Postgres did not start"
+fi
+
+psql_in() {
+  local db=$1
+  shift
+  docker exec -i "$container" psql -U "$pg_user" -d "$db" -v ON_ERROR_STOP=1 -Atq "$@"
+}
+
+if [[ -n $(psql_in postgres -c "SELECT 1 FROM pg_database WHERE datname = '$target'") ]]; then
+  die "database $target already exists in $container; restore only into a new database"
+fi
+psql_in postgres -c "CREATE DATABASE \"$target\""
+log "restoring into $target in $container"
+# --no-owner and --no-privileges let the restore run under a different user
+# name than the backed-up server's.
+if ! docker exec -i "$container" \
+  pg_restore -U "$pg_user" -d "$target" --no-owner --no-privileges \
   --exit-on-error <"$work/db.dump"; then
-  die "pg_restore failed; $target is left for inspection (drop it with DROP DATABASE)"
+  keep_container=1
+  die "pg_restore failed; $target in $container is left for inspection"
 fi
 
 # Sanity checks: every migration finished, and the main tables are readable.
-unfinished=$(psql_target -c \
+unfinished=$(psql_in "$target" -c \
   "SELECT count(*) FROM _prisma_migrations WHERE finished_at IS NULL AND rolled_back_at IS NULL")
 [[ $unfinished == 0 ]] || die "$unfinished migrations in the backup never finished"
-psql_target -F $'\t' -c "
+psql_in "$target" -F $'\t' -c "
   SELECT 'migrations applied', count(*)::text FROM _prisma_migrations WHERE finished_at IS NOT NULL
   UNION ALL SELECT 'latest migration', max(migration_name) FROM _prisma_migrations WHERE finished_at IS NOT NULL
   UNION ALL SELECT 'users', count(*)::text FROM users
@@ -114,19 +185,31 @@ psql_target -F $'\t' -c "
   UNION ALL SELECT 'ledger entries', count(*)::text FROM ledger_entries
   UNION ALL SELECT 'database size', pg_size_pretty(pg_database_size(current_database()))" |
   awk -F '\t' '{ printf "  %-20s %s\n", $1, $2 }'
-users=$(psql_target -c "SELECT count(*) FROM users")
+users=$(psql_in "$target" -c "SELECT count(*) FROM users")
 [[ $users -gt 0 ]] || die "the restored database has no users"
 
 if [[ -n $env_dir ]]; then
-  mkdir -p "$env_dir"
-  chmod 700 "$env_dir"
-  age -d -i "$identity" "$work/env.tar.age" | tar -xf - -C "$env_dir"
+  if [[ ! -f $work/env.tar.age ]] || ! grep -q '  env\.tar\.age$' <<<"$checksums"; then
+    die "backup $backup has no signed env files"
+  fi
+  age -d -i "$identity" -o "$work/env.tar" "$work/env.tar.age"
+  # Only regular files and directories, with relative names that stay below
+  # the target directory.
+  if tar -tvf "$work/env.tar" | grep -qv '^[-d]'; then
+    die "the env archive holds links or special files; not extracting"
+  fi
+  if tar -tf "$work/env.tar" | grep -Eq '^/|(^|/)\.\.(/|$)'; then
+    die "the env archive holds absolute or parent paths; not extracting"
+  fi
+  mkdir -m 700 "$env_dir"
+  tar -xf "$work/env.tar" -C "$env_dir" --no-same-owner
   log "env files decrypted into $env_dir"
 fi
 
-if ((drop_after)); then
-  psql_admin -c "DROP DATABASE \"$target\""
-  log "checks passed; dropped $target"
+if [[ -n $into ]]; then
+  log "checks passed; backup $backup is restored into $target in $container"
+elif ((keep_container)); then
+  log "checks passed; scratch container $container keeps the restore (docker rm -f $container when done)"
 else
-  log "checks passed; backup $backup is restored into $target"
+  log "checks passed; removed the scratch container"
 fi

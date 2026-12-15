@@ -761,21 +761,22 @@ The test image is not attached to anything, so it is deleted after a day.
 
 Production runs two checkouts of the repository, blue and green. One slot is
 live; the other holds the previous release for rollback. Caddy listens on
-the ports cloudflared targets and forwards to the live slot, so the tunnel's
-config never changes.
+the ports cloudflared targets and forwards each request to the slot named
+in `traffic-slot`, which it reads per request, so the tunnel's config never
+changes and a switch needs no Caddy reload.
 
-| Path or port                            | Use                                                                     |
-| --------------------------------------- | ----------------------------------------------------------------------- |
-| `/opt/loreum-blue`, `/opt/loreum-green` | Slot checkouts                                                          |
-| `/opt/loreum`                           | Link to the live slot, updated at each switch                           |
-| `/opt/loreum-shared/env/`               | `compose.env`, `api.env`, `web.env`; each slot's `.env` files link here |
-| `/opt/loreum-shared/live-slot`          | `blue`, `green`, or `none` (before the first switch)                    |
-| `/opt/loreum-shared/caddy/live.caddy`   | Upstreams of the live slot, written at each switch                      |
-| `/opt/loreum-shared/deploy.log`         | One line per deploy and switch                                          |
-| `/opt/loreum-shared/no-rollback`        | Slot that rollback refuses after a `--maintenance` deploy               |
-| 127.0.0.1:3020, 3021                    | Caddy: web and API of the live slot                                     |
-| 127.0.0.1:3120, 3121                    | Blue: web, API (`loreum-web-blue`, `loreum-api-blue` in PM2)            |
-| 127.0.0.1:3220, 3221                    | Green: web, API (`loreum-web-green`, `loreum-api-green`)                |
+| Path or port                            | Use                                                                                |
+| --------------------------------------- | ---------------------------------------------------------------------------------- |
+| `/opt/loreum-blue`, `/opt/loreum-green` | Slot checkouts                                                                     |
+| `/opt/loreum`                           | Link to the live slot, updated at each switch                                      |
+| `/opt/loreum-shared/env/`               | `compose.env`, `api.env`, `web.env`; each slot's `.env` files link here            |
+| `/opt/loreum-shared/live-slot`          | Slot whose queue workers run: `blue`, `green`, or `none` (before the first switch) |
+| `/opt/loreum-shared/traffic-slot`       | Slot Caddy sends traffic to                                                        |
+| `/opt/loreum-shared/deploy.log`         | One line per deploy and switch                                                     |
+| `/opt/loreum-shared/no-rollback`        | Slot that rollback refuses after a `--maintenance` deploy                          |
+| 127.0.0.1:3020, 3021                    | Caddy: web and API of the live slot                                                |
+| 127.0.0.1:3120, 3121                    | Blue: web, API (`loreum-web-blue`, `loreum-api-blue` in PM2)                       |
+| 127.0.0.1:3220, 3221                    | Green: web, API (`loreum-web-green`, `loreum-api-green`)                           |
 
 `loreum-deploy deploy <ref>` does this, in order, and stops at the first
 failure with the live slot still serving:
@@ -790,12 +791,11 @@ failure with the live slot still serving:
 4. Writes the slot to `live-slot`. Both APIs read it, so the new slot's
    queue workers start and the old slot's pause; the script waits until the
    new slot reports its workers running.
-5. Writes the slot's upstreams and reloads Caddy. A reload finishes
-   requests in flight on the old upstreams and drops none. The script then
-   checks that both proxy ports answer from the new slot (Caddy adds a
-   `Loreum-Slot` response header) and updates `/opt/loreum`. If Caddy
-   rejects the config or the check fails, the script gives the previous
-   slot its traffic and workers back.
+5. Replaces `traffic-slot` with the slot's name. New requests go to the new
+   slot at once, and requests in flight finish on the old one. The script
+   then checks that both proxy ports answer from the new slot (Caddy adds a
+   `Loreum-Slot` response header) and updates `/opt/loreum`. If the check
+   fails, the script gives the previous slot its traffic and workers back.
 6. Waits up to ten minutes for the old slot's workers to finish their
    active jobs and pause, saves the PM2 process list, and prunes the pnpm
    store. The old slot keeps serving HTTP on its own ports.
@@ -854,26 +854,34 @@ name never creates new, empty volumes:
 
 **Settings.** Environment variables of `loreum-deploy`, all optional:
 
-| Variable                           | Default                      | Meaning                                                  |
-| ---------------------------------- | ---------------------------- | -------------------------------------------------------- |
-| `LOREUM_BASE`                      | `/opt`                       | Parent of the `loreum-blue` and `loreum-green` checkouts |
-| `LOREUM_SHARED`                    | `/opt/loreum-shared`         | Shared env files and state                               |
-| `LOREUM_CURRENT_LINK`              | `/opt/loreum`                | Link to the live slot                                    |
-| `PM2_HOME`                         | `/opt/pm2`                   | PM2's state directory                                    |
-| `CADDYFILE`                        | `/etc/caddy/Caddyfile`       | Config that `caddy reload` reads                         |
-| `PROXY_START_CMD`                  | `sudo systemctl start caddy` | Starts Caddy for `switch --cutover`                      |
-| `PROXY_WEB_PORT`, `PROXY_API_PORT` | 3020, 3021                   | Caddy's ports; must match the Caddyfile                  |
-| `BLUE_WEB_PORT`, `BLUE_API_PORT`   | 3120, 3121                   | Blue's ports                                             |
-| `GREEN_WEB_PORT`, `GREEN_API_PORT` | 3220, 3221                   | Green's ports                                            |
-| `SMOKE_PATHS`                      | `/`                          | Space-separated web paths checked before a switch        |
-| `HEALTH_TIMEOUT`                   | 120                          | Seconds a new API gets to report healthy                 |
-| `WORKER_PAUSE_TIMEOUT`             | 600                          | Seconds to wait for the old slot's workers to pause      |
-| `MIN_FREE_MB`                      | 4096                         | Free disk space a deploy needs                           |
+| Variable               | Default                      | Meaning                                                  |
+| ---------------------- | ---------------------------- | -------------------------------------------------------- |
+| `LOREUM_BASE`          | `/opt`                       | Parent of the `loreum-blue` and `loreum-green` checkouts |
+| `LOREUM_SHARED`        | `/opt/loreum-shared`         | Shared env files and state                               |
+| `LOREUM_CURRENT_LINK`  | `/opt/loreum`                | Link to the live slot                                    |
+| `PM2_HOME`             | `/opt/pm2`                   | PM2's state directory                                    |
+| `PROXY_START_CMD`      | `sudo systemctl start caddy` | Starts Caddy for `switch --cutover`                      |
+| `SMOKE_PATHS`          | `/`                          | Space-separated web paths checked before a switch        |
+| `HEALTH_TIMEOUT`       | 120                          | Seconds a new API gets to report healthy                 |
+| `WORKER_PAUSE_TIMEOUT` | 600                          | Seconds to wait for the old slot's workers to pause      |
+| `MIN_FREE_MB`          | 4096                         | Free disk space a deploy needs                           |
+
+The ports are fixed in both `loreum-deploy` and `ops/deploy/Caddyfile`.
+
+**Why Caddy, switched by a file.** Caddy needs no TLS or certificate setup
+here, its config is short, it passes the client address headers the API
+needs, and it can read a file per request to choose an upstream. Reloading
+Caddy with new upstreams was tried first: in the test container, about one
+request in 60 reloads under load was reset or refused. With the
+`traffic-slot` file, 44 switches under load dropped none. The admin API is
+off; a change to the Caddyfile itself takes `sudo systemctl restart caddy`,
+which drops connections for a moment.
 
 **Testing the scripts.** `ops/test/run.sh` runs shellcheck, the retention
 rules, the switch and rollback logic behind a real Caddy with stand-in
-slots (including a switch under load), and a backup and restore of the
-development database, in a Linux container. It needs Docker and the
+slots (including switches under load), and a backup and restore of the
+development database with the signature and tampering checks, in a Linux
+container. It needs Docker and the
 Compose Postgres running.
 
 ### Moving to blue/green
@@ -897,8 +905,8 @@ that owns `/opt/loreum` and PM2, with `export PM2_HOME=/opt/pm2`.
    running processes and every slot read the same files:
 
    ```sh
-   mkdir -p /opt/loreum-shared/env /opt/loreum-shared/caddy
-   chmod 700 /opt/loreum-shared/env
+   mkdir -p /opt/loreum-shared/env
+   chmod 700 /opt/loreum-shared/env   # /opt/loreum-shared stays readable: Caddy reads traffic-slot
    mv /opt/loreum/.env /opt/loreum-shared/env/compose.env
    mv /opt/loreum/apps/api/.env /opt/loreum-shared/env/api.env
    mv /opt/loreum/apps/web/.env /opt/loreum-shared/env/web.env
@@ -970,33 +978,61 @@ The next release deploys to green with `loreum-deploy deploy <ref>`.
 API's 03:00 maintenance jobs. It dumps the database with `pg_dump -Fc` from
 the Compose Postgres container, checks that `pg_restore` can read the dump,
 encrypts it and a tarball of the env files with
-[age](https://age-encryption.org/), and uploads both with rclone to
-`BACKUP_REMOTE/<YYYY-MM-DDTHHMMSSZ>/` in a separate R2 bucket, with a
-`SHA256SUMS` file. After a successful upload it deletes backups outside the
-retention: the newest backup of each of the 7 newest days, 4 newest ISO
-weeks, and 12 newest months that have one. It pings Healthchecks.io at the
-start, on success, and on failure with the log, so a failed or missed night
-alerts. Settings are in `/etc/loreum/backup.env`; `ops/backup/backup.env.example`
-describes each one.
+[age](https://age-encryption.org/), writes a `MANIFEST` naming the backup
+and each file's SHA-256, signs it with an SSH key (`ssh-keygen -Y sign`),
+and uploads the files with rclone to `BACKUP_REMOTE/<YYYY-MM-DDTHHMMSSZ>/`
+in a separate R2 bucket. After a successful upload it deletes backups
+outside the retention: the newest backup of each of the 7 newest days, 4
+newest ISO weeks, and 12 newest months that have one. A backup name dated
+after the run means someone else wrote to the bucket; the run then prunes
+nothing and fails. It pings Healthchecks.io at the start, on success, and
+on failure with the log, so a failed or missed night alerts. Settings are
+in `/etc/loreum/backup.env`; `ops/backup/backup.env.example` describes each
+one.
 
-The server holds only age public keys, so a compromised server can write
-backups but cannot read old ones. The env files are backed up because a
-lost server would otherwise lose every secret at once; encrypted to the same
-keys, they add little exposure beside the database dump, which is the more
-sensitive file. The backup R2 token is scoped to the backup bucket, so the
-API's own R2 key cannot touch backups and the backup key cannot touch
-images. rclone was chosen over the AWS CLI because it is one static binary
-with a Cloudflare R2 provider, reads its remote from environment variables,
-and verifies each upload's size and MD5.
+Keys and what each protects against:
+
+| Key                           | Kept                                  | Without it                                               |
+| ----------------------------- | ------------------------------------- | -------------------------------------------------------- |
+| age private key               | Password manager and an offline copy  | Nobody can read a backup, including a compromised server |
+| SSH signing key               | Server only, `/etc/loreum`, root, 600 | Nobody can make a backup that `loreum-restore` accepts   |
+| R2 token, Object Read & Write | Server only, in `backup.env`          | Nobody can add or delete backups                         |
+| R2 token, Object Read         | Restore machines                      | Nobody can download backups                              |
+
+Anyone can encrypt to the age public key, so a backup's ciphertext proves
+nothing about who made it; the signature does. `loreum-restore` verifies it
+against a pinned public key (`BACKUP_ALLOWED_SIGNERS`) and every checksum
+before it decrypts anything, so someone holding only an R2 key cannot plant
+a backup that a restore accepts. A compromised server can sign; the
+protection against that is restoring only a backup named on purpose, from
+before the compromise.
+
+The env files are backed up because a lost server would otherwise lose every
+secret at once; encrypted to the same keys, they add little exposure beside
+the database dump, which is the more sensitive file. rclone was chosen over
+the AWS CLI because it is one static binary with a Cloudflare R2 provider,
+reads its remote from environment variables, and verifies each upload's
+size and MD5.
+
+**What R2 can enforce.** R2 API tokens are scoped to buckets and grant
+Admin, Object Read & Write, or Object Read; there is no write-only or
+append-only token, and the server's token needs read and delete to list and
+prune. A bucket lock rule makes objects under a prefix impossible to delete
+or overwrite until they reach an age, whoever asks; it is the only R2
+control that keeps a stolen server token from destroying recent backups.
+Keep it shorter than the 7-day daily retention, or pruning fails and alerts.
+`rclone copy --immutable` refuses to overwrite a backup, but that is the
+client's own check.
 
 ### Setting up backups
 
 1. Install the tools: `sudo apt install age`, and rclone 1.60 or later
    from <https://rclone.org/downloads/> (the `.deb` package; Ubuntu 22.04's
-   apt rclone is too old for the R2 provider).
-2. On your own machine, create the key pair. Keep `loreum-backup-key.txt`
-   in the password manager and one offline copy; never put it on the
-   server:
+   apt rclone is too old for the R2 provider). `ssh-keygen` comes with
+   OpenSSH.
+2. On your own machine, create the age key pair. Keep
+   `loreum-backup-key.txt` in the password manager and one offline copy;
+   never put it on the server:
 
    ```sh
    age-keygen -o loreum-backup-key.txt   # prints "Public key: age1..."
@@ -1007,10 +1043,8 @@ and verifies each upload's size and MD5.
 
 3. In Cloudflare, create the bucket `loreum-backups`, an R2 API token with
    Object Read & Write on that bucket only, and a second token with Object
-   Read for restores. Optionally add a bucket lock rule (R2 > bucket >
-   Settings > Bucket lock) of 5 days on the `production/` prefix, so not even
-   the server's token can delete the newest backups; it must stay shorter
-   than the 7 daily backups.
+   Read on it for restores. Add a bucket lock rule (R2 > bucket > Settings >
+   Bucket lock) of 5 days on the `production/` prefix.
 4. In Healthchecks.io, create a check with the cron schedule `30 2 * * *`
    in UTC and a grace time of 1 hour, and copy its ping URL.
 5. On the server, from the live slot:
@@ -1020,6 +1054,9 @@ and verifies each upload's size and MD5.
    sudo install -m 600 /opt/loreum/ops/backup/backup.env.example /etc/loreum/backup.env
    sudoedit /etc/loreum/backup.env    # R2 token, endpoint, ping URL
    echo "age1..." | sudo tee /etc/loreum/backup-recipients.txt
+   sudo ssh-keygen -t ed25519 -N '' -C loreum-backup -f /etc/loreum/backup-signing-key
+   # The allowed signers line for restore machines:
+   echo "loreum-backup namespaces=\"loreum-backup\" $(sudo cat /etc/loreum/backup-signing-key.pub)"
    sudo install -D -m 755 -t /usr/local/lib/loreum-backup \
      /opt/loreum/ops/backup/loreum-backup /opt/loreum/ops/backup/loreum-restore \
      /opt/loreum/ops/backup/retention.sh
@@ -1031,41 +1068,57 @@ and verifies each upload's size and MD5.
    journalctl -u loreum-backup -n 30
    ```
 
-   The service runs as root, which can read the env files and use Docker.
-   The installed copies are owned by root; repeat the two `install`
-   commands when a release changes `ops/backup`.
+   Save the allowed signers line in the password manager beside the age
+   key: restore machines pin it. The service runs as root, which can read
+   the env files and use Docker. The installed copies are owned by root;
+   repeat the two `install` commands when a release changes `ops/backup`.
 
 6. Run the restore drill below once, and again after any change to the
    backup setup.
 
 ### Restoring a backup
 
-`loreum-restore` downloads a backup (the newest unless `--backup` names
-one), checks its checksums, decrypts it, creates the target database, and
-restores into it with `pg_restore --no-owner --no-privileges`. It then
+`loreum-restore` restores only a backup named with `--backup`
+(`--list` prints the names) and refuses names dated in the future. It
+downloads that backup, verifies the manifest's signature against
+`BACKUP_ALLOWED_SIGNERS` and that the manifest names this backup, checks
+every file against the manifest, and only then decrypts. By default it
+restores into a throwaway `postgres:18-alpine` container with no network,
 checks that every migration in the backup finished and that the main tables
-are readable, and prints their row counts. It never writes to an existing
-database.
+are readable, prints their row counts, and removes the container (`--keep`
+leaves it for inspection). With `--env-dir` it also decrypts the env files
+into a new directory, refusing an archive with links, special files, or
+absolute or `..` paths.
 
-**Drill.** Run it on your own machine against the development Compose
-Postgres, so the private key stays off the server. Put a copy of
-`backup.env` there with the read-only R2 token and your local container,
-user, and database names, then:
+**Drill.** Run it on your own machine, so the private key stays off the
+server. It needs age, rclone, OpenSSH, and Docker. Put a `backup.env` there
+with `BACKUP_REMOTE`, the read-only R2 token, and `BACKUP_ALLOWED_SIGNERS`
+pointing at a file holding the saved allowed signers line, then:
 
 ```sh
-BACKUP_CONFIG=./backup.env ops/backup/loreum-restore \
-  --identity ~/loreum-backup-key.txt --target-db loreum_restore_drill --drop-after
+export BACKUP_CONFIG=./backup.env
+ops/backup/loreum-restore --list | head -n 3
+ops/backup/loreum-restore --backup 2026-12-15T023012Z --identity ~/loreum-backup-key.txt
 ```
 
-It needs age, rclone, and Docker. Compare the printed counts with
-production's, which differ only by the writes since 02:30.
+Compare the printed counts with production's, which differ only by the
+writes since the backup.
 
-**Recovery.** To replace the production database, stop both slots'
-APIs (`pm2 stop loreum-api-blue loreum-api-green`), rename the damaged
-database (`ALTER DATABASE lorekeeper RENAME TO lorekeeper_damaged`),
-restore with `--target-db lorekeeper` (and `--env-dir <dir>` on a new
-server, to recover the env files), and start the live slot's API. Drop
-the renamed database once the restored one is confirmed.
+**Recovery.** To replace the production database, stop both slots' APIs
+(`pm2 stop loreum-api-blue loreum-api-green`), rename the damaged database
+(`ALTER DATABASE lorekeeper RENAME TO lorekeeper_damaged`), and restore the
+chosen backup into the running Compose container. It asks you to type the
+backup's name before it writes:
+
+```sh
+loreum-restore --backup <name> --identity <key file> \
+  --into-container loreum-postgres --target-db lorekeeper
+```
+
+On a new server, add `--env-dir <new directory>` to recover the env files.
+Start the live slot's API, and drop the renamed database once the restored
+one is confirmed. This path runs the dump's SQL as the Compose superuser,
+which is why it takes only a signed backup named on purpose.
 
 ## Releasing
 
