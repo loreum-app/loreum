@@ -33,6 +33,17 @@ The monorepo holds `apps/api` (NestJS, Prisma on Postgres, BullMQ on Redis, imag
 - Forms reuse `components/fields/` for custom field inputs, `components/calendar-date-field.tsx` for in-world dates, and the dialogs in `components/dialogs/`.
 - Calls to the API go through `lib/api.ts`.
 
+## Database migrations
+
+Old and new releases run against the same database during a deploy, so every schema change follows expand, migrate, contract.
+
+- **Expand:** add only what the running release tolerates: new tables, nullable columns or columns with defaults, indexes built with `CREATE INDEX CONCURRENTLY` (alone in its own migration, since it can't run in a transaction), and constraints added `NOT VALID`.
+- **Migrate:** the app writes the new shape, and both shapes during a transition if needed. Backfill existing rows in batches, with a script or migration that is safe to rerun. Then switch reads to the new shape.
+- **Contract:** in a later release, once no running version uses the old shape, drop old columns and tables, `VALIDATE CONSTRAINT`, and set NOT NULL after validating a `CHECK (... IS NOT NULL) NOT VALID` constraint, so the table isn't locked for a full scan.
+- Never rename or drop something in the release that stops using it. In Prisma, rename a field or model with `@map` or `@@map` instead of moving data.
+- Queue job payloads follow the same rule: two releases consume them during a switch.
+- A release that can't follow this rule says so in its PR and in its docs/DEPLOYMENT.md upgrade note, and deploys in a maintenance window with the apps stopped.
+
 ## Before implementation
 
 - Read the available requirements and repository instructions. In an existing codebase, inspect relevant implementation, callers, tests, and build commands. For a new project, establish the minimal structure and tooling needed to run, build, and verify it.
