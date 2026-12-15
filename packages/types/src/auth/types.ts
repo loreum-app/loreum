@@ -45,8 +45,6 @@ export interface EmailVerificationStatus {
 export interface PendingSignupResponse {
   provider: OAuthProvider;
   email: string;
-  /** The providers the accounts that give this address sign in with. */
-  existingProviders: OAuthProvider[];
 }
 
 export interface ConfirmSignupResponse {

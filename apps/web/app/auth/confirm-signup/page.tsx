@@ -9,13 +9,15 @@ import type {
 } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { AuthShell } from "@/components/auth-shell";
-import { PROVIDER_NAMES, providerList } from "@/components/sign-in-providers";
+import { PROVIDER_NAMES } from "@/components/sign-in-providers";
 import { api } from "@/lib/api";
 
 /**
  * Asks before a first sign-in creates an account whose address other
  * accounts give. The API keeps the sign-in in a cookie for 10 minutes and
  * creates nothing until the user confirms here; nothing is ever linked.
+ * The page does not say how the existing account signs in, so it reveals
+ * no more than that some account uses the address.
  */
 export default function ConfirmSignupPage() {
   const router = useRouter();
@@ -49,10 +51,7 @@ export default function ConfirmSignupPage() {
   async function cancel() {
     setBusy(true);
     await api("/auth/pending-signup", { method: "DELETE" }).catch(() => {});
-    const query = new URLSearchParams({ error: "signup_cancelled" });
-    const existing = signup?.existingProviders[0];
-    if (existing) query.set("provider", existing);
-    router.replace(`/auth/signin?${query}`);
+    router.replace("/auth/signin?error=signup_cancelled");
   }
 
   if (expired) {
@@ -73,11 +72,7 @@ export default function ConfirmSignupPage() {
   return (
     <AuthShell
       eyebrow="Create an account"
-      title={
-        signup
-          ? `An account created with ${providerList(signup.existingProviders)} already uses this email`
-          : "Loading..."
-      }
+      title={signup ? "A Loreum account already uses this email" : "Loading..."}
       description={
         signup ? (
           <>

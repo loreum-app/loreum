@@ -4,7 +4,7 @@ import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
-import { useProject } from "@/lib/project-context";
+import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import Link from "next/link";
 import { api, ApiError } from "@/lib/api";
 import { clearRecordDrafts } from "@/lib/drafts";
@@ -134,6 +134,7 @@ export default function OrganizationDetailPage() {
   // confirmation closes, so the dialog's text doesn't change as it fades.
   const [removingMember, setRemovingMember] = useState<SideRow | null>(null);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
+  const readOnly = useWorldReadOnly();
   const refetch = () => {
     setReloadKey((k) => k + 1);
     setHistoryKey((k) => k + 1);
@@ -378,14 +379,16 @@ export default function OrganizationDetailPage() {
         icon={Users}
         count={members.length}
         action={
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setAddMemberOpen(true)}
-          >
-            <Plus />
-            Add member
-          </Button>
+          !readOnly && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setAddMemberOpen(true)}
+            >
+              <Plus />
+              Add member
+            </Button>
+          )
         }
       >
         {memberEditor.loadError && (
@@ -443,27 +446,31 @@ export default function OrganizationDetailPage() {
                       flags={relationshipFlags(record, overlaps)}
                     />
                   </div>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="size-7 shrink-0"
-                    aria-label={`Edit ${which}`}
-                    onClick={() => memberEditor.edit(row.id)}
-                  >
-                    <Pencil className="size-3.5" />
-                  </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="size-7 shrink-0"
-                    aria-label={`Remove ${which}`}
-                    onClick={() => {
-                      setRemovingMember(row);
-                      setConfirmingRemove(true);
-                    }}
-                  >
-                    <X className="size-3.5" />
-                  </Button>
+                  {!readOnly && (
+                    <>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="size-7 shrink-0"
+                        aria-label={`Edit ${which}`}
+                        onClick={() => memberEditor.edit(row.id)}
+                      >
+                        <Pencil className="size-3.5" />
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="size-7 shrink-0"
+                        aria-label={`Remove ${which}`}
+                        onClick={() => {
+                          setRemovingMember(row);
+                          setConfirmingRemove(true);
+                        }}
+                      >
+                        <X className="size-3.5" />
+                      </Button>
+                    </>
+                  )}
                 </li>
               );
             })}

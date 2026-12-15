@@ -540,7 +540,7 @@ describe("Sign-in providers (integration)", () => {
       expect(header).toMatch(/Max-Age=600/);
     });
 
-    it("describes the sign-in and the providers of the accounts that give its address", async () => {
+    it("describes the sign-in without naming how the existing account signs in", async () => {
       const cookie = await pendingGoogleSignup();
 
       const res = await request(app.getHttpServer())
@@ -551,7 +551,6 @@ describe("Sign-in providers (integration)", () => {
       expect(res.body).toEqual({
         provider: "google",
         email: "eowyn@rohan.example",
-        existingProviders: ["discord"],
       });
     });
 

@@ -68,7 +68,7 @@ const DIALOGS: {
   render: (props: DialogProps) => React.ReactNode;
 }[] = [
   {
-    title: "New project",
+    title: "New world",
     field: "Name",
     render: (props) => <CreateProjectDialog {...props} onCreated={vi.fn()} />,
   },

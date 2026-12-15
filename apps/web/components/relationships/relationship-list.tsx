@@ -36,63 +36,73 @@ export function RelationshipFlags({ flags }: { flags: readonly string[] }) {
 /**
  * Every relationship of a world, each as "source → label / target label →
  * target" with its period and what the author should fix. Clicking a row
- * hands its relationship to `onEdit`.
+ * hands its relationship to `onEdit`; without it the rows are plain text.
  */
 export function RelationshipList({
   relationships,
   onEdit,
 }: {
   relationships: Relationship[];
-  onEdit: (relationship: Relationship) => void;
+  onEdit?: (relationship: Relationship) => void;
 }) {
   const overlaps = overlappingMembershipIds(relationships);
   return (
     <ul aria-label="Relationships" className="divide-y rounded-xl border">
       {relationships.map((rel) => {
         const period = namePeriod(rel);
+        const content = (
+          <>
+            <span>
+              <span className="font-medium">{rel.sourceEntity.name}</span>{" "}
+              <span aria-hidden className="text-muted-foreground">
+                →
+              </span>{" "}
+              <span className="font-mono text-xs">{rel.label}</span>
+              {rel.targetLabel !== null && (
+                <>
+                  {" "}
+                  <span className="text-muted-foreground">/</span>{" "}
+                  <span className="font-mono text-xs">{rel.targetLabel}</span>
+                </>
+              )}{" "}
+              <span aria-hidden className="text-muted-foreground">
+                →
+              </span>{" "}
+              <span className="font-medium">{rel.targetEntity.name}</span>
+            </span>
+            {period && (
+              <>
+                {" "}
+                <span className="mt-0.5 text-xs text-muted-foreground">
+                  {period}
+                </span>
+              </>
+            )}
+            {rel.description && (
+              <>
+                {" "}
+                <span className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+                  {rel.description}
+                </span>
+              </>
+            )}
+            <RelationshipFlags flags={relationshipFlags(rel, overlaps)} />
+          </>
+        );
+        const rowClass = "flex w-full flex-col px-4 py-3 text-left text-sm";
         return (
           <li key={rel.id}>
-            <button
-              type="button"
-              onClick={() => onEdit(rel)}
-              className="flex w-full flex-col px-4 py-3 text-left text-sm transition-colors hover:bg-muted/50"
-            >
-              <span>
-                <span className="font-medium">{rel.sourceEntity.name}</span>{" "}
-                <span aria-hidden className="text-muted-foreground">
-                  →
-                </span>{" "}
-                <span className="font-mono text-xs">{rel.label}</span>
-                {rel.targetLabel !== null && (
-                  <>
-                    {" "}
-                    <span className="text-muted-foreground">/</span>{" "}
-                    <span className="font-mono text-xs">{rel.targetLabel}</span>
-                  </>
-                )}{" "}
-                <span aria-hidden className="text-muted-foreground">
-                  →
-                </span>{" "}
-                <span className="font-medium">{rel.targetEntity.name}</span>
-              </span>
-              {period && (
-                <>
-                  {" "}
-                  <span className="mt-0.5 text-xs text-muted-foreground">
-                    {period}
-                  </span>
-                </>
-              )}
-              {rel.description && (
-                <>
-                  {" "}
-                  <span className="mt-1 line-clamp-2 text-xs text-muted-foreground">
-                    {rel.description}
-                  </span>
-                </>
-              )}
-              <RelationshipFlags flags={relationshipFlags(rel, overlaps)} />
-            </button>
+            {onEdit ? (
+              <button
+                type="button"
+                onClick={() => onEdit(rel)}
+                className={`${rowClass} transition-colors hover:bg-muted/50`}
+              >
+                {content}
+              </button>
+            ) : (
+              <div className={rowClass}>{content}</div>
+            )}
           </li>
         );
       })}

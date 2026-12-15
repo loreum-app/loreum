@@ -4,7 +4,11 @@ import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
-import { useProject } from "@/lib/project-context";
+import {
+  useProject,
+  useWorldReadOnly,
+  WhenWritable,
+} from "@/lib/project-context";
 import Link from "next/link";
 import { closestCenter, DndContext, type DragEndEvent } from "@dnd-kit/core";
 import {
@@ -190,6 +194,7 @@ function restorePointForm(
 
 export default function PlotlineDetailPage() {
   const params = useRouteParams<{ slug: string; plotlineSlug: string }>();
+  const readOnly = useWorldReadOnly();
   const { project } = useProject();
   const router = useRouter();
   const base = `/projects/${params.slug}/storyboard`;
@@ -559,7 +564,7 @@ export default function PlotlineDetailPage() {
                 Saving order
               </span>
             )}
-            {!pointDraft && (
+            {!pointDraft && !readOnly && (
               <Button
                 size="sm"
                 variant="outline"
@@ -575,15 +580,17 @@ export default function PlotlineDetailPage() {
         {order.order.length === 0 && !pointDraft ? (
           <div className="rounded-xl border border-dashed py-12 text-center">
             <p className="mb-1 font-medium">No plot points yet</p>
-            <p className="mb-5 text-sm text-muted-foreground">
-              Add the beats of this plotline, then drag them into order.
-            </p>
-            <Button
-              onClick={() => setPointDraft({ id: null, values: emptyPoint })}
-            >
-              <Plus />
-              Add plot point
-            </Button>
+            <WhenWritable>
+              <p className="mb-5 text-sm text-muted-foreground">
+                Add the beats of this plotline, then drag them into order.
+              </p>
+              <Button
+                onClick={() => setPointDraft({ id: null, values: emptyPoint })}
+              >
+                <Plus />
+                Add plot point
+              </Button>
+            </WhenWritable>
           </div>
         ) : (
           <DndContext
@@ -654,40 +661,42 @@ export default function PlotlineDetailPage() {
                               projectSlug={params.slug}
                             />
                           </div>
-                          <RowMenu
-                            label={`Actions for plot point ${point.title}`}
-                            onMoveUp={
-                              index > 0
-                                ? () => saveOrder(moveBy(order.order, id, -1))
-                                : undefined
-                            }
-                            onMoveDown={
-                              index < order.order.length - 1
-                                ? () => saveOrder(moveBy(order.order, id, 1))
-                                : undefined
-                            }
-                          >
-                            <DropdownMenuItem
-                              onClick={() =>
-                                leavePoint(() =>
-                                  setPointDraft({
-                                    id: point.id,
-                                    values: pointValues(point),
-                                  }),
-                                )
+                          <WhenWritable>
+                            <RowMenu
+                              label={`Actions for plot point ${point.title}`}
+                              onMoveUp={
+                                index > 0
+                                  ? () => saveOrder(moveBy(order.order, id, -1))
+                                  : undefined
+                              }
+                              onMoveDown={
+                                index < order.order.length - 1
+                                  ? () => saveOrder(moveBy(order.order, id, 1))
+                                  : undefined
                               }
                             >
-                              <Pencil />
-                              Edit plot point
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              variant="destructive"
-                              onClick={() => setPendingDelete(point)}
-                            >
-                              <Trash2 />
-                              Delete plot point
-                            </DropdownMenuItem>
-                          </RowMenu>
+                              <DropdownMenuItem
+                                onClick={() =>
+                                  leavePoint(() =>
+                                    setPointDraft({
+                                      id: point.id,
+                                      values: pointValues(point),
+                                    }),
+                                  )
+                                }
+                              >
+                                <Pencil />
+                                Edit plot point
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                variant="destructive"
+                                onClick={() => setPendingDelete(point)}
+                              >
+                                <Trash2 />
+                                Delete plot point
+                              </DropdownMenuItem>
+                            </RowMenu>
+                          </WhenWritable>
                         </div>
                       )}
                     </SortableRow>

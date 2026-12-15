@@ -8,6 +8,7 @@ import { Label } from "@loreum/ui/label";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { SignalDot } from "@/components/signal-panel";
 import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
+import { useWorldReadOnly } from "@/lib/project-context";
 import { RichTextField } from "./rich-text-field";
 import { SectionEditButton, SectionForm, useSectionEdit } from "./section-edit";
 
@@ -19,7 +20,7 @@ export interface HeaderValues {
 /**
  * Top of an entity record: type, name, other names, summary, and tags. The name and
  * summary are one section with its own Edit button; Delete asks for
- * confirmation first.
+ * confirmation first. A read-only world shows neither.
  */
 export function EntityHeader({
   projectSlug,
@@ -48,6 +49,7 @@ export function EntityHeader({
   tags?: React.ReactNode;
 }) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const readOnly = useWorldReadOnly();
   const section = useSectionEdit<HeaderValues>({
     draftKey,
     initial: { name, summary: summary ?? "" },
@@ -67,20 +69,22 @@ export function EntityHeader({
             <SignalDot />
             {kind}
           </p>
-          <Button
-            variant="ghost"
-            onClick={() => setConfirmingDelete(true)}
-            className="text-muted-foreground hover:text-destructive"
-          >
-            <Trash2 />
-            Delete
-          </Button>
+          {!readOnly && (
+            <Button
+              variant="ghost"
+              onClick={() => setConfirmingDelete(true)}
+              className="text-muted-foreground hover:text-destructive"
+            >
+              <Trash2 />
+              Delete
+            </Button>
+          )}
         </div>
         <ConfirmDeleteDialog
           open={confirmingDelete}
           onOpenChange={setConfirmingDelete}
           title={`Delete ${name}?`}
-          description={`This removes the ${kind.toLowerCase()} and its relationships from your world. You can restore it from the project history.`}
+          description={`This removes the ${kind.toLowerCase()} and its relationships from your world. You can restore it from the world's history.`}
           confirmLabel={`Delete ${kind.toLowerCase()}`}
           onConfirm={onDelete}
         />

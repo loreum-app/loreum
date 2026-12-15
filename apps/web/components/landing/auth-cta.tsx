@@ -11,7 +11,7 @@ export function AuthCta({ className }: { className?: string }) {
 
   return user ? (
     <Link href="/projects" className={cn(primaryCta, className)}>
-      Go to your projects
+      Go to your worlds
     </Link>
   ) : (
     <Link href="/auth/signup" className={cn(primaryCta, className)}>

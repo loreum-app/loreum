@@ -191,7 +191,7 @@ const releases = [
     title: "Change history and style guide",
     highlights: [
       "Change history: every change from the app, MCP, and the REST API is logged with who made it, when, and what it changed",
-      "A history page per project with operation and model filters",
+      "A history page per world with operation and model filters",
       "Style guide with POV, tense, voice, tone, pacing, and dialogue rules, plus character voice notes and scene style notes",
       "MCP tools to read and update the style guide",
       "Fixed custom entity type edits failing with an invalid request error",
@@ -209,12 +209,12 @@ const releases = [
   {
     version: "0.2.2",
     date: "September 2026",
-    title: "Editable types and projects",
+    title: "Editable types and worlds",
     highlights: [
       "Rename, describe, recolour, and delete custom entity types, with a clear choice of what happens to their entities",
-      "Rename, describe, and delete projects, and choose visibility when you create one",
+      "Rename, describe, and delete worlds, and choose visibility when you create one",
       "Entity names are unique within a type",
-      "MCP tools for entity types and project settings",
+      "MCP tools for entity types and world settings",
     ],
   },
   {

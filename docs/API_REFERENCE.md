@@ -174,7 +174,7 @@ A new account's address is verified when Google verified it. Any other new accou
 
 The sign-in waiting in the `pending_signup` cookie. 404 with `error: "signup_expired"` when there is none, it is older than 10 minutes, or it was confirmed or cancelled.
 
-**Response:** `{ "provider": "google", "email": string, "existingProviders": ["discord"] }`, where `existingProviders` are the providers of the accounts that give the address.
+**Response:** `{ "provider": "google", "email": string }`. It does not say how the accounts that already give the address sign in.
 
 #### `POST /auth/pending-signup` - Built
 
@@ -604,6 +604,7 @@ Field types: `text`, `textarea`, `number`, `boolean`, `select`, `multi_select`, 
 
 - `options` is required for `select` and `multi_select`.
 - `unit`, `min`, `max`, and `step` apply to `number` fields only, and `min` may not exceed `max`. Values outside `min` and `max` are rejected; `step` is an input hint and values are not rounded to it.
+- `abilityModifier` and `signed` are display options for `number` fields; a field can't have both. `abilityModifier` shows the value as a fifth edition ability score followed by its modifier, (value - 10) / 2 rounded down: `16 (+3)`. `signed` shows the value with its sign, as for a bonus: `+3`, `+0`, `-1`. Only the plain number is stored.
 - `section` groups fields under a heading such as "Offense". Sections are shown in the order their first field appears, after fields without one.
 - `entityTypeId` (for `entity_ref`) narrows the web picker to a built-in type (`CHARACTER`, `LOCATION`, `ORGANIZATION`) or a custom type, by the type's id or current slug, and is stored as the id, so renaming the type keeps it. A new target must be a type in the project; a stored target whose type was deleted is kept, and the picker then offers any entity. The older `entityTypeSlug` (`characters`, `locations`, `organizations`, or a custom type slug) is still accepted and converted to `entityTypeId` on save; stored slugs were converted by migration `20261202000000_entity_ref_target_ids`.
 - New keys must be lowercase letters, digits, and single underscores. Keys already stored keep their spelling.

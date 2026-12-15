@@ -19,15 +19,15 @@ export default function WorldsDocsPage() {
       <PageHeader
         eyebrow="Building your world"
         title="Worlds & entities"
-        lede="A project is one world. Everything in it, from characters to cities to custom item types, is an entity with its own page."
+        lede="Everything in a world, from characters to cities to custom item types, is an entity with its own page."
       />
 
-      <H2 id="projects">Projects</H2>
+      <H2 id="projects">Worlds</H2>
       <P>
-        Each project has a name, a description, a visibility setting, and its
-        own MCP URL. Project-wide settings, including visibility, timeline
+        Each world has a name, a description, a visibility setting, and its own
+        MCP URL. World-wide settings, including visibility, timeline
         configuration, connected AI apps, and API keys, are under{" "}
-        <Ui>Settings</Ui> in the project sidebar.
+        <Ui>Settings</Ui> in the world sidebar.
       </P>
 
       <H3 id="templates">Templates</H3>
@@ -89,12 +89,12 @@ export default function WorldsDocsPage() {
 
       <H3 id="pronouns">Use pronouns</H3>
       <P>
-        Turn on <Ui>Use pronouns</Ui> in the project settings to give characters
-        a pronouns field. Their pronouns then show in the workspace, on the
-        public wiki, and to AI clients. The setting is off by default. While it
-        is off, the field is hidden and pronouns can&apos;t be saved, and
-        turning it off keeps pronouns already saved, so they show again when you
-        turn it back on. Changing the setting isn&apos;t recorded in History.
+        Turn on <Ui>Use pronouns</Ui> in the world settings to give characters a
+        pronouns field. Their pronouns then show in the workspace, on the public
+        wiki, and to AI clients. The setting is off by default. While it is off,
+        the field is hidden and pronouns can&apos;t be saved, and turning it off
+        keeps pronouns already saved, so they show again when you turn it back
+        on. Changing the setting isn&apos;t recorded in History.
       </P>
 
       <H2 id="entity-types">Entity types</H2>
@@ -126,7 +126,7 @@ export default function WorldsDocsPage() {
         items={[
           "A name, a short summary, and a longer description",
           "A backstory and free-form notes",
-          "Tags, shared across the whole project",
+          "Tags, shared across the whole world",
           <>
             A <Ui>secrets</Ui> field for plot twists and GM notes. It is never
             shown on the public wiki.
@@ -136,7 +136,7 @@ export default function WorldsDocsPage() {
 
       <H2 id="custom-types">Custom types</H2>
       <P>
-        Use <Ui>Add new type</Ui> in the project sidebar to define types such as
+        Use <Ui>Add new type</Ui> in the world sidebar to define types such as
         weapons, spells, ships, or species. A type has a name, an icon chosen
         from the icon picker, a colour, and its own list of fields. Open the
         type&apos;s list page and choose <Ui>Fields</Ui> to define them, or use{" "}

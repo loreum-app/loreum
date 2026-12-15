@@ -19,10 +19,10 @@ export default function DocsOverviewPage() {
         items={[
           <>
             <DocLink href="/auth/signup">Create an account</DocLink>, then
-            create a project from <Ui>Projects</Ui>. A project holds one world.
+            create a world from <Ui>Worlds</Ui>.
           </>,
           <>
-            Add a few characters, locations, and organizations from the project
+            Add a few characters, locations, and organizations from the world
             sidebar. Every entity has a summary, a description, a backstory,
             notes, tags, and a private secrets field.
           </>,

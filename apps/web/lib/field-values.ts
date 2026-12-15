@@ -144,12 +144,15 @@ export function httpUrl(value: unknown): string | null {
 }
 
 /**
- * A value as plain text: numbers with their unit, booleans as Yes or No, lists
- * joined with commas. Entity references are shown by the caller, which knows
- * the entity names.
+ * A value as plain text: numbers with their unit (and their sign or ability
+ * modifier when the field asks for one), booleans as Yes or No, lists joined
+ * with commas. Entity references are shown by the caller, which knows the
+ * entity names.
  */
 export function formatFieldValue(
-  field: Pick<FieldDefinition, "type" | "unit" | "abilityModifier"> | undefined,
+  field:
+    | Pick<FieldDefinition, "type" | "unit" | "abilityModifier" | "signed">
+    | undefined,
   raw: unknown,
 ): string {
   const { value } = field ? readFieldValue(field, raw) : typed(raw);
@@ -160,7 +163,9 @@ export function formatFieldValue(
     const number = value.toLocaleString("en-US", { maximumFractionDigits: 6 });
     const text = field?.abilityModifier
       ? `${number} (${abilityModifierLabel(value)})`
-      : number;
+      : field?.signed
+        ? signedNumber(value)
+        : number;
     return field?.unit ? `${text} ${field.unit}` : text;
   }
   if (typeof value === "object") return JSON.stringify(value);
@@ -172,26 +177,26 @@ export function formatFieldValue(
  * down, with its sign: "+3", "-1". The API's describeFields uses the same rule.
  */
 export function abilityModifierLabel(score: number): string {
-  const modifier = Math.floor((score - 10) / 2);
-  return modifier < 0 ? String(modifier) : `+${modifier}`;
+  return signedNumber(Math.floor((score - 10) / 2));
 }
 
 /**
- * Where a number sits between its field's min and max, from 0 to 1, for a
- * stat bar. Null unless both bounds are set, distinct, and the value is a
- * number; values outside the range are clamped.
+ * A number with its sign, as a bonus is written: "+3", "+0", "-1". The API's
+ * describeFields uses the same rule for signed fields.
  */
-export function statFraction(
-  field: Pick<FieldDefinition, "type" | "min" | "max">,
-  raw: unknown,
-): number | null {
-  if (field.type !== "number") return null;
-  if (field.min === undefined || field.max === undefined) return null;
-  if (field.max <= field.min) return null;
-  const { value } = readFieldValue(field, raw);
-  if (typeof value !== "number") return null;
-  const fraction = (value - field.min) / (field.max - field.min);
-  return Math.min(1, Math.max(0, fraction));
+function signedNumber(value: number): string {
+  const text = Math.abs(value).toLocaleString("en-US", {
+    maximumFractionDigits: 6,
+  });
+  return value < 0 ? `-${text}` : `+${text}`;
+}
+
+/**
+ * Whether a field's values read better as a block under the label than beside
+ * it: long text, which can run to paragraphs with line breaks.
+ */
+export function isBlockField(field: Pick<FieldDefinition, "type">): boolean {
+  return field.type === "textarea";
 }
 
 export interface FieldSection {

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import type { HistoryEntry } from "@loreum/types";
+import type { HistoryEntry, Project } from "@loreum/types";
+import { ProjectProvider } from "@/lib/project-context";
 import { HistoryEntryItem } from "./history-entry";
 
 function entry(overrides: Partial<HistoryEntry>): HistoryEntry {
@@ -147,5 +148,36 @@ describe("HistoryEntryItem", () => {
     );
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
     expect(screen.getByText("(undone)")).toBeInTheDocument();
+  });
+
+  it("offers no Undo in a read-only world", () => {
+    const readOnlyWorld: Project = {
+      id: "p1",
+      name: "Ember Coast",
+      slug: "ember-coast",
+      description: null,
+      visibility: "PRIVATE",
+      ownerId: "u1",
+      usePronouns: false,
+      theme: "loreum",
+      creditKind: "NONE",
+      creditName: null,
+      creditUrl: null,
+      grandfathered: false,
+      readOnlySince: "2026-12-01T00:00:00.000Z",
+      createdAt: "2026-09-16T00:00:00.000Z",
+      updatedAt: "2026-09-16T00:00:00.000Z",
+    };
+
+    render(
+      <ProjectProvider value={{ project: readOnlyWorld, setProject: () => {} }}>
+        <HistoryEntryItem entry={entry({})} showRecord onUndo={vi.fn()} />
+      </ProjectProvider>,
+    );
+
+    expect(
+      screen.getByText("Changed Status from Alive to Deceased"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
 });

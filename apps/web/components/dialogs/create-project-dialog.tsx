@@ -133,7 +133,7 @@ export function CreateProjectDialog({
       );
     } catch (err) {
       setError(
-        err instanceof ApiError ? err.message : "Failed to create project",
+        err instanceof ApiError ? err.message : "Couldn't create the world.",
       );
       setSubmitting(false);
       return;
@@ -173,104 +173,108 @@ export function CreateProjectDialog({
 
   return (
     <Dialog open={open} onOpenChange={guardedOpenChange}>
-      {/* Wide enough for the theme picker's two columns of previews. */}
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
-        <form onSubmit={handleSubmit}>
+      {/* Wide enough for the theme picker's two columns of previews. The
+          fields scroll between a fixed header and footer, so the action
+          buttons stay visible on short screens. */}
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-xl">
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-col">
           <DialogHeader>
-            <DialogTitle>New project</DialogTitle>
+            <DialogTitle>New world</DialogTitle>
             <DialogDescription>
               {step === "details"
-                ? "Create a new worldbuilding project"
+                ? "Create a new world"
                 : `Add the first entries to ${name.trim()}. You can skip this and add them later.`}
             </DialogDescription>
           </DialogHeader>
 
-          {step === "first-entities" ? (
-            <div className="mt-4 space-y-4">
-              {firstEntities.map((first, index) => (
-                <div key={`${first.type}-${index}`} className="space-y-2">
-                  <Label htmlFor={`first-entities-${index}`}>
-                    {first.prompt}
-                  </Label>
-                  <Textarea
-                    id={`first-entities-${index}`}
-                    value={firstNames[index] ?? ""}
-                    onChange={(e) =>
-                      setFirstNames((prev) => {
-                        const next = [...prev];
-                        next[index] = e.target.value;
-                        return next;
-                      })
-                    }
-                    placeholder={first.placeholder}
-                    rows={3}
-                    disabled={createdWithProblems !== null}
+          <div className="-mx-4 min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+            {step === "first-entities" ? (
+              <div className="mt-4 space-y-4">
+                {firstEntities.map((first, index) => (
+                  <div key={`${first.type}-${index}`} className="space-y-2">
+                    <Label htmlFor={`first-entities-${index}`}>
+                      {first.prompt}
+                    </Label>
+                    <Textarea
+                      id={`first-entities-${index}`}
+                      value={firstNames[index] ?? ""}
+                      onChange={(e) =>
+                        setFirstNames((prev) => {
+                          const next = [...prev];
+                          next[index] = e.target.value;
+                          return next;
+                        })
+                      }
+                      placeholder={first.placeholder}
+                      rows={3}
+                      disabled={createdWithProblems !== null}
+                    />
+                  </div>
+                ))}
+                {error && <p className="text-sm text-destructive">{error}</p>}
+              </div>
+            ) : (
+              <div className="mt-4 space-y-4">
+                {templates.length > 0 && (
+                  <TemplateChoice
+                    templates={templates}
+                    value={templateKey}
+                    onChange={setTemplateKey}
+                  />
+                )}
+                <div className="space-y-2">
+                  <Label htmlFor="name">Name</Label>
+                  <Input
+                    id="name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="My World"
+                    autoFocus
                   />
                 </div>
-              ))}
-              {error && <p className="text-sm text-destructive">{error}</p>}
-            </div>
-          ) : (
-            <div className="mt-4 space-y-4">
-              {templates.length > 0 && (
-                <TemplateChoice
-                  templates={templates}
-                  value={templateKey}
-                  onChange={setTemplateKey}
-                />
-              )}
-              <div className="space-y-2">
-                <Label htmlFor="name">Name</Label>
-                <Input
-                  id="name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="My World"
-                  autoFocus
-                />
+                <div className="space-y-2">
+                  <Label htmlFor="description">Description</Label>
+                  <Textarea
+                    id="description"
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="A brief description of your world..."
+                    rows={3}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="visibility">Visibility</Label>
+                  <VisibilitySelect
+                    id="visibility"
+                    value={visibility}
+                    onChange={setVisibility}
+                    className="w-full"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    {
+                      VISIBILITY_OPTIONS.find((o) => o.value === visibility)
+                        ?.description
+                    }
+                    .
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  <Label id="create-project-theme-label">Theme</Label>
+                  <ThemePicker
+                    aria-labelledby="create-project-theme-label"
+                    value={theme}
+                    onChange={setTheme}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    You can change the visibility and theme later in settings.
+                  </p>
+                </div>
+                {error && <p className="text-sm text-destructive">{error}</p>}
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="description">Description</Label>
-                <Textarea
-                  id="description"
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="A brief description of your world..."
-                  rows={3}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="visibility">Visibility</Label>
-                <VisibilitySelect
-                  id="visibility"
-                  value={visibility}
-                  onChange={setVisibility}
-                  className="w-full"
-                />
-                <p className="text-xs text-muted-foreground">
-                  {
-                    VISIBILITY_OPTIONS.find((o) => o.value === visibility)
-                      ?.description
-                  }
-                  .
-                </p>
-              </div>
-              <div className="space-y-2">
-                <Label id="create-project-theme-label">Theme</Label>
-                <ThemePicker
-                  aria-labelledby="create-project-theme-label"
-                  value={theme}
-                  onChange={setTheme}
-                />
-                <p className="text-xs text-muted-foreground">
-                  You can change the visibility and theme later in settings.
-                </p>
-              </div>
-              {error && <p className="text-sm text-destructive">{error}</p>}
-            </div>
-          )}
+            )}
+          </div>
 
-          <DialogFooter className="mt-4">
+          <DialogFooter>
             {createdWithProblems ? (
               <Button type="button" onClick={() => finish(createdWithProblems)}>
                 Open world
@@ -363,8 +367,42 @@ function TemplateChoice({
         })}
       </div>
       {chosen?.attribution && (
-        <p className="text-xs text-muted-foreground">{chosen.attribution}</p>
+        <p className="text-xs text-muted-foreground">
+          <AttributionText text={chosen.attribution} />
+        </p>
       )}
     </fieldset>
   );
+}
+
+/**
+ * A licence attribution with each URL shown as a short link ("dndbeyond.com/srd")
+ * so it takes little room. The wording is kept as the template gives it,
+ * because a licence can ask for an exact statement.
+ */
+function AttributionText({ text }: { text: string }) {
+  return text
+    .split(/(https?:\/\/[^\s]+?)(?=[.,;)]?(?:\s|$))/)
+    .map((part, index) =>
+      /^https?:\/\//.test(part) ? (
+        <a
+          key={index}
+          href={part}
+          target="_blank"
+          rel="noreferrer"
+          className="underline underline-offset-2 hover:text-foreground"
+        >
+          {shortUrl(part)}
+        </a>
+      ) : (
+        part
+      ),
+    );
+}
+
+/** "https://www.dndbeyond.com/srd" as "dndbeyond.com/srd". */
+function shortUrl(url: string): string {
+  const { hostname, pathname } = new URL(url);
+  const host = hostname.replace(/^www\./, "");
+  return pathname === "/" ? host : `${host}${pathname.replace(/\/$/, "")}`;
 }

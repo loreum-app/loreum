@@ -18,6 +18,7 @@ import { Button } from "@loreum/ui/button";
 import { Label } from "@loreum/ui/label";
 import { api, ApiError } from "@/lib/api";
 import { SignalPanel } from "@/components/signal-panel";
+import { useWorldReadOnly } from "@/lib/project-context";
 import { SuggestedValuePicker } from "@/components/fields/suggested-value-picker";
 import { EventPicker } from "./event-picker";
 import { SectionEditButton, SectionForm, useSectionEdit } from "./section-edit";
@@ -140,6 +141,7 @@ export function StatusSection({
     validate: validateDrafts,
     onSave: (drafts) => onSave(statusInputs(drafts)),
   });
+  const readOnly = useWorldReadOnly();
   const unconnectedOldStatus =
     oldStatus &&
     !statuses.some(
@@ -207,18 +209,22 @@ export function StatusSection({
                 Old status:{" "}
                 <span className="font-medium">{unconnectedOldStatus}</span>
               </p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Statuses now take effect at a timeline event. Connect this one
-                to an event so it shows on the wiki.
-              </p>
-              <Button
-                variant="outline"
-                size="sm"
-                className="mt-2"
-                onClick={() => connectOldStatus(unconnectedOldStatus)}
-              >
-                Connect to an event
-              </Button>
+              {!readOnly && (
+                <>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Statuses now take effect at a timeline event. Connect this
+                    one to an event so it shows on the wiki.
+                  </p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="mt-2"
+                    onClick={() => connectOldStatus(unconnectedOldStatus)}
+                  >
+                    Connect to an event
+                  </Button>
+                </>
+              )}
             </div>
           )}
         </div>

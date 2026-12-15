@@ -7,6 +7,7 @@ import type { Plotline, Work } from "@loreum/types";
 import { BookOpen, ChevronRight, Milestone } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { formatWords } from "@/lib/storyboard";
+import { useWorldReadOnly } from "@/lib/project-context";
 
 export type WorkListItem = Work & {
   _count: { chapters: number };
@@ -188,15 +189,21 @@ export function EmptyList({
 }: {
   icon: typeof BookOpen;
   title: string;
+  /** How to start the list; shown with the action only in a writable world. */
   hint: string;
   action?: React.ReactNode;
 }) {
+  const readOnly = useWorldReadOnly();
   return (
     <div className="flex flex-col items-center justify-center rounded-xl border border-dashed py-14 text-center">
       <Icon aria-hidden className="mb-4 size-9 text-muted-foreground" />
       <p className="mb-1 font-medium">{title}</p>
-      <p className="mb-5 text-sm text-muted-foreground">{hint}</p>
-      {action}
+      {!readOnly && (
+        <>
+          <p className="mb-5 text-sm text-muted-foreground">{hint}</p>
+          {action}
+        </>
+      )}
     </div>
   );
 }

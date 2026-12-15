@@ -234,6 +234,11 @@ describe("World templates (integration)", () => {
       abilityModifier: true,
       section: "Ability scores",
     });
+    expect(
+      character
+        .filter((f) => (f as { signed?: boolean }).signed)
+        .map((f) => f.key),
+    ).toEqual(["initiative_bonus", "proficiency_bonus", "spell_attack_bonus"]);
     expect(character.find((f) => f.key === "player")).toEqual({
       key: "player",
       label: "Player",

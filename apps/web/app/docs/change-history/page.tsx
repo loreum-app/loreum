@@ -23,9 +23,9 @@ export default function ChangeHistoryDocsPage() {
       <H2 id="what">What is recorded</H2>
       <P>
         Creating, updating, and deleting entities, relationships, lore, timeline
-        events, eras, storyboard items, custom types, the style guide, and
-        project settings each add an entry. The log is append-only: entries are
-        never edited.
+        events, eras, storyboard items, custom types, the style guide, and world
+        settings each add an entry. The log is append-only: entries are never
+        edited.
       </P>
       <DefinitionTable
         mono
@@ -57,7 +57,7 @@ export default function ChangeHistoryDocsPage() {
       <List
         items={[
           <>
-            <Ui>History</Ui> in the project sidebar lists every change in the
+            <Ui>History</Ui> in the world sidebar lists every change in the
             world, newest first, and can be filtered by kind of record.
           </>,
           <>

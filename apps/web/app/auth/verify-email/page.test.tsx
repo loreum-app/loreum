@@ -121,6 +121,24 @@ describe("VerifyEmailPage", () => {
     ]);
   });
 
+  it("shows the address form in place of the code form and returns to the code on Cancel", async () => {
+    render(<VerifyEmailPage />);
+    await screen.findByText("frodo@shire.example");
+
+    fireEvent.click(screen.getByRole("button", { name: "Change address" }));
+
+    expect(screen.queryByLabelText("Code")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("New email address")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(screen.getByLabelText("Code")).toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("New email address"),
+    ).not.toBeInTheDocument();
+    expect(apiCalls.filter(([method]) => method !== "GET")).toEqual([]);
+  });
+
   it("sends a verified account to its worlds", async () => {
     user = { emailVerified: true };
 

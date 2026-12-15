@@ -16,6 +16,7 @@ import {
   SectionForm,
   useSectionEdit,
 } from "@/components/workspace/section-edit";
+import { useWorldReadOnly } from "@/lib/project-context";
 
 interface CustomFieldsSectionProps {
   projectSlug: string;
@@ -69,6 +70,7 @@ export function CustomFieldsSection({
     : customFields;
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const readOnly = useWorldReadOnly();
   const section = useSectionEdit<FieldValues>({
     draftKey,
     initial: customFields,
@@ -135,36 +137,43 @@ export function CustomFieldsSection({
 
   if (!schema) return null;
 
-  const kindRow =
-    kinds.length > 0 || kind ? (
+  // A read-only world refuses writes, so the kind shows as text there.
+  const kindRow = readOnly ? (
+    kind ? (
       <div className="flex items-center justify-between gap-3 px-4 pt-2 text-sm">
-        <label htmlFor="entity-kind" className="text-muted-foreground">
-          Kind
-        </label>
-        <select
-          id="entity-kind"
-          className="rounded-md border bg-background px-2 py-1 text-sm"
-          value={kind ?? ""}
-          onChange={(e) => {
-            setKindError(null);
-            onKindChange(e.target.value || null).catch((err: unknown) =>
-              setKindError(
-                err instanceof ApiError
-                  ? err.message
-                  : "Couldn't change the kind",
-              ),
-            );
-          }}
-        >
-          <option value="">None</option>
-          {kinds.map((k) => (
-            <option key={k} value={k}>
-              {k}
-            </option>
-          ))}
-        </select>
+        <span className="text-muted-foreground">Kind</span>
+        <span className="font-medium">{kind}</span>
       </div>
-    ) : null;
+    ) : null
+  ) : kinds.length > 0 || kind ? (
+    <div className="flex items-center justify-between gap-3 px-4 pt-2 text-sm">
+      <label htmlFor="entity-kind" className="text-muted-foreground">
+        Kind
+      </label>
+      <select
+        id="entity-kind"
+        className="rounded-md border bg-background px-2 py-1 text-sm"
+        value={kind ?? ""}
+        onChange={(e) => {
+          setKindError(null);
+          onKindChange(e.target.value || null).catch((err: unknown) =>
+            setKindError(
+              err instanceof ApiError
+                ? err.message
+                : "Couldn't change the kind",
+            ),
+          );
+        }}
+      >
+        <option value="">None</option>
+        {kinds.map((k) => (
+          <option key={k} value={k}>
+            {k}
+          </option>
+        ))}
+      </select>
+    </div>
+  ) : null;
   const kindAlert = kindError ? (
     <p role="alert" className="px-4 pt-1 text-sm text-destructive">
       {kindError}

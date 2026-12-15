@@ -369,7 +369,7 @@ export function EditTimelineEventSheet({
         open={confirmingDelete}
         onOpenChange={setConfirmingDelete}
         title={`Delete "${event.name}"?`}
-        description="This removes the event from the timeline. You can restore it from the project history."
+        description="This removes the event from the timeline. You can restore it from the world's history."
         onConfirm={handleDelete}
       />
     </Sheet>

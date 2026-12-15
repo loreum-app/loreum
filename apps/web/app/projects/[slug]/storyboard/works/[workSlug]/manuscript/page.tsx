@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
+import { useWorldReadOnly } from "@/lib/project-context";
 import type { SceneDraftStatus } from "@loreum/types";
 import { ArrowLeft, PenLine } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
@@ -49,6 +50,7 @@ export default function ManuscriptPage() {
 function ManuscriptView() {
   const params = useRouteParams<{ slug: string; workSlug: string }>();
   const chapterId = useSearchParams().get("chapter");
+  const readOnly = useWorldReadOnly();
   const base = `/projects/${params.slug}/storyboard`;
   const [manuscript, setManuscript] = useState<Manuscript | null>(null);
   const [error, setError] = useState<{
@@ -198,13 +200,15 @@ function ManuscriptView() {
                   <span className="font-mono">
                     {formatWords(scene.wordCount)}
                   </span>
-                  <Link
-                    href={writeHref}
-                    className="inline-flex items-center gap-1 hover:text-foreground"
-                  >
-                    <PenLine aria-hidden className="size-3" />
-                    Write
-                  </Link>
+                  {!readOnly && (
+                    <Link
+                      href={writeHref}
+                      className="inline-flex items-center gap-1 hover:text-foreground"
+                    >
+                      <PenLine aria-hidden className="size-3" />
+                      Write
+                    </Link>
+                  )}
                 </div>
                 {scene.content?.trim() ? (
                   <ProjectReferenceMarkdown
@@ -215,11 +219,16 @@ function ManuscriptView() {
                   </ProjectReferenceMarkdown>
                 ) : (
                   <p className="text-muted-foreground">
-                    No text yet.{" "}
-                    <Link href={writeHref} className="underline">
-                      Write this scene
-                    </Link>
-                    .
+                    No text yet.
+                    {!readOnly && (
+                      <>
+                        {" "}
+                        <Link href={writeHref} className="underline">
+                          Write this scene
+                        </Link>
+                        .
+                      </>
+                    )}
                   </p>
                 )}
               </div>

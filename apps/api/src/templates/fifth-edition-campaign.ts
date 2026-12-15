@@ -237,6 +237,7 @@ const CHARACTER_FIELDS: TemplateField[] = [
     label: "Initiative bonus",
     type: "number",
     step: 1,
+    signed: true,
     section: "Combat",
   },
   {
@@ -284,6 +285,7 @@ const CHARACTER_FIELDS: TemplateField[] = [
     type: "number",
     min: 0,
     step: 1,
+    signed: true,
     section: "Combat",
   },
   {
@@ -366,6 +368,7 @@ const CHARACTER_FIELDS: TemplateField[] = [
     label: "Spell attack bonus",
     type: "number",
     step: 1,
+    signed: true,
     section: "Spellcasting",
   },
   ...spellSlots(),

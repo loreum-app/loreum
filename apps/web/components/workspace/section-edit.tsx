@@ -14,6 +14,7 @@ import {
   writeDraft,
 } from "@/lib/drafts";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
+import { useWorldReadOnly } from "@/lib/project-context";
 import { cn } from "@/lib/utils";
 import { RestoredDraftNote } from "@/components/restored-draft-note";
 import { WorkspaceSection } from "./section";
@@ -120,7 +121,10 @@ export function useSectionEdit<T>({
       ? { draft }
       : null;
   });
-  const [editing, setEditing] = useState(restorable !== null);
+  // A read-only world keeps any draft but never opens the form, since the
+  // API would refuse the save.
+  const readOnly = useWorldReadOnly();
+  const [editing, setEditing] = useState(restorable !== null && !readOnly);
   const [values, setValues] = useState<T>(restorable?.draft ?? initial);
   // The values the form opened with, for the dirty check.
   const [baseline, setBaseline] = useState<T>(initial);
@@ -163,13 +167,14 @@ export function useSectionEdit<T>({
   }, [editing]);
 
   const open = useCallback(() => {
+    if (readOnly) return;
     setBaseline(initial);
     setValues(initial);
     setRestoredDraft(false);
     setError(null);
     focusOnRender.current = "form";
     setEditing(true);
-  }, [initial]);
+  }, [initial, readOnly]);
 
   const close = useCallback(() => {
     clearDraft(draftKey);
@@ -247,7 +252,10 @@ export function useSectionEdit<T>({
 
 // ── Pieces for the section's markup ──
 
-/** The pencil button in a section heading; hidden while the form is open. */
+/**
+ * The pencil button in a section heading; hidden while the form is open and
+ * in a read-only world.
+ */
 export function SectionEditButton({
   section,
   label,
@@ -259,7 +267,8 @@ export function SectionEditButton({
   className?: string;
 }) {
   const { editing, open, attachEditButton } = section;
-  if (editing) return null;
+  const readOnly = useWorldReadOnly();
+  if (editing || readOnly) return null;
   return (
     <Button
       ref={attachEditButton}

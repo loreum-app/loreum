@@ -13,6 +13,7 @@ import { EntityList, ListHeader } from "@/components/workspace/entity-list";
 import { EntityTypeIcon } from "@/components/entity-type-icon";
 import { entityTypeIcon } from "@/lib/entity-type-icons";
 import { useCustomTypes } from "@/lib/custom-types-context";
+import { useWorldReadOnly } from "@/lib/project-context";
 import {
   formatFieldValue,
   isEmptyFieldValue,
@@ -72,6 +73,7 @@ export default function CustomTypePage() {
   const [attempt, setAttempt] = useState(0);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [fieldsOpen, setFieldsOpen] = useState(false);
+  const readOnly = useWorldReadOnly();
 
   // A slug that names no type, once the types have loaded, leads home.
   const unknownType = !untyped && types !== null && !itemType;
@@ -144,7 +146,7 @@ export default function CustomTypePage() {
 
   const Icon = untyped ? PackageOpen : entityTypeIcon(itemType.icon);
   const singular = itemType.name.toLowerCase().replace(/s$/, "");
-  const newButton = !untyped && (
+  const newButton = !untyped && !readOnly && (
     <Button onClick={() => setDialogOpen(true)}>
       <Plus />
       New {singular}
@@ -168,7 +170,7 @@ export default function CustomTypePage() {
           )
         }
         actions={
-          untyped ? undefined : (
+          untyped || readOnly ? undefined : (
             <>
               <Button variant="outline" onClick={() => setFieldsOpen(true)}>
                 Fields
@@ -196,11 +198,13 @@ export default function CustomTypePage() {
                 ? "Nothing untyped"
                 : `No ${itemType.name.toLowerCase()} yet`}
             </p>
-            <p className="mb-6 text-sm text-muted-foreground">
-              {untyped
-                ? "Every item in this world belongs to a type."
-                : "Create your first one."}
-            </p>
+            {(untyped || !readOnly) && (
+              <p className="mb-6 text-sm text-muted-foreground">
+                {untyped
+                  ? "Every item in this world belongs to a type."
+                  : "Create your first one."}
+              </p>
+            )}
             {newButton}
           </div>
         ) : (

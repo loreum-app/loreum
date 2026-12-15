@@ -99,6 +99,8 @@ interface FieldRowState {
   stepText: string;
   /** Number fields: shown as an ability score with its modifier. */
   abilityModifier: boolean;
+  /** Number fields: shown with its sign, as a bonus. Not with abilityModifier. */
+  signed: boolean;
   /** A built-in type name or a custom type id; "" for any entity. */
   entityTypeId: string;
   /** The kind the field belongs to; "" for every entity of the type. */
@@ -164,6 +166,7 @@ function editedValues(rows: FieldRowState[]): string {
       row.maxText,
       row.stepText,
       row.abilityModifier,
+      row.signed,
       row.entityTypeId,
       row.kind,
     ]),
@@ -187,6 +190,7 @@ function toRow(field: FieldDefinition, rowId: number): FieldRowState {
     maxText: field.max !== undefined ? String(field.max) : "",
     stepText: field.step !== undefined ? String(field.step) : "",
     abilityModifier: field.abilityModifier ?? false,
+    signed: field.signed ?? false,
     entityTypeId: field.entityTypeId ?? "",
     kind: field.kind ?? "",
   };
@@ -215,6 +219,7 @@ function toDefinition(row: FieldRowState): FieldDefinition {
     if (typeof max === "number") field.max = max;
     if (typeof step === "number") field.step = step;
     if (row.abilityModifier) field.abilityModifier = true;
+    if (row.signed) field.signed = true;
   }
   if (row.type === "entity_ref" && row.entityTypeId) {
     field.entityTypeId = row.entityTypeId;
@@ -382,6 +387,7 @@ function SchemaEditor({
         maxText: "",
         stepText: "",
         abilityModifier: false,
+        signed: false,
         entityTypeId: "",
         kind: "",
       },
@@ -798,9 +804,6 @@ function FieldRow({
               placeholder="Any"
             />
           </div>
-          <p className="col-span-full text-xs text-muted-foreground">
-            With both a minimum and a maximum, the value is also shown as a bar.
-          </p>
           <label
             htmlFor={id("ability-modifier")}
             className="col-span-full flex items-center gap-2 text-sm"
@@ -810,9 +813,33 @@ function FieldRow({
               type="checkbox"
               className="h-4 w-4 accent-primary"
               checked={row.abilityModifier}
-              onChange={(e) => onChange({ abilityModifier: e.target.checked })}
+              // A score shows its modifier signed, so the two don't combine.
+              onChange={(e) =>
+                onChange({
+                  abilityModifier: e.target.checked,
+                  ...(e.target.checked && { signed: false }),
+                })
+              }
             />
             Ability score: show its modifier, as in 16 (+3)
+          </label>
+          <label
+            htmlFor={id("signed")}
+            className="col-span-full flex items-center gap-2 text-sm"
+          >
+            <input
+              id={id("signed")}
+              type="checkbox"
+              className="h-4 w-4 accent-primary"
+              checked={row.signed}
+              onChange={(e) =>
+                onChange({
+                  signed: e.target.checked,
+                  ...(e.target.checked && { abilityModifier: false }),
+                })
+              }
+            />
+            Bonus: show its sign, as in +3 or -1
           </label>
         </div>
       )}

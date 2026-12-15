@@ -23,21 +23,15 @@ export async function openBillingPortal(): Promise<void> {
   window.location.assign(url);
 }
 
-/** A date from the API as "January 31, 2027". */
-export function formatBillingDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-US", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  });
-}
-
 /**
- * A complimentary plan's end date as "March 1, 2027". Admins choose it as a
- * calendar day stored at midnight UTC, so it is read in UTC: in a local time
- * zone west of UTC it would show as the day before.
+ * A billing date from the API as "January 15, 2027": a renewal, a
+ * complimentary plan's end, a read-only deadline. All are read in UTC, so
+ * every billing date shows the same day everywhere. A period that ends at
+ * midnight UTC on January 15 would otherwise show as January 14 in a time
+ * zone west of UTC, and complimentary end dates are calendar days stored at
+ * midnight UTC.
  */
-export function formatPlanEndDate(iso: string): string {
+export function formatBillingDate(iso: string): string {
   return new Date(iso).toLocaleDateString("en-US", {
     year: "numeric",
     month: "long",

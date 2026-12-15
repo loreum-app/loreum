@@ -26,7 +26,7 @@ const sections = [
           (storing it, displaying it, backing it up).
         </p>
         <p className="mt-3">
-          If you set a project to Public, you&apos;re choosing to make that
+          If you set a world to Public, you&apos;re choosing to make that
           content viewable by anyone. You can change visibility back to Private
           at any time.
         </p>

@@ -102,7 +102,7 @@ export default function WorldbuildingTipsPost() {
             <SignalPanel label="Start your world bible">
               <div className="space-y-5 p-6">
                 <p className="text-sm leading-relaxed text-muted-foreground">
-                  Create a free project and add the characters from your first
+                  Create a free world and add the characters from your first
                   chapter, or browse a finished example.
                 </p>
                 <div className="flex flex-wrap gap-3">

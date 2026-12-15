@@ -68,7 +68,7 @@ const features = [
     n: "04",
     label: "Public wiki",
     title: "Publish your world for readers and players.",
-    body: "Turn any project into a read-only wiki with one setting. Readers can browse every character, place, relationship, event, lore article, and storyboard, linked to one another the way they are in your project.",
+    body: "Turn any world into a read-only wiki with one setting. Readers can browse every character, place, relationship, event, lore article, and storyboard, linked to one another the way they are in your world.",
     points: [
       "Public, unlisted, or private, switchable at any time",
       "Clean, readable pages with your world's links intact",
@@ -129,7 +129,7 @@ const more = [
   {
     title: "Connections & API keys",
     tag: "OAuth 2.1 · REST",
-    body: "AI apps connect through OAuth and appear in your connected apps, where you can revoke them. Scripts use project-scoped API keys.",
+    body: "AI apps connect through OAuth and appear in your connected apps, where you can revoke them. Scripts use API keys that each work for one world.",
   },
 ];
 

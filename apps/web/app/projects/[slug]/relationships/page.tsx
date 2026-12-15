@@ -28,6 +28,7 @@ import { api, ApiError } from "@/lib/api";
 import type { GalaxyView as GalaxyViewName } from "@/lib/galaxy/url-state";
 import { entityPath } from "@/lib/references";
 import { useRouteParams } from "@/lib/use-route-params";
+import { useWorldReadOnly } from "@/lib/project-context";
 
 interface World {
   payload: GalaxyPayload;
@@ -62,12 +63,14 @@ function failureMessage(error: unknown): string {
 
 /**
  * The workspace's relationships: the galaxy map, where the owner can add,
- * connect, edit, and delete relationships, and the list. The page loads the
+ * connect, edit, and delete relationships unless the world is read-only, and
+ * the list. The page loads the
  * galaxy payload and the relationship list together and reloads both after
  * every change, so the map and the dialogs always describe the same world.
  */
 export default function RelationshipsPage() {
   const { slug } = useRouteParams<{ slug: string }>();
+  const readOnly = useWorldReadOnly();
   const [load, setLoad] = useState<Load>({ status: "loading" });
   // The address holds the view, so Back and Forward switch it too.
   const view = useSyncExternalStore(
@@ -247,7 +250,7 @@ export default function RelationshipsPage() {
   }
 
   const { world, alert } = load;
-  const newRelationship = (
+  const newRelationship = !readOnly && (
     <Button className="pointer-coarse:h-11" onClick={() => setCreating({})}>
       <Plus />
       <span className="max-sm:sr-only">New relationship</span>
@@ -276,7 +279,7 @@ export default function RelationshipsPage() {
       <>
         {alertBanner}
         <PageFrame>
-          <EmptyWorld onCreate={() => setCreating({})} />
+          <EmptyWorld onCreate={readOnly ? undefined : () => setCreating({})} />
           {dialogs}
         </PageFrame>
       </>
@@ -289,7 +292,7 @@ export default function RelationshipsPage() {
     ) : (
       <RelationshipList
         relationships={world.relationships}
-        onEdit={setEditing}
+        onEdit={readOnly ? undefined : setEditing}
       />
     );
 
@@ -317,11 +320,13 @@ export default function RelationshipsPage() {
           list={
             // Without WebGL the map shows this list in place of its top bar.
             <div className="space-y-4 px-4 pb-4">
-              <div className="flex justify-end">{newRelationship}</div>
+              {newRelationship && (
+                <div className="flex justify-end">{newRelationship}</div>
+              )}
               {list}
             </div>
           }
-          editing={galaxyEditing}
+          editing={readOnly ? undefined : galaxyEditing}
           toolbar={toolbar}
         />
       </div>
@@ -353,15 +358,21 @@ function PageFrame({
   );
 }
 
-/** The empty state; with onCreate it offers New relationship itself. */
+/**
+ * The empty state; with onCreate it offers New relationship itself. The hint
+ * to connect entities shows only when the world accepts writes.
+ */
 function EmptyWorld({ onCreate }: { onCreate?: () => void }) {
+  const readOnly = useWorldReadOnly();
   return (
     <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-16">
       <Network className="mb-4 h-10 w-10 text-muted-foreground" />
       <p className="mb-2 text-lg font-medium">No relationships yet</p>
-      <p className="text-sm text-muted-foreground">
-        Connect entities to define how they relate to each other
-      </p>
+      {!readOnly && (
+        <p className="text-sm text-muted-foreground">
+          Connect entities to define how they relate to each other
+        </p>
+      )}
       {onCreate && (
         <Button className="mt-6" onClick={onCreate}>
           <Plus className="mr-1 h-4 w-4" />

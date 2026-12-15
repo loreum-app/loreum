@@ -8,7 +8,6 @@ import {
   missingRequiredFields,
   readFieldValue,
   retiredFieldKeys,
-  statFraction,
 } from "./field-values";
 
 const ammo: FieldDefinition = {
@@ -130,16 +129,17 @@ describe("formatFieldValue", () => {
       "1 (-5)",
     ]);
   });
-});
 
-describe("statFraction", () => {
-  it("places a value between the field's min and max, clamped to the range", () => {
-    expect(statFraction(ammo, 250)).toBe(0.5);
-    expect(statFraction(ammo, 900)).toBe(1);
+  it("shows a signed number with its sign, including zero and negatives", () => {
+    const initiative = { type: "number" as const, signed: true };
+    expect(
+      [4, 0, -1, 1200, 2.5].map((n) => formatFieldValue(initiative, n)),
+    ).toEqual(["+4", "+0", "-1", "+1,200", "+2.5"]);
   });
 
-  it("has no fraction without both bounds", () => {
-    expect(statFraction({ type: "number", min: 0 }, 5)).toBeNull();
+  it("puts the unit after a signed number", () => {
+    const speedBonus = { type: "number" as const, signed: true, unit: "ft" };
+    expect(formatFieldValue(speedBonus, -10)).toBe("-10 ft");
   });
 });
 

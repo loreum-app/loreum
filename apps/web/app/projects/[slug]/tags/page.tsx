@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouteParams } from "@/lib/use-route-params";
+import { useWorldReadOnly } from "@/lib/project-context";
 import { api } from "@/lib/api";
 import type { Tag as TagItem } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
@@ -10,6 +11,7 @@ import { Plus, Tag, X } from "lucide-react";
 
 export default function TagsPage() {
   const params = useRouteParams<{ slug: string }>();
+  const readOnly = useWorldReadOnly();
   const [tags, setTags] = useState<TagItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -56,23 +58,29 @@ export default function TagsPage() {
             Organize and categorize content
           </p>
         </div>
-        <Button onClick={() => setDialogOpen(true)}>
-          <Plus className="mr-1 h-4 w-4" />
-          New tag
-        </Button>
+        {!readOnly && (
+          <Button onClick={() => setDialogOpen(true)}>
+            <Plus className="mr-1 h-4 w-4" />
+            New tag
+          </Button>
+        )}
       </div>
 
       {tags.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-16">
           <Tag className="mb-4 h-10 w-10 text-muted-foreground" />
           <p className="mb-2 text-lg font-medium">No tags yet</p>
-          <p className="mb-6 text-sm text-muted-foreground">
-            Create tags to organize your world&apos;s content
-          </p>
-          <Button onClick={() => setDialogOpen(true)}>
-            <Plus className="mr-1 h-4 w-4" />
-            New tag
-          </Button>
+          {!readOnly && (
+            <>
+              <p className="mb-6 text-sm text-muted-foreground">
+                Create tags to organize your world&apos;s content
+              </p>
+              <Button onClick={() => setDialogOpen(true)}>
+                <Plus className="mr-1 h-4 w-4" />
+                New tag
+              </Button>
+            </>
+          )}
         </div>
       ) : (
         <div className="flex flex-wrap gap-2">
@@ -88,12 +96,14 @@ export default function TagsPage() {
                 />
               )}
               <span>{tag.name}</span>
-              <button
-                onClick={() => handleDelete(tag.name)}
-                className="ml-1 rounded-full p-0.5 text-muted-foreground hover:text-foreground"
-              >
-                <X className="h-3 w-3" />
-              </button>
+              {!readOnly && (
+                <button
+                  onClick={() => handleDelete(tag.name)}
+                  className="ml-1 rounded-full p-0.5 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
             </div>
           ))}
         </div>

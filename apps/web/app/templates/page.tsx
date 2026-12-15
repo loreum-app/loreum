@@ -67,7 +67,7 @@ const steps = [
   },
   {
     title: "Name your world",
-    description: "Give your project a name and a description.",
+    description: "Give your world a name and a description.",
   },
   {
     title: "Add your first entities",
@@ -76,7 +76,7 @@ const steps = [
   },
   {
     title: "Start building",
-    description: "Land in a pre-configured project, ready to expand.",
+    description: "Land in a pre-configured world, ready to expand.",
   },
 ];
 

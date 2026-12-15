@@ -15,11 +15,15 @@
 - The account page shows your plan and storage and lets you manage billing.
 - Worlds made before billing opens stay editable on every plan.
 - Finishing two checkouts at once charges you once: the second is refunded and canceled.
+- Read-only worlds are marked in your list of worlds, and their editing controls are hidden.
+- Renewal and plan end dates show the same day in every time zone.
 
 ### Templates
 
 - New worlds can start from a 5e campaign or fantasy novel template.
 - Creating a world walks you through choosing a template and its setup.
+- Bonuses on character sheets show their sign, and long text shows at full width.
+- Loreum calls your worlds worlds everywhere, including on the pricing page.
 
 ### Security
 

@@ -14,7 +14,7 @@ const sections = [
           other data from those services.
         </p>
         <p className="mt-3">
-          We store the content you create: projects, entities, relationships,
+          We store the content you create: worlds, entities, relationships,
           timeline events, lore articles, and storyboard data. This is your
           world data and it belongs to you.
         </p>
@@ -78,7 +78,7 @@ const sections = [
     body: (
       <>
         <p>
-          You can export your project data as JSON or markdown at any time. You
+          You can export your world data as JSON or markdown at any time. You
           can delete your account and all associated data by contacting us.
           Deletion is permanent and irreversible.
         </p>

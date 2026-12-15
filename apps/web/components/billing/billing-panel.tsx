@@ -10,12 +10,7 @@ import type {
 import { Button, buttonVariants } from "@loreum/ui/button";
 import { api, ApiError } from "@/lib/api";
 import { formatBytes } from "@/lib/images";
-import {
-  formatBillingDate,
-  formatPlanEndDate,
-  openBillingPortal,
-  planName,
-} from "@/lib/billing";
+import { formatBillingDate, openBillingPortal, planName } from "@/lib/billing";
 import { SignalPanel } from "@/components/signal-panel";
 
 /**
@@ -145,7 +140,7 @@ function PlanDescription({
     return (
       <p className={text}>
         {complimentary.endsAt
-          ? `The Loreum team gave you ${name}${seats} until ${formatPlanEndDate(complimentary.endsAt)}, at no charge.`
+          ? `The Loreum team gave you ${name}${seats} until ${formatBillingDate(complimentary.endsAt)}, at no charge.`
           : `The Loreum team gave you ${name}${seats} at no charge.`}{" "}
         {billing.billingEnabled
           ? "Every feature and limit of the plan applies."

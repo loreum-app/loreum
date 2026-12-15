@@ -28,7 +28,7 @@ import {
   useStoredDraft,
 } from "@/lib/drafts";
 import { RestoredDraftNote } from "@/components/restored-draft-note";
-import { useProject } from "@/lib/project-context";
+import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { CREDIT_LABELS, profileCreditPreview } from "@/lib/profile";
 import { WorldByline } from "@/components/world-byline";
@@ -58,6 +58,9 @@ function sameCredit(fields: CreditFields, saved: CreditFields): boolean {
 /** Who the world's public pages credit. Saved separately from the details form. */
 export function WorldCreditPanel() {
   const { project, setProject } = useProject();
+  // A read-only world shows the credit in disabled fields, without Save, and
+  // ignores a kept draft it couldn't save.
+  const readOnly = useWorldReadOnly();
   // Unsaved fields are kept as a draft, so they outlive a reload and the
   // navigation that follows renaming the project.
   const storageKey = draftKey(project.id, "world-credit");
@@ -67,7 +70,7 @@ export function WorldCreditPanel() {
     url: project.creditUrl ?? "",
   };
   const [restored] = useState(() =>
-    restoreDraft(storageKey, savedFields, sameCredit),
+    readOnly ? undefined : restoreDraft(storageKey, savedFields, sameCredit),
   );
   const [kind, setKind] = useState<WorldCreditKind>(
     CREDIT_KINDS.find((k) => k === restored?.kind) ?? project.creditKind,
@@ -156,6 +159,7 @@ export function WorldCreditPanel() {
                 setSaved(false);
               }
             }}
+            disabled={readOnly}
           >
             <SelectTrigger id="world-credit-kind" className="w-56">
               <SelectValue>
@@ -204,6 +208,7 @@ export function WorldCreditPanel() {
                 }}
                 placeholder="Pen name, studio, or group"
                 maxLength={80}
+                disabled={readOnly}
               />
             </div>
             <div className="space-y-2">
@@ -218,6 +223,7 @@ export function WorldCreditPanel() {
                 }}
                 placeholder="https://"
                 maxLength={300}
+                disabled={readOnly}
               />
             </div>
           </div>
@@ -231,17 +237,21 @@ export function WorldCreditPanel() {
 
         {showRestored && <RestoredDraftNote />}
         {error && <p className="text-sm text-destructive">{error}</p>}
-        <div className="flex items-center gap-3">
-          <Button
-            type="submit"
-            disabled={saving || !dirty || (kind === "CUSTOM" && !request.name)}
-          >
-            {saving ? "Saving..." : "Save credit"}
-          </Button>
-          {saved && !dirty && (
-            <span className="text-sm text-muted-foreground">Saved</span>
-          )}
-        </div>
+        {!readOnly && (
+          <div className="flex items-center gap-3">
+            <Button
+              type="submit"
+              disabled={
+                saving || !dirty || (kind === "CUSTOM" && !request.name)
+              }
+            >
+              {saving ? "Saving..." : "Save credit"}
+            </Button>
+            {saved && !dirty && (
+              <span className="text-sm text-muted-foreground">Saved</span>
+            )}
+          </div>
+        )}
       </form>
     </section>
   );

@@ -202,11 +202,12 @@ one for that environment:
 
 Each provider account is its own Loreum account, and nothing is linked or
 joined by email. A provider account's first sign-in creates an account. When
-other accounts already give the same address, the web app asks first ("An
-account created with Discord already uses this email. Do you still want to
-create a new account with Google?"), and the API creates nothing until the
-user confirms; cancelling returns to the sign-in page. Several accounts can
-therefore share an address.
+other accounts already give the same address, the web app asks first ("A
+Loreum account already uses this email. Do you still want to create a new
+account with Google?"), and the API creates nothing until the user confirms;
+cancelling returns to the sign-in page. The question does not name the
+existing account's provider, so it reveals no more than that an account
+uses the address. Several accounts can therefore share an address.
 
 An address counts as verified when Google verified it. Discord's
 verification has been abused to claim other people's addresses, so Discord

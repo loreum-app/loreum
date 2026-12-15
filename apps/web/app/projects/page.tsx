@@ -15,7 +15,7 @@ import { Button } from "@loreum/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@loreum/ui/card";
 import { CreateProjectDialog } from "@/components/dialogs/create-project-dialog";
 import { OverLimitBanner } from "@/components/billing/plan-limit-banners";
-import { Plus, FolderOpen, TriangleAlert } from "lucide-react";
+import { Plus, FolderOpen, Lock, TriangleAlert } from "lucide-react";
 
 export default function ProjectsPage() {
   const { user, loading: authLoading } = useAuth();
@@ -83,14 +83,12 @@ export default function ProjectsPage() {
     <div className="mx-auto max-w-5xl px-4 py-10">
       <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1>Projects</h1>
-          <p className="text-sm text-muted-foreground">
-            Your worldbuilding projects
-          </p>
+          <h1>Worlds</h1>
+          <p className="text-sm text-muted-foreground">Your worlds</p>
         </div>
         <Button onClick={() => setDialogOpen(true)}>
           <Plus className="mr-1 h-4 w-4" />
-          New project
+          New world
         </Button>
       </div>
 
@@ -103,15 +101,15 @@ export default function ProjectsPage() {
           <div className="space-y-2">
             <p>
               <span className="font-semibold text-destructive">Note:</span>{" "}
-              early access. You can create as many projects as you like on the
+              early access. You can create as many worlds as you like on the
               Free plan until billing starts, and they stay editable on every
               plan after that.
             </p>
             <p className="font-medium">
               Once billing starts, Free includes{" "}
               {pendingFreeLimit === 1
-                ? "1 new project"
-                : `${pendingFreeLimit} new projects`}
+                ? "1 new world"
+                : `${pendingFreeLimit} new worlds`}
               .
             </p>
           </div>
@@ -123,13 +121,13 @@ export default function ProjectsPage() {
       {projects.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-16">
           <FolderOpen className="mb-4 h-10 w-10 text-muted-foreground" />
-          <p className="mb-2 text-lg font-medium">No projects yet</p>
+          <p className="mb-2 text-lg font-medium">No worlds yet</p>
           <p className="mb-6 text-sm text-muted-foreground">
-            Create your first project to get started
+            Create your first world to get started
           </p>
           <Button onClick={() => setDialogOpen(true)}>
             <Plus className="mr-1 h-4 w-4" />
-            New project
+            New world
           </Button>
         </div>
       ) : (
@@ -138,7 +136,16 @@ export default function ProjectsPage() {
             <Link key={project.id} href={`/projects/${project.slug}`}>
               <Card className="transition-colors hover:border-foreground/20">
                 <CardHeader>
-                  <CardTitle className="text-base">{project.name}</CardTitle>
+                  <div className="flex items-start justify-between gap-3">
+                    <CardTitle className="text-base">{project.name}</CardTitle>
+                    {/* The API refuses writes to it; the workspace explains why. */}
+                    {project.readOnlySince && (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                        <Lock aria-hidden className="size-3" />
+                        Read-only
+                      </span>
+                    )}
+                  </div>
                   {project.description && (
                     <CardDescription className="line-clamp-2">
                       {project.description}

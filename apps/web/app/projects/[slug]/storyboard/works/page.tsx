@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouteParams } from "@/lib/use-route-params";
+import { useWorldReadOnly } from "@/lib/project-context";
 import { BookOpen, Plus } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 import { CreateWorkDialog } from "@/components/dialogs/create-work-dialog";
@@ -15,6 +16,7 @@ import {
 
 export default function WorksPage() {
   const params = useRouteParams<{ slug: string }>();
+  const readOnly = useWorldReadOnly();
   const lists = useStoryboardLists(params.slug);
   const [dialogOpen, setDialogOpen] = useState(false);
 
@@ -43,7 +45,7 @@ export default function WorksPage() {
         title="Works"
         description="Books, screenplays, and other works, with their chapters, scenes, and manuscript."
         count={lists.works.length}
-        actions={newWork}
+        actions={readOnly ? undefined : newWork}
       />
       <div className="mt-8">
         {lists.works.length ? (

@@ -413,3 +413,48 @@ describe("Wiki entity article relationships", () => {
     expect(infoboxRows()).toEqual(["Gender: Female"]);
   });
 });
+
+describe("Wiki entity article infobox", () => {
+  const fighter = article(luke, {
+    kind: "Player character",
+    fieldSchema: [
+      {
+        key: "initiative_bonus",
+        label: "Initiative bonus",
+        type: "number",
+        signed: true,
+      },
+      { key: "features", label: "Features and traits", type: "textarea" },
+    ],
+    character: {
+      species: null,
+      age: null,
+      gender: null,
+      pronouns: null,
+      role: null,
+      customFields: {
+        initiative_bonus: 2,
+        features: "Second Wind.\nAction Surge.",
+      },
+    },
+  });
+
+  it("shows a signed number with its sign and long text under its label with its line breaks", async () => {
+    await renderArticle(fighter);
+
+    expect(infoboxRows()).toEqual([
+      "Initiative bonus: +2",
+      "Features and traits: Second Wind.\nAction Surge.",
+    ]);
+    const features = screen.getByText(/Second Wind/);
+    expect(features.className).toContain("whitespace-pre-line");
+  });
+
+  it("names the type and kind once, under the title", async () => {
+    await renderArticle(fighter);
+
+    const labels = screen.getAllByText("Character · Player character");
+    expect(labels).toHaveLength(1);
+    expect(screen.getByRole("complementary")).not.toContainElement(labels[0]!);
+  });
+});

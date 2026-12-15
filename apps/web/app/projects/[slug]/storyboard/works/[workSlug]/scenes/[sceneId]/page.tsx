@@ -25,10 +25,12 @@ import { api, ApiError } from "@/lib/api";
 import { DRAFT_STATUSES, formatWords } from "@/lib/storyboard";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { clearDraft, readDraft, writeDraft } from "@/lib/manuscript-draft";
-import { useProject } from "@/lib/project-context";
+import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import { LoadFailure } from "@/components/load-failure";
 import { InlineReferences } from "@/components/references/inline-references";
+import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
+import { DraftStatusChip } from "@/components/storyboard/draft-status-chip";
 import { SignalDot } from "@/components/signal-panel";
 import { appHrefForEntity } from "@/lib/references";
 import type { OutlineScene } from "@/components/storyboard/scene-form";
@@ -73,6 +75,9 @@ export default function WriteScenePage() {
   }>();
   const router = useRouter();
   const { project } = useProject();
+  // A read-only world shows the scene's text to read, without the editor,
+  // Save, the status picker, or cast additions.
+  const readOnly = useWorldReadOnly();
   const base = `/projects/${params.slug}/storyboard`;
 
   const [scene, setScene] = useState<SceneDetail | null>(null);
@@ -362,33 +367,41 @@ export default function WriteScenePage() {
             >
               {formatWords(liveWords)}
             </span>
-            <Select
-              value={scene.draftStatus}
-              onValueChange={(v) => v && changeStatus(v as SceneDraftStatus)}
-            >
-              <SelectTrigger aria-label="Draft status" className="w-32">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {DRAFT_STATUSES.map((s) => (
-                  <SelectItem key={s.value} value={s.value}>
-                    {s.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <span
-              className="hidden text-xs text-muted-foreground md:inline"
-              aria-live="polite"
-            >
-              {saveLabel}
-            </span>
-            <Button
-              onClick={() => void save()}
-              disabled={!dirty || saveState.kind === "saving"}
-            >
-              Save
-            </Button>
+            {readOnly ? (
+              <DraftStatusChip status={scene.draftStatus} />
+            ) : (
+              <>
+                <Select
+                  value={scene.draftStatus}
+                  onValueChange={(v) =>
+                    v && changeStatus(v as SceneDraftStatus)
+                  }
+                >
+                  <SelectTrigger aria-label="Draft status" className="w-32">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {DRAFT_STATUSES.map((s) => (
+                      <SelectItem key={s.value} value={s.value}>
+                        {s.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <span
+                  className="hidden text-xs text-muted-foreground md:inline"
+                  aria-live="polite"
+                >
+                  {saveLabel}
+                </span>
+                <Button
+                  onClick={() => void save()}
+                  disabled={!dirty || saveState.kind === "saving"}
+                >
+                  Save
+                </Button>
+              </>
+            )}
             <Button
               variant="ghost"
               size="icon"
@@ -422,7 +435,7 @@ export default function WriteScenePage() {
         </div>
       )}
 
-      {recovered && (
+      {recovered && !readOnly && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm">
           <span>
             This browser kept unsaved text for this scene from{" "}
@@ -468,15 +481,30 @@ export default function WriteScenePage() {
           <h1 className="text-[clamp(1.6rem,3vw,2.2rem)] leading-tight tracking-[-0.03em]">
             {title}
           </h1>
-          <ReferenceTextarea
-            projectSlug={params.slug}
-            aria-label={`Manuscript of ${title}`}
-            value={text}
-            onValueChange={setText}
-            rows={24}
-            placeholder="Start writing. Type [[ to link a character, place, or event."
-            className="mt-6 min-h-[60vh] resize-y border-0 bg-transparent px-0 text-[1.0625rem] leading-8 shadow-none focus-visible:ring-0 dark:bg-transparent"
-          />
+          {readOnly ? (
+            <div className="mt-6">
+              {text.trim() ? (
+                <ProjectReferenceMarkdown
+                  projectSlug={params.slug}
+                  className="text-[1.0625rem]! leading-8!"
+                >
+                  {text}
+                </ProjectReferenceMarkdown>
+              ) : (
+                <p className="text-muted-foreground">No text yet.</p>
+              )}
+            </div>
+          ) : (
+            <ReferenceTextarea
+              projectSlug={params.slug}
+              aria-label={`Manuscript of ${title}`}
+              value={text}
+              onValueChange={setText}
+              rows={24}
+              placeholder="Start writing. Type [[ to link a character, place, or event."
+              className="mt-6 min-h-[60vh] resize-y border-0 bg-transparent px-0 text-[1.0625rem] leading-8 shadow-none focus-visible:ring-0 dark:bg-transparent"
+            />
+          )}
           <nav
             aria-label="Scenes"
             className="mt-10 flex items-center justify-between gap-4 border-t pt-6"
@@ -584,7 +612,7 @@ export default function WriteScenePage() {
                       ))
                     : null}
                 </OutlineFact>
-                {scene.castSuggestions?.length ? (
+                {!readOnly && scene.castSuggestions?.length ? (
                   <OutlineFact label="Mentioned in the text">
                     <span className="flex flex-wrap justify-end gap-1">
                       {scene.castSuggestions.map((s) => (
@@ -640,13 +668,15 @@ export default function WriteScenePage() {
                   </p>
                 </div>
               )}
-              <p className="text-xs text-muted-foreground">
-                Edit the outline from the{" "}
-                <Link href={workHref} className="underline">
-                  work page
-                </Link>
-                .
-              </p>
+              {!readOnly && (
+                <p className="text-xs text-muted-foreground">
+                  Edit the outline from the{" "}
+                  <Link href={workHref} className="underline">
+                    work page
+                  </Link>
+                  .
+                </p>
+              )}
             </div>
           </aside>
         )}

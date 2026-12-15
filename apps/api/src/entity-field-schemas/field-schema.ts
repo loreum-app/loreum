@@ -51,6 +51,7 @@ const NUMBER_OPTIONS = [
   "max",
   "step",
   "abilityModifier",
+  "signed",
 ] as const;
 
 const FINITE = { allowNaN: false, allowInfinity: false } as const;
@@ -154,6 +155,15 @@ export class FieldDefinitionDto implements FieldDefinition {
   abilityModifier?: boolean;
 
   @ApiPropertyOptional({
+    description:
+      'Number fields only: show the value with its sign, as for a bonus: "+3", "+0", "-1". Not combined with abilityModifier',
+    example: true,
+  })
+  @IsOptional()
+  @IsBoolean()
+  signed?: boolean;
+
+  @ApiPropertyOptional({
     description: "Section the field is grouped under",
     example: "Defense",
   })
@@ -217,7 +227,8 @@ type IncomingField = FieldDefinition & { entityTypeSlug?: string };
 
 /**
  * Rules shared by REST and MCP: unique keys, options for select types, number
- * options only on number fields with min no greater than max, non-blank
+ * options only on number fields with min no greater than max, signed and
+ * abilityModifier not both set, non-blank
  * sections, a reference target only on entity_ref fields, and the key format
  * for keys not already in the stored schema.
  */
@@ -250,6 +261,13 @@ function assertValidFieldSchema(
           `Field "${field.key}" is a ${field.type} field; ${misplaced.join(", ")} only apply to number fields.`,
         );
       }
+    }
+    // An ability score is shown unsigned with its signed modifier; a signed
+    // score as well would read as "+16 (+3)".
+    if (field.abilityModifier && field.signed) {
+      throw new BadRequestException(
+        `Field "${field.key}" can't be both signed and an ability score; an ability score already shows its modifier with a sign.`,
+      );
     }
     if (
       field.type !== "entity_ref" &&
@@ -545,9 +563,11 @@ function displayValue(
   if (value !== null && typeof value === "object") return JSON.stringify(value);
   const modifier = modifierOf(field, value);
   const text =
-    modifier === undefined
-      ? String(value)
-      : `${String(value)} (${signed(modifier)})`;
+    modifier !== undefined
+      ? `${String(value)} (${signed(modifier)})`
+      : field?.type === "number" && field.signed && typeof value === "number"
+        ? signed(value)
+        : String(value);
   return field?.type === "number" && field.unit
     ? `${text} ${field.unit}`
     : text;
@@ -566,6 +586,7 @@ function modifierOf(
   return Math.floor((value - 10) / 2);
 }
 
+/** A number with its sign: "+3", "+0", "-1". The web app's formatter matches. */
 function signed(n: number): string {
   return n < 0 ? String(n) : `+${n}`;
 }

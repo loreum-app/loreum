@@ -106,7 +106,7 @@ describe("Pricing page", () => {
     ]);
   });
 
-  it("lists players per world as arriving with collaboration", () => {
+  it("lists players as arriving with collaboration, per world on Free and Pro and per seat on Team", () => {
     render(<PricingPage />);
 
     const row = screen.getByRole("row", { name: /Players per world/ });
@@ -118,7 +118,7 @@ describe("Pricing page", () => {
       "Players per world (arriving with collaboration)",
       "3",
       "Up to 10",
-      "Up to 10",
+      "10 per seat",
     ]);
     expect(
       screen.getByText("3 players per world, arriving with collaboration"),
@@ -127,6 +127,9 @@ describe("Pricing page", () => {
       screen.getByText(
         "Up to 10 players per world, arriving with collaboration",
       ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("10 players per seat, arriving with collaboration"),
     ).toBeInTheDocument();
   });
 
