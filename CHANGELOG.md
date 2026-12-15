@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixes
+
+- Public wiki pages no longer fail when many people read at once.
+
 ## [0.11.0] - 2026-12-15
 
 Links between records always stay inside their world, and admins have a usage dashboard.

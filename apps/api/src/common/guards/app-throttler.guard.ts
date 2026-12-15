@@ -10,7 +10,10 @@ import type { ThrottlerLimitDetail } from "@nestjs/throttler/dist/throttler.guar
 import { Request, Response } from "express";
 import { AbuseMonitor } from "../../observability/abuse-monitor";
 import { MetricsService } from "../../observability/metrics.service";
-import { ClientIdentity } from "../../throttle/client-identity";
+import {
+  ClientIdentity,
+  WEB_SERVER_TRACKER,
+} from "../../throttle/client-identity";
 import { trackerOf } from "../utils/tracker";
 
 /**
@@ -18,8 +21,9 @@ import { trackerOf } from "../utils/tracker";
  * ClientIdentity) gets its own bucket instead of the IP's: hosted assistants
  * such as claude.ai fan many users out of a small egress range, so per-IP
  * limits would throttle unrelated users together. Everything else, including
- * unverified tokens, counts against the IP. Every refusal is counted for the
- * abuse monitor.
+ * unverified tokens, counts against the IP. The web app's server, reading
+ * shared wiki data with no visitor, is not limited (see ClientIdentity).
+ * Every refusal is counted for the abuse monitor.
  */
 @Injectable()
 export class AppThrottlerGuard extends ThrottlerGuard {
@@ -34,9 +38,11 @@ export class AppThrottlerGuard extends ThrottlerGuard {
     super(options, storageService, reflector);
   }
 
-  /** Integration tests fire hundreds of requests per second from one IP. */
-  protected async shouldSkip(): Promise<boolean> {
-    return process.env.THROTTLE_DISABLED === "true";
+  protected async shouldSkip(context: ExecutionContext): Promise<boolean> {
+    // Integration tests fire hundreds of requests per second from one IP.
+    if (process.env.THROTTLE_DISABLED === "true") return true;
+    const req = context.switchToHttp().getRequest<Request>();
+    return (await this.identity.trackerOf(req)) === WEB_SERVER_TRACKER;
   }
 
   protected async getTracker(req: Request): Promise<string> {

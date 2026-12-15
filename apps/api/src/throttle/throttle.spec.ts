@@ -134,6 +134,7 @@ describe("RedisThrottlerStorage", () => {
     // has() reads only Redis; the database is never asked.
     const identity = new ClientIdentity(
       new LiveCredentials({} as PrismaService, redis),
+      new AppConfig(new ConfigService({})),
     );
     try {
       const started = performance.now();
@@ -282,5 +283,131 @@ describe("Rate limiting (integration)", () => {
       expect(invalid.status).toBe(429);
       expect(real.status).toBe(200);
     }
+  });
+
+  describe("requests from the web server", () => {
+    const secret = "web-server-secret-for-rate-limit-tests";
+    const secretSetting = process.env.API_INTERNAL_SECRET;
+
+    beforeAll(() => {
+      process.env.API_INTERNAL_SECRET = secret;
+    });
+
+    afterAll(() => {
+      process.env.API_INTERNAL_SECRET = secretSetting;
+    });
+
+    function burstWith(count: number, headers: Record<string, string>) {
+      return Promise.all(
+        Array.from({ length: count }, () =>
+          request(app.getHttpServer()).get("/v1/health").set(headers),
+        ),
+      ).then((responses) => responses.map((res) => res.status));
+    }
+
+    async function abuseCountOf(tracker: string): Promise<number> {
+      const redis = app.get(SharedRedis);
+      const keys = await redis.keys(`abuse:throttled:${tracker}:*`);
+      const counts = await Promise.all(keys.map((key) => redis.get(key)));
+      return counts.reduce((sum, n) => sum + Number(n), 0);
+    }
+
+    it("limits each visitor the web server forwards over loopback separately", async () => {
+      // The test client connects from loopback, as the web server does.
+      const busy = await burstWith(40, { "X-Forwarded-For": "198.51.100.10" });
+      const other = await request(app.getHttpServer())
+        .get("/v1/health")
+        .set("X-Forwarded-For", "198.51.100.11");
+
+      expect(busy).toContain(429);
+      expect(other.status).toBe(200);
+    });
+
+    it("never refuses the web server's own requests that carry the internal secret and name no visitor", async () => {
+      const before = await abuseCountOf("127.0.0.1");
+
+      const statuses = await burstWith(60, {
+        "Loreum-Internal-Secret": secret,
+      });
+
+      expect(statuses.filter((s) => s !== 200)).toEqual([]);
+      expect(await abuseCountOf("127.0.0.1")).toBe(before);
+    });
+
+    it("limits requests that name no visitor and carry a wrong secret", async () => {
+      const statuses = await burstWith(40, {
+        "Loreum-Internal-Secret": `${secret}-wrong`,
+      });
+
+      expect(statuses).toContain(429);
+    });
+
+    it("limits requests that name no visitor and carry no secret", async () => {
+      const statuses = await burstWith(40, {});
+
+      expect(statuses).toContain(429);
+    });
+
+    it("charges a forwarded visitor even when the request also carries the secret", async () => {
+      const visitor = "198.51.100.12";
+      const before = await abuseCountOf(visitor);
+
+      const statuses = await burstWith(40, {
+        "Loreum-Internal-Secret": secret,
+        "X-Forwarded-For": visitor,
+      });
+
+      expect(statuses).toContain(429);
+      expect((await abuseCountOf(visitor)) - before).toBe(
+        statuses.filter((s) => s === 429).length,
+      );
+    });
+
+    it("ignores the secret when the API has none configured", async () => {
+      process.env.API_INTERNAL_SECRET = "";
+      try {
+        const statuses = await burstWith(40, { "Loreum-Internal-Secret": "" });
+
+        expect(statuses).toContain(429);
+      } finally {
+        process.env.API_INTERNAL_SECRET = secret;
+      }
+    });
+  });
+});
+
+describe("Rate limiting behind an untrusted peer (integration)", () => {
+  let app: INestApplication;
+  const throttleSetting = process.env.THROTTLE_DISABLED;
+  const trustSetting = process.env.TRUST_PROXY;
+
+  beforeAll(async () => {
+    // Only a documentation address is trusted, so the test client's
+    // loopback connection is an ordinary client.
+    process.env.TRUST_PROXY = "192.0.2.1";
+    ({ app } = await createTestApp());
+    process.env.THROTTLE_DISABLED = "false";
+  });
+
+  afterAll(async () => {
+    process.env.THROTTLE_DISABLED = throttleSetting;
+    process.env.TRUST_PROXY = trustSetting;
+    await app.close();
+  });
+
+  it("ignores the visitor address an untrusted peer forwards", async () => {
+    await Promise.all(
+      Array.from({ length: 40 }, () =>
+        request(app.getHttpServer())
+          .get("/v1/health")
+          .set("X-Forwarded-For", "198.51.100.20"),
+      ),
+    );
+
+    const other = await request(app.getHttpServer())
+      .get("/v1/health")
+      .set("X-Forwarded-For", "198.51.100.21");
+
+    expect(other.status).toBe(429);
   });
 });
