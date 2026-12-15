@@ -7,6 +7,7 @@ import type {
 } from "@loreum/types";
 import { ArrowDownRight, ArrowUpRight, Minus } from "lucide-react";
 import { SignalPanel } from "@/components/signal-panel";
+import { WorldByline } from "@/components/world-byline";
 import { formatBytes } from "@/lib/images";
 import { WeeklyColumnChart } from "./weekly-column-chart";
 
@@ -326,7 +327,7 @@ function TopWorlds({ worlds }: { worlds: TopWorld[] }) {
               World
             </th>
             <th scope="col" className="px-6 py-2.5 font-normal">
-              Owner
+              Credit
             </th>
             <th scope="col" className="px-6 py-2.5 text-right font-normal">
               Changes, last 30 days
@@ -362,9 +363,13 @@ function TopWorlds({ worlds }: { worlds: TopWorld[] }) {
               </td>
               <td className="px-6 py-3">
                 {world.visibility === "PUBLIC" ? (
-                  <span className="font-mono text-xs">
-                    {world.ownerUsername}
-                  </span>
+                  world.credit ? (
+                    <WorldByline credit={world.credit} />
+                  ) : (
+                    <span className="text-xs text-muted-foreground">
+                      No credit
+                    </span>
+                  )
                 ) : (
                   <span className="text-xs text-muted-foreground">
                     Not shown

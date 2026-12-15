@@ -1,3 +1,5 @@
+import type { WorldCredit } from "../profiles";
+
 /**
  * The admin dashboard's usage figures (GET /v1/admin/metrics). Every window is
  * a rolling period ending at generatedAt: "last 7 days" means the 7 x 24 hours
@@ -91,15 +93,17 @@ export interface AdminFunnel {
 }
 
 /**
- * A busy world. Only a public world is named; a private or unlisted world
- * carries its counts and nothing that identifies it or its owner.
+ * A busy world. Only a public world is named, with the credit its public wiki
+ * shows (null when it credits no one), never its owner's account. A private
+ * or unlisted world carries its counts and nothing that identifies it or its
+ * owner.
  */
 export type TopWorld =
   | {
       visibility: "PUBLIC";
       name: string;
       slug: string;
-      ownerUsername: string;
+      credit: WorldCredit;
       changesLast30Days: number;
       entities: number;
     }

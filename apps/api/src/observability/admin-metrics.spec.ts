@@ -194,6 +194,19 @@ describe("Admin metrics (integration)", () => {
         "2026-06-05T10:00:00Z",
         50,
       );
+      // Ada credits her world to a pen name; Dee's world credits no one.
+      await prisma.project.update({
+        where: { id: publicWorld.id },
+        data: { creditKind: "CUSTOM", creditName: "A. Q. Lark" },
+      });
+      const openWorld = await createWorld(
+        dee.id,
+        "Open Atlas",
+        "open-atlas",
+        "PUBLIC",
+        "2026-06-12T10:00:00Z",
+        2,
+      );
       const unlistedWorld = await createWorld(
         cy.id,
         "Unlisted World",
@@ -272,6 +285,12 @@ describe("Admin metrics (integration)", () => {
         "2026-06-10T09:00:00Z",
         1,
       );
+      await recordChanges(
+        openWorld.id,
+        { type: "user", id: dee.id },
+        "2026-06-11T10:00:00Z",
+        2,
+      );
       // Before the 26 weeks shown and every rolling window.
       await recordChanges(
         unlistedWorld.id,
@@ -339,17 +358,17 @@ describe("Admin metrics (integration)", () => {
         // admin and cy; dee has not been back.
         returningUsers: 2,
         usersWhoMadeChanges: {
-          // ada | ben by API key, cy
-          last7Days: { current: 1, previous: 2 },
-          // ada, ben, cy | ben
-          last30Days: { current: 3, previous: 1 },
+          // ada, dee | ben by API key, cy
+          last7Days: { current: 2, previous: 2 },
+          // ada, ben, cy, dee | ben
+          last30Days: { current: 4, previous: 1 },
         },
         aiConnections: {
           active: 1,
           usersWithActive: 1,
           connectedLast30Days: 1,
         },
-        worlds: { total: 3, public: 1, createdLast30Days: 2 },
+        worlds: { total: 4, public: 2, createdLast30Days: 3 },
         imageStorage: {
           totalBytes: 6300,
           originalBytes: 6000,
@@ -409,12 +428,12 @@ describe("Admin metrics (integration)", () => {
           { weekStart: "2026-05-18", count: 1 }, // ada
           { weekStart: "2026-05-25", count: 0 },
           { weekStart: "2026-06-01", count: 0 },
-          { weekStart: "2026-06-08", count: 2 }, // ben by API key, cy
+          { weekStart: "2026-06-08", count: 3 }, // ben by API key, cy, dee
           { weekStart: "2026-06-15", count: 1 }, // ada, in the app and by AI client
         ],
         funnel: {
           signedUp: 5,
-          createdWorld: 3,
+          createdWorld: 4,
           worldWith10Entities: 2,
           worldWith50Entities: 1,
           // ada, and ben, whose connection is revoked
@@ -429,18 +448,26 @@ describe("Admin metrics (integration)", () => {
             visibility: "PUBLIC",
             name: "Public World",
             slug: "public-world",
-            ownerUsername: "ada",
+            credit: { kind: "custom", name: "A. Q. Lark", url: null },
             changesLast30Days: 5,
             entities: 12,
           },
           { visibility: "PRIVATE", changesLast30Days: 4, entities: 50 },
+          {
+            visibility: "PUBLIC",
+            name: "Open Atlas",
+            slug: "open-atlas",
+            credit: null,
+            changesLast30Days: 2,
+            entities: 2,
+          },
           { visibility: "PRIVATE", changesLast30Days: 1, entities: 3 },
         ],
       };
       expect(res.body).toEqual(expected);
     });
 
-    it("never names a private or unlisted world, its address, or its owner", async () => {
+    it("never names a private or unlisted world, its address, or any owner's account", async () => {
       const res = await getMetrics(adminCookie).expect(200);
       const body = JSON.stringify(res.body);
 
@@ -449,8 +476,11 @@ describe("Admin metrics (integration)", () => {
         "secret-world",
         "Unlisted World",
         "unlisted-world",
+        // Usernames, which public pages never show.
+        '"ada"',
         '"ben"',
         '"cy"',
+        '"dee"',
         "@example.com",
       ]) {
         expect(body).not.toContain(hidden);

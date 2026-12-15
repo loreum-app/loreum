@@ -101,11 +101,19 @@ const metrics: AdminMetrics = {
       visibility: "PUBLIC",
       name: "The Drowned Coast",
       slug: "drowned-coast",
-      ownerUsername: "mara",
+      credit: { kind: "custom", name: "M. V. Quill", url: null },
       changesLast30Days: 320,
       entities: 140,
     },
     { visibility: "PRIVATE", changesLast30Days: 210, entities: 64 },
+    {
+      visibility: "PUBLIC",
+      name: "Open Atlas",
+      slug: "open-atlas",
+      credit: null,
+      changesLast30Days: 90,
+      entities: 12,
+    },
   ],
 };
 
@@ -206,7 +214,7 @@ describe("Admin page", () => {
     ]);
   });
 
-  it("names a public world with a link to its wiki and shows a private one by its counts only", async () => {
+  it("names a public world by its wiki credit with a link to its wiki and shows a private one by its counts only", async () => {
     await renderDashboard();
     const table = screen.getByRole("table", { name: "Most active worlds" });
     const rows = within(table)
@@ -218,8 +226,9 @@ describe("Admin page", () => {
           .map((cell) => cell.textContent),
       );
     expect(rows).toEqual([
-      ["The Drowned Coastdrowned-coast", "mara", "320", "140"],
+      ["The Drowned Coastdrowned-coast", "By M. V. Quill", "320", "140"],
       ["Private world", "Not shown", "210", "64"],
+      ["Open Atlasopen-atlas", "No credit", "90", "12"],
     ]);
     expect(
       screen.getByRole("link", { name: "The Drowned Coast" }),

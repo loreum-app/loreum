@@ -154,6 +154,13 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 `prisma migrate deploy` applies every migration listed here. The other steps
 are manual.
 
+- **Unreleased:** `prisma migrate deploy` applies
+  `20261218000000_ledger_created_at_index`, which builds an index on
+  `ledger_entries("createdAt")` with `CREATE INDEX CONCURRENTLY`, so writes
+  continue during the build. If the build fails, run
+  `DROP INDEX CONCURRENTLY "ledger_entries_createdAt_idx";`, then
+  `prisma migrate resolve --rolled-back 20261218000000_ledger_created_at_index`,
+  and deploy again.
 - **0.10.0:** Do these in order.
   1. Run `pnpm install`: the API adds `@aws-sdk/s3-request-presigner`,
      `@prometheus-io/client`, `saxes`, and `css-tree`.

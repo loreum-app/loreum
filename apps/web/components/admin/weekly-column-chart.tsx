@@ -5,14 +5,19 @@ import type { WeeklyCount } from "@loreum/types";
 
 const PLOT_HEIGHT = 160;
 
-/** Round tick values covering 0..max: about four steps of 1, 2, or 5 x 10^n. */
-function axisTicks(max: number): number[] {
+/**
+ * Round tick values covering 0..max: about four steps of 1, 2, or 5 x 10^n.
+ * The values are counts, so a step is never below 1.
+ */
+export function axisTicks(max: number): number[] {
   if (max <= 0) return [0, 1];
   const rough = max / 4;
   const magnitude = 10 ** Math.floor(Math.log10(rough));
-  const step =
+  const step = Math.max(
+    1,
     [1, 2, 5, 10].map((m) => m * magnitude).find((s) => s >= rough) ??
-    10 * magnitude;
+      10 * magnitude,
+  );
   const top = Math.ceil(max / step) * step;
   return Array.from({ length: top / step + 1 }, (_, i) => i * step);
 }

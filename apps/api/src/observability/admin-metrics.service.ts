@@ -8,6 +8,8 @@ import type {
   WeeklyCount,
 } from "@loreum/types";
 import { PrismaService } from "../prisma/prisma.service";
+import { AppConfig } from "../config/app.config";
+import { worldCredit, worldCreditSelect } from "../profiles/profile-rules";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEKS_SHOWN = 26;
@@ -42,7 +44,10 @@ const ACTOR_JOINS = Prisma.sql`
  */
 @Injectable()
 export class AdminMetricsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: AppConfig,
+  ) {}
 
   async metrics(): Promise<AdminMetrics> {
     const now = new Date();
@@ -313,12 +318,10 @@ export class AdminMetricsService {
   }
 
   private async topWorlds(since: Date): Promise<TopWorld[]> {
-    const rows = await this.prisma.$queryRaw<
+    const busiest = await this.prisma.$queryRaw<
       {
+        projectId: string;
         visibility: "PUBLIC" | "PRIVATE" | "UNLISTED";
-        name: string;
-        slug: string;
-        ownerUsername: string;
         changes: bigint;
         entities: bigint;
       }[]
@@ -332,30 +335,43 @@ export class AdminMetricsService {
         LIMIT ${TOP_WORLDS}
       )
       SELECT
+        b."projectId",
         p."visibility",
-        p."name",
-        p."slug",
-        u."username" AS "ownerUsername",
         b."changes",
         (SELECT COUNT(*) FROM "entities" e WHERE e."projectId" = p."id") AS "entities"
       FROM busiest b
       JOIN "projects" p ON p."id" = b."projectId"
-      JOIN "users" u ON u."id" = p."ownerId"
       ORDER BY b."changes" DESC, b."projectId"
     `;
+
     // Only worlds listed publicly are named. An unlisted world is readable by
     // link but its owner has not published it, so it is treated as private.
-    return rows.map((row): TopWorld => {
+    // A public world is shown as its wiki shows it: by its credit, resolved
+    // with the wiki's own rule, never by the owner's account.
+    const publicIds = busiest
+      .filter((row) => row.visibility === "PUBLIC")
+      .map((row) => row.projectId);
+    const publicWorlds = await this.prisma.project.findMany({
+      // A world made private between the two queries is not named.
+      where: { id: { in: publicIds }, visibility: "PUBLIC" },
+      select: { id: true, name: true, slug: true, ...worldCreditSelect },
+    });
+    const byId = new Map(publicWorlds.map((world) => [world.id, world]));
+
+    return busiest.map((row): TopWorld => {
       const counts = {
         changesLast30Days: Number(row.changes),
         entities: Number(row.entities),
       };
-      return row.visibility === "PUBLIC"
+      const world = byId.get(row.projectId);
+      return row.visibility === "PUBLIC" && world
         ? {
             visibility: "PUBLIC",
-            name: row.name,
-            slug: row.slug,
-            ownerUsername: row.ownerUsername,
+            name: world.name,
+            slug: world.slug,
+            credit: worldCredit(world, (imageId) =>
+              this.config.imageUrl(imageId),
+            ),
             ...counts,
           }
         : { visibility: "PRIVATE", ...counts };
