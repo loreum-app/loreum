@@ -490,7 +490,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Usage limits and monitoring",
         description:
-          "Rate limits shared across servers, request metrics, and alerts when one client floods the API",
+          "Rate limits shared across servers, request metrics, alerts when one client floods the API, and an admin dashboard of sign-ups and usage",
         status: "done",
       },
       {

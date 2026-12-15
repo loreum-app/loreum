@@ -173,3 +173,28 @@ body.workspace-shell .group\/sidebar-wrapper {
   --app-bar-height: 3.5rem;
   --wiki-bar-height: 2.75rem;
 }
+
+/*
+ * Admin dashboard chart colors, checked with the dataviz palette validator
+ * against the Loreum card surface in each mode. --viz-series is the amber
+ * accent; dark mode uses a step darker than --signal, which sits above the
+ * lightness band where a mark still reads as a data color. The funnel steps
+ * are one amber ramp, strongest at the first step in both modes.
+ */
+.admin-viz {
+  --viz-series: #db7213;
+  --viz-funnel-1: #9a4a00;
+  --viz-funnel-2: #b65a00;
+  --viz-funnel-3: #d26d12;
+  --viz-funnel-4: #e78535;
+  --viz-funnel-5: #f4a25c;
+}
+
+.dark .admin-viz {
+  --viz-series: #e38231;
+  --viz-funnel-1: #fdbb7c;
+  --viz-funnel-2: #f59d4f;
+  --viz-funnel-3: #e38231;
+  --viz-funnel-4: #cb6d20;
+  --viz-funnel-5: #b05915;
+}

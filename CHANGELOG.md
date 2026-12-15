@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Admins have a dashboard of sign-ups and usage.
+
 ## [0.10.0] - 2026-12-14
 
 Dates, names, and ages that follow the story, richer scenes, a spoiler-free public wiki, SVG uploads, and backups through the API.
