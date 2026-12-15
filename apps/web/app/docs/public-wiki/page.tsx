@@ -23,7 +23,7 @@ export default function PublicWikiDocsPage() {
 
       <H2 id="visibility">Visibility</H2>
       <P>
-        Set visibility under <Ui>Settings</Ui> in the project sidebar. You can
+        Set visibility under <Ui>Settings</Ui> in the world sidebar. You can
         change it at any time.
       </P>
       <DefinitionTable

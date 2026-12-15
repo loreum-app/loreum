@@ -33,7 +33,7 @@ const tiers: Tier[] = [
     action: { href: "/auth/signup", label: "Get started free" },
     highlighted: false,
     features: [
-      "1 project",
+      "1 world",
       "All entity types (characters, locations, organizations, and custom)",
       "Image galleries and images in your text, with 250 MB of storage",
       "Knowledge graph with a visual editor",
@@ -58,7 +58,7 @@ const tiers: Tier[] = [
     highlighted: true,
     features: [
       "Everything in Free, plus:",
-      "Unlimited projects",
+      "Unlimited worlds",
       "10 GB of image storage",
       "More storage at $2 a month or $20 a year per 10 GB",
       "30 days of change history, and always your last 1,000 changes",
@@ -81,6 +81,7 @@ const tiers: Tier[] = [
       "25 GB of image storage per seat, shared by the team",
       "More storage at $2 a month or $20 a year per 10 GB",
       "60 days of change history, and always your last 5,000 changes",
+      "10 players per seat, arriving with collaboration",
     ],
   },
 ];
@@ -93,7 +94,7 @@ interface ComparisonRow {
 }
 
 const comparison: ComparisonRow[] = [
-  { feature: "Projects", free: "1", pro: "Unlimited", team: "Unlimited" },
+  { feature: "Worlds", free: "1", pro: "Unlimited", team: "Unlimited" },
   {
     feature: "Entities, graph, timeline, lore, and storyboard",
     free: true,
@@ -142,7 +143,7 @@ const comparison: ComparisonRow[] = [
     feature: "Players per world (arriving with collaboration)",
     free: "3",
     pro: "Up to 10",
-    team: "Up to 10",
+    team: "10 per seat",
   },
   { feature: "Co-authors", free: false, pro: false, team: true },
   { feature: "Role-based permissions", free: false, pro: false, team: true },
@@ -151,7 +152,7 @@ const comparison: ComparisonRow[] = [
 const faqs = [
   {
     q: "Does Loreum include AI?",
-    a: "Loreum works with the AI you already use. The MCP server is free on every plan with full read and write access: connect Claude, Cursor, or any MCP client with your project's URL, or use a project-scoped API key. If we add AI built into the app later, it will be paid for with token packages, separate from your plan.",
+    a: "Loreum works with the AI you already use. The MCP server is free on every plan with full read and write access: connect Claude, Cursor, or any MCP client with your world's URL, or use an API key for one world. If we add AI built into the app later, it will be paid for with token packages, separate from your plan.",
   },
   {
     q: "What happens when I run out of image storage?",
@@ -159,7 +160,7 @@ const faqs = [
   },
   {
     q: "What is change history?",
-    a: "Every change to your world, whether you or an AI made it, is logged with who made it and when, and you can undo it after previewing what will be restored. Free keeps 7 days, Pro 30 days, and Team 60 days. Quiet worlds lose nothing: each project always keeps its most recent changes (100 on Free, 1,000 on Pro, and 5,000 on Team), however old. A safety limit of 2,000, 25,000, and 100,000 changes per project applies to very busy projects.",
+    a: "Every change to your world, whether you or an AI made it, is logged with who made it and when, and you can undo it after previewing what will be restored. Free keeps 7 days, Pro 30 days, and Team 60 days. Quiet worlds lose nothing: each world always keeps its most recent changes (100 on Free, 1,000 on Pro, and 5,000 on Team), however old. A safety limit of 2,000, 25,000, and 100,000 changes per world applies to very busy worlds.",
   },
   {
     q: "Can I self-host?",
@@ -275,7 +276,15 @@ export default function PricingPage() {
           Plan by plan
         </h2>
         <div className="mt-10 overflow-x-auto rounded-xl border bg-card">
-          <table className="w-full text-sm">
+          {/* Fixed layout with equal plan columns, so a long value such as
+              the storage add-on price doesn't widen one plan's column. */}
+          <table className="w-full min-w-[40rem] table-fixed text-sm">
+            <colgroup>
+              <col className="w-[34%]" />
+              <col />
+              <col />
+              <col />
+            </colgroup>
             <thead>
               <tr className="border-b bg-muted/50">
                 <th className="eyebrow px-4 py-3 text-left font-normal text-muted-foreground">

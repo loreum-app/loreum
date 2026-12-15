@@ -84,7 +84,7 @@ export function EntityHeader({
           open={confirmingDelete}
           onOpenChange={setConfirmingDelete}
           title={`Delete ${name}?`}
-          description={`This removes the ${kind.toLowerCase()} and its relationships from your world. You can restore it from the project history.`}
+          description={`This removes the ${kind.toLowerCase()} and its relationships from your world. You can restore it from the world's history.`}
           confirmLabel={`Delete ${kind.toLowerCase()}`}
           onConfirm={onDelete}
         />

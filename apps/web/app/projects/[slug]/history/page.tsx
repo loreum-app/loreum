@@ -39,7 +39,7 @@ const TARGET_MODELS = [
   { value: "Scene", label: "Scenes" },
   { value: "Tag", label: "Tags" },
   { value: "StyleGuide", label: "Style guide" },
-  { value: "Project", label: "Project settings" },
+  { value: "Project", label: "World settings" },
 ];
 
 const FILTER_ITEMS = [{ value: "all", label: "All types" }, ...TARGET_MODELS];
@@ -124,7 +124,7 @@ export default function HistoryPage() {
         <div>
           <h1>Change History</h1>
           <p className="text-sm text-muted-foreground">
-            Append-only ledger of all changes to this project
+            Append-only ledger of all changes to this world
           </p>
         </div>
       </div>

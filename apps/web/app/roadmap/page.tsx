@@ -79,7 +79,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Style guide",
         description:
-          "Project-level voice, tone, POV, pacing, and dialogue rules, with scene overrides and character voice notes.",
+          "World-level voice, tone, POV, pacing, and dialogue rules, with scene overrides and character voice notes.",
         status: "done",
       },
       {
@@ -91,7 +91,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "API key authentication",
         description:
-          "Project-scoped API keys for MCP, with read-only or read-write permissions, expiry, and revocation.",
+          "API keys for one world, for MCP, with read-only or read-write permissions, expiry, and revocation.",
         status: "done",
       },
       {
@@ -388,7 +388,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Free and Pro plans",
         description:
-          "Pro at $8 a month or $80 a year: unlimited projects, 10 GB of image storage, and 30 days of history. More storage at $2 a month per 10 GB. Worlds made before billing opens stay editable on every plan.",
+          "Pro at $8 a month or $80 a year: unlimited worlds, 10 GB of image storage, and 30 days of history. More storage at $2 a month or $20 a year per 10 GB. Worlds made before billing opens stay editable on every plan.",
         status: "done",
       },
       {
@@ -531,7 +531,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "PDF and image import",
         description:
-          "Upload existing notes, campaign PDFs, and handwritten scans to start a project",
+          "Upload existing notes, campaign PDFs, and handwritten scans to start a world",
         status: "planned",
       },
       {

@@ -132,7 +132,7 @@ export function ProjectDetailsPanel() {
       }
     } catch (err) {
       setError(
-        err instanceof ApiError ? err.message : "Failed to update project",
+        err instanceof ApiError ? err.message : "Couldn't update the world.",
       );
     } finally {
       setSaving(false);
@@ -149,7 +149,7 @@ export function ProjectDetailsPanel() {
       router.replace("/projects");
     } catch (err) {
       setDeleteError(
-        err instanceof ApiError ? err.message : "Failed to delete project",
+        err instanceof ApiError ? err.message : "Couldn't delete the world.",
       );
       setDeleting(false);
     }
@@ -158,10 +158,10 @@ export function ProjectDetailsPanel() {
   return (
     <section className="space-y-6">
       <div>
-        <h2 className="text-lg font-semibold">Project</h2>
+        <h2 className="text-lg font-semibold">World</h2>
         <p className="text-sm text-muted-foreground">
           The name, description, and visibility of your world. Renaming changes
-          the project URL.
+          the world's URL.
         </p>
       </div>
 
@@ -269,7 +269,7 @@ export function ProjectDetailsPanel() {
       </div>
 
       <div className="rounded-lg border border-destructive/40 p-4">
-        <h3 className="font-medium">Delete project</h3>
+        <h3 className="font-medium">Delete world</h3>
         <p className="mt-1 text-sm text-muted-foreground">
           Permanently removes this world and everything in it: entities, lore,
           timeline, storyboard, and API keys.
@@ -284,7 +284,7 @@ export function ProjectDetailsPanel() {
             setDeleteOpen(true);
           }}
         >
-          Delete project
+          Delete world
         </Button>
       </div>
 
@@ -293,11 +293,11 @@ export function ProjectDetailsPanel() {
           <DialogHeader>
             <DialogTitle>Delete {project.name}?</DialogTitle>
             <DialogDescription>
-              This cannot be undone. Type the project name to confirm.
+              This cannot be undone. Type the world's name to confirm.
             </DialogDescription>
           </DialogHeader>
           <div className="mt-4 space-y-2">
-            <Label htmlFor="confirm-project-name">Project name</Label>
+            <Label htmlFor="confirm-project-name">World name</Label>
             <Input
               id="confirm-project-name"
               value={confirmName}
@@ -324,7 +324,7 @@ export function ProjectDetailsPanel() {
               onClick={handleDelete}
               disabled={deleting || confirmName !== project.name}
             >
-              {deleting ? "Deleting..." : "Delete project"}
+              {deleting ? "Deleting..." : "Delete world"}
             </Button>
           </DialogFooter>
         </DialogContent>

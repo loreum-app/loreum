@@ -63,7 +63,7 @@ export function UserMenu() {
         <Link href="/projects">
           <DropdownMenuItem>
             <FolderOpen className="mr-1 h-4 w-4" />
-            Projects
+            Worlds
           </DropdownMenuItem>
         </Link>
         <Link href="/account">

@@ -29,7 +29,7 @@ export const docSections: DocSection[] = [
         title: "Worlds & entities",
         href: "/docs/worlds",
         summary:
-          "Projects, templates, characters, locations, organizations, custom types, and custom fields.",
+          "Worlds, templates, characters, locations, organizations, custom types, and custom fields.",
       },
       {
         title: "Relationships",
@@ -89,7 +89,7 @@ export const docSections: DocSection[] = [
       {
         title: "API keys",
         href: "/docs/api-keys",
-        summary: "Project-scoped keys for scripts and header-only clients.",
+        summary: "Keys for one world, for scripts and header-only clients.",
       },
     ],
   },
