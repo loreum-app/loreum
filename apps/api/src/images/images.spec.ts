@@ -312,6 +312,25 @@ describe("Image uploads and entity galleries (integration)", () => {
       expect(storage.objects.size).toBe(0);
     });
 
+    it("refuses an upload with many extra form fields", async () => {
+      let req = upload(PNG);
+      for (let i = 0; i < 50; i++) req = req.field(`extra${i}`, "x");
+
+      const res = await req.expect(400);
+
+      expect(res.body.message).toBe("Too many fields");
+      expect(await prisma.image.count()).toBe(0);
+    });
+
+    it("refuses an upload with a large text field", async () => {
+      const res = await upload(PNG)
+        .field("note", "x".repeat(10_000))
+        .expect(400);
+
+      expect(res.body.message).toBe("Field value too long - note");
+      expect(await prisma.image.count()).toBe(0);
+    });
+
     it("asks for the file field when none is attached", async () => {
       const res = await call("post", "/images").expect(400);
       expect(res.body.message).toBe(

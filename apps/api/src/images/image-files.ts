@@ -3,6 +3,22 @@ import { imageSize } from "image-size";
 /** Largest accepted upload, in bytes. */
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
+/**
+ * Multer limits for an image upload. An upload carries one "file" part, so
+ * the few text fields allowed leave room for clients that add a name, while
+ * a body of thousands of parts or large text fields is refused before it is
+ * parsed. Every size is in bytes.
+ */
+export const IMAGE_UPLOAD_LIMITS = {
+  fileSize: MAX_IMAGE_BYTES,
+  files: 1,
+  fields: 4,
+  fieldSize: 1024,
+  fieldNameSize: 100,
+  parts: 5,
+  headerPairs: 20,
+};
+
 /** image-size's type names for the formats we accept, and their media types. */
 const ACCEPTED: Record<string, string> = {
   png: "image/png",
