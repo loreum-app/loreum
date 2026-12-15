@@ -1158,7 +1158,7 @@ Permissions are `READ_ONLY` or `READ_WRITE` (OAuth scopes `read` / `write`), cho
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /.well-known/oauth-authorization-server`            | RFC 8414 metadata (issuer = `PUBLIC_API_URL`)                                                                                                     |
 | `GET /.well-known/oauth-protected-resource/v1/mcp/:slug` | RFC 9728 metadata for one project                                                                                                                 |
-| `POST /v1/oauth/register`                                | RFC 7591 dynamic client registration (public or confidential clients)                                                                             |
+| `POST /v1/oauth/register`                                | RFC 7591 dynamic client registration (public or confidential clients). At most 5 a minute per IP; a client with no grant after a day is deleted   |
 | _(client_id = https URL)_                                | Client ID Metadata Documents: the document at that URL is fetched (SSRF-hardened, cached 1h) and used as the registration; always a public client |
 | `GET /v1/oauth/authorize`                                | Validates the request, redirects to `${WEB_URL}/authorize` (consent page)                                                                         |
 | `GET/POST /v1/oauth/consent`                             | Consent page support (cookie session + CSRF)                                                                                                      |
