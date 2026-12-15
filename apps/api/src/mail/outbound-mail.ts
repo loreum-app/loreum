@@ -16,7 +16,8 @@ export interface OutgoingMessage {
   /**
    * Names one email across tries: every try with the same key updates one
    * outbound_emails row, and a try after a recorded send does not send
-   * again. The queue passes its job id, which stays the same across retries.
+   * again. The queue listener sets a random one when it queues the email,
+   * and the job's data carries it to every try.
    */
   idempotencyKey?: string;
 }

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Injectable, Logger } from "@nestjs/common";
 import { OnEvent } from "@nestjs/event-emitter";
 import { InjectQueue } from "@nestjs/bullmq";
@@ -27,15 +28,19 @@ export class NotificationListener {
   }
 
   /**
-   * Queues an email on the retry ladder. Errors are logged here: the caller
-   * emitted the event and moved on, so nothing else would see them.
+   * Queues an email on the retry ladder, with a random idempotency key that
+   * every try of the job sends with (see OutboundMail). Job ids can't serve:
+   * BullMQ numbers them from a counter in Redis, which starts again when
+   * Redis loses its data or the queue prefix changes. Errors are logged here:
+   * the caller emitted the event and moved on, so nothing else would see
+   * them.
    */
   @OnEvent("email.send")
   async handleEmailSend(message: OutgoingMessage) {
     try {
       await this.notificationsQueue.add(
         "send-email",
-        message,
+        { ...message, idempotencyKey: randomUUID() },
         LADDER_JOB_OPTIONS,
       );
     } catch (error) {

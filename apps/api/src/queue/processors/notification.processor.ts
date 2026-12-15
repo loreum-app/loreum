@@ -19,13 +19,11 @@ export class NotificationProcessor extends WorkerHost {
         break;
 
       case "send-email": {
-        // The job id stays the same across retries, so every try updates
-        // one outbound_emails row and a try after a recorded send does not
-        // send again (see OutboundMail).
-        const outcome = await this.mail.send({
-          ...(job.data as OutgoingMessage),
-          idempotencyKey: `loreum-email-${job.id}`,
-        });
+        // The listener put an idempotency key in the job's data, the same
+        // on every try, so a try after a recorded send does not send again
+        // (see OutboundMail). Jobs queued by a release before keys existed
+        // have none; they send without that check, as one try per row.
+        const outcome = await this.mail.send(job.data as OutgoingMessage);
         // A failed send throws so the retry ladder tries again; the other
         // outcomes are final (OVER_BUDGET waits for the hourly digest).
         if (outcome.status === "FAILED") throw new Error(outcome.error);

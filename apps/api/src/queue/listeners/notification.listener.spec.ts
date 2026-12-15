@@ -1,0 +1,47 @@
+import type { Queue } from "bullmq";
+import { describe, expect, it } from "vitest";
+import type { OutgoingMessage } from "../../mail/outbound-mail";
+import { LADDER_JOB_OPTIONS } from "../retry-ladder";
+import { NotificationListener } from "./notification.listener";
+
+const message: OutgoingMessage = {
+  kind: "OPS_ALERT",
+  periodKey: null,
+  to: ["ops@example.test"],
+  subject: "Loreum alert: throttled by 203.0.113.9",
+  text: "Possible abuse: 203.0.113.9",
+};
+
+describe("NotificationListener", () => {
+  it("queues each email on the retry ladder with its own random key", async () => {
+    const added: [string, unknown, unknown][] = [];
+    const queue = {
+      add: async (name: string, data: unknown, options: unknown) => {
+        added.push([name, data, options]);
+      },
+    } as unknown as Queue;
+    const listener = new NotificationListener(queue);
+
+    await listener.handleEmailSend(message);
+    await listener.handleEmailSend(message);
+
+    const uuid =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+    expect(added).toEqual([
+      [
+        "send-email",
+        { ...message, idempotencyKey: expect.stringMatching(uuid) },
+        LADDER_JOB_OPTIONS,
+      ],
+      [
+        "send-email",
+        { ...message, idempotencyKey: expect.stringMatching(uuid) },
+        LADDER_JOB_OPTIONS,
+      ],
+    ]);
+    const [first, second] = added.map(
+      ([, data]) => (data as OutgoingMessage).idempotencyKey,
+    );
+    expect(first).not.toBe(second);
+  });
+});

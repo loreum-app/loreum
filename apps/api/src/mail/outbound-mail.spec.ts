@@ -269,18 +269,60 @@ describe("OutboundMail (integration)", () => {
   });
 
   describe("a queued email's tries", () => {
-    /** Try `tryNumber` (from 1) of the send-email job with id 42. */
-    const tryOf = (tryNumber: number) =>
+    /** The key the listener put in the job's data when it queued the email. */
+    const KEY = "6f1d2c3e-8a4b-4c5d-9e6f-7a8b9c0d1e2f";
+
+    /** Try `tryNumber` (from 1) of a send-email job with id 42. */
+    const tryOf = (tryNumber: number, idempotencyKey: string = KEY) =>
       ({
         id: "42",
         name: "send-email",
-        data: alert,
+        data: { ...alert, idempotencyKey },
         attemptsMade: tryNumber - 1,
         opts: LADDER_JOB_OPTIONS,
       }) as unknown as Job;
 
     const processorFor = (mail: OutboundMail) =>
       new NotificationProcessor(mail);
+
+    it("sends two emails whose jobs have the same queue id", async () => {
+      // BullMQ numbers jobs from a counter in Redis, which starts again when
+      // Redis loses its data or the queue prefix changes.
+      const { sendMail } = smtpAnswers(
+        { messageId: "<m1@example.test>" },
+        { messageId: "<m2@example.test>" },
+      );
+      const processor = processorFor(mailWith(ENV));
+
+      await processor.process(tryOf(1, "0a1b2c3d-0000-4000-8000-000000000001"));
+      await processor.process(tryOf(1, "0a1b2c3d-0000-4000-8000-000000000002"));
+
+      expect(sendMail).toHaveBeenCalledTimes(2);
+      expect(
+        (await recorded()).map((row) => [row.idempotencyKey, row.status]),
+      ).toEqual([
+        ["0a1b2c3d-0000-4000-8000-000000000001", "SENT"],
+        ["0a1b2c3d-0000-4000-8000-000000000002", "SENT"],
+      ]);
+    });
+
+    it("sends a job queued before jobs carried a key, without a recorded-try check", async () => {
+      const { sendMail } = smtpAnswers({ messageId: "<m1@example.test>" });
+      const legacy = {
+        id: "42",
+        name: "send-email",
+        data: alert,
+        attemptsMade: 0,
+        opts: LADDER_JOB_OPTIONS,
+      } as unknown as Job;
+
+      await processorFor(mailWith(ENV)).process(legacy);
+
+      expect(sendMail).toHaveBeenCalledTimes(1);
+      expect(await recorded()).toEqual([
+        expect.objectContaining({ status: "SENT", idempotencyKey: null }),
+      ]);
+    });
 
     it("does not send again on a try after one that sent", async () => {
       const { sendMail } = smtpAnswers({ messageId: "<m1@example.test>" });
@@ -296,7 +338,7 @@ describe("OutboundMail (integration)", () => {
           recipientCount: 1,
           subject: "Loreum alert: redis unreachable",
           status: "SENT",
-          idempotencyKey: "loreum-email-42",
+          idempotencyKey: KEY,
           attempts: 1,
           providerMessageId: "<m1@example.test>",
           error: null,
@@ -316,7 +358,7 @@ describe("OutboundMail (integration)", () => {
       expect(await recorded()).toEqual([
         expect.objectContaining({
           status: "FAILED",
-          idempotencyKey: "loreum-email-42",
+          idempotencyKey: KEY,
           attempts: 1,
           error: "SMTP send failed (ECONNECTION)",
         }),
@@ -328,7 +370,7 @@ describe("OutboundMail (integration)", () => {
       expect(await recorded()).toEqual([
         expect.objectContaining({
           status: "SENT",
-          idempotencyKey: "loreum-email-42",
+          idempotencyKey: KEY,
           attempts: 2,
           providerMessageId: "<m2@example.test>",
           error: null,
@@ -365,7 +407,7 @@ describe("OutboundMail (integration)", () => {
           recipientCount: 1,
           subject: alert.subject,
           status: "SENDING",
-          idempotencyKey: "loreum-email-42",
+          idempotencyKey: KEY,
           attempts: 1,
         },
       });
@@ -393,7 +435,7 @@ describe("OutboundMail (integration)", () => {
               recipientCount: 1,
               subject: alert.subject,
               status: "SENDING",
-              idempotencyKey: "loreum-email-42",
+              idempotencyKey: KEY,
             },
           });
           return found;
@@ -401,7 +443,7 @@ describe("OutboundMail (integration)", () => {
 
       const outcome = await mail.send({
         ...alert,
-        idempotencyKey: "loreum-email-42",
+        idempotencyKey: KEY,
       });
 
       expect(outcome).toEqual({

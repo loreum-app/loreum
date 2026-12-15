@@ -200,6 +200,9 @@ note and needs a maintenance window.
      migrations, an API still running the old release fails to create
      links, chapters, scenes, plot points, and gallery images until it is
      restarted.
+     Alert emails still queued from the old release carry no key; the new
+     API sends them as before, one row per try, without the check that
+     stops a second send.
   5. `prisma migrate deploy` applies these migrations, in this order. Each
      join-table migration checks for rows that join two worlds before it
      changes anything and stops with an error naming the check below if
@@ -786,9 +789,9 @@ records every email in the `outbound_emails` table (kind, recipient count,
 subject, outcome, tries) without its body. An abuse alert is queued: the
 request that crossed a limit only adds a `send-email` job to the
 `notifications` queue, and the queue's worker, which runs inside each API
-process, sends it. Every try of a job updates one row, marked `SENDING`
-before the message goes to the server, so a try after a recorded send does
-not send again. An alert can still arrive twice when the server accepted it
+process, sends it. The job carries a random key, the same on every try, and
+every try updates that key's row, marked `SENDING` before the message goes
+to the server, so a try after a recorded send does not send again. An alert can still arrive twice when the server accepted it
 but its reply was lost, or when the row could not be updated after the
 send. A failed send is tried again 5
 minutes, 20 minutes, 1 hour, 2 hours, and 4 hours after the first try; a job

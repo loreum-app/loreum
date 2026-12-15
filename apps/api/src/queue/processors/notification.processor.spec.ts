@@ -41,32 +41,19 @@ describe("NotificationProcessor", () => {
     attemptsMade: 0,
   } as Job;
 
-  it("sends a queued email with the message it was given", async () => {
+  it("sends a queued email with the message and key the job carries", async () => {
     const { processor, sent } = processorAnswering({
       status: "SENT",
       providerMessageId: "email-1",
     });
+    const keyed = { ...message, idempotencyKey: "6f1d2c3e-key" };
 
-    await processor.process(sendEmailJob);
-
-    expect(sent).toEqual([{ ...message, idempotencyKey: "loreum-email-42" }]);
-  });
-
-  it("sends every try of a job with the same idempotency key", async () => {
-    const { processor, sent } = processorAnswering({
-      status: "FAILED",
-      error: "SMTP send failed (ETIMEDOUT)",
-    });
-
-    await processor.process(sendEmailJob).catch(() => undefined);
+    await processor.process({ ...sendEmailJob, data: keyed } as Job);
     await processor
-      .process({ ...sendEmailJob, attemptsMade: 1 } as Job)
+      .process({ ...sendEmailJob, data: keyed, attemptsMade: 1 } as Job)
       .catch(() => undefined);
 
-    expect(sent.map((m) => m.idempotencyKey)).toEqual([
-      "loreum-email-42",
-      "loreum-email-42",
-    ]);
+    expect(sent).toEqual([keyed, keyed]);
   });
 
   it("throws on a failed send, so the retry ladder tries again", async () => {
