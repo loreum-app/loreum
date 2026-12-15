@@ -29,7 +29,7 @@ export const docSections: DocSection[] = [
         title: "Worlds & entities",
         href: "/docs/worlds",
         summary:
-          "Projects, characters, locations, organizations, custom types, and custom fields.",
+          "Projects, templates, characters, locations, organizations, custom types, and custom fields.",
       },
       {
         title: "Relationships",

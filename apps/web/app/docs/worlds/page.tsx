@@ -30,6 +30,54 @@ export default function WorldsDocsPage() {
         <Ui>Settings</Ui> in the project sidebar.
       </P>
 
+      <H3 id="templates">Templates</H3>
+      <P>
+        When you create a world you can start from a template, which sets up
+        custom types, custom fields, kinds, tags, and the calendar for a genre.
+        A template can then ask for the first characters and places, one name
+        per line, before the world opens. The setup is one entry in{" "}
+        <DocLink href="/docs/change-history">History</DocLink>, so you can undo
+        it, and everything it adds is ordinary data you can rename, extend, or
+        delete.
+      </P>
+      <DefinitionTable
+        head={["Template", "Sets up"]}
+        rows={[
+          [
+            "5e campaign",
+            "Character sheets with ability scores, hit points, proficiencies, conditions, spell slots, and coins; player character and NPC kinds; Spells, Equipment, Creatures, Quests, and Sessions types; and tags for the party and quests.",
+          ],
+          [
+            "Fantasy novel",
+            "Kinds of places and groups, Magic systems and Artifacts types, and a numbered calendar.",
+          ],
+        ]}
+      />
+      <P>
+        In a 5e campaign, a character&apos;s inventory and spells are
+        relationships, so they show on both pages: a character <Ui>Carries</Ui>{" "}
+        equipment, <Ui>Knows</Ui> or <Ui>Has prepared</Ui> a spell, and a
+        creature is a <Ui>Companion of</Ui> a character. Keep GM-only
+        information in each entry&apos;s secrets field. Homebrew spells, items,
+        and house-rule fields are added the same way as any other entry or
+        field.
+      </P>
+      <P>
+        The 5e campaign template is compatible with fifth edition and uses terms
+        from the System Reference Document 5.2.1. This work includes material
+        from the System Reference Document 5.2.1 (&quot;SRD 5.2.1&quot;) by
+        Wizards of the Coast LLC, available at{" "}
+        <DocLink href="https://www.dndbeyond.com/srd">
+          https://www.dndbeyond.com/srd
+        </DocLink>
+        . The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0
+        International License, available at{" "}
+        <DocLink href="https://creativecommons.org/licenses/by/4.0/legalcode">
+          https://creativecommons.org/licenses/by/4.0/legalcode
+        </DocLink>
+        .
+      </P>
+
       <H3 id="themes">Themes</H3>
       <P>
         Each world has a theme: Loreum, Flat, Fantasy, or Console. It sets the
@@ -128,6 +176,11 @@ export default function WorldsDocsPage() {
           ["entity_ref", "A link to another entity, chosen from a list"],
         ]}
       />
+      <P>
+        A number field can be shown as an ability score: the app then shows its
+        fifth edition modifier after the value, as in 16 (+3). Only the score is
+        stored.
+      </P>
       <Callout title="Choose keys carefully">
         A field&apos;s key is how its values are stored on each entity. Changing
         the key of a field that already holds values leaves those values behind

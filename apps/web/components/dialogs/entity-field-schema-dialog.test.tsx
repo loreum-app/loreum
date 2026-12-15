@@ -148,6 +148,31 @@ describe("EntityFieldSchemaDialog", () => {
   });
 });
 
+describe("EntityFieldSchemaDialog ability scores", () => {
+  it("saves a number field shown as an ability score", async () => {
+    serveSchema([{ key: "strength", label: "Strength", type: "number" }]);
+    await renderDialog();
+
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: "Ability score: show its modifier, as in 16 (+3)",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(savedSchema()).toEqual([
+        {
+          key: "strength",
+          label: "Strength",
+          type: "number",
+          abilityModifier: true,
+        },
+      ]),
+    );
+  });
+});
+
 describe("closing EntityFieldSchemaDialog", () => {
   async function renderClosable() {
     serveSchema([{ key: "rank", label: "Rank", type: "text" }]);

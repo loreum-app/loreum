@@ -6,7 +6,11 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { api } from "@/lib/api";
 import { rememberProjectThemes } from "@/lib/themes/runtime";
-import type { BillingSummary, Project } from "@loreum/types";
+import type {
+  BillingSummary,
+  Project,
+  WorldTemplateSummary,
+} from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@loreum/ui/card";
 import { CreateProjectDialog } from "@/components/dialogs/create-project-dialog";
@@ -17,6 +21,7 @@ export default function ProjectsPage() {
   const router = useRouter();
   const [projects, setProjects] = useState<Project[]>([]);
   const [billing, setBilling] = useState<BillingSummary | null>(null);
+  const [templates, setTemplates] = useState<WorldTemplateSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
 
@@ -31,8 +36,13 @@ export default function ProjectsPage() {
       api<Project[]>("/projects").catch(() => [] as Project[]),
       // The notice is informational; if the summary fails, show nothing.
       api<BillingSummary>("/billing/me").catch(() => null),
+      // Without templates the dialog still creates blank worlds.
+      api<WorldTemplateSummary[]>("/templates").catch(
+        () => [] as WorldTemplateSummary[],
+      ),
     ])
-      .then(([projectList, summary]) => {
+      .then(([projectList, summary, templateList]) => {
+        setTemplates(templateList);
         setProjects(projectList);
         // So opening a project from the list paints in its theme at once.
         rememberProjectThemes(
@@ -53,9 +63,11 @@ export default function ProjectsPage() {
       ? billing.planLimits.maxProjects
       : null;
 
+  // A new world opens in its workspace, ready to build.
   const handleCreated = (project: Project) => {
     setProjects((prev) => [project, ...prev]);
     setDialogOpen(false);
+    router.push(`/projects/${project.slug}`);
   };
 
   if (authLoading || loading) {
@@ -139,6 +151,7 @@ export default function ProjectsPage() {
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         onCreated={handleCreated}
+        templates={templates}
       />
     </div>
   );

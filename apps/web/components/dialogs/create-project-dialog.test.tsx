@@ -8,7 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Project } from "@loreum/types";
+import type { Project, WorldTemplateSummary } from "@loreum/types";
 import { ApiError, api } from "@/lib/api";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import {
@@ -208,5 +208,158 @@ describe("CreateProjectDialog", () => {
         .getByRole("radio", { name: /^Fantasy/ })
         .getAttribute("aria-checked"),
     ).toBe("true");
+  });
+});
+
+const CAMPAIGN: WorldTemplateSummary = {
+  key: "5e-campaign",
+  version: 1,
+  name: "5e campaign",
+  summary: "A tabletop campaign compatible with fifth edition.",
+  attribution: "This work includes material from the SRD 5.2.1.",
+  customTypes: [{ name: "Spells", icon: "sparkles", color: "#8b5cf6" }],
+  firstEntities: [
+    {
+      type: "CHARACTER",
+      kind: "Player character",
+      prompt: "Who is in the party?",
+      placeholder: "One name per line",
+    },
+    {
+      type: "LOCATION",
+      kind: "Town",
+      prompt: "Where does the adventure start?",
+      placeholder: "One place per line",
+    },
+  ],
+};
+
+describe("CreateProjectDialog with templates", () => {
+  beforeEach(() => {
+    mockedApi.mockReset();
+    resetThemeDom();
+    installMatchMedia(false);
+    installThemeRuntime("/projects");
+  });
+
+  function renderWithTemplates() {
+    const onCreated = vi.fn();
+    render(
+      <CreateProjectDialog
+        open
+        onOpenChange={() => {}}
+        onCreated={onCreated}
+        templates={[CAMPAIGN]}
+      />,
+    );
+    return { onCreated };
+  }
+
+  function chooseCampaignAndName() {
+    fireEvent.click(screen.getByRole("radio", { name: "5e campaign" }));
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "Second World" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  }
+
+  it("shows a template's attribution once it is chosen", () => {
+    renderWithTemplates();
+    expect(
+      screen.queryByText("This work includes material from the SRD 5.2.1."),
+    ).toBeNull();
+
+    fireEvent.click(screen.getByRole("radio", { name: "5e campaign" }));
+
+    expect(
+      screen.getByText("This work includes material from the SRD 5.2.1."),
+    ).toBeInTheDocument();
+  });
+
+  it("creates the world from the template, then each first entry, one per line", async () => {
+    mockedApi.mockImplementation(async (path) =>
+      path === "/templates/5e-campaign/worlds" ? CREATED : {},
+    );
+    const { onCreated } = renderWithTemplates();
+    chooseCampaignAndName();
+
+    fireEvent.change(screen.getByLabelText("Who is in the party?"), {
+      target: { value: "Tamsin Reed\n\n  Brother Ash \nTamsin Reed" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(CREATED));
+    expect(mockedApi.mock.calls).toEqual([
+      [
+        "/templates/5e-campaign/worlds",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            name: "Second World",
+            visibility: "PRIVATE",
+            theme: "loreum",
+          }),
+        },
+      ],
+      [
+        "/projects/second-world/entities",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            type: "CHARACTER",
+            name: "Tamsin Reed",
+            kind: "Player character",
+          }),
+        },
+      ],
+      [
+        "/projects/second-world/entities",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            type: "CHARACTER",
+            name: "Brother Ash",
+            kind: "Player character",
+          }),
+        },
+      ],
+    ]);
+  });
+
+  it("goes back to the details without losing them", () => {
+    renderWithTemplates();
+    chooseCampaignAndName();
+
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+
+    expect(screen.getByLabelText("Name")).toHaveValue("Second World");
+    expect(screen.getByRole("radio", { name: "5e campaign" })).toBeChecked();
+  });
+
+  it("keeps the created world and names the entries that couldn't be added", async () => {
+    mockedApi.mockImplementation(async (path, init) => {
+      if (path === "/templates/5e-campaign/worlds") return CREATED;
+      if (String(init?.body).includes("Bad|Name")) {
+        throw new ApiError(400, {}, "Names can't contain |.");
+      }
+      return {};
+    });
+    const { onCreated } = renderWithTemplates();
+    chooseCampaignAndName();
+    fireEvent.change(screen.getByLabelText("Where does the adventure start?"), {
+      target: { value: "Bad|Name\nPhandalin" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+
+    expect(
+      await screen.findByText(
+        "Your world was created, but some entries weren't added. Bad|Name: Names can't contain |.",
+      ),
+    ).toBeInTheDocument();
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(mockedApi).toHaveBeenCalledTimes(3);
+
+    fireEvent.click(screen.getByRole("button", { name: "Open world" }));
+    expect(onCreated).toHaveBeenCalledWith(CREATED);
   });
 });

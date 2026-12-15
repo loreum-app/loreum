@@ -145,7 +145,7 @@ export function httpUrl(value: unknown): string | null {
  * the entity names.
  */
 export function formatFieldValue(
-  field: Pick<FieldDefinition, "type" | "unit"> | undefined,
+  field: Pick<FieldDefinition, "type" | "unit" | "abilityModifier"> | undefined,
   raw: unknown,
 ): string {
   const { value } = field ? readFieldValue(field, raw) : typed(raw);
@@ -153,11 +153,23 @@ export function formatFieldValue(
   if (Array.isArray(value)) return value.map(String).join(", ");
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (typeof value === "number") {
-    const text = value.toLocaleString("en-US", { maximumFractionDigits: 6 });
+    const number = value.toLocaleString("en-US", { maximumFractionDigits: 6 });
+    const text = field?.abilityModifier
+      ? `${number} (${abilityModifierLabel(value)})`
+      : number;
     return field?.unit ? `${text} ${field.unit}` : text;
   }
   if (typeof value === "object") return JSON.stringify(value);
   return String(value);
+}
+
+/**
+ * The fifth edition modifier of an ability score, (score - 10) / 2 rounded
+ * down, with its sign: "+3", "-1". The API's describeFields uses the same rule.
+ */
+export function abilityModifierLabel(score: number): string {
+  const modifier = Math.floor((score - 10) / 2);
+  return modifier < 0 ? String(modifier) : `+${modifier}`;
 }
 
 /**

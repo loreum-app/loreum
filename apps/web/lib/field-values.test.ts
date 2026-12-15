@@ -120,6 +120,16 @@ describe("formatFieldValue", () => {
   it("shows a value whose field is unknown as stored", () => {
     expect(formatFieldValue(undefined, "12")).toBe("12");
   });
+
+  it("shows an ability score with its modifier, rounded down", () => {
+    const strength = { type: "number" as const, abilityModifier: true };
+    expect([16, 9, 10, 1].map((s) => formatFieldValue(strength, s))).toEqual([
+      "16 (+3)",
+      "9 (-1)",
+      "10 (+0)",
+      "1 (-5)",
+    ]);
+  });
 });
 
 describe("statFraction", () => {
