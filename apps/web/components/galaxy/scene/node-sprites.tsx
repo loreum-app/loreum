@@ -106,7 +106,8 @@ interface FocusFrame {
 const NODE_TEXTURE_SIZE = 160;
 
 // One queue for the page, so every map mounted in it shares the API's image
-// limits, and a map mounted again reuses the portraits already loaded.
+// limits, and a map mounted again reuses the portraits already loaded and
+// retries those that failed.
 const portraitQueue = createPortraitQueue(loadPortrait, MAP_PORTRAIT_LIMITS);
 // Sprites ease toward their target; below this they are hidden outright.
 const HIDDEN_OPACITY = 0.005;
@@ -211,10 +212,18 @@ export function NodeSprites(props: NodeSpritesProps) {
     };
   });
 
+  // This map's portrait requests; those still waiting are dropped when it
+  // unmounts, so they don't spend the image limits of the next page.
+  const portraitOwner = useRef({});
+  useEffect(() => {
+    const owner = portraitOwner.current;
+    return () => portraitQueue.cancel(owner);
+  }, []);
+
   // Portraits of the most connected nodes, drawn largest, load first.
   const requestPortrait = useRef((url: string, degree: number) => {
     if (portraits.current.has(url)) return;
-    const loading = portraitQueue.request(url, degree);
+    const loading = portraitQueue.request(url, degree, portraitOwner.current);
     portraits.current.set(url, loading);
     void loading.then((image) => {
       loadedPortraits.current.set(url, image);

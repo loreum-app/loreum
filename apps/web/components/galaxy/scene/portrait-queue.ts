@@ -31,29 +31,45 @@ export const MAP_PORTRAIT_LIMITS: PortraitQueueLimits = {
   ],
 };
 
+/** Loaded portraits kept for reuse: more than one large world's map shows. */
+export const KEPT_PORTRAITS = 1000;
+
 export interface PortraitQueue<T> {
   /**
    * Loads `url` once, when the limits allow, before waiting requests of
-   * lower `priority`. Every request for one URL gets the same result.
+   * lower `priority`, and resolves to the result, or null when the load
+   * failed or every owner that asked for it cancelled first. Requests for
+   * one URL share a load. A successful result is kept for later requests
+   * (the latest KEPT_PORTRAITS); a failed one is not, so asking again
+   * retries.
    */
-  request(url: string, priority: number): Promise<T>;
+  request(url: string, priority: number, owner: object): Promise<T | null>;
+  /**
+   * Drops the loads `owner` asked for that have not started, unless another
+   * owner still wants them. Loads already running finish.
+   */
+  cancel(owner: object): void;
 }
 
-interface Waiting<T> {
+interface Pending<T> {
   url: string;
   priority: number;
-  resolve: (value: T) => void;
-  reject: (error: unknown) => void;
+  owners: Set<object>;
+  promise: Promise<T | null>;
+  resolve: (value: T | null) => void;
 }
 
 /** Runs `load` for each requested URL within `limits`. */
 export function createPortraitQueue<T>(
-  load: (url: string) => Promise<T>,
+  load: (url: string) => Promise<T | null>,
   limits: PortraitQueueLimits,
+  kept = KEPT_PORTRAITS,
 ): PortraitQueue<T> {
-  const results = new Map<string, Promise<T>>();
+  // Successful results, oldest use first.
+  const loaded = new Map<string, T>();
+  const pending = new Map<string, Pending<T>>();
   // Highest priority first; equal priorities in the order they were asked.
-  const waiting: Waiting<T>[] = [];
+  const waiting: Pending<T>[] = [];
   const starts: number[] = [];
   const longest = Math.max(0, ...limits.windows.map((w) => w.ms));
   let running = 0;
@@ -73,6 +89,18 @@ export function createPortraitQueue<T>(
     return delay;
   }
 
+  function keep(url: string, value: T) {
+    loaded.delete(url);
+    loaded.set(url, value);
+    if (loaded.size > kept) loaded.delete(loaded.keys().next().value!);
+  }
+
+  function enqueue(entry: Pending<T>) {
+    const at = waiting.findIndex((w) => w.priority < entry.priority);
+    if (at === -1) waiting.push(entry);
+    else waiting.splice(at, 0, entry);
+  }
+
   function pump() {
     while (running < limits.concurrency && waiting.length > 0) {
       const now = Date.now();
@@ -90,7 +118,12 @@ export function createPortraitQueue<T>(
       starts.push(now);
       running++;
       load(next.url)
-        .then(next.resolve, next.reject)
+        .catch(() => null)
+        .then((value) => {
+          pending.delete(next.url);
+          if (value !== null) keep(next.url, value);
+          next.resolve(value);
+        })
         .finally(() => {
           running--;
           pump();
@@ -99,18 +132,50 @@ export function createPortraitQueue<T>(
   }
 
   return {
-    request(url, priority) {
-      const known = results.get(url);
-      if (known) return known;
-      const result = new Promise<T>((resolve, reject) => {
-        const entry = { url, priority, resolve, reject };
-        const at = waiting.findIndex((w) => w.priority < priority);
-        if (at === -1) waiting.push(entry);
-        else waiting.splice(at, 0, entry);
-      });
-      results.set(url, result);
+    request(url, priority, owner) {
+      const done = loaded.get(url);
+      if (done !== undefined) {
+        keep(url, done);
+        return Promise.resolve(done);
+      }
+      const known = pending.get(url);
+      if (known) {
+        known.owners.add(owner);
+        const at = waiting.indexOf(known);
+        if (at !== -1 && priority > known.priority) {
+          waiting.splice(at, 1);
+          known.priority = priority;
+          enqueue(known);
+        }
+        return known.promise;
+      }
+      let resolve!: (value: T | null) => void;
+      const promise = new Promise<T | null>((r) => (resolve = r));
+      const entry = {
+        url,
+        priority,
+        owners: new Set([owner]),
+        promise,
+        resolve,
+      };
+      pending.set(url, entry);
+      enqueue(entry);
       pump();
-      return result;
+      return promise;
+    },
+
+    cancel(owner) {
+      for (let i = waiting.length - 1; i >= 0; i--) {
+        const entry = waiting[i]!;
+        if (!entry.owners.delete(owner) || entry.owners.size > 0) continue;
+        waiting.splice(i, 1);
+        pending.delete(entry.url);
+        entry.resolve(null);
+      }
+      if (waiting.length === 0 && timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
     },
   };
 }

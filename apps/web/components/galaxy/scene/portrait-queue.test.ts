@@ -12,6 +12,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const map = {};
+
 const urls = (count: number) =>
   Array.from({ length: count }, (_, i) => `https://api.example/images/${i}`);
 
@@ -35,7 +37,7 @@ describe("portrait queue", () => {
       return url;
     }, MAP_PORTRAIT_LIMITS);
 
-    const all = Promise.all(urls(600).map((url) => queue.request(url, 1)));
+    const all = Promise.all(urls(600).map((url) => queue.request(url, 1, map)));
     await vi.advanceTimersByTimeAsync(60_000);
 
     expect(await all).toEqual(urls(600));
@@ -69,7 +71,9 @@ describe("portrait queue", () => {
 
     let finished = 0;
     const all = Promise.all(
-      urls(20).map((url) => queue.request(url, 1).finally(() => finished++)),
+      urls(20).map((url) =>
+        queue.request(url, 1, map).finally(() => finished++),
+      ),
     );
     while (finished < 20) {
       await vi.advanceTimersByTimeAsync(10);
@@ -90,10 +94,10 @@ describe("portrait queue", () => {
       { concurrency: 1, windows: [] },
     );
 
-    void queue.request("first-asked", 1);
-    void queue.request("small", 2);
-    void queue.request("large", 9);
-    void queue.request("medium", 5);
+    void queue.request("first-asked", 1, map);
+    void queue.request("small", 2, map);
+    void queue.request("large", 9, map);
+    void queue.request("medium", 5, map);
     await vi.advanceTimersByTimeAsync(0);
 
     expect(order).toEqual(["first-asked", "large", "medium", "small"]);
@@ -104,8 +108,8 @@ describe("portrait queue", () => {
     const queue = createPortraitQueue(load, MAP_PORTRAIT_LIMITS);
 
     const [a, b] = await Promise.all([
-      queue.request("https://api.example/images/1", 1),
-      queue.request("https://api.example/images/1", 3),
+      queue.request("https://api.example/images/1", 1, map),
+      queue.request("https://api.example/images/1", 3, map),
     ]);
 
     expect([a, b]).toEqual([
@@ -113,5 +117,73 @@ describe("portrait queue", () => {
       "https://api.example/images/1",
     ]);
     expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("tries a failed portrait again when it is asked for again", async () => {
+    const load = vi
+      .fn<(url: string) => Promise<string | null>>()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce("portrait");
+    const queue = createPortraitQueue(load, MAP_PORTRAIT_LIMITS);
+
+    const first = await queue.request("https://api.example/images/1", 1, map);
+    const second = await queue.request("https://api.example/images/1", 1, map);
+
+    expect([first, second]).toEqual([null, "portrait"]);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts none of a closed map's waiting portraits, and leaves no timer behind", async () => {
+    const started: string[] = [];
+    const queue = createPortraitQueue(
+      async (url) => {
+        started.push(url);
+        return url;
+      },
+      { concurrency: 6, windows: [{ ms: 1000, max: 2 }] },
+    );
+    const closedMap = {};
+
+    const answers = Promise.all(
+      urls(5).map((url) => queue.request(url, 1, closedMap)),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    queue.cancel(closedMap);
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(started).toEqual(urls(2));
+    expect(await answers).toEqual([...urls(2), null, null, null]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps loading a portrait that another open map still wants", async () => {
+    const queue = createPortraitQueue(async (url) => url, {
+      concurrency: 1,
+      windows: [{ ms: 1000, max: 1 }],
+    });
+    const closedMap = {};
+    const openMap = {};
+    const url = "https://api.example/images/shared";
+
+    void queue.request("https://api.example/images/first", 1, closedMap);
+    const closed = queue.request(url, 1, closedMap);
+    const open = queue.request(url, 1, openMap);
+    queue.cancel(closedMap);
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect([await closed, await open]).toEqual([url, url]);
+  });
+
+  it("keeps only the most recently used portraits, loading an older one again", async () => {
+    const load = vi.fn(async (url: string) => url);
+    const queue = createPortraitQueue(load, { concurrency: 6, windows: [] }, 3);
+    const [a, b, c, d] = urls(4) as [string, string, string, string];
+
+    for (const url of [a, b, c, a, d]) await queue.request(url, 1, map);
+    load.mockClear();
+    for (const url of [a, c, d, b]) await queue.request(url, 1, map);
+
+    // a was used again before d arrived, so b, the oldest, made way.
+    expect(load.mock.calls).toEqual([[b]]);
   });
 });
