@@ -1,0 +1,287 @@
+import { INestApplication } from "@nestjs/common";
+import { TestingModule } from "@nestjs/testing";
+import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
+import {
+  createTestApp,
+  createAuthenticatedUser,
+  cleanDatabase,
+} from "../test/helpers";
+import { TestMcpClient } from "../test/mcp-client";
+import { PrismaService } from "../prisma/prisma.service";
+import { ProjectsService } from "../projects/projects.service";
+import { ApiKeysService } from "../api-keys/api-keys.service";
+
+// A 3 x 2 pixel PNG.
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAFElEQVR4nGM8ISfHAAZMEIqBgQEAEy4BCM4gtFgAAAAASUVORK5CYII=",
+  "base64",
+);
+
+/**
+ * The maps tools: creating maps and pinning locations through the maps write
+ * tool, removing them through delete, and reading where characters are at a
+ * time with get_map, in a custom-calendar world.
+ */
+describe("MCP maps tools (integration)", () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let module: TestingModule;
+  let rw: TestMcpClient;
+  let imageId: string;
+
+  beforeAll(async () => {
+    ({ app, prisma, module } = await createTestApp());
+  });
+
+  beforeEach(async () => {
+    await cleanDatabase(prisma);
+    const { user } = await createAuthenticatedUser(prisma, module, {
+      email: "mcp-maps@example.com",
+    });
+    const projects = module.get(ProjectsService);
+    const project = await projects.create(user.id, { name: "Mapped World" });
+    await projects.saveTimelineConfig(project.slug, user.id, {
+      timelineMode: "custom",
+    });
+    const key = await module.get(ApiKeysService).create(project.id, user.id, {
+      name: "rw",
+      permissions: "READ_WRITE",
+    });
+    rw = new TestMcpClient(app, `/v1/mcp/${project.slug}`, key.key);
+    imageId = (
+      await call<{ id: string }>("upload_image", {
+        data: PNG.toString("base64"),
+      })
+    ).id;
+    await call("entities", {
+      create: [
+        { type: "LOCATION", name: "Tatooine" },
+        { type: "LOCATION", name: "Death Star" },
+        { type: "LOCATION", name: "Dagobah" },
+        { type: "CHARACTER", name: "Obi-Wan" },
+      ],
+    });
+  });
+
+  afterAll(async () => {
+    await cleanDatabase(prisma);
+    await app.close();
+  });
+
+  async function call<T>(name: string, args: object): Promise<T> {
+    const res = await rw.call<T>(name, args);
+    expect(res.ok, res.text).toBe(true);
+    return res.data;
+  }
+
+  async function createGalaxyMap() {
+    await call("maps", {
+      create: [{ name: "The Galaxy", imageId }],
+      place_pins: [
+        {
+          mapSlug: "the-galaxy",
+          pins: [
+            { locationSlug: "tatooine", x: 0.2, y: 0.8 },
+            { locationSlug: "death-star", x: 0.5, y: 0.5 },
+          ],
+        },
+      ],
+    });
+  }
+
+  it("creates a map and pins locations in one history entry", async () => {
+    const result = await call<{
+      historyEntryId: string;
+      results: { create: { slug: string }[]; place_pins: unknown[][] };
+    }>("maps", {
+      create: [{ name: "The Galaxy", imageId }],
+      place_pins: [
+        {
+          mapSlug: "the-galaxy",
+          pins: [{ locationSlug: "tatooine", x: 0.2, y: 0.8 }],
+        },
+      ],
+    });
+
+    expect(result.results.create[0]!.slug).toBe("the-galaxy");
+    expect(result.results.place_pins[0]).toEqual([
+      {
+        entityId: expect.any(String),
+        name: "Tatooine",
+        slug: "tatooine",
+        x: 0.2,
+        y: 0.8,
+        maps: [],
+      },
+    ]);
+
+    await call("undo_change", { entryId: result.historyEntryId });
+
+    expect(await prisma.map.count()).toBe(0);
+  });
+
+  it("reads where a character is at a time, and keeps them where they died", async () => {
+    await createGalaxyMap();
+    const events = await call<{
+      results: { create_events: { id: string }[] };
+    }>("timeline", {
+      create_events: [
+        {
+          name: "Exile",
+          date: "19 BBY",
+          dateValue: -19,
+          locationSlug: "tatooine",
+          entitySlugs: ["obi-wan"],
+        },
+        {
+          name: "Duel on the Death Star",
+          date: "0",
+          dateValue: 0,
+          locationSlug: "death-star",
+          entitySlugs: ["obi-wan"],
+        },
+        {
+          name: "Vision on Dagobah",
+          date: "3",
+          dateValue: 3,
+          locationSlug: "dagobah",
+          entitySlugs: ["obi-wan"],
+        },
+      ],
+    });
+    const [, duel] = events.results.create_events;
+    await call("entities", {
+      update: [
+        {
+          entitySlug: "obi-wan",
+          statuses: [{ status: "Deceased", eventId: duel!.id }],
+        },
+      ],
+    });
+
+    const read = await call<Record<string, unknown>>("get_map", {
+      mapSlug: "the-galaxy",
+      at: 5,
+      within: 2,
+      entitySlug: "obi-wan",
+    });
+
+    expect(read.at).toEqual({
+      position: 5,
+      positions: [
+        {
+          entity: "Obi-Wan",
+          entitySlug: "obi-wan",
+          location: "Death Star",
+          locationSlug: "death-star",
+          onThisMap: true,
+          since: 0,
+          because: {
+            kind: "event",
+            id: duel!.id,
+            name: "Duel on the Death Star",
+          },
+          dead: true,
+        },
+      ],
+      events: [
+        {
+          id: events.results.create_events[2]!.id,
+          name: "Vision on Dagobah",
+          start: 3,
+          end: 3,
+          location: "Dagobah",
+          locationSlug: "dagobah",
+          onThisMap: false,
+        },
+      ],
+      scenes: [],
+    });
+    expect(read.travel).toEqual({
+      entity: "Obi-Wan",
+      path: [
+        {
+          at: -19,
+          location: "Tatooine",
+          locationSlug: "tatooine",
+          onThisMap: true,
+          because: {
+            kind: "event",
+            id: events.results.create_events[0]!.id,
+            name: "Exile",
+          },
+        },
+        {
+          at: 0,
+          location: "Death Star",
+          locationSlug: "death-star",
+          onThisMap: true,
+          because: {
+            kind: "event",
+            id: duel!.id,
+            name: "Duel on the Death Star",
+          },
+        },
+      ],
+    });
+  });
+
+  it("removes a pin and a map with the delete tool", async () => {
+    await createGalaxyMap();
+
+    await call("delete", {
+      items: [
+        { kind: "map_pin", slug: "the-galaxy", locationSlug: "tatooine" },
+      ],
+    });
+    expect(
+      (
+        await prisma.mapPlacement.findMany({
+          select: { entity: { select: { slug: true } } },
+        })
+      ).map((p) => p.entity.slug),
+    ).toEqual(["death-star"]);
+
+    const deleted = await call<{ historyEntryId: string }>("delete", {
+      items: [{ kind: "map", slug: "the-galaxy" }],
+    });
+    expect(await prisma.map.count()).toBe(0);
+
+    await call("undo_change", { entryId: deleted.historyEntryId });
+    expect(await prisma.mapPlacement.count()).toBe(1);
+  });
+
+  it("lists maps with the place each shows and its pin count", async () => {
+    await createGalaxyMap();
+    await call("maps", {
+      create: [{ name: "Mos Eisley", imageId, locationSlug: "tatooine" }],
+    });
+
+    expect(await call("list_maps", {})).toEqual([
+      {
+        id: expect.any(String),
+        slug: "mos-eisley",
+        name: "Mos Eisley",
+        imageId,
+        width: 3,
+        height: 2,
+        location: {
+          id: expect.any(String),
+          name: "Tatooine",
+          slug: "tatooine",
+        },
+        pinCount: 0,
+      },
+      {
+        id: expect.any(String),
+        slug: "the-galaxy",
+        name: "The Galaxy",
+        imageId,
+        width: 3,
+        height: 2,
+        // MCP results leave out empty fields.
+        pinCount: 2,
+      },
+    ]);
+  });
+});

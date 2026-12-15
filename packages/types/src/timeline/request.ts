@@ -10,6 +10,8 @@ export interface CreateTimelineEventRequest {
   periodEnd?: string;
   significance?: Significance;
   entitySlugs?: string[];
+  /** Slug of the location entity where the event is set. */
+  locationSlug?: string;
   tags?: string[];
 }
 
@@ -22,6 +24,8 @@ export interface UpdateTimelineEventRequest {
   periodEnd?: string;
   significance?: Significance;
   entitySlugs?: string[];
+  /** Slug of the location entity where the event is set; null clears it. */
+  locationSlug?: string | null;
   tags?: string[];
 }
 

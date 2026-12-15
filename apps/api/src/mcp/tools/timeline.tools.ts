@@ -81,6 +81,12 @@ const eventFields = {
     .max(100)
     .optional()
     .describe("Entities involved in the event"),
+  locationSlug: slugArg("location")
+    .nullable()
+    .optional()
+    .describe(
+      "Slug of the location entity where the event is set; null clears it. Maps place the event there, and the entities involved are at that location from the event's start.",
+    ),
 };
 
 const TIMELINE_MODES = ["standard", "custom"] as const;

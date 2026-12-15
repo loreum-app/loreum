@@ -83,4 +83,12 @@ export class CreateTimelineEventDto implements CreateTimelineEventRequest {
   @IsArray()
   @IsString({ each: true })
   entitySlugs?: string[];
+
+  @ApiPropertyOptional({
+    example: "helms-deep",
+    description: "Slug of the location entity where the event is set",
+  })
+  @IsOptional()
+  @IsString()
+  locationSlug?: string;
 }

@@ -16,12 +16,16 @@ export interface TimelineEvent {
   periodEnd: string | null;
   significance: Significance;
   eraId?: string | null;
+  /** The location entity where the event is set. */
+  locationId?: string | null;
   createdAt: string;
   // Populated when included
   era?: Pick<
     Era,
     "id" | "name" | "slug" | "color" | "startDate" | "endDate"
   > | null;
+  /** Where the event is set; populated when included. */
+  location?: { id: string; name: string; slug: string } | null;
   entities: TimelineEventEntityLink[];
   /**
    * Status changes that take effect at this event, by entity name. The

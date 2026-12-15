@@ -83,6 +83,13 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
   "POST projects/:projectSlug/storyboard/scenes": "story.create_scenes",
   "PATCH projects/:projectSlug/storyboard/scenes/:id": "story.update_scenes",
   "DELETE projects/:projectSlug/storyboard/scenes/:id": "delete.scene",
+  "POST projects/:projectSlug/maps": "maps.create",
+  "PATCH projects/:projectSlug/maps/:mapSlug": "maps.update",
+  "DELETE projects/:projectSlug/maps/:mapSlug": "delete.map",
+  "PUT projects/:projectSlug/maps/:mapSlug/pins/:locationSlug":
+    "maps.place_pins",
+  "DELETE projects/:projectSlug/maps/:mapSlug/pins/:locationSlug":
+    "delete.map_pin",
   "PUT projects/:projectSlug/style-guide": "world.style_guide",
   "POST projects/:projectSlug/tags": "tags.create",
   "PATCH projects/:projectSlug/tags/:name": "tags.update",

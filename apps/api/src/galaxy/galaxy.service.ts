@@ -77,11 +77,12 @@ function clampedRange(
 }
 
 /**
- * The owner's opening range for the map, ending no later than the wiki's
- * cutoff so the public slider doesn't show how far the story runs. A range
- * that starts after the cutoff is left out.
+ * The owner's opening range for the time sliders of the relationship map and
+ * of maps, ending no later than the wiki's cutoff so the public slider
+ * doesn't show how far the story runs. A range that starts after the cutoff
+ * is left out.
  */
-function mapRangeUpTo(
+export function mapRangeUpTo(
   range: { start: number; end: number } | null,
   cutoff: number | null,
 ): { start: number; end: number } | null {

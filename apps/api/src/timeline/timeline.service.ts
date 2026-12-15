@@ -11,7 +11,10 @@ import {
   LedgerWriter,
 } from "../audit/audit-ledger.service";
 import { RecordSnapshot, Tx } from "../audit/record-snapshot";
-import { resolveEntitySlugs } from "../common/utils/resolve-slugs";
+import {
+  resolveEntitySlug,
+  resolveEntitySlugs,
+} from "../common/utils/resolve-slugs";
 import { AuditContext } from "../audit/audit.types";
 import { CreateTimelineEventDto } from "./dto/create-timeline-event.dto";
 import { UpdateTimelineEventDto } from "./dto/update-timeline-event.dto";
@@ -60,6 +63,7 @@ export const timelineEventInclude = {
       endDate: true,
     },
   },
+  location: { select: { id: true, name: true, slug: true } },
   statusChanges: {
     orderBy: [{ entity: { name: "asc" } }, { position: "asc" }],
     select: {
@@ -78,6 +82,15 @@ export const timelineEventInclude = {
  */
 function roundOptionalValue<T extends number | null | undefined>(value: T): T {
   return (typeof value === "number" ? roundCustomValue(value) : value) as T;
+}
+
+/** The id of the location entity an event is set at. */
+function resolveLocationSlug(
+  db: Tx,
+  projectId: string,
+  slug: string,
+): Promise<string> {
+  return resolveEntitySlug(db, projectId, slug, "locationSlug", "LOCATION");
 }
 
 /**
@@ -110,6 +123,9 @@ export class TimelineService {
       const eraId = dto.eraSlug
         ? await this.resolveEraSlug(tx, projectId, dto.eraSlug)
         : undefined;
+      const locationId = dto.locationSlug
+        ? await resolveLocationSlug(tx, projectId, dto.locationSlug)
+        : undefined;
       const era = await this.lockEra(tx, ledger, projectId, eraId ?? null);
       // Without a sortOrder the event follows every existing one among the
       // events that share its date.
@@ -136,6 +152,7 @@ export class TimelineService {
           periodEnd: dto.periodEnd,
           significance: dto.significance ?? "moderate",
           eraId,
+          locationId,
           entities: {
             create: entityIds.map((entityId) => ({ entityId })),
           },
@@ -260,6 +277,12 @@ export class TimelineService {
       if (dto.endDate !== undefined) data.endDate = dto.endDate;
       if (dto.endDateValue !== undefined)
         data.endDateValue = roundOptionalValue(dto.endDateValue);
+      if (dto.locationSlug !== undefined) {
+        data.locationId =
+          dto.locationSlug === null
+            ? null
+            : await resolveLocationSlug(tx, projectId, dto.locationSlug);
+      }
 
       // Only a change to where the event sits, or to which era it is in, can
       // move it out of its era; other edits leave the era alone even when

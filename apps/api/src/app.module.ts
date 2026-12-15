@@ -31,6 +31,7 @@ import { AuditModule } from "./audit/audit.module";
 import { ReferencesModule } from "./references/references.module";
 import { ImagesModule } from "./images/images.module";
 import { GalaxyModule } from "./galaxy/galaxy.module";
+import { MapsModule } from "./maps/maps.module";
 import { WikiRevalidationModule } from "./wiki-revalidation/wiki-revalidation.module";
 import { AppController } from "./app.controller";
 
@@ -74,6 +75,7 @@ import { AppController } from "./app.controller";
     McpModule,
     AuditModule,
     GalaxyModule,
+    MapsModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_GUARD, useClass: AppThrottlerGuard }],

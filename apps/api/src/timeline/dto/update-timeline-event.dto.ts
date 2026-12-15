@@ -1,4 +1,5 @@
 import {
+  ValidateIf,
   IsString,
   IsOptional,
   IsInt,
@@ -72,4 +73,14 @@ export class UpdateTimelineEventDto implements UpdateTimelineEventRequest {
   @IsArray()
   @IsString({ each: true })
   entitySlugs?: string[];
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description:
+      "Slug of the location entity where the event is set; null clears it",
+  })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  locationSlug?: string | null;
 }

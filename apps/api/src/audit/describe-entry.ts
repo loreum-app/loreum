@@ -257,6 +257,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     periodEnd: short("Period end"),
     significance: short("Significance", SIGNIFICANCE),
     era: ref("Era", "era"),
+    location: ref("Location", "location"),
     description: long("Description"),
     entities: list("Entities", "entity", "entities"),
     sortOrder: position,
@@ -323,6 +324,21 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     fieldSchema: { type: "fieldSchema" },
   },
   Tag: { name: short("Name"), color: short("Color") },
+  Map: {
+    name: short("Name"),
+    location: ref("Shows", "location"),
+    imageId: {
+      type: "other",
+      label: "Image",
+      summary: "Changed the map image",
+    },
+    pins: list("Pins", "pin", "pins"),
+    // Copied from the image; the image change already reports them.
+    width: hidden,
+    height: hidden,
+    imageUrl: hidden,
+    gridSize: hidden,
+  },
   StyleGuide: {
     pov: short("Point of view", POV),
     tense: short("Tense", TENSE),
@@ -386,6 +402,7 @@ const MODEL_NOUN: Record<string, string> = {
   Scene: "scene",
   ItemType: "entity type",
   Tag: "tag",
+  Map: "map",
   StyleGuide: "style guide",
   Project: "project",
   WorkOutline: "work",

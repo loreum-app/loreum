@@ -35,6 +35,7 @@ export type LedgerModel =
   | "StyleGuide"
   | "EntityFieldSchema"
   | "BuiltInTypeAppearance"
+  | "Map"
   | "Project"
   | OutlineModel;
 
@@ -66,6 +67,7 @@ export type Table =
   | "tag"
   | "itemType"
   | "map"
+  | "mapPlacement"
   | "era"
   | "entity"
   | "character"
@@ -143,6 +145,8 @@ const INSERT_ORDER: Table[] = [
   "location",
   "organization",
   "item",
+  "map",
+  "mapPlacement",
   "relationship",
   "entityTag",
   "entityImage",
@@ -174,6 +178,7 @@ const TABLE_KEY: Record<Table, string[]> = {
   tag: ["id"],
   itemType: ["id"],
   map: ["id"],
+  mapPlacement: ["mapId", "entityId"],
   era: ["id"],
   entity: ["id"],
   character: ["entityId"],
@@ -239,7 +244,20 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
     ["entityId", "entity", "id"],
     ["imageId", "image", "id"],
   ],
-  timelineEvent: [["eraId", "era", "id"]],
+  // Map images, like gallery images, are not part of any snapshot (see
+  // entityImage).
+  map: [
+    ["imageId", "image", "id"],
+    ["locationId", "entity", "id"],
+  ],
+  mapPlacement: [
+    ["mapId", "map", "id"],
+    ["entityId", "entity", "id"],
+  ],
+  timelineEvent: [
+    ["eraId", "era", "id"],
+    ["locationId", "entity", "id"],
+  ],
   timelineEventEntity: [
     ["timelineEventId", "timelineEvent", "id"],
     ["entityId", "entity", "id"],
@@ -314,6 +332,7 @@ const NOUN: Record<Table, [string, string]> = {
   tag: ["tag", "tags"],
   itemType: ["entity type", "entity types"],
   map: ["map", "maps"],
+  mapPlacement: ["map pin", "map pins"],
   era: ["era", "eras"],
   entity: ["entity", "entities"],
   character: ["character", "characters"],
@@ -361,6 +380,7 @@ const MAIN_TABLE: Record<LedgerModel, Table> = {
   StyleGuide: "styleGuide",
   EntityFieldSchema: "entityFieldSchema",
   BuiltInTypeAppearance: "builtInTypeAppearance",
+  Map: "map",
   Project: "project",
   WorkOutline: "work",
   PlotlineOutline: "plotline",
@@ -417,6 +437,8 @@ function ownedSets(
         sceneSetting: { sceneId: targetId },
         sceneArc: { sceneId: targetId },
       };
+    case "Map":
+      return { mapPlacement: { mapId: targetId } };
     default:
       return {};
   }
@@ -593,6 +615,10 @@ async function captureOwnRows(
       return single("itemType", { id });
     case "Tag":
       return single("tag", { id });
+    case "Map":
+      return single("map", { id }, async () => ({
+        mapPlacement: await rowsWhere(tx, "mapPlacement", { mapId: id }),
+      }));
     case "StyleGuide":
       return single("styleGuide", { projectId: id });
     case "EntityFieldSchema":
@@ -772,6 +798,7 @@ async function captureDependents(
         }),
         sceneCharacter: await rowsWhere(tx, "sceneCharacter", { entityId: id }),
         sceneSetting: await rowsWhere(tx, "sceneSetting", { entityId: id }),
+        mapPlacement: await rowsWhere(tx, "mapPlacement", { entityId: id }),
         // The entity's old addresses go with it, and an undone delete
         // brings them back (see restorableFormerSlugs).
         entityFormerSlug: await rowsWhere(tx, "entityFormerSlug", {
@@ -783,6 +810,8 @@ async function captureDependents(
         pointers: [
           ...(await pointersTo(tx, "scene", "locationId", id)),
           ...(await pointersTo(tx, "plotPoint", "locationId", id)),
+          ...(await pointersTo(tx, "timelineEvent", "locationId", id)),
+          ...(await pointersTo(tx, "map", "locationId", id)),
           ...(type === "ORGANIZATION"
             ? await pointersTo(tx, "organization", "parentOrgId", id)
             : []),
@@ -1068,6 +1097,8 @@ function setView(
       return ["other locations", labelOf(snapshot, row.entityId)];
     case "sceneArc":
       return ["other plotlines", labelOf(snapshot, row.plotlineId)];
+    case "mapPlacement":
+      return ["pins", pinEntryView(snapshot, row)];
     case "sceneCharacter":
       return [
         "characters",
@@ -1097,6 +1128,16 @@ function galleryEntryView(row: Row): string {
     cropX === 50 && cropY === 50 ? "" : ` (crop ${cropX}%, ${cropY}%)`;
   const profile = row.isProfile ? " (profile)" : "";
   return `${Number(row.position) + 1}. ${name}${caption}${crop}${profile}`;
+}
+
+/**
+ * One pin for the history view, e.g. `Coruscant at 41%, 63%`: the location
+ * and where it is on the image, so a moved pin shows as a change.
+ */
+function pinEntryView(snapshot: RecordSnapshot, row: Row): string {
+  if (row.x === undefined) return "";
+  const percent = (value: unknown) => `${Math.round(Number(value) * 100)}%`;
+  return `${labelOf(snapshot, row.entityId)} at ${percent(row.x)}, ${percent(row.y)}`;
 }
 
 /**

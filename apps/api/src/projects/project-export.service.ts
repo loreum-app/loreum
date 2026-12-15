@@ -234,12 +234,13 @@ const SECTIONS: Section[] = [
   },
   {
     key: "maps",
-    incremental: false,
+    incremental: true,
     read: (tx, projectId, where) =>
       tx.map.findMany({
         where: { projectId, ...where },
         orderBy: byId,
         take: ROW_BATCH,
+        include: { placements: AS_STORED },
       }),
   },
 ];
@@ -262,6 +263,7 @@ const SECTION_OF: Record<LedgerModel, string | null> = {
   Chapter: "chapters",
   Scene: "scenes",
   Tag: "tags",
+  Map: "maps",
   ItemType: null,
   StyleGuide: null,
   EntityFieldSchema: null,
@@ -311,7 +313,8 @@ const ROW_HOLDER: Record<Table, { section: string; column: string } | null> = {
   entityFieldSchema: null,
   builtInTypeAppearance: null,
   itemType: null,
-  map: null,
+  map: { section: "maps", column: "id" },
+  mapPlacement: { section: "maps", column: "mapId" },
   image: null,
 };
 
