@@ -412,13 +412,16 @@ export class AuthService {
    * Checks a session token and returns its user, with `newToken` when the
    * browser should store a different token.
    *
-   * session.lastTokenIat is when the session's newest token was issued. A
-   * token older than that is superseded. For a short grace period after the
-   * rotation that superseded it, it is answered with the newest token, so
-   * requests that were in flight during the rotation, and a browser whose
-   * rotation response never arrived, carry on with the newest one. After
-   * the grace period it means a copy of the cookie outlived the rotation,
-   * and the session is ended for everyone.
+   * session.lastTokenIat is when the session's newest token was issued, and
+   * previousTokenIat when the token the last rotation replaced was. A token
+   * older than the newest is superseded. The one the last rotation replaced
+   * is answered with the newest token for a short grace period, so requests
+   * that were in flight during the rotation, and a browser whose rotation
+   * response never arrived, carry on with the newest one. Any other
+   * superseded token, or that one after the grace period, means a copy of
+   * the cookie outlived a rotation, and the session is ended for everyone:
+   * a token stolen earlier must not be upgraded by waiting for the next
+   * rotation.
    *
    * An aged newest token is rotated. Parallel requests can all find it aged,
    * so the rotation is a compare-and-swap on lastTokenIat: only the request
@@ -454,7 +457,10 @@ export class AuthService {
     let newToken: string | undefined;
 
     if (newestIat !== null && tokenIat !== undefined && tokenIat < newestIat) {
-      if (nowSeconds - newestIat > TOKEN_REUSE_GRACE_SECONDS) {
+      const justReplaced =
+        tokenIat === session.previousTokenIat &&
+        nowSeconds - newestIat <= TOKEN_REUSE_GRACE_SECONDS;
+      if (!justReplaced) {
         await this.prisma.session.update({
           where: { id: session.id },
           data: { isValid: false },
@@ -474,7 +480,10 @@ export class AuthService {
       const rotated = this.signSessionToken(session.user, session);
       const { count } = await this.prisma.session.updateMany({
         where: { id: session.id, isValid: true, lastTokenIat: newestIat },
-        data: { lastTokenIat: this.issuedAt(rotated) },
+        data: {
+          lastTokenIat: this.issuedAt(rotated),
+          previousTokenIat: tokenIat,
+        },
       });
       if (count === 1) newToken = rotated;
     } else if (
