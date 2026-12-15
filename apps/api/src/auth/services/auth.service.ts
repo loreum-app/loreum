@@ -23,6 +23,12 @@ import {
 import { isOAuthProvider } from "../oauth/providers";
 import { generateUniqueUsername } from "../../common/utils/slug";
 
+/**
+ * How long after a rotation the token it replaced still works, in seconds:
+ * enough for requests that were in flight in other tabs.
+ */
+const TOKEN_REUSE_GRACE_SECONDS = 60;
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -61,6 +67,12 @@ export class AuthService {
       roles: user.roles,
       sessionId: session.id,
       tokenFamily: session.tokenFamily,
+    });
+    // The new token is the session's newest: a reused session's earlier
+    // tokens now count as superseded (see validateAndRefreshToken).
+    await this.prisma.session.update({
+      where: { id: session.id },
+      data: { lastTokenIat: this.issuedAt(token) },
     });
 
     return {
@@ -404,34 +416,38 @@ export class AuthService {
       throw new UnauthorizedException("Session expired");
     }
 
-    // Token reuse detection
+    // Reuse detection. session.lastTokenIat is when the session's newest
+    // token was issued. An older token is accepted only for a short grace
+    // period after that, for requests that were already in flight when
+    // another tab's request rotated the token. Later, it means a copy of the
+    // cookie outlived the rotation, so the session is ended for everyone.
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const superseded =
+      session.lastTokenIat !== null &&
+      payload.iat !== undefined &&
+      payload.iat < session.lastTokenIat;
     if (
-      session.lastTokenIat &&
-      payload.iat &&
-      payload.iat < session.lastTokenIat
+      superseded &&
+      nowSeconds - session.lastTokenIat! > TOKEN_REUSE_GRACE_SECONDS
     ) {
-      if (payload.tokenFamily !== session.tokenFamily) {
-        // Different token family = stolen token replay
-        await this.prisma.session.update({
-          where: { id: session.id },
-          data: { isValid: false },
-        });
-        throw new UnauthorizedException(
-          "Session invalidated due to token reuse",
-        );
-      }
-      // Same family = race condition from multiple tabs, allow it
+      await this.prisma.session.update({
+        where: { id: session.id },
+        data: { isValid: false },
+      });
+      this.logger.warn(
+        `Session ${session.id} ended: a superseded token was used`,
+      );
+      throw new UnauthorizedException("Session invalidated due to token reuse");
     }
 
-    // Check if token needs rotation
-    const tokenAgeMinutes = payload.iat
-      ? (Math.floor(Date.now() / 1000) - payload.iat) / 60
-      : 0;
+    // Rotate an aged token, unless it is a superseded one in its grace
+    // period: the browser already has the newer cookie.
+    const tokenAgeMinutes = payload.iat ? (nowSeconds - payload.iat) / 60 : 0;
 
     let newToken: string | undefined;
     let newIat: number | undefined;
 
-    if (tokenAgeMinutes > this.config.jwt.rotationMinutes) {
+    if (!superseded && tokenAgeMinutes > this.config.jwt.rotationMinutes) {
       newToken = this.generateJwt({
         sub: session.user.id,
         email: session.user.email,
@@ -439,8 +455,7 @@ export class AuthService {
         sessionId: session.id,
         tokenFamily: session.tokenFamily,
       });
-      const decoded = this.jwtService.decode(newToken) as JwtPayload;
-      newIat = decoded.iat;
+      newIat = this.issuedAt(newToken);
     }
 
     // Rolling session expiry + update last active
@@ -452,7 +467,10 @@ export class AuthService {
         where: { id: session.id },
         data: {
           lastActiveAt: new Date(),
-          lastTokenIat: newIat ?? payload.iat,
+          // Only ever moves forward; a session from before reuse detection
+          // starts tracking with the token it presents.
+          lastTokenIat:
+            newIat ?? Math.max(session.lastTokenIat ?? 0, payload.iat ?? 0),
           expiresAt: newExpiry,
           ...(ipAddress && { ipAddress }),
           ...(userAgent && { userAgent }),
@@ -558,5 +576,11 @@ export class AuthService {
 
   generateJwt(payload: Omit<JwtPayload, "iat" | "exp">): string {
     return this.jwtService.sign(payload);
+  }
+
+  private issuedAt(token: string): number {
+    const { iat } = this.jwtService.decode<JwtPayload>(token);
+    if (iat === undefined) throw new Error("Signed token has no iat");
+    return iat;
   }
 }

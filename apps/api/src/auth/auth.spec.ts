@@ -1,7 +1,17 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+  beforeEach,
+  afterEach,
+  vi,
+} from "vitest";
 import request from "supertest";
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
+import { JwtService } from "@nestjs/jwt";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   createTestApp,
@@ -170,6 +180,144 @@ describe("Auth (integration)", () => {
         where: { id: auth.session.id },
       });
       expect(session?.isValid).toBe(false);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Token rotation and reuse detection
+  // -------------------------------------------------------------------------
+
+  describe("token rotation and reuse", () => {
+    const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+    /**
+     * A signed-in user whose session's newest token was issued at
+     * `newestIat`, and a token for that session issued at `tokenIat`.
+     */
+    async function sessionWithToken(newestIat: number, tokenIat: number) {
+      const auth = await createAuthenticatedUser(prisma, module);
+      await prisma.session.update({
+        where: { id: auth.session.id },
+        data: { lastTokenIat: newestIat },
+      });
+      return { auth, cookie: cookieFor(auth, tokenIat) };
+    }
+
+    function cookieFor(
+      auth: Awaited<ReturnType<typeof createAuthenticatedUser>>,
+      iat: number,
+    ): string {
+      const token = module.get(JwtService).sign({
+        sub: auth.user.id,
+        email: auth.user.email,
+        roles: auth.user.roles,
+        sessionId: auth.session.id,
+        tokenFamily: auth.session.tokenFamily,
+        iat,
+      });
+      return `auth_token=${token}`;
+    }
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("accepts the session's newest token", async () => {
+      const iat = nowSeconds() - 10;
+      const { cookie } = await sessionWithToken(iat, iat);
+
+      await request(app.getHttpServer())
+        .get("/v1/auth/me")
+        .set("Cookie", cookie)
+        .expect(200);
+    });
+
+    it("accepts a replaced token within the grace period after rotation, without rotating it again", async () => {
+      const { auth, cookie } = await sessionWithToken(
+        nowSeconds() - 30,
+        nowSeconds() - 3 * 60 * 60,
+      );
+
+      const res = await request(app.getHttpServer())
+        .get("/v1/auth/me")
+        .set("Cookie", cookie)
+        .expect(200);
+
+      expect(String(res.headers["set-cookie"] ?? "")).not.toContain(
+        "auth_token=",
+      );
+      const session = await prisma.session.findUniqueOrThrow({
+        where: { id: auth.session.id },
+      });
+      expect(session.isValid).toBe(true);
+    });
+
+    it("ends the session when a replaced token is used after the grace period", async () => {
+      const newestIat = nowSeconds() - 120;
+      const { auth, cookie } = await sessionWithToken(
+        newestIat,
+        nowSeconds() - 3 * 60 * 60,
+      );
+
+      await request(app.getHttpServer())
+        .get("/v1/auth/me")
+        .set("Cookie", cookie)
+        .expect(401);
+
+      const session = await prisma.session.findUniqueOrThrow({
+        where: { id: auth.session.id },
+      });
+      expect(session.isValid).toBe(false);
+      // The holder of the newest token is signed out too.
+      await request(app.getHttpServer())
+        .get("/v1/auth/me")
+        .set("Cookie", cookieFor(auth, newestIat))
+        .expect(401);
+    });
+
+    it("rotates an aged token, and the replaced token stops working once the grace period ends", async () => {
+      const oldIat = nowSeconds() - 3 * 60 * 60;
+      const { auth, cookie } = await sessionWithToken(oldIat, oldIat);
+
+      const rotated = await request(app.getHttpServer())
+        .get("/v1/auth/me")
+        .set("Cookie", cookie)
+        .expect(200);
+      const newCookie = (rotated.headers["set-cookie"] as unknown as string[])
+        .find((line) => line.startsWith("auth_token="))!
+        .split(";")[0]!;
+
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(Date.now() + 2 * 60 * 1000);
+
+      await request(app.getHttpServer())
+        .get("/v1/auth/me")
+        .set("Cookie", newCookie)
+        .expect(200);
+      await request(app.getHttpServer())
+        .get("/v1/auth/me")
+        .set("Cookie", cookie)
+        .expect(401);
+      const session = await prisma.session.findUniqueOrThrow({
+        where: { id: auth.session.id },
+      });
+      expect(session.isValid).toBe(false);
+    });
+
+    it("rejects a token whose session has expired", async () => {
+      const iat = nowSeconds() - 10;
+      const { auth, cookie } = await sessionWithToken(iat, iat);
+      await prisma.session.update({
+        where: { id: auth.session.id },
+        data: { expiresAt: new Date(Date.now() - 1000) },
+      });
+
+      const res = await request(app.getHttpServer())
+        .get("/v1/auth/me")
+        .set("Cookie", cookie)
+        .expect(401);
+
+      expect(res.body.message).toBe("Session expired");
     });
   });
 });

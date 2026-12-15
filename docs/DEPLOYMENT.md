@@ -251,9 +251,13 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
-- **0.12.0:** No migrations and no maintenance window. To turn on Discord
-  or LinkedIn sign-in, set their variables (see "Sign-in providers") before
-  restarting the API. A sign-in that is at the provider during the restart
+- **0.12.0:** One expand-only migration (`removed_sign_in_methods`, a new
+  table) and no maintenance window. To turn on Discord or LinkedIn sign-in,
+  set their variables (see "Sign-in providers") before restarting the API.
+  Session tokens now stop working 60 seconds after they are rotated, and
+  using one later ends its session. A browser holding a current cookie is
+  unaffected; one whose last rotation response never arrived is signed out
+  once. A sign-in that is at the provider during the restart
   comes back without the new state cookie and fails once; signing in again
   works.
 - **0.11.1:** No migrations and no maintenance window. Wiki pages are now
