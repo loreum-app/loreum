@@ -134,7 +134,6 @@ describe("RedisThrottlerStorage", () => {
     // has() reads only Redis; the database is never asked.
     const identity = new ClientIdentity(
       new LiveCredentials({} as PrismaService, redis),
-      new AppConfig(new ConfigService({})),
     );
     try {
       const started = performance.now();
@@ -286,12 +285,9 @@ describe("Rate limiting (integration)", () => {
   });
 
   describe("server-side callers on loopback", () => {
-    const secret = "internal-secret-for-rate-limit-tests";
-    const secretSetting = process.env.API_INTERNAL_SECRET;
     let worldPath: string;
 
     beforeAll(async () => {
-      process.env.API_INTERNAL_SECRET = secret;
       const world = await prisma.project.create({
         data: {
           name: "Open World",
@@ -301,10 +297,6 @@ describe("Rate limiting (integration)", () => {
         },
       });
       worldPath = `/v1/worlds/${world.slug}`;
-    });
-
-    afterAll(() => {
-      process.env.API_INTERNAL_SECRET = secretSetting;
     });
 
     function burstWith(
@@ -317,13 +309,6 @@ describe("Rate limiting (integration)", () => {
           request(app.getHttpServer()).get(path).set(headers),
         ),
       ).then((responses) => responses.map((res) => res.status));
-    }
-
-    async function abuseCountOf(tracker: string): Promise<number> {
-      const redis = app.get(SharedRedis);
-      const keys = await redis.keys(`abuse:throttled:${tracker}:*`);
-      const counts = await Promise.all(keys.map((key) => redis.get(key)));
-      return counts.reduce((sum, n) => sum + Number(n), 0);
     }
 
     it("refuses a visitor whose forwarded reads of one wiki page pass their own limit, and serves another visitor", async () => {
@@ -343,66 +328,10 @@ describe("Rate limiting (integration)", () => {
       expect(other.status).toBe(200);
     });
 
-    it("charges the forwarded visitor when the request also carries the secret", async () => {
-      const visitor = "198.51.100.12";
-      const before = await abuseCountOf(visitor);
-
-      const statuses = await burstWith(40, {
-        "Loreum-Internal-Secret": secret,
-        "X-Forwarded-For": visitor,
-      });
-
-      const refused = statuses.filter((s) => s === 429).length;
-      expect(refused).toBeGreaterThanOrEqual(20);
-      expect((await abuseCountOf(visitor)) - before).toBe(refused);
-    });
-
-    it("gives a request with the secret and no visitor the internal limit, which is higher than a visitor's but finite", async () => {
-      const statuses = await burstWith(60, {
-        "Loreum-Internal-Secret": secret,
-      });
-      const internal = await request(app.getHttpServer())
-        .get("/v1/health")
-        .set("Loreum-Internal-Secret", secret);
-      const visitor = await request(app.getHttpServer())
-        .get("/v1/health")
-        .set("X-Forwarded-For", "198.51.100.13");
-
-      expect(statuses.filter((s) => s !== 200)).toEqual([]);
-      const limits = (res: request.Response) => [
-        res.headers["x-ratelimit-limit-short"],
-        res.headers["x-ratelimit-limit-medium"],
-        res.headers["x-ratelimit-limit-long"],
-      ];
-      expect(limits(internal)).toEqual(["100", "500", "2000"]);
-      expect(limits(visitor)).toEqual(["10", "50", "200"]);
-    });
-
-    it("limits a request with a wrong secret and no visitor as an ordinary loopback client", async () => {
-      const statuses = await burstWith(40, {
-        "Loreum-Internal-Secret": `${secret}-wrong`,
-      });
-
-      expect(statuses.filter((s) => s === 200).length).toBeLessThanOrEqual(20);
-    });
-
-    it("limits a request with no secret and no visitor as an ordinary loopback client", async () => {
+    it("limits the web server's own address when it forwards no visitor", async () => {
       const statuses = await burstWith(40, {});
 
       expect(statuses.filter((s) => s === 200).length).toBeLessThanOrEqual(20);
-    });
-
-    it("never treats a request as internal while the API has no secret configured", async () => {
-      process.env.API_INTERNAL_SECRET = "";
-      try {
-        const statuses = await burstWith(40, { "Loreum-Internal-Secret": "" });
-
-        expect(statuses.filter((s) => s === 200).length).toBeLessThanOrEqual(
-          20,
-        );
-      } finally {
-        process.env.API_INTERNAL_SECRET = secret;
-      }
     });
   });
 });

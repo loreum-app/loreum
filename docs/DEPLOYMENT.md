@@ -74,10 +74,6 @@ DATABASE_LOCK_TIMEOUT_MS=10000
 # Optional. The same random value as the web app's. With it, the API asks
 # the web app at WEB_URL to refresh a world's wiki pages after each change.
 WIKI_REVALIDATE_SECRET=
-# Optional. For a caller on this machine that reads with no visitor behind
-# it; the web app does not need it. See "Requests from the web app's
-# server" below.
-API_INTERNAL_SECRET=
 # Optional. Proxies whose forwarding headers name the client: loopback,
 # cloudflare, IP addresses, or CIDR ranges, comma-separated. Defaults to
 # loopback. See "Client IPs" below.
@@ -202,7 +198,6 @@ note and needs a maintenance window.
   slower while the cache fills.
   1. In `apps/web/.env`, set `API_INTERNAL_URL` to the API's own address,
      `http://127.0.0.1:<API_PORT>/v1` (production: `http://127.0.0.1:3021/v1`).
-     `API_INTERNAL_SECRET` is not needed.
   2. Build both apps as usual (this release changes their code; the setting
      itself is read at startup), then restart the API and the web app.
   3. Make the web app reachable only through the tunnel, since it trusts
@@ -845,13 +840,6 @@ The answers are cached by path and shared by every visitor for a minute, or
 until the world changes, so only the visitor who finds an answer missing or
 stale causes an API read. The web app reads nothing outside a visitor's
 request.
-
-`API_INTERNAL_SECRET` is for a caller on this machine that reads with no
-visitor behind it, such as a script. A request that carries it in the
-`Loreum-Internal-Secret` header and has no `X-Forwarded-For` or
-`CF-Connecting-IP` gets the internal limits (10 times the default) in place
-of the route's own. With a forwarded client the secret changes nothing.
-Without it, even from loopback, a request is never internal.
 
 **Metrics.** Set `METRICS_TOKEN` to turn on `GET /v1/metrics`, which
 Prometheus can scrape with `authorization: { credentials: <token> }`.

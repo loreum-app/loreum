@@ -95,15 +95,6 @@ export class AppConfig {
     return { url: `${this.webUrl}/api/wiki-revalidate`, secret };
   }
 
-  /**
-   * The secret the web app's server sends in the Loreum-Internal-Secret
-   * header on its own requests (see throttle/client-identity.ts), or null
-   * when API_INTERNAL_SECRET is not set and no request is the web server's.
-   */
-  get internalSecret(): string | null {
-    return this.configService.get<string>("API_INTERNAL_SECRET") || null;
-  }
-
   get mcp() {
     const base = this.publicUrl;
     return {

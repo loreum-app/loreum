@@ -48,7 +48,6 @@ function stubFetch() {
 describe("wikiGet", () => {
   it("reads from the API's internal address and forwards only the visitor Cloudflare names", async () => {
     vi.stubEnv("API_INTERNAL_URL", "http://127.0.0.1:3021/v1");
-    vi.stubEnv("API_INTERNAL_SECRET", "internal-secret");
     request.headers = new Headers({
       "cf-connecting-ip": "203.0.113.7",
       "x-forwarded-for": "198.51.100.66",

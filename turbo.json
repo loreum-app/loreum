@@ -32,8 +32,7 @@
     "R2_BUCKET",
     "R2_KEY_PREFIX",
     "WIKI_REVALIDATE_SECRET",
-    "API_INTERNAL_URL",
-    "API_INTERNAL_SECRET"
+    "API_INTERNAL_URL"
   ],
   "tasks": {
     "build": {

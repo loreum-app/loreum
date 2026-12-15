@@ -34,12 +34,3 @@ export const THROTTLE_TIERS = {
    */
   metrics: tier(2, 10, 30),
 } as const;
-
-/**
- * Replaces a route's limits for INTERNAL_TRACKER (see ClientIdentity): a
- * server-side caller on this machine reading with no visitor behind it.
- * Ten times the default, so it does not share a visitor's limit, and finite,
- * so a leaked secret or a runaway caller is still stopped.
- */
-export const INTERNAL_TIER: Record<string, { limit: number; ttl: number }> =
-  tier(100, 500, 2_000);
