@@ -124,8 +124,10 @@ export class OAuthController {
   @Header("Cache-Control", "no-store")
   async authorize(@Query() query: Params, @Res() res: Response) {
     const input = pickAuthorizeInput(query);
+    let clientId: string;
     try {
-      await this.oauth.validateAuthorizeRequest(input);
+      const validated = await this.oauth.validateAuthorizeRequest(input);
+      clientId = validated.client.clientId;
     } catch (err) {
       if (err instanceof OAuthError && err.redirectUri) {
         logger.warn(
@@ -136,6 +138,7 @@ export class OAuthController {
       }
       return sendOAuthError(res, err, "authorize", input.client_id);
     }
+    await this.clients.recordAuthorizeAttempt(clientId);
     logger.log(
       `authorize client=${input.client_id} resource=${input.resource ?? "-"} scope=${input.scope ?? "-"} -> consent`,
     );

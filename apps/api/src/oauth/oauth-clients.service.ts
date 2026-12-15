@@ -128,18 +128,35 @@ export class OAuthClientsService {
   }
 
   /**
-   * Deletes dynamically registered clients over a day old that never got a
-   * grant: no authorization code and no connection. Registration is open to
-   * anyone, so this bounds the rows unused registrations leave behind. A
-   * client that comes back later registers again. Returns the number deleted.
+   * Records a valid authorization request for a dynamic client, so a client
+   * whose user is still trying to connect is not pruned as unused.
+   */
+  async recordAuthorizeAttempt(clientId: string, now = new Date()) {
+    await this.prisma.oAuthClient.updateMany({
+      where: { clientId, registration: "dynamic" },
+      data: { lastAuthorizeAt: now },
+    });
+  }
+
+  /**
+   * Deletes dynamically registered clients that never got a grant (no
+   * authorization code and no connection) and had neither a registration nor
+   * an authorization request in the last day. Registration is open to
+   * anyone, so this bounds the rows unused registrations leave behind; a
+   * client that comes back after that registers again. Returns the number
+   * deleted.
    */
   async pruneUnusedDynamicClients(now = new Date()): Promise<number> {
+    const cutoff = new Date(now.getTime() - UNUSED_CLIENT_TTL_MS);
     const { count } = await this.prisma.oAuthClient.deleteMany({
       where: {
         registration: "dynamic",
-        createdAt: { lt: new Date(now.getTime() - UNUSED_CLIENT_TTL_MS) },
         authorizationCodes: { none: {} },
         connections: { none: {} },
+        OR: [
+          { lastAuthorizeAt: null, createdAt: { lt: cutoff } },
+          { lastAuthorizeAt: { lt: cutoff } },
+        ],
       },
     });
     return count;
