@@ -228,13 +228,28 @@ const entityArticleSelect = {
   },
 } as const;
 
-/** Plain-text preview of a markdown body, for list rows and search. */
+/**
+ * How much of a body excerpt() reads. The preview keeps under 200 characters,
+ * so 8 KB leaves room for code blocks and long image links before the prose
+ * while keeping the work per row small whatever the body's size.
+ */
+const EXCERPT_SOURCE_MAX = 8_000;
+
+/**
+ * Plain-text preview of a markdown body, for list rows and search.
+ *
+ * The public wiki calls this for anonymous requests, so every pattern must
+ * run in linear time. Link and image text excludes "[" and destinations
+ * exclude "(", which stops each match attempt at the next bracket; with
+ * `[^\]]*` a body of many "[" without "]" took seconds.
+ */
 export function excerpt(markdown: string | null | undefined, max = 180) {
   if (!markdown) return null;
   const text = markdown
+    .slice(0, EXCERPT_SOURCE_MAX)
     .replace(/```[\s\S]*?```/g, " ")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/!\[[^[\]]*\]\([^()]*\)/g, " ")
+    .replace(/\[([^[\]]*)\]\([^()]*\)/g, "$1")
     .replace(/^#{1,6}\s+/gm, "")
     .replace(/[*_`>~|]/g, "")
     .replace(/\s+/g, " ")
