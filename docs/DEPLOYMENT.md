@@ -859,10 +859,10 @@ Answers about content that exists are cached by path and shared by every
 visitor for a minute, or until the world changes, so only the visitor who
 finds an answer missing or stale causes an API read. Not-found and failed
 answers, answers reached through a former or other slug, and addresses a
-visitor composes, such as the entity list's filters, are read for that
-visitor and never stored, so the cache holds at most one entry per page of
-real content. Addresses longer than any real one are answered as not found
-without a read. An answer is never shown more than two minutes after it was
+visitor composes, such as an entity list filter for a type the world
+doesn't have, are read for that visitor and never stored, so the cache
+holds at most one entry per page of real content. Addresses longer than
+the API's server accepts are answered as not found without a read. An answer is never shown more than two minutes after it was
 read, even if the cache still holds it. The web app reads nothing outside a
 visitor's request.
 
