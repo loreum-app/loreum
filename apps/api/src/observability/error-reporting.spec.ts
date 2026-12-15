@@ -12,6 +12,7 @@ import {
   redactSecrets,
   scrubBreadcrumb,
   scrubEvent,
+  scrubSpan,
 } from "./error-reporting";
 
 // vi.mock is hoisted above the imports, so the filter sees this stand-in.
@@ -72,14 +73,14 @@ describe("scrubEvent", () => {
           {
             type: "Error",
             value:
-              'upstream refused Bearer [redacted] with {"refresh_token":"[redacted]"}',
+              'upstream refused Bearer [redacted] with {"refresh_token": [redacted]}',
           },
         ],
       },
     });
   });
 
-  it("strips query strings from request breadcrumbs and redacts tokens in log breadcrumbs", () => {
+  it("keeps only the origin of request breadcrumbs and redacts tokens in log breadcrumbs", () => {
     const event: ErrorEvent = {
       type: undefined,
       breadcrumbs: [
@@ -103,7 +104,7 @@ describe("scrubEvent", () => {
       {
         category: "http",
         data: {
-          url: "https://example.test/hook",
+          url: "https://example.test",
           method: "POST",
           status_code: 500,
         },
@@ -122,7 +123,79 @@ describe("scrubEvent", () => {
   });
 });
 
+const WEBHOOK = "https://discord.com/api/webhooks/1234567890/hook-secret-token";
+
+describe("outbound URLs", () => {
+  it("keeps only the origin of a request breadcrumb, whose path can be a secret", () => {
+    expect(
+      scrubBreadcrumb({
+        category: "http",
+        data: { url: WEBHOOK, method: "POST", status_code: 404 },
+      }),
+    ).toEqual({
+      category: "http",
+      data: { url: "https://discord.com", method: "POST", status_code: 404 },
+    });
+  });
+
+  it("keeps only the origin of a URL quoted in an exception message", () => {
+    const event: ErrorEvent = {
+      type: undefined,
+      exception: {
+        values: [{ type: "TypeError", value: `fetch failed for ${WEBHOOK}` }],
+      },
+    };
+
+    expect(scrubEvent(event).exception?.values?.[0]?.value).toBe(
+      "fetch failed for https://discord.com",
+    );
+  });
+
+  it("removes paths and queries from a traced span's name and attributes", () => {
+    const span = {
+      span_id: "s1",
+      trace_id: "t1",
+      name: `POST ${WEBHOOK}`,
+      start_timestamp: 1,
+      status: "error",
+      is_segment: false,
+      attributes: {
+        "url.full": `${WEBHOOK}?wait=true`,
+        "url.path": "/api/webhooks/1234567890/hook-secret-token",
+        "url.query": "wait=true",
+        "http.target": "/api/webhooks/1234567890/hook-secret-token",
+        "http.request.method": "POST",
+        "server.address": { value: WEBHOOK },
+      },
+    } as Parameters<typeof scrubSpan>[0];
+
+    expect(scrubSpan(span)).toEqual({
+      span_id: "s1",
+      trace_id: "t1",
+      name: "POST https://discord.com",
+      start_timestamp: 1,
+      status: "error",
+      is_segment: false,
+      attributes: {
+        "url.full": "https://discord.com",
+        "http.request.method": "POST",
+        "server.address": { value: "https://discord.com" },
+      },
+    });
+  });
+});
+
 describe("redactSecrets", () => {
+  it("redacts values of credential keys written without quotes", () => {
+    expect(
+      redactSecrets(
+        'data: { email: "ada@example.test", password: "hunter2", token: abc123 }',
+      ),
+    ).toBe(
+      'data: { email: "ada@example.test", password: [redacted], token: [redacted] }',
+    );
+  });
+
   it("leaves text without credentials unchanged", () => {
     expect(
       redactSecrets("Unique constraint failed on the fields: (`slug`)"),

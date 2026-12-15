@@ -1,6 +1,12 @@
 import type { ErrorEvent } from "@sentry/nextjs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { errorReportingOptions, scrubEvent } from "./error-reporting";
+import {
+  errorReportingOptions,
+  redactSecrets,
+  scrubBreadcrumb,
+  scrubEvent,
+  scrubSpan,
+} from "./error-reporting";
 
 describe("scrubEvent", () => {
   it("removes cookies, credentials, the referrer, query strings, and the visitor's address from a browser event", () => {
@@ -52,6 +58,49 @@ describe("scrubEvent", () => {
         { category: "fetch", data: { url: "/v1/oauth/token", method: "POST" } },
       ],
     });
+  });
+});
+
+const SECRET_URL =
+  "https://hooks.example.test/services/T0/B0/secret-path-token";
+
+describe("outbound URLs and unquoted credentials", () => {
+  it("keeps only the origin of a request to another site, whose path can be a secret", () => {
+    expect(
+      scrubBreadcrumb({
+        category: "fetch",
+        data: { url: SECRET_URL, method: "POST" },
+      }),
+    ).toEqual({
+      category: "fetch",
+      data: { url: "https://hooks.example.test", method: "POST" },
+    });
+  });
+
+  it("cuts URLs in messages to their origin and redacts unquoted credential values", () => {
+    expect(
+      redactSecrets(`posting to ${SECRET_URL} failed: { password: "hunter2" }`),
+    ).toBe(
+      "posting to https://hooks.example.test failed: { password: [redacted] }",
+    );
+  });
+
+  it("removes paths and queries from a traced span", () => {
+    const span = {
+      span_id: "s1",
+      trace_id: "t1",
+      name: `GET ${SECRET_URL}`,
+      start_timestamp: 1,
+      status: "ok",
+      is_segment: false,
+      attributes: { "url.full": SECRET_URL, "url.path": "/services/T0/B0/x" },
+    } as Parameters<typeof scrubSpan>[0];
+
+    expect(scrubSpan(span)).toMatchObject({
+      name: "GET https://hooks.example.test",
+      attributes: { "url.full": "https://hooks.example.test" },
+    });
+    expect(scrubSpan(span).attributes).not.toHaveProperty("url.path");
   });
 });
 

@@ -985,8 +985,11 @@ everything works.
   for the web app to a GlitchTip project's DSN. Only errors are sent:
   server errors and uncaught exceptions, never expected 4xx responses.
   Events carry no cookies, request bodies, query strings, or headers other
-  than `Accept`, `Content-Type`, `Host`, and `User-Agent`, and tokens in
-  messages are replaced with `[redacted]`. Releases are named
+  than `Accept`, `Content-Type`, `Host`, and `User-Agent`. Tokens and
+  passwords in messages are replaced with `[redacted]`, URLs of other sites
+  (such as the alert webhook) are cut to their origin, and database errors
+  are reported by class, code, and model only, since their messages can
+  quote stored values. Releases are named
   `loreum-api@<version>` and `loreum-web@<version>`. Browser stack traces
   stay minified, since no source maps are uploaded.
 

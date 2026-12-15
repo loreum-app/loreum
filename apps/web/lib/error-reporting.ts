@@ -2,6 +2,7 @@ import type {
   Breadcrumb,
   ErrorEvent,
   ExhaustiveDataCollection,
+  init,
 } from "@sentry/nextjs";
 
 /**
@@ -22,6 +23,7 @@ export function errorReportingOptions() {
     // Errors only: with no traces sample rate the SDK traces nothing.
     dataCollection: DATA_COLLECTION,
     beforeSend: scrubEvent,
+    beforeSendSpan: scrubSpan,
     beforeBreadcrumb: scrubBreadcrumb,
   };
 }
@@ -51,24 +53,50 @@ const DATA_COLLECTION = {
   frameContextLines: 5,
 } satisfies ExhaustiveDataCollection;
 
+/** Keys whose values are credentials, in any of the forms below. */
+const SECRET_KEYS =
+  "access_token|refresh_token|id_token|auth_token|client_secret|api_?key|apikey|token|code|secret|password|session|authorization|cookie|key";
+
 const SECRET_PATTERNS: [RegExp, string][] = [
   [/\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]"],
+  // key=value, key: value, key: "value", and "key": "value"; the key and
+  // separator are kept.
   [
-    /\b(access_token|refresh_token|id_token|token|code|secret|client_secret|password|api_key|apikey|key|session|auth_token)=([^&\s"']+)/gi,
-    "$1=[redacted]",
-  ],
-  [
-    /"(access_token|refresh_token|token|secret|client_secret|password|api_key|apiKey)"\s*:\s*"[^"]*"/gi,
-    '"$1":"[redacted]"',
+    new RegExp(
+      `(["']?\\b(?:${SECRET_KEYS})\\b["']?\\s*[:=]\\s*)("[^"]*"|'[^']*'|[^\\s&,;}"']+)`,
+      "gi",
+    ),
+    "$1[redacted]",
   ],
 ];
 
-/** `text` with credentials and tokens replaced by [redacted]. */
+/** An absolute URL, which may carry a secret in its path or query. */
+const ABSOLUTE_URL = /\bhttps?:\/\/[^\s"'<>()]+/gi;
+
+/**
+ * `text` with credentials and tokens replaced by [redacted], and every
+ * absolute URL cut to its origin: a webhook URL carries its secret in the
+ * path.
+ */
 export function redactSecrets(text: string): string {
   return SECRET_PATTERNS.reduce(
     (result, [pattern, replacement]) => result.replace(pattern, replacement),
-    text,
+    text.replace(ABSOLUTE_URL, originOf),
   );
+}
+
+/**
+ * An absolute URL's origin, or a relative URL (a path in this app) without
+ * its query string and fragment.
+ */
+function originOf(url: string): string {
+  try {
+    const { origin } = new URL(url);
+    if (origin !== "null") return origin;
+  } catch {
+    // A relative URL.
+  }
+  return withoutQuery(url);
 }
 
 /**
@@ -79,11 +107,54 @@ function withoutQuery(url: string): string {
   return url.replace(/[?#].*$/, "");
 }
 
+/** Span attributes that hold a URL's path or query; they are dropped. */
+const URL_PART_ATTRIBUTES = [
+  "url.path",
+  "url.query",
+  "url.fragment",
+  "http.target",
+  "http.query",
+  "http.fragment",
+];
+
+type StreamedSpan = Parameters<
+  NonNullable<NonNullable<Parameters<typeof init>[0]>["beforeSendSpan"]>
+>[0];
+
+/**
+ * For traces, which are off: cuts URLs in a span's name and attributes to
+ * their origin and drops path and query attributes. A value is a primitive
+ * or `{ value, unit }`.
+ */
+export function scrubSpan(span: StreamedSpan): StreamedSpan {
+  const attributes = Object.fromEntries(
+    Object.entries(span.attributes)
+      .filter(([name]) => !URL_PART_ATTRIBUTES.includes(name))
+      .map(([name, value]) => {
+        if (typeof value === "string") return [name, redactSecrets(value)];
+        if (
+          value !== null &&
+          typeof value === "object" &&
+          typeof (value as { value?: unknown }).value === "string"
+        ) {
+          const attribute = value as { value: string };
+          return [
+            name,
+            { ...attribute, value: redactSecrets(attribute.value) },
+          ];
+        }
+        return [name, value];
+      }),
+  ) as StreamedSpan["attributes"];
+  return { ...span, name: redactSecrets(span.name), attributes };
+}
+
 /**
  * Removes what an error event must not carry: cookies, request bodies,
  * query strings, every header outside SAFE_HEADERS (so Cookie, Authorization,
- * and Referer never leave), the visitor's IP, and credentials quoted in
- * messages or breadcrumbs. Changes and returns `event`.
+ * and Referer never leave), the visitor's IP, credentials quoted in messages
+ * or breadcrumbs, and the path of any URL on another site. Changes and
+ * returns `event`.
  */
 export function scrubEvent(event: ErrorEvent): ErrorEvent {
   if (event.request) {
@@ -114,8 +185,9 @@ export function scrubEvent(event: ErrorEvent): ErrorEvent {
 }
 
 /**
- * Strips query strings from fetch, XHR, and navigation breadcrumbs, and
- * redacts messages.
+ * Cuts the URLs of fetch, XHR, and navigation breadcrumbs to their origin
+ * (another site's path can be its secret) or, for this app's paths, drops
+ * the query; redacts messages.
  */
 export function scrubBreadcrumb(breadcrumb: Breadcrumb): Breadcrumb {
   const scrubbed = { ...breadcrumb };
@@ -123,8 +195,7 @@ export function scrubBreadcrumb(breadcrumb: Breadcrumb): Breadcrumb {
   if (scrubbed.data) {
     const data = { ...scrubbed.data };
     for (const field of ["url", "from", "to"]) {
-      if (typeof data[field] === "string")
-        data[field] = withoutQuery(data[field]);
+      if (typeof data[field] === "string") data[field] = originOf(data[field]);
     }
     delete data["http.query"];
     delete data["http.fragment"];
