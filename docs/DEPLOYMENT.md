@@ -82,8 +82,6 @@ R2_ACCESS_KEY_ID=
 R2_SECRET_ACCESS_KEY=
 R2_BUCKET=
 R2_ENDPOINT=
-STRIPE_SECRET_KEY=
-STRIPE_WEBHOOK_SECRET=
 # Optional, positive integers. Postgres connections per API process, and how
 # long a request waits for a lock before it gets a retryable 409.
 DATABASE_POOL_SIZE=10
