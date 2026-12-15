@@ -31,6 +31,9 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
     "delete.org_member",
   "PUT projects/:projectSlug/entity-schemas/:entityType":
     "entity_types.set_built_in_fields",
+  // set_built_in_fields takes kinds with the fields.
+  "PUT projects/:projectSlug/entity-schemas/:entityType/kinds":
+    "entity_types.set_built_in_fields",
   "POST projects/:projectSlug/entity-types": "entity_types.create",
   "PATCH projects/:projectSlug/entity-types/:slug": "entity_types.update",
   "DELETE projects/:projectSlug/entity-types/:slug": "delete.entity_type",
@@ -106,6 +109,8 @@ const EXCLUDED_ROUTES: Record<string, string> = {
     "Credential management: a connection must not revoke credentials.",
   "DELETE projects/:projectSlug/connections/:connectionId":
     "Credential management: a connection must not revoke connections.",
+  "POST projects/:slug/export/image-links":
+    "Not a write: it renews download links for a backup of the project export, which MCP clients do not take.",
   "POST me/images": "Account-level: the owner's profile image.",
   "PUT me/profile": "Account-level: the owner's public profile.",
   "DELETE auth/sessions/:sessionId": "Account-level: sign-in sessions.",

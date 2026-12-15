@@ -436,6 +436,44 @@ describe("MCP endpoint (integration)", () => {
       );
     });
 
+    it("accepts custom types by slug for an item's type and a reference field's target, storing their ids", async () => {
+      const weapons = await rw.run<{ id: string }>("create_entity_type", {
+        name: "Sidearms",
+      });
+      expect(weapons.ok, weapons.text).toBe(true);
+      const ships = await rw.run<{
+        id: string;
+        fieldSchema: unknown[];
+      }>("create_entity_type", {
+        name: "Gunships",
+        fieldSchema: [
+          {
+            key: "main_gun",
+            label: "Main gun",
+            type: "entity_ref",
+            entityTypeId: "sidearms",
+          },
+        ],
+      });
+      expect(ships.ok, ships.text).toBe(true);
+      expect(ships.data.fieldSchema).toEqual([
+        {
+          key: "main_gun",
+          label: "Main gun",
+          type: "entity_ref",
+          entityTypeId: weapons.data.id,
+        },
+      ]);
+
+      const ship = await rw.run<{ item: { itemTypeId: string } }>(
+        "create_entity",
+        { type: "ITEM", name: "Skiff", item: { itemTypeId: "gunships" } },
+      );
+
+      expect(ship.ok, ship.text).toBe(true);
+      expect(ship.data.item.itemTypeId).toBe(ships.data.id);
+    });
+
     it("hides entity type write tools from a read-only credential", async () => {
       const tools = await ro.listTools();
       expect(tools).toContain("get_entity_type_deletion_impact");
@@ -485,7 +523,10 @@ describe("MCP endpoint (integration)", () => {
       expect(res.ok).toBe(true);
       expect(res.data.timeline.mode).toBe("custom");
       expect(res.data.timeline.dateGuide).toContain("dateValue");
-      expect(res.data.timeline.dateGuide).toContain("between 35000 and 36000");
+      // The range is the chart's default view, not a limit on dates.
+      expect(res.data.timeline.dateGuide).toContain(
+        "the timeline is configured for 35000 to 36000; an event outside that range is allowed",
+      );
       expect(res.data.timeline.dateGuide).toContain('"Year 35000 AE"');
     });
 

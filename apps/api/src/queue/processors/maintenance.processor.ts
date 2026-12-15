@@ -1,11 +1,18 @@
-import { Processor, WorkerHost } from "@nestjs/bullmq";
+import { OnWorkerEvent, Processor, WorkerHost } from "@nestjs/bullmq";
 import { Logger } from "@nestjs/common";
 import { Job } from "bullmq";
 import { PrismaService } from "../../prisma/prisma.service";
 import { ImageSweepService } from "../../images/image-sweep.service";
 import { AuditLedgerService } from "../../audit/audit-ledger.service";
+import { OutboundMail } from "../../mail/outbound-mail";
+import {
+  EdgeCachePurger,
+  PurgeImageCache,
+} from "../../images/edge-cache-purger";
+import { ladderBackoff } from "../retry-ladder";
 
-@Processor("maintenance")
+// Purges use the retry ladder; the scheduled jobs keep the queue's default.
+@Processor("maintenance", { settings: { backoffStrategy: ladderBackoff } })
 export class MaintenanceProcessor extends WorkerHost {
   private readonly logger = new Logger(MaintenanceProcessor.name);
 
@@ -13,6 +20,8 @@ export class MaintenanceProcessor extends WorkerHost {
     private prisma: PrismaService,
     private imageSweep: ImageSweepService,
     private auditLedger: AuditLedgerService,
+    private mail: OutboundMail,
+    private edgeCache: EdgeCachePurger,
   ) {
     super();
   }
@@ -29,6 +38,16 @@ export class MaintenanceProcessor extends WorkerHost {
         case "image-sweep":
           await this.imageSweep.sweep();
           break;
+
+        case "purge-image-cache":
+          await this.edgeCache.purge((job.data as PurgeImageCache).imageIds);
+          break;
+
+        case "ops-alert-digest": {
+          const listed = await this.mail.sendDigest();
+          if (listed) this.logger.log(`Emailed a digest of ${listed} alerts`);
+          break;
+        }
 
         case "history-prune": {
           const { projects, pruned } =
@@ -47,6 +66,19 @@ export class MaintenanceProcessor extends WorkerHost {
         `Maintenance job failed: ${job.name} (${job.id}): ${error instanceof Error ? error.message : error}`,
       );
       throw error;
+    }
+  }
+
+  /**
+   * A job past its last try stays in the failed set, the dead-letter queue,
+   * counted in /v1/metrics as loreum_queue_failed_jobs.
+   */
+  @OnWorkerEvent("failed")
+  onFailed(job: Job | undefined, error: Error): void {
+    if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) {
+      this.logger.error(
+        `Maintenance job ${job.name} (${job.id}) failed after ${job.attemptsMade} tries and moved to the failed set: ${error.message}`,
+      );
     }
   }
 

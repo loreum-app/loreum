@@ -90,6 +90,43 @@ export interface EntityStatusInput {
   id?: string;
 }
 
+/**
+ * A change to an entity's other names that leaves the names it does not
+ * mention as they are. Send it instead of `names` (never both).
+ */
+export interface EntityNamesPatch {
+  /** New names, added after the existing ones in the order sent. */
+  add?: EntityNameInput[];
+  /**
+   * Changes to existing names, each by `id`. A field left out keeps its
+   * stored value; `start` or `end` set to null opens that end of the period.
+   */
+  update?: (Partial<Omit<EntityNameInput, "id">> & { id: string })[];
+  /** Ids of names to delete. */
+  remove?: string[];
+}
+
+/**
+ * A change to an entity's status changes that leaves the ones it does not
+ * mention as they are. Send it instead of `statuses` (never both).
+ */
+export interface EntityStatusesPatch {
+  /** New changes, each needing an eventId, added after the existing ones. */
+  add?: EntityStatusInput[];
+  /**
+   * Changes to existing status changes, each by `id`. A field left out keeps
+   * its stored value; an eventId moves the change to that event.
+   */
+  update?: {
+    id: string;
+    status?: string;
+    secret?: boolean;
+    eventId?: string;
+  }[];
+  /** Ids of status changes to delete. */
+  remove?: string[];
+}
+
 export interface CreateEntityRequest {
   type: EntityType;
   name: string;
@@ -99,6 +136,8 @@ export interface CreateEntityRequest {
   secrets?: string;
   notes?: string;
   imageUrl?: string;
+  /** One of the kinds the world defines for the type. */
+  kind?: string;
   tags?: string[];
   /** Other names in order. */
   names?: EntityNameInput[];
@@ -118,11 +157,17 @@ export interface UpdateEntityRequest {
   secrets?: string;
   notes?: string;
   imageUrl?: string;
+  /** One of the kinds the world defines for the type; null clears it. */
+  kind?: string | null;
   tags?: string[];
   /** Replaces the other names, in this order; [] removes them all. */
   names?: EntityNameInput[];
   /** Replaces the status changes; [] removes them all. */
   statuses?: EntityStatusInput[];
+  /** Adds, changes, or removes individual names; not allowed with `names`. */
+  namesPatch?: EntityNamesPatch;
+  /** Adds, changes, or removes individual status changes; not allowed with `statuses`. */
+  statusesPatch?: EntityStatusesPatch;
   character?: CharacterFields;
   location?: LocationFields;
   organization?: OrganizationFields;

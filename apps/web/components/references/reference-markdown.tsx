@@ -56,6 +56,12 @@ export function brokenReason(
       .join(", ");
     return `"${target}" matches more than one record: ${options}. Add a type prefix, such as [[Location:${splitTarget(target).name}]].`;
   }
+  const similar =
+    resolution.status === "unresolved" ? resolution.suggestions : [];
+  if (similar?.length) {
+    const names = similar.map((s) => s.name).join(", ");
+    return `Nothing in this world is named "${target}" yet. Did you mean: ${names}?`;
+  }
   return `Nothing in this world is named "${target}" yet.`;
 }
 

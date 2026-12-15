@@ -7,8 +7,10 @@ import { UpdateTimelineEventDto } from "../../timeline/dto/update-timeline-event
 import { CreateEraDto } from "../../timeline/dto/create-era.dto";
 import { UpdateEraDto } from "../../timeline/dto/update-era.dto";
 import { ZERO_SIDES } from "../../timeline/era-calendar";
+import { cutoffLabel } from "../../projects/story-cutoff";
 import {
   ProjectsService,
+  storedMapRange,
   timelineDateGuide,
 } from "../../projects/projects.service";
 import { McpAuthContext } from "../../oauth/oauth.types";
@@ -357,6 +359,23 @@ export function registerTimelineTools(
           .describe(
             'Which side of zero 0 is labeled on: "after" ("0 ABY") or "before" ("0 BBY")',
           ),
+        publicUntil: z
+          .object({
+            date: z.string().nullable().optional(),
+            dateValue: z.number().nullable().optional(),
+          })
+          .nullable()
+          .optional()
+          .describe(
+            "The date up to which the public wiki shows the story. The wiki leaves out what is placed after it: timeline events and eras, status changes and other names that start later, relationships that start later, entities whose life starts later, and lore, scenes, and plot points tied to a hidden event, era, or scene. Records without a date are unaffected. date (ISO) in standard-calendar worlds, dateValue in custom ones; null shows everything. The workspace and MCP always see everything.",
+          ),
+        mapRange: z
+          .object({ start: z.number(), end: z.number() })
+          .nullable()
+          .optional()
+          .describe(
+            "The range the relationship map's time slider opens at, in timeline positions (era years in standard calendars, values in custom ones), so outlying events don't squash it; null opens it at the whole timeline. Readers can still show everything.",
+          ),
       }),
     },
     async ({
@@ -368,6 +387,8 @@ export function registerTimelineTools(
       beforeZeroPrefix,
       beforeZeroSuffix,
       zeroSide,
+      publicUntil,
+      mapRange,
     }) => {
       const current = await deps.projects.findBySlug(
         await deps.projects.currentSlug(ctx.projectId),
@@ -392,6 +413,8 @@ export function registerTimelineTools(
           timelineBeforeZeroPrefix: beforeZeroPrefix,
           timelineBeforeZeroSuffix: beforeZeroSuffix,
           timelineZeroSide: zeroSide,
+          publicUntil,
+          mapRange,
         },
         auditContextFromMcp(ctx),
       );
@@ -404,6 +427,8 @@ export function registerTimelineTools(
         beforeZeroPrefix: saved.timelineBeforeZeroPrefix,
         beforeZeroSuffix: saved.timelineBeforeZeroSuffix,
         zeroSide: saved.timelineZeroSide,
+        publicUntil: cutoffLabel(saved),
+        mapRange: storedMapRange(saved),
         dateGuide: timelineDateGuide(saved),
       };
     },

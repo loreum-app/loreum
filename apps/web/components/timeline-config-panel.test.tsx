@@ -222,10 +222,71 @@ describe("TimelineConfigPanel", () => {
             timelineBeforeZeroPrefix: null,
             timelineBeforeZeroSuffix: " BBY",
             timelineZeroSide: "before",
+            publicUntil: null,
+            mapRange: null,
           }),
         },
       ],
     ]);
+  });
+
+  it("saves the range the relationship map opens at", async () => {
+    vi.mocked(api).mockResolvedValue({
+      ...STANDARD,
+      mapRangeStart: 2050,
+      mapRangeEnd: 2070,
+    });
+    renderPanel();
+
+    fireEvent.change(
+      screen.getByRole("spinbutton", { name: "Relationship map opens from" }),
+      { target: { value: "2050" } },
+    );
+    fireEvent.change(
+      screen.getByRole("spinbutton", { name: "Relationship map opens to" }),
+      { target: { value: "2070" } },
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+
+    expect(vi.mocked(api).mock.calls).toEqual([
+      [
+        "/projects/reach/timeline-config",
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            timelineMode: "standard",
+            timelineStart: 2040,
+            timelineEnd: 2100,
+            timelineLabelPrefix: null,
+            timelineLabelSuffix: null,
+            timelineBeforeZeroPrefix: null,
+            timelineBeforeZeroSuffix: null,
+            timelineZeroSide: "after",
+            publicUntil: null,
+            mapRange: { start: 2050, end: 2070 },
+          }),
+        },
+      ],
+    ]);
+  });
+
+  it("won't save a relationship map range that ends before it starts", () => {
+    renderPanel();
+    fireEvent.change(
+      screen.getByRole("spinbutton", { name: "Relationship map opens from" }),
+      { target: { value: "2070" } },
+    );
+    fireEvent.change(
+      screen.getByRole("spinbutton", { name: "Relationship map opens to" }),
+      { target: { value: "2050" } },
+    );
+
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(
+      screen.getByText(/The start must come before the end\./),
+    ).toBeInTheDocument();
   });
 
   it("drops kept settings that save as the timeline already is", () => {
@@ -254,5 +315,37 @@ describe("TimelineConfigPanel", () => {
     expect(
       screen.queryByText("Restored unsaved changes from your last visit."),
     ).toBeNull();
+  });
+
+  it("saves the date up to which the public wiki shows the story, and clears it when emptied", async () => {
+    vi.mocked(api).mockImplementation((async (
+      _url: string,
+      init?: RequestInit,
+    ) => JSON.parse(String(init?.body))) as typeof api);
+    renderPanel();
+
+    fireEvent.change(
+      screen.getByLabelText("Public wiki shows the story up to"),
+      { target: { value: "2077-06-01" } },
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+    const sent = () =>
+      JSON.parse(String(vi.mocked(api).mock.calls.at(-1)?.[1]?.body))
+        .publicUntil;
+
+    expect(sent()).toEqual({ date: "2077-06-01" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.change(
+      screen.getByLabelText("Public wiki shows the story up to"),
+      { target: { value: "" } },
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+
+    expect(sent()).toBeNull();
   });
 });

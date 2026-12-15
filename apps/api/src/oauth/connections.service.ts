@@ -2,6 +2,7 @@ import { Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { ApiKeyPermission, Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AppConfig } from "../config/app.config";
+import { LiveCredentials } from "../throttle/live-credentials";
 import {
   ACCESS_TOKEN_PREFIX,
   REFRESH_TOKEN_PREFIX,
@@ -32,6 +33,7 @@ export class ConnectionsService {
   constructor(
     private prisma: PrismaService,
     private config: AppConfig,
+    private liveCredentials: LiveCredentials,
   ) {}
 
   async create(
@@ -66,8 +68,9 @@ export class ConnectionsService {
     const refreshToken = generateSecret(REFRESH_TOKEN_PREFIX);
     const expiresAt = new Date(Date.now() + accessTokenTtlSeconds * 1000);
 
+    const tokenHash = hashSecret(accessToken);
     await tx.oAuthAccessToken.create({
-      data: { tokenHash: hashSecret(accessToken), connectionId, expiresAt },
+      data: { tokenHash, connectionId, expiresAt },
     });
     await tx.oAuthRefreshToken.create({
       data: {
@@ -76,6 +79,11 @@ export class ConnectionsService {
         expiresAt: new Date(Date.now() + refreshTokenTtlSeconds * 1000),
       },
     });
+
+    // Added before the transaction commits, so the token has its own rate
+    // limit bucket from its first request. If the transaction rolls back, the
+    // hash matches no token anyone holds.
+    await this.liveCredentials.add(tokenHash, expiresAt);
 
     return {
       accessToken,
@@ -163,6 +171,11 @@ export class ConnectionsService {
       where: { id: connectionId, revokedAt: null },
       data: { revokedAt: new Date() },
     });
+    const tokens = await tx.oAuthAccessToken.findMany({
+      where: { connectionId },
+      select: { tokenHash: true },
+    });
+    await this.liveCredentials.remove(tokens.map((t) => t.tokenHash));
   }
 
   /** Revoke from the project settings UI; 404 if the id isn't in this project. */
@@ -180,8 +193,12 @@ export class ConnectionsService {
 
   /** Housekeeping: drop expired access tokens for a connection. */
   async pruneExpiredAccessTokens(connectionId: string, tx: Tx = this.prisma) {
-    await tx.oAuthAccessToken.deleteMany({
-      where: { connectionId, expiresAt: { lt: new Date() } },
+    const expired = { connectionId, expiresAt: { lt: new Date() } };
+    const tokens = await tx.oAuthAccessToken.findMany({
+      where: expired,
+      select: { tokenHash: true },
     });
+    await tx.oAuthAccessToken.deleteMany({ where: expired });
+    await this.liveCredentials.remove(tokens.map((t) => t.tokenHash));
   }
 }

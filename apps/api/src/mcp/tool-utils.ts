@@ -20,7 +20,7 @@ import {
 } from "../references/name-rules";
 
 export const REFERENCE_SYNTAX =
-  " Text fields can link to other records by name: [[Ilsa Vane]], [[Ilsa Vane|shown text]], or [[Location:Saltmere]] with a type prefix (Character, Location, Organization, Item, a custom type name, Lore, or Event) when a name is shared. The response's `references` lists links that resolved, that match nothing, and that match more than one record, so you can fix the text.";
+  " Text fields can link to other records by name: [[Ilsa Vane]], [[Ilsa Vane|shown text]], or [[Location:Saltmere]] with a type prefix (Character, Location, Organization, Item, a custom type name, Lore, or Event) when a name is shared. A name in a trailing parenthesis also works alone: [[Order 66]] links The Jedi Purge (Order 66) when nothing is named exactly Order 66. The response's `references` lists links that resolved, that match nothing (each with `didYouMean`, records with a similar name), and that match more than one record, so you can fix the text.";
 
 const LINKED_FROM_NOTE =
   " `linkedFrom` lists records whose text links here with [[...]].";

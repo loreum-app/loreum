@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import { promoteAfterDelete } from "../storyboard/scene-lists";
 import type { EntityLife, FormerSlug, RelabelInput } from "@loreum/types";
 import { EntityType, Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -13,9 +14,11 @@ import {
 } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import { Tx } from "../audit/record-snapshot";
+import { resolveTagNames } from "../tags/tag-names";
 import {
   DescribedField,
   describeFields,
+  fieldsForKind,
   FieldDefinition,
   mergeCustomFields,
   readFieldSchema,
@@ -23,7 +26,6 @@ import {
 } from "../entity-field-schemas/field-schema";
 import { CreateEntityDto } from "./dto/create-entity.dto";
 import { UpdateEntityDto } from "./dto/update-entity.dto";
-import { generateUniqueSlug } from "../common/utils/slug";
 import {
   genderColumn,
   relabelCandidates,
@@ -53,6 +55,8 @@ import {
   assertItemTypeInProject,
   assertMapInProject,
   assertOrganizationInProject,
+  resolveEntityRefs,
+  resolveItemTypeRef,
 } from "../common/utils/project-refs";
 import {
   assertMainNameNotAnOtherName,
@@ -61,6 +65,7 @@ import {
   withNameViews,
   writeNames,
 } from "./entity-names";
+import { namesFromPatch, statusesFromPatch } from "./entity-patches";
 import {
   entityStatusesInclude,
   loadStatusCalendar,
@@ -73,6 +78,7 @@ import {
   ownerFormerSlugs,
   recordFormerSlug,
   resolveEntitySlug,
+  uniqueEntitySlug,
 } from "./entity-slugs";
 
 const listInclude = {
@@ -356,6 +362,23 @@ export class EntitiesService {
     );
   }
 
+  /**
+   * The changes with item.itemTypeId given as a custom type's id or current
+   * slug replaced by the type's id, which is what is stored. The caller's
+   * object is left as it was. A value that names no type in the project is
+   * kept, so assertReferences refuses it.
+   */
+  private async withItemTypeId<
+    D extends { item?: { itemTypeId?: string | null } },
+  >(db: Tx, projectId: string, dto: D): Promise<D> {
+    const ref = dto.item?.itemTypeId;
+    if (!ref) return dto;
+    const itemTypeId = await resolveItemTypeRef(db, projectId, ref);
+    return itemTypeId === ref
+      ? dto
+      : { ...dto, item: { ...dto.item, itemTypeId } };
+  }
+
   private async assertReferences(
     db: Tx,
     projectId: string,
@@ -363,11 +386,6 @@ export class EntitiesService {
   ) {
     await assertItemTypeInProject(db, projectId, dto.item?.itemTypeId);
     await assertMapInProject(db, projectId, dto.location?.mapId);
-    await assertOrganizationInProject(
-      db,
-      projectId,
-      dto.organization?.parentOrgId,
-    );
   }
 
   /** Refuses type-specific fields that belong to another entity type. */
@@ -427,6 +445,40 @@ export class EntitiesService {
   }
 
   /**
+   * The kind to store for an entity of `type`: one of the kinds the world
+   * defines for the type, or null. Items have custom types instead of kinds.
+   */
+  private async checkedKind(
+    db: Tx,
+    projectId: string,
+    type: EntityType,
+    kind: string | null | undefined,
+  ): Promise<string | null> {
+    if (kind === undefined || kind === null) return null;
+    if (type === "ITEM") {
+      throw new BadRequestException(
+        "Items have custom types instead of kinds; set item.itemTypeId.",
+      );
+    }
+    const row = await db.entityFieldSchema.findUnique({
+      where: { projectId_entityType: { projectId, entityType: type } },
+      select: { kinds: true },
+    });
+    const kinds = row?.kinds ?? [];
+    const match = kinds.find(
+      (k) => k.toLowerCase() === kind.trim().toLowerCase(),
+    );
+    if (!match) {
+      throw new BadRequestException(
+        kinds.length
+          ? `"${kind}" is not a kind of ${type.toLowerCase()} in this world. Kinds: ${kinds.join(", ")}.`
+          : `This world defines no kinds of ${type.toLowerCase()} yet.`,
+      );
+    }
+    return match;
+  }
+
+  /**
    * Extension fields for a create or update, with custom field values checked
    * against the project's schema and merged over the current values by key.
    */
@@ -436,8 +488,19 @@ export class EntitiesService {
     key: ExtensionKey,
     fields: { customFields?: Record<string, unknown> },
     currentCustomFields: unknown,
+    kind: string | null,
   ): Promise<Record<string, unknown>> {
-    const { customFields, ...rest } = fields;
+    const { customFields, ...rest } = fields as {
+      customFields?: Record<string, unknown>;
+      parentOrgId?: string | null;
+    };
+    if (key === "organization" && rest.parentOrgId) {
+      rest.parentOrgId = await this.parentOrganizationId(
+        db,
+        projectId,
+        rest.parentOrgId,
+      );
+    }
     if (customFields === undefined) return rest;
 
     const schemaRow = await db.entityFieldSchema.findUnique({
@@ -452,6 +515,7 @@ export class EntitiesService {
       schema,
       currentCustomFields,
       customFields,
+      kind,
     );
     return { ...rest, customFields: merged };
   }
@@ -465,6 +529,7 @@ export class EntitiesService {
     projectId: string,
     fields: NonNullable<UpdateEntityDto["character"]>,
     currentCustomFields: unknown,
+    kind: string | null,
   ) {
     if (fields.pronouns !== undefined) {
       assertPronounsAllowed(
@@ -479,6 +544,7 @@ export class EntitiesService {
       "character",
       rest,
       currentCustomFields,
+      kind,
     );
     return {
       ...data,
@@ -510,29 +576,68 @@ export class EntitiesService {
     return this.mergeFieldValues(db, projectId, schema, currentFields, changes);
   }
 
+  /** A parent organization given by id or current slug, as its id. */
+  private async parentOrganizationId(
+    db: Tx,
+    projectId: string,
+    ref: string,
+  ): Promise<string> {
+    const id = (await resolveEntityRefs(db, projectId, [ref])).get(ref) ?? ref;
+    await assertOrganizationInProject(db, projectId, id);
+    return id;
+  }
+
+  /**
+   * Merges custom field changes over the current values. entity_ref values may
+   * name an entity by id or current slug and are stored as ids, which stay
+   * valid when the entity is renamed.
+   */
   private async mergeFieldValues(
     db: Tx,
     projectId: string,
     schema: FieldDefinition[],
     current: unknown,
     changes: Record<string, unknown>,
+    kind: string | null = null,
   ): Promise<Prisma.InputJsonValue> {
-    const merged = mergeCustomFields(
-      schema,
-      (current as Record<string, unknown> | null) ?? {},
-      changes,
-    );
-    await assertEntitiesInProject(
+    const refs = await resolveEntityRefs(
       db,
       projectId,
       referencedEntityIds(schema, changes),
     );
+    const refKeys = new Set(
+      schema.filter((f) => f.type === "entity_ref").map((f) => f.key),
+    );
+    const resolved = Object.fromEntries(
+      Object.entries(changes).map(([key, value]) => [
+        key,
+        refKeys.has(key) && typeof value === "string"
+          ? (refs.get(value) ?? value)
+          : value,
+      ]),
+    );
+    const merged = mergeCustomFields(
+      schema,
+      (current as Record<string, unknown> | null) ?? {},
+      resolved,
+      kind,
+    );
+    await assertEntitiesInProject(
+      db,
+      projectId,
+      referencedEntityIds(schema, resolved),
+    );
     return merged as Prisma.InputJsonValue;
   }
 
-  async create(projectId: string, dto: CreateEntityDto, audit?: AuditContext) {
-    this.assertFieldsMatchType(dto.type, dto);
+  async create(
+    projectId: string,
+    input: CreateEntityDto,
+    audit?: AuditContext,
+  ) {
+    this.assertFieldsMatchType(input.type, input);
     return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const dto = await this.withItemTypeId(tx, projectId, input);
       await this.assertReferences(tx, projectId, dto);
       await this.assertNameAvailable(
         tx,
@@ -547,7 +652,8 @@ export class EntitiesService {
       const statuses = dto.statuses
         ? await prepareStatuses(tx, projectId, null, dto.statuses)
         : [];
-      const slug = await generateUniqueSlug(tx, "entity", dto.name, projectId);
+      const slug = await uniqueEntitySlug(tx, projectId, dto.name);
+      const kind = await this.checkedKind(tx, projectId, dto.type, dto.kind);
 
       const entity = await tx.entity.create({
         data: {
@@ -555,6 +661,7 @@ export class EntitiesService {
           type: dto.type,
           name: dto.name,
           slug,
+          kind,
           summary: dto.summary,
           description: dto.description,
           backstory: dto.backstory,
@@ -574,6 +681,7 @@ export class EntitiesService {
                 projectId,
                 dto.character ?? {},
                 {},
+                kind,
               )),
             },
           });
@@ -588,6 +696,7 @@ export class EntitiesService {
                 "location",
                 dto.location ?? {},
                 {},
+                kind,
               )),
             },
           });
@@ -602,6 +711,7 @@ export class EntitiesService {
                 "organization",
                 dto.organization ?? {},
                 {},
+                kind,
               )),
             },
           });
@@ -623,7 +733,7 @@ export class EntitiesService {
           break;
       }
 
-      const tagIds = await this.resolveTagNames(tx, projectId, dto.tags);
+      const tagIds = await resolveTagNames(tx, ledger, projectId, dto.tags);
       if (tagIds.length) {
         await tx.entityTag.createMany({
           data: tagIds.map((tagId) => ({ entityId: entity.id, tagId })),
@@ -660,43 +770,20 @@ export class EntitiesService {
     });
   }
 
-  /** Resolve tag names to ids, creating tags that do not exist yet. */
-  private async resolveTagNames(
-    db: Tx,
-    projectId: string,
-    names?: string[],
-  ): Promise<string[]> {
-    const wanted = [
-      ...new Set((names ?? []).map((n) => n.trim()).filter(Boolean)),
-    ];
-    if (!wanted.length) return [];
-    const existing = await db.tag.findMany({
-      where: { projectId, name: { in: wanted } },
-      select: { id: true, name: true },
-    });
-    const known = new Set(existing.map((t) => t.name));
-    const missing = wanted.filter((n) => !known.has(n));
-    if (missing.length) {
-      await db.tag.createMany({
-        data: missing.map((name) => ({ projectId, name })),
-        skipDuplicates: true,
-      });
-    }
-    const all = await db.tag.findMany({
-      where: { projectId, name: { in: wanted } },
-      select: { id: true },
-    });
-    return all.map((t) => t.id);
-  }
-
   async findAllByProject(
     projectId: string,
-    filters?: { type?: string; q?: string; itemType?: string },
+    filters?: { type?: string; q?: string; itemType?: string; kind?: string },
   ) {
     const where: Record<string, unknown> = { projectId };
 
     if (filters?.type) {
       where.type = filters.type;
+    }
+    // A kind name, ignoring case; "none" lists entities without a kind.
+    if (filters?.kind === "none") {
+      where.kind = null;
+    } else if (filters?.kind) {
+      where.kind = { equals: filters.kind, mode: "insensitive" as const };
     }
 
     // "none" lists items that belong to no custom type; without it they would
@@ -798,6 +885,7 @@ export class EntitiesService {
     projectId: string,
     entity: {
       type: EntityType;
+      kind: string | null;
       character: { customFields: unknown } | null;
       location: { customFields: unknown } | null;
       organization: { customFields: unknown } | null;
@@ -819,9 +907,23 @@ export class EntitiesService {
         },
         select: { fieldSchema: true },
       });
-      schema = readFieldSchema(row?.fieldSchema);
-      values = (entity.character ?? entity.location ?? entity.organization)
-        ?.customFields;
+      const full = readFieldSchema(row?.fieldSchema);
+      schema = fieldsForKind(full, entity.kind);
+      // Values kept from another kind stay stored but aren't shown.
+      const hidden = new Set(
+        full.filter((f) => !schema.includes(f)).map((f) => f.key),
+      );
+      const stored = (
+        entity.character ??
+        entity.location ??
+        entity.organization
+      )?.customFields;
+      values =
+        stored && typeof stored === "object" && !Array.isArray(stored)
+          ? Object.fromEntries(
+              Object.entries(stored).filter(([key]) => !hidden.has(key)),
+            )
+          : stored;
     }
     const record =
       values && typeof values === "object" && !Array.isArray(values)
@@ -952,8 +1054,9 @@ export class EntitiesService {
     ledger: LedgerWriter,
     projectId: string,
     slug: string,
-    dto: EntityChanges,
+    changes: EntityChanges,
   ) {
+    const dto = await this.withItemTypeId(tx, projectId, changes);
     const { id } = await this.findBySlug(projectId, slug, tx);
     const before = await ledger.capture(projectId, "Entity", id, "update", {
       newName: dto.name,
@@ -968,6 +1071,12 @@ export class EntitiesService {
     this.assertFieldsMatchType(entity.type, dto);
 
     const data: Record<string, unknown> = {};
+    // Custom field values are checked against the kind after this update.
+    const kind =
+      dto.kind !== undefined
+        ? await this.checkedKind(tx, projectId, entity.type, dto.kind)
+        : entity.kind;
+    if (dto.kind !== undefined) data.kind = kind;
     if (dto.summary !== undefined) data.summary = dto.summary;
     if (dto.description !== undefined) data.description = dto.description;
     if (dto.backstory !== undefined) data.backstory = dto.backstory;
@@ -1015,28 +1124,47 @@ export class EntitiesService {
       );
     }
 
+    if (dto.names !== undefined && dto.namesPatch !== undefined) {
+      throw new BadRequestException(
+        "Send either names (replaces the list) or namesPatch (changes single names), not both.",
+      );
+    }
+    if (dto.statuses !== undefined && dto.statusesPatch !== undefined) {
+      throw new BadRequestException(
+        "Send either statuses (replaces the list) or statusesPatch (changes single status changes), not both.",
+      );
+    }
+    const patchedNames =
+      dto.namesPatch !== undefined
+        ? namesFromPatch(entity.names, dto.namesPatch)
+        : undefined;
+    const patchedStatuses =
+      dto.statusesPatch !== undefined
+        ? statusesFromPatch(entity.statuses, dto.statusesPatch)
+        : undefined;
+    const nameInputs = patchedNames?.inputs ?? dto.names;
+    const statusInputs = patchedStatuses?.inputs ?? dto.statuses;
+
     const mainName = dto.name ?? entity.name;
     const names =
-      dto.names !== undefined
-        ? await prepareNames(tx, projectId, mainName, dto.names)
+      nameInputs !== undefined
+        ? await prepareNames(tx, projectId, mainName, nameInputs, {
+            keepAsStored: patchedNames?.untouched,
+          })
         : undefined;
     if (dto.name !== undefined && names === undefined) {
       assertMainNameNotAnOtherName(dto.name, entity.names);
     }
     const statuses =
-      dto.statuses !== undefined
-        ? await prepareStatuses(tx, projectId, entity.id, dto.statuses)
+      statusInputs !== undefined
+        ? await prepareStatuses(tx, projectId, entity.id, statusInputs, {
+            keepAsStored: patchedStatuses?.untouched,
+          })
         : undefined;
 
     if (dto.name !== undefined) {
       data.name = dto.name;
-      data.slug = await generateUniqueSlug(
-        tx,
-        "entity",
-        dto.name,
-        projectId,
-        entity.id,
-      );
+      data.slug = await uniqueEntitySlug(tx, projectId, dto.name, entity.id);
     }
 
     await tx.entity.update({ where: { id: entity.id }, data });
@@ -1055,7 +1183,7 @@ export class EntitiesService {
     }
 
     if (dto.tags !== undefined) {
-      const tagIds = await this.resolveTagNames(tx, projectId, dto.tags);
+      const tagIds = await resolveTagNames(tx, ledger, projectId, dto.tags);
       await tx.entityTag.deleteMany({ where: { entityId: entity.id } });
       if (tagIds.length) {
         await tx.entityTag.createMany({
@@ -1071,6 +1199,7 @@ export class EntitiesService {
         projectId,
         dto.character,
         entity.character?.customFields,
+        kind,
       );
       await tx.character.upsert({
         where: { entityId: entity.id },
@@ -1085,6 +1214,7 @@ export class EntitiesService {
         "location",
         dto.location,
         entity.location?.customFields,
+        kind,
       );
       await tx.location.upsert({
         where: { entityId: entity.id },
@@ -1099,6 +1229,7 @@ export class EntitiesService {
         "organization",
         dto.organization,
         entity.organization?.customFields,
+        kind,
       );
       await tx.organization.upsert({
         where: { entityId: entity.id },
@@ -1153,15 +1284,28 @@ export class EntitiesService {
         "delete",
       );
 
+      // Scenes this was the main location of get their next one as main.
+      const mainOf = await tx.scene.findMany({
+        where: { locationId: entity.id },
+        select: { id: true },
+      });
       await tx.entity.delete({ where: { id: entity.id } });
 
-      await ledger.record({
+      const operationId = await ledger.record({
         projectId,
         operation: "DELETE",
         model: "Entity",
         targetId: entity.id,
         before,
+        opensOperation: mainOf.length > 0,
       });
+      await promoteAfterDelete(
+        tx,
+        ledger,
+        projectId,
+        mainOf.map((scene) => scene.id),
+        operationId,
+      );
     });
   }
 }

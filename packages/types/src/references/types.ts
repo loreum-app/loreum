@@ -33,7 +33,14 @@ export interface ReferenceTarget {
 
 export type ReferenceResolution =
   | { status: "resolved"; target: ReferenceTarget }
-  | { status: "unresolved" }
+  | {
+      status: "unresolved";
+      /**
+       * Records with a similar name, closest first; only where the caller
+       * asked for suggestions (the workspace and MCP write reports).
+       */
+      suggestions?: ReferenceTarget[];
+    }
   | { status: "ambiguous"; candidates: ReferenceTarget[] };
 
 /** Response of GET .../references/resolve: written target to resolution. */
@@ -77,6 +84,9 @@ export interface UnresolvedReferenceSource {
     label: string | null;
     isPrivate: boolean;
     status: "unresolved" | "ambiguous";
+    /** The records an ambiguous reference matches; empty when unresolved. */
     candidates: ReferenceTarget[];
+    /** Records with a similar name, for an unresolved reference. */
+    suggestions: ReferenceTarget[];
   }[];
 }

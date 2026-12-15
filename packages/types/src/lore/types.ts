@@ -33,8 +33,14 @@ export interface LoreArticle {
   categoryId: string | null;
   parentArticleId: string | null;
   infobox: LoreInfoboxField[];
+  timelineEventId: string | null;
+  eraId: string | null;
   createdAt: string;
   updatedAt: string;
+  /** The timeline event the article is about. */
+  timelineEvent?: { id: string; name: string; date: string } | null;
+  /** The era the article is about. */
+  era?: { id: string; name: string; slug: string } | null;
   // Populated when included
   parentArticle?: LoreArticleRef | null;
   /** Parent chain from the top-level article down to the direct parent. */
@@ -67,4 +73,11 @@ export interface LoreArticleEntityLink {
     /** Slug of a custom-typed item's type, which its page is routed by. */
     itemTypeSlug: string | null;
   };
+}
+
+/** A lore article as the timeline lists it, at its event or era. */
+export interface TimelineLoreArticle {
+  id: string;
+  title: string;
+  slug: string;
 }

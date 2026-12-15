@@ -14,7 +14,7 @@ Complete reference for the Loreum REST API and MCP tools, plus the planned real-
 | Auth          | Cookie-based JWT (`auth_token`) or Bearer token                                     |
 | Content-Type  | `application/json`                                                                  |
 | CSRF          | Required for state-changing requests when using cookie auth (`x-csrf-token` header) |
-| Rate Limiting | 10 req/sec, 50 req/10s, 200 req/min (global)                                        |
+| Rate Limiting | Per credential or IP; see [Rate limits and fair use](#rate-limits-and-fair-use)     |
 | Docs (local)  | `http://localhost:3021/docs` (Swagger, dev only)                                    |
 
 ### Slugs
@@ -193,6 +193,30 @@ List all projects owned by the current user.
 
 Get a project by slug. The response includes `theme`, one of `loreum` (the default), `flat`, `fantasy`, or `console`, which sets the look of the workspace and the public wiki. Changing it is saved without a history entry, so it can't be undone from History.
 
+#### `GET /projects/:slug/export` - Built
+
+Everything in the project as one JSON document, for backups. The project owner can call it, and so can an API key for the project, including a read-only key. Secrets are included.
+
+The response has `format` (`loreum-export`), `version` (`1`), `exportedAt`, `since`, `cursor`, `project`, and an array for each kind of record: `entities` (each with its type record, other names, status changes, gallery, tag links, and former slugs), `itemTypes`, `entityFieldSchemas`, `builtInTypeAppearances`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotPoints`, `works`, `chapters`, `scenes`, `maps`, and `images`. Records in each array are in id order, which has no meaning in the story. All tables are read from one database snapshot, and the body is streamed as it is read.
+
+Records are exported as stored, so the owner's export also holds values the workspace hides: a character's `pronouns` while the world's `usePronouns` is off, and custom field values (`customFields`, and an item's `fields`) whose field was removed from `entityFieldSchemas` or `itemTypes` or belongs to a kind the entity no longer has. Such a value has no definition in the export.
+
+- **Order.** `position` orders an entity's `names`, `statuses`, and `gallery`, and a scene's `settings` and `arcs`. `sortOrder` orders `eras`, `timelineEvents`, `loreCategories`, and `plotlines`. `sequenceNumber` orders the chapters of a work, the scenes of a chapter, and the plot points of a plotline. A work has `chronologicalOrder` and `releaseOrder`.
+- **Text.** Text fields are exported as written, with `[[...]]` references in the words the author used (a rename rewrites them in the stored text). The export does not say which record a reference names; Loreum resolves it each time the text is read, by the rules in [Other names](#other-names), so another resolver may pick a different record for an ambiguous reference.
+- **Maps.** `maps` and a location's `mapId`, `x`, and `y` are exported as stored. No route writes maps or coordinates yet. The relationship map's layout is computed when it is drawn and is not stored; the project's `mapRangeStart` and `mapRangeEnd` (the range it opens at) are in `project`.
+
+Images are listed, not embedded: no file's bytes are in the export. Each entry in `images` has `id`, `contentType`, `byteSize`, `width`, `height`, `createdAt`, `url` (the image's API address), and `files`, which describes the stored files: the original (`variant: "original"`) and each resized WebP copy (`variant: "w640"` and so on), each with `contentType`, `byteSize`, `width`, an `etag`, and a `downloadUrl` that fetches the file straight from storage without authentication until `imageLinksExpireAt` (1 hour by default). The original is the file as Loreum stores it, so an uploaded SVG is a PNG (see [uploads](#post-projectsprojectslugimages---built)). Resized copies are listed only once they exist: none is as wide as the original, an animated image has only `w160`, and an image uploaded before resizing existed has none until the operator's backfill makes them. Each upload is its own image with its own id, even when two uploads are the same file. An image's files never change, so a backup job downloads only files whose `etag` it does not have yet.
+
+#### `POST /projects/:slug/export/image-links` - Built
+
+Fresh `downloadUrl`s for a long backup whose links expired, without another full export. The body is `{ "imageIds": [...] }` (1 to 500 ids from an export). The answer is `{ imageLinksExpireAt, images, missing }`: `images` has one entry per image of the project in the same shape as the export's, and `missing` lists ids that are not images of this project. Only the project's owner or a key for the project can call it, with the export's rate limit. Download links are never logged.
+
+The response carries an `ETag`: a fingerprint of the project as the export's snapshot sees it, made from every history entry it can see and each table's row count and latest update (including stored resized image copies). It is the same for a full and an incremental export of the same state, so a backup sends the `ETag` of the last export it applied as `If-None-Match`, with or without `since`, and gets `304` with no body when nothing has changed since; the API answers that before reading any records. A `304` carries a new cursor in the `Loreum-Export-Cursor` header; use it in place of the one sent, so a backup of a world that does not change never reaches the cursor's one-week limit. Keep the stored `ETag`, which a `304` repeats. History, API keys, and connected apps are not included.
+
+**Incremental exports.** Pass the previous export's `cursor` as `?since=<cursor>` to get only what changed after it. The cursor is opaque and signed by the server for one project; an edited cursor, or another project's, gets `400`, and one issued more than a week ago gets `410`. `entities`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotPoints`, `works`, `chapters`, and `scenes` then hold the records created or changed since, and `deleted` lists the ones removed as `{ type, id }`, where `type` is the array's name. Records deleted along with another (an entity's relationships, a work's chapters and scenes) are listed too, and records whose links or references a change removed (an event's entity list after an entity is deleted, a relationship that started at a deleted event) are sent again, so applying an incremental export to the previous one gives the same records as a new full export. The other arrays and `project` are always complete. A change is found however long the transaction that made it ran; records that changed around the time of the previous export may be sent again, so save records by id. The changes come from the project's history; a cursor older than the history the project keeps gets `410 Gone`, and the client runs a full export instead. A malformed `since` gets `400`.
+
+A project can have one completed full export (without `since`) in any 24 hours: once the API has sent a full export's whole body, another full export gets `429`. A full export that stops before then, because the client disconnected, the connection timed out, or the server failed, does not count against that, so the client can retry it. To bound retries, a project can start at most 3 full exports in any 24 hours, completed or not; another gets `429`. Each `429` says which limit it hit and sets `Retry-After` to the seconds until the next full export is allowed. A `304` counts against neither limit, and incremental exports are not limited this way. Exports are limited to 10 a minute per client. Each user and each project has one export running at a time across all API processes (another request gets `429` with `Retry-After`); if an API process stops mid-export, other processes count its export as running for up to its time limit plus 90 seconds. Each API process streams at most 2 at a time (`503` with `Retry-After`). An export that runs for 10 minutes, or whose client reads nothing for a minute, is closed. See [Rate limits and fair use](#rate-limits-and-fair-use).
+
 #### `PATCH /projects/:slug` - Built
 
 Update a project.
@@ -217,15 +241,19 @@ Delete a project and all nested resources.
 
 Get timeline configuration for a project.
 
-**Response:** `{ timelineMode, timelineStart, timelineEnd, timelineLabelPrefix, timelineLabelSuffix, timelineBeforeZeroPrefix, timelineBeforeZeroSuffix, timelineZeroSide }`
+**Response:** `{ timelineMode, timelineStart, timelineEnd, timelineLabelPrefix, timelineLabelSuffix, timelineBeforeZeroPrefix, timelineBeforeZeroSuffix, timelineZeroSide, publicUntilDate, publicUntilValue, mapRangeStart, mapRangeEnd }`
 
 #### `PUT /projects/:slug/timeline-config` - Built
 
 Save timeline configuration.
 
-**Body:** `{ timelineMode?, timelineStart?, timelineEnd?, timelineLabelPrefix?, timelineLabelSuffix?, timelineBeforeZeroPrefix?, timelineBeforeZeroSuffix?, timelineZeroSide? }`
+**Body:** `{ timelineMode?, timelineStart?, timelineEnd?, timelineLabelPrefix?, timelineLabelSuffix?, timelineBeforeZeroPrefix?, timelineBeforeZeroSuffix?, timelineZeroSide?, publicUntil?, mapRange? }`
 
-In a custom calendar, a value is labeled `prefix + value + suffix`, with whole values as they are and others to one decimal place. When `timelineBeforeZeroPrefix` or `timelineBeforeZeroSuffix` is set, a value below zero is labeled by its absolute value with those instead: with the suffix `" ABY"` and the before-zero suffix `" BBY"`, -19 is `19 BBY` and 4 is `4 ABY`. While both are null, -19 is `-19 ABY`. `timelineZeroSide` says which side of zero the value 0 is labeled on while before-zero labels are set: `"after"` (the default) writes `0 ABY`, and `"before"` writes `0 BBY`. Any other value is refused with 400. Without before-zero labels, 0 always takes the regular labels. The API writes these labels when it moves an era's events. Event `dateValue` and `endDateValue`, and the values an era move computes, are stored rounded to six decimal places, so floating-point noise such as `4.699999999999999` is stored as `4.7`.
+`publicUntil` sets the [story cutoff](#story-cutoff): `{ date }` with an ISO date in a standard calendar, `{ dateValue }` in a custom one, or `null` to show everything. A cutoff that doesn't fit the calendar is refused with 400. The response gives it as `publicUntilDate` (the ISO date, or the value's label in a custom calendar) and `publicUntilValue`.
+
+In a custom calendar, a value is labeled `prefix + value + suffix`, with whole values as they are and others to one decimal place. When `timelineBeforeZeroPrefix` or `timelineBeforeZeroSuffix` is set, a value below zero is labeled by its absolute value with those instead: with the suffix `" ABY"` and the before-zero suffix `" BBY"`, -19 is `19 BBY` and 4 is `4 ABY`. While both are null, -19 is `-19 ABY`. `timelineZeroSide` says which side of zero the value 0 is labeled on while before-zero labels are set: `"after"` (the default) writes `0 ABY`, and `"before"` writes `0 BBY`. Any other value is refused with 400. A value below 0 always takes the before-zero labels, even when it rounds to 0, and a value above 0 takes the regular ones, so year 0 has two sides: with the default zero side, `0` is `0 ABY` and `-0.01` is `0 BBY`; with `"before"`, `0` is `0 BBY` and `0.01` is `0 ABY`. Without before-zero labels, 0 always takes the regular labels. Events may lie outside `timelineStart` and `timelineEnd`; the chart widens to show them. The API writes these labels when it moves an era's events. Event `dateValue` and `endDateValue`, and the values an era move computes, are stored rounded to six decimal places, so floating-point noise such as `4.699999999999999` is stored as `4.7`.
+
+`mapRange` is `{ start, end }`, the timeline positions the relationship map's time slider opens at, or null to open at the whole timeline. The start must come before the end, and both must be numbers, or the request is refused with 400. Leaving the field out keeps the stored range. The response gives it as `mapRangeStart` and `mapRangeEnd`, both null when none is set. A reader's own choice in their browser takes precedence over it.
 
 ---
 
@@ -237,23 +265,24 @@ In a custom calendar, a value is labeled `prefix + value + suffix`, with whole v
 
 Create an entity.
 
-| Field          | Type     | Required | Notes                                                                            |
-| -------------- | -------- | -------- | -------------------------------------------------------------------------------- |
-| `type`         | enum     | yes      | `CHARACTER`, `LOCATION`, `ORGANIZATION`, `ITEM`                                  |
-| `name`         | string   | yes      | 1-100 chars. Slug auto-generated                                                 |
-| `summary`      | string   | no       | Short description                                                                |
-| `description`  | string   | no       | Full description                                                                 |
-| `backstory`    | string   | no       | History/origin                                                                   |
-| `secrets`      | string   | no       | Never shown in public wiki                                                       |
-| `notes`        | string   | no       | Author's private notes                                                           |
-| `imageUrl`     | string   | no       | External image URL; replaces the profile image                                   |
-| `tags`         | string[] | no       | Tag names (created if they don't exist)                                          |
-| `names`        | object[] | no       | Other names in order; see [Other names](#other-names)                            |
-| `statuses`     | object[] | no       | Status changes; see [Status changes](#status-changes)                            |
-| `character`    | object   | no       | `{ status?, species?, age?, gender?, pronouns?, role? }`; `status` is deprecated |
-| `location`     | object   | no       | `{ region?, condition?, mapId? }`                                                |
-| `organization` | object   | no       | `{ ideology?, territory?, status?, parentOrgId? }`; `status` too                 |
-| `item`         | object   | no       | `{ itemTypeId?, fields? }`                                                       |
+| Field          | Type     | Required | Notes                                                                                                                                 |
+| -------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `type`         | enum     | yes      | `CHARACTER`, `LOCATION`, `ORGANIZATION`, `ITEM`                                                                                       |
+| `name`         | string   | yes      | 1-100 chars. Slug auto-generated                                                                                                      |
+| `summary`      | string   | no       | Short description                                                                                                                     |
+| `description`  | string   | no       | Full description                                                                                                                      |
+| `backstory`    | string   | no       | History/origin                                                                                                                        |
+| `secrets`      | string   | no       | Never shown in public wiki                                                                                                            |
+| `notes`        | string   | no       | Author's private notes                                                                                                                |
+| `imageUrl`     | string   | no       | External image URL; replaces the profile image                                                                                        |
+| `tags`         | string[] | no       | Tag names; a tag that doesn't exist is created, with its own history entry                                                            |
+| `names`        | object[] | no       | Other names in order; see [Other names](#other-names)                                                                                 |
+| `statuses`     | object[] | no       | Status changes; see [Status changes](#status-changes)                                                                                 |
+| `character`    | object   | no       | `{ status?, species?, age?, gender?, pronouns?, role? }`; `status` is deprecated                                                      |
+| `location`     | object   | no       | `{ region?, condition?, mapId? }`                                                                                                     |
+| `organization` | object   | no       | `{ ideology?, territory?, status?, parentOrgId? }`; `parentOrgId` takes the parent's slug or id and is stored as its id; `status` too |
+| `item`         | object   | no       | `{ itemTypeId?, fields? }`; `itemTypeId` takes the custom type's slug or id and is stored as its id                                   |
+| `kind`         | string   | no       | One of the type's kinds (characters, locations, organizations); see [Kinds](#kinds)                                                   |
 
 **Response:** 201, entity object.
 
@@ -269,6 +298,7 @@ List entities with optional filters.
 | ----------- | ------ | ------------------------------------------------------------------------------ |
 | `type`      | string | Filter by entity type                                                          |
 | `q`         | string | Case-insensitive text in the main name or any other name, secret ones included |
+| `kind`      | string | Only entities of this kind, ignoring case; `none` for entities without a kind  |
 
 #### `GET /projects/:projectSlug/entities/:slug` - Built
 
@@ -280,7 +310,7 @@ Get entity with all connected data: relationships, timeline events, lore article
 
 #### `PATCH /projects/:projectSlug/entities/:slug` - Built
 
-Update an entity. Same body shape as create, all fields optional. `names` and `statuses` each replace their whole list; `[]` removes every entry, and leaving the field out keeps them.
+Update an entity. Same body shape as create, all fields optional. `names` and `statuses` each replace their whole list; `[]` removes every entry, and leaving the field out keeps them. `namesPatch` and `statusesPatch` change single entries instead: each takes `{ add?, update?, remove? }`, where `add` holds new entries, `update` holds entries with the `id` of an existing one and only the fields to change (`start` or `end` set to `null` opens that end of a name's period), and `remove` holds ids. Entries not mentioned stay as they are, with their stored period or event kept without re-checking, and new ones go after them; a name must still differ from every other name on the list. A field sent as `null` in `update` is rejected, except a name's `start` and `end`. A patch id the entity doesn't have, an id on an added entry, and sending a patch together with its full list are rejected with 400.
 
 #### Relabels with a gender change
 
@@ -337,6 +367,10 @@ Rules, each rejected with 400 and a message naming the name:
 
 Other names count everywhere a name is looked up: `q` on the entity list, `GET /projects/:slug/search` (an entity result has `matchedName` when the query matched an other name and not the main name), and `[[...]]` references. `[[Darth Vader]]` resolves to the entity that has Darth Vader as a name. A name that two records share, as a main name or an other name, resolves as `ambiguous` with both candidates; a type prefix or a unique name settles it. Changing or removing an other name does not rewrite references that use it; they show up as unresolved.
 
+A name that ends in a parenthesis can also be referenced by the words inside it: `[[Order 66]]` resolves to the event "The Jedi Purge (Order 66)" when no record is named "Order 66" exactly, and an exact name always wins. So creating a record named exactly "Order 66" later takes over the `[[Order 66]]` links that found "The Jedi Purge (Order 66)" until then. Backlinks include these references; renaming the record rewrites only references that use its whole name.
+
+For a reference that resolves to nothing, `GET /projects/:slug/references/resolve`, `GET /projects/:slug/references/unresolved`, and the `references` report of MCP write tools list records with a similar name (`suggestions`, or `didYouMean` in MCP): names that contain the written name, or whole-word names the written name contains, at most five per reference, closest in length first, limited by a type prefix. Only the first 20 distinct written names of 3 to 200 characters in a request get suggestions. The public wiki's resolve endpoint gives none.
+
 Secret names (`secret: true`) work the same way for the owner, their API keys, and MCP. The public wiki never serves them: they are left out of entity articles, the search index, reference resolution and backlinks, and timeline display names.
 
 Requests may send a name's `id` (from the entity's `names`) to update that name in place and keep its id, even when it is renamed. A name sent without an `id` updates the stored name with the same text, ignoring case and spacing; an `id` the entity doesn't have is ignored.
@@ -381,7 +415,9 @@ Renaming an entity can change its slug. Reads by slug accept these addresses, an
 
 1. The slug an entity has now.
 2. A slug an entity had before a rename. Each old slug leads to the entity that gave it up most recently; undoing a rename that took over another entity's old slug gives it back to that entity. History starts with release 0.5.2; renames before it left no record.
-3. The slug form of an other name, when exactly one entity in the world has an other name with that slug form. A shared other name matches nothing.
+3. An other name's address, when exactly one entity in the world has an other name with that address. A shared other name matches nothing.
+
+An other name's address is its slug form, with a counter (`old-ben-1`, `old-ben-2`) when another entity already has that address as its slug or an old slug. A name keeps its address when its entity is saved again with the same name, and a new or renamed entity skips the addresses of other entities' public other names, so a name's address doesn't move.
 
 Otherwise the read returns 404. Deleting an entity removes its old slugs, and undoing the delete puts back those that no other entity has taken since. `GET /projects/:projectSlug/entities/:slug`, `GET /worlds/:slug/entities/:entitySlug`, and MCP `get_entity` use these rules, and their responses carry the current `slug`; the web app redirects to it with a temporary redirect, because an address can later lead elsewhere. Writes (`PATCH`, `DELETE`, members, gallery) take the current slug only; for another address of an entity they return 404 with a message naming the current slug.
 
@@ -416,7 +452,9 @@ Delete the character's membership in the organization `:slug`. Both entities sta
 
 #### `POST /projects/:projectSlug/images` - Built
 
-Upload an image as multipart field `file`. PNG, JPEG, WebP, or GIF, at most 8 MB. The type is detected from the file's bytes; the declared content type is ignored.
+Upload an image as multipart field `file`. PNG, JPEG, WebP, GIF, or SVG, at most 8 MB. The type is detected from the file's bytes; the declared content type is ignored.
+
+An SVG is stored and served as a PNG picture 2048 pixels on its longer side, so script in it never runs. It must be UTF-8 with no document type, and may link only to its own elements (`#id`) and to embedded PNG, JPEG, GIF, or WebP data; other links, `@import`, `<marker>`, `<feImage>`, `<feMorphology>`, `<feConvolveMatrix>`, `<feTurbulence>`, `href` on elements other than `<use>`, `<textPath>`, gradients, and `<image>`, CSS transform properties (the `transform` attribute is fine), a root `preserveAspectRatio` other than the default, blurs wider than 100 rendered pixels or in a document that enlarges content, and SVGs too complex to render get 415. These checks catch obvious abuse early; the time limit on rendering is the bound. Rendering runs in a separate process with a 10-second limit, two at a time per API process, with up to six more waiting; past that, or after 20 seconds of waiting, the upload gets `503` with `Retry-After`, as it does if the renderer fails.
 
 **Response:** 201, `{ id, url, width, height, contentType, byteSize }`. Markdown refers to the image as `![caption](image:<id>)`.
 
@@ -443,7 +481,7 @@ pnpm --filter api admin:storage <email> clear   # back to the plan
 
 #### `GET /images/:imageId` - Built
 
-The image's bytes, streamed from private storage. Images of `PUBLIC` and `UNLISTED` projects need no auth and are served with `Cache-Control: public, max-age=300, must-revalidate`. Images of private projects need the owner's session or an API key of the project, and are served with `Cache-Control: private, max-age=300, must-revalidate`. Any refusal is a 404. The ETag is the image id, and `If-None-Match` is answered with 304 only after access is checked, so revalidating an image whose project has become private gets a 404.
+The image's bytes, streamed from private storage. Images of `PUBLIC` and `UNLISTED` projects need no auth and are served with `Cache-Control: public, max-age=300, s-maxage=86400, must-revalidate`; a shared cache such as Cloudflare's may keep them for a day, and the API purges an image from Cloudflare's cache when it stops being public. Images of private projects need the owner's session or an API key of the project, and are served with `Cache-Control: private, max-age=300, must-revalidate` and `Vary: Cookie, Authorization`. Any refusal is a 404. The ETag is the image id, and `If-None-Match` is answered with 304 only after access is checked, so revalidating an image whose project has become private gets a 404.
 
 An image's bytes never change, but its project can go from public to private, so caches keep images for five minutes and then revalidate rather than keeping them as immutable. The cost is one small conditional request per image every five minutes; the limit is that a copy a browser or CDN already holds can be shown for up to five minutes after the project goes private. Responses carry `Cross-Origin-Resource-Policy: cross-origin` so the web app can display them.
 
@@ -506,10 +544,10 @@ Field types: `text`, `textarea`, `number`, `boolean`, `select`, `multi_select`, 
 - `options` is required for `select` and `multi_select`.
 - `unit`, `min`, `max`, and `step` apply to `number` fields only, and `min` may not exceed `max`. Values outside `min` and `max` are rejected; `step` is an input hint and values are not rounded to it.
 - `section` groups fields under a heading such as "Offense". Sections are shown in the order their first field appears, after fields without one.
-- `entityTypeId` (for `entity_ref`) narrows the web picker to a built-in type (`CHARACTER`, `LOCATION`, `ORGANIZATION`) or a custom type, by the type's id, so renaming the type keeps it. A new target must be a type in the project; a stored target whose type was deleted is kept, and the picker then offers any entity. The older `entityTypeSlug` (`characters`, `locations`, `organizations`, or a custom type slug) is still accepted and converted to `entityTypeId` on save; stored slugs were converted by migration `20261202000000_entity_ref_target_ids`.
+- `entityTypeId` (for `entity_ref`) narrows the web picker to a built-in type (`CHARACTER`, `LOCATION`, `ORGANIZATION`) or a custom type, by the type's id or current slug, and is stored as the id, so renaming the type keeps it. A new target must be a type in the project; a stored target whose type was deleted is kept, and the picker then offers any entity. The older `entityTypeSlug` (`characters`, `locations`, `organizations`, or a custom type slug) is still accepted and converted to `entityTypeId` on save; stored slugs were converted by migration `20261202000000_entity_ref_target_ids`.
 - New keys must be lowercase letters, digits, and single underscores. Keys already stored keep their spelling.
 
-Field values are stored as typed JSON keyed by field key: numbers as JSON numbers, booleans as `true`/`false`, `multi_select` as a list of options, `entity_ref` as the referenced entity's id, and the rest as strings. `item.fields` on `POST`/`PATCH /entities` is checked against the item's type: on update only the keys sent change, `null` removes a key, and values stored before typed storage (for example `"240"` in a number field) stay as they are until replaced.
+Field values are stored as typed JSON keyed by field key: numbers as JSON numbers, booleans as `true`/`false`, `multi_select` as a list of options, `entity_ref` as the referenced entity's id (a write may give the entity's current slug instead, which is stored as its id), and the rest as strings. `item.fields` on `POST`/`PATCH /entities` is checked against the item's type: on update only the keys sent change, `null` removes a key, and values stored before typed storage (for example `"240"` in a number field) stay as they are until replaced.
 
 #### `GET /projects/:projectSlug/entity-types` - Built
 
@@ -522,6 +560,20 @@ List all entity types for a project.
 #### `DELETE /projects/:projectSlug/entity-types/:slug` - Built
 
 **Response:** 204 No Content
+
+### Kinds
+
+Characters, locations, and organizations can be grouped into kinds the world defines, such as Droid or Clone for characters and Superweapon for locations. An entity has at most one kind (`kind`, `null` for none), and keeps every built-in feature of its type. A custom field with a `kind` applies only to entities of that kind; a field without one applies to every entity of the type.
+
+- `GET /projects/:projectSlug/entity-schemas/:entityType/kinds` returns the kinds in order.
+- `PUT /projects/:projectSlug/entity-schemas/:entityType/kinds` with `{ "kinds": [...] }` replaces them: at most 50, each 1 to 60 characters, no two the same ignoring case, and not `none`, which the list filter uses. A kind that entities or fields still use can't be removed (400, naming them).
+- `PUT /projects/:projectSlug/entity-schemas/:entityType` also takes `kinds`, saving kinds and fields as one change with one history entry; the result is checked as a whole, and nothing is saved when it fails.
+- Undoing a kinds change is refused (409, naming them) while entities have a kind the undo would remove.
+- A field's `kind` in `PUT /projects/:projectSlug/entity-schemas/:entityType` must be one of the type's kinds.
+- An entity's `kind` must be one of its type's kinds (matched ignoring case, stored as the kind is spelled); items are refused, since they have custom types.
+- Writing a custom field of another kind is refused. Values kept from an earlier kind stay stored but aren't returned with the entity's fields, in the workspace or on the public wiki, until the entity has that kind again.
+
+MCP: `create_entity` and `update_entity` take `kind`, `list_entities` takes `kind`, `get_entity_field_schema` returns `{ kinds, fieldSchema }`, and `update_entity_field_schema` takes `kinds`.
 
 ---
 
@@ -642,7 +694,7 @@ Every write is recorded in the world's history, and undo restores the labels, ki
 
 Everything the relationship map shows for a world, read in one snapshot: `{ world, calendar, range, entities, relationships, events, eras }`.
 
-- `world` is `{ name, slug, description }`, and `calendar` holds the world's timeline settings as in the [timeline config](#get-projectsslugtimeline-config---built).
+- `world` is `{ name, slug, description }`, and `calendar` holds the world's timeline settings as in the [timeline config](#get-projectsslugtimeline-config---built), with the map's opening range as `mapRange` (`{ start, end }` or null) in place of `mapRangeStart` and `mapRangeEnd`.
 - `range` is `{ start, end }`, the smallest span holding the world's timeline bounds, eras, events, periods, lives, and status changes, widened by 1 each way when it is a single point. It is null when nothing can be placed on the timeline.
 - `entities` are ordered by name. Each has `id`, `slug`, `name`, `type`, `itemType` (`{ slug, name, color }` for a custom type, else null), `summary`, `imageUrl`, `imageCrop`, `tags`, `otherNames`, `gender`, `pronouns` (null while the world doesn't use pronouns), `life` (`{ start, end, endDate }`), and `statuses` (`{ status, position }` for each status change that can be placed, in timeline order).
 - `relationships` are newest first, each with the [relationship](#relationships) fields `id`, `kind`, `label`, `targetLabel`, `bidirectional`, `description`, `start`, `end`, `period`, `sourceAge`, and `targetAge`, plus `sourceEntityId` and `targetEntityId`.
@@ -712,7 +764,11 @@ Events are listed in timeline order: by where each starts (the ISO `date` in a s
 
 Timeline event responses (list, single event, create, update, and an era shift's `events`) include `statusChanges`: the status changes that take effect at the event, as `{ id, status, secret, entity: { id, name, slug, type } }`, ordered by entity name. The entity need not be linked to the event.
 
-Each linked entity in a timeline event response has `entity.displayName`: the entity's other name whose period contains the event's start, or null when the main name applies. Ends are inclusive. When several periods contain the date, the first name in the entity's order wins. Names without a period never become a display name, and an event without a position on the timeline (a standard-calendar date that is not ISO, or a custom-calendar event without `dateValue`) gets null.
+Each linked entity in a timeline event response has `entity.displayName`: the entity's other name whose period contains the event's start, or null when the main name applies. Ends are inclusive. When several periods contain the date, the one that started last wins (an open start counts as the earliest), and ties go to the entity's order. Names without a period never become a display name, and an event without a position on the timeline (a standard-calendar date that is not ISO, or a custom-calendar event without `dateValue`) gets null.
+
+A name with a period is the entity's headline name during it: to rename someone at an event ("Darth Vader" from the Fall onward), give the other name a `start` at that event, and to keep a late title ("Emperor Palpatine") from showing earlier, make the earlier name the main name and the title an other name that starts later. Each linked entity also has `entity.age`: its age at the event's start from its birth and death status changes, in the shape of relationship ages, or null when none applies.
+
+Scenes give the same two facts for their cast: in single-scene reads, scene lists, and the `PATCH` response, each `characters[].entity` has `displayName` and `age` at the start of the scene's timeline event, both null for a scene without one. The public wiki's timeline and work pages work them out from non-secret names and status changes only.
 
 #### `GET /projects/:projectSlug/timeline/:id` - Built
 
@@ -772,13 +828,17 @@ In a standard calendar, event dates keep their day of the month, clamped to the 
 
 #### `POST /projects/:projectSlug/lore` - Built
 
-| Field         | Type     | Required | Notes                         |
-| ------------- | -------- | -------- | ----------------------------- |
-| `title`       | string   | yes      | Min 1 char                    |
-| `content`     | string   | yes      | Markdown. Min 1 char          |
-| `category`    | string   | no       | Grouping label                |
-| `entitySlugs` | string[] | no       | Link entities to this article |
-| `tags`        | string[] | no       | Tag names                     |
+| Field             | Type     | Required | Notes                          |
+| ----------------- | -------- | -------- | ------------------------------ |
+| `title`           | string   | yes      | Min 1 char                     |
+| `content`         | string   | yes      | Markdown. Min 1 char           |
+| `category`        | string   | no       | Grouping label                 |
+| `entitySlugs`     | string[] | no       | Link entities to this article  |
+| `tags`            | string[] | no       | Tag names; as for entities     |
+| `timelineEventId` | string   | no       | The event the article is about |
+| `eraSlug`         | string   | no       | The era the article is about   |
+
+An article about an event or era is listed with it: timeline events and eras (workspace and public wiki) carry `loreArticles` as `{ id, title, slug }`, and the article carries `timelineEvent` (`{ id, name, date }`) and `era` (`{ id, name, slug }`). An event or era from another world is refused with 400. Deleting the event or era clears the anchor, and undoing the delete restores it.
 
 #### `GET /projects/:projectSlug/lore` - Built
 
@@ -792,6 +852,8 @@ In a standard calendar, event dates keep their day of the month, clamped to the 
 
 #### `PATCH /projects/:projectSlug/lore/:slug` - Built
 
+Same fields, all optional. `timelineEventId` and `eraSlug` accept `null` to clear.
+
 #### `DELETE /projects/:projectSlug/lore/:slug` - Built
 
 **Response:** 204 No Content
@@ -802,49 +864,42 @@ In a standard calendar, event dates keep their day of the month, clamped to the 
 
 **Prefix:** `/projects/:projectSlug/style-guide`
 
-#### `GET /projects/:projectSlug/style-guide` - Planned
+#### `GET /projects/:projectSlug/style-guide` - Built
 
-Get the project's style guide.
-
-**Response:** StyleGuide object or 404 if not yet created.
+Get the project's style guide, or `{}` when none has been saved.
 
 ```json
 {
-  "id": "cuid",
   "projectId": "cuid",
-  "overview": "Sparse, grounded sci-fi prose...",
-  "voice": "Third-person limited, terse...",
+  "pov": "third-limited",
+  "tense": "past",
+  "voice": "Terse, grounded",
   "tone": "Melancholic with moments of dark humor",
-  "pov": "Rotating third limited between Kael and Sera by chapter",
-  "tense": "Past tense",
   "pacing": "Short sentences in action, longer in introspection",
-  "dialogue": "Naturalistic, characters interrupt each other...",
-  "vocabulary": "No modern slang, technical jargon for ship systems...",
-  "proseRules": "Never use 'suddenly'. Avoid adverbs. Prefer specific verbs...",
-  "examples": "Example passage text here...",
-  "notes": "Additional notes...",
+  "dialogueRules": "Characters interrupt each other",
+  "proseStyle": "Prefer specific verbs over adverbs",
+  "vocabulary": "No modern slang",
+  "customRules": "Never use 'suddenly'",
   "createdAt": "ISO date",
   "updatedAt": "ISO date"
 }
 ```
 
-#### `PUT /projects/:projectSlug/style-guide` - Planned
+#### `PUT /projects/:projectSlug/style-guide` - Built
 
-Create or update the style guide. Idempotent - creates if it doesn't exist, updates if it does. Only provided fields are updated.
+Creates or updates the style guide. A field left out is unchanged, and `null` clears it. The change is recorded in the project's history.
 
-| Field        | Type   | Required | Notes                          |
-| ------------ | ------ | -------- | ------------------------------ |
-| `overview`   | string | no       | High-level style description   |
-| `voice`      | string | no       | Narrative voice                |
-| `tone`       | string | no       | Emotional register             |
-| `pov`        | string | no       | POV conventions                |
-| `tense`      | string | no       | Past/present tense             |
-| `pacing`     | string | no       | Pacing guidelines              |
-| `dialogue`   | string | no       | Dialogue conventions           |
-| `vocabulary` | string | no       | Word choice, dialect, register |
-| `proseRules` | string | no       | Do's and don'ts                |
-| `examples`   | string | no       | Example passages               |
-| `notes`      | string | no       | Anything else                  |
+| Field           | Type           | Required | Notes                                                     |
+| --------------- | -------------- | -------- | --------------------------------------------------------- |
+| `pov`           | string \| null | no       | `first`, `second`, `third-limited`, or `third-omniscient` |
+| `tense`         | string \| null | no       | `past` or `present`                                       |
+| `voice`         | string \| null | no       | Narrative voice                                           |
+| `tone`          | string \| null | no       | Emotional register                                        |
+| `pacing`        | string \| null | no       | Pacing guidelines                                         |
+| `dialogueRules` | string \| null | no       | Dialogue conventions                                      |
+| `proseStyle`    | string \| null | no       | Prose conventions                                         |
+| `vocabulary`    | string \| null | no       | Word choice, dialect, register                            |
+| `customRules`   | string \| null | no       | Anything else                                             |
 
 ---
 
@@ -896,6 +951,8 @@ Create or update the style guide. Idempotent - creates if it doesn't exist, upda
 ##### `PATCH /projects/:projectSlug/storyboard/points/:id` - Built
 
 Same fields, all optional. Nullable fields accept `null` to clear.
+
+`characterSlugs` (also accepted by the MCP `create_scene` and `update_scene` tools) sets the cast besides the POV; on update it replaces that cast, and `[]` clears it. `addCharacterSlugs` adds to the stored cast instead, keeping members another edit added since the client last read the scene; sending both is a 400. A single-scene `GET` and the `PATCH` response include `castSuggestions`: the characters and items linked with `[[...]]` in the scene's description or prose that are not in the cast yet, each as `{ id, name, slug, type }`.
 
 ##### `DELETE /projects/:projectSlug/storyboard/points/:id` - Built
 
@@ -953,16 +1010,21 @@ The same fields, all optional, with the same limits. `notes: null` clears the no
 
 ##### `POST /projects/:projectSlug/storyboard/scenes` - Built
 
-| Field              | Type   | Required | Notes                           |
-| ------------------ | ------ | -------- | ------------------------------- |
-| `chapterId`        | string | yes      |                                 |
-| `sequenceNumber`   | number | yes      | Order within chapter            |
-| `title`            | string | no       |                                 |
-| `description`      | string | no       | What happens                    |
-| `plotlineSlug`     | string | no       | Which arc this scene belongs to |
-| `povCharacterSlug` | string | no       | POV character                   |
-| `locationSlug`     | string | no       | Where it takes place            |
-| `timelineEventId`  | string | no       | When it happens                 |
+| Field               | Type     | Required | Notes                           |
+| ------------------- | -------- | -------- | ------------------------------- |
+| `chapterId`         | string   | yes      |                                 |
+| `sequenceNumber`    | number   | yes      | Order within chapter            |
+| `title`             | string   | no       |                                 |
+| `description`       | string   | no       | What happens                    |
+| `plotlineSlug`      | string   | no       | Which arc this scene belongs to |
+| `povCharacterSlug`  | string   | no       | POV character                   |
+| `locationSlug`      | string   | no       | Where it takes place            |
+| `timelineEventId`   | string   | no       | When it happens                 |
+| `locationSlugs`     | string[] | no       | Every location, main first      |
+| `plotlineSlugs`     | string[] | no       | Every plotline, main first      |
+| `povCharacterSlugs` | string[] | no       | Every POV character             |
+
+A scene can take place in several locations, advance several plotlines, and have several POV characters. The list fields set them all in order, and the first location and plotline are the main ones, which `location`, `plotline`, `locationSlug`, and `plotlineSlug` keep meaning. Reads add `locations` and `plotlines`, main first. On update a list replaces the whole set and `[]` clears it; the single field sets only the main one and keeps the others (a record that becomes the main one leaves the others). Sending a list with its single field, or a list that names a record twice, is a 400. MCP `create_scene` and `update_scene` take the same fields. The public wiki work page lists every location and plotline, and a location's page lists every scene set there.
 
 ##### `GET /projects/:projectSlug/storyboard/scenes` - Built
 
@@ -986,6 +1048,12 @@ Same fields, all optional. Nullable fields accept `null` to clear.
 
 No authentication required. Only returns data from projects with `PUBLIC` or `UNLISTED` visibility. The `secrets` field, secret other names, secret status changes, and the deprecated `status` field are never exposed.
 
+#### Story cutoff
+
+A world can show its story on the wiki up to a date (`publicUntil` in the [timeline config](#put-projectsslugtimeline-config---built)). Every route under `/worlds/:slug` then leaves out what is dated after it: timeline events and eras that start later, status changes and other names that start later, relationships that start later, and lore articles, scenes, and plot points tied to a hidden event, era, or scene. An event, era, name, or relationship that starts before the cutoff and ends after it is shown as still running, with its end left out (null; the relationship map draws it up to the cutoff). Entities whose life starts after the cutoff (by their public status changes) are left out everywhere, like a secret: their page answers 404, and lists, links, backlinks, search, and the map leave them out. Every other entity is shown by the name it goes by at the cutoff when an other name applies then, and its address is that name's slug; its main name, which may be a later one, isn't shown, and its stored slug still leads to the page. A custom calendar's cutoff is labelled with the world's current labels. Records without a date are shown. The world overview gives the cutoff as `publicUntil` and counts only what is shown; an entity article adds `asOf: { date, displayName, age }`, the name that applies at the cutoff and the age then. Search, the search index, reference resolution (a reference to a hidden record or through a later name resolves to nothing), backlinks, and the relationship map follow it too. Lore articles and addresses made from a hidden name answer 404. The workspace, REST routes under `/projects`, and MCP always see everything.
+
+Text is shown as written: a description written before the cutoff that names a later event or name still shows those words, unlinked. A scene published later but set before the cutoff (a flashback) is shown, because only its event's date counts.
+
 #### `GET /worlds` - Built
 
 List public worlds a page at a time. Unlisted and private worlds are never listed.
@@ -1001,7 +1069,7 @@ Response: `{ worlds, nextOffset }`. Each world has `id`, `name`, `slug`, `descri
 
 #### `GET /worlds/:slug` - Built
 
-Get the public world overview: `{ id, name, slug, description, visibility, theme, updatedAt, credit, types, counts, calendar }`. `calendar` says how the world writes dates: `mode`, `prefix`, `suffix`, `beforeZeroPrefix`, `beforeZeroSuffix`, and `zeroSide`, as in the [timeline config](#get-projectsslugtimeline-config---built), plus `start` and `end`, the world's timeline range as positions (era years in a standard calendar, the world's own values in a custom one), each null when the author hasn't set it.
+Get the public world overview: `{ id, name, slug, description, visibility, theme, updatedAt, credit, types, counts, publicUntil, calendar }`. `calendar` says how the world writes dates: `mode`, `prefix`, `suffix`, `beforeZeroPrefix`, `beforeZeroSuffix`, and `zeroSide`, as in the [timeline config](#get-projectsslugtimeline-config---built), plus `start` and `end`, the world's timeline range as positions (era years in a standard calendar, the world's own values in a custom one), each null when the author hasn't set it.
 
 #### `GET /worlds/:slug/entities` - Built
 
@@ -1023,7 +1091,7 @@ The relationship map of a public world, in the shape of [`GET /projects/:project
 
 #### `GET /worlds/:slug/timeline` - Built
 
-Timeline events with era and entity info, in the workspace list's order. Each entity has `displayName`, worked out as in the workspace from non-secret names only. `statusChanges` lists the non-secret status changes at each event, without `secret`.
+Timeline events with era and entity info, in the workspace list's order. Each entity has `displayName` and `age`, worked out as in the workspace from non-secret names and status changes only. `statusChanges` lists the non-secret status changes at each event, without `secret`.
 
 #### `GET /worlds/:slug/search-index` - Built
 
@@ -1170,7 +1238,7 @@ Write (`READ_WRITE` only). There is one write tool per kind of record, plus `del
 | `world`         | `project`, `style_guide`, `timeline_config`, `credit` (one object each)                                                                                                                                                                                                      |
 | `delete`        | `items`: 1 to 100 `{ kind, slug?, id?, name?, characterSlug?, entities?, moveTo? }`                                                                                                                                                                                          |
 
-Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; entity `create` and `update` accept `names` with the [other names](#other-names) rules and `statuses` with the [status changes](#status-changes) rules, and `update` replaces each list; the `status` field of `character` and `organization` is deprecated; scenes accept `content` prose). A character's `gender` and `pronouns` follow the REST rules, including the "Use pronouns" setting, which `world`'s `project` object sets as `usePronouns`. MCP doesn't relabel: when an entity `update` moves a character's gender to another group, its result adds `relabelSuggestions`, the labels on the character's side that could change, which the client applies with `relationships` `update` after asking the author. `relationships` `create` and `update` take `label`, `targetLabel`, `kind`, `start`, and `end` with the [relationship rules](#relationship-rules), and the deprecated `bidirectional`. `entities` `add_members` takes `organizationSlug`, `characterSlug`, `role` (up to 100 characters), `start`, and `end`, and returns the membership relationship. Every operation calls the same service as its REST route, so it is recorded in history and can be undone. `mcp-parity.spec.ts` maps every REST write route to a tool, a list of a write tool, or a kind of `delete`, or to the reason it has none: creating or deleting a world, credentials, account settings, and the OAuth protocol.
+Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; entity `create` and `update` accept `names` with the [other names](#other-names) rules and `statuses` with the [status changes](#status-changes) rules, and `update` replaces each list unless it sends `namesPatch` or `statusesPatch` to add, change, or remove single entries; the `status` field of `character` and `organization` is deprecated; scenes accept `content` prose). A character's `gender` and `pronouns` follow the REST rules, including the "Use pronouns" setting, which `world`'s `project` object sets as `usePronouns`. MCP doesn't relabel: when an entity `update` moves a character's gender to another group, its result adds `relabelSuggestions`, the labels on the character's side that could change, which the client applies with `relationships` `update` after asking the author. `relationships` `create` and `update` take `label`, `targetLabel`, `kind`, `start`, and `end` with the [relationship rules](#relationship-rules), and the deprecated `bidirectional`. `entities` `add_members` takes `organizationSlug`, `characterSlug`, `role` (up to 100 characters), `start`, and `end`, and returns the membership relationship. Every operation calls the same service as its REST route, so it is recorded in history and can be undone. `mcp-parity.spec.ts` maps every REST write route to a tool, a list of a write tool, or a kind of `delete`, or to the reason it has none: creating or deleting a world, credentials, account settings, and the OAuth protocol.
 
 `delete` takes items of these kinds: `entity`, `entity_type`, `era`, `lore_article`, `plotline`, and `work` by `slug`; `relationship`, `timeline_event`, `plot_point`, `chapter`, and `scene` by `id`; `tag` and `lore_category` by `name`; `gallery_image` by the entity's `slug` and the image's `id`; and `org_member` by the organization's `slug` and `characterSlug`, which deletes the character's membership relationship and is refused, listing the relationship ids, when the pair has more than one. `entity_type` items also take `entities` (`move` or `delete`) and `moveTo`, as `DELETE .../entity-types/:slug` does. An item with a field its kind doesn't use is refused. Removing an organization member is a `delete` kind because it discards the membership, so every removal goes through the one destructive tool. A call covers one kind of record (or, for `delete`, any kinds), so a change that spans tools, such as new entities and the events that link them, takes one call per tool, each undone on its own; values from one call's results go into the next call.
 
@@ -1193,17 +1261,42 @@ History tools. `list_history` is offered to every connection, as `GET .../histor
 
 Images:
 
-| Tool           | Input                                         | Returns                                                                           |
-| -------------- | --------------------------------------------- | --------------------------------------------------------------------------------- |
-| `upload_image` | `url` or `data` (base64 or a base64 data URL) | `{ id, url, width, height, contentType, byteSize }`, as `POST .../images` returns |
+| Tool           | Input                                                                                           | Returns                                                                                                                                                                                       |
+| -------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `upload_image` | `url` or `data` (base64 or a base64 data URL), or `images`: up to 10 of `{ url }` or `{ data }` | `{ id, url, width, height, contentType, byteSize }`, as `POST .../images` returns; for `images`, `{ results }` in input order, each `{ ok: true, ...those fields }` or `{ ok: false, error }` |
 
-`upload_image` stores images exactly as `POST /projects/:projectSlug/images` does: the type is detected from the bytes, the 8 MB and storage limits apply, and the resized copies are made. For a `url`, the API fetches only https URLs, resolves the host and refuses it unless every address is public (no private, loopback, link-local, unique-local, CGNAT, multicast, or unspecified IPv4 or IPv6 addresses, including IPv4-mapped IPv6), and connects to the address it checked so a changed DNS answer cannot send the request elsewhere. It follows at most 3 redirects and checks each one the same way, stops reading past 8 MB, and gives up after 15 seconds. `upload_image` isn't a list operation: it fetches a URL and stores a file outside the database, which a rolled-back transaction couldn't remove. The `gallery` lists and `delete`'s `gallery_image` kind return the whole gallery per item, as the REST gallery routes do. `world`'s `timeline_config` changes only the fields passed, `null` clears a field, and `start` must be less than `end`; its result is the calendar settings and the `dateGuide` that `get_project` reports. `get_entity` includes the entity's `gallery` in the REST shape.
+`upload_image` stores images exactly as `POST /projects/:projectSlug/images` does: the type is detected from the bytes, the 8 MB and storage limits apply, and the resized copies are made. For a `url`, the API fetches only https URLs, resolves the host and refuses it unless every address is public (no private, loopback, link-local, unique-local, CGNAT, multicast, or unspecified IPv4 or IPv6 addresses, including IPv4-mapped IPv6), and connects to the address it checked so a changed DNS answer cannot send the request elsewhere. It follows at most 3 redirects and checks each one the same way, stops reading past 8 MB, and gives up after 15 seconds. `upload_image` isn't a list operation: it fetches a URL and stores a file outside the database, which a rolled-back transaction couldn't remove. Its `images` form stores up to 10 images, 4 at a time, keeps the ones that succeed when others fail, and counts as one request against the MCP rate limit. The `gallery` lists and `delete`'s `gallery_image` kind return the whole gallery per item, as the REST gallery routes do. `world`'s `timeline_config` changes only the fields passed, `null` clears a field, and `start` must be less than `end`; its result is the calendar settings and the `dateGuide` that `get_project` reports. `get_entity` includes the entity's `gallery` in the REST shape.
 
 Resource: `loreum://project/overview` (same payload as `get_project`).
 
 ### Rate limiting
 
-Requests are rate limited per credential (hash of the bearer token) rather than per IP, so many users behind one hosted assistant's egress range do not throttle each other.
+Requests with a valid credential are rate limited per credential rather than per IP, so many users behind one hosted assistant's egress range do not throttle each other. See Rate limits and fair use.
+
+---
+
+## Rate limits and fair use
+
+A valid API key or OAuth access token is counted on its own, so many users behind one hosted assistant do not throttle each other. Everything else is counted per client IP, including a bearer token that is unknown, expired, or revoked: sending a different made-up token with each request does not escape the IP limit. The counters are shared by every API process. Going over any one window answers `429 Too Many Requests` with a `Retry-After` header in seconds; wait that long before retrying.
+
+| Route class     | Per second | Per 10 seconds | Per minute |
+| --------------- | ---------- | -------------- | ---------- |
+| Default         | 10         | 50             | 200        |
+| MCP             | 40         | 200            | 1,000      |
+| Image downloads | 60         | 300            | 1,200      |
+| Project export  | 2          | 5              | 10         |
+| Metrics scrape  | 2          | 10             | 30         |
+
+Each window starts at a client's first request in it and resets when it ends. If Redis is unavailable, the API allows requests instead of refusing them.
+
+Scheduled backups of your own projects are fine. A well-behaved job:
+
+- Uses a read-only API key for the project.
+- Runs one full export of a project a day at most, and otherwise calls `GET /projects/:slug/export` with `since` set to the last cursor and `If-None-Match` set to the last ETag, keeping the new cursor from a `304`'s `Loreum-Export-Cursor` header, and running a full export only after a `410`.
+- Downloads only the image ids missing from its last backup.
+- Waits for `Retry-After` after a `429`, and backs off exponentially after a `5xx`.
+
+A project with thousands of entities and images fits these limits: the data is one request, and each new image is one request. There is no separate bandwidth quota. Operators are alerted when one client is refused repeatedly, downloads an unusually large number of image bytes in an hour, or requests many exports in a day.
 
 ---
 
@@ -1228,22 +1321,35 @@ Requests are rate limited per credential (hash of the bearer token) rather than 
 
 ### Optional Environment Variables
 
-| Variable                          | Default                  | Description                                                                                   |
-| --------------------------------- | ------------------------ | --------------------------------------------------------------------------------------------- |
-| `JWT_ACCESS_TTL`                  | `2h`                     | JWT expiration                                                                                |
-| `TOKEN_ROTATION_MINUTES`          | `100`                    | Token rotation interval                                                                       |
-| `SESSION_TTL_DAYS`                | `60`                     | Session TTL                                                                                   |
-| `REDIS_URL`                       | `redis://localhost:6379` | Redis connection                                                                              |
-| `COOKIE_DOMAIN`                   | -                        | Cookie domain scope                                                                           |
-| `PUBLIC_API_URL`                  | `http://localhost:3021`  | Public API origin; OAuth issuer and base of every MCP URL. Must be exactly what clients paste |
-| `WEB_URL`                         | `CORS_ORIGIN`            | Web app origin (consent page, post-login redirect)                                            |
-| `OAUTH_ACCESS_TOKEN_TTL_SECONDS`  | `3600`                   | MCP OAuth access token lifetime                                                               |
-| `OAUTH_REFRESH_TOKEN_TTL_SECONDS` | `7776000`                | MCP OAuth refresh token lifetime (90 days)                                                    |
-| `OAUTH_ALLOWED_REDIRECT_URIS`     | -                        | Extra redirect URIs accepted for any client (comma separated)                                 |
-| `BILLING_ENABLED`                 | `false`                  | Enforce plan features/limits. Off = every account has everything                              |
-| `R2_KEY_PREFIX`                   | (empty)                  | Folder for new image objects, e.g. `dev/` to keep development uploads apart                   |
-| `DATABASE_POOL_SIZE`              | `10`                     | Postgres connections per API process; all processes together must fit `max_connections`       |
-| `DATABASE_LOCK_TIMEOUT_MS`        | `10000`                  | How long a request waits for a lock held by other work before it gets a retryable 409         |
+| Variable                                     | Default                  | Description                                                                                                                               |
+| -------------------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `JWT_ACCESS_TTL`                             | `2h`                     | JWT expiration                                                                                                                            |
+| `TOKEN_ROTATION_MINUTES`                     | `100`                    | Token rotation interval                                                                                                                   |
+| `SESSION_TTL_DAYS`                           | `60`                     | Session TTL                                                                                                                               |
+| `REDIS_URL`                                  | `redis://localhost:6379` | Redis connection                                                                                                                          |
+| `COOKIE_DOMAIN`                              | -                        | Cookie domain scope                                                                                                                       |
+| `PUBLIC_API_URL`                             | `http://localhost:3021`  | Public API origin; OAuth issuer and base of every MCP URL. Must be exactly what clients paste                                             |
+| `WEB_URL`                                    | `CORS_ORIGIN`            | Web app origin (consent page, post-login redirect)                                                                                        |
+| `OAUTH_ACCESS_TOKEN_TTL_SECONDS`             | `3600`                   | MCP OAuth access token lifetime                                                                                                           |
+| `OAUTH_REFRESH_TOKEN_TTL_SECONDS`            | `7776000`                | MCP OAuth refresh token lifetime (90 days)                                                                                                |
+| `OAUTH_ALLOWED_REDIRECT_URIS`                | -                        | Extra redirect URIs accepted for any client (comma separated)                                                                             |
+| `BILLING_ENABLED`                            | `false`                  | Enforce plan features/limits. Off = every account has everything                                                                          |
+| `R2_KEY_PREFIX`                              | (empty)                  | Folder for new image objects, e.g. `dev/` to keep development uploads apart                                                               |
+| `DATABASE_POOL_SIZE`                         | `10`                     | Postgres connections per API process; all processes together must fit `max_connections`                                                   |
+| `DATABASE_LOCK_TIMEOUT_MS`                   | `10000`                  | How long a request waits for a lock held by other work before it gets a retryable 409                                                     |
+| `TRUST_PROXY`                                | -                        | Proxies whose forwarding headers name the client: `loopback` (the default), `cloudflare`, IP addresses, or CIDR ranges. See DEPLOYMENT.md |
+| `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_API_TOKEN` | -                        | Zone and API token (Cache Purge permission) used to purge images from Cloudflare's cache; purges are skipped without them                 |
+| `BULLMQ_PREFIX`                              | `bull`                   | Optional prefix of the job queue keys in Redis, to separate several Loreum instances on one Redis server                                  |
+| `IMAGE_LINK_TTL_SECONDS`                     | `3600`                   | How long the signed image links in a project export work, from 60 seconds to 7 days                                                       |
+| `EXPORT_CURSOR_SECRET`                       | -                        | Key that signs project export cursors. Required in production                                                                             |
+| `METRICS_TOKEN`                              | -                        | Bearer token for `GET /v1/metrics` (Prometheus). The endpoint is off without it                                                           |
+| `ALERT_WEBHOOK_URL`                          | -                        | Slack- or Discord-compatible webhook that receives alerts                                                                                 |
+| `ALERT_EMAIL_TO`                             | -                        | Comma-separated addresses that receive operator alerts by email                                                                           |
+| `RESEND_API_KEY`                             | -                        | Resend API key for outbound email; without it emails are logged, not sent                                                                 |
+| `MAIL_FROM`                                  | -                        | Sender for outbound email; required with `RESEND_API_KEY`, as is `ALERT_EMAIL_TO`                                                         |
+| `ABUSE_THROTTLED_PER_5_MIN`                  | `100`                    | Refused requests from one client in 5 minutes that raise an alert                                                                         |
+| `ABUSE_IMAGE_GIB_PER_HOUR`                   | `5`                      | GiB of images sent to one client in an hour that raise an alert                                                                           |
+| `ABUSE_EXPORTS_PER_DAY`                      | `50`                     | Exports requested by one client in a day that raise an alert                                                                              |
 
 ---
 
@@ -1251,10 +1357,9 @@ Requests are rate limited per credential (hash of the bearer token) rather than 
 
 Features referenced in the MCP tools or product spec that don't have REST endpoints yet:
 
-| Gap                    | Notes                                                                                                                                                               |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Full-text search       | `GET /projects/:slug/search` and MCP `search_project` use Prisma `contains` across entities, lore, timeline events, and scenes. OpenSearch is the long-term backend |
-| Style guide endpoints  | `GET/PUT /projects/:slug/style-guide` - planned                                                                                                                     |
-| `Scene.styleNotes`     | Field not yet in schema                                                                                                                                             |
-| `Character.voiceNotes` | Field not yet in schema                                                                                                                                             |
-| Pagination             | No endpoints support pagination. Will be needed for projects with many entities                                                                                     |
+| Gap                    | Notes                                                                                                                                                                                                                                                   |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Full-text search       | `GET /projects/:slug/search` and MCP `search_project` use Prisma `contains` across entities, lore, timeline events, and scenes. OpenSearch is the long-term backend                                                                                     |
+| `Scene.styleNotes`     | Field not yet in schema                                                                                                                                                                                                                                 |
+| `Character.voiceNotes` | Field not yet in schema                                                                                                                                                                                                                                 |
+| Pagination             | Two list endpoints page: `GET /projects/:slug/history` takes `limit` (50 by default, at most 200) and `offset` and returns `{ entries, total }`, and `GET /worlds` takes `limit` and `offset` and returns `nextOffset`. Other lists return every record |

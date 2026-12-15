@@ -7,8 +7,8 @@ config();
 
 const USAGE = `Usage: pnpm db:backfill-name-slugs [--apply]
 
-Stores the slug form of other names saved before it was stored, so their
-addresses lead to their entities. Without --apply, prints the changes and
+Stores the address of other names saved before addresses were stored, so the names
+lead to their entities. Without --apply, prints the changes and
 writes nothing.`;
 
 /** See src/maintenance/name-slug-backfill.ts. Safe to run again. */

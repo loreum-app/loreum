@@ -23,7 +23,7 @@ import {
   sortChronologically,
   timelineMode,
 } from "./era-calendar";
-import { withDisplayNames } from "../entities/entity-names";
+import { withNamesAndAges } from "../entities/entity-moments";
 
 /** An era locked for an event write, with its range and its state before the write. */
 interface LockedEra {
@@ -33,6 +33,11 @@ interface LockedEra {
 }
 
 export const timelineEventInclude = {
+  // Lore articles about the event, listed with it on the timeline.
+  loreArticles: {
+    orderBy: { title: "asc" as const },
+    select: { id: true, title: true, slug: true },
+  },
   entities: {
     include: {
       entity: {
@@ -157,12 +162,12 @@ export class TimelineService {
 
   /**
    * Events as the workspace and MCP read them: each linked entity carries the
-   * other name that applies at the event's date (see withDisplayNames).
+   * other name that applies at the event's date, and their ages then (see withNamesAndAges).
    */
   private async withDisplayName<
     E extends Awaited<ReturnType<TimelineService["findRow"]>>,
   >(db: Tx, projectId: string, event: E) {
-    const [shown] = await withDisplayNames(db, projectId, [event], {
+    const [shown] = await withNamesAndAges(db, projectId, [event], {
       includeSecret: true,
     });
     return shown!;
@@ -197,7 +202,7 @@ export class TimelineService {
         include: timelineEventInclude,
       }),
     ]);
-    return withDisplayNames(
+    return withNamesAndAges(
       this.prisma,
       projectId,
       sortChronologically(events, timelineMode(project.timelineMode)),

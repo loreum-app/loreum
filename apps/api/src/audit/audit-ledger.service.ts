@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { loadStoryCutoff } from "../projects/story-cutoff";
 import {
   BadRequestException,
   ConflictException,
@@ -10,6 +11,7 @@ import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { shouldRerunTransaction } from "../common/database-conflicts";
 import { EntitlementsService } from "../billing/entitlements.service";
+import { WikiRevalidationService } from "../wiki-revalidation/wiki-revalidation.service";
 import { AuditContext } from "./audit.types";
 import type { FieldDefinition } from "@loreum/types";
 import { readFieldSchema } from "../entity-field-schemas/field-schema";
@@ -72,6 +74,7 @@ import {
   Tx,
   viewOf,
 } from "./record-snapshot";
+import { EventEmitter2 } from "@nestjs/event-emitter";
 
 export type LedgerChange = "CREATE" | "UPDATE" | "DELETE";
 
@@ -104,6 +107,12 @@ export interface LedgerRecordInput {
  */
 export interface LedgerWriter {
   readonly enabled: boolean;
+  /**
+   * Marks a project's own row as changed in this transaction, so its
+   * visibility is compared before commit (see projectsMadePrivate). record
+   * calls it for Project entries; undo calls it when it reverses one.
+   */
+  projectChanged(projectId: string): void;
   /**
    * Locks the record until the transaction ends, then snapshots it. Call it
    * before reading anything the write depends on, so a concurrent undo of the
@@ -197,6 +206,8 @@ export class AuditLedgerService {
   constructor(
     private prisma: PrismaService,
     private entitlements: EntitlementsService,
+    private wikiRevalidation: WikiRevalidationService,
+    private events: EventEmitter2,
   ) {}
 
   /**
@@ -223,11 +234,17 @@ export class AuditLedgerService {
 
     return this.retryConflicts(async () => {
       const touchedProjects = new Set<string>();
-      const result = await this.prisma.$transaction(
-        (tx) => work(tx, this.writer(tx, audit, touchedProjects, null)),
-        TRANSACTION_OPTIONS,
-      );
-      for (const projectId of touchedProjects) this.schedulePrune(projectId);
+      const changedProjects = new Set<string>();
+      let madePrivate: string[] = [];
+      const result = await this.prisma.$transaction(async (tx) => {
+        const done = await work(
+          tx,
+          this.writer(tx, audit, touchedProjects, changedProjects, null),
+        );
+        madePrivate = await projectsMadePrivate(tx, changedProjects);
+        return done;
+      }, TRANSACTION_OPTIONS);
+      await this.afterCommit(touchedProjects, madePrivate);
       return result;
     });
   }
@@ -283,6 +300,8 @@ export class AuditLedgerService {
     const deadline = Date.now() + this.batchLockWaitMs;
     for (let attempt = 0; ; attempt++) {
       const touchedProjects = new Set<string>();
+      const changedProjects = new Set<string>();
+      let madePrivate: string[] = [];
       const operation: BatchOperation = {
         id: undefined,
         renameLocked: lockRenames,
@@ -293,12 +312,19 @@ export class AuditLedgerService {
           if (lockRenames && !(await tryLockRenames(tx, projectId))) {
             throw new RenameLockBusy();
           }
-          const ledger = this.writer(tx, audit, touchedProjects, operation);
+          const ledger = this.writer(
+            tx,
+            audit,
+            touchedProjects,
+            changedProjects,
+            operation,
+          );
           const done = await this.batches.run({ tx, ledger }, work);
           await this.assertFitsHistory(tx, projectId, operation.entries);
+          madePrivate = await projectsMadePrivate(tx, changedProjects);
           return done;
         }, BATCH_TRANSACTION_OPTIONS);
-        for (const touched of touchedProjects) this.schedulePrune(touched);
+        await this.afterCommit(touchedProjects, madePrivate);
         return { result, historyEntryId: operation.id ?? null };
       } catch (err) {
         if (!(err instanceof RenameLockBusy)) throw err;
@@ -312,6 +338,21 @@ export class AuditLedgerService {
         const pause = Math.min(BATCH_LOCK_RETRY_MAX_MS, 50 * 2 ** attempt);
         await sleep(Math.min(left, pause * (0.5 + Math.random() / 2)));
       }
+    }
+  }
+
+  /**
+   * Tells listeners, after the transaction committed, that projects went
+   * from public or unlisted to private, so images cached as public can be
+   * purged. Every write that changes a project's visibility, an edit, an
+   * undo, or a batch, goes through transact or batch, so this is the one
+   * place it is checked.
+   */
+  private announcePrivate(projectIds: string[]) {
+    for (const projectId of projectIds) {
+      this.events.emit(PROJECT_MADE_PRIVATE_EVENT, {
+        projectId,
+      } satisfies ProjectMadePrivate);
     }
   }
 
@@ -364,6 +405,7 @@ export class AuditLedgerService {
     tx: Tx,
     audit: AuditContext | undefined,
     touchedProjects: Set<string>,
+    changedProjects: Set<string>,
     batch: BatchOperation | null,
   ): LedgerWriter {
     // Names of records locked for update, so a write that renames one can
@@ -376,6 +418,9 @@ export class AuditLedgerService {
 
     const ledger: LedgerWriter = {
       enabled: audit !== undefined,
+      projectChanged: (projectId) => {
+        changedProjects.add(projectId);
+      },
       capture: async (projectId, model, targetId, purpose, options) => {
         const ref = { projectId, model, targetId };
         const newName = isRenameableModel(model) ? options?.newName : undefined;
@@ -431,6 +476,7 @@ export class AuditLedgerService {
           );
           recordedEntries.set(`${input.model}:${input.targetId}`, id);
           touchedProjects.add(input.projectId);
+          if (input.model === "Project") changedProjects.add(input.projectId);
           if (batch) batch.entries += 1;
           const opens = batch
             ? batch.id === undefined
@@ -707,8 +753,40 @@ export class AuditLedgerService {
    * reference rewrites); every part is checked before anything changes.
    */
   async undo(projectId: string, entryId: string, actor: AuditContext) {
+    // An undo can rename the world or change its visibility; the wiki pages
+    // of the address it had then need their own refresh (see afterCommit).
+    const wikiBefore = await this.prisma.project.findUnique({
+      where: { id: projectId },
+      select: { slug: true, visibility: true },
+    });
+    const result = await this.undoEntry(projectId, entryId, actor);
+    // An undo writes its entry directly, not through record, so afterCommit
+    // doesn't see it.
+    this.schedulePrune(projectId);
+    this.wikiRevalidation.projectChanged(projectId);
+    await this.refreshHiddenRecordCount(projectId);
+    if (wikiBefore && wikiBefore.visibility !== "PRIVATE") {
+      const wikiAfter = await this.prisma.project.findUnique({
+        where: { id: projectId },
+        select: { slug: true, visibility: true },
+      });
+      if (
+        wikiAfter?.slug !== wikiBefore.slug ||
+        wikiAfter.visibility !== wikiBefore.visibility
+      ) {
+        void this.wikiRevalidation.worldChanged(wikiBefore.slug);
+      }
+    }
+    return result;
+  }
+
+  private async undoEntry(
+    projectId: string,
+    entryId: string,
+    actor: AuditContext,
+  ) {
     const retained = await this.retainedFilter(projectId);
-    return this.transact(actor, async (tx) => {
+    return this.transact(actor, async (tx, ledger) => {
       const found = await tx.ledgerEntry.findFirst({
         where: {
           id: entryId,
@@ -779,6 +857,9 @@ export class AuditLedgerService {
       }
 
       await lockRestoredMemberships(tx, projectId, [...group, entry]);
+      if ([entry, ...group].some((e) => e.targetModel === "Project")) {
+        ledger.projectChanged(projectId);
+      }
       for (const member of group) await reverseEntry(tx, member, actor);
       return reverseEntry(tx, entry, actor);
     });
@@ -849,6 +930,61 @@ export class AuditLedgerService {
     }
   }
 
+  /** Follow-up work for the projects a committed transaction changed. */
+  private async afterCommit(
+    touchedProjects: Set<string>,
+    madePrivate: string[],
+  ) {
+    this.announcePrivate(madePrivate);
+    for (const projectId of touchedProjects) {
+      this.schedulePrune(projectId);
+      this.wikiRevalidation.projectChanged(projectId);
+      await this.refreshHiddenRecordCount(projectId);
+    }
+  }
+
+  /**
+   * Stores how many entities the world's story cutoff hides, so the worlds
+   * directory counts and sorts by what readers can see. Awaited after the
+   * commit, so a directory read that follows a write sees the new number; a
+   * failure is logged and doesn't undo the committed write.
+   *
+   * Refreshes for one project queue on an advisory lock and read the records
+   * after taking it, so two overlapping commits can't store a count computed
+   * from the older state last.
+   */
+  private async refreshHiddenRecordCount(projectId: string) {
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`hidden-count:${projectId}`}))`;
+        const project = await tx.project.findUnique({
+          where: { id: projectId },
+          select: {
+            hiddenRecordCount: true,
+            publicUntilDate: true,
+            publicUntilValue: true,
+          },
+        });
+        if (!project) return;
+        const hasCutoff =
+          project.publicUntilDate !== null || project.publicUntilValue !== null;
+        const hidden = hasCutoff
+          ? ((await loadStoryCutoff(tx, projectId))?.entities.size ?? 0)
+          : 0;
+        if (hidden !== project.hiddenRecordCount) {
+          await tx.project.update({
+            where: { id: projectId },
+            data: { hiddenRecordCount: hidden },
+          });
+        }
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Hidden record count refresh failed: ${(err as Error).message}`,
+      );
+    }
+  }
+
   private schedulePrune(projectId: string) {
     this.pruneForProject(projectId).catch((err: Error) =>
       this.logger.warn(`Ledger prune failed: ${err.message}`),
@@ -905,6 +1041,49 @@ export class AuditLedgerService {
     }
     return pruned;
   }
+}
+
+/** Emitted after commit when a project goes from public or unlisted to private. */
+export const PROJECT_MADE_PRIVATE_EVENT = "project.made-private";
+export interface ProjectMadePrivate {
+  projectId: string;
+}
+
+/**
+ * Projects this transaction moved from public or unlisted to private, read
+ * just before it commits. Its own Project history entries (found by the
+ * transaction id each entry records) hold each project's view before the
+ * first of them; the row holds the visibility it is about to commit.
+ */
+async function projectsMadePrivate(
+  tx: Tx,
+  changedProjects: Set<string>,
+): Promise<string[]> {
+  if (changedProjects.size === 0) return [];
+  // Filtered by project first, so the (projectId, xactId) index serves it.
+  const entries = await tx.$queryRaw<
+    { targetId: string; beforeData: unknown }[]
+  >`SELECT "targetId", "beforeData" FROM ledger_entries
+     WHERE "projectId" = ANY(${[...changedProjects]})
+       AND "xactId" = pg_current_xact_id()::text::bigint
+       AND "targetModel" = 'Project'
+     ORDER BY sequence`;
+  const before = new Map<string, unknown>();
+  for (const { targetId, beforeData } of entries) {
+    if (before.has(targetId)) continue;
+    const view = beforeData as { visibility?: unknown } | null;
+    before.set(targetId, view?.visibility);
+  }
+  const madePrivate: string[] = [];
+  for (const [projectId, visibility] of before) {
+    if (visibility === undefined || visibility === "PRIVATE") continue;
+    const now = await tx.project.findUnique({
+      where: { id: projectId },
+      select: { visibility: true },
+    });
+    if (now?.visibility === "PRIVATE") madePrivate.push(projectId);
+  }
+  return madePrivate;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -1202,6 +1381,9 @@ async function reverseEntry(
     entry.projectId,
     restoredMemberships(entry, restore),
   );
+  if (entry.targetModel === "EntityFieldSchema") {
+    await assertKindsStillDefined(tx, entry.projectId, entry.targetId);
+  }
   // An outline restore moves records without changing their text.
   if (restore && !isOutlineModel(entry.targetModel)) {
     await reindexRestored(tx, entry.projectId, restore);
@@ -1471,4 +1653,40 @@ function assertNameRules(model: RenameableModel, name: string): void {
   if (model === "ItemType" && !isPrefixSafeTypeName(name)) {
     throw new BadRequestException(PREFIX_SAFE_TYPE_NAME_MESSAGE);
   }
+}
+
+/**
+ * Refuses an undo that would take away a kind entities still have: their
+ * kind would name nothing. The author changes those entities first.
+ */
+async function assertKindsStillDefined(
+  tx: Tx,
+  projectId: string,
+  entityType: string,
+): Promise<void> {
+  if (!["CHARACTER", "LOCATION", "ORGANIZATION"].includes(entityType)) return;
+  const type = entityType as "CHARACTER" | "LOCATION" | "ORGANIZATION";
+  const schema = await tx.entityFieldSchema.findUnique({
+    where: { projectId_entityType: { projectId, entityType: type } },
+    select: { kinds: true },
+  });
+  const kinds = schema?.kinds ?? [];
+  const stranded = await tx.entity.findMany({
+    where: {
+      projectId,
+      type,
+      kind: { not: null, notIn: kinds },
+    },
+    orderBy: { name: "asc" },
+    select: { name: true, kind: true },
+    take: 6,
+  });
+  if (stranded.length === 0) return;
+  const named = stranded
+    .slice(0, 5)
+    .map((e) => `${e.name} (${e.kind})`)
+    .join(", ");
+  throw new ConflictException(
+    `This change can't be undone: it would remove kinds that entities still have: ${named}${stranded.length > 5 ? ", and more" : ""}. Change their kind first.`,
+  );
 }

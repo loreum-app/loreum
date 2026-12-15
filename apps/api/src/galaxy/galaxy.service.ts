@@ -1,4 +1,10 @@
 import { Injectable } from "@nestjs/common";
+import {
+  hides,
+  loadStoryCutoff,
+  showAsOf,
+  shownRelationships,
+} from "../projects/story-cutoff";
 import type {
   EntityLife,
   GalaxyEntity,
@@ -22,6 +28,7 @@ import {
   statusPosition,
 } from "../entities/entity-statuses";
 import { visiblePronouns } from "../entities/pronouns";
+import { storedMapRange } from "../projects/projects.service";
 import {
   relationshipCore,
   relationshipCoreSelect,
@@ -55,6 +62,36 @@ function significanceOf(eventId: string, stored: string): Significance {
     );
   }
   return found;
+}
+
+/** A range that ends no later than `end`, when there is one. */
+function clampedRange(
+  range: GalaxyPayload["range"],
+  end: number | null,
+): GalaxyPayload["range"] {
+  if (!range || end === null) return range;
+  return {
+    start: Math.min(range.start, end),
+    end: Math.min(range.end, end),
+  };
+}
+
+/**
+ * The owner's opening range for the map, ending no later than the wiki's
+ * cutoff so the public slider doesn't show how far the story runs. A range
+ * that starts after the cutoff is left out.
+ */
+function mapRangeUpTo(
+  range: { start: number; end: number } | null,
+  cutoff: number | null,
+): { start: number; end: number } | null {
+  if (!range || cutoff === null) return range;
+  if (range.start >= cutoff) return null;
+  return { start: range.start, end: Math.min(range.end, cutoff) };
+}
+
+function sortedByName<E extends { name: string }>(entities: E[]): E[] {
+  return [...entities].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** The smallest span holding every position, widened by 1 each way when it is a point. */
@@ -174,50 +211,72 @@ export class GalaxyService {
         ],
         { isolationLevel: "RepeatableRead" },
       );
+    // The public map shows the story up to the wiki's cutoff, if any.
+    const cutoff = isPublic
+      ? await loadStoryCutoff(this.prisma, projectId)
+      : null;
 
     const lives = new Map<string, EntityLife>();
-    const entities: GalaxyEntity[] = entityRows.map((row) => {
-      const life = lifeOf(row.statuses, calendar);
-      lives.set(row.id, life);
-      return {
-        id: row.id,
-        slug: row.slug,
-        name: row.name,
-        type: row.type,
-        itemType: row.item?.itemType ?? null,
-        summary: row.summary,
-        imageUrl: row.imageUrl,
-        imageCrop: null,
-        tags: row.entityTags.map((link) => link.tag.name),
-        otherNames: row.names.map((name) => name.name),
-        gender: row.character?.gender ?? null,
-        pronouns: row.character
-          ? visiblePronouns(project.usePronouns, row.character.pronouns)
-          : null,
-        life,
-        statuses: inTimelineOrder(row.statuses, calendar.mode).flatMap(
-          (status) => {
-            const position = statusPosition(status, calendar.mode);
-            return position === null
-              ? []
-              : [{ status: status.status, position }];
-          },
-        ),
-      };
-    });
+    const entities: GalaxyEntity[] = entityRows
+      // Entities whose life starts after the cutoff aren't published yet.
+      .filter((row) => !hides(cutoff, "entities", row.id))
+      .map((fullRow) => {
+        const row = {
+          ...fullRow,
+          names: fullRow.names.filter((n) => !hides(cutoff, "names", n.id)),
+          statuses: fullRow.statuses.filter(
+            (st) => !hides(cutoff, "statuses", st.id),
+          ),
+        };
+        const life = lifeOf(row.statuses, calendar);
+        lives.set(row.id, life);
+        return {
+          id: row.id,
+          slug: row.slug,
+          name: row.name,
+          type: row.type,
+          itemType: row.item?.itemType ?? null,
+          summary: row.summary,
+          imageUrl: row.imageUrl,
+          imageCrop: null,
+          tags: row.entityTags.map((link) => link.tag.name),
+          otherNames: row.names.map((name) => name.name),
+          gender: row.character?.gender ?? null,
+          pronouns: row.character
+            ? visiblePronouns(project.usePronouns, row.character.pronouns)
+            : null,
+          life,
+          statuses: inTimelineOrder(row.statuses, calendar.mode).flatMap(
+            (status) => {
+              const position = statusPosition(status, calendar.mode);
+              return position === null
+                ? []
+                : [{ status: status.status, position }];
+            },
+          ),
+        };
+      });
 
-    const relationships = relationshipRows.map((row) => ({
-      ...relationshipCore(row, calendar, lives),
-      sourceEntityId: row.sourceEntityId,
-      targetEntityId: row.targetEntityId,
-    }));
+    const relationships = shownRelationships(relationshipRows, cutoff)
+      .filter(
+        (row) =>
+          !hides(cutoff, "entities", row.sourceEntityId) &&
+          !hides(cutoff, "entities", row.targetEntityId),
+      )
+      .map((row) => ({
+        ...relationshipCore(row, calendar, lives),
+        sourceEntityId: row.sourceEntityId,
+        targetEntityId: row.targetEntityId,
+      }));
 
     const events: GalaxyEvent[] = sortChronologically(
-      eventRows,
+      eventRows.filter((row) => !hides(cutoff, "events", row.id)),
       calendar.mode,
     ).flatMap((row) => {
       const extent = eventExtent(row, calendar.mode);
       if (!extent) return [];
+      // An event running past the cutoff shows as running up to it.
+      if (cutoff && extent.end > cutoff.at) extent.end = cutoff.at;
       const entityIds = new Set(
         [...row.entities, ...row.statusChanges]
           .map((link) => link.entityId)
@@ -236,14 +295,17 @@ export class GalaxyService {
       ];
     });
 
-    const eras = eraRows.map((row) => ({
-      id: row.id,
-      slug: row.slug,
-      name: row.name,
-      color: row.color,
-      start: row.startDate,
-      end: row.endDate,
-    }));
+    const eras = eraRows
+      .filter((row) => !hides(cutoff, "eras", row.id))
+      .map((row) => ({
+        id: row.id,
+        slug: row.slug,
+        name: row.name,
+        color: row.color,
+        start: row.startDate,
+        // An era running past the cutoff shows as running up to it.
+        end: cutoff ? Math.min(row.endDate, cutoff.at) : row.endDate,
+      }));
 
     const positions: number[] = [];
     if (project.timelineStart !== null) positions.push(project.timelineStart);
@@ -269,15 +331,23 @@ export class GalaxyService {
       calendar: {
         timelineMode: timelineMode(project.timelineMode),
         timelineStart: project.timelineStart,
-        timelineEnd: project.timelineEnd,
+        // Public maps stop at the wiki's cutoff, if any.
+        timelineEnd:
+          cutoff && project.timelineEnd !== null
+            ? Math.min(project.timelineEnd, cutoff.at)
+            : project.timelineEnd,
         timelineLabelPrefix: project.timelineLabelPrefix,
         timelineLabelSuffix: project.timelineLabelSuffix,
         timelineBeforeZeroPrefix: project.timelineBeforeZeroPrefix,
         timelineBeforeZeroSuffix: project.timelineBeforeZeroSuffix,
         timelineZeroSide: zeroSide(project.timelineZeroSide),
+        mapRange: mapRangeUpTo(storedMapRange(project), cutoff?.at ?? null),
       },
-      range: rangeOf(positions),
-      entities: await this.imageUrls.resolve(entities),
+      range: clampedRange(rangeOf(positions), cutoff?.at ?? null),
+      // By the name each entity goes by at the cutoff, on a public map.
+      entities: cutoff
+        ? sortedByName(showAsOf(cutoff, await this.imageUrls.resolve(entities)))
+        : await this.imageUrls.resolve(entities),
       relationships,
       events,
       eras,

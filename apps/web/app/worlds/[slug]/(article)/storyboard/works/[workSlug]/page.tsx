@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { referenceWords } from "@/lib/article-outline";
+import { ageText } from "@loreum/references";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { WikiOverview, WikiWorkArticle } from "@loreum/types";
@@ -35,7 +37,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug, workSlug } = decodeRouteParams(await params);
   const [world, work] = await load(slug, workSlug);
   if (!world || !work) return {};
-  const description = work.synopsis ?? `${work.title}, set in ${world.name}.`;
+  const description = work.synopsis
+    ? referenceWords(work.synopsis)
+    : `${work.title}, set in ${world.name}.`;
   return {
     title: work.title,
     description,
@@ -84,7 +88,9 @@ export default async function WorkPage({ params }: Props) {
           { label: work.title },
         ]}
         title={work.title}
-        lede={work.synopsis}
+        lede={
+          work.synopsis && <RichText worldSlug={slug}>{work.synopsis}</RichText>
+        }
       >
         <p className="eyebrow mt-4 flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
           <span>{STATUS[work.status] ?? work.status}</span>
@@ -134,9 +140,12 @@ export default async function WorkPage({ params }: Props) {
                         {scene.title ?? `Scene ${scene.sequenceNumber}`}
                       </h3>
                       {scene.description && (
-                        <p className="mt-2 max-w-3xl leading-relaxed text-muted-foreground">
+                        <RichText
+                          worldSlug={slug}
+                          className="mt-2 max-w-3xl leading-relaxed text-muted-foreground"
+                        >
                           {scene.description}
-                        </p>
+                        </RichText>
                       )}
                       <dl className="mt-3 grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[auto_1fr]">
                         {pov.length > 0 && (
@@ -160,8 +169,13 @@ export default async function WorkPage({ params }: Props) {
                                     slug={entity.slug}
                                     className={linkClass}
                                   >
-                                    {entity.name}
+                                    {entity.displayName ?? entity.name}
                                   </EntityLink>
+                                  {entity.age && (
+                                    <span className="text-muted-foreground">
+                                      {ageText(entity.age)}
+                                    </span>
+                                  )}
                                 </span>
                               ))}
                             </dd>
@@ -186,8 +200,13 @@ export default async function WorkPage({ params }: Props) {
                                     slug={entity.slug}
                                     className={linkClass}
                                   >
-                                    {entity.name}
+                                    {entity.displayName ?? entity.name}
                                   </EntityLink>
+                                  {entity.age && (
+                                    <span className="text-muted-foreground">
+                                      {ageText(entity.age)}
+                                    </span>
+                                  )}
                                   {role && (
                                     <span className="text-muted-foreground">
                                       {role}
@@ -198,16 +217,19 @@ export default async function WorkPage({ params }: Props) {
                             </dd>
                           </>
                         )}
-                        {scene.location && (
+                        {scene.locations.length > 0 && (
                           <>
                             <dt className="text-muted-foreground">Where</dt>
-                            <dd>
-                              <EntityLink
-                                slug={scene.location.slug}
-                                className={linkClass}
-                              >
-                                {scene.location.name}
-                              </EntityLink>
+                            <dd className="flex flex-wrap gap-x-4 gap-y-1">
+                              {scene.locations.map((location) => (
+                                <EntityLink
+                                  key={location.id}
+                                  slug={location.slug}
+                                  className={linkClass}
+                                >
+                                  {location.name}
+                                </EntityLink>
+                              ))}
                             </dd>
                           </>
                         )}
@@ -231,16 +253,23 @@ export default async function WorkPage({ params }: Props) {
                             </dd>
                           </>
                         )}
-                        {scene.plotline && (
+                        {scene.plotlines.length > 0 && (
                           <>
-                            <dt className="text-muted-foreground">Plotline</dt>
-                            <dd>
-                              <Link
-                                href={plotlinePath(slug, scene.plotline.slug)}
-                                className={linkClass}
-                              >
-                                {scene.plotline.name}
-                              </Link>
+                            <dt className="text-muted-foreground">
+                              {scene.plotlines.length === 1
+                                ? "Plotline"
+                                : "Plotlines"}
+                            </dt>
+                            <dd className="flex flex-wrap gap-x-4 gap-y-1">
+                              {scene.plotlines.map((plotline) => (
+                                <Link
+                                  key={plotline.slug}
+                                  href={plotlinePath(slug, plotline.slug)}
+                                  className={linkClass}
+                                >
+                                  {plotline.name}
+                                </Link>
+                              ))}
                             </dd>
                           </>
                         )}

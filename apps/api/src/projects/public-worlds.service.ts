@@ -81,8 +81,10 @@ export class PublicWorldsService {
           p."id",
           p."name",
           p."createdAt",
+          -- Entities the story cutoff hides aren't counted (see
+          -- projects.hiddenRecordCount), here and in the "records" order.
           (SELECT count(*)::int FROM entities e WHERE e."projectId" = p."id")
-            AS "recordCount",
+            - p."hiddenRecordCount" AS "recordCount",
           (SELECT count(*)::int FROM ledger_entries l
             WHERE l."projectId" = p."id" AND l."createdAt" >= ${since})
             AS "recentChanges",
@@ -119,14 +121,14 @@ export class PublicWorldsService {
       worlds: page.flatMap(({ id, recordCount, updatedAt }) => {
         const row = byId.get(id);
         if (!row) return [];
-        const { name, slug, description, ...credit } = row;
+        const { name, slug, description } = row;
         return [
           {
             id,
             name,
             slug,
             description,
-            credit: worldCredit(credit, (imageId) =>
+            credit: worldCredit(row, (imageId) =>
               this.imageUrls.urlFor(imageId),
             ),
             recordCount,

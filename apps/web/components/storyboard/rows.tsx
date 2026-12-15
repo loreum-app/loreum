@@ -1,5 +1,6 @@
 "use client";
 
+import { referenceWords } from "@/lib/article-outline";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import type { Plotline, Work } from "@loreum/types";
@@ -98,7 +99,10 @@ function Row({
         <div className="min-w-0 flex-1">
           <p className="font-medium">{title}</p>
           {summary && (
-            <p className="truncate text-sm text-muted-foreground">{summary}</p>
+            // The whole row is a link, so references read as their words.
+            <p className="truncate text-sm text-muted-foreground">
+              {referenceWords(summary)}
+            </p>
           )}
         </div>
         <ul className="hidden shrink-0 gap-1.5 md:flex">

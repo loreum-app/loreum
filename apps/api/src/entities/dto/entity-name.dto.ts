@@ -1,7 +1,10 @@
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsNumber,
   IsOptional,
+  ValidateIf,
   IsString,
   MaxLength,
   MinLength,
@@ -9,7 +12,12 @@ import {
 } from "class-validator";
 import { Type } from "class-transformer";
 import { ApiPropertyOptional, ApiProperty } from "@nestjs/swagger";
-import type { EntityNameBoundInput, EntityNameInput } from "@loreum/types";
+import type {
+  EntityNameBoundInput,
+  EntityNameInput,
+  EntityNamesPatch,
+} from "@loreum/types";
+import { MAX_ENTITY_NAMES } from "../entity-names";
 import { IsReferenceSafeName } from "../../references/name-rules";
 
 /**
@@ -73,4 +81,80 @@ export class EntityNameDto implements EntityNameInput {
   @ValidateNested()
   @Type(() => EntityNameBoundDto)
   end?: EntityNameBoundDto | null;
+}
+
+/** A change to one existing name; a field left out keeps its stored value. */
+export class EntityNameChangeDto {
+  @ApiProperty({ description: "The id of the name to change" })
+  @IsString()
+  id!: string;
+
+  @ApiPropertyOptional({ example: "Darth Vader" })
+  // Present means set: null is refused, not read as "keep".
+  @ValidateIf((_, value) => value !== undefined)
+  @IsString()
+  @MinLength(1)
+  @MaxLength(100)
+  @IsReferenceSafeName()
+  name?: string;
+
+  @ApiPropertyOptional()
+  // Present means set: null is refused, not read as "keep".
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean()
+  secret?: boolean;
+
+  @ApiPropertyOptional({
+    type: EntityNameBoundDto,
+    nullable: true,
+    description: "null opens the start of the period",
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => EntityNameBoundDto)
+  start?: EntityNameBoundDto | null;
+
+  @ApiPropertyOptional({
+    type: EntityNameBoundDto,
+    nullable: true,
+    description: "null opens the end of the period",
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => EntityNameBoundDto)
+  end?: EntityNameBoundDto | null;
+}
+
+export class EntityNamesPatchDto implements EntityNamesPatch {
+  @ApiPropertyOptional({
+    type: [EntityNameDto],
+    description: "New names, added after the existing ones",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_ENTITY_NAMES)
+  @ValidateNested({ each: true })
+  @Type(() => EntityNameDto)
+  add?: EntityNameDto[];
+
+  @ApiPropertyOptional({
+    type: [EntityNameChangeDto],
+    description: "Changes to existing names, each by id",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_ENTITY_NAMES)
+  @ValidateNested({ each: true })
+  @Type(() => EntityNameChangeDto)
+  update?: EntityNameChangeDto[];
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: "Ids of names to delete",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_ENTITY_NAMES)
+  @IsString({ each: true })
+  remove?: string[];
 }

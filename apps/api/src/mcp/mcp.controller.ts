@@ -1,6 +1,7 @@
 import { All, Body, Controller, Req, Res, UseGuards } from "@nestjs/common";
 import { ApiExcludeController } from "@nestjs/swagger";
 import { Throttle } from "@nestjs/throttler";
+import { THROTTLE_TIERS } from "../throttle/throttle-tiers";
 import { Request, Response } from "express";
 import { McpAuthGuard } from "./mcp-auth.guard";
 import { McpService } from "./mcp.service";
@@ -27,11 +28,7 @@ import { McpService } from "./mcp.service";
  */
 @ApiExcludeController()
 @Controller("mcp")
-@Throttle({
-  short: { limit: 40, ttl: 1000 },
-  medium: { limit: 200, ttl: 10_000 },
-  long: { limit: 1_000, ttl: 60_000 },
-})
+@Throttle(THROTTLE_TIERS.mcp)
 @UseGuards(McpAuthGuard)
 export class McpController {
   constructor(private mcpService: McpService) {}

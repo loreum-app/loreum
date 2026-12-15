@@ -2,6 +2,7 @@ import {
   IsString,
   IsOptional,
   IsInt,
+  ArrayMaxSize,
   IsArray,
   IsEnum,
   Matches,
@@ -66,10 +67,47 @@ export class UpdateSceneDto {
   @IsString({ each: true })
   characterSlugs?: string[];
 
+  @ApiPropertyOptional({
+    description:
+      "Entity slugs to add to the non-POV cast, keeping everyone already in it. Not with characterSlugs.",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsString({ each: true })
+  addCharacterSlugs?: string[];
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   locationSlug?: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      "Every location of the scene, main first; replaces them all, [] clears. Not with locationSlug.",
+  })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  locationSlugs?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      "Every plotline of the scene, main first; replaces them all, [] clears. Not with plotlineSlug.",
+  })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  plotlineSlugs?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      "Every POV character of the scene; replaces them all, [] clears. Not with povCharacterSlug.",
+  })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  povCharacterSlugs?: string[];
 
   @ApiPropertyOptional()
   @IsOptional()

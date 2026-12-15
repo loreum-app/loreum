@@ -61,7 +61,7 @@ export function dateDraftValue(
   if (!hasBeforeZeroLabels(calendar)) return parsed;
   return parsed < 0
     ? null
-    : fromSidedValue({ magnitude: parsed, side: draft.side });
+    : fromSidedValue({ magnitude: parsed, side: draft.side }, calendar);
 }
 
 /**

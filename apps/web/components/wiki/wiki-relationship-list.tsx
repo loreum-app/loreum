@@ -1,4 +1,5 @@
 import { ArrowRight } from "lucide-react";
+import { referenceWords } from "@/lib/article-outline";
 import type { WikiRelationship } from "@loreum/types";
 import { sameLabel } from "@loreum/references";
 import { namePeriod } from "@/lib/entity-names";
@@ -107,7 +108,7 @@ export function WikiRelationshipList({
               </div>
               {relationship.description && (
                 <p className="mt-1.5 max-w-3xl text-sm text-muted-foreground">
-                  {relationship.description}
+                  {referenceWords(relationship.description)}
                 </p>
               )}
             </li>

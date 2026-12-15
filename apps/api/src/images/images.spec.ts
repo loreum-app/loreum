@@ -22,6 +22,11 @@ import { InMemoryImageStorage } from "../test/in-memory-image-storage";
 import { TestMcpClient } from "../test/mcp-client";
 import { ImageSweepService, SWEEP_GRACE_MS } from "./image-sweep.service";
 import { AppConfig } from "../config/app.config";
+import {
+  MAX_PARALLEL_RENDERS,
+  MAX_WAITING_RENDERS,
+  renderSvg,
+} from "./svg-render";
 
 // 3 x 2 pixel images, one per accepted format.
 const PNG = Buffer.from(
@@ -214,20 +219,90 @@ describe("Image uploads and entity galleries (integration)", () => {
         contentType: "image/png",
       }).expect(415);
 
-      expect(res.body.message).toBe("Upload a PNG, JPEG, WebP, or GIF image.");
+      expect(res.body.message).toBe(
+        "Upload a PNG, JPEG, WebP, GIF, or SVG image.",
+      );
       expect(await prisma.image.count()).toBe(0);
       expect(storage.objects.size).toBe(0);
     });
 
-    it("refuses an SVG image", async () => {
+    it("stores an SVG with script as a PNG picture, so the script can never run", async () => {
       const svg = Buffer.from(
-        '<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"><script>alert(1)</script></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2" onload="alert(1)"><script>alert(document.cookie)</script><rect width="3" height="2" fill="red"/></svg>',
       );
-      await upload(svg, {
-        filename: "picture.svg",
+
+      const res = await upload(svg, {
+        filename: "emblem.svg",
+        contentType: "image/svg+xml",
+      }).expect(201);
+
+      expect(res.body.contentType).toBe("image/png");
+      const row = await prisma.image.findUniqueOrThrow({
+        where: { id: res.body.id },
+      });
+      expect(storage.objects.get(row.storageKey)?.body.subarray(0, 8)).toEqual(
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      );
+      for (const object of storage.objects.values()) {
+        expect(["image/png", "image/webp"]).toContain(object.contentType);
+        expect(object.body.toString("latin1")).not.toMatch(/<script|alert/);
+      }
+      const served = await request(app.getHttpServer())
+        .get(`/v1/images/${res.body.id}`)
+        .set("Cookie", owner.cookie)
+        .expect(200);
+      expect(served.headers["content-type"]).toBe("image/png");
+    });
+
+    it("answers 503 with Retry-After to an SVG upload while the renderer is full, and stores nothing", async () => {
+      // Slow renders that fill every slot and the queue until aborted.
+      const slow = Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><radialGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></radialGradient></defs>${'<circle cx="50" cy="50" r="70" fill="url(#g)" opacity="0.5"/>'.repeat(9000)}</svg>`,
+      );
+      const busy = Array.from(
+        { length: MAX_PARALLEL_RENDERS + MAX_WAITING_RENDERS },
+        () => {
+          const controller = new AbortController();
+          const done = renderSvg(slow, { signal: controller.signal }).catch(
+            () => undefined,
+          );
+          return { controller, done };
+        },
+      );
+      try {
+        const res = await upload(
+          Buffer.from(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"><rect width="3" height="2"/></svg>',
+          ),
+          { filename: "emblem.svg", contentType: "image/svg+xml" },
+        ).expect(503);
+
+        expect(res.headers["retry-after"]).toBe("30");
+        expect(res.body.message).toBe(
+          "Too many SVG files are being turned into pictures right now. Try again in a minute.",
+        );
+        expect(await prisma.image.count()).toBe(0);
+      } finally {
+        busy.forEach(({ controller }) => controller.abort());
+        await Promise.all(busy.map(({ done }) => done));
+      }
+    });
+
+    it("refuses an SVG that links to a local file and stores nothing", async () => {
+      const svg = Buffer.from(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"><image href="file:///etc/passwd" width="3" height="2"/></svg>',
+      );
+
+      const res = await upload(svg, {
+        filename: "emblem.svg",
         contentType: "image/svg+xml",
       }).expect(415);
+
+      expect(res.body.message).toBe(
+        "This SVG links to a file or web address. Embed pictures as PNG, JPEG, GIF, or WebP data, and link only to parts of the same SVG.",
+      );
       expect(await prisma.image.count()).toBe(0);
+      expect(storage.objects.size).toBe(0);
     });
 
     it("refuses a file over 8 MB", async () => {
@@ -305,7 +380,7 @@ describe("Image uploads and entity galleries (integration)", () => {
         const res = await fetchImage(id).expect(200);
         expect(res.body).toEqual(PNG);
         expect(res.headers["cache-control"]).toBe(
-          "public, max-age=300, must-revalidate",
+          "public, max-age=300, s-maxage=86400, must-revalidate",
         );
         expect(res.headers["set-cookie"]).toBeUndefined();
       },

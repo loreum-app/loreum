@@ -11,9 +11,9 @@ import {
   MaxLength,
 } from "class-validator";
 import { Type } from "class-transformer";
-import { EntityNameDto } from "./entity-name.dto";
+import { EntityNameDto, EntityNamesPatchDto } from "./entity-name.dto";
 import { MAX_ENTITY_NAMES } from "../entity-names";
-import { EntityStatusDto } from "./entity-status.dto";
+import { EntityStatusDto, EntityStatusesPatchDto } from "./entity-status.dto";
 import { MAX_ENTITY_STATUSES } from "../entity-statuses";
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import type { RelabelInput, UpdateEntityRequest } from "@loreum/types";
@@ -127,6 +127,16 @@ export class UpdateEntityDto implements UpdateEntityRequest {
   @IsString()
   imageUrl?: string;
 
+  @ApiPropertyOptional({
+    description:
+      "One of the kinds the world defines for the type (characters, locations, organizations), or null to clear. Fields of that kind apply to the entity.",
+    example: "Droid",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  kind?: string | null;
+
   @ApiPropertyOptional({ example: ["wizard", "fellowship"] })
   @IsOptional()
   @IsArray()
@@ -154,6 +164,26 @@ export class UpdateEntityDto implements UpdateEntityRequest {
   @ValidateNested({ each: true })
   @Type(() => EntityStatusDto)
   statuses?: EntityStatusDto[];
+
+  @ApiPropertyOptional({
+    type: EntityNamesPatchDto,
+    description:
+      "Adds, changes, or removes individual names and leaves the rest; not allowed together with names",
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => EntityNamesPatchDto)
+  namesPatch?: EntityNamesPatchDto;
+
+  @ApiPropertyOptional({
+    type: EntityStatusesPatchDto,
+    description:
+      "Adds, changes, or removes individual status changes and leaves the rest; not allowed together with statuses",
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => EntityStatusesPatchDto)
+  statusesPatch?: EntityStatusesPatchDto;
 
   @ApiPropertyOptional()
   @IsOptional()

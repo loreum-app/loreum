@@ -344,6 +344,69 @@ describe("Entity addresses (integration)", () => {
     });
   });
 
+  describe("other name addresses", () => {
+    async function nameSlugs(entityId: string) {
+      return (
+        await prisma.entityName.findMany({
+          where: { entityId },
+          orderBy: { position: "asc" },
+          select: { slug: true },
+        })
+      ).map((n) => n.slug);
+    }
+
+    it("gives an other name a counter when another entity's slug or old slug already has its address", async () => {
+      await createCharacter("Old Ben");
+      await createCharacter("Darth Vader");
+      await rename("darth-vader", "Anakin Skywalker");
+      const kenobi = await createCharacter("Obi-Wan Kenobi", {
+        names: [{ name: "Old Ben" }, { name: "Darth Vader" }],
+      });
+
+      expect(await nameSlugs(kenobi.id)).toEqual([
+        "old-ben-1",
+        "darth-vader-1",
+      ]);
+      expect(found((await call("get", "/entities/old-ben-1")).body)).toEqual({
+        id: kenobi.id,
+        name: "Obi-Wan Kenobi",
+        slug: "obi-wan-kenobi",
+      });
+    });
+
+    it("keeps a name's address when the entity's names are saved again", async () => {
+      await createCharacter("Old Ben");
+      const kenobi = await createCharacter("Obi-Wan Kenobi", {
+        names: [{ name: "Old Ben" }],
+      });
+      // The entity that had the address is renamed, freeing it.
+      await rename("old-ben", "Ben Lars");
+
+      await call("patch", "/entities/obi-wan-kenobi", {
+        names: [{ name: "Old Ben" }, { name: "General Kenobi" }],
+      }).expect(200);
+
+      expect(await nameSlugs(kenobi.id)).toEqual([
+        "old-ben-1",
+        "general-kenobi",
+      ]);
+    });
+
+    it("gives a new entity a counter when another entity's public other name has its address, but not for a secret one", async () => {
+      await createCharacter("Obi-Wan Kenobi", {
+        names: [{ name: "Old Ben" }, { name: "The Negotiator", secret: true }],
+      });
+
+      const ben = await createCharacter("Old Ben");
+      const negotiator = await createCharacter("The Negotiator");
+
+      expect([ben.slug, negotiator.slug]).toEqual([
+        "old-ben-1",
+        "the-negotiator",
+      ]);
+    });
+  });
+
   describe("on the public wiki", () => {
     it("serves the article for an old slug with the current slug to redirect to", async () => {
       const vader = await createCharacter("Darth Vader");

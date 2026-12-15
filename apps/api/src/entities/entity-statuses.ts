@@ -289,6 +289,7 @@ export async function prepareStatuses(
   projectId: string,
   entityId: string | null,
   inputs: readonly EntityStatusInput[],
+  { keepAsStored }: { keepAsStored?: ReadonlySet<string> } = {},
 ): Promise<StatusRowData[]> {
   if (inputs.length > MAX_ENTITY_STATUSES) {
     invalid(
@@ -383,6 +384,27 @@ export async function prepareStatuses(
   const seenAtEvent = new Set<string>();
   return checked.map(({ key, status, existing, eventId, input }, position) => {
     const secret = input.secret === true;
+    if (existing && keepAsStored?.has(existing.id)) {
+      // A change a patch left alone stays where it is, even at an event the
+      // timeline can no longer place; only duplicates are still refused.
+      const pair = `${key}\n${existing.eventId}`;
+      if (existing.eventId !== null && seenAtEvent.has(pair)) {
+        invalid(
+          `"${status}" is listed twice at one event. Remove one of them.`,
+        );
+      }
+      seenAtEvent.add(pair);
+      return {
+        id: existing.id,
+        status,
+        position,
+        secret,
+        eventId: existing.eventId,
+        date: existing.date,
+        dateValue: existing.dateValue,
+        detachedEventId: existing.detachedEventId,
+      };
+    }
     if (eventId === null) {
       // Only a stored change whose event was deleted gets here: it has no
       // event and was sent by id.

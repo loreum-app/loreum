@@ -212,12 +212,12 @@ describe("MCP image and gallery tools (integration)", () => {
 
     it("refuses base64 bytes that are not an image", async () => {
       const res = await rw.run<{ error: string }>("upload_image", {
-        data: Buffer.from("<svg onload=alert(1)>").toString("base64"),
+        data: Buffer.from("<html>not an image</html>").toString("base64"),
       });
 
       expect(res.ok).toBe(false);
       expect(res.data).toEqual({
-        error: "Upload a PNG, JPEG, WebP, or GIF image.",
+        error: "Upload a PNG, JPEG, WebP, GIF, or SVG image.",
       });
       expect(await prisma.image.count()).toBe(0);
     });
@@ -230,11 +230,79 @@ describe("MCP image and gallery tools (integration)", () => {
       const neither = await rw.run<{ error: string }>("upload_image", {});
 
       expect(both.data).toEqual({
-        error: "Pass either url or data, not both.",
+        error: "Pass exactly one of url, data, or images.",
       });
       expect(neither.data).toEqual({
-        error: "Pass either url or data, not both.",
+        error: "Pass exactly one of url, data, or images.",
       });
+    });
+
+    it("stores a list of images from data and URLs, returning results in order", async () => {
+      serve(
+        { "img.example": [IMAGE_ADDRESS] },
+        { "https://img.example/a.png": response(200, [PNG]) },
+      );
+
+      const res = await rw.run<{
+        results: { ok: boolean; id: string; contentType: string }[];
+      }>("upload_image", {
+        images: [
+          { data: PNG.toString("base64") },
+          { url: "https://img.example/a.png" },
+        ],
+      });
+
+      expect(res.ok).toBe(true);
+      const rows = await prisma.image.findMany({
+        orderBy: { createdAt: "asc" },
+      });
+      expect(rows).toHaveLength(2);
+      const stored = expect.objectContaining({
+        ok: true,
+        contentType: "image/png",
+        width: 3,
+        height: 2,
+      });
+      expect(res.data.results).toEqual([stored, stored]);
+      expect(new Set(res.data.results.map((r) => r.id))).toEqual(
+        new Set(rows.map((row) => row.id)),
+      );
+    });
+
+    it("stores the good images in a list and reports why each other one failed", async () => {
+      const res = await rw.run<{
+        results: ({ ok: true; id: string } | { ok: false; error: string })[];
+      }>("upload_image", {
+        images: [
+          { data: Buffer.from("<html>not an image</html>").toString("base64") },
+          { data: PNG.toString("base64") },
+          { url: "http://img.example/a.png" },
+          { url: "https://img.example/a.png", data: PNG.toString("base64") },
+        ],
+      });
+
+      const stored = await prisma.image.findMany();
+      expect(stored).toHaveLength(1);
+      expect(res.data.results).toEqual([
+        { ok: false, error: "Upload a PNG, JPEG, WebP, GIF, or SVG image." },
+        expect.objectContaining({ ok: true, id: stored[0]!.id }),
+        { ok: false, error: "Only https URLs can be fetched." },
+        { ok: false, error: "Pass either url or data, not both." },
+      ]);
+    });
+
+    it("refuses a list of more than ten images and stores none", async () => {
+      const res = await rw.run("upload_image", {
+        images: Array.from({ length: 11 }, () => ({
+          data: PNG.toString("base64"),
+        })),
+      });
+
+      expect(res.ok).toBe(false);
+      expect(res.data).toBe(
+        "Input validation error: Invalid arguments for tool upload_image: images: Too big: expected array to have <=10 items",
+      );
+      expect(await prisma.image.count()).toBe(0);
     });
 
     it("downloads an image from a public https URL, following a redirect", async () => {
@@ -386,7 +454,7 @@ describe("MCP image and gallery tools (integration)", () => {
       });
 
       expect(res.data).toEqual({
-        error: "Upload a PNG, JPEG, WebP, or GIF image.",
+        error: "Upload a PNG, JPEG, WebP, GIF, or SVG image.",
       });
       expect(await prisma.image.count()).toBe(0);
     });
@@ -666,7 +734,9 @@ describe("MCP image and gallery tools (integration)", () => {
       const res = await postMegabyte(readWriteKey);
 
       expect(res.status).toBe(200);
-      expect(res.text).toContain("Upload a PNG, JPEG, WebP, or GIF image.");
+      expect(res.text).toContain(
+        "Upload a PNG, JPEG, WebP, GIF, or SVG image.",
+      );
     });
 
     it("checks a valid key once per request, not again in the guard", async () => {
@@ -721,7 +791,7 @@ describe("MCP image and gallery tools (integration)", () => {
 
       expect(res.ok, res.text).toBe(true);
       const dateGuide =
-        'Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number between 35000 and 36000; the gantt ignores the date string, so set date to the display label, e.g. "Year 35000 AE". Eras: startDate and endDate are numbers on the same scale.';
+        'Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number (the timeline is configured for 35000 to 36000; an event outside that range is allowed and the chart widens to show it); the gantt ignores the date string, so set date to the display label, e.g. "Year 35000 AE". Eras: startDate and endDate are numbers on the same scale.';
       expect(res.data).toEqual({
         mode: "custom",
         start: 35000,
@@ -755,10 +825,67 @@ describe("MCP image and gallery tools (integration)", () => {
         beforeZeroSuffix: " BBY",
         zeroSide: "before",
         dateGuide:
-          'Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number between -35 and 36; the gantt ignores the date string, so set date to the display label, e.g. "35 BBY". Eras: startDate and endDate are numbers on the same scale. Values below zero are labeled by their distance from zero (-19 is "19 BBY"), and 0 is labeled "0 BBY".',
+          'Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number (the timeline is configured for -35 to 36; an event outside that range is allowed and the chart widens to show it); the gantt ignores the date string, so set date to the display label, e.g. "35 BBY". Eras: startDate and endDate are numbers on the same scale. Values below zero are labeled by their distance from zero (-19 is "19 BBY"). Year 0 has two sides: 0 is "0 BBY" and 0.01 is "0 ABY". Give an event 0.01 to place it in "0 ABY".',
       });
       const project = await ro.run<{ timeline: unknown }>("get_project");
       expect(project.data.timeline).toEqual(res.data);
+    });
+
+    it("sets the range the relationship map opens at and get_project reports it", async () => {
+      const res = await rw.run("update_timeline_config", {
+        mode: "custom",
+        start: 2000,
+        end: 2100,
+        mapRange: { start: 2050, end: 2070 },
+      });
+
+      expect(res.ok, res.text).toBe(true);
+      expect(res.data).toEqual({
+        mode: "custom",
+        start: 2000,
+        end: 2100,
+        zeroSide: "after",
+        mapRange: { start: 2050, end: 2070 },
+        dateGuide:
+          'Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number (the timeline is configured for 2000 to 2100; an event outside that range is allowed and the chart widens to show it); the gantt ignores the date string, so set date to the display label, e.g. "2000". Eras: startDate and endDate are numbers on the same scale.',
+      });
+      const project = await ro.run<{ timeline: unknown }>("get_project");
+      expect(project.data.timeline).toEqual(res.data);
+    });
+
+    it("sets the story cutoff and get_project reports it", async () => {
+      const res = await rw.run<{ publicUntil: string }>(
+        "update_timeline_config",
+        {
+          mode: "custom",
+          start: 2000,
+          end: 2100,
+          labelSuffix: " AR",
+          publicUntil: { dateValue: 2050 },
+        },
+      );
+
+      expect(res.ok, res.text).toBe(true);
+      expect(res.data.publicUntil).toBe("2050 AR");
+      const project = await ro.run<{ timeline: unknown }>("get_project");
+      expect(project.data.timeline).toEqual(res.data);
+    });
+
+    it("reports a custom calendar's cutoff under the labels it has now", async () => {
+      await rw.run("update_timeline_config", {
+        mode: "custom",
+        start: 2000,
+        end: 2100,
+        labelSuffix: " AR",
+        publicUntil: { dateValue: 2050 },
+      });
+
+      await rw.run("update_timeline_config", { labelSuffix: " After Reach" });
+
+      const project = await ro.run<{ timeline: { publicUntil: string } }>(
+        "get_project",
+      );
+      expect(project.data.timeline.publicUntil).toBe("2050 After Reach");
     });
 
     it("refuses a zero side other than before or after", async () => {
@@ -791,7 +918,7 @@ describe("MCP image and gallery tools (integration)", () => {
         end: 900,
         zeroSide: "after",
         dateGuide:
-          'Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number between 0 and 900; the gantt ignores the date string, so set date to the display label, e.g. "0". Eras: startDate and endDate are numbers on the same scale.',
+          'Custom numeric calendar. Timeline events: set dateValue (and endDateValue for spans) to a number (the timeline is configured for 0 to 900; an event outside that range is allowed and the chart widens to show it); the gantt ignores the date string, so set date to the display label, e.g. "0". Eras: startDate and endDate are numbers on the same scale.',
       });
     });
 

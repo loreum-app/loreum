@@ -42,6 +42,12 @@ export interface FieldDefinition {
    * the order their first field appears; fields without one come first.
    */
   section?: string;
+  /**
+   * The kind the field belongs to (one of the type's kinds). Only entities of
+   * that kind have the field; a field without a kind applies to every entity
+   * of the type.
+   */
+  kind?: string;
 }
 
 export type EntityType = "CHARACTER" | "LOCATION" | "ORGANIZATION" | "ITEM";

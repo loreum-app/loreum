@@ -1,0 +1,286 @@
+import { createHash, randomUUID } from "crypto";
+import { ConfigService } from "@nestjs/config";
+import { INestApplication } from "@nestjs/common";
+import request from "supertest";
+import { TestingModule } from "@nestjs/testing";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ApiKeysService } from "../api-keys/api-keys.service";
+import { AppConfig } from "../config/app.config";
+import { PrismaService } from "../prisma/prisma.service";
+import { MetricsService } from "../observability/metrics.service";
+import { SharedRedis } from "../redis/shared-redis";
+import {
+  cleanDatabase,
+  createAuthenticatedUser,
+  createTestApp,
+} from "../test/helpers";
+import type { Request } from "express";
+import { ClientIdentity } from "./client-identity";
+import { LiveCredentials } from "./live-credentials";
+import { RedisThrottlerStorage } from "./redis-throttler-storage";
+
+const redisUrl = () => process.env.REDIS_URL ?? "redis://localhost:6379";
+
+async function storageOn(url: string, waitForConnection = true) {
+  const redis = new SharedRedis(
+    new AppConfig(new ConfigService({ REDIS_URL: url })),
+  );
+  if (waitForConnection) await redis.whenReady(5000);
+  const metrics = new MetricsService();
+  return {
+    redis,
+    metrics,
+    storage: new RedisThrottlerStorage(redis, metrics),
+  };
+}
+
+describe("RedisThrottlerStorage", () => {
+  it("counts requests from separate API processes in one window", async () => {
+    const processA = await storageOn(redisUrl());
+    const processB = await storageOn(redisUrl());
+    const key = randomUUID();
+    try {
+      await processA.storage.increment(key, 10_000, 3, 10_000, "short");
+      await processB.storage.increment(key, 10_000, 3, 10_000, "short");
+      const third = await processA.storage.increment(
+        key,
+        10_000,
+        3,
+        10_000,
+        "short",
+      );
+      const fourth = await processB.storage.increment(
+        key,
+        10_000,
+        3,
+        10_000,
+        "short",
+      );
+
+      expect(third).toEqual({
+        totalHits: 3,
+        timeToExpire: 10,
+        isBlocked: false,
+        timeToBlockExpire: 0,
+      });
+      expect(fourth).toEqual({
+        totalHits: 4,
+        timeToExpire: 10,
+        isBlocked: true,
+        timeToBlockExpire: 10,
+      });
+    } finally {
+      await processA.redis.quit();
+      await processB.redis.quit();
+    }
+  });
+
+  it("keeps a client blocked for the block duration after it passes the limit", async () => {
+    const { redis, storage } = await storageOn(redisUrl());
+    const key = randomUUID();
+    try {
+      await storage.increment(key, 10_000, 1, 10_000, "short");
+      await storage.increment(key, 10_000, 1, 10_000, "short");
+      const later = await storage.increment(key, 10_000, 1, 10_000, "short");
+
+      expect(later.isBlocked).toBe(true);
+    } finally {
+      await redis.quit();
+    }
+  });
+
+  it("keeps separate counters for each limit window of one client", async () => {
+    const { redis, storage } = await storageOn(redisUrl());
+    const key = randomUUID();
+    try {
+      await storage.increment(key, 10_000, 5, 10_000, "short");
+      const other = await storage.increment(key, 60_000, 5, 60_000, "long");
+
+      expect(other.totalHits).toBe(1);
+    } finally {
+      await redis.quit();
+    }
+  });
+
+  it("allows requests when Redis is unreachable, and counts each one it could not check", async () => {
+    const { redis, storage, metrics } = await storageOn(
+      "redis://127.0.0.1:1",
+      false,
+    );
+    try {
+      const result = await storage.increment(
+        randomUUID(),
+        1000,
+        1,
+        1000,
+        "short",
+      );
+
+      expect(result).toEqual({
+        totalHits: 0,
+        timeToExpire: 0,
+        isBlocked: false,
+        timeToBlockExpire: 0,
+      });
+      const failures = await metrics.rateLimitStorageFailures.get();
+      expect(failures.values[0]?.value).toBe(1);
+    } finally {
+      redis.disconnect();
+    }
+  });
+
+  it("decides a request's bucket and limits without waiting while Redis is unreachable", async () => {
+    const { redis, storage } = await storageOn("redis://127.0.0.1:1", false);
+    // has() reads only Redis; the database is never asked.
+    const identity = new ClientIdentity(
+      new LiveCredentials({} as PrismaService, redis),
+    );
+    try {
+      const started = performance.now();
+      for (let i = 0; i < 20; i++) {
+        const req = {
+          ip: "203.0.113.1",
+          headers: { authorization: `Bearer lrm_${randomUUID()}` },
+        } as unknown as Request;
+        const tracker = await identity.trackerOf(req);
+        for (const name of ["short", "medium", "long"]) {
+          await storage.increment(tracker, 1000, 10, 1000, name);
+        }
+      }
+      const perRequestMs = (performance.now() - started) / 20;
+
+      // With a queued or timed-out command this was over a second each.
+      expect(perRequestMs).toBeLessThan(10);
+    } finally {
+      redis.disconnect();
+    }
+  });
+});
+
+describe("Rate limiting (integration)", () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let module: TestingModule;
+  let projectId: string;
+  let userId: string;
+  const throttleSetting = process.env.THROTTLE_DISABLED;
+
+  beforeAll(async () => {
+    ({ app, prisma, module } = await createTestApp());
+    await cleanDatabase(prisma);
+    const auth = await createAuthenticatedUser(prisma, module);
+    userId = auth.user.id;
+    projectId = (
+      await prisma.project.create({
+        data: { name: "Limit World", slug: "limit-world", ownerId: userId },
+      })
+    ).id;
+    process.env.THROTTLE_DISABLED = "false";
+  });
+
+  afterAll(async () => {
+    process.env.THROTTLE_DISABLED = throttleSetting;
+    await cleanDatabase(prisma);
+    await app.close();
+  });
+
+  async function apiKey(): Promise<{ authorization: string; tracker: string }> {
+    const { key: raw } = await app
+      .get(ApiKeysService)
+      .create(projectId, userId, { name: "Key", permissions: "READ_ONLY" });
+    const hash = createHash("sha256").update(raw).digest("hex");
+    return {
+      authorization: `Bearer ${raw}`,
+      tracker: `bearer:${hash.slice(0, 32)}`,
+    };
+  }
+
+  function burst(count: number, authorization: () => string) {
+    return Promise.all(
+      Array.from({ length: count }, () =>
+        request(app.getHttpServer())
+          .get("/v1/health")
+          .set("Authorization", authorization())
+          .then((res) => ({
+            status: res.status,
+            retryAfter: res.headers["retry-after"],
+          })),
+      ),
+    );
+  }
+
+  it("refuses a credential that exceeds the per-second limit with Retry-After, and counts the refusals", async () => {
+    const { authorization, tracker } = await apiKey();
+
+    const results = await burst(30, () => authorization);
+
+    const allowed = results.filter((r) => r.status === 200).length;
+    const refused = results.filter((r) => r.status === 429);
+    // 10 a second; a window boundary during the burst can allow up to 10 more.
+    expect(allowed).toBeGreaterThanOrEqual(10);
+    expect(allowed).toBeLessThanOrEqual(20);
+    expect(refused.length).toBe(30 - allowed);
+    expect(refused.every((r) => Number(r.retryAfter) >= 1)).toBe(true);
+
+    const throttled = await app.get(MetricsService).throttled.get();
+    const counted = throttled.values.find((v) => {
+      const labels: Record<string, unknown> = v.labels;
+      return labels.route === "/v1/health" && labels.client === "credential";
+    });
+    expect(counted?.value).toBeGreaterThanOrEqual(refused.length);
+
+    const redis = app.get(SharedRedis);
+    const keys = await redis.keys(`abuse:throttled:${tracker}:*`);
+    const recorded = await Promise.all(keys.map((key) => redis.get(key)));
+    expect(recorded.reduce((sum, n) => sum + Number(n), 0)).toBe(
+      refused.length,
+    );
+  });
+
+  it("limits each credential separately", async () => {
+    const noisy = await apiKey();
+    const quiet = await apiKey();
+    await burst(30, () => noisy.authorization);
+
+    const res = await request(app.getHttpServer())
+      .get("/v1/health")
+      .set("Authorization", quiet.authorization);
+
+    expect(res.status).toBe(200);
+  });
+
+  it("throttles one IP that sends a different invalid bearer token with every request", async () => {
+    const results = await burst(30, () => `Bearer lrm_${randomUUID()}`);
+
+    // 10 a second from the one IP; a window boundary can allow 10 more.
+    expect(results.filter((r) => r.status === 200).length).toBeLessThanOrEqual(
+      20,
+    );
+    expect(
+      results.filter((r) => r.status === 429).length,
+    ).toBeGreaterThanOrEqual(10);
+  });
+
+  it("serves a key issued while its IP's bucket is exhausted by invalid tokens", async () => {
+    const ip = "198.51.100.77";
+    const send = (authorization: string) =>
+      request(app.getHttpServer())
+        .get("/v1/health")
+        .set("X-Forwarded-For", ip)
+        .set("Authorization", authorization);
+    // The test client connects from loopback, a trusted proxy by default,
+    // so X-Forwarded-For names the client.
+    {
+      await Promise.all(
+        Array.from({ length: 40 }, () => send(`Bearer lrm_${randomUUID()}`)),
+      );
+      const valid = await apiKey();
+
+      const invalid = await send(`Bearer lrm_${randomUUID()}`);
+      const real = await send(valid.authorization);
+
+      expect(invalid.status).toBe(429);
+      expect(real.status).toBe(200);
+    }
+  });
+});

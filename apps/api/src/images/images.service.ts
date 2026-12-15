@@ -15,6 +15,7 @@ import { AppConfig } from "../config/app.config";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { Tx } from "../audit/record-snapshot";
 import { detectImage, MAX_IMAGE_BYTES } from "./image-files";
+import { looksLikeSvg, rasterizeSvg } from "./svg-raster";
 import { IMAGE_STORAGE, ImageStorage } from "./image-storage";
 import {
   generateVariants,
@@ -159,6 +160,8 @@ export class ImagesService {
     owner: ImageOwner,
     uploadedById: string,
     file: { buffer: Buffer; size: number } | undefined,
+    /** For an SVG: lets the caller stop its render when the client leaves. */
+    render: { signal?: AbortSignal } = {},
   ): Promise<UploadedImage> {
     if (!file?.buffer?.length) {
       throw new BadRequestException(
@@ -168,10 +171,15 @@ export class ImagesService {
     if (file.size > MAX_IMAGE_BYTES) {
       throw new PayloadTooLargeException("Images can be at most 8 MB.");
     }
-    const detected = detectImage(file.buffer);
+    let detected = detectImage(file.buffer);
+    if (!detected && looksLikeSvg(file.buffer)) {
+      // Kept as a PNG picture of the SVG; see rasterizeSvg.
+      file = await rasterizeSvg(file.buffer, render);
+      detected = detectImage(file.buffer);
+    }
     if (!detected) {
       throw new UnsupportedMediaTypeException(
-        "Upload a PNG, JPEG, WebP, or GIF image.",
+        "Upload a PNG, JPEG, WebP, GIF, or SVG image.",
       );
     }
     if (detected.width * detected.height > MAX_IMAGE_PIXELS) {
@@ -304,6 +312,15 @@ export class ImagesService {
       throw new NotFoundException("Image not found");
     }
     return body;
+  }
+
+  /**
+   * A signed link that downloads one stored file for `expiresInSeconds`, for
+   * a project export. Whoever holds it can download the file, so callers
+   * must not log it.
+   */
+  downloadUrl(storageKey: string, expiresInSeconds: number): Promise<string> {
+    return this.storage.signedGetUrl(storageKey, expiresInSeconds);
   }
 
   /**

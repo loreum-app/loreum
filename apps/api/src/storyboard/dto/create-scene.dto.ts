@@ -66,6 +66,33 @@ export class CreateSceneDto implements CreateSceneRequest {
   @IsString()
   locationSlug?: string;
 
+  @ApiPropertyOptional({
+    description:
+      "Every location of the scene, main first; replaces them all, [] clears. Not with locationSlug.",
+  })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  locationSlugs?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      "Every plotline of the scene, main first; replaces them all, [] clears. Not with plotlineSlug.",
+  })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  plotlineSlugs?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      "Every POV character of the scene; replaces them all, [] clears. Not with povCharacterSlug.",
+  })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  povCharacterSlugs?: string[];
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

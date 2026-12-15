@@ -206,7 +206,7 @@ export function registerLoreTools(
     "create_lore_article",
     {
       description:
-        "Write a new lore article (markdown). Open with a lead paragraph, then use ## and ### headings for sections; the article page builds its contents list from them. Link it to the entities it discusses via entitySlugs so it appears on their pages. Set parentArticleSlug to make it a sub-article of a broader article.",
+        "Write a new lore article (markdown). Open with a lead paragraph, then use ## and ### headings for sections; the article page builds its contents list from them. Link it to the entities it discusses via entitySlugs so it appears on their pages. Set parentArticleSlug to make it a sub-article of a broader article. Set timelineEventId or eraSlug when the article is about a moment or period of history, so the timeline lists it there.",
       references: "LoreArticle",
       input: z.object({
         title: referenceSafeName("title", 200),
@@ -226,6 +226,18 @@ export function registerLoreTools(
           .string()
           .optional()
           .describe("Parent article slug for hierarchy"),
+        timelineEventId: z
+          .string()
+          .optional()
+          .describe(
+            "Id of the timeline event the article is about; the timeline lists the article there",
+          ),
+        eraSlug: z
+          .string()
+          .optional()
+          .describe(
+            "Slug of the era the article is about; the timeline lists the article with the era",
+          ),
         infobox: infoboxArg.optional(),
       }),
     },
@@ -264,6 +276,18 @@ export function registerLoreTools(
           .nullable()
           .optional()
           .describe("Parent article slug; null to unset"),
+        timelineEventId: z
+          .string()
+          .nullable()
+          .optional()
+          .describe(
+            "Id of the timeline event the article is about; null to unset",
+          ),
+        eraSlug: z
+          .string()
+          .nullable()
+          .optional()
+          .describe("Slug of the era the article is about; null to unset"),
         infobox: infoboxArg.optional(),
       }),
     },

@@ -26,9 +26,9 @@ const noTypes = {
   remove: () => {},
 };
 
-function serveSchema(schema: FieldDefinition[]) {
-  vi.mocked(api).mockImplementation(async (_path, init) =>
-    init?.method === "PUT" ? {} : schema,
+function serveSchema(schema: FieldDefinition[], kinds: string[] = []) {
+  vi.mocked(api).mockImplementation(async (path, init) =>
+    init?.method === "PUT" ? {} : path.endsWith("/kinds") ? kinds : schema,
   );
 }
 
@@ -51,7 +51,9 @@ async function renderDialog() {
 function savedSchema(): FieldDefinition[] {
   const put = vi
     .mocked(api)
-    .mock.calls.find(([, init]) => init?.method === "PUT");
+    .mock.calls.find(
+      ([path, init]) => init?.method === "PUT" && !path.endsWith("/kinds"),
+    );
   return JSON.parse(String(put?.[1]?.body)).fieldSchema;
 }
 
@@ -207,5 +209,33 @@ describe("closing EntityFieldSchemaDialog", () => {
     close();
     await answer("Discard");
     expect(onOpenChange.mock.calls).toEqual([[false]]);
+  });
+
+  it("saves added and removed kinds with the fields in one request", async () => {
+    serveSchema([{ key: "model", label: "Model", type: "text" }], ["Clone"]);
+    await renderDialog();
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Kinds" }), {
+      target: { value: "Droid" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove kind Clone" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+
+    const puts = vi
+      .mocked(api)
+      .mock.calls.filter(([, init]) => init?.method === "PUT")
+      .map(([path, init]) => [path, JSON.parse(String(init?.body))]);
+    expect(puts).toEqual([
+      [
+        "/projects/reach/entity-schemas/CHARACTER",
+        {
+          fieldSchema: [{ key: "model", label: "Model", type: "text" }],
+          kinds: ["Droid"],
+        },
+      ],
+    ]);
   });
 });

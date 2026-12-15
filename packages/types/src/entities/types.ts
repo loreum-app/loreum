@@ -90,6 +90,8 @@ export interface Entity {
   backstory: string | null;
   secrets: string | null;
   notes: string | null;
+  /** One of the kinds the world defines for the type, such as "Droid". */
+  kind: string | null;
   /**
    * URL of the image shown for the entity in lists and avatars: the profile
    * image's URL when the gallery has one, otherwise an external URL set

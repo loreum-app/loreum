@@ -32,6 +32,13 @@ export class MaintenanceListener implements OnModuleInit {
       { name: "history-prune", data: {} },
     );
 
+    // Emails the operator alerts that the daily email limit held back.
+    await this.maintenanceQueue.upsertJobScheduler(
+      "ops-alert-digest-scheduler",
+      { pattern: "5 * * * *" }, // 5 minutes past every hour
+      { name: "ops-alert-digest", data: {} },
+    );
+
     this.logger.log("Registered maintenance job schedulers");
   }
 }

@@ -3,6 +3,8 @@ import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { Tx } from "../audit/record-snapshot";
 import { ImagesService } from "./images.service";
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import { PURGE_IMAGE_CACHE_EVENT, PurgeImageCache } from "./edge-cache-purger";
 
 /** Uploads younger than this are kept: an editor may not have saved yet. */
 export const SWEEP_GRACE_MS = 24 * 60 * 60 * 1000;
@@ -38,6 +40,7 @@ export class ImageSweepService {
   constructor(
     private prisma: PrismaService,
     private images: ImagesService,
+    private events: EventEmitter2,
   ) {}
 
   /** Returns the ids of the images it deleted. */
@@ -74,6 +77,10 @@ export class ImageSweepService {
 
     if (deleted.length) {
       this.logger.log(`Deleted ${deleted.length} unreferenced images`);
+      // A deleted image may still be cached at the edge.
+      this.events.emit(PURGE_IMAGE_CACHE_EVENT, {
+        imageIds: deleted,
+      } satisfies PurgeImageCache);
     }
     return deleted;
   }

@@ -1,5 +1,6 @@
 "use client";
 
+import { referenceWords } from "@/lib/article-outline";
 import { useState } from "react";
 import Link from "next/link";
 import type { WikiSearchEntry } from "@loreum/types";
@@ -98,7 +99,7 @@ export function EntityLink({
             </p>
             {preview.summary && (
               <p className="mt-1.5 line-clamp-4 text-xs leading-relaxed text-muted-foreground">
-                {preview.summary}
+                {referenceWords(preview.summary)}
               </p>
             )}
           </div>

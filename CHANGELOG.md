@@ -2,6 +2,61 @@
 
 ## Unreleased
 
+### Timeline
+
+- Both sides of year 0 can be dated, such as 0 BBY and 0 ABY.
+- Events can be dated before the timeline's start.
+- A character who dies and returns keeps ageing until the final death.
+- Timeline events and scenes show each character's age then and the name they go by then.
+- A lore article can be about a timeline event or era, and the timeline lists it there.
+
+### Entities
+
+- Characters, locations, and organizations can have a kind, such as Droid, with its own custom fields, and lists can be filtered by kind.
+- Other names and status changes can be added, changed, or removed one at a time.
+- AI clients and the API can name a parent organization, an entity reference field's value, or a custom item type by its slug.
+- A tag created by tagging an entity or lore article appears in History.
+
+### Scenes
+
+- A scene can have several locations, plotlines, and POV characters.
+- Scenes suggest characters and items mentioned in their text, with a button to add each to the cast.
+- Scenes created or updated over MCP can set the cast.
+
+### Links
+
+- A link can name a record by the words in its name's closing parenthesis, such as Order 66 for The Jedi Purge (Order 66).
+- A link that names nothing suggests records with a similar name, in the editor and over MCP.
+- Storyboard lists show links in plotline descriptions and work synopses as plain words instead of raw brackets.
+
+### Public wiki
+
+- A world can have its public wiki show the story only up to a chosen date.
+- Links to other records in event, era, scene, plotline, plot point, and work descriptions and in entity summaries work on the public wiki instead of showing as raw brackets.
+- Public wiki pages show a change on the next visit instead of up to a minute later.
+
+### Relationship map
+
+- You can zoom the relationship map's timeline to a range of years, and each world can set the range the map opens at.
+- On the public wiki, the relationship map fills the window, and the list has its own view.
+
+### Images
+
+- SVG images can be uploaded; they are stored as PNG pictures.
+- AI clients can upload several images in one request.
+
+### API
+
+- Project owners can export everything in a project, with a list of its images, for backups.
+- Backup jobs can ask for only what changed since their last export, including what was deleted.
+- Exports include download links for every image, which backup jobs can renew.
+- Images of public worlds can be cached at the edge, and leave the cache when they stop being public.
+- Rate limits now hold across all API servers, and a refused request says when to retry.
+- Exports have a stricter limit than other requests, and a project can have one completed full export a day, with an interrupted one able to be retried.
+- Rate limits can no longer be avoided by sending a different invalid token with each request.
+- Operators can watch request metrics and get an alert by email or webhook when one client floods the API or rate limiting stops working.
+- Breaking (MCP): the field schema read returns the type's kinds with its fields instead of a plain list.
+
 ## [0.9.1] - 2026-12-09
 
 The landing and sign-in pages have new hero art.

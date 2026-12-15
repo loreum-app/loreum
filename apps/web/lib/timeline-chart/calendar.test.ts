@@ -6,6 +6,7 @@ import {
   eventPlacement,
   formatPlacement,
   fromSidedValue,
+  YEAR_ZERO_OFFSET,
   hasBeforeZeroLabels,
   placementPatch,
   shiftPosition,
@@ -308,8 +309,39 @@ describe("sided values", () => {
         { magnitude: 0, side: "before" as const },
         { magnitude: 0, side: "after" as const },
         { magnitude: 4, side: "after" as const },
-      ].map(fromSidedValue),
-    ).toEqual([-22, -0.5, 0, 0, 4]);
+      ].map((sided) => fromSidedValue(sided, starWars)),
+    ).toEqual([-22, -0.5, -YEAR_ZERO_OFFSET, 0, 4]);
+  });
+
+  it("reaches year 0 on both sides of zero and reads each back as a distance of 0", () => {
+    const zeroBefore = chartCalendar({
+      ...starWarsConfig,
+      timelineZeroSide: "before",
+    });
+    expect([
+      fromSidedValue({ magnitude: 0, side: "before" }, starWars),
+      fromSidedValue({ magnitude: 0, side: "after" }, starWars),
+      fromSidedValue({ magnitude: 0, side: "before" }, zeroBefore),
+      fromSidedValue({ magnitude: 0, side: "after" }, zeroBefore),
+    ]).toEqual([-YEAR_ZERO_OFFSET, 0, 0, YEAR_ZERO_OFFSET]);
+    expect(
+      [-YEAR_ZERO_OFFSET, 0, YEAR_ZERO_OFFSET].map((v) =>
+        toSidedValue(v, starWars),
+      ),
+    ).toEqual([
+      { magnitude: 0, side: "before" },
+      { magnitude: 0, side: "after" },
+      { magnitude: YEAR_ZERO_OFFSET, side: "after" },
+    ]);
+    expect(
+      [-YEAR_ZERO_OFFSET, 0, YEAR_ZERO_OFFSET].map((v) =>
+        toSidedValue(v, zeroBefore),
+      ),
+    ).toEqual([
+      { magnitude: YEAR_ZERO_OFFSET, side: "before" },
+      { magnitude: 0, side: "before" },
+      { magnitude: 0, side: "after" },
+    ]);
   });
 
   it("names each side with the calendar's labels", () => {

@@ -140,4 +140,29 @@ describe("BuiltInEntityList", () => {
       /^Characters1$/,
     );
   });
+
+  it("filters the list by kind and shows each entity's kind", async () => {
+    const droid = {
+      ...mara,
+      id: "e2",
+      name: "R2-D2",
+      slug: "r2-d2",
+      kind: "Droid",
+    };
+    vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) =>
+      url === "/projects/reach/entities?type=CHARACTER"
+        ? Promise.resolve([mara, droid])
+        : serve(url, init)) as unknown as typeof api);
+    renderCharacters();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Droid" }));
+
+    expect(screen.getByRole("link", { name: /R2-D2/ })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Mara Vell/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "No kind" }));
+
+    expect(screen.getByRole("link", { name: /Mara Vell/ })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /R2-D2/ })).toBeNull();
+  });
 });

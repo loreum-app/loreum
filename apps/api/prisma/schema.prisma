@@ -206,6 +206,20 @@ model Project {
   /// Custom calendars only: which side of zero the value 0 is labeled on when
   /// before-zero labels are set, "before" ("0 BBY") or "after" ("0 ABY").
   timelineZeroSide         String  @default("after")
+  /// The public wiki shows the story up to this point and leaves out what is
+  /// dated after it: publicUntilDate (ISO) in standard-calendar worlds,
+  /// publicUntilValue in custom-calendar ones. Both null show everything.
+  publicUntilDate          String?
+  publicUntilValue         Float?
+  /// Entities the story cutoff hides (whose life starts after it), kept so
+  /// the worlds directory can count and sort by the public number. Refreshed
+  /// after every committed change to the world.
+  hiddenRecordCount        Int     @default(0)
+  /// The range the relationship map's time slider opens at, in the
+  /// timeline's positions (era years, or a custom calendar's values). Both
+  /// null open it at the whole timeline. A reader's own choice overrides it.
+  mapRangeStart            Float?
+  mapRangeEnd              Float?
 
   creditKind WorldCreditKind @default(NONE)
   /// Set only when creditKind is CUSTOM.
@@ -270,6 +284,9 @@ model Entity {
   secrets        String?            @db.Text
   notes          String?            @db.Text
   imageUrl       String?
+  /// A kind the world defines for this built-in type (EntityFieldSchema.kinds),
+  /// such as "Droid". Fields of that kind apply to the entity.
+  kind           String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -297,6 +314,7 @@ model Entity {
 
   // Storyboard
   locationScenes     Scene[]           @relation("SceneLocation")
+  sceneSettings      SceneSetting[]
   plotPointLocations PlotPoint[]       @relation("PlotPointLocation")
   plotPointEntities  PlotPointEntity[] @relation("PlotPointEntities")
   sceneCharacters    SceneCharacter[]
@@ -305,6 +323,7 @@ model Entity {
 
   @@unique([projectId, slug])
   @@index([projectId, type])
+  @@index([projectId, type, kind])
   @@map("entities")
 }
 
@@ -324,9 +343,10 @@ model EntityName {
   id             String  @id @default(cuid())
   entityId       String
   name           String
-  /// The slug form of `name`, so an address can find the entity by index.
-  /// Written with every name; null only for names stored before it existed,
-  /// until `pnpm db:backfill-name-slugs --apply` fills them in.
+  /// The name's address: the slug form of `name`, with a counter when another
+  /// entity has it as its slug or a former slug (see otherNameSlug). Written
+  /// with every name; null only for names stored before it existed, until
+  /// `pnpm db:backfill-name-slugs --apply` or a story cutoff save fills it.
   slug           String?
   /// 0-based order among the entity's other names.
   position       Int
@@ -509,6 +529,8 @@ model EntityFieldSchema {
   projectId   String
   entityType  EntityType
   fieldSchema Json       @default("[]")
+  /// Kinds of this type the world defines, in order, e.g. ["Droid", "Clone"].
+  kinds       String[]   @default([])
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -603,6 +625,7 @@ model Era {
 
   project        Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
   timelineEvents TimelineEvent[]
+  loreArticles   LoreArticle[]
 
   @@unique([projectId, slug])
   @@index([projectId, sortOrder])
@@ -630,8 +653,9 @@ model TimelineEvent {
   project    Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
   era        Era?                  @relation(fields: [eraId], references: [id], onDelete: SetNull)
   entities   TimelineEventEntity[]
-  scenes     Scene[]
-  plotPoints PlotPoint[]
+  scenes       Scene[]
+  plotPoints   PlotPoint[]
+  loreArticles LoreArticle[]
 
   // Entity names whose period starts or ends at this event
   nameStarts    EntityName[]   @relation("EntityNameStart")
@@ -672,6 +696,10 @@ model LoreArticle {
   parentArticleId String?
   /// Infobox facts shown beside the article: [{ "label": string, "value": string }].
   infobox         Json?
+  /// The timeline event the article is about; the timeline lists it there.
+  timelineEventId String?
+  /// The era the article is about; the timeline lists it with the era.
+  eraId           String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -681,6 +709,8 @@ model LoreArticle {
   parentArticle LoreArticle?        @relation("LoreArticleHierarchy", fields: [parentArticleId], references: [id], onDelete: SetNull)
   childArticles LoreArticle[]       @relation("LoreArticleHierarchy")
   entities      LoreArticleEntity[]
+  timelineEvent TimelineEvent?      @relation(fields: [timelineEventId], references: [id], onDelete: SetNull)
+  era           Era?                @relation(fields: [eraId], references: [id], onDelete: SetNull)
 
   loreArticleTags LoreArticleTag[]
 
@@ -689,6 +719,8 @@ model LoreArticle {
   @@unique([projectId, slug])
   @@index([categoryId])
   @@index([parentArticleId])
+  @@index([timelineEventId])
+  @@index([eraId])
   @@map("lore_articles")
 }
 
@@ -876,6 +908,7 @@ model Plotline {
 
   plotPoints PlotPoint[]
   scenes     Scene[]
+  sceneArcs  SceneArc[]
 
   @@unique([projectId, slug])
   @@map("plotlines")
@@ -986,9 +1019,41 @@ model Scene {
   timelineEvent TimelineEvent?   @relation(fields: [timelineEventId], references: [id], onDelete: SetNull)
   characters    SceneCharacter[]
   plotPoints    PlotPoint[]
+  /// Locations besides the main one (locationId), in order.
+  settings      SceneSetting[]
+  /// Plotlines besides the main one (plotlineId), in order.
+  arcs          SceneArc[]
 
   @@index([chapterId, sequenceNumber])
   @@map("scenes")
+}
+
+/// A location a scene also takes place in, after its main location.
+model SceneSetting {
+  sceneId  String
+  entityId String
+  position Int
+
+  scene  Scene  @relation(fields: [sceneId], references: [id], onDelete: Cascade)
+  entity Entity @relation(fields: [entityId], references: [id], onDelete: Cascade)
+
+  @@id([sceneId, entityId])
+  @@index([entityId])
+  @@map("scene_settings")
+}
+
+/// A plotline a scene also advances, after its main plotline.
+model SceneArc {
+  sceneId    String
+  plotlineId String
+  position   Int
+
+  scene    Scene    @relation(fields: [sceneId], references: [id], onDelete: Cascade)
+  plotline Plotline @relation(fields: [plotlineId], references: [id], onDelete: Cascade)
+
+  @@id([sceneId, plotlineId])
+  @@index([plotlineId])
+  @@map("scene_arcs")
 }
 
 /// How far a scene's manuscript has come. Lowercase like Work.status.
@@ -1121,6 +1186,11 @@ model LedgerEntry {
   // by (createdAt, sequence), and undoing an operation reverses its entries
   // by this, newest first.
   sequence        BigInt  @default(autoincrement())
+  // The Postgres transaction that wrote the entry. An incremental export's
+  // cursor is the oldest transaction still running when it read; entries at
+  // or past it may have committed afterwards, whatever their createdAt. Null
+  // for entries written before the column existed.
+  xactId          BigInt? @default(dbgenerated("((pg_current_xact_id())::text)::bigint"))
 
   undoneByEntry LedgerEntry?  @relation("UndoLink", fields: [undoneByEntryId], references: [id])
   undoTargets   LedgerEntry[] @relation("UndoLink")
@@ -1133,6 +1203,7 @@ model LedgerEntry {
 
   @@index([projectId, createdAt])
   @@index([projectId, targetModel, targetId])
+  @@index([projectId, xactId])
   @@index([undoneByEntryId])
   @@index([operationId])
   @@map("ledger_entries")
@@ -1370,4 +1441,27 @@ model ContentReference {
   @@index([chapterId])
   @@index([sceneId])
   @@map("content_references")
+}
+
+/// Every email the API tried to send, without its body (see OutboundMail).
+model OutboundEmail {
+  id                String    @id @default(cuid())
+  /// OPS_ALERT for alerts to the operator.
+  kind              String
+  /// The period a recurring email covers; at most one is sent per kind and
+  /// period. Null for operator alerts.
+  periodKey         String?
+  recipientCount    Int
+  subject           String
+  /// SENT, FAILED, or OVER_BUDGET.
+  status            String
+  providerMessageId String?
+  error             String?
+  /// When an OVER_BUDGET alert was listed in a digest.
+  digestedAt        DateTime?
+  createdAt         DateTime  @default(now())
+
+  @@index([kind, createdAt])
+  @@index([kind, status, digestedAt])
+  @@map("outbound_emails")
 }

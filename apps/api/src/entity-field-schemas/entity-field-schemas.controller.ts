@@ -15,7 +15,7 @@ import { ProjectsService } from "../projects/projects.service";
 import { EntityFieldSchemasService } from "./entity-field-schemas.service";
 import { EntityType } from "../../generated/prisma/client";
 import { auditContextFromUser } from "../audit/audit.types";
-import { UpsertFieldSchemaDto } from "./field-schema";
+import { UpsertFieldSchemaDto, UpdateKindsDto } from "./field-schema";
 import { parseBuiltInEntityType } from "../common/utils/built-in-entity-type";
 
 function validateEntityType(raw: string): EntityType {
@@ -37,6 +37,37 @@ export class EntityFieldSchemasController {
     private entityFieldSchemasService: EntityFieldSchemasService,
     private projectsService: ProjectsService,
   ) {}
+
+  @Get(":entityType/kinds")
+  @ApiOperation({ summary: "List the kinds a built-in type defines" })
+  async getKinds(
+    @Param("projectSlug") projectSlug: string,
+    @User() user: AuthUser,
+    @Param("entityType") entityTypeParam: string,
+  ) {
+    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    return this.entityFieldSchemasService.getKinds(
+      project.id,
+      validateEntityType(entityTypeParam),
+    );
+  }
+
+  @Put(":entityType/kinds")
+  @ApiOperation({ summary: "Replace the kinds a built-in type defines" })
+  async setKinds(
+    @Param("projectSlug") projectSlug: string,
+    @User() user: AuthUser,
+    @Param("entityType") entityTypeParam: string,
+    @Body() body: UpdateKindsDto,
+  ) {
+    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    return this.entityFieldSchemasService.setKinds(
+      project.id,
+      validateEntityType(entityTypeParam),
+      body.kinds,
+      auditContextFromUser(user),
+    );
+  }
 
   @Get(":entityType")
   @ApiOperation({ summary: "Get the custom field schema for an entity type" })
@@ -62,10 +93,10 @@ export class EntityFieldSchemasController {
   ) {
     const project = await this.projectsService.findBySlug(projectSlug, user.id);
     const entityType = validateEntityType(entityTypeParam);
-    return this.entityFieldSchemasService.upsertSchema(
+    return this.entityFieldSchemasService.saveSchema(
       project.id,
       entityType,
-      body.fieldSchema,
+      { fieldSchema: body.fieldSchema, kinds: body.kinds },
       auditContextFromUser(user),
     );
   }

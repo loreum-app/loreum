@@ -8,6 +8,10 @@ import { MaintenanceProcessor } from "./processors/maintenance.processor";
 import { NotificationListener } from "./listeners/notification.listener";
 import { SearchIndexListener } from "./listeners/search-index.listener";
 import { MaintenanceListener } from "./listeners/maintenance.listener";
+import { QueueMetrics } from "./queue-metrics";
+import { FAILED_JOB_RETENTION } from "./retry-ladder";
+import { EdgeCacheListener } from "./listeners/edge-cache.listener";
+import { EdgeCachePurger } from "../images/edge-cache-purger";
 
 @Module({
   imports: [
@@ -16,6 +20,8 @@ import { MaintenanceListener } from "./listeners/maintenance.listener";
       useFactory: (config: AppConfig) => {
         const url = new URL(config.redis.url);
         return {
+          // Applies to every queue and worker (see AppConfig.queuePrefix).
+          prefix: config.queuePrefix,
           connection: {
             host: url.hostname,
             port: parseInt(url.port) || 6379,
@@ -27,7 +33,7 @@ import { MaintenanceListener } from "./listeners/maintenance.listener";
               delay: 1000,
             },
             removeOnComplete: 10,
-            removeOnFail: 50,
+            removeOnFail: FAILED_JOB_RETENTION,
           },
         };
       },
@@ -50,6 +56,9 @@ import { MaintenanceListener } from "./listeners/maintenance.listener";
     NotificationListener,
     SearchIndexListener,
     MaintenanceListener,
+    QueueMetrics,
+    EdgeCacheListener,
+    EdgeCachePurger,
   ],
   exports: [BullModule],
 })

@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { useMemo, useReducer } from "react";
+import { useMemo, useReducer, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GalaxyPayload } from "@loreum/types";
 import { buildGalaxyModel } from "@/lib/galaxy/model";
@@ -133,6 +133,105 @@ describe("GalaxyTimeline", () => {
       { name: "Battle of Yavin", left: "92%", tall: true },
       { name: "Battle of Endor", left: "100%", tall: false },
     ]);
+  });
+
+  it("fits the era bands and event ticks to a zoomed range, leaving out events past its ends", () => {
+    const model = buildGalaxyModel(galaxyFixture(), { start: -20, end: 0 });
+    render(<GalaxyTimeline {...at(-19)} model={model} />);
+    expect(bands()).toEqual([
+      { name: "Rise of the Empire", left: "0%", width: "100%" },
+    ]);
+    expect(ticks()).toEqual([
+      { name: "Birth of the twins", left: "5%", tall: true },
+      { name: "Battle of Yavin", left: "100%", tall: true },
+    ]);
+  });
+
+  it("zooms the slider to the range the reader types", () => {
+    const onViewRange = vi.fn();
+    render(<GalaxyTimeline {...at(-19)} onViewRange={onViewRange} />);
+    expect(screen.getByRole("button", { name: "Show all" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Time range" }));
+    fireEvent.change(screen.getByLabelText("From"), {
+      target: { value: "-20" },
+    });
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: "-10" } });
+    expect(screen.getByText("20 BBY to 10 BBY")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Zoom to range" }));
+
+    expect(onViewRange.mock.calls).toEqual([[{ start: -20, end: -10 }]]);
+  });
+
+  it("won't zoom to a range that ends before it starts", () => {
+    render(<GalaxyTimeline {...at(-19)} onViewRange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Time range" }));
+    fireEvent.change(screen.getByLabelText("To"), {
+      target: { value: "-50" },
+    });
+    expect(
+      screen.getByRole("button", { name: "Zoom to range" }),
+    ).toBeDisabled();
+  });
+
+  it("shows the whole timeline again with Show all while zoomed", () => {
+    const onViewRange = vi.fn();
+    const model = buildGalaxyModel(galaxyFixture(), { start: -20, end: 0 });
+    render(
+      <GalaxyTimeline {...at(-19)} model={model} onViewRange={onViewRange} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    expect(onViewRange.mock.calls).toEqual([[null]]);
+  });
+
+  it("keeps focus in the range form after a zoom and on the zoom button after Show all", () => {
+    function ZoomingTimeline() {
+      const [viewRange, setViewRange] = useState<{
+        start: number;
+        end: number;
+      } | null>(null);
+      const model = useMemo(
+        () => buildGalaxyModel(galaxyFixture(), viewRange),
+        [viewRange],
+      );
+      const { state, dispatch } = timelineProps(galaxyFixture(), -19);
+      return (
+        <GalaxyTimeline
+          model={model}
+          state={state}
+          dispatch={dispatch}
+          compact={false}
+          onViewRange={setViewRange}
+        />
+      );
+    }
+    render(<ZoomingTimeline />);
+    fireEvent.click(screen.getByRole("button", { name: "Time range" }));
+    const from = screen.getByLabelText("From");
+    fireEvent.change(from, { target: { value: "-20" } });
+    fireEvent.change(screen.getByLabelText("To"), {
+      target: { value: "-10" },
+    });
+    from.focus();
+    fireEvent.submit(from.closest("form")!);
+
+    expect(document.activeElement).toBe(screen.getByLabelText("From"));
+    expect(ticks().map((tick) => tick.name)).toEqual(["Birth of the twins"]);
+
+    const showAll = screen.getByRole("button", { name: "Show all" });
+    showAll.focus();
+    fireEvent.click(showAll);
+
+    expect(showAll).toBeDisabled();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Time range" }),
+    );
+    // The fields show the whole timeline again.
+    expect(
+      [screen.getByLabelText("From"), screen.getByLabelText("To")].map(
+        (field) => (field as HTMLInputElement).value,
+      ),
+    ).toEqual(["-46", "4"]);
   });
 
   it("says Between eras outside every era and lists no events away from them", () => {

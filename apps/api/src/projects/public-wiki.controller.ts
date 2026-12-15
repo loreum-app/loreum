@@ -1,10 +1,17 @@
-import { Controller, Get, Param, Query } from "@nestjs/common";
+import { Controller, Get, Param, Query, UseInterceptors } from "@nestjs/common";
+import { StoryCutoffInterceptor } from "./story-cutoff.interceptor";
+import {
+  hides,
+  loadStoryCutoff,
+  openEraEnd,
+  openEventEnd,
+} from "./story-cutoff";
 import { ApiTags, ApiOperation } from "@nestjs/swagger";
 import { ProjectsService } from "./projects.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { PublicWikiService } from "./public-wiki.service";
 import { EntityImageUrls } from "../images/entity-image-urls";
-import { withDisplayNames } from "../entities/entity-names";
+import { withNamesAndAges } from "../entities/entity-moments";
 import { sortChronologically, timelineMode } from "../timeline/era-calendar";
 
 const entityRef = {
@@ -18,6 +25,7 @@ const entityRef = {
 
 @ApiTags("Public Wiki")
 @Controller("worlds/:slug")
+@UseInterceptors(StoryCutoffInterceptor)
 export class PublicWikiController {
   constructor(
     private projectsService: ProjectsService,
@@ -95,6 +103,10 @@ export class PublicWikiController {
           select: { id: true, name: true, slug: true, color: true },
         },
         entities: { select: { entity: { select: entityRef } } },
+        loreArticles: {
+          orderBy: { title: "asc" as const },
+          select: { id: true, title: true, slug: true },
+        },
         statusChanges: {
           where: { secret: false },
           orderBy: [{ entity: { name: "asc" } }, { position: "asc" }],
@@ -108,14 +120,24 @@ export class PublicWikiController {
         },
       },
     });
+    const cutoff = await loadStoryCutoff(this.prisma, project.id);
     const events = sortChronologically(
-      rows,
+      rows
+        .filter((event) => !hides(cutoff, "events", event.id))
+        .map((event) => ({
+          ...openEventEnd(event, cutoff),
+          loreArticles: event.loreArticles.filter(
+            (a) => !hides(cutoff, "lore", a.id),
+          ),
+        })),
       timelineMode(project.timelineMode),
     );
-    // Secret names are left out, so one never becomes a display name here.
+    // Secret names are left out, so one never becomes a display name here,
+    // and so are names and statuses after the cutoff.
     return this.imageUrls.resolve(
-      await withDisplayNames(this.prisma, project.id, events, {
+      await withNamesAndAges(this.prisma, project.id, events, {
         includeSecret: false,
+        cutoff,
       }),
     );
   }
@@ -124,7 +146,8 @@ export class PublicWikiController {
   @ApiOperation({ summary: "List public eras" })
   async listEras(@Param("slug") slug: string) {
     const project = await this.projectsService.findPublicBySlug(slug);
-    return this.prisma.era.findMany({
+    const cutoff = await loadStoryCutoff(this.prisma, project.id);
+    const eras = await this.prisma.era.findMany({
       where: { projectId: project.id },
       orderBy: { sortOrder: "asc" },
       select: {
@@ -136,8 +159,20 @@ export class PublicWikiController {
         startDate: true,
         endDate: true,
         sortOrder: true,
+        loreArticles: {
+          orderBy: { title: "asc" as const },
+          select: { id: true, title: true, slug: true },
+        },
       },
     });
+    return eras
+      .filter((era) => !hides(cutoff, "eras", era.id))
+      .map((era) => ({
+        ...openEraEnd(era, cutoff),
+        loreArticles: era.loreArticles.filter(
+          (a) => !hides(cutoff, "lore", a.id),
+        ),
+      }));
   }
 
   @Get("lore")

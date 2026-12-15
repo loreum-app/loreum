@@ -40,6 +40,11 @@ interface ConfigFields {
   beforeZeroPrefix: string;
   beforeZeroSuffix: string;
   zeroSide: ZeroSide;
+  /** The wiki's cutoff: an ISO date, or a number in a custom calendar. */
+  publicUntil: string;
+  /** The relationship map's opening range, as typed; both empty for none. */
+  mapFrom: string;
+  mapTo: string;
 }
 
 function fieldsFrom(config: TimelineConfig): ConfigFields {
@@ -52,7 +57,30 @@ function fieldsFrom(config: TimelineConfig): ConfigFields {
     beforeZeroPrefix: config.timelineBeforeZeroPrefix ?? "",
     beforeZeroSuffix: config.timelineBeforeZeroSuffix ?? "",
     zeroSide: config.timelineZeroSide,
+    publicUntil:
+      timelineMode(config) === "custom"
+        ? config.publicUntilValue != null
+          ? String(config.publicUntilValue)
+          : ""
+        : (config.publicUntilDate ?? ""),
+    mapFrom: config.mapRangeStart != null ? String(config.mapRangeStart) : "",
+    mapTo: config.mapRangeEnd != null ? String(config.mapRangeEnd) : "",
   };
+}
+
+/** The map range the fields describe: null when empty, undefined when invalid. */
+function mapRangeOf(
+  fields: Pick<ConfigFields, "mapFrom" | "mapTo">,
+): { start: number; end: number } | null | undefined {
+  // A draft kept before these fields existed has neither.
+  const from = (fields.mapFrom ?? "").trim();
+  const to = (fields.mapTo ?? "").trim();
+  if (!from && !to) return null;
+  const start = parseFloat(from);
+  const end = parseFloat(to);
+  return Number.isFinite(start) && Number.isFinite(end) && start < end
+    ? { start, end }
+    : undefined;
 }
 
 /** The settings the fields save; labels apply only to a custom timeline. */
@@ -67,6 +95,13 @@ function configRequest(fields: ConfigFields) {
     timelineBeforeZeroPrefix: custom ? fields.beforeZeroPrefix || null : null,
     timelineBeforeZeroSuffix: custom ? fields.beforeZeroSuffix || null : null,
     timelineZeroSide: custom ? fields.zeroSide : "after",
+    // A draft kept before this field existed has none.
+    publicUntil: !(fields.publicUntil ?? "").trim()
+      ? null
+      : custom
+        ? { dateValue: parseFloat(fields.publicUntil) }
+        : { date: (fields.publicUntil ?? "").trim() },
+    mapRange: mapRangeOf(fields) ?? null,
   };
 }
 
@@ -117,6 +152,9 @@ export function TimelineConfigPanel({
     beforeZeroPrefix,
     beforeZeroSuffix,
     zeroSide,
+    publicUntil,
+    mapFrom,
+    mapTo,
   } = fields;
   const set = (patch: Partial<ConfigFields>) =>
     setFields((current) => ({ ...current, ...patch }));
@@ -371,6 +409,76 @@ export function TimelineConfigPanel({
         </>
       )}
 
+      <div className="space-y-1">
+        <Label htmlFor="tl-public-until" className="text-xs">
+          Public wiki shows the story up to
+        </Label>
+        <Input
+          id="tl-public-until"
+          type={mode === "custom" ? "number" : "date"}
+          step="any"
+          value={publicUntil ?? ""}
+          onChange={(e) => set({ publicUntil: e.target.value })}
+          className="w-44 text-sm"
+          aria-describedby="tl-public-until-hint"
+        />
+        <p id="tl-public-until-hint" className="text-xs text-muted-foreground">
+          Leave empty to show everything. With a date, the public wiki leaves
+          out events, status changes, names, relationships, and characters born
+          after it, and the lore and scenes tied to later events, and shows each
+          entity by the name it had then. Anything without a date, such as
+          undated lore or scenes, still shows. Your workspace and AI tools still
+          see everything. Text you write is shown as written, so a page that
+          names a later event still names it.
+          {mode === "custom" &&
+          publicUntil &&
+          !Number.isNaN(parseFloat(publicUntil))
+            ? ` The wiki will show the story up to ${customDateLabel(parseFloat(publicUntil), draftLabels)}.`
+            : ""}
+        </p>
+      </div>
+
+      <div
+        role="group"
+        aria-labelledby="tl-map-range-label"
+        className="space-y-1"
+      >
+        <p id="tl-map-range-label" className="text-xs font-medium">
+          Relationship map opens at
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            aria-label="Relationship map opens from"
+            aria-describedby="tl-map-range-hint"
+            type="number"
+            step="any"
+            value={mapFrom ?? ""}
+            onChange={(e) => set({ mapFrom: e.target.value })}
+            className="w-28 text-sm"
+          />
+          <span className="text-xs text-muted-foreground">to</span>
+          <Input
+            aria-label="Relationship map opens to"
+            aria-describedby="tl-map-range-hint"
+            type="number"
+            step="any"
+            value={mapTo ?? ""}
+            onChange={(e) => set({ mapTo: e.target.value })}
+            className="w-28 text-sm"
+          />
+        </div>
+        <p id="tl-map-range-hint" className="text-xs text-muted-foreground">
+          {mode === "custom" ? "Values" : "Years"} the relationship map&apos;s
+          time slider shows when it opens, in your workspace and on the public
+          wiki, so a few far-off events don&apos;t squash the rest. Leave both
+          empty to show the whole timeline. Readers can still zoom or show
+          everything.
+          {mapRangeOf({ mapFrom, mapTo }) === undefined
+            ? " The start must come before the end."
+            : ""}
+        </p>
+      </div>
+
       {showRestored && <RestoredDraftNote />}
       {error && (
         <p role="alert" className="text-sm text-destructive">
@@ -382,7 +490,11 @@ export function TimelineConfigPanel({
         <Button
           size="sm"
           onClick={handleSave}
-          disabled={saving || (mode === "custom" && (!start || !end))}
+          disabled={
+            saving ||
+            (mode === "custom" && (!start || !end)) ||
+            mapRangeOf({ mapFrom, mapTo }) === undefined
+          }
         >
           {saving ? "Saving..." : "Save"}
         </Button>

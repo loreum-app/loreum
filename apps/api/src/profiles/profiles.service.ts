@@ -4,12 +4,18 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import { WikiRevalidationService } from "../wiki-revalidation/wiki-revalidation.service";
 import type { MyProfile, PublicProfile } from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { EntityImageUrls } from "../images/entity-image-urls";
 import { UpdateProfileDto } from "./dto/update-profile.dto";
 import { normalizeHandle, publicAvatar, storedLinks } from "./profile-rules";
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import {
+  PURGE_IMAGE_CACHE_EVENT,
+  PurgeImageCache,
+} from "../images/edge-cache-purger";
 
 const myProfileSelect = {
   handle: true,
@@ -46,6 +52,8 @@ export class ProfilesService {
   constructor(
     private prisma: PrismaService,
     private imageUrls: EntityImageUrls,
+    private wikiRevalidation: WikiRevalidationService,
+    private events: EventEmitter2,
   ) {}
 
   private toMyProfile(profile: StoredProfile | null): MyProfile {
@@ -104,6 +112,10 @@ export class ProfilesService {
       published: dto.published,
     };
 
+    const before = await this.prisma.userProfile.findUnique({
+      where: { userId },
+      select: { avatarImageId: true, published: true },
+    });
     try {
       const profile = await this.prisma.userProfile.upsert({
         where: { userId },
@@ -111,6 +123,16 @@ export class ProfilesService {
         update: data,
         select: myProfileSelect,
       });
+      await this.refreshCreditedWorlds(userId);
+      // A published avatar may be cached at the edge as public. Once the
+      // profile is unpublished or the avatar replaced, that copy must go.
+      const shownBefore = before?.published ? before.avatarImageId : null;
+      const shownNow = profile.published ? profile.avatarImageId : null;
+      if (shownBefore && shownBefore !== shownNow) {
+        this.events.emit(PURGE_IMAGE_CACHE_EVENT, {
+          imageIds: [shownBefore],
+        } satisfies PurgeImageCache);
+      }
       return this.toMyProfile(profile);
     } catch (error) {
       if (
@@ -120,6 +142,24 @@ export class ProfilesService {
         throw new ConflictException("That handle is already taken");
       }
       throw error;
+    }
+  }
+
+  /**
+   * Asks the wiki to refresh the owner's public and unlisted worlds that
+   * credit their profile, whose pages show the profile's name and avatar.
+   */
+  private async refreshCreditedWorlds(userId: string) {
+    const worlds = await this.prisma.project.findMany({
+      where: {
+        ownerId: userId,
+        creditKind: "PROFILE",
+        visibility: { not: "PRIVATE" },
+      },
+      select: { slug: true },
+    });
+    for (const world of worlds) {
+      void this.wikiRevalidation.worldChanged(world.slug);
     }
   }
 

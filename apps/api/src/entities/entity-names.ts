@@ -9,6 +9,7 @@ import type {
 import { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
 import { slugify } from "../common/utils/slug";
+import { otherNameSlug } from "./entity-slugs";
 import { type StatusCalendar, writeOwnedRows } from "./entity-statuses";
 import {
   isReferenceSafeName,
@@ -16,9 +17,7 @@ import {
 } from "../references/name-rules";
 import {
   calendarLabels,
-  eventExtent,
   timelineMode,
-  type EventDates,
   type TimelineMode,
 } from "../timeline/era-calendar";
 import {
@@ -31,6 +30,7 @@ import {
   loadBoundEvents,
   type BoundSide,
   type StoredBound,
+  type CheckedBound,
 } from "../timeline/period-bounds";
 
 /*
@@ -157,100 +157,50 @@ export function periodOf(
 }
 
 /**
- * The name that applies at a position: the first name, in the author's
- * order, whose period contains it. Both ends are inclusive. Names without a
- * period never apply here; they are other names for the whole timeline, not
- * a replacement for the main name. Null when no period contains the position.
+ * The name that applies at a position: of the names whose period contains
+ * it, the one whose period started last, so a later title takes over from an
+ * earlier one that hasn't ended ("Lord Vader" from the Duel over "Darth
+ * Vader" from the Fall). An open start counts as the earliest; ties go to
+ * the author's order. Both ends are inclusive. Names without a period never
+ * apply here; they are other names for the whole timeline, not a replacement
+ * for the main name. Null when no period contains the position.
  */
 export function nameAt(
   names: readonly { name: string; period: Period | null }[],
   at: number,
 ): string | null {
+  let best: { name: string; start: number } | null = null;
   for (const { name, period } of names) {
     if (!period) continue;
     if (period.start !== null && at < period.start) continue;
     if (period.end !== null && at > period.end) continue;
-    return name;
+    const start = period.start ?? Number.NEGATIVE_INFINITY;
+    if (best === null || start > best.start) best = { name, start };
   }
-  return null;
+  return best?.name ?? null;
 }
 
-// ── Display names on timeline events ──────────────────────────────────────
-
-export interface EntityLink {
-  entity: { id: string; name: string };
+function checkedPeriod(
+  start: CheckedBound | null,
+  end: CheckedBound | null,
+  subject: string,
+) {
+  assertPeriodOrder(start, end, subject);
+  return { start, end };
 }
 
-/** A timeline event whose linked entities carry their display names. */
-export type WithDisplayNames<
-  E extends EventDates & { entities: EntityLink[] },
-> = Omit<E, "entities"> & {
-  entities: (E["entities"][number] & {
-    entity: { displayName: string | null };
-  })[];
-};
-
-/**
- * Adds to each entity linked to each event the name that applies at the
- * event's start (see nameAt), as `displayName`, or null when the main name
- * applies. Public callers leave secret names out, so a secret name never
- * becomes a display name there. Returns new objects.
- */
-export async function withDisplayNames<
-  E extends EventDates & { entities: EntityLink[] },
->(
-  db: Tx,
-  projectId: string,
-  events: E[],
-  { includeSecret }: { includeSecret: boolean },
-): Promise<WithDisplayNames<E>[]> {
-  const entityIds = [
-    ...new Set(events.flatMap((e) => e.entities.map((l) => l.entity.id))),
-  ];
-  const [project, rows] = await Promise.all([
-    db.project.findUniqueOrThrow({
-      where: { id: projectId },
-      select: { timelineMode: true },
-    }),
-    entityIds.length
-      ? db.entityName.findMany({
-          where: {
-            entityId: { in: entityIds },
-            ...(includeSecret ? {} : { secret: false }),
-          },
-          ...entityNamesInclude,
-        })
-      : Promise.resolve([] as EntityNameRow[]),
-  ]);
-  const mode = timelineMode(project.timelineMode);
-  const periodsByEntity = new Map<
-    string,
-    { name: string; period: Period | null }[]
-  >();
-  for (const row of rows) {
-    const list = periodsByEntity.get(row.entityId) ?? [];
-    list.push({ name: row.name, period: periodOf(row, mode) });
-    periodsByEntity.set(row.entityId, list);
-  }
-
-  return events.map((event) => {
-    const at = eventExtent(event, mode)?.start ?? null;
-    return {
-      ...event,
-      entities: event.entities.map((link) => {
-        const names = periodsByEntity.get(link.entity.id);
-        const applied = at !== null && names ? nameAt(names, at) : null;
-        return {
-          ...link,
-          entity: {
-            ...link.entity,
-            displayName:
-              applied !== null && applied !== link.entity.name ? applied : null,
-          },
-        };
-      }),
-    };
-  });
+/** A stored bound as it is, for a name a patch left alone. */
+function asStored(bound: EntityNameBoundInput | null | undefined): {
+  eventId: string | null;
+  date: string | null;
+  dateValue: number | null;
+} | null {
+  if (!bound) return null;
+  return {
+    eventId: bound.eventId ?? null,
+    date: bound.date ?? null,
+    dateValue: bound.dateValue ?? null,
+  };
 }
 
 // ── Writes ────────────────────────────────────────────────────────────────
@@ -279,13 +229,16 @@ function invalid(message: string): never {
 /**
  * Checks a list of names for an entity called `mainName` and returns the
  * rows to store, in order. Throws BadRequestException naming the first
- * problem.
+ * problem. Names whose id is in `keepAsStored` (stored names a patch left
+ * alone) keep their period as sent, unchecked; their text is still checked
+ * against the rest of the list.
  */
 export async function prepareNames(
   db: Tx,
   projectId: string,
   mainName: string,
   inputs: readonly EntityNameInput[],
+  { keepAsStored }: { keepAsStored?: ReadonlySet<string> } = {},
 ): Promise<NameRowData[]> {
   if (inputs.length > MAX_ENTITY_NAMES) {
     invalid(`An entity can have at most ${MAX_ENTITY_NAMES} other names.`);
@@ -333,13 +286,18 @@ export async function prepareNames(
     seen.add(key);
 
     const subject = `"${name}"`;
+    const kept = typeof input.id === "string" && keepAsStored?.has(input.id);
     const check = (
       bound: EntityNameBoundInput | null | undefined,
       side: BoundSide,
     ) => checkBound(bound, side, subject, mode, labels, eventsById);
-    const start = check(input.start, "start");
-    const end = check(input.end, "end");
-    assertPeriodOrder(start, end, subject);
+    const { start, end } = kept
+      ? { start: asStored(input.start), end: asStored(input.end) }
+      : checkedPeriod(
+          check(input.start, "start"),
+          check(input.end, "end"),
+          subject,
+        );
     return {
       ...(typeof input.id === "string" && { requestedId: input.id }),
       name,
@@ -378,6 +336,7 @@ export async function writeNames(
     select: {
       id: true,
       name: true,
+      slug: true,
       startEventId: true,
       startDate: true,
       startDateValue: true,
@@ -407,6 +366,23 @@ export async function writeNames(
       .filter((row) => !claimed.has(row.id))
       .map((row) => [referenceKey(row.name), row]),
   );
+  const before = names.map((name, index) => {
+    const key = referenceKey(name.name);
+    const row = byId[index] ?? unclaimedByKey.get(key);
+    if (!byId[index]) unclaimedByKey.delete(key);
+    return row;
+  });
+  const { projectId } = await db.entity.findUniqueOrThrow({
+    where: { id: entityId },
+    select: { projectId: true },
+  });
+  // In turn: `db` may be a transaction, which runs one query at a time.
+  const slugs: string[] = [];
+  for (const [index, name] of names.entries()) {
+    slugs.push(
+      await otherNameSlug(db, projectId, entityId, name.name, before[index]),
+    );
+  }
   const mode = stored.some(
     (row) => row.startDetachedEventId || row.endDetachedEventId,
   )
@@ -425,19 +401,18 @@ export async function writeNames(
     entityId,
     // eslint-disable-next-line @typescript-eslint/no-unused-vars -- requestedId is matched above, not stored
     names.map(({ requestedId, ...name }, index) => {
-      const key = referenceKey(name.name);
-      const before = byId[index] ?? unclaimedByKey.get(key);
-      if (!byId[index]) unclaimedByKey.delete(key);
+      const row = before[index];
       return {
         ...name,
-        id: before?.id,
+        slug: slugs[index]!,
+        id: row?.id,
         startDetachedEventId: keptDetachment(
           mode,
-          before && {
-            marker: before.startDetachedEventId,
-            eventId: before.startEventId,
-            date: before.startDate,
-            dateValue: before.startDateValue,
+          row && {
+            marker: row.startDetachedEventId,
+            eventId: row.startEventId,
+            date: row.startDate,
+            dateValue: row.startDateValue,
           },
           {
             eventId: name.startEventId,
@@ -447,11 +422,11 @@ export async function writeNames(
         ),
         endDetachedEventId: keptDetachment(
           mode,
-          before && {
-            marker: before.endDetachedEventId,
-            eventId: before.endEventId,
-            date: before.endDate,
-            dateValue: before.endDateValue,
+          row && {
+            marker: row.endDetachedEventId,
+            eventId: row.endEventId,
+            date: row.endDate,
+            dateValue: row.endDateValue,
           },
           {
             eventId: name.endEventId,

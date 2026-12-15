@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { referenceWords } from "@/lib/article-outline";
+import { RichText } from "@/components/wiki/rich-text";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { WikiOverview, WikiPlotlineArticle } from "@loreum/types";
@@ -26,8 +28,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug, plotlineSlug } = decodeRouteParams(await params);
   const [world, plotline] = await load(slug, plotlineSlug);
   if (!world || !plotline) return {};
-  const description =
-    plotline.description ?? `${plotline.name}, a plotline in ${world.name}.`;
+  const description = plotline.description
+    ? referenceWords(plotline.description)
+    : `${plotline.name}, a plotline in ${world.name}.`;
   return {
     title: plotline.name,
     description,
@@ -58,7 +61,11 @@ export default async function PlotlinePage({ params }: Props) {
           { label: plotline.name },
         ]}
         title={plotline.name}
-        lede={plotline.description}
+        lede={
+          plotline.description && (
+            <RichText worldSlug={slug}>{plotline.description}</RichText>
+          )
+        }
       >
         <p className="eyebrow mt-4 text-muted-foreground">Plotline</p>
         {plotline.thematicStatement && (
@@ -95,9 +102,12 @@ export default async function PlotlinePage({ params }: Props) {
                     </p>
                   )}
                   {point.description && (
-                    <p className="mt-2 max-w-3xl leading-relaxed text-muted-foreground">
+                    <RichText
+                      worldSlug={slug}
+                      className="mt-2 max-w-3xl leading-relaxed text-muted-foreground"
+                    >
                       {point.description}
-                    </p>
+                    </RichText>
                   )}
                   {point.entities.length > 0 && (
                     <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-sm">

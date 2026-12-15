@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { RichText } from "@/components/wiki/rich-text";
 import { notFound } from "next/navigation";
 import type { WikiOverview, WikiStoryboard } from "@loreum/types";
 import Link from "next/link";
@@ -89,9 +90,12 @@ export default async function StoryboardPage({ params }: Props) {
                   </p>
                 )}
                 {plotline.description && (
-                  <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted-foreground">
+                  <RichText
+                    worldSlug={slug}
+                    className="mt-2 max-w-3xl text-sm leading-relaxed text-muted-foreground"
+                  >
                     {plotline.description}
-                  </p>
+                  </RichText>
                 )}
                 {plotline.plotPoints.length > 0 && (
                   <ol className="mt-4 divide-y rounded-xl border">
@@ -119,9 +123,12 @@ export default async function StoryboardPage({ params }: Props) {
                             )}
                           </p>
                           {point.description && (
-                            <p className="mt-1 leading-relaxed text-muted-foreground">
+                            <RichText
+                              worldSlug={slug}
+                              className="mt-1 leading-relaxed text-muted-foreground"
+                            >
                               {point.description}
-                            </p>
+                            </RichText>
                           )}
                           {point.entities.length > 0 && (
                             <p className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
@@ -225,15 +232,20 @@ export default async function StoryboardPage({ params }: Props) {
                                     ))}
                                   </span>
                                 )}
-                                {scene.location && (
+                                {scene.locations.length > 0 && (
                                   <span className="text-xs text-muted-foreground">
                                     at{" "}
-                                    <EntityLink
-                                      slug={scene.location.slug}
-                                      className={linkClass}
-                                    >
-                                      {scene.location.name}
-                                    </EntityLink>
+                                    {scene.locations.map((location, i) => (
+                                      <span key={location.id}>
+                                        {i > 0 && ", "}
+                                        <EntityLink
+                                          slug={location.slug}
+                                          className={linkClass}
+                                        >
+                                          {location.name}
+                                        </EntityLink>
+                                      </span>
+                                    ))}
                                   </span>
                                 )}
                               </li>

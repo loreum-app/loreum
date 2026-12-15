@@ -141,13 +141,13 @@ const phases: RoadmapPhase[] = [
       {
         title: "Wiki-style linking",
         description:
-          "[[Name]] links in any text, with autocomplete, backlinks, automatic updates when something is renamed, and full MCP support.",
+          "[[Name]] links in any text, with autocomplete, backlinks, automatic updates when something is renamed, and full MCP support. Links work in every description, summary, and synopsis on the public wiki. A broken link suggests records with a similar name, and a name in parentheses works on its own.",
         status: "done",
       },
       {
         title: "Public wiki rebuild",
         description:
-          "Server-rendered pages, a sidebar and section navigation, instant search, list views, and link previews.",
+          "Server-rendered pages, a sidebar and section navigation, instant search, list views, and link previews. Pages show a change on the next visit.",
         status: "done",
       },
       {
@@ -162,6 +162,12 @@ const phases: RoadmapPhase[] = [
           "Write each scene in a focused view with word counts and draft status, and read a work or chapter as one manuscript.",
         status: "done",
       },
+      {
+        title: "Scene cast from the text",
+        description:
+          "Scenes list the characters and items their text mentions, with a button to add each to the cast.",
+        status: "done",
+      },
     ],
   },
   {
@@ -173,7 +179,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Image uploads",
         description:
-          "Galleries for every entity with a chosen profile image and focus position, images inside any text, and uploads from AI clients, stored on Cloudflare R2.",
+          "Galleries for every entity with a chosen profile image and focus position, images inside any text, SVG uploads stored as PNG pictures, and uploads from AI clients several at a time, stored on Cloudflare R2.",
         status: "done",
       },
       {
@@ -208,7 +214,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Full MCP write access",
         description:
-          "AI clients can edit and delete everything they can create, list recent changes and undo them, and make many changes in one all-or-nothing step.",
+          "AI clients can edit and delete everything they can create, list recent changes and undo them, and make many changes in one all-or-nothing step. Entities, parent organizations, and custom types can be named by slug wherever a write takes their id.",
         status: "done",
       },
       {
@@ -231,8 +237,9 @@ const phases: RoadmapPhase[] = [
       },
       {
         title: "Export",
-        description: "JSON and Markdown export for backup and portability",
-        status: "planned",
+        description:
+          "Full and incremental JSON export through the API for backups, with download links for every image; Markdown export and a download button are planned",
+        status: "in-progress",
       },
       {
         title: "Full-text search",
@@ -283,10 +290,52 @@ const phases: RoadmapPhase[] = [
         status: "done",
       },
       {
+        title: "Dates and names that change over time",
+        description:
+          "Both sides of year 0, events before the timeline's start, characters who die and return, and edits to single names and statuses.",
+        status: "done",
+      },
+      {
+        title: "Relationship map time range",
+        description:
+          "Zoom the relationship map's timeline to a range of years, with a default range each world's owner can set, and a map that fills the wiki page.",
+        status: "done",
+      },
+      {
         title: "Relationship map refinements",
         description:
           "A design pass on the 3D relationship map to make it easier to read and navigate.",
         status: "planned",
+      },
+      {
+        title: "Lore on the timeline",
+        description:
+          "A lore article can be about an event or era, and the timeline lists it there, in the workspace and on the public wiki.",
+        status: "done",
+      },
+      {
+        title: "Names and ages at a moment",
+        description:
+          "Events and scenes show each character by the name they go by then, with their age then from their birth and death.",
+        status: "done",
+      },
+      {
+        title: "Scenes in several places",
+        description:
+          "A scene can take place in several locations, advance several plotlines, and be told from several points of view.",
+        status: "done",
+      },
+      {
+        title: "Kinds of characters and places",
+        description:
+          "Group characters, locations, and organizations into kinds such as Droid or Superweapon, each with its own fields, and filter lists by kind.",
+        status: "done",
+      },
+      {
+        title: "Spoiler-free public wiki",
+        description:
+          "Show the story on the public wiki only up to a date you choose, with each character shown as of then.",
+        status: "done",
       },
     ],
   },
@@ -430,6 +479,12 @@ const phases: RoadmapPhase[] = [
     name: "Platform",
     description: "Desktop support, webhooks, and an ecosystem.",
     items: [
+      {
+        title: "Usage limits and monitoring",
+        description:
+          "Rate limits shared across servers, request metrics, and alerts when one client floods the API",
+        status: "done",
+      },
       {
         title: "Offline desktop app",
         description: "Work without internet and sync when you reconnect",

@@ -7,6 +7,7 @@ import { PublicWorldsController } from "./public-worlds.controller";
 import { PublicWikiService } from "./public-wiki.service";
 import { PublicWorldsService } from "./public-worlds.service";
 import { ProjectsService } from "./projects.service";
+import { ProjectExportService } from "./project-export.service";
 
 @Module({
   imports: [SearchModule, ImageStorageModule],
@@ -15,7 +16,12 @@ import { ProjectsService } from "./projects.service";
     PublicWikiController,
     PublicWorldsController,
   ],
-  providers: [ProjectsService, PublicWikiService, PublicWorldsService],
+  providers: [
+    ProjectsService,
+    ProjectExportService,
+    PublicWikiService,
+    PublicWorldsService,
+  ],
   exports: [ProjectsService],
 })
 export class ProjectsModule {}

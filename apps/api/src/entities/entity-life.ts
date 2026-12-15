@@ -20,31 +20,57 @@ import {
  */
 
 /**
- * An entity's life from its status changes: the earliest change with a
- * life-start label, and the first change with a life-end label at or after
- * its position in timeline order. An end at the start's own position counts
- * whichever order the two were listed in; end changes before the start are
- * ignored.
+ * An entity's life from its status changes, in timeline order: it starts at
+ * the earliest change with a life-start label. A life-end change while the
+ * entity is alive is a death, and a later life-start change undoes it (a
+ * return, such as "Alive" after "Deceased"). `end` is the death no return
+ * undid, if any. At one position a start counts before an end, whichever
+ * order the two were listed in; end changes before the start are ignored.
  */
 export function lifeOf(
   rows: readonly EntityStatusRow[],
   calendar: StatusCalendar,
 ): EntityLife {
-  const placed = inTimelineOrder(rows, calendar.mode).flatMap((row) => {
-    const at = statusPosition(row, calendar.mode);
-    return at === null ? [] : [{ row, at, kind: lifeLabelKind(row.status) }];
-  });
-  const start = placed.find((change) => change.kind === "start");
-  if (!start) return { start: null, end: null, endDate: null };
-  const end = placed.find(
-    (change) => change.kind === "end" && change.at >= start.at,
-  );
-  if (!end) return { start: start.at, end: null, endDate: null };
-  const { row } = end;
-  const endDate = row.event
-    ? dateLabel(row.event.date, row.event.dateValue, calendar)
-    : dateLabel(row.date, row.dateValue, calendar);
-  return { start: start.at, end: end.at, endDate };
+  const placed = inTimelineOrder(rows, calendar.mode)
+    .flatMap((row) => {
+      const at = statusPosition(row, calendar.mode);
+      return at === null ? [] : [{ row, at, kind: lifeLabelKind(row.status) }];
+    })
+    // Stable: changes at one position keep their order, starts first.
+    .sort(
+      (a, b) =>
+        a.at - b.at || Number(a.kind === "end") - Number(b.kind === "end"),
+    );
+  let start: number | null = null;
+  let alive = false;
+  const deaths: NonNullable<EntityLife["deaths"]> = [];
+  for (const change of placed) {
+    if (change.kind === "start") {
+      if (start === null) start = change.at;
+      if (!alive) {
+        alive = true;
+        const last = deaths.at(-1);
+        if (last && last.until === null) last.until = change.at;
+      }
+    } else if (change.kind === "end" && alive) {
+      alive = false;
+      const { row } = change;
+      deaths.push({
+        at: change.at,
+        date: row.event
+          ? dateLabel(row.event.date, row.event.dateValue, calendar)
+          : dateLabel(row.date, row.dateValue, calendar),
+        until: null,
+      });
+    }
+  }
+  const final = alive ? undefined : deaths.at(-1);
+  return {
+    start,
+    end: final?.at ?? null,
+    endDate: final?.date ?? null,
+    deaths,
+  };
 }
 
 /**
@@ -58,7 +84,12 @@ export async function loadEntityLives(
   db: Tx,
   projectId: string,
   entityIds: readonly string[] | "all",
-  options: { includeSecret: boolean; calendar?: StatusCalendar },
+  options: {
+    includeSecret: boolean;
+    calendar?: StatusCalendar;
+    /** Status changes to leave out, by id (see story-cutoff.ts). */
+    hiddenStatuses?: ReadonlySet<string>;
+  },
 ): Promise<Map<string, EntityLife>> {
   const lives = new Map<string, EntityLife>();
   if (entityIds !== "all" && entityIds.length === 0) return lives;
@@ -75,6 +106,7 @@ export async function loadEntityLives(
   ]);
   const byEntity = new Map<string, EntityStatusRow[]>();
   for (const row of rows) {
+    if (options.hiddenStatuses?.has(row.id)) continue;
     const entityRows = byEntity.get(row.entityId);
     if (entityRows) entityRows.push(row);
     else byEntity.set(row.entityId, [row]);

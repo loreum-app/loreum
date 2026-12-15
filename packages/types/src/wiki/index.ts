@@ -69,6 +69,12 @@ export interface WikiOverview {
     plotlines: number;
     works: number;
   };
+  /**
+   * The date up to which the wiki shows the story, as the world writes
+   * dates, or null when it shows everything. Records dated after it are left
+   * out of every public read.
+   */
+  publicUntil: string | null;
   /** How the world's timeline dates are written; see the timeline-config endpoint. */
   calendar: {
     mode: "standard" | "custom";
@@ -89,6 +95,8 @@ export interface WikiOverview {
 
 export interface WikiEntityListItem extends WikiEntityRef {
   updatedAt: string;
+  /** One of the kinds the world defines for the type, such as "Droid". */
+  kind: string | null;
   character: {
     species: string | null;
     role: string | null;
@@ -143,6 +151,16 @@ export interface WikiEntityArticle extends Omit<
   fieldSchema: FieldDefinition[];
   /** The entities that entity_ref field values point at, by id. */
   fieldEntities: { id: string; name: string; slug: string; type: EntityType }[];
+  /**
+   * The entity as of the wiki's cutoff: the other name that applies then
+   * (null when the main name does) and its age then. Null when the wiki
+   * shows the whole story.
+   */
+  asOf: {
+    date: string;
+    displayName: string | null;
+    age: import("../relationships").EntityAge | null;
+  } | null;
   /** The entity's images in display order; `imageUrl` is the profile image's url. */
   gallery: WikiGalleryImage[];
   character: {
@@ -245,6 +263,16 @@ export interface WikiLoreArticle {
   createdAt: string;
   updatedAt: string;
   parentArticle: { title: string; slug: string } | null;
+  /** The timeline event the article is about. */
+  timelineEvent: {
+    id: string;
+    name: string;
+    date: string;
+    /** Custom calendars: the date's value, which the wiki labels. */
+    dateValue: number | null;
+  } | null;
+  /** The era the article is about. */
+  era: { id: string; name: string; slug: string } | null;
   /** Parent chain from the top-level article down to the direct parent. */
   ancestors: { title: string; slug: string }[];
   childArticles: { title: string; slug: string; category: string | null }[];
@@ -269,9 +297,24 @@ export interface WikiTimelineEvent {
    * `displayName` is the entity's public other name that applies at the
    * event's date, or null when the main name applies.
    */
-  entities: { entity: WikiEntityRef & { displayName: string | null } }[];
+  entities: {
+    entity: WikiEntityRef & {
+      displayName: string | null;
+      /** The age at the event's date, from public status changes. */
+      age: import("../relationships").EntityAge | null;
+    };
+  }[];
   /** Public status changes that take effect at this event. */
   statusChanges: WikiEventStatusChange[];
+  /** Lore articles about the event, by title. */
+  loreArticles: WikiTimelineLore[];
+}
+
+/** A lore article as the timeline lists it, at its event or era. */
+export interface WikiTimelineLore {
+  id: string;
+  title: string;
+  slug: string;
 }
 
 /** A status an entity takes on at an event, as event listings show it. */
@@ -288,8 +331,11 @@ export interface WikiEra {
   description: string | null;
   color: string | null;
   startDate: number;
-  endDate: number;
+  /** Null when the era runs past the wiki's cutoff (see WikiOverview). */
+  endDate: number | null;
   sortOrder: number;
+  /** Lore articles about the era, by title. */
+  loreArticles: WikiTimelineLore[];
 }
 
 /** A relationship on the public wiki; ages come from public status changes only. */
@@ -331,7 +377,10 @@ export interface WikiStoryboard {
         title: string | null;
         sequenceNumber: number;
         characters: { entity: WikiEntityRef }[];
+        /** The main location (also first in `locations`). */
         location: WikiEntityRef | null;
+        /** Every location of the scene, main first. */
+        locations: WikiEntityRef[];
       }[];
     }[];
   }[];
@@ -389,11 +438,22 @@ export interface WikiWorkArticle {
       characters: {
         isPov: boolean;
         role: string | null;
-        entity: WikiEntityRef;
+        /**
+         * With the name that applies at the scene's event (null for the main
+         * name) and the age then, from public names and status changes.
+         */
+        entity: WikiEntityRef & {
+          displayName: string | null;
+          age: import("../relationships").EntityAge | null;
+        };
       }[];
       location: WikiEntityRef | null;
       timelineEvent: WikiEventRef | null;
       plotline: { name: string; slug: string } | null;
+      /** Every location of the scene, main first. */
+      locations: WikiEntityRef[];
+      /** Every plotline of the scene, main first. */
+      plotlines: { name: string; slug: string }[];
       /** Present only when the work publishes its manuscript. */
       content?: string | null;
       wordCount?: number;

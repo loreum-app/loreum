@@ -195,6 +195,7 @@ describe("Galaxy payload (integration)", () => {
         timelineBeforeZeroPrefix: null,
         timelineBeforeZeroSuffix: " BBY",
         timelineZeroSide: "before",
+        mapRange: null,
       },
       range: { start: -41, end: 10 },
       entities: [
@@ -211,7 +212,12 @@ describe("Galaxy payload (integration)", () => {
           otherNames: ["Darth Vader"],
           gender: null,
           pronouns: null,
-          life: { start: -41, end: 4, endDate: "4 ABY" },
+          life: {
+            start: -41,
+            end: 4,
+            endDate: "4 ABY",
+            deaths: [{ at: 4, date: "4 ABY", until: null }],
+          },
           statuses: [
             { status: "Born", position: -41 },
             { status: "Died", position: 4 },
@@ -230,7 +236,7 @@ describe("Galaxy payload (integration)", () => {
           otherNames: [],
           gender: null,
           pronouns: null,
-          life: { start: -19, end: null, endDate: null },
+          life: { start: -19, end: null, endDate: null, deaths: [] },
           statuses: [{ status: "Born", position: -19 }],
         },
         {
@@ -246,7 +252,7 @@ describe("Galaxy payload (integration)", () => {
           otherNames: [],
           gender: null,
           pronouns: null,
-          life: { start: null, end: null, endDate: null },
+          life: { start: null, end: null, endDate: null, deaths: [] },
           statuses: [],
         },
       ],
@@ -387,7 +393,18 @@ describe("Galaxy payload (integration)", () => {
       timelineBeforeZeroPrefix: null,
       timelineBeforeZeroSuffix: " BBY",
       timelineZeroSide: "before",
+      mapRange: null,
     });
+  });
+
+  it("gives the range the owner set for the map to open at", async () => {
+    await call("put", "/timeline-config", {
+      mapRange: { start: -20, end: 5 },
+    }).expect(200);
+
+    const body = await galaxy();
+
+    expect(body.calendar.mapRange).toEqual({ start: -20, end: 5 });
   });
 
   it("returns a null range for a world with nothing on its timeline", async () => {
@@ -422,6 +439,7 @@ describe("Galaxy payload (integration)", () => {
         timelineBeforeZeroPrefix: null,
         timelineBeforeZeroSuffix: null,
         timelineZeroSide: "after",
+        mapRange: null,
       },
       range: null,
       entities: [
@@ -438,7 +456,7 @@ describe("Galaxy payload (integration)", () => {
           otherNames: [],
           gender: null,
           pronouns: null,
-          life: { start: null, end: null, endDate: null },
+          life: { start: null, end: null, endDate: null, deaths: [] },
           statuses: [],
         },
       ],
@@ -495,7 +513,7 @@ describe("Galaxy payload (integration)", () => {
       otherNames: [],
       gender: null,
       pronouns: null,
-      life: { start: null, end: null, endDate: null },
+      life: { start: null, end: null, endDate: null, deaths: [] },
       statuses: [],
     });
   });
@@ -685,6 +703,7 @@ describe("GET /worlds/:slug/galaxy", () => {
         timelineBeforeZeroPrefix: null,
         timelineBeforeZeroSuffix: " BBY",
         timelineZeroSide: "before",
+        mapRange: null,
       },
       range: { start: -41, end: 10 },
       entities: [
@@ -701,7 +720,7 @@ describe("GET /worlds/:slug/galaxy", () => {
           otherNames: ["Ani"],
           gender: null,
           pronouns: null,
-          life: { start: -41, end: null, endDate: null },
+          life: { start: -41, end: null, endDate: null, deaths: [] },
           statuses: [{ status: "Born", position: -41 }],
         },
         {
@@ -717,7 +736,7 @@ describe("GET /worlds/:slug/galaxy", () => {
           otherNames: [],
           gender: "Male",
           pronouns: null,
-          life: { start: -19, end: null, endDate: null },
+          life: { start: -19, end: null, endDate: null, deaths: [] },
           statuses: [{ status: "Born", position: -19 }],
         },
       ],
@@ -883,7 +902,12 @@ describe("GET /worlds/:slug/galaxy", () => {
       otherNames: ["Ani", "Lord Vader"],
       gender: null,
       pronouns: null,
-      life: { start: -41, end: 4, endDate: "4 ABY" },
+      life: {
+        start: -41,
+        end: 4,
+        endDate: "4 ABY",
+        deaths: [{ at: 4, date: "4 ABY", until: null }],
+      },
       statuses: [
         { status: "Born", position: -41 },
         { status: "Deceased", position: 4 },

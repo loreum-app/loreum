@@ -146,6 +146,64 @@ describe("Entities (integration)", () => {
   // FILTERING BY CUSTOM ITEM TYPE
   // -------------------------------------------------------------------------
 
+  describe("parent organization", () => {
+    const post = (body: object) =>
+      request(app.getHttpServer())
+        .post(base())
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send(body);
+
+    it("accepts the parent organization's slug and stores its id", async () => {
+      const republic = (
+        await post({ type: "ORGANIZATION", name: "Galactic Republic" }).expect(
+          201,
+        )
+      ).body;
+
+      const res = await post({
+        type: "ORGANIZATION",
+        name: "Jedi Order",
+        organization: { parentOrgId: "galactic-republic" },
+      }).expect(201);
+
+      expect(res.body.organization.parentOrgId).toBe(republic.id);
+    });
+
+    it("still accepts the parent organization's id", async () => {
+      const republic = (
+        await post({ type: "ORGANIZATION", name: "Galactic Republic" }).expect(
+          201,
+        )
+      ).body;
+
+      const res = await post({
+        type: "ORGANIZATION",
+        name: "Jedi Order",
+        organization: { parentOrgId: republic.id },
+      }).expect(201);
+
+      expect(res.body.organization.parentOrgId).toBe(republic.id);
+    });
+
+    it("refuses a slug that names an entity other than an organization, storing nothing", async () => {
+      await post({ type: "CHARACTER", name: "Yoda" }).expect(201);
+
+      const res = await post({
+        type: "ORGANIZATION",
+        name: "Jedi Order",
+        organization: { parentOrgId: "yoda" },
+      }).expect(400);
+
+      expect(res.body.message).toBe(
+        "parentOrgId does not belong to this project",
+      );
+      expect(
+        await prisma.entity.count({ where: { type: "ORGANIZATION" } }),
+      ).toBe(0);
+    });
+  });
+
   describe("GET (list) ?itemType", () => {
     const createType = async (name: string) => {
       const res = await request(app.getHttpServer())

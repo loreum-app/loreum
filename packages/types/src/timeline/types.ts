@@ -30,6 +30,8 @@ export interface TimelineEvent {
   statusChanges?: TimelineEventStatusChange[];
   tags?: import("../tags").Tag[];
   timelineEventTags?: { tag: import("../tags").Tag }[];
+  /** Lore articles about the event, by title. */
+  loreArticles?: import("../lore").TimelineLoreArticle[];
 }
 
 /**
@@ -47,6 +49,8 @@ export interface Era {
   startDate: number;
   endDate: number;
   sortOrder: number;
+  /** Lore articles about the era, by title. */
+  loreArticles?: import("../lore").TimelineLoreArticle[];
 }
 
 export interface TimelineEventEntityLink {
@@ -62,6 +66,8 @@ export interface TimelineEventEntityLink {
      * not the main name; null or absent when the main name applies.
      */
     displayName?: string | null;
+    /** The entity's age at the event's date, from its status changes. */
+    age?: import("../relationships").EntityAge | null;
   };
 }
 

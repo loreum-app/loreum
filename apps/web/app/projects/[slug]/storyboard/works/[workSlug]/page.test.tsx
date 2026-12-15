@@ -452,6 +452,8 @@ describe("deleting", () => {
     plotline: null,
     characters: [],
     location: null,
+    locations: [],
+    plotlines: [],
     timelineEvent: null,
   });
 

@@ -13,6 +13,7 @@ import { AppConfig } from "../config/app.config";
 import { corsOptionsDelegate } from "../common/cors";
 import { MCP_PATH, mcpJsonBody } from "../mcp/mcp-body-parser";
 import { McpCredentials } from "../mcp/mcp-auth.guard";
+import { installClientIp } from "../common/client-ip";
 import { PrismaExceptionFilter } from "../common/filters/prisma-exception.filter";
 import { assertTestDatabase } from "./db-guard";
 import { IMAGE_STORAGE, ImageStorage } from "../images/image-storage";
@@ -42,6 +43,7 @@ export async function createTestApp(options?: {
     .compile();
 
   const app = module.createNestApplication();
+  installClientIp(app, app.get(AppConfig).trustedProxies);
 
   app.setGlobalPrefix("v1", {
     exclude: [{ path: ".well-known/*path", method: RequestMethod.GET }],
@@ -59,7 +61,11 @@ export async function createTestApp(options?: {
     }),
   );
 
-  await app.init();
+  // Listen once for the app's lifetime. Given a server that is not listening,
+  // supertest starts it for each request and closes it when that request's
+  // response arrives, and the close drops other requests still connecting, so
+  // concurrent requests fail with ECONNRESET.
+  await app.listen(0, "127.0.0.1");
 
   const prisma = module.get(PrismaService);
 

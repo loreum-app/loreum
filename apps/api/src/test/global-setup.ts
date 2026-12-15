@@ -6,6 +6,8 @@
  * it is created and dropped, which takes about a second.
  */
 import { execSync } from "child_process";
+import { randomUUID } from "crypto";
+import Redis from "ioredis";
 import path from "path";
 import { config } from "dotenv";
 import pg from "pg";
@@ -27,6 +29,33 @@ async function withAdminClient(
     await fn(client);
   } finally {
     await client.end();
+  }
+}
+
+/** Removes the run's queue keys from Redis; a Redis that is down is left. */
+async function deleteQueueKeys(prefix: string): Promise<void> {
+  const redis = new Redis(process.env.REDIS_URL ?? "redis://localhost:6379", {
+    lazyConnect: true,
+    maxRetriesPerRequest: 1,
+  });
+  try {
+    await redis.connect();
+    let cursor = "0";
+    do {
+      const [next, keys] = await redis.scan(
+        cursor,
+        "MATCH",
+        `${prefix}:*`,
+        "COUNT",
+        500,
+      );
+      cursor = next;
+      if (keys.length) await redis.del(...keys);
+    } while (cursor !== "0");
+  } catch {
+    // Nothing to clean when Redis was never reachable.
+  } finally {
+    redis.disconnect();
   }
 }
 
@@ -61,9 +90,16 @@ export default async function globalSetup() {
     env: { ...process.env, DATABASE_URL: testUrl },
   });
 
+  // Queues of their own: other Loreum processes on this machine (a dev or
+  // review API) share the Redis server, and their workers would otherwise
+  // take this run's jobs, and this run's workers theirs.
+  const queuePrefix = `loreum-test-${randomUUID().slice(0, 8)}`;
+  process.env.BULLMQ_PREFIX = queuePrefix;
+
   return async () => {
     await withAdminClient(adminUrl, async (client) => {
       await client.query(`DROP DATABASE IF EXISTS "${testDb}" WITH (FORCE)`);
     });
+    await deleteQueueKeys(queuePrefix);
   };
 }

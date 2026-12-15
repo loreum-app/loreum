@@ -10,6 +10,7 @@ import {
   roundCustomValue,
   shiftEraYear,
   shiftIsoDate,
+  YEAR_ZERO_OFFSET,
 } from "./era-calendar";
 
 function standardEvent(
@@ -228,7 +229,27 @@ describe("customDateLabel", () => {
     };
     expect(
       [-19, -0.5, -0.04, 0, 4].map((v) => customDateLabel(v, starWars)),
-    ).toEqual(["19 BBY", "0.5 BBY", "0 ABY", "0 ABY", "4 ABY"]);
+    ).toEqual(["19 BBY", "0.5 BBY", "0 BBY", "0 ABY", "4 ABY"]);
+  });
+
+  it("labels the offsets from zero as year 0 on their own side", () => {
+    const starWars: CalendarLabels = {
+      prefix: null,
+      suffix: " ABY",
+      beforeZeroPrefix: null,
+      beforeZeroSuffix: " BBY",
+      zeroSide: "after",
+    };
+    expect(
+      [-YEAR_ZERO_OFFSET, 0, YEAR_ZERO_OFFSET].map((v) =>
+        customDateLabel(v, starWars),
+      ),
+    ).toEqual(["0 BBY", "0 ABY", "0 ABY"]);
+    expect(
+      [-YEAR_ZERO_OFFSET, 0, YEAR_ZERO_OFFSET].map((v) =>
+        customDateLabel(v, { ...starWars, zeroSide: "before" }),
+      ),
+    ).toEqual(["0 BBY", "0 BBY", "0 ABY"]);
   });
 
   it("writes year 0 with the before-zero labels when zero is on the before side", () => {
@@ -248,7 +269,7 @@ describe("customDateLabel", () => {
       "0.5 BBY",
       "0 BBY",
       "0 BBY",
-      "0 BBY",
+      "0 ABY",
       "0.5 ABY",
       "4 ABY",
     ]);

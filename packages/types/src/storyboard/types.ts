@@ -87,7 +87,31 @@ export interface SceneCharacterRef {
   entityId: string;
   role: string | null;
   isPov: boolean;
-  entity: { id: string; name: string; slug: string };
+  entity: {
+    id: string;
+    name: string;
+    slug: string;
+    /** CHARACTER or ITEM: a cast can hold both. */
+    type: string;
+    /** The custom item type's slug, which routes the item; null otherwise. */
+    itemTypeSlug: string | null;
+    /**
+     * The name that applies at the scene's timeline event, when it is not
+     * the main name; null when the main name applies or the scene has no
+     * event. Single-scene reads and scene lists only.
+     */
+    displayName?: string | null;
+    /** The age at the scene's timeline event, from status changes. */
+    age?: import("../relationships").EntityAge | null;
+  };
+}
+
+/** A character or item a scene's text links to that is not in its cast. */
+export interface SceneCastSuggestion {
+  id: string;
+  name: string;
+  slug: string;
+  type: "CHARACTER" | "ITEM";
 }
 
 export interface Scene {
@@ -109,7 +133,14 @@ export interface Scene {
   updatedAt: string;
   plotline?: PlotlineSummary | null;
   characters?: SceneCharacterRef[];
+  /** The main location (also first in `locations`). */
   location?: { id: string; name: string; slug: string } | null;
+  /** Only on a single scene read: see SceneCastSuggestion. */
+  castSuggestions?: SceneCastSuggestion[];
+  /** Every location of the scene, main first. */
+  locations?: { id: string; name: string; slug: string }[];
+  /** Every plotline of the scene, main first. */
+  plotlines?: { id: string; name: string; slug: string }[];
 }
 
 export interface SceneSummary {

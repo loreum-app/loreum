@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable } from "@nestjs/common";
 import { EntityType, Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
@@ -6,6 +6,7 @@ import { AuditContext } from "../audit/audit.types";
 import {
   FieldDefinition,
   prepareFieldSchema,
+  prepareKinds,
   readFieldSchema,
 } from "./field-schema";
 
@@ -27,12 +28,59 @@ export class EntityFieldSchemasService {
     return readFieldSchema(schema?.fieldSchema);
   }
 
-  async upsertSchema(
+  /** Replaces a type's custom fields, keeping its kinds. */
+  upsertSchema(
     projectId: string,
     entityType: EntityType,
     fieldSchema: FieldDefinition[],
     audit?: AuditContext,
   ) {
+    return this.saveSchema(projectId, entityType, { fieldSchema }, audit);
+  }
+
+  /** The kinds the world defines for a built-in type, in order. */
+  async getKinds(
+    projectId: string,
+    entityType: EntityType,
+    db: Prisma.TransactionClient = this.prisma,
+  ): Promise<string[]> {
+    const schema = await db.entityFieldSchema.findUnique({
+      where: { projectId_entityType: { projectId, entityType } },
+      select: { kinds: true },
+    });
+    return schema?.kinds ?? [];
+  }
+
+  /** Replaces a type's kinds, keeping its fields. */
+  async setKinds(
+    projectId: string,
+    entityType: EntityType,
+    kinds: string[],
+    audit?: AuditContext,
+  ): Promise<string[]> {
+    const saved = await this.saveSchema(
+      projectId,
+      entityType,
+      { kinds },
+      audit,
+    );
+    return saved.kinds;
+  }
+
+  /**
+   * Replaces a type's fields, its kinds, or both, as one change with one
+   * history entry. The result is checked as a whole: every field's kind is
+   * one of the final kinds, and a kind that is removed is not still used by
+   * an entity or a field. Nothing is saved when a check fails.
+   */
+  async saveSchema(
+    projectId: string,
+    entityType: EntityType,
+    change: { fieldSchema?: FieldDefinition[]; kinds?: string[] },
+    audit?: AuditContext,
+  ) {
+    const finalKindsIn =
+      change.kinds === undefined ? undefined : prepareKinds(change.kinds);
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const before = await ledger.capture(
         projectId,
@@ -40,18 +88,47 @@ export class EntityFieldSchemasService {
         entityType,
         "update",
       );
-      const stored = await this.getSchema(projectId, entityType, tx);
+      const [storedFields, storedKinds] = await Promise.all([
+        this.getSchema(projectId, entityType, tx),
+        this.getKinds(projectId, entityType, tx),
+      ]);
+      const kinds = finalKindsIn ?? storedKinds;
+      const fields = change.fieldSchema ?? storedFields;
+
+      const removed = storedKinds.filter((kind) => !kinds.includes(kind));
+      if (removed.length) {
+        const inUse = await tx.entity.groupBy({
+          by: ["kind"],
+          where: { projectId, type: entityType, kind: { in: removed } },
+          _count: { _all: true },
+        });
+        const problems = [
+          ...inUse.map(
+            (row) =>
+              `${row._count._all} ${row._count._all === 1 ? "entity is" : "entities are"} of the kind "${row.kind}"`,
+          ),
+          ...fields
+            .filter((f) => f.kind !== undefined && removed.includes(f.kind))
+            .map((f) => `the field "${f.label}" belongs to "${f.kind}"`),
+        ];
+        if (problems.length) {
+          throw new BadRequestException(
+            `A kind in use can't be removed: ${problems.join("; ")}. Change them first.`,
+          );
+        }
+      }
       const prepared = await prepareFieldSchema(
         tx,
         projectId,
-        fieldSchema,
-        stored,
+        fields,
+        storedFields,
+        kinds,
       );
       const value: Prisma.InputJsonValue = prepared.map((f) => ({ ...f }));
       const saved = await tx.entityFieldSchema.upsert({
         where: { projectId_entityType: { projectId, entityType } },
-        create: { projectId, entityType, fieldSchema: value },
-        update: { fieldSchema: value },
+        create: { projectId, entityType, fieldSchema: value, kinds },
+        update: { fieldSchema: value, kinds },
       });
       await ledger.record({
         projectId,

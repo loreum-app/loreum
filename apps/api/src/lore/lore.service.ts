@@ -3,9 +3,11 @@ import {
   NotFoundException,
   BadRequestException,
 } from "@nestjs/common";
+import { assertTimelineEventInProject } from "../common/utils/project-refs";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { Tx } from "../audit/record-snapshot";
+import { resolveTagNames } from "../tags/tag-names";
 import { resolveEntitySlugs } from "../common/utils/resolve-slugs";
 import { AuditContext } from "../audit/audit.types";
 import { CreateLoreArticleDto } from "./dto/create-lore-article.dto";
@@ -37,6 +39,8 @@ const articleInclude = {
   },
   category: { select: { name: true } },
   parentArticle: { select: { id: true, title: true, slug: true } },
+  timelineEvent: { select: { id: true, name: true, date: true } },
+  era: { select: { id: true, name: true, slug: true } },
   childArticles: {
     select: { id: true, title: true, slug: true },
     orderBy: { title: "asc" as const },
@@ -103,7 +107,7 @@ export class LoreService {
         dto.entitySlugs,
         "entitySlugs",
       );
-      const tagIds = await this.resolveTagNames(tx, projectId, dto.tags);
+      const tagIds = await resolveTagNames(tx, ledger, projectId, dto.tags);
       const parentArticleId = dto.parentArticleSlug
         ? (await this.findParent(tx, projectId, dto.parentArticleSlug)).id
         : undefined;
@@ -113,6 +117,10 @@ export class LoreService {
         projectId,
         dto.category,
       );
+      await assertTimelineEventInProject(tx, projectId, dto.timelineEventId);
+      const eraId = dto.eraSlug
+        ? await this.eraIdBySlug(tx, projectId, dto.eraSlug)
+        : null;
 
       const created = await tx.loreArticle.create({
         data: {
@@ -122,6 +130,8 @@ export class LoreService {
           content: dto.content,
           categoryId,
           parentArticleId,
+          timelineEventId: dto.timelineEventId || null,
+          eraId,
           ...(dto.infobox && { infobox: infoboxData(dto.infobox) }),
           entities: {
             create: entityIds.map((entityId) => ({ entityId })),
@@ -142,6 +152,17 @@ export class LoreService {
 
       return toArticle(created);
     });
+  }
+
+  private async eraIdBySlug(db: Tx, projectId: string, slug: string) {
+    const era = await db.era.findFirst({
+      where: { projectId, slug },
+      select: { id: true },
+    });
+    if (!era) {
+      throw new BadRequestException(`eraSlug "${slug}" matches no era.`);
+    }
+    return era.id;
   }
 
   private async findParent(db: Tx, projectId: string, slug: string) {
@@ -271,11 +292,21 @@ export class LoreService {
       }
 
       if (dto.tags !== undefined) {
-        const tagIds = await this.resolveTagNames(tx, projectId, dto.tags);
+        const tagIds = await resolveTagNames(tx, ledger, projectId, dto.tags);
         data.loreArticleTags = {
           deleteMany: {},
           create: tagIds.map((tagId) => ({ tagId })),
         };
+      }
+
+      if (dto.timelineEventId !== undefined) {
+        await assertTimelineEventInProject(tx, projectId, dto.timelineEventId);
+        data.timelineEventId = dto.timelineEventId || null;
+      }
+      if (dto.eraSlug !== undefined) {
+        data.eraId = dto.eraSlug
+          ? await this.eraIdBySlug(tx, projectId, dto.eraSlug)
+          : null;
       }
 
       if (dto.parentArticleSlug !== undefined) {
@@ -358,35 +389,6 @@ export class LoreService {
         before,
       });
     });
-  }
-
-  /** Resolve tag names to ids, creating tags that do not exist yet. */
-  private async resolveTagNames(
-    db: Tx,
-    projectId: string,
-    names?: string[],
-  ): Promise<string[]> {
-    const wanted = [
-      ...new Set((names ?? []).map((n) => n.trim()).filter(Boolean)),
-    ];
-    if (!wanted.length) return [];
-    const existing = await db.tag.findMany({
-      where: { projectId, name: { in: wanted } },
-      select: { name: true },
-    });
-    const known = new Set(existing.map((t) => t.name));
-    const missing = wanted.filter((n) => !known.has(n));
-    if (missing.length) {
-      await db.tag.createMany({
-        data: missing.map((name) => ({ projectId, name })),
-        skipDuplicates: true,
-      });
-    }
-    const tags = await db.tag.findMany({
-      where: { projectId, name: { in: wanted } },
-      select: { id: true },
-    });
-    return tags.map((t) => t.id);
   }
 }
 
