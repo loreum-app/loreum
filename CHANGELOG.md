@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## [0.11.2] - 2026-12-15
+
+Security fixes from a full audit, and updated libraries.
+
+### Security
+
+- Crafted text can no longer slow down wiki previews, word counts, sign-in, or image uploads.
+- API keys can no longer delete a world.
+- Someone else's private world looks the same as one that does not exist.
+- URL fields accept only web addresses.
+- MCP requests can no longer bundle several calls into one.
+- Image uploads accept only the image and a few small fields.
+- App registrations for connections are rate limited, and unused ones are removed.
+- Next.js, the MCP SDK, and the image and upload libraries are updated for security fixes.
+
+### Limits
+
+- Lore articles and scene manuscripts are limited to 100,000 characters.
+
 ## [0.11.1] - 2026-12-15
 
 Public wiki pages and large relationship maps load reliably again, and the pricing page shows the new prices.
