@@ -127,6 +127,10 @@ const EXCLUDED_ROUTES: Record<string, string> = {
   "PUT billing/kept-world":
     "Account-level: which world stays editable after a plan ends; the owner chooses in the web app.",
   "POST billing/webhook": "Stripe's events, not a world write.",
+  "PUT admin/accounts/:userId/complimentary-plan":
+    "Admin-only, session-only: another account's plan, not a world write.",
+  "DELETE admin/accounts/:userId/complimentary-plan":
+    "Admin-only, session-only: another account's plan, not a world write.",
   "POST oauth/token": "The OAuth protocol itself, not a world write.",
   "POST oauth/register": "The OAuth protocol itself, not a world write.",
   "POST oauth/revoke": "The OAuth protocol itself, not a world write.",

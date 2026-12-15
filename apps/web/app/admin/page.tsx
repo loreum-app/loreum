@@ -6,6 +6,7 @@ import { useAuth } from "@/lib/auth-context";
 import { api, ApiError } from "@/lib/api";
 import { PageHeader } from "@/components/page-header";
 import { AdminDashboard } from "@/components/admin/admin-dashboard";
+import { ComplimentaryPlansPanel } from "@/components/admin/complimentary-plans-panel";
 import NotFound from "../not-found";
 
 const generatedAt = new Intl.DateTimeFormat("en-US", {
@@ -16,7 +17,8 @@ const generatedAt = new Intl.DateTimeFormat("en-US", {
 });
 
 /**
- * Sign-up and usage figures for the site's admins. Everyone else, signed in
+ * Sign-up and usage figures for the site's admins, and the accounts tools
+ * for complimentary plans. Everyone else, signed in
  * or not, sees the site's not-found page, so the page's existence is not
  * advertised; the API refuses the figures to them in any case.
  */
@@ -71,6 +73,15 @@ export default function AdminPage() {
           <p className="text-sm text-muted-foreground">Loading...</p>
         )}
       </div>
+      <section aria-labelledby="accounts-heading" className="mt-16">
+        <h2
+          id="accounts-heading"
+          className="mb-6 font-display text-2xl font-semibold tracking-[-0.03em]"
+        >
+          Accounts
+        </h2>
+        <ComplimentaryPlansPanel />
+      </section>
     </div>
   );
 }

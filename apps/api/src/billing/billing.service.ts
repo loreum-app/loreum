@@ -15,11 +15,9 @@ import { isReleasedEmail } from "../auth/released-email";
 import { AppConfig, StripeSettings } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
 import { EntitlementsService, PLAN_LIMITS } from "./entitlements.service";
-import {
-  grantedPlan,
-  lockAccount,
-  PlanLimitsService,
-} from "./plan-limits.service";
+import { lockAccount, PlanLimitsService } from "./plan-limits.service";
+import { grantedPlan, paysForPlan, readAccountPlan } from "./account-plan";
+import { Clock } from "../common/clock";
 import {
   BillingInterval,
   checkoutUserIdOf,
@@ -59,6 +57,7 @@ export class BillingService {
     private config: AppConfig,
     private entitlements: EntitlementsService,
     private planLimits: PlanLimitsService,
+    private clock: Clock,
     @Inject(STRIPE_CLIENT) private stripe: Stripe | null,
   ) {}
 
@@ -74,10 +73,7 @@ export class BillingService {
       this.prisma.subscription.findUnique({ where: { userId } }),
       this.planLimits.notice(userId),
     ]);
-    const paid =
-      subscription !== null &&
-      subscription.externalSubscriptionId !== null &&
-      grantedPlan(subscription) !== "FREE";
+    const paid = subscription !== null && paysForPlan(subscription);
     return {
       ...entitlements,
       subscription: paid
@@ -532,15 +528,23 @@ export class BillingService {
 
   /**
    * The account's Stripe customer, created on its first checkout and kept
-   * on its Subscription row. Refuses an account that already pays, which
-   * changes its plan in the portal instead. Call holding the account's lock.
+   * on its Subscription row. Refuses an account on a complimentary plan,
+   * which has nothing to pay for, and one that already pays, which changes
+   * its plan in the portal instead. Call holding the account's lock.
    */
   private async customerFor(
     tx: Tx,
     userId: string,
     stripe: Stripe,
   ): Promise<string> {
-    const row = await tx.subscription.findUnique({ where: { userId } });
+    const { complimentary, subscription: row } = await readAccountPlan(
+      tx,
+      userId,
+      this.clock.now(),
+    );
+    if (complimentary) {
+      throw new ConflictException(complimentaryCheckoutMessage(complimentary));
+    }
     if (row && row.externalSubscriptionId && grantedPlan(row) !== "FREE") {
       throw new ConflictException(
         "You already have a paid plan. Change it with Manage billing on your account page.",
@@ -630,6 +634,23 @@ export class BillingService {
       );
     }
   }
+}
+
+/** Why an account on a complimentary plan can't start a checkout. */
+function complimentaryCheckoutMessage(complimentary: {
+  plan: string;
+  endsAt: Date | null;
+}): string {
+  const plan = complimentary.plan === "TEAM" ? "Team" : "Pro";
+  const until = complimentary.endsAt
+    ? ` until ${complimentary.endsAt.toLocaleDateString("en-US", {
+        year: "numeric",
+        month: "long",
+        day: "numeric",
+        timeZone: "UTC",
+      })}`
+    : "";
+  return `You're on a complimentary ${plan} plan${until}, so there's nothing to pay for. You can subscribe once it ends.`;
 }
 
 function idOf(value: string | { id: string }): string {

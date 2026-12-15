@@ -27,6 +27,8 @@ function summary(overrides: Partial<BillingSummary>): BillingSummary {
   return {
     billingEnabled: true,
     plan: "PRO",
+    planSource: "paid",
+    complimentary: null,
     effectivePlan: "PRO",
     features: { mcp: true, api_keys: true, public_wiki: true },
     limits: proLimits,
@@ -50,6 +52,80 @@ beforeEach(() => {
 });
 
 describe("BillingPanel", () => {
+  it("shows a complimentary plan with its end date and offers no upgrade", () => {
+    render(
+      <BillingPanel
+        billing={summary({
+          planSource: "complimentary",
+          complimentary: {
+            plan: "PRO",
+            seats: 1,
+            endsAt: "2027-03-01T00:00:00.000Z",
+          },
+          subscription: null,
+          canManageBilling: false,
+        })}
+        onChange={() => {}}
+        checkoutReturned={false}
+      />,
+    );
+
+    expect(screen.getByText(/^Pro/, { selector: "p" })).toHaveTextContent(
+      "Pro (complimentary)",
+    );
+    expect(
+      screen.getByText(/gave you Pro/, { selector: "p" }),
+    ).toHaveTextContent(
+      "The Loreum team gave you Pro until March 1, 2027, at no charge. Every feature and limit of the plan applies.",
+    );
+    expect(screen.queryByRole("link", { name: "See Pro" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Manage billing" })).toBeNull();
+  });
+
+  it("explains a complimentary plan with no end date while billing is off", () => {
+    render(
+      <BillingPanel
+        billing={summary({
+          billingEnabled: false,
+          plan: "TEAM",
+          planSource: "complimentary",
+          complimentary: { plan: "TEAM", seats: 3, endsAt: null },
+          effectivePlan: "TEAM",
+          subscription: null,
+          canManageBilling: false,
+        })}
+        onChange={() => {}}
+        checkoutReturned={false}
+      />,
+    );
+
+    expect(
+      screen.getByText(/gave you Team/, { selector: "p" }),
+    ).toHaveTextContent(
+      "The Loreum team gave you Team for 3 seats at no charge. Loreum is in early access, so every feature is open to you, and your image storage is the plan's allowance.",
+    );
+  });
+
+  it("offers Pro to a Free account once billing is on", () => {
+    render(
+      <BillingPanel
+        billing={summary({
+          plan: "FREE",
+          planSource: "free",
+          subscription: null,
+          canManageBilling: false,
+        })}
+        onChange={() => {}}
+        checkoutReturned={false}
+      />,
+    );
+
+    expect(screen.getByRole("link", { name: "See Pro" })).toHaveAttribute(
+      "href",
+      "/pricing",
+    );
+  });
+
   it("asks for a new card while Stripe retries a failed payment", () => {
     render(
       <BillingPanel

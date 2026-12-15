@@ -8,7 +8,7 @@ import {
   OnApplicationBootstrap,
 } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import type { Plan, Subscription } from "../../generated/prisma/client";
+import type { Plan } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
 import { Clock } from "../common/clock";
 import { isReleasedEmail } from "../auth/released-email";
@@ -16,6 +16,7 @@ import { AppConfig } from "../config/app.config";
 import type { OutgoingMessage } from "../mail/outbound-mail";
 import { PrismaService } from "../prisma/prisma.service";
 import { PLAN_LIMITS } from "./entitlements.service";
+import { readAccountPlan } from "./account-plan";
 
 /** Days between the over-limit notice and the extra worlds becoming read-only. */
 export const OVER_LIMIT_NOTICE_DAYS = 30;
@@ -46,11 +47,15 @@ export interface OverLimitNotice {
  * is within its limit again, by upgrading or deleting worlds, the notice
  * ends and every world is editable.
  *
+ * The limit is the account's plan's (see readAccountPlan), so an active
+ * complimentary plan counts like a paid one.
+ *
  * reconcile() is the one place these transitions happen. The webhook calls
- * it when a subscription changes, ProjectsService when a world is deleted,
- * and the hourly plan-limits job for every account that may be past its
- * deadline, so the read-only switch never depends on a request arriving.
- * Inert while billing is off.
+ * it when a subscription changes, ComplimentaryPlansService when an admin
+ * grants or ends a complimentary plan and when one reaches its end date,
+ * ProjectsService when a world is deleted, and the hourly plan-limits job
+ * for every account that may be past its deadline, so the read-only switch
+ * never depends on a request arriving. Inert while billing is off.
  */
 @Injectable()
 export class PlanLimitsService implements OnApplicationBootstrap {
@@ -109,11 +114,8 @@ export class PlanLimitsService implements OnApplicationBootstrap {
   async assertRoomForWorld(tx: Tx, userId: string): Promise<void> {
     if (!this.config.billing.enabled) return;
     await lockAccount(tx, userId);
-    const subscription = await tx.subscription.findUnique({
-      where: { userId },
-      select: { plan: true, status: true },
-    });
-    const limit = worldLimit(subscription);
+    const { plan } = await readAccountPlan(tx, userId, this.clock.now());
+    const limit = PLAN_LIMITS[plan].maxProjects;
     if (limit === null) return;
     const count = await tx.project.count({
       where: { ownerId: userId, grandfathered: false },
@@ -226,9 +228,11 @@ export class PlanLimitsService implements OnApplicationBootstrap {
   /** The account's open notice, or null when it is within its limit. */
   async notice(userId: string): Promise<OverLimitNotice | null> {
     if (!this.config.billing.enabled) return null;
-    const subscription = await this.prisma.subscription.findUnique({
-      where: { userId },
-    });
+    const { plan, subscription } = await readAccountPlan(
+      this.prisma,
+      userId,
+      this.clock.now(),
+    );
     if (!subscription?.overLimitSince || !subscription.readOnlyAfter) {
       return null;
     }
@@ -240,7 +244,7 @@ export class PlanLimitsService implements OnApplicationBootstrap {
     return {
       since: subscription.overLimitSince,
       readOnlyAfter: subscription.readOnlyAfter,
-      maxProjects: worldLimit(subscription) ?? worlds.length,
+      maxProjects: PLAN_LIMITS[plan].maxProjects ?? worlds.length,
       keptProjectId: subscription.keptProjectId,
       worlds: worlds.map(({ readOnlySince, ...world }) => ({
         ...world,
@@ -260,12 +264,8 @@ export class PlanLimitsService implements OnApplicationBootstrap {
     now: Date,
   ): Promise<OpenedNotice | null> {
     await lockAccount(tx, userId);
-    // No subscription row means an account that never started a checkout,
-    // which is on Free.
-    const subscription = await tx.subscription.findUnique({
-      where: { userId },
-    });
-    const limit = worldLimit(subscription);
+    const { plan, subscription } = await readAccountPlan(tx, userId, now);
+    const limit = PLAN_LIMITS[plan].maxProjects;
     const worlds = await tx.project.findMany({
       where: { ownerId: userId, grandfathered: false },
       select: { id: true },
@@ -390,21 +390,6 @@ interface OpenedNotice {
 export async function lockAccount(tx: Tx, userId: string): Promise<void> {
   const key = `billing-account:${userId}`;
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
-}
-
-/** The plan a subscription row grants: none once it is canceled. */
-export function grantedPlan(
-  subscription: Pick<Subscription, "plan" | "status">,
-): Plan {
-  return subscription.status === "CANCELED" ? "FREE" : subscription.plan;
-}
-
-/** The plan's world limit; an account with no subscription row is on Free. */
-function worldLimit(
-  subscription: Pick<Subscription, "plan" | "status"> | null,
-) {
-  return PLAN_LIMITS[subscription ? grantedPlan(subscription) : "FREE"]
-    .maxProjects;
 }
 
 function plansWithWorldLimit(): Plan[] {

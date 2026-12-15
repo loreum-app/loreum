@@ -1307,8 +1307,9 @@ which is why it takes only a signed backup named on purpose.
 ## Billing with Stripe
 
 Billing is off until `BILLING_ENABLED=true`. Before that, every account has
-every feature and Free's image storage, and no billing endpoint works. Set up
-Stripe in test mode first, then repeat in live mode with live keys.
+every feature and Free's image storage (or its complimentary plan's), and
+no billing endpoint works. Set up Stripe in test mode first, then repeat in
+live mode with live keys.
 
 1. **Products and prices.** Create a product "Loreum Pro" with two recurring
    prices in USD, $8 a month and $80 a year, and a product "Extra storage"
@@ -1373,6 +1374,38 @@ billing started, its owner is emailed and has 30 days to choose the world
 that stays editable. The hourly `plan-limits` maintenance job then makes the
 others read-only; nothing is deleted, and upgrading or deleting worlds makes
 them editable again.
+
+### Complimentary plans
+
+An admin can give an account Pro (or Team with a number of seats) without
+payment, from the **Accounts** section of `/admin`:
+
+1. Search for the account by part of its username or email, and choose
+   **Open**.
+2. Choose the plan, an optional end date, and a private note such as why the
+   account has it, then choose **Grant complimentary plan**. The same form
+   changes the plan later, and **End complimentary plan now** ends it.
+
+A complimentary plan counts as the account's plan everywhere a paid one
+does: the world limit, history retention, and image storage (per seat on
+Team). With billing off, every account already has every feature, so the
+plan raises the account's image storage to the plan's allowance. A storage
+override set with `pnpm --filter api admin:storage` still replaces the
+allowance, since it is set for one account on purpose.
+
+The account page shows the plan as complimentary with its end date, and
+the API refuses a checkout while it is active. Stripe's webhook never
+changes or removes it. When the account also pays for a plan, the
+complimentary plan applies unless the paid plan is higher, the admin page
+says the account also pays, and the Stripe subscription keeps running until
+someone cancels or refunds it in the Stripe dashboard.
+
+The hourly `plan-limits` maintenance job ends a complimentary plan once its
+end date passes. The account then falls back to its paid plan or to Free,
+and if it has more worlds than that plan allows, the 30-day notice above
+starts. The admin page lists every active complimentary plan and each
+account's history of grants, changes, and ends with the admin who made them
+(recorded in `admin_actions`).
 
 ## Releasing
 

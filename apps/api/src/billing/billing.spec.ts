@@ -57,6 +57,8 @@ describe("Billing (integration)", () => {
       expect(res.body).toEqual({
         billingEnabled: false,
         plan: "FREE",
+        planSource: "free",
+        complimentary: null,
         effectivePlan: "TEAM",
         features: { mcp: true, api_keys: true, public_wiki: true },
         limits: {
@@ -96,6 +98,8 @@ describe("Billing (integration)", () => {
         expect(res.body).toEqual({
           billingEnabled: true,
           plan: "PRO",
+          planSource: "paid",
+          complimentary: null,
           effectivePlan: "PRO",
           features: { mcp: true, api_keys: true, public_wiki: true },
           limits: proLimits,

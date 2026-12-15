@@ -31,3 +31,24 @@ export function formatBillingDate(iso: string): string {
     day: "numeric",
   });
 }
+
+/**
+ * A complimentary plan's end date as "March 1, 2027". Admins choose it as a
+ * calendar day stored at midnight UTC, so it is read in UTC: in a local time
+ * zone west of UTC it would show as the day before.
+ */
+export function formatPlanEndDate(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+const PLAN_NAMES = { FREE: "Free", PRO: "Pro", TEAM: "Team" } as const;
+
+/** A plan's name as the app shows it. */
+export function planName(plan: keyof typeof PLAN_NAMES): string {
+  return PLAN_NAMES[plan];
+}

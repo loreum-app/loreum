@@ -136,6 +136,18 @@ The signed-in admin's operator alert setting. Session auth and the ADMIN role (4
 
 `PUT` takes `{ "enabled": boolean, "email": string | null }`; a null or empty `email` sends alerts to the sign-in email, and an invalid address is refused with 400.
 
+#### Complimentary plans - Built
+
+Session auth and the ADMIN role (401 anonymous, 403 for other accounts). No MCP tool: these change another account's plan, and an MCP connection belongs to one world.
+
+- `GET /admin/accounts?q=` finds up to 20 accounts whose username or email contains `q` (2 or more characters), with each account's `plan` and `planSource` (`complimentary`, `paid`, or `free`).
+- `GET /admin/accounts/:userId/plan` returns the account, its active complimentary plan, its paid Stripe subscription if any, and its admin history, newest first.
+- `PUT /admin/accounts/:userId/complimentary-plan` grants a complimentary plan or changes the open one: `{ "plan": "PRO" | "TEAM", "seats"?: number, "endsAt"?: ISO date | null, "note"?: string | null }`. Seats above 1 need Team; `endsAt` must be in the future; `note` is up to 500 characters. Sending the same terms again changes nothing. Returns the account's plan as `GET` does.
+- `DELETE /admin/accounts/:userId/complimentary-plan` ends the plan now; 404 when the account has none.
+- `GET /admin/complimentary-plans` lists active complimentary plans, soonest to end first, with `alsoPaying` set when the account also pays in Stripe.
+
+`GET /billing/me` reports `planSource` and, while a complimentary plan applies, `complimentary: { plan, seats, endsAt }`. `POST /billing/checkout` answers 409 while the account has an active complimentary plan.
+
 ---
 
 ### Auth

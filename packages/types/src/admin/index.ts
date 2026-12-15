@@ -1,3 +1,4 @@
+import type { Plan, PlanSource, SubscriptionStatus } from "../billing";
 import type { WorldCredit } from "../profiles";
 
 /**
@@ -130,4 +131,78 @@ export interface UpdateOperatorAlertSettingsRequest {
   enabled: boolean;
   /** Null or an empty string sends alerts to the sign-in email. */
   email: string | null;
+}
+
+/** An account as the admin dashboard finds it (GET /v1/admin/accounts). */
+export interface AdminAccount {
+  id: string;
+  username: string;
+  email: string;
+  name: string | null;
+  /** The plan the account holds and where it comes from. */
+  plan: Plan;
+  planSource: PlanSource;
+}
+
+/** A complimentary plan as admins see it. */
+export interface AdminComplimentaryPlan {
+  id: string;
+  plan: Plan;
+  /** Seats on a Team plan; 1 on Pro. */
+  seats: number;
+  /** When it ends by itself; null when an admin has to end it. ISO date. */
+  endsAt: string | null;
+  /** A private note for admins. */
+  note: string | null;
+  /** The admin who granted it; null once that account is deleted. */
+  grantedBy: string | null;
+  /** ISO date. */
+  createdAt: string;
+}
+
+/** An active complimentary plan with its account (GET /v1/admin/complimentary-plans). */
+export interface AdminComplimentaryPlanListing extends AdminComplimentaryPlan {
+  account: Pick<AdminAccount, "id" | "username" | "email">;
+  /** The account also pays for a plan in Stripe while the comp is active. */
+  alsoPaying: boolean;
+}
+
+/** A record of what an admin did to the account. */
+export interface AdminActionRecord {
+  id: string;
+  /** "complimentary_plan.granted", ".changed", ".ended", or ".expired". */
+  action: string;
+  /** The admin's username; null for the scheduled job or a deleted admin. */
+  actor: string | null;
+  details: Record<string, unknown>;
+  /** ISO date. */
+  createdAt: string;
+}
+
+/** One account's plan for the admin dashboard (GET /v1/admin/accounts/:id/plan). */
+export interface AdminAccountPlan {
+  account: AdminAccount;
+  /** The active complimentary plan, whether or not it is the one that applies. */
+  complimentary: AdminComplimentaryPlan | null;
+  /** The account's Stripe subscription while it pays for a plan. */
+  paidSubscription: {
+    plan: Plan;
+    status: SubscriptionStatus;
+    /** ISO date. */
+    currentPeriodEnd: string | null;
+    cancelAtPeriodEnd: boolean;
+  } | null;
+  /** Admin actions on this account, newest first. */
+  history: AdminActionRecord[];
+}
+
+/** Body of PUT /v1/admin/accounts/:id/complimentary-plan. */
+export interface GrantComplimentaryPlanRequest {
+  plan: "PRO" | "TEAM";
+  /** Seats on a Team plan; must be 1 (or left out) on Pro. */
+  seats?: number;
+  /** When the plan ends, ISO date in the future; null or left out for no end date. */
+  endsAt?: string | null;
+  /** A private note for admins, up to 500 characters. */
+  note?: string | null;
 }

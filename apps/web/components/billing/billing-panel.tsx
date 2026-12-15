@@ -6,19 +6,17 @@ import type {
   BillingSummary,
   ImageStorageUsage,
   OverLimitNotice,
-  Plan,
 } from "@loreum/types";
 import { Button, buttonVariants } from "@loreum/ui/button";
 import { api, ApiError } from "@/lib/api";
 import { formatBytes } from "@/lib/images";
-import { formatBillingDate, openBillingPortal } from "@/lib/billing";
+import {
+  formatBillingDate,
+  formatPlanEndDate,
+  openBillingPortal,
+  planName,
+} from "@/lib/billing";
 import { SignalPanel } from "@/components/signal-panel";
-
-const PLAN_NAMES: Record<Plan, string> = {
-  FREE: "Free",
-  PRO: "Pro",
-  TEAM: "Team",
-};
 
 /**
  * The account page's plan section: the plan and its renewal, image storage
@@ -61,13 +59,22 @@ export function BillingPanel({
           {billing ? (
             <>
               <p className="font-display text-2xl font-semibold tracking-[-0.03em]">
-                {PLAN_NAMES[billing.plan]}
-                {billing.subscription?.billingInterval && (
-                  <span className="ml-2 text-sm font-normal text-muted-foreground">
-                    {billing.subscription.billingInterval === "year"
-                      ? "yearly"
-                      : "monthly"}
-                  </span>
+                {planName(billing.plan)}
+                {billing.complimentary ? (
+                  <>
+                    {" "}
+                    <span className="text-sm font-normal text-muted-foreground">
+                      (complimentary)
+                    </span>
+                  </>
+                ) : (
+                  billing.subscription?.billingInterval && (
+                    <span className="ml-2 text-sm font-normal text-muted-foreground">
+                      {billing.subscription.billingInterval === "year"
+                        ? "yearly"
+                        : "monthly"}
+                    </span>
+                  )
                 )}
               </p>
               {checkoutReturned && billing.plan === "FREE" && (
@@ -98,7 +105,7 @@ export function BillingPanel({
                       {opening ? "Opening..." : "Manage billing"}
                     </Button>
                   )}
-                  {!billing.subscription && (
+                  {!billing.subscription && !billing.complimentary && (
                     <Link href="/pricing" className={buttonVariants()}>
                       See Pro
                     </Link>
@@ -128,6 +135,24 @@ function PlanDescription({
   onChange: (billing: BillingSummary) => void;
 }) {
   const text = "mt-2 text-sm leading-relaxed text-muted-foreground";
+  const complimentary = billing.complimentary;
+  if (complimentary) {
+    const name = planName(complimentary.plan);
+    const seats =
+      complimentary.plan === "TEAM" && complimentary.seats > 1
+        ? ` for ${complimentary.seats} seats`
+        : "";
+    return (
+      <p className={text}>
+        {complimentary.endsAt
+          ? `The Loreum team gave you ${name}${seats} until ${formatPlanEndDate(complimentary.endsAt)}, at no charge.`
+          : `The Loreum team gave you ${name}${seats} at no charge.`}{" "}
+        {billing.billingEnabled
+          ? "Every feature and limit of the plan applies."
+          : "Loreum is in early access, so every feature is open to you, and your image storage is the plan's allowance."}
+      </p>
+    );
+  }
   if (!billing.billingEnabled) {
     return (
       <p className={text}>
