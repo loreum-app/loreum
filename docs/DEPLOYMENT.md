@@ -154,7 +154,7 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 `prisma migrate deploy` applies every migration listed here. The other steps
 are manual.
 
-- **Unreleased:** Do these in order.
+- **0.10.0:** Do these in order.
   1. Run `pnpm install`: the API adds `@aws-sdk/s3-request-presigner`,
      `@prometheus-io/client`, `saxes`, and `css-tree`.
   2. Set the new API settings. Set `TRUST_PROXY` before relying on per-IP

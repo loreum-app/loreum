@@ -2,11 +2,15 @@
 
 ## Unreleased
 
+## [0.10.0] - 2026-12-14
+
+Dates, names, and ages that follow the story, richer scenes, a spoiler-free public wiki, SVG uploads, and backups through the API.
+
 ### Timeline
 
 - Both sides of year 0 can be dated, such as 0 BBY and 0 ABY.
 - Events can be dated before the timeline's start.
-- A character who dies and returns keeps ageing until the final death.
+- A character who dies and later returns shows their age at death until the return, then ages again.
 - Timeline events and scenes show each character's age then and the name they go by then.
 - A lore article can be about a timeline event or era, and the timeline lists it there.
 
