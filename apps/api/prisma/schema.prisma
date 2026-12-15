@@ -1301,6 +1301,9 @@ model OAuthClient {
   softwareId              String?
   softwareVersion         String?
   registration            String    @default("dynamic")
+  /// The last valid authorization request; unused dynamic clients are
+  /// pruned a day after it (or after createdAt when there was none).
+  lastAuthorizeAt         DateTime?
   createdAt               DateTime  @default(now())
   updatedAt               DateTime  @updatedAt
 

@@ -35,7 +35,7 @@ import { AbuseMonitor } from "../observability/abuse-monitor";
 import { MetricsService } from "../observability/metrics.service";
 import { trackerOf } from "../common/utils/tracker";
 import { RetryLaterFilter } from "../common/filters/retry-later.filter";
-import { MAX_IMAGE_BYTES } from "./image-files";
+import { IMAGE_UPLOAD_LIMITS } from "./image-files";
 import { ImageReadGuard, ImageRequest } from "./image-read.guard";
 import { fileFor, ImagesService } from "./images.service";
 import { VARIANT_WIDTHS, VariantWidth } from "./image-variants";
@@ -119,7 +119,7 @@ export class ImagesController {
   // refused (413) without being held in memory.
   @UseInterceptors(
     FileInterceptor("file", {
-      limits: { fileSize: MAX_IMAGE_BYTES, files: 1 },
+      limits: IMAGE_UPLOAD_LIMITS,
     }),
   )
   async upload(
@@ -152,7 +152,7 @@ export class ImagesController {
   })
   @UseInterceptors(
     FileInterceptor("file", {
-      limits: { fileSize: MAX_IMAGE_BYTES, files: 1 },
+      limits: IMAGE_UPLOAD_LIMITS,
     }),
   )
   uploadToAccount(

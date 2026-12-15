@@ -33,4 +33,11 @@ export const THROTTLE_TIERS = {
    * the bearer token cannot be guessed by trying.
    */
   metrics: tier(2, 10, 30),
+  /**
+   * OAuth dynamic client registration: open to anyone and writes a row, so
+   * it gets less than the default. Hosted clients such as claude.ai register
+   * from shared addresses, so it stays high enough for several people
+   * connecting at once; the daily prune of unused clients bounds the rows.
+   */
+  oauthRegister: tier(2, 10, 30),
 } as const;

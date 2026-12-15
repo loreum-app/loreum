@@ -594,7 +594,7 @@ export function registerEntityTools(
       "update_entity_field_schema",
       {
         description:
-          "Create or replace the custom field schema for a built-in entity type (CHARACTER, LOCATION, or ORGANIZATION). Each field definition has: key, label, type (text/textarea/number/boolean/select/multi_select/date/url/entity_ref), and optional options (for select/multi_select), required, description, section, kind, and for number fields unit, min, max, and step. Send kinds to replace the type's kinds first (a kind entities or fields still use can't be removed).",
+          "Create or replace the custom field schema for a built-in entity type (CHARACTER, LOCATION, or ORGANIZATION). Each field definition has: key, label, type (text/textarea/number/boolean/select/multi_select/date/url/entity_ref), and optional options (for select/multi_select), required, description, section, kind, and for number fields unit, min, max, and step. A url field's values must be http or https addresses. Send kinds to replace the type's kinds first (a kind entities or fields still use can't be removed).",
         input: z.object({
           entityType: z
             .enum(CONFIGURABLE_ENTITY_TYPES)

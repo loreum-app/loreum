@@ -1016,6 +1016,90 @@ describe("MCP endpoint (integration)", () => {
       expect(pages.join("")).toBe(whole);
     });
 
+    it("appends to a manuscript with a long run of inner spaces quickly", async () => {
+      const work = await rw.run<{ slug: string }>("create_work", {
+        title: "Wide Margins",
+      });
+      const chapter = await rw.run<{ id: string }>("create_chapter", {
+        workSlug: work.data.slug,
+        title: "Gap",
+      });
+      const scene = await rw.run<{ id: string }>("create_scene", {
+        chapterId: chapter.data.id,
+        title: "Pause",
+      });
+      const stored = `Before${" ".repeat(90_000)}after.  \n`;
+      await rw.run("write_scene_manuscript", {
+        sceneId: scene.data.id,
+        content: stored,
+      });
+
+      const start = performance.now();
+      const appended = await rw.run("write_scene_manuscript", {
+        sceneId: scene.data.id,
+        content: "\n  More.",
+        mode: "append",
+      });
+      const elapsed = performance.now() - start;
+
+      expect(appended.ok, appended.text).toBe(true);
+      expect(elapsed).toBeLessThan(2000);
+      const saved = await prisma.scene.findUniqueOrThrow({
+        where: { id: scene.data.id },
+        select: { content: true },
+      });
+      expect(saved.content).toBe(`Before${" ".repeat(90_000)}after.\n\nMore.`);
+    }, 60_000);
+
+    it("refuses an append that would take a manuscript past 100,000 characters", async () => {
+      const work = await rw.run<{ slug: string }>("create_work", {
+        title: "Full Book",
+      });
+      const chapter = await rw.run<{ id: string }>("create_chapter", {
+        workSlug: work.data.slug,
+        title: "Brim",
+      });
+      const scene = await rw.run<{ id: string }>("create_scene", {
+        chapterId: chapter.data.id,
+        title: "Overflow",
+      });
+      await rw.run("write_scene_manuscript", {
+        sceneId: scene.data.id,
+        content: "a".repeat(99_990),
+      });
+
+      const res = await rw.run("write_scene_manuscript", {
+        sceneId: scene.data.id,
+        content: "Ten more words would not fit here.",
+        mode: "append",
+      });
+
+      expect(res.ok).toBe(false);
+      expect(res.text).toContain(
+        "Appending this would make the manuscript 100026 characters long, over the limit of 100000.",
+      );
+      const saved = await prisma.scene.findUniqueOrThrow({
+        where: { id: scene.data.id },
+        select: { content: true },
+      });
+      expect(saved.content).toBe("a".repeat(99_990));
+    });
+
+    it("refuses a lore article body over 100,000 characters", async () => {
+      const res = await rw.run("create_lore_article", {
+        title: "Endless Saga",
+        content: "a".repeat(100_001),
+      });
+      expect(res.ok).toBe(false);
+      expect(res.text).toBe(
+        "content: Too big: expected string to have <=100000 characters",
+      );
+      const stored = await prisma.loreArticle.count({
+        where: { title: "Endless Saga" },
+      });
+      expect(stored).toBe(0);
+    });
+
     it("reorders chapters and moves scenes through MCP", async () => {
       const work = await rw.run<{ slug: string }>("create_work", {
         title: "Order Book",

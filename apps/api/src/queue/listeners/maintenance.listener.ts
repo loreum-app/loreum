@@ -39,6 +39,13 @@ export class MaintenanceListener implements OnModuleInit {
       { name: "ops-alert-digest", data: {} },
     );
 
+    // Deletes dynamically registered OAuth clients that went a day unused.
+    await this.maintenanceQueue.upsertJobScheduler(
+      "oauth-client-prune-scheduler",
+      { pattern: "15 4 * * *" }, // 04:15 UTC daily
+      { name: "oauth-client-prune", data: {} },
+    );
+
     this.logger.log("Registered maintenance job schedulers");
   }
 }

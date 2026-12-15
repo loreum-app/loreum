@@ -133,6 +133,35 @@ describe("Scene manuscripts and storyboard ordering (integration)", () => {
   // ── Manuscript ──────────────────────────────────────────────────────────
 
   describe("manuscript text", () => {
+    it("refuses a manuscript over 100,000 characters", async () => {
+      const { docks } = await seedOutline();
+      const res = await call("patch", `/storyboard/scenes/${docks.id}`, {
+        content: "a".repeat(100_001),
+      }).expect(400);
+      expect(res.body.message).toEqual([
+        "content must be shorter than or equal to 100000 characters",
+      ]);
+    });
+
+    it("serves a manuscript stored over the limit and accepts a shorter one", async () => {
+      const { docks } = await seedOutline();
+      const longBody = "a".repeat(150_000);
+      await prisma.scene.update({
+        where: { id: docks.id },
+        data: { content: longBody },
+      });
+
+      const read = await call("get", `/storyboard/scenes/${docks.id}`).expect(
+        200,
+      );
+      expect(read.body.content).toBe(longBody);
+
+      const saved = await call("patch", `/storyboard/scenes/${docks.id}`, {
+        content: "Cut down.",
+      }).expect(200);
+      expect(saved.body.wordCount).toBe(2);
+    });
+
     it("stores the word count of the prose on create and on every save", async () => {
       const { work, arrival } = await seedOutline();
       const created = await call("post", "/storyboard/scenes", {

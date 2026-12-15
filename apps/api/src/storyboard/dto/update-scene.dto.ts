@@ -5,6 +5,7 @@ import {
   ArrayMaxSize,
   IsArray,
   IsEnum,
+  MaxLength,
   Matches,
   Min,
 } from "class-validator";
@@ -13,6 +14,7 @@ import {
   SCENE_DRAFT_STATUSES,
   type SceneDraftStatus,
 } from "./scene-draft-status";
+import { PROSE_MAX } from "../../common/prose-limits";
 
 export class UpdateSceneDto {
   @ApiPropertyOptional()
@@ -33,9 +35,11 @@ export class UpdateSceneDto {
 
   @ApiPropertyOptional({
     description: "The scene's manuscript prose (Markdown)",
+    maxLength: PROSE_MAX,
   })
   @IsOptional()
   @IsString()
+  @MaxLength(PROSE_MAX)
   content?: string | null;
 
   @ApiPropertyOptional({ enum: SCENE_DRAFT_STATUSES })

@@ -539,7 +539,10 @@ function enlargesContent(
  */
 function maxScale(transform: string): number {
   let [a, b, c, d] = [1, 0, 0, 1];
-  const functions = /([a-zA-Z]+)\s*\(([^)]*)\)/g;
+  // A name starts after a non-letter and arguments stop at "(", so each match
+  // attempt ends at the next name or parenthesis; otherwise a long run of
+  // letters or of "a(" took time quadratic in the attribute's length.
+  const functions = /(?<![a-zA-Z])([a-zA-Z]+)\s*\(([^()]*)\)/g;
   if (transform.replace(functions, "").replace(/[\s,]/g, "") !== "") {
     return Infinity;
   }

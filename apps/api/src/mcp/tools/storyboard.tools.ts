@@ -15,12 +15,12 @@ import { auditContextFromMcp } from "../../audit/audit.types";
 import { ToolRegistrar, idArg, slugArg, textResult } from "../tool-utils";
 import { SCENE_DRAFT_STATUSES } from "../../storyboard/dto/scene-draft-status";
 import { pageOfText } from "../../storyboard/manuscript-page";
+import { PROSE_MAX } from "../../common/prose-limits";
 
 // One page of manuscript per call keeps responses well inside client limits;
 // a long scene is read in several calls using nextOffset.
 const MANUSCRIPT_PAGE_DEFAULT = 20_000;
 const MANUSCRIPT_PAGE_MAX = 50_000;
-const MANUSCRIPT_WRITE_MAX = 100_000;
 
 const draftStatusArg = z
   .enum(SCENE_DRAFT_STATUSES)
@@ -508,7 +508,7 @@ export function registerStoryboardTools(
           .describe("Short summary of what happens"),
         content: z
           .string()
-          .max(MANUSCRIPT_WRITE_MAX)
+          .max(PROSE_MAX)
           .optional()
           .describe(
             "The scene's prose (Markdown). Add longer prose afterwards with write_manuscripts in append mode.",
@@ -554,7 +554,7 @@ export function registerStoryboardTools(
         title: z.string().max(200).nullable().optional(),
         sequenceNumber: z.number().int().min(1).optional(),
         description: z.string().nullable().optional(),
-        content: z.string().max(MANUSCRIPT_WRITE_MAX).nullable().optional(),
+        content: z.string().max(PROSE_MAX).nullable().optional(),
         draftStatus: draftStatusArg.optional(),
         plotlineSlug: z.string().nullable().optional(),
         povCharacterSlug: z.string().nullable().optional(),
@@ -594,12 +594,11 @@ export function registerStoryboardTools(
   reg.operation(
     "write_scene_manuscript",
     {
-      description:
-        'Write the prose of one scene (Markdown). Mode "replace" swaps the whole text, so read it first with get_scene_manuscript; mode "append" adds paragraphs to the end, for drafting a long scene in several calls. Each call is one undoable entry in the project history. Returns the new word count, not the text.',
+      description: `Write the prose of one scene (Markdown). Mode "replace" swaps the whole text, so read it first with get_scene_manuscript; mode "append" adds paragraphs to the end, for drafting a long scene in several calls. A manuscript holds at most ${PROSE_MAX} characters, and an append that would pass that is refused. Each call is one undoable entry in the project history. Returns the new word count, not the text.`,
       references: "Scene",
       input: z.object({
         sceneId: idArg("scene"),
-        content: z.string().min(1).max(MANUSCRIPT_WRITE_MAX),
+        content: z.string().min(1).max(PROSE_MAX),
         mode: z.enum(["replace", "append"]).default("replace"),
         draftStatus: draftStatusArg.optional(),
       }),

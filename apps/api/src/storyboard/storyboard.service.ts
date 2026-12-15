@@ -23,6 +23,7 @@ import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import { lockRecord, Tx } from "../audit/record-snapshot";
 import { generateUniqueSlug } from "../common/utils/slug";
+import { PROSE_MAX } from "../common/prose-limits";
 import {
   assertSceneInProject,
   assertTimelineEventInProject,
@@ -1560,8 +1561,13 @@ export class StoryboardService {
       });
       const content =
         write.mode === "append" && stored.content
-          ? `${stored.content.replace(/\s+$/, "")}\n\n${write.content.replace(/^\s+/, "")}`
+          ? `${stored.content.trimEnd()}\n\n${write.content.trimStart()}`
           : write.content;
+      if (write.mode === "append" && content.length > PROSE_MAX) {
+        throw new BadRequestException(
+          `Appending this would make the manuscript ${content.length} characters long, over the limit of ${PROSE_MAX}. Shorten it or split the scene.`,
+        );
+      }
       await tx.scene.update({
         where: { id },
         data: {

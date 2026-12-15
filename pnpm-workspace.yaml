@@ -18,3 +18,14 @@ peerDependencyRules:
   allowedVersions:
     "@nestjs/throttler>@nestjs/common": "12"
     "@nestjs/throttler>@nestjs/core": "12"
+
+# Security floors for transitive dependencies whose parents' ranges still
+# allow vulnerable versions: multer 2.5.0 and body-parser 2.4.0 (upload and
+# compressed-body DoS, through @nestjs/platform-express), proxy-addr 2.0.8
+# (client IP spoofing through Express's trust proxy), and source-map-js 1.2.2
+# (DoS on crafted source maps, through css-tree and postcss).
+overrides:
+  multer: "^2.5.0"
+  body-parser: "^2.4.0"
+  proxy-addr: "^2.0.8"
+  source-map-js: "^1.2.2"

@@ -227,6 +227,34 @@ describe("Custom field schemas and values (integration)", () => {
       expect(res.body.character.customFields).toEqual({ eye_color: "grey" });
     });
 
+    it("accepts an http or https address for a URL field and refuses any other scheme", async () => {
+      await call("put", "/entity-schemas/character", {
+        fieldSchema: [{ key: "homepage", label: "Homepage", type: "url" }],
+      }).expect(200);
+
+      const saved = await call("post", "/entities", {
+        type: "CHARACTER",
+        name: "Mira",
+        character: { customFields: { homepage: "https://mira.example/about" } },
+      }).expect(201);
+      expect(saved.body.character.customFields).toEqual({
+        homepage: "https://mira.example/about",
+      });
+
+      for (const homepage of [
+        "javascript:alert(document.cookie)",
+        "data:text/html,<script>alert(1)</script>",
+        "mira.example",
+      ]) {
+        const res = await call("patch", "/entities/mira", {
+          character: { customFields: { homepage } },
+        }).expect(400);
+        expect(res.body.message).toBe(
+          "Invalid custom fields: Homepage (homepage) must be a web address starting with http:// or https://.",
+        );
+      }
+    });
+
     it("rejects a numeric string for a number field instead of converting it", async () => {
       const res = await call("post", "/entities", {
         type: "CHARACTER",

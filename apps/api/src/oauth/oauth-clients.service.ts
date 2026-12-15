@@ -52,6 +52,15 @@ export interface ClientInformation {
   software_version?: string;
 }
 
+/** How long a dynamically registered client may go without a grant. */
+const UNUSED_CLIENT_TTL_MS = 24 * 60 * 60 * 1000;
+/**
+ * The most a client without a grant is kept, however recently it was used.
+ * Anyone can call /authorize, so the last attempt alone could keep a client
+ * alive forever.
+ */
+const GRANTLESS_CLIENT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
 @Injectable()
 export class OAuthClientsService {
   constructor(
@@ -122,6 +131,43 @@ export class OAuthClientsService {
     });
 
     return this.toInformation(client, secret);
+  }
+
+  /**
+   * Records a valid authorization request for a dynamic client, so a client
+   * whose user is still trying to connect is not pruned as unused.
+   */
+  async recordAuthorizeAttempt(clientId: string, now = new Date()) {
+    await this.prisma.oAuthClient.updateMany({
+      where: { clientId, registration: "dynamic" },
+      data: { lastAuthorizeAt: now },
+    });
+  }
+
+  /**
+   * Deletes dynamically registered clients that never got a grant (no
+   * authorization code and no connection) and either are over a week old or
+   * had neither a registration nor an authorization request in the last day.
+   * Registration is open to anyone, so this bounds the rows unused
+   * registrations leave behind; a client that comes back after that
+   * registers again. Returns the number deleted.
+   */
+  async pruneUnusedDynamicClients(now = new Date()): Promise<number> {
+    const cutoff = new Date(now.getTime() - UNUSED_CLIENT_TTL_MS);
+    const oldest = new Date(now.getTime() - GRANTLESS_CLIENT_MAX_AGE_MS);
+    const { count } = await this.prisma.oAuthClient.deleteMany({
+      where: {
+        registration: "dynamic",
+        authorizationCodes: { none: {} },
+        connections: { none: {} },
+        OR: [
+          { createdAt: { lt: oldest } },
+          { lastAuthorizeAt: null, createdAt: { lt: cutoff } },
+          { lastAuthorizeAt: { lt: cutoff } },
+        ],
+      },
+    });
+    return count;
   }
 
   toInformation(client: OAuthClient, secret?: string): ClientInformation {

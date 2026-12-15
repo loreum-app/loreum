@@ -4,6 +4,7 @@ import {
   IsInt,
   IsArray,
   IsEnum,
+  MaxLength,
   Min,
 } from "class-validator";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
@@ -12,6 +13,7 @@ import {
   SCENE_DRAFT_STATUSES,
   type SceneDraftStatus,
 } from "./scene-draft-status";
+import { PROSE_MAX } from "../../common/prose-limits";
 
 export class CreateSceneDto implements CreateSceneRequest {
   @ApiProperty()
@@ -35,9 +37,11 @@ export class CreateSceneDto implements CreateSceneRequest {
 
   @ApiPropertyOptional({
     description: "The scene's manuscript prose (Markdown)",
+    maxLength: PROSE_MAX,
   })
   @IsOptional()
   @IsString()
+  @MaxLength(PROSE_MAX)
   content?: string;
 
   @ApiPropertyOptional({ enum: SCENE_DRAFT_STATUSES, default: "outline" })

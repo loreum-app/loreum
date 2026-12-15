@@ -317,7 +317,7 @@ describe("Public profiles and world credits (integration)", () => {
       await put(other, `/projects/${slug}/credit`, {
         kind: "CUSTOM",
         name: "Not the author",
-      }).expect(403);
+      }).expect(404);
     });
 
     it("records the change in the world's history so it can be undone", async () => {

@@ -148,7 +148,7 @@ export class OAuthService {
     }
     if (url.hash || url.search) return null;
     const prefix = `${this.config.publicUrl}/v1/mcp/`;
-    const normalized = `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+    const normalized = `${url.origin}${withoutTrailingSlashes(url.pathname)}`;
     if (!normalized.startsWith(prefix)) return null;
     // URL keeps the path percent-encoded; slugs are stored decoded.
     let slug: string;
@@ -246,7 +246,7 @@ export class OAuthService {
         "The selected project does not match the requested resource",
       );
     }
-    // Throws 403/404 if the user does not own it — the consent page must not
+    // Throws 404 if the user does not own it — the consent page must not
     // be able to grant a project the signed-in user cannot access.
     const project = await this.projectsService.findBySlug(projectSlug, userId);
     await this.entitlements.assertFeature(userId, "mcp");
@@ -506,4 +506,12 @@ export class OAuthService {
       await this.connections.revoke(conn.id);
     }
   }
+}
+
+// A loop rather than /\/+$/, which is quadratic in a long run of inner
+// slashes, and the resource parameter comes from unauthenticated requests.
+function withoutTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path[end - 1] === "/") end--;
+  return path.slice(0, end);
 }

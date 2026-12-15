@@ -588,7 +588,9 @@ function moveEdgeWhitespaceOut(
       first.value = first.value.slice(lead.length);
     }
     if (last?.type === "text") {
-      tail = /\s*$/.exec(last.value)![0];
+      // trimEnd() removes the same characters as /\s*$/, which is
+      // quadratic in a long run of inner whitespace.
+      tail = last.value.slice(last.value.trimEnd().length);
       last.value = last.value.slice(0, last.value.length - tail.length);
     }
     child.children = child.children.filter(
@@ -720,7 +722,9 @@ function stringify(
     .use(remarkGfm)
     .use(remarkStringify, stringifyOptions(style, minimalEscaping))
     .stringify({ type: "root", children });
-  return out.replace(/\n+$/, "");
+  let end = out.length;
+  while (end > 0 && out[end - 1] === "\n") end--;
+  return out.slice(0, end);
 }
 
 /**

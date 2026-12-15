@@ -365,6 +365,12 @@ const phases: RoadmapPhase[] = [
           "Site admins see sign-ups, active users, and the busiest public worlds at a glance.",
         status: "done",
       },
+      {
+        title: "Security audit",
+        description:
+          "A full review of sign-in, access, input handling, and libraries, with every finding fixed.",
+        status: "done",
+      },
     ],
   },
   {
