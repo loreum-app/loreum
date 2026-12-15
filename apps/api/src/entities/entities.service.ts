@@ -14,6 +14,7 @@ import {
 } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import { Tx } from "../audit/record-snapshot";
+import { resolveTagNames } from "../tags/tag-names";
 import {
   DescribedField,
   describeFields,
@@ -732,7 +733,7 @@ export class EntitiesService {
           break;
       }
 
-      const tagIds = await this.resolveTagNames(tx, projectId, dto.tags);
+      const tagIds = await resolveTagNames(tx, ledger, projectId, dto.tags);
       if (tagIds.length) {
         await tx.entityTag.createMany({
           data: tagIds.map((tagId) => ({ entityId: entity.id, tagId })),
@@ -767,35 +768,6 @@ export class EntitiesService {
         tx,
       );
     });
-  }
-
-  /** Resolve tag names to ids, creating tags that do not exist yet. */
-  private async resolveTagNames(
-    db: Tx,
-    projectId: string,
-    names?: string[],
-  ): Promise<string[]> {
-    const wanted = [
-      ...new Set((names ?? []).map((n) => n.trim()).filter(Boolean)),
-    ];
-    if (!wanted.length) return [];
-    const existing = await db.tag.findMany({
-      where: { projectId, name: { in: wanted } },
-      select: { id: true, name: true },
-    });
-    const known = new Set(existing.map((t) => t.name));
-    const missing = wanted.filter((n) => !known.has(n));
-    if (missing.length) {
-      await db.tag.createMany({
-        data: missing.map((name) => ({ projectId, name })),
-        skipDuplicates: true,
-      });
-    }
-    const all = await db.tag.findMany({
-      where: { projectId, name: { in: wanted } },
-      select: { id: true },
-    });
-    return all.map((t) => t.id);
   }
 
   async findAllByProject(
@@ -1211,7 +1183,7 @@ export class EntitiesService {
     }
 
     if (dto.tags !== undefined) {
-      const tagIds = await this.resolveTagNames(tx, projectId, dto.tags);
+      const tagIds = await resolveTagNames(tx, ledger, projectId, dto.tags);
       await tx.entityTag.deleteMany({ where: { entityId: entity.id } });
       if (tagIds.length) {
         await tx.entityTag.createMany({

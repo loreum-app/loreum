@@ -26,20 +26,29 @@ export const EXPORT_VERSION = 1;
 
 /** Exports one API process streams at once; more get 503. */
 export const MAX_CONCURRENT_EXPORTS = 2;
-// A caller, or a project, has one export running at a time, so one caller
-// cannot take every slot.
+// A caller, or a project, has one export running at a time across every API
+// process, so one caller cannot take every slot. Each running export holds a
+// Redis lease per caller and per project.
 
 // Rows read per query while streaming.
 const ROW_BATCH = 500;
 /** How long a cursor can be used; an older one needs a full export. */
 export const CURSOR_LIFETIME_MS = 7 * 24 * 60 * 60_000;
-/** A project may have one full export (without since) in this interval. */
+/**
+ * A project may have one completed full export (without since) in this
+ * interval, and MAX_FULL_EXPORT_STARTS started ones, completed or not.
+ */
 export const FULL_EXPORT_INTERVAL_MS = 24 * 60 * 60_000;
+export const MAX_FULL_EXPORT_STARTS = 3;
 // Wall-clock limit for a whole export, including time waiting on a slow
 // reader; past it the connection is closed and the slot freed.
 const EXPORT_TIMEOUT_MS = 10 * 60_000;
 // A connection that accepts no bytes for this long is closed.
 const EXPORT_IDLE_MS = 60_000;
+// Past the time limit and the wait for the last bytes to go out, a running
+// export's lease expires, so a process that dies mid-export frees its caller
+// and project.
+const LEASE_MARGIN_MS = EXPORT_IDLE_MS + 30_000;
 
 type Tx = Prisma.TransactionClient;
 type IdWhere = { id: { gt: string } } | { id: { in: string[] } };
@@ -362,12 +371,7 @@ async function entityIdsOf(
 
 /** Ends an export mid-stream: the client left, or time ran out. */
 class ExportStopped extends Error {
-  constructor(
-    readonly reason: "client-gone" | "deadline",
-    /** Of the export's time, how much went to waiting for the client to read. */
-    readonly waitedOnClientMs = 0,
-    readonly elapsedMs = 0,
-  ) {
+  constructor(readonly reason: "client-gone" | "deadline") {
     super(reason);
   }
 }
@@ -380,16 +384,16 @@ class ExportStopped extends Error {
  *
  * The body is streamed a page at a time from one repeatable-read
  * transaction, so every table comes from the same snapshot and the export is
- * never held in memory whole. Its ETag comes from a fingerprint (the newest
- * history entry plus row counts and last-update times per table), so an
- * unchanged project answers 304 before any rows are read.
+ * never held in memory whole. Its ETag comes from a fingerprint of that
+ * snapshot (the history entries it can see, plus row counts and last-update
+ * times per table), so an unchanged project answers 304 before any rows are
+ * read.
  */
 @Injectable()
 export class ProjectExportService {
   private readonly logger = new Logger("ProjectExport");
+  /** Exports this process is streaming. */
   private running = 0;
-  private readonly callers = new Set<string>();
-  private readonly projects = new Set<string>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -415,24 +419,16 @@ export class ProjectExportService {
     },
     res: Response,
   ): Promise<void> {
-    // The cursor and the daily limit are checked before any snapshot work.
+    // The cursor's signature and the full export limits are checked before
+    // any snapshot work. Whether history still reaches the cursor is checked
+    // inside the snapshot, so retention cannot prune it in between.
     const since = options.since
       ? this.readCursor(options.since, projectId)
       : null;
-    if (since !== null) await this.assertHistoryReaches(projectId, since);
-    // A conditional request may end in a 304, which does not use the day's
-    // full export; it reads only the fingerprint before claiming it.
-    else if (!options.ifNoneMatch) {
-      await this.assertFullExportAllowed(projectId, res);
-    }
-    if (this.callers.has(options.caller) || this.projects.has(projectId)) {
-      res.setHeader("Retry-After", "30");
-      throw new HttpException(
-        this.callers.has(options.caller)
-          ? "One of your exports is still running. Wait for it to finish, then try again."
-          : "An export of this project is still running. Wait for it to finish, then try again.",
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
+    // A conditional request may end in a 304, which does not count against
+    // the limits; it reads only the fingerprint before claiming a start.
+    if (since === null && !options.ifNoneMatch) {
+      await this.checkFullExportLimits(projectId, res, { countStart: false });
     }
     if (this.running >= MAX_CONCURRENT_EXPORTS) {
       res.setHeader("Retry-After", "30");
@@ -441,24 +437,41 @@ export class ProjectExportService {
       );
     }
     this.running += 1;
-    this.callers.add(options.caller);
-    this.projects.add(projectId);
     const limitMs = options.deadlineMs ?? EXPORT_TIMEOUT_MS;
+    let lease: string | null = null;
+    try {
+      lease = await this.takeLease(
+        projectId,
+        options.caller,
+        limitMs + LEASE_MARGIN_MS,
+        res,
+      );
+      await this.streamExport(projectId, since, options, res, limitMs);
+    } finally {
+      this.running -= 1;
+      if (lease) await this.releaseLease(projectId, options.caller, lease);
+    }
+  }
+
+  /**
+   * Runs the export in its snapshot transaction, and counts a full export
+   * against the day's allowance once its whole body has been sent. An export
+   * that fails or stops before then only counts as a start.
+   */
+  private async streamExport(
+    projectId: string,
+    since: bigint | null,
+    options: { ifNoneMatch?: string; since?: string },
+    res: Response,
+    limitMs: number,
+  ) {
     const deadline = Date.now() + limitMs;
     res.setTimeout(EXPORT_IDLE_MS, () => res.destroy());
-    const allowance: { token: string | null } = { token: null };
+    let outcome: "not-modified" | "sent";
     try {
-      await this.prisma.$transaction(
+      outcome = await this.prisma.$transaction(
         (tx) =>
-          this.writeFromSnapshot(
-            tx,
-            projectId,
-            since,
-            options,
-            res,
-            deadline,
-            allowance,
-          ),
+          this.writeFromSnapshot(tx, projectId, since, options, res, deadline),
         {
           isolationLevel: "RepeatableRead",
           timeout: limitMs + 5_000,
@@ -466,9 +479,6 @@ export class ProjectExportService {
         },
       );
     } catch (error) {
-      if (allowance.token && serverFault(error)) {
-        await this.releaseDailyFullExport(projectId, allowance.token);
-      }
       if (!res.headersSent) throw error;
       // The status line is gone; ending the connection early is the only way
       // left to tell the client the body is incomplete.
@@ -484,10 +494,10 @@ export class ProjectExportService {
         );
       }
       res.destroy();
-    } finally {
-      this.running -= 1;
-      this.callers.delete(options.caller);
-      this.projects.delete(projectId);
+      return;
+    }
+    if (since === null && outcome === "sent" && (await sentInFull(res))) {
+      await this.recordCompletedFullExport(projectId);
     }
   }
 
@@ -498,8 +508,7 @@ export class ProjectExportService {
     options: { ifNoneMatch?: string; since?: string },
     res: Response,
     deadline: number,
-    allowance: { token: string | null },
-  ) {
+  ): Promise<"not-modified" | "sent"> {
     // The first statement fixes the transaction's snapshot. Its xmin is the
     // oldest transaction still running then: everything older is committed
     // and visible here. The next export reads history entries written by
@@ -512,17 +521,22 @@ export class ProjectExportService {
     >`SELECT pg_snapshot_xmin(pg_current_snapshot())::text AS xmin`;
     const cursor = BigInt(snapshot!.xmin);
     const exportedAt = new Date();
+    if (since !== null) await this.assertHistoryReaches(tx, projectId, since);
     const etag = await this.etag(tx, projectId, since);
     if (options.ifNoneMatch === etag) {
       res.setHeader("ETag", etag);
       res.setHeader("Cache-Control", "private, no-cache");
+      // The client's copy matches this snapshot, so a cursor taken here is
+      // as good as the one it holds, and renewing it keeps a world that does
+      // not change from running past the cursor's lifetime.
+      res.setHeader(CURSOR_HEADER, this.issueCursor(projectId, cursor));
       res.status(304).end();
-      return;
+      return "not-modified";
     }
 
     const changed = since ? await this.changedIds(tx, projectId, since) : null;
     if (!since) {
-      allowance.token = await this.claimDailyFullExport(projectId, res);
+      await this.checkFullExportLimits(projectId, res, { countStart: true });
     }
     res.setHeader("ETag", etag);
     res.setHeader("Cache-Control", "private, no-cache");
@@ -568,6 +582,7 @@ export class ProjectExportService {
     if (changed) await out.write(`,"deleted":${JSON.stringify(deleted)}`);
     await out.write("}");
     res.end();
+    return "sent";
   }
 
   /** Streams one section; returns the ids it wrote. */
@@ -839,23 +854,114 @@ export class ProjectExportService {
   }
 
   /**
-   * Refuses a full export while the project's daily one is used, before any
-   * snapshot work. The allowance is claimed only once the export will send a
-   * body (claimDailyFullExport), so a 304 does not use it.
+   * Refuses a full export with 429 and the seconds until another is allowed
+   * while its project has had a completed full export in the last day, or
+   * has started MAX_FULL_EXPORT_STARTS. With `countStart`, for a full export
+   * that will send a body, an allowed one counts as a start; a check before
+   * the snapshot does not count, so a 304 never does. The counters are in
+   * Redis, shared by every API process; while Redis cannot answer, the
+   * export is allowed, as rate limits are.
    */
-  private async assertFullExportAllowed(projectId: string, res: Response) {
-    let waitMs: number;
+  private async checkFullExportLimits(
+    projectId: string,
+    res: Response,
+    { countStart }: { countStart: boolean },
+  ) {
+    let refusal: [number, number];
     try {
       if (!this.redis.ready) return;
-      waitMs = await this.redis.pttl(fullExportKey(projectId));
+      refusal = (await this.redis.eval(
+        countStart ? CLAIM_FULL_EXPORT_START : FULL_EXPORT_REFUSAL,
+        2,
+        fullExportKey(projectId),
+        fullExportStartsKey(projectId),
+        Date.now(),
+        FULL_EXPORT_INTERVAL_MS,
+        MAX_FULL_EXPORT_STARTS,
+        randomUUID(),
+      )) as [number, number];
     } catch (error) {
       this.logger.warn(
-        `Could not check the daily full export limit, allowing it: ${(error as Error).message}`,
+        `Could not check the full export limits, allowing it: ${(error as Error).message}`,
       );
       return;
     }
-    // -2: no export today; -1 cannot happen, the key always expires.
-    if (waitMs > 0) throw fullExportRefused(res, waitMs);
+    if (refusal[0] !== 0) throw fullExportRefused(res, refusal);
+  }
+
+  /** Uses the project's completed full export for the next day. */
+  private async recordCompletedFullExport(projectId: string) {
+    try {
+      if (!this.redis.ready) return;
+      await this.redis.set(
+        fullExportKey(projectId),
+        "1",
+        "PX",
+        FULL_EXPORT_INTERVAL_MS,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Could not record project ${projectId}'s completed full export: ${(error as Error).message}`,
+      );
+    }
+  }
+
+  /**
+   * Takes the caller's and the project's export lease, or refuses with 429
+   * while another export holds either, in this process or another. Returns
+   * the lease's token, or null while Redis cannot answer: the export then
+   * runs, as rate limits do.
+   */
+  private async takeLease(
+    projectId: string,
+    caller: string,
+    ttlMs: number,
+    res: Response,
+  ): Promise<string | null> {
+    const token = randomUUID();
+    let held: number;
+    try {
+      if (!this.redis.ready) return null;
+      held = (await this.redis.eval(
+        TAKE_LEASE,
+        2,
+        callerLeaseKey(caller),
+        projectLeaseKey(projectId),
+        token,
+        ttlMs,
+      )) as number;
+    } catch (error) {
+      this.logger.warn(
+        `Could not check for running exports, allowing it: ${(error as Error).message}`,
+      );
+      return null;
+    }
+    if (held === 0) return token;
+    res.setHeader("Retry-After", "30");
+    throw new HttpException(
+      held === 1
+        ? "One of your exports is still running. Wait for it to finish, then try again."
+        : "An export of this project is still running. Wait for it to finish, then try again.",
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
+  }
+
+  /** Gives back a lease; compare-and-delete, so only its own. */
+  private async releaseLease(projectId: string, caller: string, token: string) {
+    try {
+      if (!this.redis.ready) return;
+      await this.redis.eval(
+        RELEASE_LEASE,
+        2,
+        callerLeaseKey(caller),
+        projectLeaseKey(projectId),
+        token,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Could not release an export lease of project ${projectId}; it expires on its own: ${(error as Error).message}`,
+      );
+    }
   }
 
   /**
@@ -907,20 +1013,21 @@ export class ProjectExportService {
 
   /**
    * Refuses a cursor that reaches past the history the project keeps:
-   * deletions recorded before it are gone.
+   * deletions recorded before it are gone. Run in the export's snapshot, so
+   * the history checked is the history the export reads.
    */
-  private async assertHistoryReaches(projectId: string, since: bigint) {
+  private async assertHistoryReaches(tx: Tx, projectId: string, since: bigint) {
     // Retention deletes the oldest entries first. While the project's
     // creation is kept, nothing has been deleted; otherwise history from the
     // cursor on is complete while some kept entry was written before it, by
     // an older transaction or before transactions were recorded.
-    const creation = await this.prisma.ledgerEntry.findFirst({
+    const creation = await tx.ledgerEntry.findFirst({
       where: { projectId, operation: "CREATE", targetModel: "Project" },
       select: { id: true },
     });
     const beforeCursor = creation
       ? null
-      : await this.prisma.ledgerEntry.findFirst({
+      : await tx.ledgerEntry.findFirst({
           where: {
             projectId,
             OR: [{ xactId: { lt: since } }, { xactId: null }],
@@ -933,66 +1040,12 @@ export class ProjectExportService {
   }
 
   /**
-   * Gives back the day's full export claimed with `token`. Compare-and-delete,
-   * so a request can only remove its own claim, never one a later export
-   * made after this claim expired.
-   */
-  private async releaseDailyFullExport(projectId: string, token: string) {
-    try {
-      if (this.redis.ready) {
-        await this.redis.eval(
-          RELEASE_OWN_CLAIM,
-          1,
-          fullExportKey(projectId),
-          token,
-        );
-      }
-    } catch (error) {
-      this.logger.warn(
-        `Could not give back project ${projectId}'s daily full export: ${(error as Error).message}`,
-      );
-    }
-  }
-
-  /**
-   * Counts a full export against its project's one-a-day allowance, or
-   * refuses it with 429 and the seconds until the next one is allowed. Called
-   * only for a full export that will send a body, so a 304 does not count.
-   * The counter is in Redis, shared by every API process; while Redis cannot
-   * answer, the export is allowed, as rate limits are.
-   */
-  private async claimDailyFullExport(
-    projectId: string,
-    res: Response,
-  ): Promise<string | null> {
-    const key = fullExportKey(projectId);
-    const token = randomUUID();
-    let waitMs: number;
-    try {
-      if (!this.redis.ready) return null;
-      const claimed =
-        (await this.redis.set(
-          key,
-          token,
-          "PX",
-          FULL_EXPORT_INTERVAL_MS,
-          "NX",
-        )) === "OK";
-      if (claimed) return token;
-      waitMs = await this.redis.pttl(key);
-    } catch (error) {
-      this.logger.warn(
-        `Could not check the daily full export limit, allowing it: ${(error as Error).message}`,
-      );
-      return null;
-    }
-    throw fullExportRefused(res, waitMs);
-  }
-
-  /**
    * Changes whenever the export's content would: a write recorded in history
-   * moves its head, and the counts and last-update times catch writes that
-   * history does not record, such as image uploads.
+   * changes the set of entries this snapshot sees, and the counts and
+   * last-update times catch writes that history does not record, such as
+   * image uploads. The set is digested whole, not by its newest entry, so a
+   * write whose transaction commits late, with an older entry, changes it
+   * too. An incremental export digests the entries it reads changes from.
    */
   private async etag(
     tx: Tx,
@@ -1000,11 +1053,12 @@ export class ProjectExportService {
     since: bigint | null,
   ): Promise<string> {
     const inProject = { projectId };
-    const head = await tx.ledgerEntry.findFirst({
-      where: inProject,
-      orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
-      select: { id: true },
-    });
+    const [history] = await tx.$queryRaw<{ entries: number; digest: string }[]>`
+      SELECT count(*)::int AS entries,
+             coalesce(bit_xor(hashtextextended(id, 0)), 0)::text AS digest
+        FROM ledger_entries
+       WHERE "projectId" = ${projectId}
+         ${since === null ? Prisma.empty : Prisma.sql`AND "xactId" >= ${since}`}`;
     const project = await tx.project.findUniqueOrThrow({
       where: { id: projectId },
       select: { updatedAt: true, styleGuide: { select: { updatedAt: true } } },
@@ -1012,7 +1066,7 @@ export class ProjectExportService {
     const fingerprint = {
       version: EXPORT_VERSION,
       since: since?.toString() ?? null,
-      head: head?.id ?? null,
+      history,
       project,
       entities: await tx.entity.aggregate({
         where: inProject,
@@ -1099,9 +1153,6 @@ export class ProjectExportService {
  * export slot forever.
  */
 class JsonWriter {
-  private readonly startedAt = Date.now();
-  private waitedMs = 0;
-
   constructor(
     private readonly res: Response,
     private readonly deadline: number,
@@ -1110,7 +1161,6 @@ class JsonWriter {
   async write(text: string) {
     this.check();
     if (this.res.write(text)) return;
-    const waitStarted = Date.now();
     await new Promise<void>((resolve) => {
       const done = () => {
         clearTimeout(timer);
@@ -1122,7 +1172,6 @@ class JsonWriter {
       this.res.on("drain", done);
       this.res.on("close", done);
     });
-    this.waitedMs += Date.now() - waitStarted;
     this.check();
   }
 
@@ -1130,53 +1179,104 @@ class JsonWriter {
     if (this.res.destroyed) throw new ExportStopped("client-gone");
     if (Date.now() >= this.deadline) {
       this.res.destroy();
-      throw new ExportStopped(
-        "deadline",
-        this.waitedMs,
-        Date.now() - this.startedAt,
-      );
+      throw new ExportStopped("deadline");
     }
   }
 }
 
-// Deletes the key only while it still holds the caller's token.
-const RELEASE_OWN_CLAIM = `
-if redis.call("GET", KEYS[1]) == ARGV[1] then
-  return redis.call("DEL", KEYS[1])
+/**
+ * Whether every byte of a response that has ended went out to the client:
+ * true once it finishes, false when its connection closes first.
+ */
+function sentInFull(res: Response): Promise<boolean> {
+  if (res.writableFinished) return Promise.resolve(true);
+  if (res.destroyed) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const done = () => {
+      res.off("finish", done);
+      res.off("close", done);
+      resolve(res.writableFinished);
+    };
+    res.on("finish", done);
+    res.on("close", done);
+  });
+}
+
+/** Renews the client's cursor on a 304; a 200 carries it in the body. */
+const CURSOR_HEADER = "Loreum-Export-Cursor";
+
+// Which full export limit refuses one now, and the milliseconds until it
+// allows one: {0, 0} when neither does; {1, wait} after a completed full
+// export in the interval; {2, wait} when the interval holds the most starts.
+// KEYS: completed key, starts key. ARGV: now, interval, max starts.
+const FULL_EXPORT_LIMIT = `
+local done = redis.call("PTTL", KEYS[1])
+if done > 0 then return {1, done} end
+redis.call("ZREMRANGEBYSCORE", KEYS[2], "-inf", ARGV[1] - ARGV[2])
+if redis.call("ZCARD", KEYS[2]) >= tonumber(ARGV[3]) then
+  local oldest = redis.call("ZRANGE", KEYS[2], 0, 0, "WITHSCORES")
+  return {2, tonumber(oldest[2]) + ARGV[2] - ARGV[1]}
+end`;
+
+const FULL_EXPORT_REFUSAL = `${FULL_EXPORT_LIMIT}
+return {0, 0}`;
+
+// As FULL_EXPORT_REFUSAL, and when allowed counts a start (ARGV[4] names it).
+const CLAIM_FULL_EXPORT_START = `${FULL_EXPORT_LIMIT}
+redis.call("ZADD", KEYS[2], ARGV[1], ARGV[4])
+redis.call("PEXPIRE", KEYS[2], ARGV[2])
+return {0, 0}`;
+
+// Takes both leases or neither. Returns 0 when taken, 1 when the caller's is
+// held, 2 when the project's is. KEYS: caller, project. ARGV: token, ttl.
+const TAKE_LEASE = `
+if redis.call("EXISTS", KEYS[1]) == 1 then return 1 end
+if redis.call("EXISTS", KEYS[2]) == 1 then return 2 end
+redis.call("SET", KEYS[1], ARGV[1], "PX", ARGV[2])
+redis.call("SET", KEYS[2], ARGV[1], "PX", ARGV[2])
+return 0`;
+
+// Deletes each key only while it still holds the lease's token.
+const RELEASE_LEASE = `
+for _, key in ipairs(KEYS) do
+  if redis.call("GET", key) == ARGV[1] then redis.call("DEL", key) end
 end
 return 0`;
 
-/**
- * Whether a failed full export failed on the server's side, and so gives
- * back the day's allowance: a database or internal error, or the time limit
- * reached while the server was producing the body. A limit reached while
- * mostly waiting for the client to read, or a client that went away, keeps
- * the allowance used; otherwise a client could read slowly on purpose and
- * take full exports without limit.
- */
-function serverFault(error: unknown): boolean {
-  if (!(error instanceof ExportStopped)) return true;
-  if (error.reason === "client-gone") return false;
-  return error.waitedOnClientMs * 2 < error.elapsedMs;
+function callerLeaseKey(caller: string): string {
+  return `export:running:caller:${caller}`;
+}
+
+function projectLeaseKey(projectId: string): string {
+  return `export:running:project:${projectId}`;
+}
+
+function fullExportStartsKey(projectId: string): string {
+  return `export:full-starts:${projectId}`;
 }
 
 function fullExportKey(projectId: string): string {
   return `export:full:${projectId}`;
 }
 
-function fullExportRefused(res: Response, waitMs: number): HttpException {
+function fullExportRefused(
+  res: Response,
+  [limit, waitMs]: [number, number],
+): HttpException {
   res.setHeader(
     "Retry-After",
     String(Math.max(1, Math.ceil(Math.max(waitMs, 0) / 1000))),
   );
   return new HttpException(
-    "One full export of a project is allowed per day. Pass the cursor from your last export as since to get what changed; incremental exports are not limited this way.",
+    limit === 1
+      ? "One completed full export of a project is allowed per day, and this project has had one. Pass the cursor from your last export as since to get what changed; incremental exports are not limited this way."
+      : `A project's full export can be started ${MAX_FULL_EXPORT_STARTS} times a day, completed or not, and this project has used them. Pass the cursor from your last export as since to get what changed; incremental exports are not limited this way.`,
     HttpStatus.TOO_MANY_REQUESTS,
   );
 }
 
 function cursorTooOld(): GoneException {
   return new GoneException(
-    "This cursor is too old to export changes from. Run a full export (without since) and use its cursor; full exports are limited to one a day.",
+    "This cursor is too old to export changes from. Run a full export (without since) and use its cursor; a project can have one completed full export a day.",
   );
 }

@@ -9,6 +9,7 @@ import {
 import request from "supertest";
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
+import { backfillNameSlugs } from "../maintenance/name-slug-backfill";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   createTestApp,
@@ -706,7 +707,7 @@ describe("Public wiki story cutoff (integration)", () => {
     ]);
   });
 
-  it("gives a name saved without a slug an address of its own, never the later main name's", async () => {
+  it("gives a name saved without a slug an address of its own once the name-slug backfill runs, never the later main name's", async () => {
     const world = await request(app.getHttpServer())
       .post("/v1/projects")
       .set("Cookie", cookie)
@@ -739,6 +740,7 @@ describe("Public wiki story cutoff (integration)", () => {
     await own("put", "/timeline-config", {
       publicUntil: { date: "0020-01-01" },
     }).expect(200);
+    await backfillNameSlugs(prisma, { apply: true });
     const wikiOf = (path: string) =>
       request(app.getHttpServer()).get(`/v1/worlds/${world.body.slug}${path}`);
 
@@ -765,7 +767,7 @@ describe("Public wiki story cutoff (integration)", () => {
     });
   });
 
-  it("stores a slug for a name saved without one when the cutoff is saved, and keeps the address when a later entity takes the name", async () => {
+  it("keeps the address the name-slug backfill stores for a name saved without one when a later entity takes the name", async () => {
     const world = await request(app.getHttpServer())
       .post("/v1/projects")
       .set("Cookie", cookie)
@@ -796,6 +798,7 @@ describe("Public wiki story cutoff (integration)", () => {
     await own("put", "/timeline-config", {
       publicUntil: { date: "0020-01-01" },
     }).expect(200);
+    await backfillNameSlugs(prisma, { apply: true });
 
     const stored = await prisma.entityName.findMany({
       where: { entityId: kenobi.body.id },

@@ -15,6 +15,7 @@
 - Characters, locations, and organizations can have a kind, such as Droid, with its own custom fields, and lists can be filtered by kind.
 - Other names and status changes can be added, changed, or removed one at a time.
 - AI clients and the API can name a parent organization, an entity reference field's value, or a custom item type by its slug.
+- A tag created by tagging an entity or lore article appears in History.
 
 ### Scenes
 
@@ -51,7 +52,7 @@
 - Exports include download links for every image, which backup jobs can renew.
 - Images of public worlds can be cached at the edge, and leave the cache when they stop being public.
 - Rate limits now hold across all API servers, and a refused request says when to retry.
-- Exports have a stricter limit than other requests, and a project can have one full export a day.
+- Exports have a stricter limit than other requests, and a project can have one completed full export a day, with an interrupted one able to be retried.
 - Rate limits can no longer be avoided by sending a different invalid token with each request.
 - Operators can watch request metrics and get an alert by email or webhook when one client floods the API or rate limiting stops working.
 - Breaking (MCP): the field schema read returns the type's kinds with its fields instead of a plain list.

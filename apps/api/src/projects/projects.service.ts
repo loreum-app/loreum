@@ -21,7 +21,6 @@ import {
   PURGE_IMAGE_CACHE_EVENT,
   PurgeImageCache,
 } from "../images/edge-cache-purger";
-import { fillLegacyNameSlugs } from "../entities/entity-slugs";
 import {
   ImagesService,
   lockProjectImageObjectKeys,
@@ -471,16 +470,6 @@ export class ProjectsService {
         },
         select: TIMELINE_CONFIG_SELECT,
       });
-      // The public wiki addresses an entity by its name at the cutoff, so
-      // names saved before names had slugs get theirs now. The slugs are
-      // what any save gives the names, so undoing this save keeps them.
-      if (
-        updated.publicUntilDate !== null ||
-        updated.publicUntilValue !== null
-      ) {
-        await fillLegacyNameSlugs(tx, project.id, { apply: true });
-      }
-
       await ledger.record({
         projectId: project.id,
         operation: "UPDATE",

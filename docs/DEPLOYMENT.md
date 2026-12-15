@@ -195,8 +195,9 @@ are manual.
   5. Build, then restart both apps.
   6. Required: run `pnpm --filter api db:backfill-name-slugs --apply`. Until
      it runs, addresses made from other names saved before this release
-     return 404. Saving a world's story cutoff also stores the addresses of
-     that world's names.
+     return 404. Run it before anyone exports a project: it writes no history
+     entries, so an incremental export from an earlier cursor would not
+     include the addresses it stores.
   7. In Cloudflare, add the cache rule for public images described in
      "Cloudflare edge caching of images".
   8. Required: run the SVG emblem upload check from "Image resizing (sharp)"

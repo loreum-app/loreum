@@ -197,19 +197,25 @@ Get a project by slug. The response includes `theme`, one of `loreum` (the defau
 
 Everything in the project as one JSON document, for backups. The project owner can call it, and so can an API key for the project, including a read-only key. Secrets are included.
 
-The response has `format` (`loreum-export`), `version` (`1`), `exportedAt`, `since`, `cursor`, `project`, and an array for each kind of record: `entities` (each with its type record, other names, status changes, gallery, tag links, and former slugs), `itemTypes`, `entityFieldSchemas`, `builtInTypeAppearances`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotPoints`, `works`, `chapters`, `scenes`, `maps`, and `images`. Records in each array are in id order. All tables are read from one database snapshot, and the body is streamed as it is read.
+The response has `format` (`loreum-export`), `version` (`1`), `exportedAt`, `since`, `cursor`, `project`, and an array for each kind of record: `entities` (each with its type record, other names, status changes, gallery, tag links, and former slugs), `itemTypes`, `entityFieldSchemas`, `builtInTypeAppearances`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotPoints`, `works`, `chapters`, `scenes`, `maps`, and `images`. Records in each array are in id order, which has no meaning in the story. All tables are read from one database snapshot, and the body is streamed as it is read.
 
-Images are listed, not embedded. Each entry in `images` has `id`, `contentType`, `byteSize`, `width`, `height`, `createdAt`, `url` (the image's API address), and `files`: the original (`variant: "original"`) and each resized WebP copy (`variant: "w640"` and so on), each with `contentType`, `byteSize`, `width`, an `etag`, and a `downloadUrl` that fetches the file straight from storage without authentication until `imageLinksExpireAt` (1 hour by default). An image's files never change, so a backup job downloads only files whose `etag` it does not have yet.
+Records are exported as stored, so the owner's export also holds values the workspace hides: a character's `pronouns` while the world's `usePronouns` is off, and custom field values (`customFields`, and an item's `fields`) whose field was removed from `entityFieldSchemas` or `itemTypes` or belongs to a kind the entity no longer has. Such a value has no definition in the export.
+
+- **Order.** `position` orders an entity's `names`, `statuses`, and `gallery`, and a scene's `settings` and `arcs`. `sortOrder` orders `eras`, `timelineEvents`, `loreCategories`, and `plotlines`. `sequenceNumber` orders the chapters of a work, the scenes of a chapter, and the plot points of a plotline. A work has `chronologicalOrder` and `releaseOrder`.
+- **Text.** Text fields are exported as written, with `[[...]]` references in the words the author used (a rename rewrites them in the stored text). The export does not say which record a reference names; Loreum resolves it each time the text is read, by the rules in [Other names](#other-names), so another resolver may pick a different record for an ambiguous reference.
+- **Maps.** `maps` and a location's `mapId`, `x`, and `y` are exported as stored. No route writes maps or coordinates yet. The relationship map's layout is computed when it is drawn and is not stored; the project's `mapRangeStart` and `mapRangeEnd` (the range it opens at) are in `project`.
+
+Images are listed, not embedded: no file's bytes are in the export. Each entry in `images` has `id`, `contentType`, `byteSize`, `width`, `height`, `createdAt`, `url` (the image's API address), and `files`, which describes the stored files: the original (`variant: "original"`) and each resized WebP copy (`variant: "w640"` and so on), each with `contentType`, `byteSize`, `width`, an `etag`, and a `downloadUrl` that fetches the file straight from storage without authentication until `imageLinksExpireAt` (1 hour by default). The original is the file as Loreum stores it, so an uploaded SVG is a PNG (see [uploads](#post-projectsprojectslugimages---built)). Resized copies are listed only once they exist: none is as wide as the original, an animated image has only `w160`, and an image uploaded before resizing existed has none until the operator's backfill makes them. Each upload is its own image with its own id, even when two uploads are the same file. An image's files never change, so a backup job downloads only files whose `etag` it does not have yet.
 
 #### `POST /projects/:slug/export/image-links` - Built
 
 Fresh `downloadUrl`s for a long backup whose links expired, without another full export. The body is `{ "imageIds": [...] }` (1 to 500 ids from an export). The answer is `{ imageLinksExpireAt, images, missing }`: `images` has one entry per image of the project in the same shape as the export's, and `missing` lists ids that are not images of this project. Only the project's owner or a key for the project can call it, with the export's rate limit. Download links are never logged.
 
-The response carries an `ETag` that changes only when the project's content does. Send it back as `If-None-Match` to get `304` with no body when nothing changed; the API answers that before reading any records. History, API keys, connected apps, and resized image copies are not included.
+The response carries an `ETag` that changes when the content the request would get changes: it is computed in the export's snapshot from the history entries the export can see (since the cursor, for an incremental export) and each table's row count and latest update. Send it back as `If-None-Match` with the same `since` to get `304` with no body when nothing changed; the API answers that before reading any records. A `304` carries a new cursor in the `Loreum-Export-Cursor` header; use it in place of the one sent, so a backup of a world that does not change never reaches the cursor's one-week limit. History, API keys, and connected apps are not included.
 
-**Incremental exports.** Pass the previous export's `cursor` as `?since=<cursor>` to get only what changed after it. The cursor is opaque and signed by the server for one project; an edited cursor, or another project's, gets `400`, and one more than a week old gets `410`. `entities`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotPoints`, `works`, `chapters`, and `scenes` then hold the records created or changed since, and `deleted` lists the ones removed as `{ type, id }`, where `type` is the array's name. Records deleted along with another (an entity's relationships, a work's chapters and scenes) are listed too, and records whose links or references a change removed (an event's entity list after an entity is deleted, a relationship that started at a deleted event) are sent again, so applying an incremental export to the previous one gives the same records as a new full export. The other arrays and `project` are always complete. A change is found however long the transaction that made it ran; records that changed around the time of the previous export may be sent again, so save records by id. The changes come from the project's history; a cursor older than the history the project keeps gets `410 Gone`, and the client runs a full export instead. A malformed `since` gets `400`.
+**Incremental exports.** Pass the previous export's `cursor` as `?since=<cursor>` to get only what changed after it. The cursor is opaque and signed by the server for one project; an edited cursor, or another project's, gets `400`, and one issued more than a week ago gets `410`. `entities`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotPoints`, `works`, `chapters`, and `scenes` then hold the records created or changed since, and `deleted` lists the ones removed as `{ type, id }`, where `type` is the array's name. Records deleted along with another (an entity's relationships, a work's chapters and scenes) are listed too, and records whose links or references a change removed (an event's entity list after an entity is deleted, a relationship that started at a deleted event) are sent again, so applying an incremental export to the previous one gives the same records as a new full export. The other arrays and `project` are always complete. A change is found however long the transaction that made it ran; records that changed around the time of the previous export may be sent again, so save records by id. The changes come from the project's history; a cursor older than the history the project keeps gets `410 Gone`, and the client runs a full export instead. A malformed `since` gets `400`.
 
-A project can have one full export (without `since`) a day, counted from the last one that sent a body; a `304` does not count. Another full export within the day gets `429` with `Retry-After` set to the seconds until the next is allowed. Incremental exports are not limited this way. Exports are limited to 10 a minute per client. Each user and each project has one export running at a time (another request gets `429` with `Retry-After`), and each API process streams at most 2 at a time (`503` with `Retry-After`). An export that runs for 10 minutes, or whose client reads nothing for a minute, is closed. See [Rate limits and fair use](#rate-limits-and-fair-use).
+A project can have one completed full export (without `since`) in any 24 hours: once the API has sent a full export's whole body, another full export gets `429`. A full export that stops before then, because the client disconnected, the connection timed out, or the server failed, does not count against that, so the client can retry it. To bound retries, a project can start at most 3 full exports in any 24 hours, completed or not; another gets `429`. Each `429` says which limit it hit and sets `Retry-After` to the seconds until the next full export is allowed. A `304` counts against neither limit, and incremental exports are not limited this way. Exports are limited to 10 a minute per client. Each user and each project has one export running at a time across all API processes (another request gets `429` with `Retry-After`); if an API process stops mid-export, its export counts as running for up to its time limit plus 90 seconds. Each API process streams at most 2 at a time (`503` with `Retry-After`). An export that runs for 10 minutes, or whose client reads nothing for a minute, is closed. See [Rate limits and fair use](#rate-limits-and-fair-use).
 
 #### `PATCH /projects/:slug` - Built
 
@@ -269,7 +275,7 @@ Create an entity.
 | `secrets`      | string   | no       | Never shown in public wiki                                                                                                            |
 | `notes`        | string   | no       | Author's private notes                                                                                                                |
 | `imageUrl`     | string   | no       | External image URL; replaces the profile image                                                                                        |
-| `tags`         | string[] | no       | Tag names (created if they don't exist)                                                                                               |
+| `tags`         | string[] | no       | Tag names; a tag that doesn't exist is created, with its own history entry                                                            |
 | `names`        | object[] | no       | Other names in order; see [Other names](#other-names)                                                                                 |
 | `statuses`     | object[] | no       | Status changes; see [Status changes](#status-changes)                                                                                 |
 | `character`    | object   | no       | `{ status?, species?, age?, gender?, pronouns?, role? }`; `status` is deprecated                                                      |
@@ -828,7 +834,7 @@ In a standard calendar, event dates keep their day of the month, clamped to the 
 | `content`         | string   | yes      | Markdown. Min 1 char           |
 | `category`        | string   | no       | Grouping label                 |
 | `entitySlugs`     | string[] | no       | Link entities to this article  |
-| `tags`            | string[] | no       | Tag names                      |
+| `tags`            | string[] | no       | Tag names; as for entities     |
 | `timelineEventId` | string   | no       | The event the article is about |
 | `eraSlug`         | string   | no       | The era the article is about   |
 
@@ -858,49 +864,42 @@ Same fields, all optional. `timelineEventId` and `eraSlug` accept `null` to clea
 
 **Prefix:** `/projects/:projectSlug/style-guide`
 
-#### `GET /projects/:projectSlug/style-guide` - Planned
+#### `GET /projects/:projectSlug/style-guide` - Built
 
-Get the project's style guide.
-
-**Response:** StyleGuide object or 404 if not yet created.
+Get the project's style guide, or `{}` when none has been saved.
 
 ```json
 {
-  "id": "cuid",
   "projectId": "cuid",
-  "overview": "Sparse, grounded sci-fi prose...",
-  "voice": "Third-person limited, terse...",
+  "pov": "third-limited",
+  "tense": "past",
+  "voice": "Terse, grounded",
   "tone": "Melancholic with moments of dark humor",
-  "pov": "Rotating third limited between Kael and Sera by chapter",
-  "tense": "Past tense",
   "pacing": "Short sentences in action, longer in introspection",
-  "dialogue": "Naturalistic, characters interrupt each other...",
-  "vocabulary": "No modern slang, technical jargon for ship systems...",
-  "proseRules": "Never use 'suddenly'. Avoid adverbs. Prefer specific verbs...",
-  "examples": "Example passage text here...",
-  "notes": "Additional notes...",
+  "dialogueRules": "Characters interrupt each other",
+  "proseStyle": "Prefer specific verbs over adverbs",
+  "vocabulary": "No modern slang",
+  "customRules": "Never use 'suddenly'",
   "createdAt": "ISO date",
   "updatedAt": "ISO date"
 }
 ```
 
-#### `PUT /projects/:projectSlug/style-guide` - Planned
+#### `PUT /projects/:projectSlug/style-guide` - Built
 
-Create or update the style guide. Idempotent - creates if it doesn't exist, updates if it does. Only provided fields are updated.
+Creates or updates the style guide. A field left out is unchanged, and `null` clears it. The change is recorded in the project's history.
 
-| Field        | Type   | Required | Notes                          |
-| ------------ | ------ | -------- | ------------------------------ |
-| `overview`   | string | no       | High-level style description   |
-| `voice`      | string | no       | Narrative voice                |
-| `tone`       | string | no       | Emotional register             |
-| `pov`        | string | no       | POV conventions                |
-| `tense`      | string | no       | Past/present tense             |
-| `pacing`     | string | no       | Pacing guidelines              |
-| `dialogue`   | string | no       | Dialogue conventions           |
-| `vocabulary` | string | no       | Word choice, dialect, register |
-| `proseRules` | string | no       | Do's and don'ts                |
-| `examples`   | string | no       | Example passages               |
-| `notes`      | string | no       | Anything else                  |
+| Field           | Type           | Required | Notes                                                     |
+| --------------- | -------------- | -------- | --------------------------------------------------------- |
+| `pov`           | string \| null | no       | `first`, `second`, `third-limited`, or `third-omniscient` |
+| `tense`         | string \| null | no       | `past` or `present`                                       |
+| `voice`         | string \| null | no       | Narrative voice                                           |
+| `tone`          | string \| null | no       | Emotional register                                        |
+| `pacing`        | string \| null | no       | Pacing guidelines                                         |
+| `dialogueRules` | string \| null | no       | Dialogue conventions                                      |
+| `proseStyle`    | string \| null | no       | Prose conventions                                         |
+| `vocabulary`    | string \| null | no       | Word choice, dialect, register                            |
+| `customRules`   | string \| null | no       | Anything else                                             |
 
 ---
 
@@ -1293,7 +1292,7 @@ Each window starts at a client's first request in it and resets when it ends. If
 Scheduled backups of your own projects are fine. A well-behaved job:
 
 - Uses a read-only API key for the project.
-- Runs one full export of a project a day at most, and otherwise calls `GET /projects/:slug/export` with `since` set to the last cursor and `If-None-Match` set to the last ETag, running a full export only after a `410`.
+- Runs one full export of a project a day at most, and otherwise calls `GET /projects/:slug/export` with `since` set to the last cursor and `If-None-Match` set to the last ETag, keeping the new cursor from a `304`'s `Loreum-Export-Cursor` header, and running a full export only after a `410`.
 - Downloads only the image ids missing from its last backup.
 - Waits for `Retry-After` after a `429`, and backs off exponentially after a `5xx`.
 
@@ -1358,10 +1357,9 @@ A project with thousands of entities and images fits these limits: the data is o
 
 Features referenced in the MCP tools or product spec that don't have REST endpoints yet:
 
-| Gap                    | Notes                                                                                                                                                               |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Full-text search       | `GET /projects/:slug/search` and MCP `search_project` use Prisma `contains` across entities, lore, timeline events, and scenes. OpenSearch is the long-term backend |
-| Style guide endpoints  | `GET/PUT /projects/:slug/style-guide` - planned                                                                                                                     |
-| `Scene.styleNotes`     | Field not yet in schema                                                                                                                                             |
-| `Character.voiceNotes` | Field not yet in schema                                                                                                                                             |
-| Pagination             | No endpoints support pagination. Will be needed for projects with many entities                                                                                     |
+| Gap                    | Notes                                                                                                                                                                                                                                                   |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Full-text search       | `GET /projects/:slug/search` and MCP `search_project` use Prisma `contains` across entities, lore, timeline events, and scenes. OpenSearch is the long-term backend                                                                                     |
+| `Scene.styleNotes`     | Field not yet in schema                                                                                                                                                                                                                                 |
+| `Character.voiceNotes` | Field not yet in schema                                                                                                                                                                                                                                 |
+| Pagination             | Two list endpoints page: `GET /projects/:slug/history` takes `limit` (50 by default, at most 200) and `offset` and returns `{ entries, total }`, and `GET /worlds` takes `limit` and `offset` and returns `nextOffset`. Other lists return every record |

@@ -7,6 +7,7 @@ import { assertTimelineEventInProject } from "../common/utils/project-refs";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { Tx } from "../audit/record-snapshot";
+import { resolveTagNames } from "../tags/tag-names";
 import { resolveEntitySlugs } from "../common/utils/resolve-slugs";
 import { AuditContext } from "../audit/audit.types";
 import { CreateLoreArticleDto } from "./dto/create-lore-article.dto";
@@ -106,7 +107,7 @@ export class LoreService {
         dto.entitySlugs,
         "entitySlugs",
       );
-      const tagIds = await this.resolveTagNames(tx, projectId, dto.tags);
+      const tagIds = await resolveTagNames(tx, ledger, projectId, dto.tags);
       const parentArticleId = dto.parentArticleSlug
         ? (await this.findParent(tx, projectId, dto.parentArticleSlug)).id
         : undefined;
@@ -291,7 +292,7 @@ export class LoreService {
       }
 
       if (dto.tags !== undefined) {
-        const tagIds = await this.resolveTagNames(tx, projectId, dto.tags);
+        const tagIds = await resolveTagNames(tx, ledger, projectId, dto.tags);
         data.loreArticleTags = {
           deleteMany: {},
           create: tagIds.map((tagId) => ({ tagId })),
@@ -388,35 +389,6 @@ export class LoreService {
         before,
       });
     });
-  }
-
-  /** Resolve tag names to ids, creating tags that do not exist yet. */
-  private async resolveTagNames(
-    db: Tx,
-    projectId: string,
-    names?: string[],
-  ): Promise<string[]> {
-    const wanted = [
-      ...new Set((names ?? []).map((n) => n.trim()).filter(Boolean)),
-    ];
-    if (!wanted.length) return [];
-    const existing = await db.tag.findMany({
-      where: { projectId, name: { in: wanted } },
-      select: { name: true },
-    });
-    const known = new Set(existing.map((t) => t.name));
-    const missing = wanted.filter((n) => !known.has(n));
-    if (missing.length) {
-      await db.tag.createMany({
-        data: missing.map((name) => ({ projectId, name })),
-        skipDuplicates: true,
-      });
-    }
-    const tags = await db.tag.findMany({
-      where: { projectId, name: { in: wanted } },
-      select: { id: true },
-    });
-    return tags.map((t) => t.id);
   }
 }
 

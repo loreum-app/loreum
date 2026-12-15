@@ -211,9 +211,9 @@ export interface NameSlugFill {
 /**
  * Gives a project's other names that were saved before names had slugs the
  * slug a save would give them now (see otherNameSlug), so their addresses are
- * stored and stable. Saving a story cutoff runs it, since the public wiki
- * then addresses an entity by its name at the cutoff. Without `apply`,
- * returns the slugs and writes nothing. A second run finds nothing to fill.
+ * stored and stable. The name-slug backfill runs it; it writes no history
+ * entries. Without `apply`, returns the slugs and writes nothing. A second
+ * run finds nothing to fill.
  */
 export async function fillLegacyNameSlugs(
   db: Tx,
