@@ -995,6 +995,16 @@ describe("Project export (integration)", () => {
           .query({ since: full.body.cursor })
           .expect(304);
         renewed = unchanged.headers["loreum-export-cursor"] as string;
+        // Six days on, the session token is past its rotation age, so this
+        // response replaced it. Sending the replaced token later would end
+        // the session, so keep the new one as a browser does.
+        const rotated = (unchanged.headers["set-cookie"] as unknown as string[])
+          .find((line) => line.startsWith("auth_token="))!
+          .split(";")[0]!;
+        owner = {
+          ...owner,
+          cookie: owner.cookie.replace(/auth_token=[^;]*/, rotated),
+        };
       } finally {
         vi.useRealTimers();
       }
