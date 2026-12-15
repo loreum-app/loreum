@@ -1,9 +1,11 @@
 """Stand-in for one slot's API or web process in ops/test/deploy-test.sh.
 
-GET /v1/health answers like the API: "healthy" unless /tmp/unhealthy-<slot>
-exists, and queueWorkers derived from the live-slot file the way
-QueueWorkerGate derives it. GET /echo-headers returns the request headers as
-JSON; GET /slow answers after 300 ms; anything else answers 200.
+GET /v1/ready answers 200, or 503 while /tmp/unhealthy-<slot> exists.
+GET /v1/health answers like the API, with queueWorkers derived from the
+live-slot file the way QueueWorkerGate derives it, or "pausing" while
+/tmp/pausing-<slot> exists (a job from before the last switch still runs).
+GET /echo-headers returns the request headers as JSON; GET /slow answers
+after 300 ms; anything else answers 200.
 """
 
 import json
@@ -16,19 +18,26 @@ port, slot, role, live_slot_file = int(sys.argv[1]), sys.argv[2], sys.argv[3], s
 
 
 def worker_state():
+    if os.path.exists(f"/tmp/pausing-{slot}"):
+        return "pausing"
     try:
         with open(live_slot_file, encoding="utf-8") as f:
             return "running" if f.read().strip() == slot else "paused"
     except FileNotFoundError:
-        return "running"
+        return "paused"
 
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def do_GET(self):
-        if self.path == "/v1/health" and role == "api":
-            status = "degraded" if os.path.exists(f"/tmp/unhealthy-{slot}") else "healthy"
+        code = 200
+        unhealthy = os.path.exists(f"/tmp/unhealthy-{slot}")
+        if self.path == "/v1/ready" and role == "api":
+            code = 503 if unhealthy else 200
+            body = {"status": "unavailable" if unhealthy else "ready"}
+        elif self.path == "/v1/health" and role == "api":
+            status = "degraded" if unhealthy else "healthy"
             body = {"status": status, "checks": {"database": "ok"}, "queueWorkers": worker_state()}
         elif self.path == "/echo-headers":
             body = {k.lower(): v for k, v in self.headers.items()}
@@ -37,7 +46,7 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(0.3)
             body = {"slot": slot, "role": role}
         data = json.dumps(body, separators=(",", ":")).encode()
-        self.send_response(200)
+        self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
