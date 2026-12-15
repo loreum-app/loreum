@@ -33,4 +33,9 @@ export const THROTTLE_TIERS = {
    * the bearer token cannot be guessed by trying.
    */
   metrics: tier(2, 10, 30),
+  /**
+   * OAuth dynamic client registration: open to anyone and writes a row, while
+   * a real MCP client registers once per connection.
+   */
+  oauthRegister: tier(1, 3, 5),
 } as const;

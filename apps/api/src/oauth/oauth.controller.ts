@@ -12,6 +12,8 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import { ApiExcludeController } from "@nestjs/swagger";
+import { Throttle } from "@nestjs/throttler";
+import { THROTTLE_TIERS } from "../throttle/throttle-tiers";
 import { Request, Response } from "express";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
@@ -182,13 +184,16 @@ export class OAuthController {
   }
 
   @Post("register")
+  @Throttle(THROTTLE_TIERS.oauthRegister)
   @HttpCode(201)
   @Header("Cache-Control", "no-store")
   async register(@Body() body: unknown, @Res() res: Response) {
     try {
       const info = await this.clients.register(body);
+      // The name is quoted by JSON.stringify so a newline in it cannot forge
+      // a log line, and redirect URIs are counted rather than written out.
       logger.log(
-        `register client=${info.client_id} name=${info.client_name ?? "-"} auth=${info.token_endpoint_auth_method} redirects=${info.redirect_uris.join(",")}`,
+        `register client=${info.client_id} name=${JSON.stringify(info.client_name ?? null)} auth=${info.token_endpoint_auth_method} redirects=${info.redirect_uris.length}`,
       );
       res.status(201).json(info);
     } catch (err) {

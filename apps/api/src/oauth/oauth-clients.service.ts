@@ -52,6 +52,9 @@ export interface ClientInformation {
   software_version?: string;
 }
 
+/** How long a dynamically registered client may go without a grant. */
+const UNUSED_CLIENT_TTL_MS = 24 * 60 * 60 * 1000;
+
 @Injectable()
 export class OAuthClientsService {
   constructor(
@@ -122,6 +125,24 @@ export class OAuthClientsService {
     });
 
     return this.toInformation(client, secret);
+  }
+
+  /**
+   * Deletes dynamically registered clients over a day old that never got a
+   * grant: no authorization code and no connection. Registration is open to
+   * anyone, so this bounds the rows unused registrations leave behind. A
+   * client that comes back later registers again. Returns the number deleted.
+   */
+  async pruneUnusedDynamicClients(now = new Date()): Promise<number> {
+    const { count } = await this.prisma.oAuthClient.deleteMany({
+      where: {
+        registration: "dynamic",
+        createdAt: { lt: new Date(now.getTime() - UNUSED_CLIENT_TTL_MS) },
+        authorizationCodes: { none: {} },
+        connections: { none: {} },
+      },
+    });
+    return count;
   }
 
   toInformation(client: OAuthClient, secret?: string): ClientInformation {

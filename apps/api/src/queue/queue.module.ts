@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { BullModule } from "@nestjs/bullmq";
 import { AppConfig } from "../config/app.config";
 import { ImagesModule } from "../images/images.module";
+import { OAuthModule } from "../oauth/oauth.module";
 import { NotificationProcessor } from "./processors/notification.processor";
 import { SearchIndexProcessor } from "./processors/search-index.processor";
 import { MaintenanceProcessor } from "./processors/maintenance.processor";
@@ -46,6 +47,7 @@ import { EdgeCachePurger } from "../images/edge-cache-purger";
     // Domain modules will be imported here as they are created
     // so processors can call their service methods
     ImagesModule,
+    OAuthModule,
   ],
   providers: [
     // Processors (retry, dedupe, dispatch to domain services)

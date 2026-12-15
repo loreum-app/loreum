@@ -1,10 +1,10 @@
-import { INestApplication } from "@nestjs/common";
+import { INestApplication, Logger } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
 import * as crypto from "crypto";
 import * as nodeHttp from "http";
 import { AddressInfo } from "net";
 import request from "supertest";
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import {
   createTestApp,
   createAuthenticatedUser,
@@ -15,6 +15,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "../projects/projects.service";
 import { isCimdClientId, isPrivateAddress } from "./cimd.service";
 import { OAuthService } from "./oauth.service";
+import { OAuthClientsService } from "./oauth-clients.service";
 
 const ISSUER = "http://localhost:3021";
 const CALLBACK = "https://claude.ai/api/mcp/auth_callback";
@@ -276,6 +277,117 @@ describe("MCP OAuth authorization server (integration)", () => {
         expect(res.status, uri).toBe(400);
         expect(res.body.error).toBe("invalid_redirect_uri");
       }
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+
+  describe("registration abuse", () => {
+    it("logs a registration's name quoted and counts its redirect URIs", async () => {
+      const log = vi.spyOn(Logger.prototype, "log");
+      try {
+        const res = await http()
+          .post("/v1/oauth/register")
+          .send({
+            client_name: "Claude\n[Nest] 1 - LOG forged line",
+            redirect_uris: [CALLBACK, "http://localhost/callback"],
+            token_endpoint_auth_method: "none",
+          })
+          .expect(201);
+
+        const lines = log.mock.calls
+          .map(([message]) => String(message))
+          .filter((message) => message.startsWith("register "));
+        expect(lines).toEqual([
+          `register client=${res.body.client_id} name="Claude\\n[Nest] 1 - LOG forged line" auth=none redirects=2`,
+        ]);
+      } finally {
+        log.mockRestore();
+      }
+    });
+
+    it("rate limits registration far below the default limit", async () => {
+      const throttleSetting = process.env.THROTTLE_DISABLED;
+      process.env.THROTTLE_DISABLED = "false";
+      try {
+        const statuses = await Promise.all(
+          Array.from({ length: 8 }, () =>
+            http()
+              .post("/v1/oauth/register")
+              .send({
+                redirect_uris: [CALLBACK],
+                token_endpoint_auth_method: "none",
+              })
+              .then((res) => res.status),
+          ),
+        );
+
+        // 1 a second; a window boundary during the burst can allow 1 more.
+        const allowed = statuses.filter((s) => s === 201).length;
+        expect(allowed).toBeLessThanOrEqual(2);
+        expect(statuses.filter((s) => s === 429)).toHaveLength(8 - allowed);
+      } finally {
+        process.env.THROTTLE_DISABLED = throttleSetting;
+      }
+    });
+
+    it("deletes dynamic clients that went a day without a grant, and keeps the rest", async () => {
+      const dayAndAMinuteAgo = new Date(
+        Date.now() - 24 * 60 * 60 * 1000 - 60_000,
+      );
+      const client = (
+        clientId: string,
+        registration: string,
+        createdAt: Date,
+      ) =>
+        prisma.oAuthClient.create({
+          data: {
+            clientId,
+            redirectUris: [CALLBACK],
+            registration,
+            createdAt,
+          },
+        });
+      await client("prune-old-unused", "dynamic", dayAndAMinuteAgo);
+      await client("prune-new-unused", "dynamic", new Date());
+      await client("prune-old-cimd", "cimd", dayAndAMinuteAgo);
+      const granted = await client(
+        "prune-old-granted",
+        "dynamic",
+        dayAndAMinuteAgo,
+      );
+      const project = await prisma.project.findUniqueOrThrow({
+        where: { slug: projectSlug },
+      });
+      await prisma.oAuthAuthorizationCode.create({
+        data: {
+          codeHash: "prune-test-code",
+          clientId: granted.id,
+          userId: ownerId,
+          projectId: project.id,
+          permissions: "READ_ONLY",
+          redirectUri: CALLBACK,
+          codeChallenge: "challenge",
+          resource: `${ISSUER}/v1/mcp/${projectSlug}`,
+          expiresAt: dayAndAMinuteAgo,
+        },
+      });
+
+      const pruned = await module
+        .get(OAuthClientsService)
+        .pruneUnusedDynamicClients();
+
+      expect(pruned).toBe(1);
+      const left = await prisma.oAuthClient.findMany({
+        where: { clientId: { startsWith: "prune-" } },
+        select: { clientId: true },
+        orderBy: { clientId: "asc" },
+      });
+      expect(left.map((c) => c.clientId)).toEqual([
+        "prune-new-unused",
+        "prune-old-cimd",
+        "prune-old-granted",
+      ]);
     });
   });
 

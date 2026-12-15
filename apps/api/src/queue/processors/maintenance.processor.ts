@@ -10,6 +10,7 @@ import {
   PurgeImageCache,
 } from "../../images/edge-cache-purger";
 import { ladderBackoff } from "../retry-ladder";
+import { OAuthClientsService } from "../../oauth/oauth-clients.service";
 
 // Purges use the retry ladder; the scheduled jobs keep the queue's default.
 @Processor("maintenance", { settings: { backoffStrategy: ladderBackoff } })
@@ -22,6 +23,7 @@ export class MaintenanceProcessor extends WorkerHost {
     private auditLedger: AuditLedgerService,
     private mail: OutboundMail,
     private edgeCache: EdgeCachePurger,
+    private oauthClients: OAuthClientsService,
   ) {
     super();
   }
@@ -55,6 +57,12 @@ export class MaintenanceProcessor extends WorkerHost {
           this.logger.log(
             `Pruned ${pruned} history entries across ${projects} projects`,
           );
+          break;
+        }
+
+        case "oauth-client-prune": {
+          const pruned = await this.oauthClients.pruneUnusedDynamicClients();
+          this.logger.log(`Deleted ${pruned} unused OAuth clients`);
           break;
         }
 
