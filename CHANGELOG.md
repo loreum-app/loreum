@@ -7,6 +7,10 @@
 - Public wiki pages no longer fail when many people read at once.
 - The relationship map of a large world shows every portrait instead of having some refused.
 
+### Pricing
+
+- The pricing page shows the new plan prices, before tax.
+
 ## [0.11.0] - 2026-12-15
 
 Links between records always stay inside their world, and admins have a usage dashboard.

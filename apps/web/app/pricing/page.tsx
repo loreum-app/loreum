@@ -9,6 +9,8 @@ interface Tier {
   name: string;
   price: string;
   period: string;
+  /** The yearly price, shown under the monthly one. */
+  yearly: string | null;
   description: string;
   cta: string;
   href: string | null;
@@ -21,6 +23,7 @@ const tiers: Tier[] = [
     name: "Free",
     price: "$0",
     period: "forever",
+    yearly: null,
     description:
       "Every worldbuilding feature for one world. Bring your own AI through MCP.",
     cta: "Get started free",
@@ -43,8 +46,9 @@ const tiers: Tier[] = [
   },
   {
     name: "Pro",
-    price: "$3",
+    price: "$8",
     period: "/month",
+    yearly: "or $80 a year, two months free",
     description: "Unlimited worlds and room for all your art.",
     cta: "Coming soon",
     href: null,
@@ -53,14 +57,15 @@ const tiers: Tier[] = [
       "Everything in Free, plus:",
       "Unlimited projects",
       "10 GB of image storage",
-      "More storage in 10 GB add-ons",
+      "More storage at $2 a month per 10 GB",
       "30 days of change history, and always your last 1,000 changes",
     ],
   },
   {
     name: "Team",
-    price: "$6",
+    price: "$12",
     period: "/seat/month",
+    yearly: "or $120 per seat a year, two months free",
     description: "Build shared worlds with collaborators.",
     cta: "Coming soon",
     href: null,
@@ -70,6 +75,7 @@ const tiers: Tier[] = [
       "Invite editors, viewers, and commenters",
       "Role-based permissions",
       "25 GB of image storage per seat, shared by the team",
+      "More storage at $2 a month per 10 GB",
       "60 days of change history, and always your last 5,000 changes",
     ],
   },
@@ -110,7 +116,12 @@ const comparison: ComparisonRow[] = [
     pro: "10 GB",
     team: "25 GB per seat",
   },
-  { feature: "Storage add-ons", free: false, pro: true, team: true },
+  {
+    feature: "Storage add-ons",
+    free: false,
+    pro: "$2/month per 10 GB",
+    team: "$2/month per 10 GB",
+  },
   {
     feature: "Change history and undo",
     free: "7 days",
@@ -134,7 +145,7 @@ const faqs = [
   },
   {
     q: "What happens when I run out of image storage?",
-    a: "Uploads stop until you free up space or add storage. Pro and Team accounts can add storage in 10 GB blocks; on Free, upgrading to Pro gives you 10 GB. Images you remove stop counting once they are no longer used anywhere, including your change history.",
+    a: "Uploads stop until you free up space or add storage. Pro and Team accounts can add storage at $2 a month per 10 GB block; on Free, upgrading to Pro gives you 10 GB. Images you remove stop counting once they are no longer used anywhere, including your change history.",
   },
   {
     q: "What is change history?",
@@ -146,7 +157,7 @@ const faqs = [
   },
   {
     q: "How does Team pricing work?",
-    a: "$6 per seat per month, so a team of five is $30 a month. Each seat adds 25 GB of image storage to the team's shared pool.",
+    a: "$12 per seat a month, or $120 per seat a year, which gives two months free. A team of five is $60 a month, or $600 a year. Each seat adds 25 GB of image storage to the team's shared pool.",
   },
 ];
 
@@ -182,6 +193,9 @@ function TierCard({ tier }: { tier: Tier }) {
         </span>
         <span className="text-sm text-muted-foreground">{tier.period}</span>
       </div>
+      {tier.yearly && (
+        <p className="mt-1 text-sm text-muted-foreground">{tier.yearly}</p>
+      )}
       <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
         {tier.description}
       </p>
@@ -237,6 +251,9 @@ export default function PricingPage() {
           <TierCard key={tier.name} tier={tier} />
         ))}
       </div>
+      <p className="mt-6 text-center text-sm text-muted-foreground">
+        Prices in USD. Sales tax or VAT is added at checkout where applicable.
+      </p>
 
       <section className="mt-24 sm:mt-32">
         <p className="eyebrow text-muted-foreground">
