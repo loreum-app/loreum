@@ -7,6 +7,7 @@ import { AuditLedgerService } from "../../audit/audit-ledger.service";
 import { OutboundMail } from "../../mail/outbound-mail";
 import { OperatorRecipients } from "../../observability/operator-recipients";
 import { PlanLimitsService } from "../../billing/plan-limits.service";
+import { ComplimentaryPlansService } from "../../billing/complimentary-plans.service";
 import {
   EdgeCachePurger,
   PurgeImageCache,
@@ -32,6 +33,7 @@ export class MaintenanceProcessor extends WorkerHost {
     private oauthClients: OAuthClientsService,
     private alertRecipients: OperatorRecipients,
     private planLimits: PlanLimitsService,
+    private complimentaryPlans: ComplimentaryPlansService,
   ) {
     super();
   }
@@ -77,6 +79,14 @@ export class MaintenanceProcessor extends WorkerHost {
         }
 
         case "plan-limits": {
+          // Complimentary plans past their end date end first, so the
+          // accounts' limits below already follow their fallback plan.
+          const ended = await this.complimentaryPlans.endDue();
+          if (ended) {
+            this.logger.log(
+              `Ended ${ended} complimentary plan${ended === 1 ? "" : "s"} at their end date`,
+            );
+          }
           const accounts = await this.planLimits.reconcileAll();
           if (accounts) {
             this.logger.log(`Checked plan limits of ${accounts} accounts`);

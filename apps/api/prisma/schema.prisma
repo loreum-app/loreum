@@ -65,6 +65,11 @@ model User {
   oauthCodes     OAuthAuthorizationCode[]
   subscription   Subscription?
 
+  complimentaryPlans        ComplimentaryPlan[]
+  complimentaryPlansGranted ComplimentaryPlan[] @relation("ComplimentaryPlanGrantedBy")
+  adminActionsTaken         AdminAction[]       @relation("AdminActionActor")
+  adminActionsReceived      AdminAction[]       @relation("AdminActionSubject")
+
   @@index([email])
   @@index([lastActiveAt])
   @@map("users")
@@ -1506,6 +1511,63 @@ model BillingStart {
   startedAt DateTime @default(now())
 
   @@map("billing_start")
+}
+
+/// A plan an admin gave an account without payment. While active it counts
+/// as the account's plan everywhere a paid plan does, whether billing is on
+/// or off (see account-plan.ts). Active means endedAt is null and endsAt, if
+/// set, is still ahead; the plan-limits job sets endedAt once endsAt passes.
+/// Rows are kept after they end as the account's comp history. At most one
+/// row per account has endedAt null, enforced by the partial unique index
+/// complimentary_plans_one_open_per_user (created in SQL; Prisma cannot
+/// express partial indexes). CHECKs keep plan off FREE and seats positive.
+model ComplimentaryPlan {
+  id          String    @id @default(cuid())
+  userId      String
+  plan        Plan
+  /// Seats on a TEAM plan; storage on TEAM is per seat. 1 on PRO.
+  seats       Int       @default(1)
+  /// When the plan ends by itself; null means it runs until an admin ends it.
+  endsAt      DateTime?
+  /// A short private note for admins, such as why it was given.
+  note        String?
+  /// The admin who granted it; null once that account is deleted.
+  grantedById String?
+  /// When it ended, by an admin or at endsAt. Null while it is open.
+  endedAt     DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user      User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  grantedBy User? @relation("ComplimentaryPlanGrantedBy", fields: [grantedById], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([endsAt])
+  @@map("complimentary_plans")
+}
+
+/// Something an admin did to another account from the admin dashboard, such
+/// as granting or ending a complimentary plan, kept as a record of who did
+/// what and when. Removed with the account it was done to.
+model AdminAction {
+  id            String   @id @default(cuid())
+  /// The admin; null when the scheduled maintenance job acted (a
+  /// complimentary plan reaching its end date) or the admin's account was
+  /// deleted.
+  actorId       String?
+  /// What happened, such as "complimentary_plan.granted".
+  action        String
+  subjectUserId String
+  /// What changed, as the action defines it.
+  details       Json
+  createdAt     DateTime @default(now())
+
+  actor   User? @relation("AdminActionActor", fields: [actorId], references: [id], onDelete: SetNull)
+  subject User  @relation("AdminActionSubject", fields: [subjectUserId], references: [id], onDelete: Cascade)
+
+  @@index([subjectUserId, createdAt])
+  @@index([actorId])
+  @@map("admin_actions")
 }
 
 /// Stripe webhook events already applied, so a redelivered event is skipped.

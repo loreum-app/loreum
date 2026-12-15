@@ -53,12 +53,31 @@ export interface OverLimitNotice {
   worlds: { id: string; name: string; slug: string; readOnly: boolean }[];
 }
 
+/** Where the plan an account holds comes from. */
+export type PlanSource = "complimentary" | "paid" | "free";
+
+/** A plan an admin gave the account without payment. */
+export interface ComplimentaryPlanSummary {
+  plan: Plan;
+  /** Seats on a Team plan; 1 on Pro. */
+  seats: number;
+  /** When it ends; null when it has no end date. ISO date. */
+  endsAt: string | null;
+}
+
 /** Response of GET /billing/me. */
 export interface BillingSummary {
   /** False while billing is off; every account is then ungated. */
   billingEnabled: boolean;
-  /** The plan the user is subscribed to (FREE when there is no subscription). */
+  /**
+   * The plan the account holds: an active complimentary plan, else the paid
+   * plan, else FREE. A complimentary plan applies unless the account pays
+   * for a higher plan.
+   */
   plan: Plan;
+  planSource: PlanSource;
+  /** Set while a complimentary plan is the plan that applies. */
+  complimentary: ComplimentaryPlanSummary | null;
   /** The plan whose features and limits currently apply. */
   effectivePlan: Plan;
   features: Record<Feature, boolean>;
@@ -67,8 +86,9 @@ export interface BillingSummary {
   /** Limits of the subscribed plan, i.e. what will apply once billing is enabled. */
   planLimits: PlanLimits;
   /**
-   * Enforced even while billing is off; then every account gets the Free
-   * allowance unless an admin has set an override.
+   * Enforced even while billing is off; then an account gets the Free
+   * allowance, or its complimentary plan's, unless an admin has set an
+   * override.
    */
   imageStorage: ImageStorageUsage;
   /** The paid plan the account is on, or null on Free. */

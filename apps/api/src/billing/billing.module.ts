@@ -5,20 +5,23 @@ import { Clock } from "../common/clock";
 import { EntitlementsService } from "./entitlements.service";
 import { BillingController } from "./billing.controller";
 import { BillingService } from "./billing.service";
+import { ComplimentaryPlansController } from "./complimentary-plans.controller";
+import { ComplimentaryPlansService } from "./complimentary-plans.service";
 import { PlanLimitsService } from "./plan-limits.service";
 import { STRIPE_API_VERSION, STRIPE_CLIENT } from "./stripe-subscription";
 
 /**
- * Plans, entitlements, and Stripe billing. Global so any service can gate on
+ * Plans, entitlements, Stripe billing, and complimentary plans. Global so any service can gate on
  * a feature or check that a world is writable.
  */
 @Global()
 @Module({
-  controllers: [BillingController],
+  controllers: [BillingController, ComplimentaryPlansController],
   providers: [
     EntitlementsService,
     BillingService,
     PlanLimitsService,
+    ComplimentaryPlansService,
     Clock,
     {
       provide: STRIPE_CLIENT,
@@ -35,6 +38,11 @@ import { STRIPE_API_VERSION, STRIPE_CLIENT } from "./stripe-subscription";
       },
     },
   ],
-  exports: [EntitlementsService, PlanLimitsService, Clock],
+  exports: [
+    EntitlementsService,
+    PlanLimitsService,
+    ComplimentaryPlansService,
+    Clock,
+  ],
 })
 export class BillingModule {}
