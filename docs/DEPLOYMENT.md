@@ -798,7 +798,9 @@ minutes, 20 minutes, 1 hour, 2 hours, and 4 hours after the first try; a job
 that fails every try stays in the queue's failed set for 30 days (up to 10,000 per queue; an alert goes out when a queue holds 1,000), its last error is
 logged, and `loreum_queue_failed_jobs` in `/v1/metrics` counts it. The Redis
 outage alert cannot use a queue kept in Redis, so the API process sends it
-directly, in the background, with a 10-second timeout. At most 24 alert
+directly, in the background. Each step of a send has its own 10-second
+limit: connecting, the server's greeting, and each wait for the server's
+reply, so a slow server can stretch a send past 10 seconds in total. At most 24 alert
 emails go out per UTC day across all processes; alerts past that are
 recorded as held back and listed in a digest, sent hourly once the day's
 limit allows. Without `SMTP_HOST` each email is written to the log
