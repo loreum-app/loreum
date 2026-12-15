@@ -1091,6 +1091,9 @@ describe("MCP endpoint (integration)", () => {
         content: "a".repeat(100_001),
       });
       expect(res.ok).toBe(false);
+      expect(res.text).toBe(
+        "content: Too big: expected string to have <=100000 characters",
+      );
       const stored = await prisma.loreArticle.count({
         where: { title: "Endless Saga" },
       });
