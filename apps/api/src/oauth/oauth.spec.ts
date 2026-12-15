@@ -365,7 +365,7 @@ describe("MCP OAuth authorization server (integration)", () => {
       ).toBe(1);
     });
 
-    it("deletes dynamic clients that went a day without a grant, and keeps the rest", async () => {
+    it("deletes grant-less dynamic clients unused for a day or over a week old, and keeps the rest", async () => {
       const dayAndAMinuteAgo = new Date(
         Date.now() - 24 * 60 * 60 * 1000 - 60_000,
       );
@@ -385,6 +385,14 @@ describe("MCP OAuth authorization server (integration)", () => {
       await client("prune-old-unused", "dynamic", dayAndAMinuteAgo);
       await client("prune-new-unused", "dynamic", new Date());
       await client("prune-old-cimd", "cimd", dayAndAMinuteAgo);
+      await prisma.oAuthClient.create({
+        data: {
+          clientId: "prune-week-old-tried-today",
+          redirectUris: [CALLBACK],
+          createdAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000),
+          lastAuthorizeAt: new Date(),
+        },
+      });
       await prisma.oAuthClient.create({
         data: {
           clientId: "prune-old-tried-long-ago",
@@ -419,7 +427,7 @@ describe("MCP OAuth authorization server (integration)", () => {
         .get(OAuthClientsService)
         .pruneUnusedDynamicClients();
 
-      expect(pruned).toBe(2);
+      expect(pruned).toBe(3);
       const left = await prisma.oAuthClient.findMany({
         where: { clientId: { startsWith: "prune-" } },
         select: { clientId: true },
