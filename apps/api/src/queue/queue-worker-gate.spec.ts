@@ -133,7 +133,25 @@ describe("QueueWorkerGate", () => {
     expect(gate.state).toBe("running");
   });
 
-  it("runs the workers while no live slot has been named", async () => {
+  it("pauses the workers when the live-slot file disappears, so two slots never both take jobs", async () => {
+    await writeFile(liveSlotFile, "blue");
+    const w = fakeWorker();
+    const gate = new QueueWorkerGate({ slot: "blue", liveSlotFile }, [
+      w.processor,
+    ]);
+    await gate.sync();
+
+    await rm(liveSlotFile);
+    const pausing = gate.sync();
+    await w.pauseCalled;
+    w.finishActiveJobs();
+    await pausing;
+
+    expect(w.calls).toEqual(["resume", "pause"]);
+    expect(gate.state).toBe("paused");
+  });
+
+  it("leaves the workers stopped at startup when the live-slot file is missing", async () => {
     const w = fakeWorker();
     const gate = new QueueWorkerGate({ slot: "blue", liveSlotFile }, [
       w.processor,
@@ -141,8 +159,46 @@ describe("QueueWorkerGate", () => {
 
     await gate.sync();
 
-    expect(w.calls).toEqual(["resume"]);
-    expect(gate.state).toBe("running");
+    expect(w.calls).toEqual([]);
+    expect(gate.state).toBe("paused");
+  });
+
+  it("pauses running workers at shutdown and finishes once their active jobs end", async () => {
+    await writeFile(liveSlotFile, "blue");
+    const w = fakeWorker();
+    const gate = new QueueWorkerGate({ slot: "blue", liveSlotFile }, [
+      w.processor,
+    ]);
+    await gate.sync();
+
+    let stopped = false;
+    const stopping = gate.stop().then(() => {
+      stopped = true;
+    });
+    await w.pauseCalled;
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(stopped).toBe(false);
+    expect(gate.state).toBe("pausing");
+
+    w.finishActiveJobs();
+    await stopping;
+    expect(gate.state).toBe("paused");
+  });
+
+  it("ignores the live-slot file once shutdown has begun", async () => {
+    await writeFile(liveSlotFile, "green");
+    const w = fakeWorker();
+    const gate = new QueueWorkerGate({ slot: "blue", liveSlotFile }, [
+      w.processor,
+    ]);
+    await gate.sync();
+    await gate.stop();
+
+    await writeFile(liveSlotFile, "blue");
+    await gate.sync();
+
+    expect(w.calls).toEqual([]);
+    expect(gate.state).toBe("paused");
   });
 
   it("keeps running workers running when the live-slot file cannot be read", async () => {
