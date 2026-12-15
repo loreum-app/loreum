@@ -90,6 +90,20 @@ export default function VerifyEmailPage() {
       setNotice("We sent a new code.");
     }, "Couldn't send a new code. Try again.");
 
+  // The address form takes the code form's place until it is sent or
+  // cancelled, so only one form shows at a time.
+  const startChange = () => {
+    setError(null);
+    setNotice(null);
+    setChanging(true);
+  };
+
+  const cancelChange = () => {
+    setChanging(false);
+    setNewEmail("");
+    setError(null);
+  };
+
   const changeEmail = (event: React.FormEvent) => {
     event.preventDefault();
     void run(async () => {
@@ -132,44 +146,7 @@ export default function VerifyEmailPage() {
           </p>
         )}
 
-        <form onSubmit={verify} className="space-y-3">
-          <Label htmlFor="verification-code">Code</Label>
-          <Input
-            id="verification-code"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            maxLength={6}
-            value={code}
-            onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))}
-          />
-          <Button
-            type="submit"
-            size="lg"
-            className="w-full"
-            disabled={busy || code.length !== 6}
-          >
-            Verify
-          </Button>
-        </form>
-
-        <div className="flex flex-wrap gap-x-4 gap-y-2 border-t pt-4 text-sm">
-          <Button type="button" variant="link" onClick={resend} disabled={busy}>
-            Send a new code
-          </Button>
-          <Button
-            type="button"
-            variant="link"
-            onClick={() => setChanging((open) => !open)}
-            disabled={busy}
-          >
-            Change address
-          </Button>
-          <Button type="button" variant="link" onClick={() => void logout()}>
-            Sign out
-          </Button>
-        </div>
-
-        {changing && (
+        {changing ? (
           <form onSubmit={changeEmail} className="space-y-3">
             <Label htmlFor="new-email">New email address</Label>
             <Input
@@ -179,11 +156,82 @@ export default function VerifyEmailPage() {
               value={newEmail}
               onChange={(event) => setNewEmail(event.target.value)}
             />
-            <Button type="submit" disabled={busy || !newEmail.trim()}>
-              Send a code to this address
+            <div className="flex gap-2">
+              <Button
+                type="submit"
+                size="lg"
+                className="flex-1"
+                disabled={busy || !newEmail.trim()}
+              >
+                Send a code to this address
+              </Button>
+              <Button
+                type="button"
+                size="lg"
+                variant="outline"
+                onClick={cancelChange}
+                disabled={busy}
+              >
+                Cancel
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <form onSubmit={verify} className="space-y-3">
+            <Label htmlFor="verification-code">Code</Label>
+            <Input
+              id="verification-code"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              value={code}
+              onChange={(event) =>
+                setCode(event.target.value.replace(/\D/g, ""))
+              }
+            />
+            <Button
+              type="submit"
+              size="lg"
+              className="w-full"
+              disabled={busy || code.length !== 6}
+            >
+              Verify
             </Button>
           </form>
         )}
+
+        <div className="flex items-center justify-between gap-4 border-t pt-4 text-sm">
+          {!changing && (
+            <div className="flex gap-4">
+              <Button
+                type="button"
+                variant="link"
+                className="h-auto px-0"
+                onClick={resend}
+                disabled={busy}
+              >
+                Send a new code
+              </Button>
+              <Button
+                type="button"
+                variant="link"
+                className="h-auto px-0"
+                onClick={startChange}
+                disabled={busy}
+              >
+                Change address
+              </Button>
+            </div>
+          )}
+          <Button
+            type="button"
+            variant="link"
+            className="ml-auto h-auto px-0"
+            onClick={() => void logout()}
+          >
+            Sign out
+          </Button>
+        </div>
       </div>
     </AuthShell>
   );
