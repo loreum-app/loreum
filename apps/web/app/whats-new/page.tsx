@@ -4,6 +4,16 @@ import { SignalDot } from "@/components/signal-panel";
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.11.1",
+    date: "December 2026",
+    title: "Reliable wiki pages and relationship maps, and new prices",
+    highlights: [
+      "Public wiki pages no longer fail when many people read at once",
+      "The relationship map of a large world shows every portrait",
+      "The pricing page shows the new plan prices, before tax, with yearly options for Pro and Team",
+    ],
+  },
+  {
     version: "0.11.0",
     date: "December 2026",
     title: "Links that stay in their world, and an admin dashboard",

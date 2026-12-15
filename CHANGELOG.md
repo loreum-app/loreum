@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## [0.11.1] - 2026-12-15
+
+Public wiki pages and large relationship maps load reliably again, and the pricing page shows the new prices.
+
 ### Fixes
 
 - Public wiki pages no longer fail when many people read at once.
