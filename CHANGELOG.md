@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+### Sign-in
+
+- You can sign in with Discord or LinkedIn.
+- Your account page lists your sign-in methods, and you can link or remove them.
+
+### Plans and billing
+
+- Pro can be bought monthly or yearly, with tax added at checkout, once billing opens.
+- Extra image storage can be added to Pro, monthly or yearly.
+- The account page shows your plan and storage and lets you manage billing.
+- Worlds made before billing opens stay editable on every plan.
+
+### Templates
+
+- New worlds can start from a 5e campaign or fantasy novel template.
+- Creating a world walks you through choosing a template and its setup.
+
+### Security
+
+- A copied session cookie stops working soon after your browser replaces it, and using it ends that session.
+- A sign-in method you removed can no longer be used to sign in.
+- Another site can no longer sign you in to someone else's account through Google sign-in.
+
+### Operations
+
+- Admins can choose to receive operator alerts by email.
+- The service reports its health and errors to monitoring.
+- Releases deploy without downtime, and backups are stored off-site every night.
+
 ## [0.11.2] - 2026-12-15
 
 Security fixes from a full audit, and updated libraries.
