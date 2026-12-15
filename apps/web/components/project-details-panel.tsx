@@ -12,7 +12,7 @@ import {
   useStoredDraft,
 } from "@/lib/drafts";
 import { RestoredDraftNote } from "@/components/restored-draft-note";
-import { useProject } from "@/lib/project-context";
+import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { usePlainProjectSetting } from "@/lib/use-plain-project-setting";
 import type { Project, ProjectVisibility } from "@loreum/types";
@@ -62,11 +62,17 @@ function sameDetails(fields: DetailsFields, saved: DetailsFields): boolean {
 export function ProjectDetailsPanel() {
   const router = useRouter();
   const { project, setProject } = useProject();
+  // A read-only world shows its details in disabled fields, without Save,
+  // and ignores a kept draft it couldn't save. Deleting the world stays: the
+  // API allows it, and it is one way to get back under the plan's limit.
+  const readOnly = useWorldReadOnly();
   // Unsaved fields are kept as a draft, so they outlive a reload and the
   // navigation that follows renaming the project.
   const storageKey = draftKey(project.id, "project-details");
   const [restored] = useState(() =>
-    restoreDraft(storageKey, fieldsFrom(project), sameDetails),
+    readOnly
+      ? undefined
+      : restoreDraft(storageKey, fieldsFrom(project), sameDetails),
   );
   const [name, setName] = useState(restored?.name ?? project.name);
   const [description, setDescription] = useState(
@@ -170,6 +176,7 @@ export function ProjectDetailsPanel() {
               setSaved(false);
             }}
             maxLength={100}
+            disabled={readOnly}
           />
         </div>
         <div className="space-y-2">
@@ -183,6 +190,7 @@ export function ProjectDetailsPanel() {
             }}
             placeholder="What is this world about?"
             maxLength={2000}
+            disabled={readOnly}
           />
         </div>
         <div className="space-y-2">
@@ -195,6 +203,7 @@ export function ProjectDetailsPanel() {
               setSaved(false);
             }}
             className="w-48"
+            disabled={readOnly}
           />
           <p className="text-xs text-muted-foreground">
             {
@@ -218,14 +227,16 @@ export function ProjectDetailsPanel() {
         </div>
         {showRestored && <RestoredDraftNote />}
         {error && <p className="text-sm text-destructive">{error}</p>}
-        <div className="flex items-center gap-3">
-          <Button type="submit" disabled={saving || !dirty || !name.trim()}>
-            {saving ? "Saving..." : "Save changes"}
-          </Button>
-          {saved && !dirty && (
-            <span className="text-sm text-muted-foreground">Saved</span>
-          )}
-        </div>
+        {!readOnly && (
+          <div className="flex items-center gap-3">
+            <Button type="submit" disabled={saving || !dirty || !name.trim()}>
+              {saving ? "Saving..." : "Save changes"}
+            </Button>
+            {saved && !dirty && (
+              <span className="text-sm text-muted-foreground">Saved</span>
+            )}
+          </div>
+        )}
       </form>
 
       <div className="flex items-start gap-3">
@@ -235,7 +246,7 @@ export function ProjectDetailsPanel() {
           aria-describedby="project-use-pronouns-hint"
           className="mt-0.5"
           checked={project.usePronouns}
-          disabled={pronouns.saving}
+          disabled={readOnly || pronouns.saving}
           onCheckedChange={(checked) => void pronouns.save(checked)}
         />
         <div className="space-y-0.5">

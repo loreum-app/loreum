@@ -223,10 +223,10 @@ const hanSecond = membership(han, {
  * mocked requests and every render they cause, so the test doesn't poll
  * against a one-second timeout that a busy worker can outlast.
  */
-async function renderPage() {
+async function renderPage(world: Project = project) {
   await act(async () => {
     render(
-      <ProjectProvider value={{ project, setProject: () => {} }}>
+      <ProjectProvider value={{ project: world, setProject: () => {} }}>
         <BuiltInTypeColorsValueProvider
           value={{ colors: null, error: null, setColor: () => {} }}
         >
@@ -526,5 +526,25 @@ describe("organization page", () => {
       "href",
       "/projects/reach/entities/characters/leia-organa",
     );
+  });
+
+  it("shows a read-only world's organization with its members and no controls that change it", async () => {
+    mockEntity(
+      alliance([
+        membership(luke, {
+          id: "luke-member",
+          start: dateBound("0 BBY", 0),
+          period: { start: 0, end: null },
+        }),
+      ]),
+    );
+
+    await renderPage({ ...project, readOnlySince: "2026-12-01T00:00:00.000Z" });
+
+    expect(memberRows()).toEqual(["Luke Skywalker Member of from 0 BBY"]);
+    expect(
+      screen.queryAllByRole("button").map((button) => button.textContent),
+    ).toEqual([]);
+    expect(writes()).toEqual([]);
   });
 });

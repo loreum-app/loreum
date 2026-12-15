@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { ProjectTheme } from "@loreum/types";
-import { useProject } from "@/lib/project-context";
+import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import { usePlainProjectSetting } from "@/lib/use-plain-project-setting";
 import { ThemePicker } from "@/components/theme-picker";
 
@@ -12,6 +12,7 @@ import { ThemePicker } from "@/components/theme-picker";
  */
 export function ProjectThemePanel() {
   const { project } = useProject();
+  const readOnly = useWorldReadOnly();
   const setting = usePlainProjectSetting("theme");
   // The choice being saved; null shows the project's saved theme.
   const [pending, setPending] = useState<ProjectTheme | null>(null);
@@ -37,7 +38,7 @@ export function ProjectThemePanel() {
         aria-labelledby="project-theme-heading"
         value={pending ?? project.theme}
         onChange={(theme) => void choose(theme)}
-        disabled={setting.saving}
+        disabled={readOnly || setting.saving}
       />
       {setting.error && (
         <p role="alert" className="text-sm text-destructive">

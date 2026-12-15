@@ -10,7 +10,7 @@ import {
   useStoredDraft,
 } from "@/lib/drafts";
 import { RestoredDraftNote } from "@/components/restored-draft-note";
-import { useProject } from "@/lib/project-context";
+import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { Button } from "@loreum/ui/button";
 import { Label } from "@loreum/ui/label";
@@ -100,6 +100,9 @@ const TEXT_FIELDS: {
 
 export default function StyleGuidePage() {
   const { project } = useProject();
+  // A read-only world shows the guide in disabled fields, without Save, and
+  // ignores a draft kept from before, which it couldn't save.
+  const readOnly = useWorldReadOnly();
   const [guide, setGuide] = useState<StyleGuide>({});
   const [original, setOriginal] = useState<StyleGuide>({});
   const [loading, setLoading] = useState(true);
@@ -117,7 +120,7 @@ export default function StyleGuidePage() {
       .then((data) => {
         if (stale) return;
         const normalized = normalize(data);
-        const restored = restoreDraft(storageKey, normalized);
+        const restored = readOnly ? null : restoreDraft(storageKey, normalized);
         if (restored) markRestored();
         setGuide(restored ?? normalized);
         setOriginal(normalized);
@@ -131,7 +134,7 @@ export default function StyleGuidePage() {
     return () => {
       stale = true;
     };
-  }, [project.slug, storageKey, markRestored]);
+  }, [project.slug, storageKey, markRestored, readOnly]);
 
   const normalize = (g: StyleGuide): StyleGuide => ({
     pov: g.pov ?? "",
@@ -216,6 +219,7 @@ export default function StyleGuidePage() {
             <Select
               value={guide.pov ?? ""}
               onValueChange={(v) => setField("pov", v ?? "")}
+              disabled={readOnly}
             >
               <SelectTrigger id="sg-pov">
                 <SelectValue>
@@ -240,6 +244,7 @@ export default function StyleGuidePage() {
             <Select
               value={guide.tense ?? ""}
               onValueChange={(v) => setField("tense", v ?? "")}
+              disabled={readOnly}
             >
               <SelectTrigger id="sg-tense">
                 <SelectValue>
@@ -269,6 +274,7 @@ export default function StyleGuidePage() {
               onChange={(e) => setField(key, e.target.value)}
               placeholder={placeholder}
               rows={3}
+              disabled={readOnly}
             />
           </div>
         ))}
@@ -276,14 +282,16 @@ export default function StyleGuidePage() {
         {showRestored && <RestoredDraftNote />}
         {error && <p className="text-sm text-destructive">{error}</p>}
 
-        <div className="flex items-center gap-3">
-          <Button type="submit" disabled={saving || !dirty}>
-            {saving ? "Saving..." : "Save changes"}
-          </Button>
-          {saved && !dirty && (
-            <span className="text-sm text-muted-foreground">Saved</span>
-          )}
-        </div>
+        {!readOnly && (
+          <div className="flex items-center gap-3">
+            <Button type="submit" disabled={saving || !dirty}>
+              {saving ? "Saving..." : "Save changes"}
+            </Button>
+            {saved && !dirty && (
+              <span className="text-sm text-muted-foreground">Saved</span>
+            )}
+          </div>
+        )}
       </form>
     </div>
   );

@@ -23,6 +23,7 @@ import {
   DropdownMenuTrigger,
 } from "@loreum/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { useWorldReadOnly } from "@/lib/project-context";
 
 /**
  * Pointer dragging starts after a 5px move, so clicks on rows still work;
@@ -90,6 +91,7 @@ export interface DragHandleProps {
 /**
  * One sortable row. `children` receives the props for its drag handle, so
  * only the handle starts a drag and the rest of the row stays clickable.
+ * Sorting is off in a read-only world.
  */
 export function SortableRow({
   id,
@@ -104,6 +106,7 @@ export function SortableRow({
   className?: string;
   children: (handle: DragHandleProps, dragging: boolean) => ReactNode;
 }) {
+  const readOnly = useWorldReadOnly();
   const {
     attributes,
     listeners,
@@ -112,7 +115,7 @@ export function SortableRow({
     transform,
     transition,
     isDragging,
-  } = useSortable({ id, data, disabled });
+  } = useSortable({ id, data, disabled: disabled || readOnly });
   const style: CSSProperties = {
     transform: CSS.Translate.toString(transform),
     transition,
@@ -135,6 +138,7 @@ export function SortableRow({
   );
 }
 
+/** The row's grip; hidden in a read-only world, where rows can't move. */
 export function DragHandle({
   label,
   handle,
@@ -145,7 +149,9 @@ export function DragHandle({
   handle: DragHandleProps;
   disabled?: boolean;
 }) {
+  const readOnly = useWorldReadOnly();
   const { ref, ...rest } = handle;
+  if (readOnly) return null;
   return (
     <button
       type="button"
@@ -162,7 +168,9 @@ export function DragHandle({
 
 /**
  * The row's action menu: Move up and Move down (the keyboard and touch
- * alternative to dragging), then any row-specific items.
+ * alternative to dragging), then any row-specific items. A read-only world
+ * shows only the row-specific items, so callers wrap their write items in
+ * WhenWritable and hide a menu that would be left empty.
  */
 export function RowMenu({
   label,
@@ -178,6 +186,7 @@ export function RowMenu({
   onMoveDown?: () => void;
   children?: ReactNode;
 }) {
+  const readOnly = useWorldReadOnly();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -193,15 +202,19 @@ export function RowMenu({
         <MoreHorizontal />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-52">
-        <DropdownMenuItem disabled={!onMoveUp} onClick={onMoveUp}>
-          <ArrowUp />
-          Move up
-        </DropdownMenuItem>
-        <DropdownMenuItem disabled={!onMoveDown} onClick={onMoveDown}>
-          <ArrowDown />
-          Move down
-        </DropdownMenuItem>
-        {children && <DropdownMenuSeparator />}
+        {!readOnly && (
+          <>
+            <DropdownMenuItem disabled={!onMoveUp} onClick={onMoveUp}>
+              <ArrowUp />
+              Move up
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={!onMoveDown} onClick={onMoveDown}>
+              <ArrowDown />
+              Move down
+            </DropdownMenuItem>
+            {children && <DropdownMenuSeparator />}
+          </>
+        )}
         {children}
       </DropdownMenuContent>
     </DropdownMenu>

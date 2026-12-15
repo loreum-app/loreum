@@ -22,6 +22,7 @@ import {
 } from "@loreum/ui/dropdown-menu";
 import type { LoreTreeGroup, LoreTreeNode } from "@/lib/lore-tree";
 import { cn } from "@/lib/utils";
+import { WhenWritable } from "@/lib/project-context";
 
 export type LoreGroup = LoreTreeGroup<LoreArticleSummary, LoreCategory>;
 type LoreNode = LoreTreeNode<LoreArticleSummary>;
@@ -100,50 +101,52 @@ export function LoreCategoryGroup({
             {group.count}
           </span>
         </h2>
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            className={menuTrigger}
-            aria-label={`Actions for ${category?.name ?? "uncategorized articles"}`}
-          >
-            <MoreHorizontal className="size-4" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-48">
-            <DropdownMenuItem onClick={() => onNewArticle(category)}>
-              <Plus className="size-4" />
-              New article here
-            </DropdownMenuItem>
-            {category && (
-              <>
-                <DropdownMenuItem onClick={() => onRename(category)}>
-                  <Pencil className="size-4" />
-                  Rename
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  disabled={position.first}
-                  onClick={() => onMove(category, -1)}
-                >
-                  <ArrowUp className="size-4" />
-                  Move up
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  disabled={position.last}
-                  onClick={() => onMove(category, 1)}
-                >
-                  <ArrowDown className="size-4" />
-                  Move down
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  variant="destructive"
-                  onClick={() => onDelete(category)}
-                >
-                  <Trash2 className="size-4" />
-                  Delete category
-                </DropdownMenuItem>
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <WhenWritable>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              className={menuTrigger}
+              aria-label={`Actions for ${category?.name ?? "uncategorized articles"}`}
+            >
+              <MoreHorizontal className="size-4" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-48">
+              <DropdownMenuItem onClick={() => onNewArticle(category)}>
+                <Plus className="size-4" />
+                New article here
+              </DropdownMenuItem>
+              {category && (
+                <>
+                  <DropdownMenuItem onClick={() => onRename(category)}>
+                    <Pencil className="size-4" />
+                    Rename
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={position.first}
+                    onClick={() => onMove(category, -1)}
+                  >
+                    <ArrowUp className="size-4" />
+                    Move up
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={position.last}
+                    onClick={() => onMove(category, 1)}
+                  >
+                    <ArrowDown className="size-4" />
+                    Move down
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() => onDelete(category)}
+                  >
+                    <Trash2 className="size-4" />
+                    Delete category
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </WhenWritable>
       </div>
 
       {rows.length === 0 ? (
@@ -225,34 +228,36 @@ function LoreRow({
       >
         {editedFormat.format(new Date(article.updatedAt))}
       </time>
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          className={menuTrigger}
-          aria-label={`Move ${article.title} to another category`}
-        >
-          <MoreHorizontal className="size-4" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-52">
-          <DropdownMenuGroup>
-            <DropdownMenuLabel>Move to category</DropdownMenuLabel>
-            {categories.map((category) => (
+      <WhenWritable>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            className={menuTrigger}
+            aria-label={`Move ${article.title} to another category`}
+          >
+            <MoreHorizontal className="size-4" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-52">
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Move to category</DropdownMenuLabel>
+              {categories.map((category) => (
+                <DropdownMenuItem
+                  key={category.id}
+                  disabled={category.id === article.categoryId}
+                  onClick={() => onMoveArticle(article, category)}
+                >
+                  {category.name}
+                </DropdownMenuItem>
+              ))}
               <DropdownMenuItem
-                key={category.id}
-                disabled={category.id === article.categoryId}
-                onClick={() => onMoveArticle(article, category)}
+                disabled={article.categoryId === null}
+                onClick={() => onMoveArticle(article, null)}
               >
-                {category.name}
+                Uncategorized
               </DropdownMenuItem>
-            ))}
-            <DropdownMenuItem
-              disabled={article.categoryId === null}
-              onClick={() => onMoveArticle(article, null)}
-            >
-              Uncategorized
-            </DropdownMenuItem>
-          </DropdownMenuGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </WhenWritable>
     </li>
   );
 }

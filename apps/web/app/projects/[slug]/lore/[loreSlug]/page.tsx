@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
-import { useProject } from "@/lib/project-context";
+import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import type { LoreArticle, LoreCategory } from "@loreum/types";
 import { Layers, Plus } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
@@ -44,6 +44,7 @@ const editedFormat = new Intl.DateTimeFormat(undefined, {
 
 export default function LoreArticlePage() {
   const params = useRouteParams<{ slug: string; loreSlug: string }>();
+  const readOnly = useWorldReadOnly();
   const { project } = useProject();
   const router = useRouter();
   const base = `/projects/${params.slug}`;
@@ -314,14 +315,16 @@ export default function LoreArticlePage() {
             icon={Layers}
             count={childArticles.length}
             action={
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setCreatingSubArticle(true)}
-              >
-                <Plus />
-                New sub-article
-              </Button>
+              !readOnly && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setCreatingSubArticle(true)}
+                >
+                  <Plus />
+                  New sub-article
+                </Button>
+              )
             }
           >
             {childArticles.length > 0 ? (
@@ -339,8 +342,9 @@ export default function LoreArticlePage() {
               </ul>
             ) : (
               <p className="text-sm text-muted-foreground">
-                No sub-articles. Break a long topic into sub-articles to keep
-                each page focused.
+                {readOnly
+                  ? "No sub-articles."
+                  : "No sub-articles. Break a long topic into sub-articles to keep each page focused."}
               </p>
             )}
           </WorkspaceSection>

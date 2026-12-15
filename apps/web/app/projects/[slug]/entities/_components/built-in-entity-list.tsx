@@ -11,6 +11,7 @@ import { CreateEntityDialog } from "@/components/dialogs/create-entity-dialog";
 import { EntityFieldSchemaDialog } from "@/components/dialogs/entity-field-schema-dialog";
 import { EditBuiltInTypeDialog } from "@/components/dialogs/edit-built-in-type-dialog";
 import { useBuiltInTypeColor } from "@/lib/built-in-type-colors-context";
+import { useWorldReadOnly } from "@/lib/project-context";
 import { LoadFailure } from "@/components/load-failure";
 import { EntityList, ListHeader } from "@/components/workspace/entity-list";
 
@@ -55,6 +56,7 @@ export function BuiltInEntityList({
   const [typeDialogOpen, setTypeDialogOpen] = useState(false);
   /** The kind the list shows; "" for every entity, NO_KIND for none. */
   const [kindFilter, setKindFilter] = useState("");
+  const readOnly = useWorldReadOnly();
   const iconColor = useBuiltInTypeColor(type);
   const iconStyle = iconColor ? { color: iconColor } : undefined;
   const noun = title.toLowerCase();
@@ -135,15 +137,20 @@ export function BuiltInEntityList({
         count={entities.length}
         icon={<Icon aria-hidden className="size-7" style={iconStyle} />}
         actions={
-          <>
-            <Button variant="outline" onClick={() => setTypeDialogOpen(true)}>
-              Edit type
-            </Button>
-            <Button variant="outline" onClick={() => setSchemaDialogOpen(true)}>
-              Custom fields
-            </Button>
-            {newButton}
-          </>
+          readOnly ? undefined : (
+            <>
+              <Button variant="outline" onClick={() => setTypeDialogOpen(true)}>
+                Edit type
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => setSchemaDialogOpen(true)}
+              >
+                Custom fields
+              </Button>
+              {newButton}
+            </>
+          )
         }
       />
 
@@ -156,8 +163,14 @@ export function BuiltInEntityList({
               style={iconStyle}
             />
             <p className="mb-1 text-lg font-medium">No {noun} yet</p>
-            <p className="mb-6 text-sm text-muted-foreground">{emptyHint}</p>
-            {newButton}
+            {!readOnly && (
+              <>
+                <p className="mb-6 text-sm text-muted-foreground">
+                  {emptyHint}
+                </p>
+                {newButton}
+              </>
+            )}
           </div>
         ) : (
           <>

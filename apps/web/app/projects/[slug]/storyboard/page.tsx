@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouteParams } from "@/lib/use-route-params";
+import { useWorldReadOnly } from "@/lib/project-context";
 import { BookOpen, Milestone, Plus } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 import { formatWords } from "@/lib/storyboard";
@@ -20,6 +21,7 @@ import {
 
 export default function StoryboardPage() {
   const params = useRouteParams<{ slug: string }>();
+  const readOnly = useWorldReadOnly();
   const lists = useStoryboardLists(params.slug);
   const [plotlineDialogOpen, setPlotlineDialogOpen] = useState(false);
   const [workDialogOpen, setWorkDialogOpen] = useState(false);
@@ -58,10 +60,12 @@ export default function StoryboardPage() {
         description={`Works, chapters, and scenes, and the plotlines that run through them. ${formatWords(words)} written so far.`}
         count={lists.works.length + lists.plotlines.length}
         actions={
-          <>
-            {newPlotline}
-            {newWork}
-          </>
+          readOnly ? undefined : (
+            <>
+              {newPlotline}
+              {newWork}
+            </>
+          )
         }
       />
 

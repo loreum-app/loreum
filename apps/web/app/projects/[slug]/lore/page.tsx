@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouteParams } from "@/lib/use-route-params";
+import { useWorldReadOnly } from "@/lib/project-context";
 import type {
   LoreArticle,
   LoreArticleSummary,
@@ -40,6 +41,7 @@ type CategoryDialog =
 
 export default function LorePage() {
   const params = useRouteParams<{ slug: string }>();
+  const readOnly = useWorldReadOnly();
   const base = `/projects/${params.slug}`;
   const [articles, setArticles] = useState<LoreArticleSummary[]>([]);
   const [categories, setCategories] = useState<LoreCategory[]>([]);
@@ -183,16 +185,18 @@ export default function LorePage() {
         description="Articles on the history, beliefs, institutions, and workings of your world."
         count={articles.length}
         actions={
-          <>
-            <Button
-              variant="outline"
-              onClick={() => setCategoryDialog({ mode: "create" })}
-            >
-              <FolderPlus />
-              New category
-            </Button>
-            {newArticleButton}
-          </>
+          readOnly ? undefined : (
+            <>
+              <Button
+                variant="outline"
+                onClick={() => setCategoryDialog({ mode: "create" })}
+              >
+                <FolderPlus />
+                New category
+              </Button>
+              {newArticleButton}
+            </>
+          )
         }
       />
 
@@ -206,11 +210,15 @@ export default function LorePage() {
         <div className="mt-8 flex flex-col items-center justify-center rounded-xl border border-dashed py-16 text-center">
           <ScrollText className="mb-4 size-10 text-muted-foreground" />
           <p className="mb-1 text-lg font-medium">No lore articles yet</p>
-          <p className="mb-6 text-sm text-muted-foreground">
-            Write articles to document your world&apos;s history, beliefs, and
-            institutions.
-          </p>
-          {newArticleButton}
+          {!readOnly && (
+            <>
+              <p className="mb-6 text-sm text-muted-foreground">
+                Write articles to document your world&apos;s history, beliefs,
+                and institutions.
+              </p>
+              {newArticleButton}
+            </>
+          )}
         </div>
       ) : (
         <div className="mt-8 grid gap-10 lg:grid-cols-[13rem_minmax(0,1fr)]">
