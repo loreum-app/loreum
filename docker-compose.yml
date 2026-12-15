@@ -11,7 +11,10 @@ services:
     ports:
       - "127.0.0.1:${DB_PORT}:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # The postgres 18 image keeps its data in /var/lib/postgresql/18/docker
+      # and declares /var/lib/postgresql as its volume; a mount below that
+      # leaves the data in an anonymous volume.
+      - postgres_data:/var/lib/postgresql
     networks:
       - loreum-network
     healthcheck:

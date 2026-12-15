@@ -203,7 +203,62 @@ note and needs a maintenance window.
      Alert emails still queued from the old release carry no key; the new
      API sends them as before, one row per try, without the check that
      stops a second send.
-  5. `prisma migrate deploy` applies these migrations, in this order. Each
+  5. Move Postgres's data into its named volume. Until now Compose mounted
+     the named volume at `/var/lib/postgresql/data`, but the postgres 18
+     image stores its data in `/var/lib/postgresql/18/docker` and declares
+     `/var/lib/postgresql` as its volume, so the database is in an anonymous
+     volume and the named one is empty. Do this on production and on every
+     existing development setup, with the API stopped. Never run
+     `docker compose down` (or `up -V`, or a volume prune) before this step
+     is done: it would orphan the database. From the directory with
+     `docker-compose.yml` and the root `.env`:
+
+     ```sh
+     set -a; . ./.env; set +a
+     PG=loreum-postgres${CONTAINER_SUFFIX}
+     # a. Back up, and note the database's size and a row count.
+     docker exec "$PG" pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB" > before-volume-move.dump
+     docker exec "$PG" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc \
+       "SELECT pg_database_size(current_database()), (SELECT count(*) FROM ledger_entries)"
+     # b. Find the anonymous volume (mounted at /var/lib/postgresql) and the
+     #    named one (mounted at /var/lib/postgresql/data).
+     docker inspect "$PG" --format '{{range .Mounts}}{{.Name}} {{.Destination}}{{"\n"}}{{end}}'
+     OLD=<name shown for /var/lib/postgresql>
+     NEW=<name shown for /var/lib/postgresql/data>
+     # c. Stop the container and copy, keeping ownership and permissions.
+     #    It copies only into an empty named volume, and stops on any
+     #    layout it doesn't expect.
+     docker stop "$PG"
+     docker run --rm -v "$OLD":/from:ro -v "$NEW":/to alpine sh -c '
+       if [ -f /from/18/docker/PG_VERSION ] && [ -z "$(ls -A /to)" ]; then
+         cp -a /from/. /to/ && echo copied
+       elif [ -f /to/18/docker/PG_VERSION ] && [ ! -f /from/18/docker/PG_VERSION ]; then
+         echo "already in the named volume, nothing to copy"
+       else
+         echo "unexpected layout: nothing copied"; exit 1
+       fi'
+     ```
+
+     On Linux, which production runs, the database is in the anonymous
+     volume and step c copies it. Docker Desktop resolves the nested mount
+     differently and has kept development databases in the named volume
+     already, at `18/docker`; there step c copies nothing.
+
+     With this release's `docker-compose.yml` in place, run
+     `docker compose up -d`. It recreates Postgres with the named volume at
+     `/var/lib/postgresql`, and Redis and OpenSearch with their ports
+     published on `127.0.0.1` only. Run the size and count query from step a
+     again: both figures must match. Keep the old volume until they do, and
+     restore from `before-volume-move.dump` if they don't; once they match,
+     `docker volume rm "$OLD"` frees it. Confirm with `docker ps` that
+     `loreum-opensearch` is healthy. Its health check now uses HTTPS and
+     the admin login while the security plugin is on. A server that never set
+     `OPENSEARCH_ADMIN_PASSWORD` must add it to the root `.env` first (see
+     "Root (Docker Compose)") and run
+     `docker compose up -d --no-deps loreum-opensearch`; until then
+     OpenSearch restarts in a loop. Production already has it set.
+
+  6. `prisma migrate deploy` applies these migrations, in this order. Each
      join-table migration checks for rows that join two worlds before it
      changes anything and stops with an error naming the check below if
      there are any; the rest of each runs in one transaction. If one
@@ -236,15 +291,6 @@ note and needs a maintenance window.
        `DROP INDEX CONCURRENTLY "ledger_entries_createdAt_idx";`, then
        `prisma migrate resolve --rolled-back 20261218000400_ledger_created_at_index`,
        and migrate again.
-  6. While the API is stopped, run `docker compose up -d`, which recreates
-     Postgres, Redis, and OpenSearch to publish their ports on `127.0.0.1`
-     only, and confirm with `docker ps` that `loreum-opensearch` is
-     healthy. Its health check now uses HTTPS and the
-     admin login while the security plugin is on. A server that never set
-     `OPENSEARCH_ADMIN_PASSWORD` must add it to the root `.env` first (see
-     "Root (Docker Compose)") and run
-     `docker compose up -d --no-deps loreum-opensearch`; until then
-     OpenSearch restarts in a loop. Production already has it set.
   7. Run the SMTP login check from "Email" below, then start both apps.
 
   **Email.** In the Cloudflare dashboard, onboard the sending domain under
