@@ -74,8 +74,8 @@ export function signInErrorMessage(
       return `${name} hasn't verified your email address. Verify it in ${name} and try again, or continue another way. If you already have a Loreum account, sign in the way you did before and link ${name} from your account page.`;
     case "method_removed":
       return `This ${name} account was removed from its Loreum account. Sign in another way, then link it again from your account page.`;
-    case "provider_already_linked":
-      return `Your Loreum account is linked to a different ${name} account. Continue with that one, or another way.`;
+    case "email_in_use":
+      return `A Loreum account already uses this email address. Sign in the way you usually do, then link ${name} from your account page.`;
     default:
       return `Signing in with ${name} didn't finish. Try again.`;
   }

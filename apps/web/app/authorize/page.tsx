@@ -290,7 +290,7 @@ function AuthorizeInner() {
         </div>
 
         <p className="border-t pt-5 text-xs text-muted-foreground">
-          Signed in as {user.email}
+          Signed in as {user.email ?? user.username}
         </p>
       </div>
     </AuthShell>

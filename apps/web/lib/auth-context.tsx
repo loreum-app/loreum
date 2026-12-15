@@ -15,7 +15,8 @@ import { forgetProjectThemes } from "./themes/runtime";
 
 interface AuthUser {
   id: string;
-  email: string;
+  /** Null when another account proved the address this one signed up with. */
+  email: string | null;
   username: string;
   displayName: string | null;
   avatarUrl: string | null;

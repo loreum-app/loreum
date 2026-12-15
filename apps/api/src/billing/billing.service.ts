@@ -11,6 +11,7 @@ import {
 } from "@nestjs/common";
 import Stripe from "stripe";
 import type { Tx } from "../audit/record-snapshot";
+import { isReleasedEmail } from "../auth/released-email";
 import { AppConfig, StripeSettings } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
 import { EntitlementsService, PLAN_LIMITS } from "./entitlements.service";
@@ -448,7 +449,7 @@ export class BillingService {
       const customer = await this.call("set up your billing account", () =>
         stripe.customers.create(
           {
-            email: user.email,
+            ...(!isReleasedEmail(user.email) && { email: user.email }),
             ...(user.name && { name: user.name }),
             metadata: { userId },
           },

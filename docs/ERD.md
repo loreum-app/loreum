@@ -55,20 +55,23 @@ _\* = Planned model (not yet in schema)_
 
 The person using Loreum. One user owns many projects.
 
-| Field          | Type          | Notes                              |
-| -------------- | ------------- | ---------------------------------- |
-| `id`           | String (cuid) | PK                                 |
-| `email`        | String        | Unique                             |
-| `name`         | String?       | Display name                       |
-| `username`     | String        | Unique, used in URLs               |
-| `avatarUrl`    | String?       | Profile image                      |
-| `roles`        | Role[]        | `[USER]` default, supports `ADMIN` |
-| `lastActiveAt` | DateTime?     | Tracks engagement                  |
-| `createdAt`    | DateTime      |                                    |
-| `updatedAt`    | DateTime      |                                    |
+| Field           | Type          | Notes                              |
+| --------------- | ------------- | ---------------------------------- |
+| `id`            | String (cuid) | PK                                 |
+| `email`         | String        | Unique                             |
+| `emailVerified` | Boolean       | Google verified the address        |
+| `name`          | String?       | Display name                       |
+| `username`      | String        | Unique, used in URLs               |
+| `avatarUrl`     | String?       | Profile image                      |
+| `roles`         | Role[]        | `[USER]` default, supports `ADMIN` |
+| `lastActiveAt`  | DateTime?     | Tracks engagement                  |
+| `createdAt`     | DateTime      |                                    |
+| `updatedAt`     | DateTime      |                                    |
 
 **Relations:** Account[], Session[], UserProfile?, UserPreferences?, Project[]
 **Indexes:** `email`, `lastActiveAt`
+
+**Design rationale:** A provider sign-in never joins an existing account by email; providers are linked only while signed in. Only Google's verification proves an address (Discord's `verified` flag has been abused to claim addresses), so `emailVerified` is set when Google verified the address at sign-up or when the user links a Google account with it. An account without it can lose its address: a Google sign-in that verifies the address gets a new account with it, and the old account's `email` becomes `<id>@released.invalid` (`released-email.ts`). Keeping `email` required and moving the old account to a reserved, undeliverable address avoids making every reader of `email` handle null; the API returns null for it on `/auth/me`, and mail and Stripe skip it.
 
 ---
 
@@ -85,14 +88,14 @@ OAuth provider link. One user can have multiple providers (Google, Discord, GitH
 | `createdAt`         | DateTime      |                          |
 | `updatedAt`         | DateTime      |                          |
 
-**Unique:** `[provider, providerAccountId]`
+**Unique:** `[provider, providerAccountId]`, `[userId, provider]` (one account per provider for each user, so two link flows at once cannot attach two)
 **Indexes:** `userId`
 
 ---
 
 ### RemovedSignInMethod `removed_sign_in_methods` - Built
 
-A provider account its user removed as a sign-in method. It no longer signs in by matching its email; linking it while signed in deletes the row.
+A provider account its user removed as a sign-in method. It no longer signs in or creates an account; linking it while signed in deletes the row.
 
 | Field               | Type          | Notes                      |
 | ------------------- | ------------- | -------------------------- |
@@ -126,7 +129,7 @@ JWT session with rotating refresh tokens. Token family enables refresh token reu
 
 **Indexes:** `userId`, `tokenFamily`, `expiresAt`
 
-**Design rationale:** Each rotation issues a newer token. A token older than `lastTokenIat` works only for 60 seconds after that rotation, for requests already in flight; after that, presenting it ends the session, so a copied cookie stops working once either holder rotates and its use signs both out. `tokenFamily` is still written to tokens but no longer checked.
+**Design rationale:** Every sign-in creates its own session, so two browsers never share one and one's rotation never ends the other's. Each rotation issues a newer token, and the rotation is a compare-and-swap on `lastTokenIat`: of parallel requests that find the token aged, only the one that moves it forward sends a new cookie. For 60 seconds after a rotation, a token older than `lastTokenIat` is answered with the session's newest token (re-signed with the same issued-at), which covers requests in flight during the rotation and a browser whose rotation response was lost. After that, presenting it ends the session, so a copied cookie stops working once either holder rotates and its use signs both out. `tokenFamily` is still written to tokens but no longer checked.
 
 ---
 

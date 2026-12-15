@@ -43,17 +43,17 @@ export type OAuthLoginResult =
 
 /**
  * Why a provider sign-in that matches no linked account was refused. An
- * email is trusted to identify a person only when the provider has verified
- * it, so an unverified one neither joins an existing account nor claims the
- * address for a new one.
+ * unverified email neither identifies an existing account nor claims the
+ * address for a new one, and a verified one never joins an existing
+ * account: linking happens only while signed in.
  */
 export type OAuthSignInRefusal =
   | "email_missing"
   | "email_unverified"
   /** The user removed this provider account; only linking brings it back. */
   | "method_removed"
-  /** The matching account already has a different account at this provider. */
-  | "provider_already_linked";
+  /** An account already holds this email; sign in to it and link instead. */
+  | "email_in_use";
 
 export type OAuthLinkResult =
   | { kind: "linked" }

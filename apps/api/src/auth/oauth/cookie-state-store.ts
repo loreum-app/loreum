@@ -30,6 +30,8 @@ interface StatePayload {
   nonce: string;
   provider: OAuthProvider;
   linkUserId: string | null;
+  /** When the flow started, in milliseconds since the epoch. */
+  issuedAt: number;
 }
 
 const STATE_TTL_MS = 10 * 60 * 1000;
@@ -44,7 +46,9 @@ export function oauthStateCookieName(provider: OAuthProvider): string {
  * the browser that started the flow, which stops login CSRF and, for links,
  * stops another person's provider account from being attached to the
  * signed-in user. The cookie also records whether the flow links an account
- * and for which user, so the callback cannot be replayed as the other kind.
+ * and for which user, so the callback cannot be replayed as the other kind,
+ * and when the flow started: the cookie's Max-Age is only a request to the
+ * browser, so the 10-minute limit is also checked here.
  */
 export class CookieStateStore implements StateStore {
   constructor(
@@ -65,6 +69,7 @@ export class CookieStateStore implements StateStore {
       nonce: crypto.randomBytes(32).toString("base64url"),
       provider: this.provider,
       linkUserId: (req as OAuthFlowRequest).oauthLinkUserId ?? null,
+      issuedAt: Date.now(),
     };
     const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
     req.res!.cookie(
@@ -91,6 +96,7 @@ export class CookieStateStore implements StateStore {
     if (
       !payload ||
       payload.provider !== this.provider ||
+      !isFresh(payload.issuedAt) ||
       typeof providedState !== "string" ||
       !safeEqual(payload.nonce, providedState)
     ) {
@@ -129,7 +135,9 @@ export class CookieStateStore implements StateStore {
         "provider" in value &&
         typeof value.provider === "string" &&
         "linkUserId" in value &&
-        (value.linkUserId === null || typeof value.linkUserId === "string")
+        (value.linkUserId === null || typeof value.linkUserId === "string") &&
+        "issuedAt" in value &&
+        typeof value.issuedAt === "number"
       ) {
         return value as StatePayload;
       }
@@ -138,6 +146,12 @@ export class CookieStateStore implements StateStore {
     }
     return null;
   }
+}
+
+/** Whether a flow that started at `issuedAt` is still within its lifetime. */
+function isFresh(issuedAt: number): boolean {
+  const age = Date.now() - issuedAt;
+  return age >= 0 && age <= STATE_TTL_MS;
 }
 
 function safeEqual(a: string, b: string): boolean {

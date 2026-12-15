@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import type {
   OAuthProvider,
@@ -68,8 +69,10 @@ function linkResultMessage(
 
 /**
  * The provider accounts the user can sign in with: link another, or remove
- * one while at least one other remains. Removing one signs out the user's
- * other sessions; `onRemoved` lets the page refresh its list of them.
+ * one while another remains whose provider is turned on. Removing one signs
+ * out the user's other sessions; `onRemoved` lets the page refresh its list
+ * of them. API keys and AI connections are per world and are not tied to a
+ * sign-in method, so removing one leaves them working.
  */
 export function SignInMethodsPanel({ onRemoved }: { onRemoved?: () => void }) {
   const searchParams = useSearchParams();
@@ -120,7 +123,19 @@ export function SignInMethodsPanel({ onRemoved }: { onRemoved?: () => void }) {
   const linkedProviders = new Set(methods?.map((method) => method.provider));
   const linkable: OAuthProvider[] =
     providers?.filter((provider) => !linkedProviders.has(provider)) ?? [];
-  const onlyOne = methods?.length === 1;
+  const enabled = new Set(providers ?? []);
+  // Mirrors the API: another method must remain that can still sign in.
+  const removable = (method: SignInMethod) =>
+    providers !== null &&
+    (methods ?? []).some(
+      (other) => other.id !== method.id && enabled.has(other.provider),
+    );
+  const onlyWorkingMethod =
+    providers !== null &&
+    (methods ?? []).some(
+      (method) => enabled.has(method.provider) && !removable(method),
+    );
+  const anyRemovable = (methods ?? []).some(removable);
 
   return (
     <SignalPanel label="Sign-in methods">
@@ -165,6 +180,9 @@ export function SignInMethodsPanel({ onRemoved }: { onRemoved?: () => void }) {
                   </span>
                   <span className="block text-xs text-muted-foreground">
                     Linked {formatLinkedDate(method.linkedAt)}
+                    {providers !== null &&
+                      !enabled.has(method.provider) &&
+                      ` · ${PROVIDER_NAMES[method.provider]} sign-in is turned off`}
                   </span>
                 </span>
               </span>
@@ -172,7 +190,7 @@ export function SignInMethodsPanel({ onRemoved }: { onRemoved?: () => void }) {
                 variant="ghost"
                 size="sm"
                 aria-label={`Remove ${PROVIDER_NAMES[method.provider]}`}
-                disabled={onlyOne || removing !== null}
+                disabled={!removable(method) || removing !== null}
                 onClick={() => remove(method)}
               >
                 {removing === method.id ? "Removing..." : "Remove"}
@@ -199,10 +217,24 @@ export function SignInMethodsPanel({ onRemoved }: { onRemoved?: () => void }) {
           ))}
         </ul>
       )}
-      {onlyOne && (
+      {onlyWorkingMethod && (
         <p className="border-t px-6 py-4 text-xs leading-relaxed text-muted-foreground">
           This is your only way to sign in, so it can&apos;t be removed. Link
           another first.
+        </p>
+      )}
+      {anyRemovable && (
+        <p className="border-t px-6 py-4 text-xs leading-relaxed text-muted-foreground">
+          When you remove a method, Loreum stops signing you in with it and
+          signs out your other devices. API keys and AI connections keep
+          working; you can revoke them in{" "}
+          <Link
+            href="/projects"
+            className="underline underline-offset-4 hover:text-foreground"
+          >
+            each world&apos;s settings
+          </Link>
+          .
         </p>
       )}
     </SignalPanel>

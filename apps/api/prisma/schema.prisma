@@ -22,6 +22,11 @@ enum Role {
 model User {
   id        String  @id @default(cuid())
   email     String  @unique
+  /// Google verified the address when this account was created with it or
+  /// linked a Google account with it. Other providers' verification is not
+  /// trusted, so an account without this can be moved off its address when
+  /// someone signs up with Google and proves it (AuthService).
+  emailVerified Boolean @default(false)
   name      String?
   username  String  @unique
   avatarUrl String?
@@ -76,6 +81,8 @@ model Account {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([provider, providerAccountId])
+  /// One account per provider for each user.
+  @@unique([userId, provider])
   @@index([userId])
   @@map("accounts")
 }

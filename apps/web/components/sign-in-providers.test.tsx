@@ -55,4 +55,20 @@ describe("SignInOptions", () => {
       "Discord hasn't verified your email address. Verify it in Discord and try again, or continue another way. If you already have a Loreum account, sign in the way you did before and link Discord from your account page.",
     );
   });
+
+  it("explains a sign-in refused because another account uses the email", async () => {
+    mockedApi.mockResolvedValue({ providers: ["google", "discord"] });
+
+    render(
+      <SignInOptions
+        returnTo={null}
+        error="email_in_use"
+        errorProvider="discord"
+      />,
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "A Loreum account already uses this email address. Sign in the way you usually do, then link Discord from your account page.",
+    );
+  });
 });

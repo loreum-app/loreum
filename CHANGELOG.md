@@ -23,6 +23,9 @@
 
 - A copied session cookie stops working soon after your browser replaces it, and using it ends that session.
 - A sign-in method you removed can no longer be used to sign in.
+- Signing in with a new provider no longer joins an existing account with the same email; link it from your account page instead.
+- Signing in with Google gives you your email address even if someone claimed it through another provider first.
+- Each browser you sign in from gets its own session, so one can no longer sign another out.
 - Another site can no longer sign you in to someone else's account through Google sign-in.
 
 ### Operations
