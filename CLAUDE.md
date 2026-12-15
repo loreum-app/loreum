@@ -14,7 +14,7 @@ The monorepo holds `apps/api` (NestJS, Prisma on Postgres, BullMQ on Redis, imag
 - **Background work:** the `queue/` module. A service emits an event, a listener in `queue/listeners/` adds a BullMQ job, and a processor in `queue/processors/` runs it. New asynchronous work becomes a job there.
 - **Email:** all outgoing mail goes through the `send-email` job in `queue/processors/notification.processor.ts`, which the `email.send` event starts.
 - **Rate limits:** the throttler set up in `app.module.ts` and `common/guards/app-throttler.guard.ts`, with its tiers, Redis counters, and client identity in `throttle/`.
-- **Metrics and operator alerts:** `observability/`.
+- **Metrics and operator alerts:** `observability/`, including the admin dashboard's usage figures in `admin-metrics.service.ts`.
 - **Images:** `images/` stores files in R2 through `image-storage.ts`, makes size variants, manages galleries, and checks read access in `image-read.guard.ts`.
 - **Links between records:** `references/` indexes `[[links]]` and rewrites them on rename.
 - **Search:** `search/`, kept current by the search-index queue job.

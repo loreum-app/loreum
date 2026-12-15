@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Admin
+
+- Admins have a dashboard of sign-ups and usage.
+
 ### Reliability
 
 - The database keeps every link between records, such as tags, scene casts, and gallery images, inside one world.

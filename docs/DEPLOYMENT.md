@@ -227,6 +227,12 @@ note and needs a maintenance window.
        and `attempts` (1 for existing rows) to `outbound_emails`.
      - `20261218000300_outbound_email_key_index` builds the unique index on
        `idempotencyKey` with `CREATE INDEX CONCURRENTLY`.
+     - `20261218000400_ledger_created_at_index` builds an index on
+       `ledger_entries("createdAt")` with `CREATE INDEX CONCURRENTLY`, for
+       the admin dashboard. If the build fails, run
+       `DROP INDEX CONCURRENTLY "ledger_entries_createdAt_idx";`, then
+       `prisma migrate resolve --rolled-back 20261218000400_ledger_created_at_index`,
+       and migrate again.
   6. While the API is stopped, run `docker compose up -d`, which recreates
      Postgres, Redis, and OpenSearch to publish their ports on `127.0.0.1`
      only, and confirm with `docker ps` that `loreum-opensearch` is

@@ -1268,6 +1268,8 @@ model LedgerEntry {
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@index([projectId, createdAt])
+  /// Activity across every world in a time window (the admin dashboard).
+  @@index([createdAt])
   @@index([projectId, targetModel, targetId])
   @@index([projectId, xactId])
   @@index([undoneByEntryId])
