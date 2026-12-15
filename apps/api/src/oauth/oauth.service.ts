@@ -246,7 +246,7 @@ export class OAuthService {
         "The selected project does not match the requested resource",
       );
     }
-    // Throws 403/404 if the user does not own it — the consent page must not
+    // Throws 404 if the user does not own it — the consent page must not
     // be able to grant a project the signed-in user cannot access.
     const project = await this.projectsService.findBySlug(projectSlug, userId);
     await this.entitlements.assertFeature(userId, "mcp");

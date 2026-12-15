@@ -289,7 +289,7 @@ describe("Projects (integration)", () => {
         .expect(404);
     });
 
-    it("returns 403 for another user's project", async () => {
+    it("answers another user's project with the same 404 as a missing one", async () => {
       await request(app.getHttpServer())
         .post("/v1/projects")
         .set("Cookie", authCookie)
@@ -300,11 +300,18 @@ describe("Projects (integration)", () => {
         email: "intruder@example.com",
       });
 
-      await request(app.getHttpServer())
+      const theirs = await request(app.getHttpServer())
         .get("/v1/projects/private")
         .set("Cookie", other.cookie)
         .set("x-csrf-token", other.csrfToken)
-        .expect(403);
+        .expect(404);
+      const missing = await request(app.getHttpServer())
+        .get("/v1/projects/no-such-world")
+        .set("Cookie", other.cookie)
+        .set("x-csrf-token", other.csrfToken)
+        .expect(404);
+
+      expect(theirs.body).toEqual(missing.body);
     });
   });
 
@@ -379,7 +386,7 @@ describe("Projects (integration)", () => {
         .get("/v1/projects/private/summary")
         .set("Cookie", other.cookie)
         .set("x-csrf-token", other.csrfToken)
-        .expect(403);
+        .expect(404);
     });
   });
 

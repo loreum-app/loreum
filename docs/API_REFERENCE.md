@@ -233,7 +233,7 @@ Project responses include `usePronouns`, which is false by default. While it is 
 
 #### `DELETE /projects/:slug` - Built
 
-Delete a project and all nested resources.
+Delete a project and all nested resources. Deletion cannot be undone, so it needs the owner's signed-in session; an API key gets 403.
 
 **Response:** 204 No Content
 
@@ -458,7 +458,7 @@ An SVG is stored and served as a PNG picture 2048 pixels on its longer side, so 
 
 **Response:** 201, `{ id, url, width, height, contentType, byteSize }`. Markdown refers to the image as `![caption](image:<id>)`.
 
-**Errors:** 400 no file, 413 over 8 MB, 415 not an accepted image, 403 not the project's owner.
+**Errors:** 400 no file, 413 over 8 MB, 415 not an accepted image, 404 no such project, or not the project's owner.
 
 #### Image storage quota
 
@@ -828,15 +828,15 @@ In a standard calendar, event dates keep their day of the month, clamped to the 
 
 #### `POST /projects/:projectSlug/lore` - Built
 
-| Field             | Type     | Required | Notes                          |
-| ----------------- | -------- | -------- | ------------------------------ |
-| `title`           | string   | yes      | Min 1 char                     |
-| `content`         | string   | yes      | Markdown. Min 1 char           |
-| `category`        | string   | no       | Grouping label                 |
-| `entitySlugs`     | string[] | no       | Link entities to this article  |
-| `tags`            | string[] | no       | Tag names; as for entities     |
-| `timelineEventId` | string   | no       | The event the article is about |
-| `eraSlug`         | string   | no       | The era the article is about   |
+| Field             | Type     | Required | Notes                                                                                                             |
+| ----------------- | -------- | -------- | ----------------------------------------------------------------------------------------------------------------- |
+| `title`           | string   | yes      | Min 1 char                                                                                                        |
+| `content`         | string   | yes      | Markdown, 1 to 100,000 chars. A body stored before the limit stays readable and can be saved again once shortened |
+| `category`        | string   | no       | Grouping label                                                                                                    |
+| `entitySlugs`     | string[] | no       | Link entities to this article                                                                                     |
+| `tags`            | string[] | no       | Tag names; as for entities                                                                                        |
+| `timelineEventId` | string   | no       | The event the article is about                                                                                    |
+| `eraSlug`         | string   | no       | The era the article is about                                                                                      |
 
 An article about an event or era is listed with it: timeline events and eras (workspace and public wiki) carry `loreArticles` as `{ id, title, slug }`, and the article carries `timelineEvent` (`{ id, name, date }`) and `era` (`{ id, name, slug }`). An event or era from another world is refused with 400. Deleting the event or era clears the anchor, and undoing the delete restores it.
 
@@ -1010,19 +1010,20 @@ The same fields, all optional, with the same limits. `notes: null` clears the no
 
 ##### `POST /projects/:projectSlug/storyboard/scenes` - Built
 
-| Field               | Type     | Required | Notes                           |
-| ------------------- | -------- | -------- | ------------------------------- |
-| `chapterId`         | string   | yes      |                                 |
-| `sequenceNumber`    | number   | yes      | Order within chapter            |
-| `title`             | string   | no       |                                 |
-| `description`       | string   | no       | What happens                    |
-| `plotlineSlug`      | string   | no       | Which arc this scene belongs to |
-| `povCharacterSlug`  | string   | no       | POV character                   |
-| `locationSlug`      | string   | no       | Where it takes place            |
-| `timelineEventId`   | string   | no       | When it happens                 |
-| `locationSlugs`     | string[] | no       | Every location, main first      |
-| `plotlineSlugs`     | string[] | no       | Every plotline, main first      |
-| `povCharacterSlugs` | string[] | no       | Every POV character             |
+| Field               | Type     | Required | Notes                                      |
+| ------------------- | -------- | -------- | ------------------------------------------ |
+| `chapterId`         | string   | yes      |                                            |
+| `sequenceNumber`    | number   | yes      | Order within chapter                       |
+| `title`             | string   | no       |                                            |
+| `description`       | string   | no       | What happens                               |
+| `content`           | string   | no       | Manuscript Markdown, at most 100,000 chars |
+| `plotlineSlug`      | string   | no       | Which arc this scene belongs to            |
+| `povCharacterSlug`  | string   | no       | POV character                              |
+| `locationSlug`      | string   | no       | Where it takes place                       |
+| `timelineEventId`   | string   | no       | When it happens                            |
+| `locationSlugs`     | string[] | no       | Every location, main first                 |
+| `plotlineSlugs`     | string[] | no       | Every plotline, main first                 |
+| `povCharacterSlugs` | string[] | no       | Every POV character                        |
 
 A scene can take place in several locations, advance several plotlines, and have several POV characters. The list fields set them all in order, and the first location and plotline are the main ones, which `location`, `plotline`, `locationSlug`, and `plotlineSlug` keep meaning. Reads add `locations` and `plotlines`, main first. On update a list replaces the whole set and `[]` clears it; the single field sets only the main one and keeps the others (a record that becomes the main one leaves the others). Sending a list with its single field, or a list that names a record twice, is a 400. MCP `create_scene` and `update_scene` take the same fields. The public wiki work page lists every location and plotline, and a location's page lists every scene set there.
 

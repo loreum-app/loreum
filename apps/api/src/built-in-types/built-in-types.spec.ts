@@ -142,11 +142,11 @@ describe("Built-in type colors (integration)", () => {
       .set("Cookie", other.cookie)
       .set("x-csrf-token", other.csrfToken)
       .send({ color: "#ef4444" })
-      .expect(403);
+      .expect(404);
     await request(app.getHttpServer())
       .get(`/v1/projects/${projectSlug}/built-in-types`)
       .set("Cookie", other.cookie)
-      .expect(403);
+      .expect(404);
     expect((await listColors())[0]).toEqual({
       entityType: "CHARACTER",
       color: null,

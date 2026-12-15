@@ -320,7 +320,7 @@ describe("Image uploads and entity galleries (integration)", () => {
     });
 
     it("refuses an upload to someone else's project", async () => {
-      await upload(PNG, { as: stranger }).expect(403);
+      await upload(PNG, { as: stranger }).expect(404);
       expect(await prisma.image.count()).toBe(0);
       expect(storage.objects.size).toBe(0);
     });
@@ -675,7 +675,7 @@ describe("Image uploads and entity galleries (integration)", () => {
         `/entities/${slug}/images`,
         { imageId: id },
         stranger,
-      ).expect(403);
+      ).expect(404);
       expect(await prisma.entityImage.count()).toBe(0);
     });
 

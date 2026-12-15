@@ -242,16 +242,19 @@ export class ProjectsService {
     return project.slug;
   }
 
+  /**
+   * The project with this slug if userId owns it. Another account's project
+   * gets the same 404 as a slug that does not exist, so a private world's
+   * slug reveals nothing.
+   */
   async findBySlug(slug: string, userId: string) {
     const project = await this.prisma.project.findUnique({
       where: { slug },
     });
 
-    if (!project) {
-      throw new NotFoundException(`Project not found`);
+    if (!project || project.ownerId !== userId) {
+      throw new NotFoundException("Project not found");
     }
-
-    this.assertOwner(project.ownerId, userId);
     return project;
   }
 
@@ -526,12 +529,6 @@ export class ProjectsService {
         url: updated.creditUrl,
       };
     });
-  }
-
-  private assertOwner(ownerId: string, userId: string) {
-    if (ownerId !== userId) {
-      throw new ForbiddenException("You do not own this project");
-    }
   }
 }
 

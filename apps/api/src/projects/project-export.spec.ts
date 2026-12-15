@@ -1489,7 +1489,7 @@ describe("Project export (integration)", () => {
         .post("/v1/projects/yavin-world/export/image-links")
         .send({ imageIds: [imageId] })
         .expect(401);
-      await renew("yavin-world", [imageId], stranger).expect(403);
+      await renew("yavin-world", [imageId], stranger).expect(404);
     });
   });
 
@@ -1499,7 +1499,7 @@ describe("Project export (integration)", () => {
     await request(app.getHttpServer())
       .get("/v1/projects/yavin-world/export")
       .set("Cookie", stranger.cookie)
-      .expect(403);
+      .expect(404);
   });
 
   it("requires authentication", async () => {

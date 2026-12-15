@@ -546,9 +546,9 @@ describe("Galaxy payload (integration)", () => {
       email: "stranger@example.com",
     });
 
-    const res = await call("get", "/galaxy", undefined, stranger).expect(403);
+    const res = await call("get", "/galaxy", undefined, stranger).expect(404);
 
-    expect(res.body.message).toBe("You do not own this project");
+    expect(res.body.message).toBe("Project not found");
   });
 });
 
