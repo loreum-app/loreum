@@ -12,6 +12,7 @@ import request from "supertest";
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
 import Stripe from "stripe";
+import { AbuseMonitor } from "../observability/abuse-monitor";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   cleanDatabase,
@@ -45,6 +46,7 @@ interface FakeSubscription {
   cancelAtPeriodEnd?: boolean;
   userId?: string;
   pendingUpdate?: boolean;
+  latestInvoice?: string;
 }
 
 /** A subscription as Stripe's API returns it, with the fields Loreum reads. */
@@ -65,6 +67,7 @@ function stripeSubscription(fake: FakeSubscription): Stripe.Subscription {
     cancel_at: null,
     metadata: fake.userId ? { userId: fake.userId } : {},
     pending_update: fake.pendingUpdate ? { expires_at: PERIOD_END } : null,
+    latest_invoice: fake.latestInvoice ?? null,
     items: {
       object: "list",
       data: [
@@ -124,6 +127,10 @@ describe("Stripe billing (integration)", () => {
     vi.spyOn(stripe.checkout.sessions, "create").mockResolvedValue({
       url: "https://checkout.stripe.com/c/pay/cs_test_1",
     } as Stripe.Response<Stripe.Checkout.Session>);
+    openCheckouts([]);
+    vi.spyOn(stripe.checkout.sessions, "expire").mockResolvedValue(
+      {} as Stripe.Response<Stripe.Checkout.Session>,
+    );
     vi.spyOn(stripe.billingPortal.sessions, "create").mockResolvedValue({
       url: "https://billing.stripe.com/p/session/test_1",
     } as Stripe.Response<Stripe.BillingPortal.Session>);
@@ -139,6 +146,15 @@ describe("Stripe billing (integration)", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
+
+  /** The customer's open Checkout sessions, as Stripe lists them. */
+  function openCheckouts(ids: string[]) {
+    return vi.spyOn(stripe.checkout.sessions, "list").mockResolvedValue({
+      object: "list",
+      data: ids.map((id) => ({ id, object: "checkout.session" })),
+      has_more: false,
+    } as unknown as Stripe.Response<Stripe.ApiList<Stripe.Checkout.Session>>);
+  }
 
   function post(path: string, body: object = {}) {
     return request(app.getHttpServer())
@@ -239,6 +255,44 @@ describe("Stripe billing (integration)", () => {
         subscription_data: { metadata: { userId } },
         success_url: "http://localhost:3020/account?checkout=success#plan",
         cancel_url: "http://localhost:3020/pricing",
+      });
+    });
+
+    it("expires the customer's other open checkouts before opening a new one", async () => {
+      await post("/checkout", { interval: "month" }).expect(201);
+      const list = openCheckouts(["cs_earlier_tab"]);
+
+      await post("/checkout", { interval: "month" }).expect(201);
+
+      expect(list).toHaveBeenLastCalledWith({
+        customer: "cus_writer",
+        status: "open",
+        limit: 100,
+      });
+      expect(stripe.checkout.sessions.expire).toHaveBeenCalledExactlyOnceWith(
+        "cs_earlier_tab",
+      );
+      const [expired] = vi.mocked(stripe.checkout.sessions.expire).mock
+        .invocationCallOrder;
+      const [, created] = vi.mocked(stripe.checkout.sessions.create).mock
+        .invocationCallOrder;
+      expect(expired).toBeLessThan(created!);
+    });
+
+    it("opens the new checkout when an earlier one was completed before it could be expired", async () => {
+      openCheckouts(["cs_just_paid"]);
+      vi.mocked(stripe.checkout.sessions.expire).mockRejectedValue(
+        new Stripe.errors.StripeInvalidRequestError({
+          type: "invalid_request_error",
+          message:
+            "Only Checkout Sessions with a status in [open] can be expired.",
+        }),
+      );
+
+      const res = await post("/checkout", { interval: "month" }).expect(201);
+
+      expect(res.body).toEqual({
+        url: "https://checkout.stripe.com/c/pay/cs_test_1",
       });
     });
 
@@ -472,6 +526,195 @@ describe("Stripe billing (integration)", () => {
         plan: "PRO",
         status: "ACTIVE",
       });
+    });
+
+    describe("a second live subscription", () => {
+      function stripeRefunds() {
+        return vi.spyOn(stripe.refunds, "create").mockResolvedValue({
+          id: "re_1",
+        } as Stripe.Response<Stripe.Refund>);
+      }
+
+      function stripeCancels() {
+        return vi
+          .spyOn(stripe.subscriptions, "cancel")
+          .mockImplementation((async (id: string) => {
+            const fake = stripeSide.get(id)!;
+            fake.status = "canceled";
+            return stripeSubscription(fake);
+          }) as unknown as typeof stripe.subscriptions.cancel);
+      }
+
+      /** A second checkout's subscription, paid with pi_second. */
+      function secondCheckoutCompletes(eventId?: string) {
+        stripeSide.set("sub_2", {
+          id: "sub_2",
+          customer: "cus_writer",
+          status: "active",
+          price: "price_pro_year",
+          userId,
+          latestInvoice: "in_second",
+        });
+        return deliver({
+          id: eventId,
+          type: "checkout.session.completed",
+          object: {
+            id: "cs_test_2",
+            object: "checkout.session",
+            mode: "subscription",
+            subscription: "sub_2",
+            client_reference_id: userId,
+          },
+        });
+      }
+
+      beforeEach(() => {
+        vi.spyOn(stripe.invoicePayments, "list").mockResolvedValue({
+          object: "list",
+          data: [
+            {
+              id: "inpay_second",
+              object: "invoice_payment",
+              payment: { type: "payment_intent", payment_intent: "pi_second" },
+            },
+          ],
+          has_more: false,
+        } as unknown as Stripe.Response<Stripe.ApiList<Stripe.InvoicePayment>>);
+      });
+
+      it("is refunded and canceled while the account keeps its first", async () => {
+        await completeCheckout("sub_1");
+        const refund = stripeRefunds();
+        const cancel = stripeCancels();
+
+        await secondCheckoutCompletes().expect(200);
+
+        expect(stripe.invoicePayments.list).toHaveBeenCalledExactlyOnceWith({
+          invoice: "in_second",
+          status: "paid",
+          limit: 100,
+        });
+        expect(refund).toHaveBeenCalledExactlyOnceWith(
+          {
+            payment_intent: "pi_second",
+            reason: "duplicate",
+            metadata: { duplicateSubscription: "sub_2" },
+          },
+          { idempotencyKey: "loreum-duplicate-refund-pi_second" },
+        );
+        expect(cancel).toHaveBeenCalledExactlyOnceWith("sub_2", {
+          prorate: false,
+        });
+        expect(
+          await prisma.subscription.findUniqueOrThrow({ where: { userId } }),
+        ).toMatchObject({
+          externalSubscriptionId: "sub_1",
+          plan: "PRO",
+          status: "ACTIVE",
+          billingInterval: "month",
+        });
+      });
+
+      it("is not refunded again by later events about it", async () => {
+        await completeCheckout("sub_1");
+        const refund = stripeRefunds();
+        const cancel = stripeCancels();
+        await secondCheckoutCompletes().expect(200);
+
+        await subscriptionEvent(
+          "customer.subscription.updated",
+          "sub_2",
+        ).expect(200);
+        await subscriptionEvent(
+          "customer.subscription.deleted",
+          "sub_2",
+        ).expect(200);
+
+        expect([refund.mock.calls.length, cancel.mock.calls.length]).toEqual([
+          1, 1,
+        ]);
+        expect(
+          await prisma.subscription.findUniqueOrThrow({ where: { userId } }),
+        ).toMatchObject({ externalSubscriptionId: "sub_1", status: "ACTIVE" });
+      });
+
+      it("is canceled on Stripe's redelivery after the cancel failed, taking Stripe's already-refunded answer as done", async () => {
+        await completeCheckout("sub_1");
+        const refund = stripeRefunds();
+        refund.mockResolvedValueOnce({
+          id: "re_1",
+        } as Stripe.Response<Stripe.Refund>);
+        refund.mockRejectedValue(
+          new Stripe.errors.StripeInvalidRequestError({
+            type: "invalid_request_error",
+            code: "charge_already_refunded",
+            message: "Charge has already been refunded.",
+          }),
+        );
+        const cancel = stripeCancels();
+        cancel.mockRejectedValueOnce(
+          new Stripe.errors.StripeAPIError({
+            type: "api_error",
+            message: "Stripe is having trouble.",
+          }),
+        );
+
+        await secondCheckoutCompletes("evt_second").expect(502);
+        await secondCheckoutCompletes("evt_second").expect(200);
+
+        expect([refund.mock.calls.length, cancel.mock.calls.length]).toEqual([
+          2, 2,
+        ]);
+        expect(stripeSide.get("sub_2")!.status).toBe("canceled");
+        expect(
+          await prisma.subscription.findUniqueOrThrow({ where: { userId } }),
+        ).toMatchObject({ externalSubscriptionId: "sub_1", status: "ACTIVE" });
+      });
+
+      it("becomes the account's subscription when Stripe says the first has already ended", async () => {
+        await completeCheckout("sub_1");
+        // The first ended, and its event has not arrived yet.
+        stripeSide.get("sub_1")!.status = "canceled";
+        const refund = stripeRefunds();
+        const cancel = stripeCancels();
+
+        await secondCheckoutCompletes().expect(200);
+
+        expect(refund).not.toHaveBeenCalled();
+        expect(cancel).not.toHaveBeenCalled();
+        expect(
+          await prisma.subscription.findUniqueOrThrow({ where: { userId } }),
+        ).toMatchObject({
+          externalSubscriptionId: "sub_2",
+          plan: "PRO",
+          status: "ACTIVE",
+          billingInterval: "year",
+        });
+      });
+    });
+
+    it("accepts a burst of deliveries past the rate limit without reporting the sender as abusive", async () => {
+      const abuse = vi.spyOn(module.get(AbuseMonitor), "record");
+      const throttleSetting = process.env.THROTTLE_DISABLED;
+      process.env.THROTTLE_DISABLED = "false";
+      try {
+        // More than the default limit allows one address in ten seconds.
+        const responses = await Promise.all(
+          Array.from({ length: 60 }, () =>
+            deliver({
+              type: "customer.created",
+              object: { id: "cus_writer", object: "customer" },
+            }),
+          ),
+        );
+
+        expect(new Set(responses.map((res) => res.status))).toEqual(
+          new Set([200]),
+        );
+        expect(abuse).not.toHaveBeenCalled();
+      } finally {
+        process.env.THROTTLE_DISABLED = throttleSetting;
+      }
     });
 
     it("ignores a subscription that belongs to no Loreum account", async () => {

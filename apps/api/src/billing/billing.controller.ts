@@ -15,6 +15,7 @@ import {
   ApiOperation,
   ApiTags,
 } from "@nestjs/swagger";
+import { SkipThrottle } from "@nestjs/throttler";
 import type { Request } from "express";
 import { IsIn, IsInt, IsString, Max, Min } from "class-validator";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
@@ -112,8 +113,15 @@ export class BillingController {
     return this.billing.summary(user.id);
   }
 
-  /** Stripe's events; authenticated by their signature (see stripeWebhookBody). */
+  /**
+   * Stripe's events; authenticated by their signature (see
+   * stripeWebhookBody). Not rate limited: Stripe sends bursts from shared
+   * addresses (a refund or a cancellation sends several events at once), and
+   * a refused delivery would only be retried later. A request without a
+   * valid signature is refused before it does any work.
+   */
   @Post("webhook")
+  @SkipThrottle({ short: true, medium: true, long: true })
   @HttpCode(200)
   @ApiExcludeEndpoint()
   async webhook(
