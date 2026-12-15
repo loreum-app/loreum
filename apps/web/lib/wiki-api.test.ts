@@ -132,19 +132,6 @@ describe("wikiGet", () => {
     ]);
   });
 
-  it("caches a missing world as missing", async () => {
-    const fetch = vi.fn(async () => new Response(null, { status: 404 }));
-    vi.stubGlobal("fetch", fetch);
-
-    const answers = [
-      await wikiGet("/worlds/nowhere"),
-      await wikiGet("/worlds/nowhere"),
-    ];
-
-    expect(answers).toEqual([null, null]);
-    expect(fetch).toHaveBeenCalledTimes(1);
-  });
-
   it("throws on a refusal, naming the status and path, without caching it", async () => {
     const fetch = vi.fn(async () => new Response(null, { status: 429 }));
     vi.stubGlobal("fetch", fetch);

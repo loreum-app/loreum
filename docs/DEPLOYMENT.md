@@ -139,9 +139,10 @@ not a rebuild. `NEXT_PUBLIC_API_URL` is built
 in, so changing it needs a rebuild.
 
 Without `WIKI_REVALIDATE_SECRET`, public wiki pages show a change up to a
-minute after it is saved. With it set in both apps, the next visit after a
-change shows it. A failed refresh request is logged as a warning by the API
-and the page refreshes on the one-minute schedule instead.
+minute after it is saved, and never more than two minutes after. With it set
+in both apps, the next visit after a change shows it. A failed refresh
+request is logged as a warning by the API and the page refreshes on that
+schedule instead. Creator profiles always refresh on that schedule.
 
 ## Build & Deploy
 
@@ -836,10 +837,16 @@ names no visitor and counts against the server's loopback address. That
 header can be trusted only while the web app is reachable through the
 tunnel alone, so bind it to `127.0.0.1`.
 
-The answers are cached by path and shared by every visitor for a minute, or
-until the world changes, so only the visitor who finds an answer missing or
-stale causes an API read. The web app reads nothing outside a visitor's
-request.
+Answers about content that exists are cached by path and shared by every
+visitor for a minute, or until the world changes, so only the visitor who
+finds an answer missing or stale causes an API read. Not-found and failed
+answers, answers reached through a former or other slug, and addresses a
+visitor composes, such as the entity list's filters, are read for that
+visitor and never stored, so the cache holds at most one entry per page of
+real content. Addresses longer than any real one are answered as not found
+without a read. An answer is never shown more than two minutes after it was
+read, even if the cache still holds it. The web app reads nothing outside a
+visitor's request.
 
 **Metrics.** Set `METRICS_TOKEN` to turn on `GET /v1/metrics`, which
 Prometheus can scrape with `authorization: { credentials: <token> }`.
