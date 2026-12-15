@@ -394,7 +394,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "More sign-in options",
         description:
-          "Discord and LinkedIn sign-in, and several sign-in methods on one account",
+          "Discord and LinkedIn sign-in, with email addresses confirmed by a code",
         status: "done",
       },
       {

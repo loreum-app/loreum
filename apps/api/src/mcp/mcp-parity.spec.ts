@@ -118,7 +118,13 @@ const EXCLUDED_ROUTES: Record<string, string> = {
   "DELETE auth/sessions/:sessionId": "Account-level: sign-in sessions.",
   "DELETE auth/sessions": "Account-level: sign-in sessions.",
   "POST auth/logout": "Account-level: sign-in sessions.",
-  "DELETE auth/sign-in-methods/:id": "Account-level: sign-in methods.",
+  "POST auth/pending-signup":
+    "Account-level: confirming a new account in the browser.",
+  "DELETE auth/pending-signup":
+    "Account-level: cancelling a new account in the browser.",
+  "POST auth/email-verification/code": "Account-level: email verification.",
+  "POST auth/email-verification/verify": "Account-level: email verification.",
+  "PUT auth/email-verification/email": "Account-level: email verification.",
   "PUT admin/operator-alerts": "Account-level: an admin's alert email setting.",
   "POST billing/checkout": "Account-level: buying a plan.",
   "POST billing/portal": "Account-level: managing billing in Stripe.",

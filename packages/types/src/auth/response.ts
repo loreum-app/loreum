@@ -14,8 +14,3 @@ export interface InvalidateSessionsResponse {
 export interface AuthProvidersResponse {
   providers: OAuthProvider[];
 }
-
-export interface RemoveSignInMethodResponse {
-  /** The user's other sessions, which removing a method signs out. */
-  signedOutSessions: number;
-}

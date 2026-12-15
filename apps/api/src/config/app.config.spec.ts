@@ -73,7 +73,13 @@ describe("AppConfig.observability", () => {
 
 describe("AppConfig.mail", () => {
   it("logs instead of sending, and emails no alerts, when nothing is set", () => {
-    expect(configWith({}).mail).toEqual({ smtp: null, from: "", alertTo: [] });
+    // The test setup turns user email on; the default is off.
+    expect(configWith({ USER_EMAIL_ENABLED: "" }).mail).toEqual({
+      smtp: null,
+      from: "",
+      alertTo: [],
+      userEmailEnabled: false,
+    });
   });
 
   it("reads Cloudflare's SMTP settings, the sender, and the alert addresses, with port 465 by default", () => {
@@ -84,6 +90,7 @@ describe("AppConfig.mail", () => {
         SMTP_PASSWORD: "cf-token",
         MAIL_FROM: "Loreum <alerts@example.test>",
         ALERT_EMAIL_TO: "ops@example.test, oncall@example.test",
+        USER_EMAIL_ENABLED: "",
       }).mail,
     ).toEqual({
       smtp: {
@@ -93,7 +100,39 @@ describe("AppConfig.mail", () => {
       },
       from: "Loreum <alerts@example.test>",
       alertTo: ["ops@example.test", "oncall@example.test"],
+      userEmailEnabled: false,
     });
+  });
+
+  it("turns on mail to users with USER_EMAIL_ENABLED and a server", () => {
+    expect(
+      configWith({
+        SMTP_HOST: "smtp.mx.cloudflare.net",
+        MAIL_FROM: "Loreum <hello@example.test>",
+        USER_EMAIL_ENABLED: "true",
+        NODE_ENV: "production",
+      }).mail.userEmailEnabled,
+    ).toBe(true);
+  });
+
+  it("allows USER_EMAIL_ENABLED without a server outside production, where codes are logged", () => {
+    expect(
+      configWith({ USER_EMAIL_ENABLED: "true", NODE_ENV: "development" }).mail
+        .userEmailEnabled,
+    ).toBe(true);
+  });
+
+  it.each([
+    [
+      { USER_EMAIL_ENABLED: "true", NODE_ENV: "production" },
+      "SMTP_HOST must be set when USER_EMAIL_ENABLED is true.",
+    ],
+    [
+      { USER_EMAIL_ENABLED: "yes" },
+      'USER_EMAIL_ENABLED must be "true" or "false", got "yes".',
+    ],
+  ])("refuses %j", (env, message) => {
+    expect(() => configWith(env).mail).toThrow(message);
   });
 
   it("reads a server that takes no login on another port", () => {

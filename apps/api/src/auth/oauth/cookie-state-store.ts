@@ -9,27 +9,10 @@ import type {
 import { AppConfig } from "../../config/app.config";
 import { OAuthProvider } from "./providers";
 
-/** What the flow that started at the provider's button was for. */
-export type OAuthIntent =
-  | { kind: "sign-in" }
-  /** Attach the provider account to this signed-in user. */
-  | { kind: "link"; userId: string };
-
-/**
- * Request fields that carry the intent through passport: the start guard sets
- * `oauthLinkUserId` before the redirect, and the state store sets
- * `oauthIntent` when the callback's state checks out.
- */
-export interface OAuthFlowRequest extends Request {
-  oauthLinkUserId?: string;
-  oauthIntent?: OAuthIntent;
-}
-
 interface StatePayload {
   /** Random value sent to the provider as `state`. */
   nonce: string;
   provider: OAuthProvider;
-  linkUserId: string | null;
   /** When the flow started, in milliseconds since the epoch. */
   issuedAt: number;
 }
@@ -43,12 +26,9 @@ export function oauthStateCookieName(provider: OAuthProvider): string {
 /**
  * Keeps the OAuth `state` parameter in a signed, short-lived, HttpOnly cookie
  * (the API has no server-side session). The callback is accepted only from
- * the browser that started the flow, which stops login CSRF and, for links,
- * stops another person's provider account from being attached to the
- * signed-in user. The cookie also records whether the flow links an account
- * and for which user, so the callback cannot be replayed as the other kind,
- * and when the flow started: the cookie's Max-Age is only a request to the
- * browser, so the 10-minute limit is also checked here.
+ * the browser that started the flow, which stops login CSRF. The cookie
+ * also records when the flow started: the cookie's Max-Age is only a
+ * request to the browser, so the 10-minute limit is also checked here.
  */
 export class CookieStateStore implements StateStore {
   constructor(
@@ -68,7 +48,6 @@ export class CookieStateStore implements StateStore {
     const payload: StatePayload = {
       nonce: crypto.randomBytes(32).toString("base64url"),
       provider: this.provider,
-      linkUserId: (req as OAuthFlowRequest).oauthLinkUserId ?? null,
       issuedAt: Date.now(),
     };
     const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
@@ -105,9 +84,6 @@ export class CookieStateStore implements StateStore {
       });
       return;
     }
-    (req as OAuthFlowRequest).oauthIntent = payload.linkUserId
-      ? { kind: "link", userId: payload.linkUserId }
-      : { kind: "sign-in" };
     done(null, true, undefined);
   }
 
@@ -134,8 +110,6 @@ export class CookieStateStore implements StateStore {
         typeof value.nonce === "string" &&
         "provider" in value &&
         typeof value.provider === "string" &&
-        "linkUserId" in value &&
-        (value.linkUserId === null || typeof value.linkUserId === "string") &&
         "issuedAt" in value &&
         typeof value.issuedAt === "number"
       ) {

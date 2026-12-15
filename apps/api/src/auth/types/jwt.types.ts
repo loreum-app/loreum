@@ -14,6 +14,12 @@ export interface JwtPayload {
 export interface AuthUser {
   id: string;
   email: string;
+  /**
+   * Whether the account proved its address. False only for a signed-in
+   * session; EmailVerifiedInterceptor then refuses every route not marked
+   * @AllowUnverifiedEmail().
+   */
+  emailVerified: boolean;
   roles: Role[];
   sessionId: string;
   /** Present when authenticated via API key instead of JWT session */
@@ -31,7 +37,10 @@ export interface OAuthUserData {
   providerId: string;
   /** Null when the provider account has no email address. */
   email: string | null;
-  /** True only when the provider states it has verified the email. */
+  /**
+   * True only when the provider states it has verified the email. Only
+   * Google's statement is trusted (trustsEmailVerification).
+   */
   emailVerified: boolean;
   name?: string;
   avatarUrl?: string;
@@ -39,23 +48,15 @@ export interface OAuthUserData {
 
 export type OAuthLoginResult =
   | { kind: "signed-in"; user: AuthUser; token: string }
+  /**
+   * A first sign-in whose address another account gives: the user confirms
+   * a new account first (see PendingSignup). Nothing was created.
+   */
+  | { kind: "confirm-signup"; email: string }
   | { kind: "refused"; reason: OAuthSignInRefusal };
 
 /**
- * Why a provider sign-in that matches no linked account was refused. An
- * unverified email neither identifies an existing account nor claims the
- * address for a new one, and a verified one never joins an existing
- * account: linking happens only while signed in.
+ * Why a sign-in was refused. Every account needs an address, and a new
+ * account's address comes from the provider.
  */
-export type OAuthSignInRefusal =
-  | "email_missing"
-  | "email_unverified"
-  /** The user removed this provider account; only linking brings it back. */
-  | "method_removed"
-  /** An account already holds this email; sign in to it and link instead. */
-  | "email_in_use";
-
-export type OAuthLinkResult =
-  | { kind: "linked" }
-  /** The provider account already belongs to another Loreum account. */
-  | { kind: "refused"; reason: "identity_taken" | "provider_already_linked" };
+export type OAuthSignInRefusal = "email_missing";

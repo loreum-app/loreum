@@ -4,16 +4,14 @@ import {
   Logger,
   NotFoundException,
   Type,
-  UnauthorizedException,
   mixin,
 } from "@nestjs/common";
 import { AuthGuard, IAuthGuard } from "@nestjs/passport";
 import { Request, Response } from "express";
 import { isSafeReturnTo } from "../../common/utils/return-to";
 import { AppConfig } from "../../config/app.config";
-import { OAuthFlowRequest } from "../oauth/cookie-state-store";
 import { isOAuthProviderEnabled, OAuthProvider } from "../oauth/providers";
-import { AuthUser, OAuthUserData } from "../types/jwt.types";
+import { OAuthUserData } from "../types/jwt.types";
 
 export const RETURN_TO_COOKIE = "return_to";
 
@@ -57,30 +55,6 @@ export function OAuthSignInGuard(provider: OAuthProvider): Type<IAuthGuard> {
     }
   }
   return mixin(SignInGuard);
-}
-
-/**
- * Starts linking a `provider` account to the signed-in user. Runs after
- * JwtAuthGuard; the user's id goes into the signed OAuth state so the
- * callback links to this user only.
- */
-export function OAuthLinkGuard(provider: OAuthProvider): Type<IAuthGuard> {
-  @Injectable()
-  class LinkGuard extends AuthGuard(provider) {
-    constructor(private config: AppConfig) {
-      super();
-    }
-
-    async canActivate(context: ExecutionContext): Promise<boolean> {
-      assertEnabled(this.config, provider);
-      const req = context.switchToHttp().getRequest<OAuthFlowRequest>();
-      const user = req.user as AuthUser | undefined;
-      if (!user) throw new UnauthorizedException();
-      req.oauthLinkUserId = user.id;
-      return (await super.canActivate(context)) as boolean;
-    }
-  }
-  return mixin(LinkGuard);
 }
 
 /**

@@ -14,7 +14,11 @@ export function isOAuthProvider(value: string): value is OAuthProvider {
   return (OAUTH_PROVIDERS as readonly string[]).includes(value);
 }
 
-/** Google is required configuration; Discord and LinkedIn are optional. */
+/**
+ * Google is required configuration. Discord and LinkedIn are optional, and
+ * need USER_EMAIL_ENABLED too: Loreum does not trust their verification, so
+ * their accounts prove their address with an emailed code.
+ */
 export function isOAuthProviderEnabled(
   config: AppConfig,
   provider: OAuthProvider,
@@ -23,10 +27,15 @@ export function isOAuthProviderEnabled(
     case "google":
       return true;
     case "discord":
-      return config.discord !== null;
+      return config.discord !== null && config.mail.userEmailEnabled;
     case "linkedin":
-      return config.linkedin !== null;
+      return config.linkedin !== null && config.mail.userEmailEnabled;
   }
+}
+
+/** Whether a provider's statement that it verified an address is trusted. */
+export function trustsEmailVerification(provider: OAuthProvider): boolean {
+  return provider === "google";
 }
 
 export function enabledOAuthProviders(config: AppConfig): OAuthProvider[] {

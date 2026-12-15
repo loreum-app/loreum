@@ -4,8 +4,9 @@
 
 ### Sign-in
 
-- You can sign in with Discord or LinkedIn.
-- Your account page lists your sign-in methods, and you can link or remove them.
+- You can sign in with Discord or LinkedIn, and confirm your email address with a code we send you.
+- Each sign-in method is its own account; if your email already has an account, you're asked before a new one is created.
+- Your account page shows how you sign in.
 
 ### Plans and billing
 
@@ -23,9 +24,8 @@
 ### Security
 
 - A copied session cookie stops working soon after your browser replaces it, and using it ends that session.
-- A sign-in method you removed can no longer be used to sign in.
-- Signing in with a new provider no longer joins an existing account with the same email; link it from your account page instead.
-- Signing in with Google gives you your email address even if someone claimed it through another provider first.
+- Signing in with a new provider no longer joins an existing account with the same email.
+- An account must confirm its email address before it can do anything else.
 - Each browser you sign in from gets its own session, so one can no longer sign another out.
 - Another site can no longer sign you in to someone else's account through Google sign-in.
 

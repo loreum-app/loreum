@@ -495,6 +495,15 @@ export class AppConfig {
     if (!Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65535) {
       throw new Error(`SMTP_PORT must be a port number, got "${port}".`);
     }
+    const userEmail = get("USER_EMAIL_ENABLED");
+    if (userEmail !== null && userEmail !== "true" && userEmail !== "false") {
+      throw new Error(
+        `USER_EMAIL_ENABLED must be "true" or "false", got "${userEmail}".`,
+      );
+    }
+    if (userEmail === "true" && !host && this.isProduction) {
+      throw new Error("SMTP_HOST must be set when USER_EMAIL_ENABLED is true.");
+    }
     return {
       smtp: host
         ? {
@@ -511,6 +520,13 @@ export class AppConfig {
        * opted in.
        */
       alertTo,
+      /**
+       * USER_EMAIL_ENABLED: the operator set up mail to any user's address,
+       * which accounts created through Discord or LinkedIn need for their
+       * verification code. Those providers are off without it. Outside
+       * production, SMTP_HOST may stay unset and the code is logged.
+       */
+      userEmailEnabled: userEmail === "true",
     };
   }
 

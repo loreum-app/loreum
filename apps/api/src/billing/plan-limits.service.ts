@@ -11,7 +11,6 @@ import { EventEmitter2 } from "@nestjs/event-emitter";
 import type { Plan } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
 import { Clock } from "../common/clock";
-import { isReleasedEmail } from "../auth/released-email";
 import { AppConfig } from "../config/app.config";
 import type { OutgoingMessage } from "../mail/outbound-mail";
 import { PrismaService } from "../prisma/prisma.service";
@@ -351,11 +350,11 @@ export class PlanLimitsService implements OnApplicationBootstrap {
   private async sendNotice(userId: string, notice: OpenedNotice) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { email: true },
+      select: { email: true, emailVerified: true },
     });
-    // An account moved off an address it never proved has no mailbox; the
-    // account page still shows the notice.
-    if (!user || isReleasedEmail(user.email)) return;
+    // Mail goes only to an address the account proved it receives; the
+    // account page shows the notice either way.
+    if (!user?.emailVerified) return;
     const worlds = (count: number) =>
       count === 1 ? "1 world" : `${count} worlds`;
     const deadline = notice.readOnlyAfter.toLocaleDateString("en-US", {

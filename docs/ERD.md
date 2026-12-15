@@ -58,8 +58,8 @@ The person using Loreum. One user owns many projects.
 | Field           | Type          | Notes                              |
 | --------------- | ------------- | ---------------------------------- |
 | `id`            | String (cuid) | PK                                 |
-| `email`         | String        | Unique                             |
-| `emailVerified` | Boolean       | Google verified the address        |
+| `email`         | String        | Not unique                         |
+| `emailVerified` | Boolean       | The account proved the address     |
 | `name`          | String?       | Display name                       |
 | `username`      | String        | Unique, used in URLs               |
 | `avatarUrl`     | String?       | Profile image                      |
@@ -68,16 +68,16 @@ The person using Loreum. One user owns many projects.
 | `createdAt`     | DateTime      |                                    |
 | `updatedAt`     | DateTime      |                                    |
 
-**Relations:** Account[], Session[], UserProfile?, UserPreferences?, Project[]
+**Relations:** Account (one), Session[], EmailVerification?, UserProfile?, UserPreferences?, Project[]
 **Indexes:** `email`, `lastActiveAt`
 
-**Design rationale:** A provider sign-in never joins an existing account by email; providers are linked only while signed in. Only Google's verification proves an address (Discord's `verified` flag has been abused to claim addresses), so `emailVerified` is set when Google verified the address at sign-up or when the user links a Google account with it. An account without it can lose its address: a Google sign-in that verifies the address gets a new account with it, and the old account's `email` becomes `<id>@released.invalid` (`released-email.ts`). Keeping `email` required and moving the old account to a reserved, undeliverable address avoids making every reader of `email` handle null; the API returns null for it on `/auth/me`, and mail and Stripe skip it.
+**Design rationale:** Each provider account is its own Loreum account, and nothing is linked or joined by email, so `email` is not unique: someone who signs in with Discord and later with Google, confirming the question the web app asks, has two accounts with one address. Matching accounts by email would let whoever first claims an address through a provider that does not check it take over or block the real owner. `emailVerified` is set when Google verified the address at sign-up, or when the user enters the code emailed to the address (Discord's `verified` flag has been abused to claim addresses). Until it is set the API refuses the account everything but verifying, so mail, Stripe, and operator alerts only ever see verified addresses.
 
 ---
 
 ### Account `accounts` - Built
 
-OAuth provider link. One user can have multiple providers (Google, Discord, GitHub, LinkedIn).
+The provider account a user signs in with. Each user has one; the schema still allows one per provider from when linking was planned.
 
 | Field               | Type          | Notes                    |
 | ------------------- | ------------- | ------------------------ |
@@ -88,14 +88,31 @@ OAuth provider link. One user can have multiple providers (Google, Discord, GitH
 | `createdAt`         | DateTime      |                          |
 | `updatedAt`         | DateTime      |                          |
 
-**Unique:** `[provider, providerAccountId]`, `[userId, provider]` (one account per provider for each user, so two link flows at once cannot attach two)
+**Unique:** `[provider, providerAccountId]`, `[userId, provider]`
 **Indexes:** `userId`
 
 ---
 
-### RemovedSignInMethod `removed_sign_in_methods` - Built
+### EmailVerification `email_verifications` - Built
 
-A provider account its user removed as a sign-in method. It no longer signs in or creates an account; linking it while signed in deletes the row.
+The code an account enters to prove its address. One row per account, replaced by each new code.
+
+| Field             | Type     | Notes                                            |
+| ----------------- | -------- | ------------------------------------------------ |
+| `userId`          | String   | PK, FK -> User                                   |
+| `email`           | String   | Address the code went to; a new address voids it |
+| `codeHash`        | String   | HMAC-SHA256 of the code with the server secret   |
+| `expiresAt`       | DateTime | 15 minutes after sending                         |
+| `attempts`        | Int      | Wrong codes; the code stops working at 5         |
+| `sentAt`          | DateTime | For the minute between codes                     |
+| `sendsInWindow`   | Int      | Codes sent since `windowStartedAt` (5 an hour)   |
+| `windowStartedAt` | DateTime |                                                  |
+
+---
+
+### RemovedSignInMethod `removed_sign_in_methods` - Unused
+
+Created for removing sign-in methods, which 0.12.0 dropped before release. Nothing reads or writes it; a later release drops it.
 
 | Field               | Type          | Notes                      |
 | ------------------- | ------------- | -------------------------- |

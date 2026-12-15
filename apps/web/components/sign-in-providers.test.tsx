@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
-import { SignInOptions } from "./sign-in-providers";
+import { providerList, SignInOptions } from "./sign-in-providers";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
@@ -40,35 +40,29 @@ describe("SignInOptions", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("explains a sign-in refused for an unverified email", async () => {
+  it("tells a user who cancelled a new account how to reach the one they have", async () => {
     mockedApi.mockResolvedValue({ providers: ["google", "discord"] });
 
     render(
       <SignInOptions
         returnTo={null}
-        error="email_unverified"
+        error="signup_cancelled"
         errorProvider="discord"
       />,
     );
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Discord hasn't verified your email address. Verify it in Discord and try again, or continue another way. If you already have a Loreum account, sign in the way you did before and link Discord from your account page.",
+      "No new account was created. Continue with Discord to use the account you already have.",
     );
   });
+});
 
-  it("explains a sign-in refused because another account uses the email", async () => {
-    mockedApi.mockResolvedValue({ providers: ["google", "discord"] });
-
-    render(
-      <SignInOptions
-        returnTo={null}
-        error="email_in_use"
-        errorProvider="discord"
-      />,
-    );
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "A Loreum account already uses this email address. Sign in the way you usually do, then link Discord from your account page.",
+describe("providerList", () => {
+  it("names one, two, or more providers in prose", () => {
+    expect(providerList(["discord"])).toBe("Discord");
+    expect(providerList(["discord", "linkedin"])).toBe("Discord or LinkedIn");
+    expect(providerList(["google", "discord", "linkedin"])).toBe(
+      "Google, Discord, or LinkedIn",
     );
   });
 });

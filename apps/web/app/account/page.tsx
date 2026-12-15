@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import type {
@@ -17,7 +17,7 @@ import { api, ApiError } from "@/lib/api";
 import { PageHeader } from "@/components/page-header";
 import { SignalPanel } from "@/components/signal-panel";
 import { PublicProfilePanel } from "@/components/public-profile-panel";
-import { SignInMethodsPanel } from "@/components/sign-in-methods-panel";
+import { PROVIDER_NAMES } from "@/components/sign-in-providers";
 import { OperatorAlertsPanel } from "@/components/operator-alerts-panel";
 import { CREDIT_LABELS } from "@/lib/profile";
 import { BillingPanel } from "@/components/billing/billing-panel";
@@ -161,7 +161,7 @@ export default function AccountPage() {
                   {name}
                 </p>
                 <p className="truncate text-sm text-muted-foreground">
-                  {user.email ?? "No email address"}
+                  {user.email}
                 </p>
               </div>
             </div>
@@ -170,17 +170,18 @@ export default function AccountPage() {
                 <dt className="text-muted-foreground">Username</dt>
                 <dd className="font-mono">{user.username}</dd>
               </div>
+              {user.signInProvider && (
+                <div className="flex justify-between gap-4 px-6 py-3">
+                  <dt className="text-muted-foreground">Signed in with</dt>
+                  <dd>{PROVIDER_NAMES[user.signInProvider]}</dd>
+                </div>
+              )}
             </dl>
             <p className="border-t px-6 py-4 text-xs leading-relaxed text-muted-foreground">
-              Your name, email, and picture come from the account you first
-              signed in with, and stay private.
+              Your name, email, and picture come from the account you signed up
+              with, and stay private.
             </p>
           </SignalPanel>
-
-          {/* Reads the link result from the URL, which needs a Suspense boundary. */}
-          <Suspense fallback={null}>
-            <SignInMethodsPanel onRemoved={() => void loadSessions()} />
-          </Suspense>
 
           <BillingPanel
             billing={billing}

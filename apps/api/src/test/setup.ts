@@ -33,6 +33,7 @@ process.env.API_PORT = "3021";
 process.env.PUBLIC_API_URL = "http://localhost:3021";
 process.env.WEB_URL = "http://localhost:3020";
 process.env.BILLING_ENABLED = "false";
+process.env.USER_EMAIL_ENABLED = "true";
 process.env.THROTTLE_DISABLED = "true";
 process.env.OAUTH_CIMD_ALLOW_INSECURE = "true";
 

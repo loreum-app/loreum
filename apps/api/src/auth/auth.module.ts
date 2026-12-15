@@ -9,6 +9,7 @@ import { JwtModule } from "@nestjs/jwt";
 import { AppConfig } from "../config/app.config";
 import { AuthService } from "./services/auth.service";
 import { CookieService } from "./services/cookie.service";
+import { EmailVerificationService } from "./services/email-verification.service";
 import { JwtStrategy } from "./strategies/jwt.strategy";
 import { GoogleStrategy } from "./strategies/google.strategy";
 import { DiscordStrategy } from "./strategies/discord.strategy";
@@ -33,6 +34,7 @@ import { CsrfMiddleware } from "./middleware/csrf.middleware";
   controllers: [AuthController],
   providers: [
     AuthService,
+    EmailVerificationService,
     CookieService,
     JwtStrategy,
     GoogleStrategy,

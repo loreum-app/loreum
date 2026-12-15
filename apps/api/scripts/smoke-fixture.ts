@@ -19,6 +19,7 @@ async function main() {
   const user = await prisma.user.create({
     data: {
       email: `smoke-${stamp}@example.com`,
+      emailVerified: true,
       username: `smoke-${stamp}`,
       profile: { create: {} },
       preferences: { create: {} },

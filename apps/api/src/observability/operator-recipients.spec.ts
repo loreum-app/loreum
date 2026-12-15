@@ -59,6 +59,7 @@ describe("Operator alert recipients (integration)", () => {
     return prisma.user.create({
       data: {
         email: `${username}@example.test`,
+        emailVerified: true,
         username,
         roles: data.admin ? ["USER", "ADMIN"] : ["USER"],
         operatorAlertsEnabled: data.alerts,
@@ -95,6 +96,19 @@ describe("Operator alert recipients (integration)", () => {
     it("falls back to ALERT_EMAIL_TO while no admin has turned alerts on", async () => {
       await createUser("mallory", { admin: false, alerts: true });
       await createUser("linus", { admin: true, alerts: false });
+
+      expect(await recipientsWith(FALLBACK).list()).toEqual([
+        "ops@example.test",
+        "oncall@example.test",
+      ]);
+    });
+
+    it("leaves out an admin whose address is not verified", async () => {
+      await createUser("ada", { admin: true, alerts: true });
+      await prisma.user.update({
+        where: { username: "ada" },
+        data: { emailVerified: false },
+      });
 
       expect(await recipientsWith(FALLBACK).list()).toEqual([
         "ops@example.test",

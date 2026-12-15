@@ -12,13 +12,14 @@ import request from "supertest";
 import nock from "nock";
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import { PrismaService } from "../prisma/prisma.service";
-import { AuthService } from "./services/auth.service";
 import {
   createTestApp,
   createAuthenticatedUser,
   cleanDatabase,
 } from "../test/helpers";
+import { encodePendingSignup, PendingSignup } from "./oauth/pending-signup";
 
 // Discord and LinkedIn are mocked at their HTTP endpoints only: the token
 // exchange and the profile request. Everything between the browser and those
@@ -96,6 +97,7 @@ describe("Sign-in providers (integration)", () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let module: TestingModule;
+  let sentEmails: Array<{ kind: string; to: readonly string[] }>;
 
   beforeAll(async () => {
     ({ app, prisma, module } = await createTestApp());
@@ -111,45 +113,49 @@ describe("Sign-in providers (integration)", () => {
 
   beforeEach(async () => {
     await cleanDatabase(prisma);
+    sentEmails = [];
+    const events = module.get(EventEmitter2);
+    const emit = events.emit.bind(events);
+    vi.spyOn(events, "emit").mockImplementation((event, ...values) => {
+      if (event === "email.send") {
+        const message = values[0] as { kind: string; to: readonly string[] };
+        sentEmails.push({ kind: message.kind, to: message.to });
+        return true;
+      }
+      return emit(event, ...values);
+    });
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     const unused = nock.pendingMocks();
     nock.cleanAll();
     expect(unused).toEqual([]);
   });
 
   /**
-   * Runs a provider flow as a browser would: start (sign-in, or link when
-   * `authCookie` is given), follow the redirect to the provider, and come
-   * back to the callback with the provider's code and the state it was sent.
+   * Runs a provider sign-in as a browser would: start, follow the redirect
+   * to the provider, and come back to the callback with the provider's code
+   * and the state it was sent.
    */
   async function runFlow(
     provider: "google" | "discord" | "linkedin",
-    authCookie?: string,
     userAgent = "test-browser",
   ): Promise<request.Response> {
-    const startPath = authCookie
-      ? `/v1/auth/${provider}/link`
-      : `/v1/auth/${provider}`;
-    const startRequest = request(app.getHttpServer())
-      .get(startPath)
-      .set("User-Agent", userAgent);
-    if (authCookie) startRequest.set("Cookie", authCookie);
-    const start = await startRequest.expect(302);
-
+    const start = await request(app.getHttpServer())
+      .get(`/v1/auth/${provider}`)
+      .set("User-Agent", userAgent)
+      .expect(302);
     const state = new URL(start.headers.location!).searchParams.get("state");
     expect(state).toBeTruthy();
     const stateCookieName = `oauth_state_${provider}`;
     const stateCookie = cookiesFrom(start)[stateCookieName];
     expect(stateCookie).toBeTruthy();
 
-    const cookies = [`${stateCookieName}=${stateCookie}`];
-    if (authCookie) cookies.push(authCookie);
     return request(app.getHttpServer())
       .get(`/v1/auth/${provider}/callback`)
       .query({ code: "provider-code", state: state! })
-      .set("Cookie", cookies.join("; "))
+      .set("Cookie", `${stateCookieName}=${stateCookie}`)
       .set("User-Agent", userAgent)
       .expect(302);
   }
@@ -157,10 +163,6 @@ describe("Sign-in providers (integration)", () => {
   /** A user who signed up with Google, which verified their address. */
   async function googleUser(email: string, googleId: string) {
     const auth = await createAuthenticatedUser(prisma, module, { email });
-    await prisma.user.update({
-      where: { id: auth.user.id },
-      data: { emailVerified: true },
-    });
     await prisma.account.create({
       data: {
         userId: auth.user.id,
@@ -171,17 +173,19 @@ describe("Sign-in providers (integration)", () => {
     return auth;
   }
 
-  async function identitiesOf(userId: string) {
-    const accounts = await prisma.account.findMany({
-      where: { userId },
-      orderBy: { provider: "asc" },
-      select: { provider: true, providerAccountId: true },
+  async function usersWithAccounts() {
+    return prisma.user.findMany({
+      orderBy: { createdAt: "asc" },
+      select: {
+        email: true,
+        emailVerified: true,
+        accounts: { select: { provider: true, providerAccountId: true } },
+      },
     });
-    return accounts;
   }
 
   describe("signing in", () => {
-    it("creates an account from a Discord profile with a verified email", async () => {
+    it("creates an unverified account from a Discord profile and emails it a code, whatever Discord says it verified", async () => {
       mockDiscord({
         id: "discord-1",
         username: "frodo",
@@ -197,56 +201,95 @@ describe("Sign-in providers (integration)", () => {
       expect(cookiesFrom(res)["auth_token"]).toBeTruthy();
       const users = await prisma.user.findMany({
         select: {
-          id: true,
           email: true,
+          emailVerified: true,
           name: true,
           avatarUrl: true,
         },
       });
       expect(users).toEqual([
         {
-          id: expect.any(String),
           email: "frodo@shire.example",
+          emailVerified: false,
           name: "Frodo Baggins",
           avatarUrl: "https://cdn.discordapp.com/avatars/discord-1/abc123.png",
         },
       ]);
-      expect(await identitiesOf(users[0]!.id)).toEqual([
-        { provider: "discord", providerAccountId: "discord-1" },
+      expect(sentEmails).toEqual([
+        { kind: "EMAIL_VERIFICATION_CODE", to: ["frodo@shire.example"] },
       ]);
     });
 
-    it("creates an account from a LinkedIn OpenID profile with a verified email", async () => {
+    it("creates an unverified account from a LinkedIn profile and emails it a code", async () => {
       mockLinkedIn({
         sub: "linkedin-1",
         name: "Samwise Gamgee",
         picture: "https://media.licdn.example/sam.jpg",
         email: "sam@shire.example",
-        email_verified: true,
+        email_verified: false,
       });
 
       const res = await runFlow("linkedin");
 
       expect(res.headers.location).toBe(`${WEB_URL}/projects`);
-      expect(cookiesFrom(res)["auth_token"]).toBeTruthy();
-      const users = await prisma.user.findMany({
-        select: { id: true, email: true, name: true, avatarUrl: true },
-      });
-      expect(users).toEqual([
+      expect(await usersWithAccounts()).toEqual([
         {
-          id: expect.any(String),
           email: "sam@shire.example",
-          name: "Samwise Gamgee",
-          avatarUrl: "https://media.licdn.example/sam.jpg",
+          emailVerified: false,
+          accounts: [{ provider: "linkedin", providerAccountId: "linkedin-1" }],
         },
       ]);
-      expect(await identitiesOf(users[0]!.id)).toEqual([
-        { provider: "linkedin", providerAccountId: "linkedin-1" },
+      expect(sentEmails).toEqual([
+        { kind: "EMAIL_VERIFICATION_CODE", to: ["sam@shire.example"] },
       ]);
     });
 
-    it("refuses a Discord sign-in whose verified email belongs to an existing account, and links nothing", async () => {
-      const existing = await googleUser("gandalf@shire.example", "google-1");
+    it("creates a verified account from a Google profile whose address Google verified, and sends no code", async () => {
+      mockGoogle({
+        sub: "google-1",
+        name: "Gandalf",
+        email: "gandalf@shire.example",
+        email_verified: true,
+      });
+
+      const res = await runFlow("google");
+
+      expect(res.headers.location).toBe(`${WEB_URL}/projects`);
+      const me = await request(app.getHttpServer())
+        .get("/v1/auth/me")
+        .set("Cookie", `auth_token=${cookiesFrom(res)["auth_token"]}`)
+        .expect(200);
+      expect(me.body).toMatchObject({
+        email: "gandalf@shire.example",
+        emailVerified: true,
+        signInProvider: "google",
+      });
+      expect(sentEmails).toEqual([]);
+    });
+
+    it("treats a Google address that Google did not verify like any other provider's", async () => {
+      mockGoogle({
+        sub: "google-2",
+        email: "radagast@shire.example",
+        email_verified: false,
+      });
+
+      await runFlow("google");
+
+      expect(await usersWithAccounts()).toEqual([
+        {
+          email: "radagast@shire.example",
+          emailVerified: false,
+          accounts: [{ provider: "google", providerAccountId: "google-2" }],
+        },
+      ]);
+      expect(sentEmails).toEqual([
+        { kind: "EMAIL_VERIFICATION_CODE", to: ["radagast@shire.example"] },
+      ]);
+    });
+
+    it("asks before creating a Discord account whose address a Google account gives, and creates and links nothing", async () => {
+      await googleUser("gandalf@shire.example", "google-1");
       mockDiscord({
         id: "discord-2",
         username: "mithrandir",
@@ -256,114 +299,122 @@ describe("Sign-in providers (integration)", () => {
 
       const res = await runFlow("discord");
 
-      expect(res.headers.location).toBe(
-        `${WEB_URL}/auth/signin?error=email_in_use&provider=discord`,
-      );
+      expect(res.headers.location).toBe(`${WEB_URL}/auth/confirm-signup`);
       expect(cookiesFrom(res)["auth_token"]).toBeUndefined();
-      expect(await prisma.user.count()).toBe(1);
-      expect(await identitiesOf(existing.user.id)).toEqual([
-        { provider: "google", providerAccountId: "google-1" },
+      expect(cookiesFrom(res)["pending_signup"]).toBeTruthy();
+      expect(await usersWithAccounts()).toEqual([
+        {
+          email: "gandalf@shire.example",
+          emailVerified: true,
+          accounts: [{ provider: "google", providerAccountId: "google-1" }],
+        },
       ]);
+      expect(sentEmails).toEqual([]);
     });
 
-    it("refuses a Google sign-in whose address an existing account has proven, and links nothing", async () => {
-      const existing = await googleUser("gandalf@shire.example", "google-1");
-      mockGoogle({
-        sub: "google-other",
-        email: "gandalf@shire.example",
-        email_verified: true,
-      });
-
-      const res = await runFlow("google");
-
-      expect(res.headers.location).toBe(
-        `${WEB_URL}/auth/signin?error=email_in_use&provider=google`,
-      );
-      expect(await prisma.user.count()).toBe(1);
-      expect(await identitiesOf(existing.user.id)).toEqual([
-        { provider: "google", providerAccountId: "google-1" },
-      ]);
-    });
-
-    it("gives a Google sign-in its own account when a Discord-created account holds the address, and the Discord account keeps signing in without it", async () => {
+    it("asks before creating a Google account whose address a Discord account gives, and leaves the Discord account alone", async () => {
       mockDiscord({
-        id: "discord-squatter",
+        id: "discord-3",
         username: "grima",
         email: "eowyn@rohan.example",
         verified: true,
       });
       await runFlow("discord");
-      const squatter = await prisma.user.findFirstOrThrow({
-        select: { id: true, email: true, emailVerified: true },
-      });
-      expect(squatter).toEqual({
-        id: expect.any(String),
-        email: "eowyn@rohan.example",
-        emailVerified: false,
-      });
-
       mockGoogle({
         sub: "google-eowyn",
-        name: "Eowyn",
         email: "eowyn@rohan.example",
         email_verified: true,
       });
-      const google = await runFlow("google");
 
-      expect(google.headers.location).toBe(`${WEB_URL}/projects`);
-      const users = await prisma.user.findMany({
-        orderBy: { createdAt: "asc" },
-        select: { id: true, email: true, emailVerified: true },
-      });
-      expect(users).toEqual([
+      const res = await runFlow("google");
+
+      expect(res.headers.location).toBe(`${WEB_URL}/auth/confirm-signup`);
+      expect(await usersWithAccounts()).toEqual([
         {
-          id: squatter.id,
-          email: `${squatter.id}@released.invalid`,
-          emailVerified: false,
-        },
-        {
-          id: expect.any(String),
           email: "eowyn@rohan.example",
-          emailVerified: true,
+          emailVerified: false,
+          accounts: [{ provider: "discord", providerAccountId: "discord-3" }],
         },
-      ]);
-      expect(await identitiesOf(users[1]!.id)).toEqual([
-        { provider: "google", providerAccountId: "google-eowyn" },
-      ]);
-      const googleMe = await request(app.getHttpServer())
-        .get("/v1/auth/me")
-        .set("Cookie", `auth_token=${cookiesFrom(google)["auth_token"]}`)
-        .expect(200);
-      expect(googleMe.body.id).toBe(users[1]!.id);
-
-      mockDiscord({
-        id: "discord-squatter",
-        username: "grima",
-        email: "eowyn@rohan.example",
-        verified: true,
-      });
-      const discord = await runFlow("discord");
-      const discordMe = await request(app.getHttpServer())
-        .get("/v1/auth/me")
-        .set("Cookie", `auth_token=${cookiesFrom(discord)["auth_token"]}`)
-        .expect(200);
-      expect(discordMe.body).toMatchObject({ id: squatter.id, email: null });
-      expect(await identitiesOf(squatter.id)).toEqual([
-        { provider: "discord", providerAccountId: "discord-squatter" },
       ]);
     });
 
-    it("gives every sign-in its own session, even from the same browser and address", async () => {
-      const profile = {
-        id: "discord-10",
-        username: "pippin",
+    it("signs a returning Discord account in to its own account even after its email changed", async () => {
+      const existing = await createAuthenticatedUser(prisma, module, {
+        email: "merry@shire.example",
+      });
+      await prisma.account.create({
+        data: {
+          userId: existing.user.id,
+          provider: "discord",
+          providerAccountId: "discord-4",
+        },
+      });
+      mockDiscord({
+        id: "discord-4",
+        username: "merry",
+        email: null,
+        verified: false,
+      });
+
+      const res = await runFlow("discord");
+
+      expect(res.headers.location).toBe(`${WEB_URL}/projects`);
+      const me = await request(app.getHttpServer())
+        .get("/v1/auth/me")
+        .set("Cookie", `auth_token=${cookiesFrom(res)["auth_token"]}`)
+        .expect(200);
+      expect(me.body.id).toBe(existing.user.id);
+    });
+
+    it("marks a returning Google account verified when Google verified its address", async () => {
+      const existing = await createAuthenticatedUser(prisma, module, {
         email: "pippin@shire.example",
-        verified: true,
+        emailVerified: false,
+      });
+      await prisma.account.create({
+        data: {
+          userId: existing.user.id,
+          provider: "google",
+          providerAccountId: "google-5",
+        },
+      });
+      mockGoogle({
+        sub: "google-5",
+        email: "Pippin@shire.example",
+        email_verified: true,
+      });
+
+      await runFlow("google");
+
+      expect(
+        await prisma.user.findUniqueOrThrow({
+          where: { id: existing.user.id },
+          select: { emailVerified: true },
+        }),
+      ).toEqual({ emailVerified: true });
+    });
+
+    it("refuses a first sign-in without an email address", async () => {
+      mockDiscord({ id: "discord-5", username: "tom", email: null });
+
+      const res = await runFlow("discord");
+
+      expect(res.headers.location).toBe(
+        `${WEB_URL}/auth/signin?error=email_missing&provider=discord`,
+      );
+      expect(await prisma.user.count()).toBe(0);
+    });
+
+    it("gives every sign-in its own session, even from the same browser and address", async () => {
+      const claims = {
+        sub: "google-10",
+        email: "pippin@shire.example",
+        email_verified: true,
       };
-      mockDiscord(profile);
-      const normalWindow = await runFlow("discord", undefined, "same-browser");
-      mockDiscord(profile);
-      const privateWindow = await runFlow("discord", undefined, "same-browser");
+      mockGoogle(claims);
+      const normalWindow = await runFlow("google", "same-browser");
+      mockGoogle(claims);
+      const privateWindow = await runFlow("google", "same-browser");
 
       const sessions = await prisma.session.findMany({
         select: { id: true, tokenFamily: true },
@@ -417,80 +468,6 @@ describe("Sign-in providers (integration)", () => {
       nock.cleanAll();
     });
 
-    it("refuses an unverified Discord email that matches an existing account and links nothing", async () => {
-      const existing = await createAuthenticatedUser(prisma, module, {
-        email: "gandalf@shire.example",
-      });
-      await prisma.account.create({
-        data: {
-          userId: existing.user.id,
-          provider: "google",
-          providerAccountId: "google-1",
-        },
-      });
-      mockDiscord({
-        id: "discord-intruder",
-        username: "saruman",
-        email: "gandalf@shire.example",
-        verified: false,
-      });
-
-      const res = await runFlow("discord");
-
-      expect(res.headers.location).toBe(
-        `${WEB_URL}/auth/signin?error=email_unverified&provider=discord`,
-      );
-      expect(cookiesFrom(res)["auth_token"]).toBeUndefined();
-      expect(await prisma.user.count()).toBe(1);
-      expect(await identitiesOf(existing.user.id)).toEqual([
-        { provider: "google", providerAccountId: "google-1" },
-      ]);
-    });
-
-    it("refuses to create an account from an unverified LinkedIn email", async () => {
-      mockLinkedIn({
-        sub: "linkedin-2",
-        name: "Pippin",
-        email: "pippin@shire.example",
-        email_verified: false,
-      });
-
-      const res = await runFlow("linkedin");
-
-      expect(res.headers.location).toBe(
-        `${WEB_URL}/auth/signin?error=email_unverified&provider=linkedin`,
-      );
-      expect(await prisma.user.count()).toBe(0);
-    });
-
-    it("signs a linked Discord account in even after its email stops matching", async () => {
-      const existing = await createAuthenticatedUser(prisma, module, {
-        email: "merry@shire.example",
-      });
-      await prisma.account.create({
-        data: {
-          userId: existing.user.id,
-          provider: "discord",
-          providerAccountId: "discord-3",
-        },
-      });
-      mockDiscord({
-        id: "discord-3",
-        username: "merry",
-        email: null,
-        verified: false,
-      });
-
-      const res = await runFlow("discord");
-
-      expect(res.headers.location).toBe(`${WEB_URL}/projects`);
-      const me = await request(app.getHttpServer())
-        .get("/v1/auth/me")
-        .set("Cookie", `auth_token=${cookiesFrom(res)["auth_token"]}`)
-        .expect(200);
-      expect(me.body.id).toBe(existing.user.id);
-    });
-
     it("rejects a callback whose state the browser did not start, before contacting Discord", async () => {
       const start = await request(app.getHttpServer())
         .get("/v1/auth/discord")
@@ -508,353 +485,228 @@ describe("Sign-in providers (integration)", () => {
       );
       expect(await prisma.user.count()).toBe(0);
     });
+
+    it("no longer offers linking another provider", async () => {
+      const auth = await createAuthenticatedUser(prisma, module);
+      await request(app.getHttpServer())
+        .get("/v1/auth/discord/link")
+        .set("Cookie", auth.cookie)
+        .expect(404);
+    });
   });
 
-  describe("linking while signed in", () => {
-    it("links a Discord account whose email differs from the account's", async () => {
-      const auth = await createAuthenticatedUser(prisma, module, {
-        email: "aragorn@gondor.example",
-      });
-      await prisma.account.create({
-        data: {
-          userId: auth.user.id,
-          provider: "google",
-          providerAccountId: "google-2",
-        },
-      });
+  describe("confirming a new account whose address another account gives", () => {
+    /** A Discord account, then a Google sign-in with its address. */
+    async function pendingGoogleSignup(): Promise<string> {
       mockDiscord({
-        id: "discord-4",
-        username: "strider",
-        email: "strider@bree.example",
-        verified: false,
-      });
-
-      const res = await runFlow("discord", auth.cookie);
-
-      expect(res.headers.location).toBe(`${WEB_URL}/account?linked=discord`);
-      expect(await identitiesOf(auth.user.id)).toEqual([
-        { provider: "discord", providerAccountId: "discord-4" },
-        { provider: "google", providerAccountId: "google-2" },
-      ]);
-      expect(await prisma.user.count()).toBe(1);
-    });
-
-    it("refuses to link a Discord account that already signs in to another user", async () => {
-      const owner = await createAuthenticatedUser(prisma, module, {
-        email: "boromir@gondor.example",
-      });
-      await prisma.account.create({
-        data: {
-          userId: owner.user.id,
-          provider: "discord",
-          providerAccountId: "discord-5",
-        },
-      });
-      const auth = await createAuthenticatedUser(prisma, module, {
-        email: "faramir@gondor.example",
-      });
-      mockDiscord({ id: "discord-5", username: "boromir", verified: true });
-
-      const res = await runFlow("discord", auth.cookie);
-
-      expect(res.headers.location).toBe(
-        `${WEB_URL}/account?link_error=identity_taken&provider=discord`,
-      );
-      expect(await identitiesOf(auth.user.id)).toEqual([]);
-      expect(await identitiesOf(owner.user.id)).toEqual([
-        { provider: "discord", providerAccountId: "discord-5" },
-      ]);
-    });
-
-    it("marks the address proven when the user links a Google account that verified it", async () => {
-      mockDiscord({
-        id: "discord-11",
-        username: "legolas",
-        email: "legolas@mirkwood.example",
+        id: "discord-eowyn",
+        username: "eowyn",
+        email: "eowyn@rohan.example",
         verified: true,
       });
-      const discord = await runFlow("discord");
-      const cookies = cookiesFrom(discord);
+      await runFlow("discord");
       mockGoogle({
-        sub: "google-11",
-        email: "Legolas@Mirkwood.example",
+        sub: "google-eowyn",
+        name: "Eowyn",
+        email: "eowyn@rohan.example",
+        email_verified: true,
+      });
+      const res = await runFlow("google");
+      sentEmails = [];
+      return `pending_signup=${cookiesFrom(res)["pending_signup"]}`;
+    }
+
+    it("keeps the pending sign-in in an HttpOnly, SameSite=Strict cookie", async () => {
+      mockDiscord({
+        id: "discord-6",
+        username: "eowyn",
+        email: "eowyn@rohan.example",
+        verified: true,
+      });
+      await runFlow("discord");
+      mockGoogle({
+        sub: "google-6",
+        email: "eowyn@rohan.example",
         email_verified: true,
       });
 
-      const res = await runFlow(
-        "google",
-        `auth_token=${cookies["auth_token"]}`,
-      );
+      const res = await runFlow("google");
 
-      expect(res.headers.location).toBe(`${WEB_URL}/account?linked=google`);
-      const user = await prisma.user.findFirstOrThrow({
-        select: { id: true, email: true, emailVerified: true },
+      const header = (res.headers["set-cookie"] as unknown as string[]).find(
+        (line) => line.startsWith("pending_signup="),
+      );
+      expect(header).toMatch(/HttpOnly/);
+      expect(header).toMatch(/SameSite=Strict/);
+      expect(header).toMatch(/Max-Age=600/);
+    });
+
+    it("describes the sign-in and the providers of the accounts that give its address", async () => {
+      const cookie = await pendingGoogleSignup();
+
+      const res = await request(app.getHttpServer())
+        .get("/v1/auth/pending-signup")
+        .set("Cookie", cookie)
+        .expect(200);
+
+      expect(res.body).toEqual({
+        provider: "google",
+        email: "eowyn@rohan.example",
+        existingProviders: ["discord"],
       });
-      expect(user).toEqual({
-        id: expect.any(String),
-        email: "legolas@mirkwood.example",
+    });
+
+    it("creates a separate account on confirmation and signs in to it, leaving the Discord account unchanged", async () => {
+      const cookie = await pendingGoogleSignup();
+
+      const res = await request(app.getHttpServer())
+        .post("/v1/auth/pending-signup")
+        .set("Cookie", cookie)
+        .expect(200);
+
+      expect(res.body).toEqual({ redirectTo: "/projects" });
+      expect(await usersWithAccounts()).toEqual([
+        {
+          email: "eowyn@rohan.example",
+          emailVerified: false,
+          accounts: [
+            { provider: "discord", providerAccountId: "discord-eowyn" },
+          ],
+        },
+        {
+          email: "eowyn@rohan.example",
+          emailVerified: true,
+          accounts: [{ provider: "google", providerAccountId: "google-eowyn" }],
+        },
+      ]);
+      const me = await request(app.getHttpServer())
+        .get("/v1/auth/me")
+        .set("Cookie", `auth_token=${cookiesFrom(res)["auth_token"]}`)
+        .expect(200);
+      expect(me.body).toMatchObject({
+        signInProvider: "google",
         emailVerified: true,
       });
-      expect(await identitiesOf(user.id)).toEqual([
-        { provider: "discord", providerAccountId: "discord-11" },
-        { provider: "google", providerAccountId: "google-11" },
-      ]);
+      expect(sentEmails).toEqual([]);
     });
 
-    it("links only one of two Discord accounts whose link flows finish at once", async () => {
-      const auth = await createAuthenticatedUser(prisma, module);
-      // Both flows check for a linked Discord account before either links.
-      const heldChecks: Array<() => void> = [];
-      const findFirst = prisma.account.findFirst.bind(prisma.account);
-      const spy = vi
-        .spyOn(prisma.account, "findFirst")
-        .mockImplementation((async (args: Parameters<typeof findFirst>[0]) => {
-          const found = await findFirst(args);
-          await new Promise<void>((resume) => {
-            heldChecks.push(resume);
-            if (heldChecks.length === 2) heldChecks.forEach((go) => go());
-          });
-          return found;
-        }) as unknown as typeof prisma.account.findFirst);
-      const authService = module.get(AuthService);
-      const profile = (id: string) => ({
-        provider: "discord" as const,
-        providerId: id,
-        email: null,
-        emailVerified: false,
-      });
-
-      const results = await Promise.all([
-        authService.linkIdentity(auth.user.id, profile("discord-a")),
-        authService.linkIdentity(auth.user.id, profile("discord-b")),
-      ]);
-      spy.mockRestore();
-
-      expect(results.map((result) => JSON.stringify(result)).sort()).toEqual([
-        JSON.stringify({ kind: "linked" }),
-        JSON.stringify({ kind: "refused", reason: "provider_already_linked" }),
-      ]);
-      const linked = await identitiesOf(auth.user.id);
-      expect(linked).toHaveLength(1);
-      expect(linked[0]!.provider).toBe("discord");
-    });
-
-    it("requires a signed-in user to start linking", async () => {
-      await request(app.getHttpServer())
-        .get("/v1/auth/discord/link")
-        .expect(401);
-    });
-  });
-
-  describe("sign-in methods", () => {
-    it("lists the providers the user can sign in with", async () => {
-      const auth = await createAuthenticatedUser(prisma, module);
-      const google = await prisma.account.create({
-        data: {
-          userId: auth.user.id,
-          provider: "google",
-          providerAccountId: "google-3",
-        },
-      });
-
-      const res = await request(app.getHttpServer())
-        .get("/v1/auth/sign-in-methods")
-        .set("Cookie", auth.cookie)
-        .expect(200);
-
-      expect(res.body).toEqual([
-        {
-          id: google.id,
-          provider: "google",
-          linkedAt: google.createdAt.toISOString(),
-        },
-      ]);
-    });
-
-    it("refuses to remove the only sign-in method", async () => {
-      const auth = await createAuthenticatedUser(prisma, module);
-      const google = await prisma.account.create({
-        data: {
-          userId: auth.user.id,
-          provider: "google",
-          providerAccountId: "google-4",
-        },
-      });
-
-      const res = await request(app.getHttpServer())
-        .delete(`/v1/auth/sign-in-methods/${google.id}`)
-        .set("Cookie", auth.cookie)
-        .set("x-csrf-token", auth.csrfToken)
-        .expect(409);
-
-      expect(res.body.message).toBe(
-        "You can't remove your only way to sign in. Link another one first.",
-      );
-      expect(await identitiesOf(auth.user.id)).toEqual([
-        { provider: "google", providerAccountId: "google-4" },
-      ]);
-    });
-
-    it("removes a sign-in method and signs out the user's other sessions", async () => {
-      const auth = await createAuthenticatedUser(prisma, module, {
-        email: "eowyn@rohan.example",
-      });
-      await prisma.account.create({
-        data: {
-          userId: auth.user.id,
-          provider: "google",
-          providerAccountId: "google-5",
-        },
-      });
-      const discord = await prisma.account.create({
-        data: {
-          userId: auth.user.id,
-          provider: "discord",
-          providerAccountId: "discord-6",
-        },
-      });
-      const otherDevice = await prisma.session.create({
-        data: {
-          userId: auth.user.id,
-          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-        },
-      });
-
-      const res = await request(app.getHttpServer())
-        .delete(`/v1/auth/sign-in-methods/${discord.id}`)
-        .set("Cookie", auth.cookie)
-        .set("x-csrf-token", auth.csrfToken)
-        .expect(200);
-
-      expect(res.body).toEqual({ signedOutSessions: 1 });
-      expect(await identitiesOf(auth.user.id)).toEqual([
-        { provider: "google", providerAccountId: "google-5" },
-      ]);
-      const sessions = await prisma.session.findMany({
-        where: { userId: auth.user.id },
-        select: { id: true, isValid: true },
-        orderBy: { createdAt: "asc" },
-      });
-      expect(sessions).toEqual([
-        { id: auth.session.id, isValid: true },
-        { id: otherDevice.id, isValid: false },
-      ]);
-    });
-
-    it("refuses sign-in with a removed provider account even when its verified email matches", async () => {
-      const auth = await createAuthenticatedUser(prisma, module, {
-        email: "eowyn@rohan.example",
-      });
-      await prisma.account.create({
-        data: {
-          userId: auth.user.id,
-          provider: "google",
-          providerAccountId: "google-7",
-        },
-      });
-      const discord = await prisma.account.create({
-        data: {
-          userId: auth.user.id,
-          provider: "discord",
-          providerAccountId: "discord-8",
-        },
-      });
-      await request(app.getHttpServer())
-        .delete(`/v1/auth/sign-in-methods/${discord.id}`)
-        .set("Cookie", auth.cookie)
-        .set("x-csrf-token", auth.csrfToken)
-        .expect(200);
+    it("sends a confirmed Discord account a code like any new Discord account", async () => {
+      await googleUser("gandalf@shire.example", "google-1");
       mockDiscord({
-        id: "discord-8",
-        username: "eowyn",
-        email: "eowyn@rohan.example",
+        id: "discord-7",
+        username: "mithrandir",
+        email: "gandalf@shire.example",
         verified: true,
       });
+      const pending = await runFlow("discord");
 
-      const res = await runFlow("discord");
-
-      expect(res.headers.location).toBe(
-        `${WEB_URL}/auth/signin?error=method_removed&provider=discord`,
-      );
-      expect(cookiesFrom(res)["auth_token"]).toBeUndefined();
-      expect(await identitiesOf(auth.user.id)).toEqual([
-        { provider: "google", providerAccountId: "google-7" },
-      ]);
-    });
-
-    it("lets a removed provider account be linked again while signed in, after which it signs in", async () => {
-      const auth = await createAuthenticatedUser(prisma, module, {
-        email: "eowyn@rohan.example",
-      });
-      await prisma.account.create({
-        data: {
-          userId: auth.user.id,
-          provider: "google",
-          providerAccountId: "google-8",
-        },
-      });
-      const discord = await prisma.account.create({
-        data: {
-          userId: auth.user.id,
-          provider: "discord",
-          providerAccountId: "discord-9",
-        },
-      });
       await request(app.getHttpServer())
-        .delete(`/v1/auth/sign-in-methods/${discord.id}`)
-        .set("Cookie", auth.cookie)
-        .set("x-csrf-token", auth.csrfToken)
+        .post("/v1/auth/pending-signup")
+        .set(
+          "Cookie",
+          `pending_signup=${cookiesFrom(pending)["pending_signup"]}`,
+        )
         .expect(200);
-      const profile = {
-        id: "discord-9",
-        username: "eowyn",
-        email: "eowyn@rohan.example",
-        verified: true,
-      };
 
-      mockDiscord(profile);
-      const link = await runFlow("discord", auth.cookie);
-      expect(link.headers.location).toBe(`${WEB_URL}/account?linked=discord`);
-
-      mockDiscord(profile);
-      const signIn = await runFlow("discord");
-      expect(signIn.headers.location).toBe(`${WEB_URL}/projects`);
-      expect(await identitiesOf(auth.user.id)).toEqual([
-        { provider: "discord", providerAccountId: "discord-9" },
-        { provider: "google", providerAccountId: "google-8" },
+      expect(sentEmails).toEqual([
+        { kind: "EMAIL_VERIFICATION_CODE", to: ["gandalf@shire.example"] },
       ]);
-      expect(await prisma.removedSignInMethod.count()).toBe(0);
+      expect(await prisma.user.count()).toBe(2);
     });
 
-    it("does not remove another user's sign-in method", async () => {
-      const owner = await createAuthenticatedUser(prisma, module, {
-        email: "owner@example.com",
-      });
-      await prisma.account.create({
-        data: {
-          userId: owner.user.id,
-          provider: "google",
-          providerAccountId: "google-6",
-        },
-      });
-      const discord = await prisma.account.create({
-        data: {
-          userId: owner.user.id,
-          provider: "discord",
-          providerAccountId: "discord-7",
-        },
-      });
-      const other = await createAuthenticatedUser(prisma, module, {
-        email: "other@example.com",
-      });
+    it("creates nothing when the user cancels, and the cancelled sign-in can't be confirmed later", async () => {
+      const cookie = await pendingGoogleSignup();
 
       await request(app.getHttpServer())
-        .delete(`/v1/auth/sign-in-methods/${discord.id}`)
-        .set("Cookie", other.cookie)
-        .set("x-csrf-token", other.csrfToken)
+        .delete("/v1/auth/pending-signup")
+        .set("Cookie", cookie)
+        .expect(204);
+      await request(app.getHttpServer())
+        .post("/v1/auth/pending-signup")
+        .set("Cookie", cookie)
         .expect(404);
 
-      expect(await identitiesOf(owner.user.id)).toHaveLength(2);
+      expect(await prisma.user.count()).toBe(1);
+      expect(
+        await prisma.account.count({ where: { provider: "google" } }),
+      ).toBe(0);
+    });
+
+    it("creates one account when the same confirmation is sent twice", async () => {
+      const cookie = await pendingGoogleSignup();
+
+      await request(app.getHttpServer())
+        .post("/v1/auth/pending-signup")
+        .set("Cookie", cookie)
+        .expect(200);
+      const again = await request(app.getHttpServer())
+        .post("/v1/auth/pending-signup")
+        .set("Cookie", cookie)
+        .expect(404);
+
+      expect(cookiesFrom(again)["auth_token"]).toBeUndefined();
+      expect(await prisma.user.count()).toBe(2);
+    });
+
+    function signupCookie(overrides: Partial<PendingSignup>, secret?: string) {
+      const signup: PendingSignup = {
+        nonce: "nonce-1",
+        provider: "google",
+        providerId: "google-forged",
+        email: "eowyn@rohan.example",
+        emailVerified: true,
+        name: null,
+        avatarUrl: null,
+        returnTo: null,
+        issuedAt: Date.now(),
+        ...overrides,
+      };
+      return `pending_signup=${encodePendingSignup(
+        signup,
+        secret ?? process.env.JWT_SECRET!,
+      )}`;
+    }
+
+    it("refuses a pending sign-in older than 10 minutes and creates nothing", async () => {
+      const cookie = signupCookie({ issuedAt: Date.now() - 11 * 60 * 1000 });
+
+      await request(app.getHttpServer())
+        .get("/v1/auth/pending-signup")
+        .set("Cookie", cookie)
+        .expect(404);
+      const res = await request(app.getHttpServer())
+        .post("/v1/auth/pending-signup")
+        .set("Cookie", cookie)
+        .expect(404);
+
+      expect(res.body.error).toBe("signup_expired");
+      expect(await prisma.user.count()).toBe(0);
+    });
+
+    it("refuses a pending sign-in signed with another secret, or changed after signing", async () => {
+      const forged = signupCookie({}, "another-secret-at-least-32-characters");
+      const valid = signupCookie({});
+      const [value, signature] = valid
+        .slice("pending_signup=".length)
+        .split(".");
+      const changed = JSON.parse(Buffer.from(value!, "base64url").toString());
+      changed.providerId = "google-someone-else";
+      const tampered = `pending_signup=${Buffer.from(JSON.stringify(changed)).toString("base64url")}.${signature}`;
+
+      for (const cookie of [forged, tampered]) {
+        await request(app.getHttpServer())
+          .post("/v1/auth/pending-signup")
+          .set("Cookie", cookie)
+          .expect(404);
+      }
+
+      expect(await prisma.user.count()).toBe(0);
+    });
+
+    it("refuses a confirmation without a pending sign-in", async () => {
+      await request(app.getHttpServer())
+        .post("/v1/auth/pending-signup")
+        .expect(404);
+      expect(await prisma.user.count()).toBe(0);
     });
   });
 
@@ -871,30 +723,30 @@ describe("Sign-in providers (integration)", () => {
   });
 });
 
-describe("Sign-in providers without Discord or LinkedIn configured (integration)", () => {
-  const optional = [
-    "DISCORD_CLIENT_ID",
-    "DISCORD_CLIENT_SECRET",
-    "DISCORD_CALLBACK_URL",
-    "LINKEDIN_CLIENT_ID",
-    "LINKEDIN_CLIENT_SECRET",
-    "LINKEDIN_CALLBACK_URL",
-  ];
+describe.each([
+  {
+    setup: "Discord and LinkedIn not configured",
+    unset: [
+      "DISCORD_CLIENT_ID",
+      "DISCORD_CLIENT_SECRET",
+      "DISCORD_CALLBACK_URL",
+      "LINKEDIN_CLIENT_ID",
+      "LINKEDIN_CLIENT_SECRET",
+      "LINKEDIN_CALLBACK_URL",
+    ],
+  },
+  { setup: "user email off", unset: ["USER_EMAIL_ENABLED"] },
+])("Sign-in providers with $setup (integration)", ({ unset }) => {
   const saved: Record<string, string | undefined> = {};
   let app: INestApplication;
   let prisma: PrismaService;
-  let module: TestingModule;
 
   beforeAll(async () => {
-    for (const name of optional) {
+    for (const name of unset) {
       saved[name] = process.env[name];
       delete process.env[name];
     }
-    ({ app, prisma, module } = await createTestApp());
-  });
-
-  beforeEach(async () => {
-    await cleanDatabase(prisma);
+    ({ app, prisma } = await createTestApp());
   });
 
   afterAll(async () => {
@@ -911,41 +763,10 @@ describe("Sign-in providers without Discord or LinkedIn configured (integration)
     expect(res.body).toEqual({ providers: ["google"] });
   });
 
-  it("answers 404 for an unconfigured provider's sign-in", async () => {
+  it("answers 404 for a Discord or LinkedIn sign-in", async () => {
     await request(app.getHttpServer()).get("/v1/auth/discord").expect(404);
     await request(app.getHttpServer())
       .get("/v1/auth/linkedin/callback")
       .expect(404);
-  });
-
-  it("refuses to remove Google when the only other method is for Discord, which is turned off", async () => {
-    const auth = await createAuthenticatedUser(prisma, module);
-    const google = await prisma.account.create({
-      data: {
-        userId: auth.user.id,
-        provider: "google",
-        providerAccountId: "google-9",
-      },
-    });
-    await prisma.account.create({
-      data: {
-        userId: auth.user.id,
-        provider: "discord",
-        providerAccountId: "discord-12",
-      },
-    });
-
-    const res = await request(app.getHttpServer())
-      .delete(`/v1/auth/sign-in-methods/${google.id}`)
-      .set("Cookie", auth.cookie)
-      .set("x-csrf-token", auth.csrfToken)
-      .expect(409);
-
-    expect(res.body.message).toBe(
-      "You can't remove your only way to sign in. Link another one first.",
-    );
-    expect(
-      await prisma.account.count({ where: { userId: auth.user.id } }),
-    ).toBe(2);
   });
 });

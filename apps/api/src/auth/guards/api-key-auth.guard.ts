@@ -47,6 +47,11 @@ export class ApiKeyAuthGuard extends AuthGuard("jwt") implements CanActivate {
     }
 
     const apiKey = await this.apiKeysService.validate(token);
+    if (!apiKey.project.owner.emailVerified) {
+      throw new ForbiddenException(
+        "The account that owns this API key has not verified its email address",
+      );
+    }
 
     const params = request.params as Record<string, string | undefined>;
     const routeProjectSlug = params?.projectSlug ?? params?.slug;
@@ -81,6 +86,7 @@ export class ApiKeyAuthGuard extends AuthGuard("jwt") implements CanActivate {
     const user: AuthUser = {
       id: apiKey.project.ownerId,
       email: "",
+      emailVerified: true,
       roles: ["USER"],
       sessionId: "",
       apiKey: {
