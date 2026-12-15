@@ -3,10 +3,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { buttonVariants } from "@loreum/ui/button";
-import { cn } from "@/lib/utils";
-import { googleLoginUrl } from "@/lib/auth-urls";
-import { GoogleIcon } from "@/components/google-icon";
+import { SignInOptions } from "@/components/sign-in-providers";
 import { AuthShell } from "@/components/auth-shell";
 
 export default function SignUpPage() {
@@ -27,16 +24,11 @@ function SignUpInner() {
       title="Start your world"
       description="Free to start, no card required."
     >
-      <a
-        href={googleLoginUrl(returnTo)}
-        className={cn(
-          buttonVariants({ variant: "outline", size: "lg" }),
-          "h-11 w-full gap-2.5",
-        )}
-      >
-        <GoogleIcon />
-        Continue with Google
-      </a>
+      <SignInOptions
+        returnTo={returnTo}
+        error={searchParams.get("error")}
+        errorProvider={searchParams.get("provider")}
+      />
       <p className="mt-8 border-t pt-6 text-sm text-muted-foreground">
         Already have an account?{" "}
         <Link

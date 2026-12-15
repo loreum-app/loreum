@@ -126,13 +126,38 @@ Health check. No authentication required.
 
 ### Auth
 
-#### `GET /auth/google` - Built
+#### `GET /auth/providers` - Built
 
-Initiate Google OAuth flow. Redirects to Google login.
+Sign-in providers this server has configured, in display order.
 
-#### `GET /auth/google/callback` - Built
+**Response:** `{ "providers": ["google", "discord", "linkedin"] }`
 
-Google OAuth callback. Sets `auth_token` and `csrf_token` cookies, redirects to `CORS_ORIGIN`.
+#### `GET /auth/:provider` - Built
+
+Starts a sign-in with `google`, `discord`, or `linkedin` (404 when that provider is not configured). Optional `?return_to=/path` is where the browser goes after signing in.
+
+#### `GET /auth/:provider/link` - Built
+
+Starts linking a provider account to the signed-in user (cookie auth).
+
+#### `GET /auth/:provider/callback` - Built
+
+The provider's redirect back to the API. The state must match the signed `oauth_state_<provider>` cookie set when the flow started.
+
+- **Sign-in:** a linked provider account signs in its user. An unlinked one signs in by email only when the provider verified the email: it joins the account with that email or creates one. Sets `auth_token` and `csrf_token` and redirects to `return_to` or `/projects`. A refusal redirects to `/auth/signin?error=<code>&provider=<provider>`, where the code is `email_missing`, `email_unverified`, `method_removed` (the user removed this provider account; only linking it while signed in brings it back), `provider_already_linked`, or `oauth_failed`.
+- **Link:** redirects to `/account?linked=<provider>`, or to `/account?link_error=<code>&provider=<provider>` with `identity_taken`, `provider_already_linked`, `session_changed`, or `oauth_failed`.
+
+#### `GET /auth/sign-in-methods` - Built
+
+The provider accounts the user can sign in with.
+
+**Response:** `[{ "id": string, "provider": "google" | "discord" | "linkedin", "linkedAt": ISO date }]`
+
+#### `DELETE /auth/sign-in-methods/:id` - Built
+
+Removes a sign-in method and signs out the user's other sessions. The provider account then no longer signs in by email; only linking it while signed in brings it back. 409 when it is the user's last method; 404 when it is not theirs.
+
+**Response:** `{ "signedOutSessions": number }`
 
 #### `GET /auth/me` - Built
 
@@ -1322,37 +1347,39 @@ A project with thousands of entities and images fits these limits: the data is o
 
 ### Optional Environment Variables
 
-| Variable                                     | Default                  | Description                                                                                                                               |
-| -------------------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `JWT_ACCESS_TTL`                             | `2h`                     | JWT expiration                                                                                                                            |
-| `TOKEN_ROTATION_MINUTES`                     | `100`                    | Token rotation interval                                                                                                                   |
-| `SESSION_TTL_DAYS`                           | `60`                     | Session TTL                                                                                                                               |
-| `REDIS_URL`                                  | `redis://localhost:6379` | Redis connection                                                                                                                          |
-| `COOKIE_DOMAIN`                              | -                        | Cookie domain scope                                                                                                                       |
-| `PUBLIC_API_URL`                             | `http://localhost:3021`  | Public API origin; OAuth issuer and base of every MCP URL. Must be exactly what clients paste                                             |
-| `WEB_URL`                                    | `CORS_ORIGIN`            | Web app origin (consent page, post-login redirect)                                                                                        |
-| `OAUTH_ACCESS_TOKEN_TTL_SECONDS`             | `3600`                   | MCP OAuth access token lifetime                                                                                                           |
-| `OAUTH_REFRESH_TOKEN_TTL_SECONDS`            | `7776000`                | MCP OAuth refresh token lifetime (90 days)                                                                                                |
-| `OAUTH_ALLOWED_REDIRECT_URIS`                | -                        | Extra redirect URIs accepted for any client (comma separated)                                                                             |
-| `BILLING_ENABLED`                            | `false`                  | Enforce plan features/limits. Off = every account has everything                                                                          |
-| `R2_KEY_PREFIX`                              | (empty)                  | Folder for new image objects, e.g. `dev/` to keep development uploads apart                                                               |
-| `DATABASE_POOL_SIZE`                         | `10`                     | Postgres connections per API process; all processes together must fit `max_connections`                                                   |
-| `DATABASE_LOCK_TIMEOUT_MS`                   | `10000`                  | How long a request waits for a lock held by other work before it gets a retryable 409                                                     |
-| `TRUST_PROXY`                                | -                        | Proxies whose forwarding headers name the client: `loopback` (the default), `cloudflare`, IP addresses, or CIDR ranges. See DEPLOYMENT.md |
-| `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_API_TOKEN` | -                        | Zone and API token (Cache Purge permission) used to purge images from Cloudflare's cache; purges are skipped without them                 |
-| `BULLMQ_PREFIX`                              | `bull`                   | Optional prefix of the job queue keys in Redis, to separate several Loreum instances on one Redis server                                  |
-| `IMAGE_LINK_TTL_SECONDS`                     | `3600`                   | How long the signed image links in a project export work, from 60 seconds to 7 days                                                       |
-| `EXPORT_CURSOR_SECRET`                       | -                        | Key that signs project export cursors. Required in production                                                                             |
-| `METRICS_TOKEN`                              | -                        | Bearer token for `GET /v1/metrics` (Prometheus). The endpoint is off without it                                                           |
-| `ALERT_WEBHOOK_URL`                          | -                        | Slack- or Discord-compatible webhook that receives alerts                                                                                 |
-| `ALERT_EMAIL_TO`                             | -                        | Comma-separated addresses that receive operator alerts by email                                                                           |
-| `SMTP_HOST`                                  | -                        | SMTP server for outbound email; without it emails are logged, not sent                                                                    |
-| `SMTP_PORT`                                  | `465`                    | SMTP port: 465 uses implicit TLS, any other port requires STARTTLS                                                                        |
-| `SMTP_USER`, `SMTP_PASSWORD`                 | -                        | SMTP login, set together or not at all                                                                                                    |
-| `MAIL_FROM`                                  | -                        | Sender for outbound email; required with `SMTP_HOST`, as is `ALERT_EMAIL_TO`                                                              |
-| `ABUSE_THROTTLED_PER_5_MIN`                  | `100`                    | Refused requests from one client in 5 minutes that raise an alert                                                                         |
-| `ABUSE_IMAGE_GIB_PER_HOUR`                   | `5`                      | GiB of images sent to one client in an hour that raise an alert                                                                           |
-| `ABUSE_EXPORTS_PER_DAY`                      | `50`                     | Exports requested by one client in a day that raise an alert                                                                              |
+| Variable                                                                | Default                  | Description                                                                                                                               |
+| ----------------------------------------------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `JWT_ACCESS_TTL`                                                        | `2h`                     | JWT expiration                                                                                                                            |
+| `TOKEN_ROTATION_MINUTES`                                                | `100`                    | Token rotation interval                                                                                                                   |
+| `SESSION_TTL_DAYS`                                                      | `60`                     | Session TTL                                                                                                                               |
+| `REDIS_URL`                                                             | `redis://localhost:6379` | Redis connection                                                                                                                          |
+| `COOKIE_DOMAIN`                                                         | -                        | Cookie domain scope                                                                                                                       |
+| `PUBLIC_API_URL`                                                        | `http://localhost:3021`  | Public API origin; OAuth issuer and base of every MCP URL. Must be exactly what clients paste                                             |
+| `WEB_URL`                                                               | `CORS_ORIGIN`            | Web app origin (consent page, post-login redirect)                                                                                        |
+| `OAUTH_ACCESS_TOKEN_TTL_SECONDS`                                        | `3600`                   | MCP OAuth access token lifetime                                                                                                           |
+| `OAUTH_REFRESH_TOKEN_TTL_SECONDS`                                       | `7776000`                | MCP OAuth refresh token lifetime (90 days)                                                                                                |
+| `OAUTH_ALLOWED_REDIRECT_URIS`                                           | -                        | Extra redirect URIs accepted for any client (comma separated)                                                                             |
+| `BILLING_ENABLED`                                                       | `false`                  | Enforce plan features/limits. Off = every account has everything                                                                          |
+| `R2_KEY_PREFIX`                                                         | (empty)                  | Folder for new image objects, e.g. `dev/` to keep development uploads apart                                                               |
+| `DATABASE_POOL_SIZE`                                                    | `10`                     | Postgres connections per API process; all processes together must fit `max_connections`                                                   |
+| `DATABASE_LOCK_TIMEOUT_MS`                                              | `10000`                  | How long a request waits for a lock held by other work before it gets a retryable 409                                                     |
+| `TRUST_PROXY`                                                           | -                        | Proxies whose forwarding headers name the client: `loopback` (the default), `cloudflare`, IP addresses, or CIDR ranges. See DEPLOYMENT.md |
+| `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_API_TOKEN`                            | -                        | Zone and API token (Cache Purge permission) used to purge images from Cloudflare's cache; purges are skipped without them                 |
+| `BULLMQ_PREFIX`                                                         | `bull`                   | Optional prefix of the job queue keys in Redis, to separate several Loreum instances on one Redis server                                  |
+| `IMAGE_LINK_TTL_SECONDS`                                                | `3600`                   | How long the signed image links in a project export work, from 60 seconds to 7 days                                                       |
+| `EXPORT_CURSOR_SECRET`                                                  | -                        | Key that signs project export cursors. Required in production                                                                             |
+| `METRICS_TOKEN`                                                         | -                        | Bearer token for `GET /v1/metrics` (Prometheus). The endpoint is off without it                                                           |
+| `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `DISCORD_CALLBACK_URL`    | -                        | Discord sign-in; on when all three are set. See DEPLOYMENT.md                                                                             |
+| `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `LINKEDIN_CALLBACK_URL` | -                        | LinkedIn sign-in; on when all three are set. See DEPLOYMENT.md                                                                            |
+| `ALERT_WEBHOOK_URL`                                                     | -                        | Slack- or Discord-compatible webhook that receives alerts                                                                                 |
+| `ALERT_EMAIL_TO`                                                        | -                        | Comma-separated addresses that receive operator alerts by email                                                                           |
+| `SMTP_HOST`                                                             | -                        | SMTP server for outbound email; without it emails are logged, not sent                                                                    |
+| `SMTP_PORT`                                                             | `465`                    | SMTP port: 465 uses implicit TLS, any other port requires STARTTLS                                                                        |
+| `SMTP_USER`, `SMTP_PASSWORD`                                            | -                        | SMTP login, set together or not at all                                                                                                    |
+| `MAIL_FROM`                                                             | -                        | Sender for outbound email; required with `SMTP_HOST`, as is `ALERT_EMAIL_TO`                                                              |
+| `ABUSE_THROTTLED_PER_5_MIN`                                             | `100`                    | Refused requests from one client in 5 minutes that raise an alert                                                                         |
+| `ABUSE_IMAGE_GIB_PER_HOUR`                                              | `5`                      | GiB of images sent to one client in an hour that raise an alert                                                                           |
+| `ABUSE_EXPORTS_PER_DAY`                                                 | `50`                     | Exports requested by one client in a day that raise an alert                                                                              |
 
 ---
 

@@ -90,6 +90,23 @@ OAuth provider link. One user can have multiple providers (Google, Discord, GitH
 
 ---
 
+### RemovedSignInMethod `removed_sign_in_methods` - Built
+
+A provider account its user removed as a sign-in method. It no longer signs in by matching its email; linking it while signed in deletes the row.
+
+| Field               | Type          | Notes                      |
+| ------------------- | ------------- | -------------------------- |
+| `id`                | String (cuid) | PK                         |
+| `userId`            | String        | FK -> User, who removed it |
+| `provider`          | String        |                            |
+| `providerAccountId` | String        |                            |
+| `removedAt`         | DateTime      |                            |
+
+**Unique:** `[provider, providerAccountId]`
+**Indexes:** `userId`
+
+---
+
 ### Session `sessions` - Built
 
 JWT session with rotating refresh tokens. Token family enables refresh token reuse detection.
@@ -99,7 +116,7 @@ JWT session with rotating refresh tokens. Token family enables refresh token reu
 | `id`           | String (cuid)  | PK                                           |
 | `userId`       | String         | FK -> User                                   |
 | `tokenFamily`  | String (uuid)  | Groups refresh chain                         |
-| `lastTokenIat` | Int?           | Last issued-at (replay detection)            |
+| `lastTokenIat` | Int?           | Issued-at of the newest token (reuse check)  |
 | `ipAddress`    | String?        | Client IP                                    |
 | `userAgent`    | String? (Text) | Browser/device                               |
 | `lastActiveAt` | DateTime       | Rolling activity                             |
@@ -109,7 +126,7 @@ JWT session with rotating refresh tokens. Token family enables refresh token reu
 
 **Indexes:** `userId`, `tokenFamily`, `expiresAt`
 
-**Design rationale:** Token family approach detects refresh token theft. If a stolen token is replayed, the family is invalidated, forcing re-auth on all devices in that session.
+**Design rationale:** Each rotation issues a newer token. A token older than `lastTokenIat` works only for 60 seconds after that rotation, for requests already in flight; after that, presenting it ends the session, so a copied cookie stops working once either holder rotates and its use signs both out. `tokenFamily` is still written to tokens but no longer checked.
 
 ---
 

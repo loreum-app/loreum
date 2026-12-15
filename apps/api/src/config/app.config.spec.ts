@@ -1,5 +1,5 @@
 import { ConfigService } from "@nestjs/config";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppConfig } from "./app.config";
 
 const configWith = (env: Record<string, string>) =>
@@ -129,5 +129,56 @@ describe("AppConfig.mail", () => {
     ],
   ])("refuses %j, which could not send alerts", (env, error) => {
     expect(() => configWith(env).mail).toThrow(error);
+  });
+});
+
+describe("AppConfig optional sign-in providers", () => {
+  // The test setup configures every provider in process.env, which
+  // ConfigService reads too.
+  beforeEach(() => {
+    for (const provider of ["DISCORD", "LINKEDIN"]) {
+      for (const name of ["CLIENT_ID", "CLIENT_SECRET", "CALLBACK_URL"]) {
+        vi.stubEnv(`${provider}_${name}`, undefined);
+      }
+    }
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("leaves Discord and LinkedIn off when their variables are unset", () => {
+    const config = configWith({});
+    expect(config.discord).toBeNull();
+    expect(config.linkedin).toBeNull();
+  });
+
+  it("reads a provider's client when all three variables are set", () => {
+    expect(
+      configWith({
+        LINKEDIN_CLIENT_ID: "client",
+        LINKEDIN_CLIENT_SECRET: "secret",
+        LINKEDIN_CALLBACK_URL:
+          "https://api.loreum.app/v1/auth/linkedin/callback",
+      }).linkedin,
+    ).toEqual({
+      clientId: "client",
+      clientSecret: "secret",
+      callbackUrl: "https://api.loreum.app/v1/auth/linkedin/callback",
+    });
+  });
+
+  it("refuses a client ID without its secret and callback URL", () => {
+    expect(() => configWith({ DISCORD_CLIENT_ID: "client" }).discord).toThrow(
+      "DISCORD_CLIENT_SECRET and DISCORD_CALLBACK_URL must be set when DISCORD_CLIENT_ID is.",
+    );
+  });
+
+  it("refuses a secret without a client ID", () => {
+    expect(
+      () => configWith({ LINKEDIN_CLIENT_SECRET: "secret" }).linkedin,
+    ).toThrow(
+      "LINKEDIN_CLIENT_ID must be set when LINKEDIN_CLIENT_SECRET or LINKEDIN_CALLBACK_URL is.",
+    );
   });
 });

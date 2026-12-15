@@ -59,8 +59,15 @@ WEB_URL=https://loreum.app
 BILLING_ENABLED=false
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
+GOOGLE_CALLBACK_URL=https://api.loreum.app/v1/auth/google/callback
+# Optional. Discord and LinkedIn sign-in, each on when its three variables
+# are set. See "Sign-in providers" below.
 DISCORD_CLIENT_ID=
 DISCORD_CLIENT_SECRET=
+DISCORD_CALLBACK_URL=https://api.loreum.app/v1/auth/discord/callback
+LINKEDIN_CLIENT_ID=
+LINKEDIN_CLIENT_SECRET=
+LINKEDIN_CALLBACK_URL=https://api.loreum.app/v1/auth/linkedin/callback
 R2_ACCESS_KEY_ID=
 R2_SECRET_ACCESS_KEY=
 R2_BUCKET=
@@ -144,6 +151,50 @@ in both apps, the next visit after a change shows it. A failed refresh
 request is logged as a warning by the API and the page refreshes on that
 schedule instead. Creator profiles always refresh on that schedule.
 
+## Sign-in providers
+
+Google sign-in is required. Discord and LinkedIn are optional: each one is
+on when its client ID, client secret, and callback URL are all set, and the
+sign-in page shows its button only then. The API refuses to start when only
+some of a provider's three variables are set.
+
+Each provider sends the browser back to one callback URL on the API, for
+both signing in and linking. Register both URLs with the provider, and set
+the callback variable to the one for that environment:
+
+| Provider | Production                                         | Local development                                 |
+| -------- | -------------------------------------------------- | ------------------------------------------------- |
+| Google   | `https://api.loreum.app/v1/auth/google/callback`   | `http://localhost:3021/v1/auth/google/callback`   |
+| Discord  | `https://api.loreum.app/v1/auth/discord/callback`  | `http://localhost:3021/v1/auth/discord/callback`  |
+| LinkedIn | `https://api.loreum.app/v1/auth/linkedin/callback` | `http://localhost:3021/v1/auth/linkedin/callback` |
+
+A provider account that is not linked yet signs in by email only when the
+provider has verified the email; otherwise the sign-in is refused. Users
+link more providers from their account page.
+
+### Discord
+
+1. In the [Discord Developer Portal](https://discord.com/developers/applications),
+   create an application.
+2. On its **OAuth2** page, copy the client ID, reset and copy the client
+   secret, and add both redirect URLs.
+3. Set `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, and
+   `DISCORD_CALLBACK_URL`. The API asks for the `identify` and `email`
+   scopes.
+
+### LinkedIn
+
+1. In the [LinkedIn Developer Portal](https://www.linkedin.com/developers/apps),
+   create an app. LinkedIn requires a company page for it, and a page admin
+   must verify the app.
+2. On the **Products** tab, add **Sign In with LinkedIn using OpenID
+   Connect**.
+3. On the **Auth** tab, copy the client ID and primary client secret, and
+   add both URLs under **Authorized redirect URLs for your app**.
+4. Set `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, and
+   `LINKEDIN_CALLBACK_URL`. The API asks for the `openid`, `profile`, and
+   `email` scopes.
+
 ## Build & Deploy
 
 ```sh
@@ -200,6 +251,15 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
+- **0.12.0:** One expand-only migration (`removed_sign_in_methods`, a new
+  table) and no maintenance window. To turn on Discord or LinkedIn sign-in,
+  set their variables (see "Sign-in providers") before restarting the API.
+  Session tokens now stop working 60 seconds after they are rotated, and
+  using one later ends its session. A browser holding a current cookie is
+  unaffected; one whose last rotation response never arrived is signed out
+  once. A sign-in that is at the provider during the restart
+  comes back without the new state cookie and fails once; signing in again
+  works.
 - **0.11.1:** No migrations and no maintenance window. Wiki pages are now
   rendered for each request from cached API data, so the first page views
   after the restart are slower while the cache fills. While the API is

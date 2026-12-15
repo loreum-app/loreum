@@ -20,6 +20,14 @@ process.env.GOOGLE_CLIENT_ID = "test-google-client-id";
 process.env.GOOGLE_CLIENT_SECRET = "test-google-client-secret";
 process.env.GOOGLE_CALLBACK_URL =
   "http://localhost:3021/v1/auth/google/callback";
+process.env.DISCORD_CLIENT_ID = "test-discord-client-id";
+process.env.DISCORD_CLIENT_SECRET = "test-discord-client-secret";
+process.env.DISCORD_CALLBACK_URL =
+  "http://localhost:3021/v1/auth/discord/callback";
+process.env.LINKEDIN_CLIENT_ID = "test-linkedin-client-id";
+process.env.LINKEDIN_CLIENT_SECRET = "test-linkedin-client-secret";
+process.env.LINKEDIN_CALLBACK_URL =
+  "http://localhost:3021/v1/auth/linkedin/callback";
 process.env.CORS_ORIGIN = "http://localhost:3020";
 process.env.API_PORT = "3021";
 process.env.PUBLIC_API_URL = "http://localhost:3021";

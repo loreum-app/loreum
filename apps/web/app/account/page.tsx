@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import type {
@@ -20,6 +20,7 @@ import { api, ApiError } from "@/lib/api";
 import { PageHeader } from "@/components/page-header";
 import { SignalPanel } from "@/components/signal-panel";
 import { PublicProfilePanel } from "@/components/public-profile-panel";
+import { SignInMethodsPanel } from "@/components/sign-in-methods-panel";
 import { CREDIT_LABELS } from "@/lib/profile";
 
 const PLAN_NAMES: Record<Plan, string> = {
@@ -168,17 +169,17 @@ export default function AccountPage() {
                 <dt className="text-muted-foreground">Username</dt>
                 <dd className="font-mono">{user.username}</dd>
               </div>
-              <div className="flex justify-between gap-4 px-6 py-3">
-                <dt className="text-muted-foreground">Signed in with</dt>
-                <dd>Google</dd>
-              </div>
             </dl>
             <p className="border-t px-6 py-4 text-xs leading-relaxed text-muted-foreground">
-              Your name, email, and picture come from your Google account and
-              stay private. Change them there and they update here the next time
-              you sign in.
+              Your name, email, and picture come from the account you first
+              signed in with, and stay private.
             </p>
           </SignalPanel>
+
+          {/* Reads the link result from the URL, which needs a Suspense boundary. */}
+          <Suspense fallback={null}>
+            <SignInMethodsPanel onRemoved={() => void loadSessions()} />
+          </Suspense>
 
           <SignalPanel label="Plan">
             <div className="p-6">

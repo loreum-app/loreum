@@ -1,6 +1,13 @@
 export type Role = "USER" | "ADMIN";
 
-export type OAuthProvider = "google" | "discord" | "microsoft" | "linkedin";
+export type OAuthProvider = "google" | "discord" | "linkedin";
+
+/** A provider account the user can sign in with. */
+export interface SignInMethod {
+  id: string;
+  provider: OAuthProvider;
+  linkedAt: string;
+}
 
 export interface CurrentUser {
   id: string;
