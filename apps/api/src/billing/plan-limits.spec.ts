@@ -353,7 +353,10 @@ describe("Plan world limits (integration)", () => {
       const { a, b } = await proOwnerWithFourWorlds();
       world = a;
       const created = await addCharacter(a.slug, "Before").expect(201);
-      entryId = created.headers["loreum-history-entry"];
+      ({ id: entryId } = await prisma.ledgerEntry.findFirstOrThrow({
+        where: { projectId: a.id, targetId: created.body.id },
+        select: { id: true },
+      }));
       await stripeSays("canceled");
       await api("put", "/billing/kept-world").send({ projectId: b.id });
       now = new Date(LAUNCH.getTime() + 31 * DAY_MS);

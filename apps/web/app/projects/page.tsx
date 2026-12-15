@@ -90,16 +90,17 @@ export default function ProjectsPage() {
           <TriangleAlert className="mt-0.5 h-5 w-5 shrink-0 text-destructive" />
           <div className="space-y-2">
             <p>
-              <span className="font-semibold text-destructive">Warning:</span>{" "}
-              early access. You can currently create multiple private projects
-              on the Free plan. That is temporary.
+              <span className="font-semibold text-destructive">Note:</span>{" "}
+              early access. You can create as many projects as you like on the
+              Free plan until billing starts, and they stay editable on every
+              plan after that.
             </p>
             <p className="font-medium">
-              Free will only include{" "}
+              Once billing starts, Free includes{" "}
               {pendingFreeLimit === 1
-                ? "1 project"
-                : `${pendingFreeLimit} projects`}
-              , so keep that in mind when building your worlds.
+                ? "1 new project"
+                : `${pendingFreeLimit} new projects`}
+              .
             </p>
           </div>
         </div>
