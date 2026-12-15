@@ -285,9 +285,23 @@ export class AppConfig {
       const value = parseInt(this.configService.get(name) ?? "", 10);
       return Number.isFinite(value) && value > 0 ? value : fallback;
     };
+    const metricsPort = this.configService.get<string>("METRICS_PORT")?.trim();
+    const port = metricsPort ? Number(metricsPort) : null;
+    if (
+      port !== null &&
+      !(Number.isInteger(port) && port >= 0 && port <= 65535)
+    ) {
+      throw new Error(
+        `METRICS_PORT must be a port number, got "${metricsPort}".`,
+      );
+    }
     return {
-      /** Bearer token for GET /v1/metrics; the endpoint is off without it. */
-      metricsToken: this.configService.get<string>("METRICS_TOKEN") || null,
+      /**
+       * Port of the Prometheus scrape server (see MetricsServer), which
+       * listens on 127.0.0.1 only; null turns it off. 0 picks a free port,
+       * which only tests use.
+       */
+      metricsPort: port,
       /** Where alerts are posted, alongside or instead of email. */
       alertWebhookUrl:
         this.configService.get<string>("ALERT_WEBHOOK_URL") || null,
@@ -325,10 +339,8 @@ export class AppConfig {
         "SMTP_HOST must be set when SMTP_PORT, SMTP_USER, or SMTP_PASSWORD is.",
       );
     }
-    if (host && (!from || alertTo.length === 0)) {
-      throw new Error(
-        "MAIL_FROM and ALERT_EMAIL_TO must be set when SMTP_HOST is.",
-      );
+    if (host && !from) {
+      throw new Error("MAIL_FROM must be set when SMTP_HOST is.");
     }
     if (!user !== !password) {
       throw new Error("SMTP_USER and SMTP_PASSWORD must be set together.");
@@ -346,7 +358,12 @@ export class AppConfig {
           }
         : null,
       from: from ?? "",
-      /** Addresses that receive operator alerts; none turns alert email off. */
+      /**
+       * ALERT_EMAIL_TO: where operator alerts go while no admin has turned
+       * them on (see OperatorRecipients). Kept for one release so a deploy
+       * never leaves alerts without a recipient; remove it once an admin has
+       * opted in.
+       */
       alertTo,
     };
   }

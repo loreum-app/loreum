@@ -37,7 +37,7 @@ export class NotificationProcessor extends WorkerHost {
 
   /**
    * A job past its last try stays in the queue's failed set, the dead-letter
-   * queue, counted in /v1/metrics as loreum_queue_failed_jobs.
+   * queue, counted in the metric loreum_queue_failed_jobs.
    */
   @OnWorkerEvent("failed")
   onFailed(job: Job | undefined, error: Error): void {

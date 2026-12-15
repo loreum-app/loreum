@@ -12,9 +12,14 @@ const COUNT_TIMEOUT_MS = 1000;
 export const FAILED_JOBS_ALERT_THRESHOLD = 1_000;
 const CHECK_INTERVAL_MS = 10 * 60_000;
 
+/** Job states counted in loreum_queue_jobs. */
+const BACKLOG_STATES = ["waiting", "active", "delayed"] as const;
+
 /**
- * Publishes loreum_queue_failed_jobs: jobs each queue gave up on, which stay
- * in its failed set (the dead-letter queue) until removed. Every ten minutes
+ * Publishes loreum_queue_jobs, each queue's jobs waiting to run, running, and
+ * delayed (scheduled, or waiting for a retry), and loreum_queue_failed_jobs:
+ * jobs each queue gave up on, which stay in its failed set (the dead-letter
+ * queue) until removed. Every ten minutes
  * it also raises an operator alert for a queue holding
  * FAILED_JOBS_ALERT_THRESHOLD or more, so a pile-up is noticed before the
  * failed set's count limit drops the oldest; the alert layer sends one an
@@ -51,6 +56,24 @@ export class QueueMetrics implements OnModuleInit, OnModuleDestroy {
         }
       },
     });
+    new Gauge({
+      name: "loreum_queue_jobs",
+      help: "Jobs in each queue by state: waiting to run, running, or delayed until a set time.",
+      labelNames: ["queue", "state"],
+      registers: [this.metrics.registry],
+      async collect() {
+        this.reset();
+        for (const queue of queues) {
+          const counts = await withinTimeout(
+            queue.getJobCounts(...BACKLOG_STATES),
+          );
+          if (counts === null) continue;
+          for (const state of BACKLOG_STATES) {
+            this.set({ queue: queue.name, state }, counts[state] ?? 0);
+          }
+        }
+      },
+    });
     this.timer = setInterval(
       () => void this.checkFailedJobs(),
       CHECK_INTERVAL_MS,
@@ -76,9 +99,14 @@ export class QueueMetrics implements OnModuleInit, OnModuleDestroy {
 }
 
 /** A queue's failed-set size, or null when Redis does not answer in time. */
-async function failedCount(queue: Queue): Promise<number | null> {
+function failedCount(queue: Queue): Promise<number | null> {
+  return withinTimeout(queue.getFailedCount());
+}
+
+/** The answer, or null when Redis fails or does not answer in time. */
+async function withinTimeout<T>(answer: Promise<T>): Promise<T | null> {
   return Promise.race([
-    queue.getFailedCount(),
+    answer,
     new Promise<null>((resolve) =>
       setTimeout(() => resolve(null), COUNT_TIMEOUT_MS).unref(),
     ),

@@ -9,8 +9,9 @@ import {
   PrismaClientKnownRequestError,
   PrismaClientValidationError,
 } from "../../../generated/prisma/internal/prismaNamespace";
-import { Response } from "express";
+import { Request, Response } from "express";
 import { isRetryableConflict, WORLD_BUSY_MESSAGE } from "../database-conflicts";
+import { reportServerError } from "./error-reporting.filter";
 
 /**
  * Global exception filter that catches Prisma errors and maps them
@@ -30,11 +31,12 @@ export class PrismaExceptionFilter implements ExceptionFilter {
     const response = ctx.getResponse<Response>();
 
     if (exception instanceof PrismaClientKnownRequestError) {
-      return this.handleKnownError(exception, response);
+      return this.handleKnownError(exception, response, ctx.getRequest());
     }
 
     // PrismaClientValidationError — bad query shape, a bug in this server
     this.logger.error("Prisma validation error", exception.message);
+    reportServerError(exception, ctx.getRequest());
     response.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
       statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
       message: "Internal server error",
@@ -44,6 +46,7 @@ export class PrismaExceptionFilter implements ExceptionFilter {
   private handleKnownError(
     exception: PrismaClientKnownRequestError,
     response: Response,
+    request: Request,
   ) {
     // A lock timeout or deadlock with concurrent work; the request can be
     // sent again as it is.
@@ -103,6 +106,7 @@ export class PrismaExceptionFilter implements ExceptionFilter {
           `Unhandled Prisma error [${exception.code}]`,
           exception.message,
         );
+        reportServerError(exception, request);
         response.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
           statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
           message: "Internal server error",

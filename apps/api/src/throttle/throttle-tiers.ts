@@ -28,9 +28,4 @@ export const THROTTLE_TIERS = {
   images: tier(60, 300, 1_200),
   /** Project export: reads every table of a project. */
   export: tier(2, 5, 10),
-  /**
-   * Metrics scrapes: a scraper asks a few times a minute. Low enough that
-   * the bearer token cannot be guessed by trying.
-   */
-  metrics: tier(2, 10, 30),
 } as const;

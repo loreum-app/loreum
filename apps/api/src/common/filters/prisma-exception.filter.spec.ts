@@ -19,7 +19,10 @@ function captureResponse() {
     },
   };
   const host = {
-    switchToHttp: () => ({ getResponse: () => response }),
+    switchToHttp: () => ({
+      getResponse: () => response,
+      getRequest: () => ({ method: "GET" }),
+    }),
   } as unknown as ArgumentsHost;
   return { captured, host };
 }

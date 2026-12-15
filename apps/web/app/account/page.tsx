@@ -20,6 +20,7 @@ import { api, ApiError } from "@/lib/api";
 import { PageHeader } from "@/components/page-header";
 import { SignalPanel } from "@/components/signal-panel";
 import { PublicProfilePanel } from "@/components/public-profile-panel";
+import { OperatorAlertsPanel } from "@/components/operator-alerts-panel";
 import { CREDIT_LABELS } from "@/lib/profile";
 
 const PLAN_NAMES: Record<Plan, string> = {
@@ -201,6 +202,8 @@ export default function AccountPage() {
               )}
             </div>
           </SignalPanel>
+
+          {user.roles.includes("ADMIN") && <OperatorAlertsPanel />}
         </div>
 
         <div className="space-y-6">

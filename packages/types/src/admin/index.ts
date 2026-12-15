@@ -112,3 +112,22 @@ export type TopWorld =
       changesLast30Days: number;
       entities: number;
     };
+
+/**
+ * An admin's operator alert setting (GET and PUT /v1/admin/operator-alerts).
+ * Alerts about the service (abuse, outages, failed jobs) are emailed to
+ * every admin who turned them on.
+ */
+export interface OperatorAlertSettings {
+  enabled: boolean;
+  /** Where alerts are sent; null means the sign-in email. */
+  email: string | null;
+  /** The account's sign-in email, used when email is null. */
+  signInEmail: string;
+}
+
+export interface UpdateOperatorAlertSettingsRequest {
+  enabled: boolean;
+  /** Null or an empty string sends alerts to the sign-in email. */
+  email: string | null;
+}

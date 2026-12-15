@@ -5,6 +5,7 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { ImageSweepService } from "../../images/image-sweep.service";
 import { AuditLedgerService } from "../../audit/audit-ledger.service";
 import { OutboundMail } from "../../mail/outbound-mail";
+import { OperatorRecipients } from "../../observability/operator-recipients";
 import {
   EdgeCachePurger,
   PurgeImageCache,
@@ -22,6 +23,7 @@ export class MaintenanceProcessor extends WorkerHost {
     private auditLedger: AuditLedgerService,
     private mail: OutboundMail,
     private edgeCache: EdgeCachePurger,
+    private alertRecipients: OperatorRecipients,
   ) {
     super();
   }
@@ -44,7 +46,9 @@ export class MaintenanceProcessor extends WorkerHost {
           break;
 
         case "ops-alert-digest": {
-          const listed = await this.mail.sendDigest();
+          const listed = await this.mail.sendDigest(
+            await this.alertRecipients.list(),
+          );
           if (listed) this.logger.log(`Emailed a digest of ${listed} alerts`);
           break;
         }
@@ -71,7 +75,7 @@ export class MaintenanceProcessor extends WorkerHost {
 
   /**
    * A job past its last try stays in the failed set, the dead-letter queue,
-   * counted in /v1/metrics as loreum_queue_failed_jobs.
+   * counted in the metric loreum_queue_failed_jobs.
    */
   @OnWorkerEvent("failed")
   onFailed(job: Job | undefined, error: Error): void {
