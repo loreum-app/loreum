@@ -4,16 +4,18 @@ How to deploy Loreum to production.
 
 ## Infrastructure
 
-| Service     | Provider      | Purpose                         |
-| ----------- | ------------- | ------------------------------- |
-| Application | TBD           | API + Web                       |
-| Database    | PostgreSQL 18 | Primary data store              |
-| Cache/Queue | Redis 7       | Session cache, BullMQ job queue |
-| Storage     | Cloudflare R2 | Images, file uploads            |
-| CDN         | Cloudflare    | Static assets, tunnel/proxy     |
-| Email       | Cloudflare    | Email Service, over SMTP        |
-| Payments    | Stripe        | Subscriptions, checkout         |
-| DNS         | Cloudflare    | loreum.app                      |
+| Service     | Provider        | Purpose                                     |
+| ----------- | --------------- | ------------------------------------------- |
+| Application | Home-lab server | API + Web in blue/green slots behind Caddy  |
+| Database    | PostgreSQL 18   | Primary data store                          |
+| Cache/Queue | Redis 7         | Session cache, BullMQ job queue             |
+| Storage     | Cloudflare R2   | Images, file uploads                        |
+| Backups     | Cloudflare R2   | Nightly encrypted database and env backups  |
+| Monitoring  | Healthchecks.io | Alerts when a nightly backup fails or skips |
+| CDN         | Cloudflare      | Static assets, tunnel/proxy                 |
+| Email       | Cloudflare      | Email Service, over SMTP                    |
+| Payments    | Stripe          | Subscriptions, checkout                     |
+| DNS         | Cloudflare      | loreum.app                                  |
 
 ## Environment Variables
 
@@ -97,6 +99,11 @@ CLOUDFLARE_API_TOKEN=
 METRICS_TOKEN=
 # Optional. Slack- or Discord-compatible URL that receives abuse alerts.
 ALERT_WEBHOOK_URL=
+# Set by ops/deploy/ecosystem.config.cjs for each blue/green slot; leave them
+# out of .env. Set together: the slot's name, and the file that names the
+# live slot. The API runs its queue workers only while its slot is live.
+# LOREUM_SLOT=
+# LOREUM_LIVE_SLOT_FILE=
 # Optional. Email over SMTP. Without SMTP_HOST the API logs each email
 # instead of sending it. With it, MAIL_FROM and ALERT_EMAIL_TO (the
 # comma-separated addresses that receive operator alerts) are required, and
@@ -135,7 +142,8 @@ API_INTERNAL_URL=http://127.0.0.1:3021/v1
 
 The web app reads `API_INTERNAL_URL` when it starts (`next start` loads
 `.env`); it is not built into the bundle, so changing it needs a restart,
-not a rebuild. `NEXT_PUBLIC_API_URL` is built
+not a rebuild. In blue/green slots the PM2 config sets it to the slot's own
+API, overriding `.env`. `NEXT_PUBLIC_API_URL` is built
 in, so changing it needs a rebuild.
 
 Without `WIKI_REVALIDATE_SECRET`, public wiki pages show a change up to a
@@ -145,6 +153,10 @@ request is logged as a warning by the API and the page refreshes on that
 schedule instead. Creator profiles always refresh on that schedule.
 
 ## Build & Deploy
+
+Production deploys with `ops/deploy/loreum-deploy` (see "Blue/green
+deploys"), which runs these steps in the idle slot. The commands below are
+for other setups.
 
 ```sh
 # Apply database migrations and regenerate the Prisma client.
@@ -200,6 +212,12 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
+- **0.12.0:** No migrations. The API's queue workers start through a new
+  gate that runs them only in the live blue/green slot; outside slots they
+  run as before. `GET /v1/health` adds `queueWorkers`. Production moves from
+  the single `/opt/loreum` checkout to blue/green slots behind Caddy with
+  a few seconds of downtime: follow "Moving to blue/green" below, then set
+  up "Backups".
 - **0.11.1:** No migrations and no maintenance window. Wiki pages are now
   rendered for each request from cached API data, so the first page views
   after the restart are slower while the cache fills. While the API is
@@ -739,6 +757,316 @@ curl -sS -H "Authorization: Bearer $API_KEY" \
 
 The test image is not attached to anything, so it is deleted after a day.
 
+## Blue/green deploys
+
+Production runs two checkouts of the repository, blue and green. One slot is
+live; the other holds the previous release for rollback. Caddy listens on
+the ports cloudflared targets and forwards to the live slot, so the tunnel's
+config never changes.
+
+| Path or port                            | Use                                                                     |
+| --------------------------------------- | ----------------------------------------------------------------------- |
+| `/opt/loreum-blue`, `/opt/loreum-green` | Slot checkouts                                                          |
+| `/opt/loreum`                           | Link to the live slot, updated at each switch                           |
+| `/opt/loreum-shared/env/`               | `compose.env`, `api.env`, `web.env`; each slot's `.env` files link here |
+| `/opt/loreum-shared/live-slot`          | `blue`, `green`, or `none` (before the first switch)                    |
+| `/opt/loreum-shared/caddy/live.caddy`   | Upstreams of the live slot, written at each switch                      |
+| `/opt/loreum-shared/deploy.log`         | One line per deploy and switch                                          |
+| `/opt/loreum-shared/no-rollback`        | Slot that rollback refuses after a `--maintenance` deploy               |
+| 127.0.0.1:3020, 3021                    | Caddy: web and API of the live slot                                     |
+| 127.0.0.1:3120, 3121                    | Blue: web, API (`loreum-web-blue`, `loreum-api-blue` in PM2)            |
+| 127.0.0.1:3220, 3221                    | Green: web, API (`loreum-web-green`, `loreum-api-green`)                |
+
+`loreum-deploy deploy <ref>` does this, in order, and stops at the first
+failure with the live slot still serving:
+
+1. Stops the idle slot, checks out `<ref>` there, links the shared env
+   files, deletes the old build, installs, and builds every package.
+2. Runs `prisma migrate deploy`. The live release keeps working, because
+   migrations are expand-only (see "Database migrations" in CLAUDE.md).
+3. Starts the idle slot under PM2 and checks it directly: `/v1/health`
+   must report `healthy` within two minutes, each path in `SMOKE_PATHS` must
+   answer 2xx or 3xx, and its queue workers must be paused.
+4. Writes the slot to `live-slot`. Both APIs read it, so the new slot's
+   queue workers start and the old slot's pause; the script waits until the
+   new slot reports its workers running.
+5. Writes the slot's upstreams and reloads Caddy. A reload finishes
+   requests in flight on the old upstreams and drops none. The script then
+   checks that both proxy ports answer from the new slot (Caddy adds a
+   `Loreum-Slot` response header) and updates `/opt/loreum`. If Caddy
+   rejects the config or the check fails, the script gives the previous
+   slot its traffic and workers back.
+6. Waits up to ten minutes for the old slot's workers to finish their
+   active jobs and pause, saves the PM2 process list, and prunes the pnpm
+   store. The old slot keeps serving HTTP on its own ports.
+
+`loreum-deploy rollback` checks the other slot, starting it first if it is
+stopped, and switches to it the same way; running it again rolls forward.
+`loreum-deploy status` prints the live slot, each slot's version, PM2 state,
+and worker state, and which slot each proxy port reaches. `stop-idle` stops
+the idle slot to free its memory. `switch <slot>` moves to a running slot,
+for example after `deploy <ref> --no-switch`. `--dry-run` on any command
+prints what it would change. Run the script from the live release, through
+`/usr/local/bin/loreum-deploy` (a link to
+`/opt/loreum/ops/deploy/loreum-deploy`).
+
+**Queue workers.** Both slots' APIs share Redis, so both could take jobs.
+The API runs its BullMQ workers only while `live-slot` names its slot
+(`LOREUM_SLOT`, set by `ops/deploy/ecosystem.config.cjs`) and checks the
+file every two seconds. The new slot's workers start before traffic moves,
+so for a moment the new release runs jobs the old one queued, as after an
+in-place restart. Once its workers pause, the old release takes no more
+jobs; pausing waits for the jobs it is running. Each API registers the
+repeatable job schedulers at startup under fixed ids, replacing the
+existing ones, so two slots never schedule a job twice; the schedule in Redis is the one
+from the last API started. Without `LOREUM_SLOT` (development, tests) the
+workers always run, as they do when `live-slot` is missing.
+
+**Caches.** Each slot has its own `.next` build and data cache. The API asks
+`WEB_URL` (through Cloudflare and Caddy) to refresh wiki pages, which reaches
+only the live slot, so the idle slot's cache goes stale. After a rollback it
+can show a page read before the switch, never more than two minutes old.
+Both slots use the same `WIKI_REVALIDATE_SECRET` from `web.env` and
+`api.env`.
+
+**Env files.** `/opt/loreum-shared/env` holds the only copy, and each slot's
+`.env`, `apps/api/.env`, and `apps/web/.env` link to it. The PM2 config
+adds only per-slot values: `API_PORT`, `LOREUM_SLOT`, and
+`LOREUM_LIVE_SLOT_FILE` for the API, and `API_INTERNAL_URL` and the port for
+the web app. A changed env file takes effect when a slot starts, so restart
+the live slot (`pm2 restart loreum-api-blue --update-env`) or deploy.
+
+**Releases that need a maintenance window.** `deploy <ref> --maintenance`
+stops the live API before migrating (the old web app keeps serving cached
+pages), stops the old slot after the switch, and writes `no-rollback`:
+`rollback` refuses that slot until a database restore, then needs `--force`.
+
+**Resources.** Both slots run at once, so the server needs memory for two
+API and two web processes, and Postgres connections for two pools
+(`DATABASE_POOL_SIZE` each). Each deploy replaces the idle slot's build, so
+builds don't accumulate; the script refuses to start with less than
+`MIN_FREE_MB` free.
+
+**Docker Compose.** Postgres, Redis, and OpenSearch keep running across
+deploys. Run Compose with the project name pinned, so a slot directory's
+name never creates new, empty volumes:
+`cd /opt/loreum && docker compose -p loreum up -d`.
+
+**Settings.** Environment variables of `loreum-deploy`, all optional:
+
+| Variable                           | Default                      | Meaning                                                  |
+| ---------------------------------- | ---------------------------- | -------------------------------------------------------- |
+| `LOREUM_BASE`                      | `/opt`                       | Parent of the `loreum-blue` and `loreum-green` checkouts |
+| `LOREUM_SHARED`                    | `/opt/loreum-shared`         | Shared env files and state                               |
+| `LOREUM_CURRENT_LINK`              | `/opt/loreum`                | Link to the live slot                                    |
+| `PM2_HOME`                         | `/opt/pm2`                   | PM2's state directory                                    |
+| `CADDYFILE`                        | `/etc/caddy/Caddyfile`       | Config that `caddy reload` reads                         |
+| `PROXY_START_CMD`                  | `sudo systemctl start caddy` | Starts Caddy for `switch --cutover`                      |
+| `PROXY_WEB_PORT`, `PROXY_API_PORT` | 3020, 3021                   | Caddy's ports; must match the Caddyfile                  |
+| `BLUE_WEB_PORT`, `BLUE_API_PORT`   | 3120, 3121                   | Blue's ports                                             |
+| `GREEN_WEB_PORT`, `GREEN_API_PORT` | 3220, 3221                   | Green's ports                                            |
+| `SMOKE_PATHS`                      | `/`                          | Space-separated web paths checked before a switch        |
+| `HEALTH_TIMEOUT`                   | 120                          | Seconds a new API gets to report healthy                 |
+| `WORKER_PAUSE_TIMEOUT`             | 600                          | Seconds to wait for the old slot's workers to pause      |
+| `MIN_FREE_MB`                      | 4096                         | Free disk space a deploy needs                           |
+
+**Testing the scripts.** `ops/test/run.sh` runs shellcheck, the retention
+rules, the switch and rollback logic behind a real Caddy with stand-in
+slots (including a switch under load), and a backup and restore of the
+development database, in a Linux container. It needs Docker and the
+Compose Postgres running.
+
+### Moving to blue/green
+
+A one-time change from the single `/opt/loreum` checkout, done once v0.12.0
+is tagged. Traffic stops for the few seconds of step 6. Run as the user
+that owns `/opt/loreum` and PM2, with `export PM2_HOME=/opt/pm2`.
+
+1. Install Caddy from its apt repository
+   (<https://caddyserver.com/docs/install#debian-ubuntu-raspbian>). The
+   package starts Caddy on port 80 at once; stop it until the cutover, and
+   install the Loreum config:
+
+   ```sh
+   sudo systemctl disable --now caddy
+   git -C /opt/loreum fetch --tags
+   git -C /opt/loreum show v0.12.0:ops/deploy/Caddyfile | sudo tee /etc/caddy/Caddyfile >/dev/null
+   ```
+
+2. Move the env files to the shared directory and link them back, so the
+   running processes and every slot read the same files:
+
+   ```sh
+   mkdir -p /opt/loreum-shared/env /opt/loreum-shared/caddy
+   chmod 700 /opt/loreum-shared/env
+   mv /opt/loreum/.env /opt/loreum-shared/env/compose.env
+   mv /opt/loreum/apps/api/.env /opt/loreum-shared/env/api.env
+   mv /opt/loreum/apps/web/.env /opt/loreum-shared/env/web.env
+   ln -s /opt/loreum-shared/env/compose.env /opt/loreum/.env
+   ln -s /opt/loreum-shared/env/api.env /opt/loreum/apps/api/.env
+   ln -s /opt/loreum-shared/env/web.env /opt/loreum/apps/web/.env
+   ```
+
+   `api.env` must keep `NODE_ENV=production`; the PM2 config does not set
+   it.
+
+3. Clone both slots, and check out v0.12.0 in green so its copy of the
+   script can deploy blue:
+
+   ```sh
+   git clone https://github.com/loreum-app/loreum.git /opt/loreum-blue
+   git clone https://github.com/loreum-app/loreum.git /opt/loreum-green
+   git -C /opt/loreum-green checkout --detach v0.12.0
+   ```
+
+4. Build and start blue next to the running release. It writes `none` to
+   `live-slot`, so blue's queue workers stay paused while the old API runs
+   its own:
+
+   ```sh
+   /opt/loreum-green/ops/deploy/loreum-deploy deploy v0.12.0 --no-switch
+   ```
+
+5. Check blue directly: `curl -s 127.0.0.1:3121/v1/health` reports
+   `"status":"healthy"` and `"queueWorkers":"paused"`, and
+   `curl -sI 127.0.0.1:3120/` answers 200.
+
+6. Cut over. This stops the old processes, which frees ports 3020 and 3021,
+   starts Caddy, moves workers and traffic to blue, and checks both proxy
+   ports:
+
+   ```sh
+   pm2 stop loreum-api loreum-web && \
+     /opt/loreum-green/ops/deploy/loreum-deploy switch blue --cutover
+   ```
+
+   If it fails, go back with
+   `sudo systemctl stop caddy; pm2 start loreum-api loreum-web`.
+
+7. Check that `ss -ltnp | grep -E ':30(20|21) '` shows Caddy on 127.0.0.1
+   and ::1, that https://loreum.app and https://api.loreum.app/v1/health load
+   through the tunnel, and that the API's failed-request log shows visitor
+   addresses in `ip=`. Then make Caddy start at boot:
+   `sudo systemctl enable caddy`.
+
+8. Retire the old layout and point the shortcuts at the live slot:
+
+   ```sh
+   pm2 delete loreum-api loreum-web && pm2 save
+   mv /opt/loreum /opt/loreum-0.11.1
+   ln -s /opt/loreum-blue /opt/loreum
+   sudo ln -s /opt/loreum/ops/deploy/loreum-deploy /usr/local/bin/loreum-deploy
+   loreum-deploy status
+   ```
+
+   Delete `/opt/loreum-0.11.1` after the next deploy succeeds. Compose
+   commands from now on: `cd /opt/loreum && docker compose -p loreum ...`.
+
+The next release deploys to green with `loreum-deploy deploy <ref>`.
+
+## Backups
+
+`loreum-backup` runs nightly at 02:30 UTC from a systemd timer, before the
+API's 03:00 maintenance jobs. It dumps the database with `pg_dump -Fc` from
+the Compose Postgres container, checks that `pg_restore` can read the dump,
+encrypts it and a tarball of the env files with
+[age](https://age-encryption.org/), and uploads both with rclone to
+`BACKUP_REMOTE/<YYYY-MM-DDTHHMMSSZ>/` in a separate R2 bucket, with a
+`SHA256SUMS` file. After a successful upload it deletes backups outside the
+retention: the newest backup of each of the 7 newest days, 4 newest ISO
+weeks, and 12 newest months that have one. It pings Healthchecks.io at the
+start, on success, and on failure with the log, so a failed or missed night
+alerts. Settings are in `/etc/loreum/backup.env`; `ops/backup/backup.env.example`
+describes each one.
+
+The server holds only age public keys, so a compromised server can write
+backups but cannot read old ones. The env files are backed up because a
+lost server would otherwise lose every secret at once; encrypted to the same
+keys, they add little exposure beside the database dump, which is the more
+sensitive file. The backup R2 token is scoped to the backup bucket, so the
+API's own R2 key cannot touch backups and the backup key cannot touch
+images. rclone was chosen over the AWS CLI because it is one static binary
+with a Cloudflare R2 provider, reads its remote from environment variables,
+and verifies each upload's size and MD5.
+
+### Setting up backups
+
+1. Install the tools: `sudo apt install age`, and rclone 1.60 or later
+   from <https://rclone.org/downloads/> (the `.deb` package; Ubuntu 22.04's
+   apt rclone is too old for the R2 provider).
+2. On your own machine, create the key pair. Keep `loreum-backup-key.txt`
+   in the password manager and one offline copy; never put it on the
+   server:
+
+   ```sh
+   age-keygen -o loreum-backup-key.txt   # prints "Public key: age1..."
+   ```
+
+   A second key pair, held by someone else, guards against losing the
+   first; list both public keys and either decrypts.
+
+3. In Cloudflare, create the bucket `loreum-backups`, an R2 API token with
+   Object Read & Write on that bucket only, and a second token with Object
+   Read for restores. Optionally add a bucket lock rule (R2 > bucket >
+   Settings > Bucket lock) of 5 days on the `production/` prefix, so not even
+   the server's token can delete the newest backups; it must stay shorter
+   than the 7 daily backups.
+4. In Healthchecks.io, create a check with the cron schedule `30 2 * * *`
+   in UTC and a grace time of 1 hour, and copy its ping URL.
+5. On the server, from the live slot:
+
+   ```sh
+   sudo install -d -m 700 /etc/loreum
+   sudo install -m 600 /opt/loreum/ops/backup/backup.env.example /etc/loreum/backup.env
+   sudoedit /etc/loreum/backup.env    # R2 token, endpoint, ping URL
+   echo "age1..." | sudo tee /etc/loreum/backup-recipients.txt
+   sudo install -D -m 755 -t /usr/local/lib/loreum-backup \
+     /opt/loreum/ops/backup/loreum-backup /opt/loreum/ops/backup/loreum-restore \
+     /opt/loreum/ops/backup/retention.sh
+   sudo install -m 644 -t /etc/systemd/system \
+     /opt/loreum/ops/backup/loreum-backup.service /opt/loreum/ops/backup/loreum-backup.timer
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now loreum-backup.timer
+   sudo systemctl start loreum-backup.service
+   journalctl -u loreum-backup -n 30
+   ```
+
+   The service runs as root, which can read the env files and use Docker.
+   The installed copies are owned by root; repeat the two `install`
+   commands when a release changes `ops/backup`.
+
+6. Run the restore drill below once, and again after any change to the
+   backup setup.
+
+### Restoring a backup
+
+`loreum-restore` downloads a backup (the newest unless `--backup` names
+one), checks its checksums, decrypts it, creates the target database, and
+restores into it with `pg_restore --no-owner --no-privileges`. It then
+checks that every migration in the backup finished and that the main tables
+are readable, and prints their row counts. It never writes to an existing
+database.
+
+**Drill.** Run it on your own machine against the development Compose
+Postgres, so the private key stays off the server. Put a copy of
+`backup.env` there with the read-only R2 token and your local container,
+user, and database names, then:
+
+```sh
+BACKUP_CONFIG=./backup.env ops/backup/loreum-restore \
+  --identity ~/loreum-backup-key.txt --target-db loreum_restore_drill --drop-after
+```
+
+It needs age, rclone, and Docker. Compare the printed counts with
+production's, which differ only by the writes since 02:30.
+
+**Recovery.** To replace the production database, stop both slots'
+APIs (`pm2 stop loreum-api-blue loreum-api-green`), rename the damaged
+database (`ALTER DATABASE lorekeeper RENAME TO lorekeeper_damaged`),
+restore with `--target-db lorekeeper` (and `--env-dir <dir>` on a new
+server, to recover the env files), and start the live slot's API. Drop
+the renamed database once the restored one is confirmed.
+
 ## Releasing
 
 Every production deploy is a release. Changelog entries are one short line
@@ -760,7 +1088,14 @@ own.
    (`apps/web/app/roadmap/page.tsx`): mark shipped items done and add items
    for shipped work it does not list.
 3. Wait for CI, and squash-merge the PR.
-4. Deploy the merge commit.
+4. On the server, deploy the merge commit (see "Blue/green deploys"); follow
+   the release's upgrade note, and add `--maintenance` when it asks for a
+   maintenance window:
+
+   ```sh
+   loreum-deploy deploy <merge commit hash>
+   ```
+
 5. Tag it, push the tag, and publish the release:
 
 ```sh
@@ -815,8 +1150,10 @@ Choose the value from the path a request takes:
 
 - Cloudflare, then a reverse proxy on the same host: `loopback,cloudflare`.
   The proxy must append to `X-Forwarded-For` (nginx:
-  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`) and pass
-  `CF-Connecting-IP` through.
+  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`; Caddy:
+  `trusted_proxies` covering cloudflared's loopback address, as in
+  `ops/deploy/Caddyfile`) and pass `CF-Connecting-IP` through. Production
+  runs this way: cloudflared, then Caddy, then the live slot.
 - A reverse proxy on the same host, no Cloudflare: `loopback` (the default).
 - A proxy on another host: its address or subnet, such as `10.0.0.5`.
 
@@ -979,4 +1316,7 @@ curl -si -X POST https://api.loreum.app/v1/mcp/<slug> -H 'content-type: applicat
 GET /v1/health
 ```
 
-Returns status of database, Redis, and R2 connectivity.
+Returns `status` (`healthy` or `degraded`), the database check, and
+`queueWorkers`: `running`, or `pausing` and then `paused` in the idle
+blue/green slot. The answer is 200 in every case, so checks must read
+`status`.
