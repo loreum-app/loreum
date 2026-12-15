@@ -132,6 +132,40 @@ describe("RichText", () => {
     }
   });
 
+  it("resolves 450 short references in lookups of at most 200 targets, asking for each once", async () => {
+    const names = Array.from({ length: 450 }, (_, i) => `Ship ${i}`);
+    const lookups: string[][] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const targets = new URL(url).searchParams.getAll("target");
+        lookups.push(targets);
+        return Response.json(
+          Object.fromEntries(
+            targets.map((name) => [
+              name,
+              {
+                status: "resolved",
+                target: target({
+                  name,
+                  slug: name.toLowerCase().replace(" ", "-"),
+                }),
+              },
+            ]),
+          ),
+        );
+      }),
+    );
+
+    await renderRichText(names.map((name) => `[[${name}]]`).join(" "));
+
+    expect(lookups.map((targets) => targets.length)).toEqual([200, 200, 50]);
+    expect(lookups.flat()).toEqual(names);
+    expect(
+      screen.getAllByRole("link").map((link) => link.getAttribute("href")),
+    ).toEqual(names.map((_, i) => `/worlds/star-wars/entities/ship-${i}`));
+  });
+
   it("skips the resolve call when the text has no references", async () => {
     const fetchMock = mockResolve({});
 

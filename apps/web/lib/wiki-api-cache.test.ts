@@ -214,6 +214,27 @@ describe("wiki data after a world changes", () => {
     expect(after).toBeNull();
     expect(errors).not.toHaveBeenCalled();
   });
+
+  it("serves a deleted record again once it is restored and the world is revalidated", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const path = "/worlds/star-wars/entities/luke-skywalker";
+    const cached = await wikiGet(path);
+    api.gone.add(path);
+    vi.advanceTimersByTime(61_000);
+    await wikiGet(path);
+    await Promise.all(dataCache.refreshes);
+    const deleted = await wikiGet(path);
+    api.gone.delete(path);
+    await changeWorld();
+    const restored = await wikiGet(path);
+
+    expect([cached, deleted, restored]).toEqual([
+      { slug: "luke-skywalker", v: 1 },
+      null,
+      { slug: "luke-skywalker", v: 2 },
+    ]);
+    expect(cachedPaths()).toEqual([path]);
+  });
 });
 
 describe("what the shared wiki cache holds", () => {
