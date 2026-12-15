@@ -1,0 +1,29 @@
+# Loreum's local reverse proxy, installed as /etc/caddy/Caddyfile. cloudflared
+# sends loreum.app to 127.0.0.1:3020 and api.loreum.app to 127.0.0.1:3021;
+# Caddy forwards each to the live blue/green slot. loreum-deploy writes the
+# live slot's upstreams to /opt/loreum-shared/caddy/live.caddy and reloads
+# Caddy, which finishes requests in flight on the old upstreams.
+{
+	admin localhost:2019
+	auto_https off
+	servers {
+		# cloudflared connects over loopback. Trusting it makes Caddy append
+		# to its X-Forwarded-For instead of replacing it, so the API can walk
+		# back to the visitor (TRUST_PROXY=loopback,cloudflare). Caddy passes
+		# CF-Connecting-IP through unchanged.
+		trusted_proxies static 127.0.0.1/8 ::1/128
+	}
+}
+
+# Defines the loreum_web and loreum_api snippets.
+import /opt/loreum-shared/caddy/live.caddy
+
+http://:3020 {
+	bind 127.0.0.1 [::1]
+	import loreum_web
+}
+
+http://:3021 {
+	bind 127.0.0.1 [::1]
+	import loreum_api
+}

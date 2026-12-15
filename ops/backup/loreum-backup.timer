@@ -1,0 +1,13 @@
+# Installed as /etc/systemd/system/loreum-backup.timer. 02:30 UTC is before
+# the API's 03:00 and 03:30 UTC maintenance jobs.
+[Unit]
+Description=Nightly Loreum database backup
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 UTC
+RandomizedDelaySec=10min
+# Runs at boot if the server was off at the scheduled time.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

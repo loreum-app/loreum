@@ -1,0 +1,492 @@
+#!/usr/bin/env bash
+# Blue/green deploys of Loreum on one host. See "Blue/green deploys" in
+# docs/DEPLOYMENT.md.
+#
+# Usage:
+#   loreum-deploy deploy <ref> [--no-switch] [--maintenance] [--dry-run]
+#       Build <ref> (a tag or commit) in the idle slot, migrate, start it,
+#       check it, and move traffic and queue workers to it. The old slot
+#       keeps running for rollback. --no-switch stops after the checks;
+#       --maintenance stops the live API before migrating and the old slot
+#       after the switch, and blocks rollback to it, for releases whose
+#       upgrade note asks for a maintenance window.
+#   loreum-deploy rollback [--force] [--dry-run]
+#       Move traffic and workers back to the other slot, starting it first
+#       if it is stopped. --force rolls back past a --maintenance deploy.
+#   loreum-deploy switch <blue|green> [--cutover] [--force] [--dry-run]
+#       Check a running slot and move traffic and workers to it. --cutover
+#       starts Caddy instead of reloading it (the one-time migration).
+#   loreum-deploy status
+#   loreum-deploy stop-idle [--dry-run]
+#       Stop the idle slot's processes; rollback starts them again.
+#
+# --dry-run prints the commands that would change anything instead of
+# running them.
+set -euo pipefail
+
+: "${LOREUM_BASE:=/opt}"
+: "${LOREUM_SHARED:=/opt/loreum-shared}"
+: "${LOREUM_CURRENT_LINK:=/opt/loreum}"
+: "${PM2_HOME:=/opt/pm2}"
+: "${CADDYFILE:=/etc/caddy/Caddyfile}"
+: "${PROXY_START_CMD:=sudo systemctl start caddy}"
+: "${PROXY_WEB_PORT:=3020}"
+: "${PROXY_API_PORT:=3021}"
+: "${BLUE_WEB_PORT:=3120}"
+: "${BLUE_API_PORT:=3121}"
+: "${GREEN_WEB_PORT:=3220}"
+: "${GREEN_API_PORT:=3221}"
+: "${SMOKE_PATHS:=/}"
+: "${HEALTH_TIMEOUT:=120}"
+: "${WORKER_PAUSE_TIMEOUT:=600}"
+: "${MIN_FREE_MB:=4096}"
+export PM2_HOME
+
+live_slot_file="$LOREUM_SHARED/live-slot"
+# Names a slot whose release can't run against the current schema, after a
+# --maintenance deploy; rollback refuses it without --force.
+no_rollback_file="$LOREUM_SHARED/no-rollback"
+caddy_snippet="$LOREUM_SHARED/caddy/live.caddy"
+deploy_log="$LOREUM_SHARED/deploy.log"
+dry_run=0
+
+log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >&2; }
+die() { log "error: $*"; exit 1; }
+
+# Runs a command that changes something, or prints it under --dry-run.
+# Commands get no copy of the lock's descriptor (9): a daemon they start,
+# such as Caddy or the PM2 daemon, would otherwise hold the lock forever.
+run() {
+  if ((dry_run)); then
+    printf '+ %s\n' "$*" >&2
+  else
+    "$@" 9>&-
+  fi
+}
+
+# Any pm2 command starts the PM2 daemon when it is not running.
+pm2() { command pm2 "$@" 9>&-; }
+
+load_node() {
+  if [[ -s ${NVM_DIR:-$HOME/.nvm}/nvm.sh ]]; then
+    # nvm.sh reads unset variables.
+    set +u
+    # shellcheck source=/dev/null
+    . "${NVM_DIR:-$HOME/.nvm}/nvm.sh"
+    set -u
+  fi
+}
+
+slot_dir() { printf '%s/loreum-%s' "$LOREUM_BASE" "$1"; }
+other_slot() { if [[ $1 == blue ]]; then echo green; else echo blue; fi; }
+web_port() { if [[ $1 == blue ]]; then echo "$BLUE_WEB_PORT"; else echo "$GREEN_WEB_PORT"; fi; }
+api_port() { if [[ $1 == blue ]]; then echo "$BLUE_API_PORT"; else echo "$GREEN_API_PORT"; fi; }
+valid_slot() { [[ $1 == blue || $1 == green ]]; }
+
+# The live slot, or nothing before the first switch. The file holds "none"
+# from the first deploy to the first switch, which keeps the new slot's
+# queue workers paused while the pre-slot processes still run theirs.
+live_slot() {
+  [[ -f $live_slot_file ]] || return 0
+  local slot
+  slot=$(tr -d '[:space:]' <"$live_slot_file")
+  [[ $slot != none ]] || return 0
+  valid_slot "$slot" || die "$live_slot_file holds \"$slot\", not blue, green, or none"
+  echo "$slot"
+}
+
+# Replaces a file in one rename, so readers never see it half written.
+write_atomically() {
+  local path=$1 content=$2
+  if ((dry_run)); then
+    printf '+ write %s:\n%s\n' "$path" "$content" >&2
+    return
+  fi
+  mkdir -p "$(dirname "$path")"
+  printf '%s\n' "$content" >"$path.tmp"
+  mv -f "$path.tmp" "$path"
+}
+
+# --- process manager -------------------------------------------------------
+
+pm2_online() { [[ $(pm2 pid "$1" 2>/dev/null) =~ ^[1-9][0-9]*$ ]]; }
+pm2_exists() { pm2 describe "$1" >/dev/null 2>&1; }
+
+start_slot() {
+  local slot=$1 dir
+  dir=$(slot_dir "$slot")
+  log "starting $slot: web on $(web_port "$slot"), API on $(api_port "$slot")"
+  ((dry_run)) || [[ -f $dir/apps/api/dist/src/main.js && -d $dir/apps/web/.next ]] ||
+    die "$dir has no build; deploy a release to it first"
+  local name
+  for name in "loreum-api-$slot" "loreum-web-$slot"; do
+    if pm2_exists "$name"; then run pm2 delete "$name" >/dev/null; fi
+  done
+  run env LOREUM_SLOT="$slot" LOREUM_SLOT_DIR="$dir" \
+    LOREUM_API_PORT="$(api_port "$slot")" LOREUM_WEB_PORT="$(web_port "$slot")" \
+    LOREUM_LIVE_SLOT_FILE="$live_slot_file" \
+    pm2 start "$dir/ops/deploy/ecosystem.config.cjs" >/dev/null
+}
+
+stop_slot() {
+  local slot=$1 name
+  for name in "loreum-api-$slot" "loreum-web-$slot"; do
+    if pm2_exists "$name"; then run pm2 stop "$name" >/dev/null; fi
+  done
+}
+
+# --- health checks ---------------------------------------------------------
+
+api_health() { curl -fsS -m 5 "http://127.0.0.1:$(api_port "$1")/v1/health" 2>/dev/null; }
+
+# Prints "running", "pausing", or "paused" from the slot's health answer.
+worker_state() {
+  api_health "$1" | sed -n 's/.*"queueWorkers":"\([a-z]*\)".*/\1/p'
+}
+
+# Retries a check until it passes or the timeout (seconds) runs out.
+wait_until() {
+  local timeout=$1
+  shift
+  local deadline=$((SECONDS + timeout))
+  until "$@"; do
+    ((SECONDS < deadline)) || return 1
+    sleep 1
+  done
+}
+
+# The checks below are called through wait_until, which shellcheck can't see.
+# shellcheck disable=SC2329
+api_healthy() { api_health "$1" | grep -q '"status":"healthy"'; }
+# shellcheck disable=SC2329
+web_serves() {
+  local slot=$1 path code
+  for path in $SMOKE_PATHS; do
+    code=$(curl -sS -o /dev/null -m 10 -w '%{http_code}' \
+      "http://127.0.0.1:$(web_port "$slot")$path" 2>/dev/null) || return 1
+    [[ $code == 2* || $code == 3* ]] || return 1
+  done
+}
+workers_are() { [[ $(worker_state "$1") == "$2" ]]; }
+
+# Checks a slot's API and web app directly, before it gets traffic.
+check_slot() {
+  local slot=$1
+  if ((dry_run)); then
+    log "would check $slot: API /v1/health healthy, web $SMOKE_PATHS"
+    return
+  fi
+  wait_until "$HEALTH_TIMEOUT" api_healthy "$slot" || {
+    log "$slot API did not report healthy within ${HEALTH_TIMEOUT}s: $(api_health "$slot" || echo 'no answer')"
+    return 1
+  }
+  wait_until 30 web_serves "$slot" || {
+    log "$slot web app did not answer $SMOKE_PATHS with 2xx or 3xx"
+    return 1
+  }
+  log "$slot is healthy"
+}
+
+# Whether the proxy sends both hostnames to the slot.
+# shellcheck disable=SC2329
+proxy_serves() {
+  local slot=$1 port
+  for port in "$PROXY_API_PORT" "$PROXY_WEB_PORT"; do
+    curl -sS -o /dev/null -D - -m 10 "http://127.0.0.1:$port/" 2>/dev/null |
+      tr -d '\r' | grep -qix "loreum-slot: $slot" || return 1
+  done
+}
+
+# --- proxy -----------------------------------------------------------------
+
+proxy_config() {
+  local slot=$1
+  cat <<EOF
+# Written by loreum-deploy at $(date -u +%FT%TZ); the next switch replaces it.
+(loreum_web) {
+	reverse_proxy 127.0.0.1:$(web_port "$slot") {
+		header_down Loreum-Slot $slot
+	}
+}
+(loreum_api) {
+	reverse_proxy 127.0.0.1:$(api_port "$slot") {
+		header_down Loreum-Slot $slot
+	}
+}
+EOF
+}
+
+# A Caddy reload swaps the config in place: requests in flight finish on the
+# old upstream, and new ones go to the new one. A config Caddy rejects
+# leaves the running one in place.
+reload_proxy() { run caddy reload --config "$CADDYFILE" --adapter caddyfile; }
+
+update_current_link() {
+  local target
+  target=$(slot_dir "$1")
+  if [[ -e $LOREUM_CURRENT_LINK && ! -L $LOREUM_CURRENT_LINK ]]; then
+    log "warning: $LOREUM_CURRENT_LINK is not a link; left as it is"
+    return
+  fi
+  run ln -sfn "$target" "$LOREUM_CURRENT_LINK.tmp"
+  run mv -T "$LOREUM_CURRENT_LINK.tmp" "$LOREUM_CURRENT_LINK"
+}
+
+slot_version() {
+  local dir
+  dir=$(slot_dir "$1")
+  [[ -d $dir/.git ]] || { echo "not checked out"; return; }
+  printf '%s (%s)' \
+    "$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$dir/apps/api/package.json" | head -n 1)" \
+    "$(git -C "$dir" describe --tags --always 2>/dev/null)"
+}
+
+# Moves queue workers and traffic to a checked, running slot. Workers move
+# first: for a moment the new release runs jobs the old one queued, the
+# same direction as an in-place restart, never the reverse. On any failure
+# the previous slot gets both back.
+switch_to() {
+  local target=$1 cutover=$2 previous
+  previous=$(live_slot)
+  [[ $target != "$previous" ]] || die "$target is already live"
+  check_slot "$target" || die "$target failed its checks; ${previous:-the current setup} keeps serving"
+
+  revert() {
+    log "reverting to ${previous:-no live slot}"
+    if [[ -n $previous ]]; then
+      write_atomically "$live_slot_file" "$previous"
+      write_atomically "$caddy_snippet" "$(proxy_config "$previous")"
+      reload_proxy || log "warning: Caddy reload failed while reverting; check it now"
+    else
+      write_atomically "$live_slot_file" none
+    fi
+  }
+
+  log "moving queue workers to $target"
+  write_atomically "$live_slot_file" "$target"
+  if ((!dry_run)) && ! wait_until 30 workers_are "$target" running; then
+    revert
+    die "$target's queue workers did not start (state: $(worker_state "$target")); is LOREUM_SLOT set?"
+  fi
+
+  log "moving traffic to $target"
+  write_atomically "$caddy_snippet" "$(proxy_config "$target")"
+  if ((cutover)); then
+    # shellcheck disable=SC2086 # PROXY_START_CMD is a command line
+    if ! run $PROXY_START_CMD; then revert; die "could not start Caddy"; fi
+  elif ! reload_proxy; then
+    revert
+    die "Caddy refused the new config"
+  fi
+  if ((!dry_run)) && ! wait_until 15 proxy_serves "$target"; then
+    revert
+    die "the proxy did not serve $target"
+  fi
+  update_current_link "$target"
+  log "$target is live: $(slot_version "$target")"
+  ((dry_run)) || printf '%s switch %s %s\n' "$(date -u +%FT%TZ)" "$target" \
+    "$(slot_version "$target")" >>"$deploy_log"
+
+  if [[ -n $previous ]] && pm2_online "loreum-api-$previous"; then
+    log "waiting for $previous's queue workers to finish their jobs and pause"
+    if ((!dry_run)) && ! wait_until "$WORKER_PAUSE_TIMEOUT" workers_are "$previous" paused; then
+      log "warning: $previous's workers are still $(worker_state "$previous") after ${WORKER_PAUSE_TIMEOUT}s; a long job is running and they pause when it ends"
+    fi
+  fi
+  run pm2 save >/dev/null
+}
+
+# --- commands --------------------------------------------------------------
+
+lock() {
+  ((dry_run)) && return
+  mkdir -p "$LOREUM_SHARED"
+  exec 9>"$LOREUM_SHARED/deploy.lock"
+  flock -n 9 || die "another loreum-deploy is running"
+}
+
+cmd_deploy() {
+  local ref=$1 no_switch=$2 maintenance=$3
+  local live idle dir
+  ((!(no_switch && maintenance))) ||
+    die "--maintenance stops the live API, so it cannot be combined with --no-switch"
+  live=$(live_slot)
+  if [[ -n $live ]]; then idle=$(other_slot "$live"); else idle=blue; fi
+  dir=$(slot_dir "$idle")
+  [[ -d $dir/.git ]] || die "$dir is not a checkout; clone the repository there first"
+  local env_name
+  for env_name in compose api web; do
+    [[ -f $LOREUM_SHARED/env/$env_name.env ]] || die "$LOREUM_SHARED/env/$env_name.env is missing"
+  done
+  local free_mb
+  free_mb=$(df -Pm "$dir" | awk 'NR == 2 { print $4 }')
+  ((free_mb >= MIN_FREE_MB)) || die "only ${free_mb} MB free on $dir; need $MIN_FREE_MB"
+
+  log "deploying $ref to $idle ($dir); live is ${live:-none}"
+  [[ -n $live || -f $live_slot_file ]] || write_atomically "$live_slot_file" none
+  # The idle slot runs the release before the live one; nothing rolls back
+  # to it once this deploy replaces it.
+  stop_slot "$idle"
+  run rm -f "$no_rollback_file"
+
+  run git -C "$dir" fetch --tags --force --prune origin
+  local commit
+  if ! commit=$(git -C "$dir" rev-parse --verify --quiet "$ref^{commit}" 2>/dev/null); then
+    ((dry_run)) || die "$ref is not a tag or commit in $dir"
+    commit=$ref
+  fi
+  run git -C "$dir" checkout --force --detach "$commit"
+  # Removes untracked files but keeps ignored ones (node_modules, .env links).
+  run git -C "$dir" clean -ffd
+  run ln -sfn "$LOREUM_SHARED/env/compose.env" "$dir/.env"
+  run ln -sfn "$LOREUM_SHARED/env/api.env" "$dir/apps/api/.env"
+  run ln -sfn "$LOREUM_SHARED/env/web.env" "$dir/apps/web/.env"
+
+  # Fresh build outputs each time, so old builds never pile up.
+  run rm -rf "$dir/apps/api/dist" "$dir/apps/web/.next" \
+    "$dir/packages/types/dist" "$dir/packages/references/dist"
+  (
+    cd "$dir"
+    export CI=true
+    run pnpm install --frozen-lockfile
+    run pnpm --filter @loreum/types build
+    run pnpm --filter @loreum/references build
+    run pnpm --filter api exec prisma generate
+    run pnpm --filter api exec nest build
+    run pnpm --filter web exec next build
+  )
+
+  if ((maintenance)) && [[ -n $live ]]; then
+    log "maintenance window: stopping loreum-api-$live before migrating"
+    run pm2 stop "loreum-api-$live" >/dev/null
+  fi
+  log "migrating"
+  # Migrations are expand-only (CLAUDE.md), so the live release keeps
+  # working against the migrated schema.
+  if ! (cd "$dir/apps/api" && run pnpm exec prisma migrate deploy); then
+    ((maintenance)) && log "loreum-api-$live is stopped; see the release's upgrade note before starting it"
+    die "migration failed; traffic still goes to ${live:-the current setup}"
+  fi
+
+  start_slot "$idle"
+  if ! check_slot "$idle"; then
+    log "last API log lines:"
+    pm2 logs "loreum-api-$idle" --lines 40 --nostream --raw 2>&1 | tail -n 40 >&2 || true
+    stop_slot "$idle"
+    ((maintenance)) && log "loreum-api-$live is stopped; see the release's upgrade note before starting it"
+    die "$idle failed its checks and is stopped; traffic still goes to ${live:-the current setup}"
+  fi
+  if ((!dry_run)) && ! workers_are "$idle" paused; then
+    stop_slot "$idle"
+    die "$idle's queue workers are $(worker_state "$idle") while ${live:-no slot} is live; $idle is stopped"
+  fi
+  ((dry_run)) || printf '%s deploy %s %s %s\n' "$(date -u +%FT%TZ)" "$idle" "$ref" "$commit" >>"$deploy_log"
+
+  if ((no_switch)); then
+    run pm2 save >/dev/null
+    log "$idle is running $ref and healthy; move traffic with: loreum-deploy switch $idle"
+    return
+  fi
+  switch_to "$idle" 0
+  if ((maintenance)) && [[ -n $live ]]; then
+    # The old release can't run against the contracted schema.
+    stop_slot "$live"
+    write_atomically "$no_rollback_file" "$live"
+    run pm2 save >/dev/null
+    log "stopped $live; rolling back to it now needs a database restore (see the upgrade note)"
+  fi
+  # The store keeps packages either slot links to; this frees the rest.
+  (cd "$dir" && run pnpm store prune >/dev/null) || log "warning: pnpm store prune failed"
+  log "deployed $ref; roll back with: loreum-deploy rollback"
+}
+
+refuse_incompatible() {
+  local target=$1 force=$2
+  if [[ -f $no_rollback_file && $(tr -d '[:space:]' <"$no_rollback_file") == "$target" ]] && ((!force)); then
+    die "$target ran the release before a --maintenance deploy and can't run against the current schema; restore a backup first, then pass --force"
+  fi
+}
+
+cmd_rollback() {
+  local force=$1 live target
+  live=$(live_slot)
+  [[ -n $live ]] || die "no live slot to roll back from"
+  target=$(other_slot "$live")
+  refuse_incompatible "$target" "$force"
+  if ! pm2_online "loreum-api-$target" || ! pm2_online "loreum-web-$target"; then
+    start_slot "$target"
+  fi
+  switch_to "$target" 0
+}
+
+cmd_switch() {
+  local target=$1 cutover=$2 force=$3
+  valid_slot "$target" || die "usage: loreum-deploy switch <blue|green>"
+  refuse_incompatible "$target" "$force"
+  pm2_online "loreum-api-$target" || ((dry_run)) || die "loreum-api-$target is not running"
+  switch_to "$target" "$cutover"
+}
+
+cmd_stop_idle() {
+  local live
+  live=$(live_slot)
+  [[ -n $live ]] || die "no live slot"
+  stop_slot "$(other_slot "$live")"
+  run pm2 save >/dev/null
+}
+
+cmd_status() {
+  local live slot state
+  live=$(live_slot)
+  echo "live slot: ${live:-none}"
+  for slot in blue green; do
+    if pm2_online "loreum-api-$slot"; then state="online, workers $(worker_state "$slot")"; else state="stopped"; fi
+    printf '%-5s %s  %s  api %s web %s  %s\n' "$slot" "$(slot_dir "$slot")" \
+      "$(slot_version "$slot")" "$(api_port "$slot")" "$(web_port "$slot")" "$state"
+  done
+  local port served
+  for port in "$PROXY_WEB_PORT" "$PROXY_API_PORT"; do
+    served=$(curl -sS -o /dev/null -D - -m 5 "http://127.0.0.1:$port/" 2>/dev/null |
+      tr -d '\r' | sed -n 's/^[Ll]oreum-[Ss]lot: //p')
+    echo "proxy :$port -> ${served:-no answer}"
+  done
+}
+
+main() {
+  local command=${1:-}
+  shift || true
+  local args=() no_switch=0 maintenance=0 cutover=0 force=0
+  while (($#)); do
+    case $1 in
+      --dry-run) dry_run=1 ;;
+      --no-switch) no_switch=1 ;;
+      --maintenance) maintenance=1 ;;
+      --cutover) cutover=1 ;;
+      --force) force=1 ;;
+      -*) die "unknown option $1" ;;
+      *) args+=("$1") ;;
+    esac
+    shift
+  done
+  load_node
+  case $command in
+    deploy)
+      ((${#args[@]} == 1)) || die "usage: loreum-deploy deploy <ref>"
+      lock
+      cmd_deploy "${args[0]}" "$no_switch" "$maintenance"
+      ;;
+    rollback) lock; cmd_rollback "$force" ;;
+    switch)
+      ((${#args[@]} == 1)) || die "usage: loreum-deploy switch <blue|green>"
+      lock
+      cmd_switch "${args[0]}" "$cutover" "$force"
+      ;;
+    stop-idle) lock; cmd_stop_idle ;;
+    status) cmd_status ;;
+    *) sed -n '5,24p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+  esac
+}
+
+# On one line, so bash has read it before main runs: a script edited while
+# it runs can't change what it does next.
+main "$@"; exit $?

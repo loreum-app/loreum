@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# Restores a Loreum backup made by loreum-backup into a new database and
+# checks it.
+#
+# Usage: loreum-restore --identity FILE --target-db NAME
+#                       [--backup NAME] [--drop-after] [--env-dir DIR]
+#   --identity FILE   age private key file that decrypts the backups
+#   --target-db NAME  database to create and restore into; it must not exist
+#   --backup NAME     backup to restore (YYYY-MM-DDTHHMMSSZ); the newest if unset
+#   --drop-after      drop the target database after the checks pass (drills)
+#   --env-dir DIR     also decrypt the backed-up env files into DIR
+#
+# Settings are read from BACKUP_CONFIG (default /etc/loreum/backup.env):
+# BACKUP_REMOTE, BACKUP_PG_CONTAINER, BACKUP_PG_USER, and the rclone remote.
+# See "Restoring a backup" in docs/DEPLOYMENT.md.
+set -euo pipefail
+
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+# shellcheck source-path=SCRIPTDIR source=retention.sh
+. "$here/retention.sh"
+
+log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >&2; }
+die() { log "error: $*"; exit 1; }
+usage() { sed -n '5,11p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+identity="" target="" backup="" drop_after=0 env_dir=""
+while (($#)); do
+  case $1 in
+    --identity) identity=${2:?}; shift 2 ;;
+    --target-db) target=${2:?}; shift 2 ;;
+    --backup) backup=${2:?}; shift 2 ;;
+    --drop-after) drop_after=1; shift ;;
+    --env-dir) env_dir=${2:?}; shift 2 ;;
+    *) usage ;;
+  esac
+done
+[[ -n $identity && -n $target ]] || usage
+[[ -r $identity ]] || die "cannot read the identity file $identity"
+# The name is spliced into SQL, so allow only a plain identifier.
+[[ $target =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || die "--target-db must be lowercase letters, digits, and underscores"
+
+config=${BACKUP_CONFIG:-/etc/loreum/backup.env}
+[[ -r $config ]] || die "cannot read $config"
+set -a
+# shellcheck source=/dev/null
+. "$config"
+set +a
+# The remote is defined by RCLONE_CONFIG_* variables in the config; set
+# RCLONE_CONFIG there to use an rclone.conf instead.
+export RCLONE_CONFIG=${RCLONE_CONFIG:-/dev/null}
+: "${BACKUP_REMOTE:?must name the rclone location of the backups}"
+: "${BACKUP_PG_CONTAINER:=loreum-postgres}"
+: "${BACKUP_PG_USER:?must name the Postgres user}"
+if [[ -n ${BACKUP_PG_DATABASE:-} && $target == "$BACKUP_PG_DATABASE" ]]; then
+  log "note: restoring into the configured live database name $target"
+fi
+
+psql_admin() {
+  docker exec -i "$BACKUP_PG_CONTAINER" \
+    psql -U "$BACKUP_PG_USER" -d postgres -v ON_ERROR_STOP=1 -Atq "$@"
+}
+psql_target() {
+  docker exec -i "$BACKUP_PG_CONTAINER" \
+    psql -U "$BACKUP_PG_USER" -d "$target" -v ON_ERROR_STOP=1 -Atq "$@"
+}
+
+if [[ -z $backup ]]; then
+  backup=$(rclone lsf --dirs-only "${BACKUP_REMOTE%/}/" | sed 's#/$##' |
+    grep -E "$BACKUP_NAME_PATTERN" | sort -r | head -n 1 || true)
+  [[ -n $backup ]] || die "no backups found in $BACKUP_REMOTE"
+fi
+[[ $backup =~ $BACKUP_NAME_PATTERN ]] || die "--backup must look like 2026-12-15T031500Z"
+
+if [[ -n $(psql_admin -c "SELECT 1 FROM pg_database WHERE datname = '$target'") ]]; then
+  die "database $target already exists; restore only into a new database"
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+chmod 700 "$work"
+
+log "downloading backup $backup from $BACKUP_REMOTE"
+rclone copy "${BACKUP_REMOTE%/}/$backup" "$work"
+(cd "$work" && sha256sum --quiet -c SHA256SUMS) || die "checksum mismatch in backup $backup"
+
+age -d -i "$identity" -o "$work/db.dump" "$work/db.dump.age"
+log "decrypted dump: $(stat -c %s "$work/db.dump") bytes"
+
+psql_admin -c "CREATE DATABASE \"$target\""
+log "restoring into $target"
+# --no-owner and --no-privileges let the restore run as any superuser, under
+# a different user name than the backed-up server's.
+if ! docker exec -i "$BACKUP_PG_CONTAINER" \
+  pg_restore -U "$BACKUP_PG_USER" -d "$target" --no-owner --no-privileges \
+  --exit-on-error <"$work/db.dump"; then
+  die "pg_restore failed; $target is left for inspection (drop it with DROP DATABASE)"
+fi
+
+# Sanity checks: every migration finished, and the main tables are readable.
+unfinished=$(psql_target -c \
+  "SELECT count(*) FROM _prisma_migrations WHERE finished_at IS NULL AND rolled_back_at IS NULL")
+[[ $unfinished == 0 ]] || die "$unfinished migrations in the backup never finished"
+psql_target -F $'\t' -c "
+  SELECT 'migrations applied', count(*)::text FROM _prisma_migrations WHERE finished_at IS NOT NULL
+  UNION ALL SELECT 'latest migration', max(migration_name) FROM _prisma_migrations WHERE finished_at IS NOT NULL
+  UNION ALL SELECT 'users', count(*)::text FROM users
+  UNION ALL SELECT 'projects', count(*)::text FROM projects
+  UNION ALL SELECT 'entities', count(*)::text FROM entities
+  UNION ALL SELECT 'relationships', count(*)::text FROM relationships
+  UNION ALL SELECT 'timeline events', count(*)::text FROM timeline_events
+  UNION ALL SELECT 'lore articles', count(*)::text FROM lore_articles
+  UNION ALL SELECT 'scenes', count(*)::text FROM scenes
+  UNION ALL SELECT 'images', count(*)::text FROM images
+  UNION ALL SELECT 'ledger entries', count(*)::text FROM ledger_entries
+  UNION ALL SELECT 'database size', pg_size_pretty(pg_database_size(current_database()))" |
+  awk -F '\t' '{ printf "  %-20s %s\n", $1, $2 }'
+users=$(psql_target -c "SELECT count(*) FROM users")
+[[ $users -gt 0 ]] || die "the restored database has no users"
+
+if [[ -n $env_dir ]]; then
+  mkdir -p "$env_dir"
+  chmod 700 "$env_dir"
+  age -d -i "$identity" "$work/env.tar.age" | tar -xf - -C "$env_dir"
+  log "env files decrypted into $env_dir"
+fi
+
+if ((drop_after)); then
+  psql_admin -c "DROP DATABASE \"$target\""
+  log "checks passed; dropped $target"
+else
+  log "checks passed; backup $backup is restored into $target"
+fi

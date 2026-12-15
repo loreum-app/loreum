@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Stand-in for pm2 in ops/test/deploy-test.sh. "start" reads the LOREUM_*
+# variables loreum-deploy passes to ecosystem.config.cjs and runs
+# dummy-upstream.py for the slot's API and web app.
+set -euo pipefail
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+state=/tmp/fake-pm2
+mkdir -p "$state"
+
+alive() { [[ -f $state/$1.pid ]] && kill -0 "$(cat "$state/$1.pid")" 2>/dev/null; }
+
+case $1 in
+  start)
+    for role in api web; do
+      name="loreum-$role-$LOREUM_SLOT"
+      if [[ $role == api ]]; then port=$LOREUM_API_PORT; else port=$LOREUM_WEB_PORT; fi
+      python3 "$here/dummy-upstream.py" "$port" "$LOREUM_SLOT" "$role" "$LOREUM_LIVE_SLOT_FILE" </dev/null &>/dev/null &
+      echo $! >"$state/$name.pid"
+      touch "$state/$name.known"
+    done
+    ;;
+  pid) if alive "$2"; then cat "$state/$2.pid"; else echo 0; fi ;;
+  describe) [[ -f $state/$2.known ]] ;;
+  stop) if alive "$2"; then kill "$(cat "$state/$2.pid")"; fi ;;
+  delete)
+    if alive "$2"; then kill "$(cat "$state/$2.pid")"; fi
+    rm -f "$state/$2.pid" "$state/$2.known"
+    ;;
+  save | logs) ;;
+  *) echo "fake-pm2: unsupported $*" >&2; exit 1 ;;
+esac
