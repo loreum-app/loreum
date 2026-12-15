@@ -34,7 +34,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       req.headers["user-agent"],
     );
 
-    // Token rotation — only set cookies for cookie-based auth
+    // A rotated token, or the session's newest one re-sent to a browser that
+    // presented a superseded one.
     if (newToken && req.cookies?.["auth_token"]) {
       this.cookieService.setCookie(res, newToken);
       this.cookieService.setCsrfCookie(res, user.sessionId);

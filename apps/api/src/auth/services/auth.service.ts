@@ -20,12 +20,14 @@ import {
   OAuthLinkResult,
   OAuthSignInRefusal,
 } from "../types/jwt.types";
-import { isOAuthProvider } from "../oauth/providers";
+import { enabledOAuthProviders, isOAuthProvider } from "../oauth/providers";
 import { generateUniqueUsername } from "../../common/utils/slug";
+import { isReleasedEmail, releasedEmailFor } from "../released-email";
 
 /**
- * How long after a rotation the token it replaced still works, in seconds:
- * enough for requests that were in flight in other tabs.
+ * How long after a rotation the token it replaced still works, in seconds,
+ * answered with the newest token: enough for requests that were in flight
+ * in other tabs and for a browser whose rotation response was lost.
  */
 const TOKEN_REUSE_GRACE_SECONDS = 60;
 
@@ -44,13 +46,15 @@ export class AuthService {
   // ---------------------------------------------------------------------------
 
   /**
-   * Signs in with a provider account. A linked account signs in its user. An
-   * unlinked one is matched by email only when the provider has verified the
-   * email: it then joins the account with that email, or creates a new
-   * account. Otherwise the sign-in is refused, so an unverified address can
-   * neither take over an account nor claim the address for a new one that
-   * its real owner would later be signed in to. A provider account its user
-   * removed is refused too, so removing a compromised account locks it out.
+   * Signs in with a provider account. A linked account signs in its user.
+   * An unlinked one never joins an existing account, whatever its email:
+   * providers differ in how far their "verified" flag can be trusted, and
+   * linking happens only in the signed-in link flow (linkIdentity). It
+   * creates a new account when its email is free, and is refused when an
+   * account already holds the address. The one exception is an address
+   * whose holder never proved it: see resolveSignInUser. A provider account
+   * its user removed is refused too, so removing a compromised account
+   * locks it out.
    */
   async handleOAuthLogin(
     profile: OAuthUserData,
@@ -61,15 +65,7 @@ export class AuthService {
     if (typeof user === "string") return { kind: "refused", reason: user };
 
     const session = await this.createSession(user.id, ipAddress, userAgent);
-    const token = this.generateJwt({
-      sub: user.id,
-      email: user.email,
-      roles: user.roles,
-      sessionId: session.id,
-      tokenFamily: session.tokenFamily,
-    });
-    // The new token is the session's newest: a reused session's earlier
-    // tokens now count as superseded (see validateAndRefreshToken).
+    const token = this.signSessionToken(user, session);
     await this.prisma.session.update({
       where: { id: session.id },
       data: { lastTokenIat: this.issuedAt(token) },
@@ -87,6 +83,16 @@ export class AuthService {
     };
   }
 
+  /**
+   * Only an address Google has verified proves ownership (see
+   * provesEmailOwnership). An account created from any other provider holds
+   * its address without proof, so someone could create one with another
+   * person's address before that person signs up. When the person then
+   * signs in with Google, they get a new account with their address, and
+   * the unproven account is moved to a placeholder address
+   * (releasedEmailFor): it keeps signing in with its own provider and is
+   * not joined to theirs.
+   */
   private async resolveSignInUser(
     profile: OAuthUserData,
   ): Promise<User | OAuthSignInRefusal> {
@@ -107,76 +113,72 @@ export class AuthService {
     if (!profile.email) return "email_missing";
     if (!profile.emailVerified) return "email_unverified";
 
-    const existing = await this.findUserByEmail(profile.email);
-    if (existing) {
-      const other = await this.prisma.account.findFirst({
-        where: { userId: existing.id, provider: profile.provider },
-        select: { id: true },
-      });
-      if (other) return "provider_already_linked";
-      await this.prisma.account.upsert({
-        where: {
-          provider_providerAccountId: {
-            provider: profile.provider,
-            providerAccountId: profile.providerId,
-          },
-        },
-        create: {
-          userId: existing.id,
-          provider: profile.provider,
-          providerAccountId: profile.providerId,
-        },
-        update: {},
-      });
-      this.logger.log(
-        `Linked ${profile.provider} to ${existing.username} by verified email`,
-      );
-      return existing;
-    }
+    const proven = provesEmailOwnership(profile);
+    const holder = await this.findUserByEmail(profile.email);
+    if (holder && (holder.emailVerified || !proven)) return "email_in_use";
 
     const username = await generateUniqueUsername(
       this.prisma,
       profile.name || profile.email.split("@")[0] || "user",
     );
+    const email = profile.email;
     try {
-      const user = await this.prisma.user.create({
-        data: {
-          email: profile.email,
-          name: profile.name,
-          username,
-          avatarUrl: profile.avatarUrl,
-          profile: { create: {} },
-          preferences: { create: {} },
-          accounts: {
-            create: {
-              provider: profile.provider,
-              providerAccountId: profile.providerId,
+      const user = await this.prisma.$transaction(async (tx) => {
+        if (holder) {
+          // Conditional, so an account that proved or changed the address
+          // meanwhile keeps it, and this sign-in is refused.
+          const released = await tx.user.updateMany({
+            where: { id: holder.id, email: holder.email, emailVerified: false },
+            data: { email: releasedEmailFor(holder.id) },
+          });
+          if (released.count === 0) return null;
+        }
+        return tx.user.create({
+          data: {
+            email,
+            emailVerified: proven,
+            name: profile.name,
+            username,
+            avatarUrl: profile.avatarUrl,
+            profile: { create: {} },
+            preferences: { create: {} },
+            accounts: {
+              create: {
+                provider: profile.provider,
+                providerAccountId: profile.providerId,
+              },
             },
           },
-        },
+        });
       });
+      if (!user) return "email_in_use";
+      if (holder) {
+        this.logger.warn(
+          `Moved ${holder.username} off an email address it never proved: ` +
+            `${user.username} signed up with ${profile.provider}, which verified it`,
+        );
+      }
       this.logger.log(
         `New user created: ${user.username} via ${profile.provider}`,
       );
       return user;
     } catch (error) {
+      if (!isUniqueViolation(error)) throw error;
       // Two first sign-ins with the same provider account at once (a double
       // click): the loser finds the account the winner just created.
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === "P2002"
-      ) {
-        const created = await this.findIdentity(profile);
-        if (created) return created.user;
-      }
-      throw error;
+      const created = await this.findIdentity(profile);
+      if (created) return created.user;
+      // Another account took or proved the address meanwhile.
+      return "email_in_use";
     }
   }
 
   /**
    * Links a provider account to a signed-in user, whatever its email: the
    * user proved control of both by signing in to each. This is the only way
-   * a removed provider account comes back, and it clears the removal.
+   * a provider account joins an existing user, and the only way a removed
+   * one comes back; it clears the removal. Linking a Google account that
+   * verified the user's own address marks the address as proven.
    */
   async linkIdentity(
     userId: string,
@@ -195,29 +197,45 @@ export class AuthService {
     if (sameProvider) {
       return { kind: "refused", reason: "provider_already_linked" };
     }
-    try {
-      await this.prisma.$transaction([
-        this.prisma.account.create({
-          data: {
-            userId,
-            provider: profile.provider,
-            providerAccountId: profile.providerId,
-          },
-        }),
-        this.prisma.removedSignInMethod.deleteMany({
+    const steps: Prisma.PrismaPromise<unknown>[] = [
+      this.prisma.account.create({
+        data: {
+          userId,
+          provider: profile.provider,
+          providerAccountId: profile.providerId,
+        },
+      }),
+      this.prisma.removedSignInMethod.deleteMany({
+        where: {
+          provider: profile.provider,
+          providerAccountId: profile.providerId,
+        },
+      }),
+    ];
+    if (provesEmailOwnership(profile)) {
+      steps.push(
+        this.prisma.user.updateMany({
           where: {
-            provider: profile.provider,
-            providerAccountId: profile.providerId,
+            id: userId,
+            emailVerified: false,
+            email: { equals: profile.email!, mode: "insensitive" },
           },
+          data: { emailVerified: true },
         }),
-      ]);
+      );
+    }
+    try {
+      await this.prisma.$transaction(steps);
     } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === "P2002"
-      ) {
+      // Another flow got there first: it linked this provider account, to
+      // this user or another, or linked a different account of the same
+      // provider to this user (one account per provider for each user).
+      if (isUniqueViolation(error)) {
         const winner = await this.findIdentity(profile);
-        return winner?.userId === userId
+        if (!winner) {
+          return { kind: "refused", reason: "provider_already_linked" };
+        }
+        return winner.userId === userId
           ? { kind: "linked" }
           : { kind: "refused", reason: "identity_taken" };
       }
@@ -247,14 +265,18 @@ export class AuthService {
 
   /**
    * Removes a sign-in method and locks it out: the provider account is
-   * recorded as removed, so it no longer signs in by email, and every other
-   * session of the user is signed out. Sessions are not tied to the provider
+   * recorded as removed, so it no longer signs in or creates an account,
+   * and every other session of the user is signed out. Sessions are not tied to the provider
    * account that started them, and someone removing a method may be locking
    * out whoever holds it, so all of them go except the one making the
-   * request. Returns how many sessions were signed out.
+   * request. API keys and AI connections are not tied to a provider either
+   * and stay. Returns how many sessions were signed out.
    *
-   * The user's row is locked first so two removals at once cannot both see
-   * another method left and remove the last one.
+   * At least one other method must remain whose provider this server has
+   * configured: a method for a provider that is switched off cannot sign
+   * in, so it does not count. The user's row is locked first so two
+   * removals at once cannot both see another method left and remove the
+   * last one.
    */
   async unlinkSignInMethod(
     userId: string,
@@ -268,8 +290,14 @@ export class AuthService {
         select: { id: true, provider: true, providerAccountId: true },
       });
       if (!identity) throw new NotFoundException("Sign-in method not found");
-      const remaining = await tx.account.count({ where: { userId } });
-      if (remaining <= 1) {
+      const otherWorkingMethods = await tx.account.count({
+        where: {
+          userId,
+          id: { not: identity.id },
+          provider: { in: enabledOAuthProviders(this.config) },
+        },
+      });
+      if (otherWorkingMethods === 0) {
         throw new ConflictException(
           "You can't remove your only way to sign in. Link another one first.",
         );
@@ -359,30 +387,16 @@ export class AuthService {
   // Session Management
   // ---------------------------------------------------------------------------
 
+  /**
+   * Starts a new session with its own token family. Every sign-in gets one,
+   * even from a browser and address that already have a session: a private
+   * window or a second machine behind the same router is a separate client,
+   * and sharing a session would let one client's token rotation end the
+   * other's.
+   */
   async createSession(userId: string, ipAddress?: string, userAgent?: string) {
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + this.config.session.ttlDays);
-
-    // Reuse existing session from same client if possible
-    if (ipAddress && userAgent) {
-      const existing = await this.prisma.session.findFirst({
-        where: {
-          userId,
-          ipAddress,
-          userAgent,
-          isValid: true,
-          expiresAt: { gt: new Date() },
-        },
-      });
-
-      if (existing) {
-        return this.prisma.session.update({
-          where: { id: existing.id },
-          data: { lastActiveAt: new Date(), expiresAt },
-        });
-      }
-    }
-
     return this.prisma.session.create({
       data: {
         userId,
@@ -394,6 +408,24 @@ export class AuthService {
     });
   }
 
+  /**
+   * Checks a session token and returns its user, with `newToken` when the
+   * browser should store a different token.
+   *
+   * session.lastTokenIat is when the session's newest token was issued. A
+   * token older than that is superseded. For a short grace period after the
+   * rotation that superseded it, it is answered with the newest token, so
+   * requests that were in flight during the rotation, and a browser whose
+   * rotation response never arrived, carry on with the newest one. After
+   * the grace period it means a copy of the cookie outlived the rotation,
+   * and the session is ended for everyone.
+   *
+   * An aged newest token is rotated. Parallel requests can all find it aged,
+   * so the rotation is a compare-and-swap on lastTokenIat: only the request
+   * that moves it forward returns a new token, and the others return none.
+   * Otherwise the database could record a later rotation than the cookie the
+   * browser kept, and the browser's token would count as superseded.
+   */
   async validateAndRefreshToken(
     payload: JwtPayload,
     ipAddress?: string,
@@ -416,46 +448,49 @@ export class AuthService {
       throw new UnauthorizedException("Session expired");
     }
 
-    // Reuse detection. session.lastTokenIat is when the session's newest
-    // token was issued. An older token is accepted only for a short grace
-    // period after that, for requests that were already in flight when
-    // another tab's request rotated the token. Later, it means a copy of the
-    // cookie outlived the rotation, so the session is ended for everyone.
     const nowSeconds = Math.floor(Date.now() / 1000);
-    const superseded =
-      session.lastTokenIat !== null &&
-      payload.iat !== undefined &&
-      payload.iat < session.lastTokenIat;
-    if (
-      superseded &&
-      nowSeconds - session.lastTokenIat! > TOKEN_REUSE_GRACE_SECONDS
-    ) {
-      await this.prisma.session.update({
-        where: { id: session.id },
-        data: { isValid: false },
-      });
-      this.logger.warn(
-        `Session ${session.id} ended: a superseded token was used`,
-      );
-      throw new UnauthorizedException("Session invalidated due to token reuse");
-    }
-
-    // Rotate an aged token, unless it is a superseded one in its grace
-    // period: the browser already has the newer cookie.
-    const tokenAgeMinutes = payload.iat ? (nowSeconds - payload.iat) / 60 : 0;
-
+    const newestIat = session.lastTokenIat;
+    const tokenIat = payload.iat;
     let newToken: string | undefined;
-    let newIat: number | undefined;
 
-    if (!superseded && tokenAgeMinutes > this.config.jwt.rotationMinutes) {
-      newToken = this.generateJwt({
-        sub: session.user.id,
-        email: session.user.email,
-        roles: session.user.roles,
-        sessionId: session.id,
-        tokenFamily: session.tokenFamily,
+    if (newestIat !== null && tokenIat !== undefined && tokenIat < newestIat) {
+      if (nowSeconds - newestIat > TOKEN_REUSE_GRACE_SECONDS) {
+        await this.prisma.session.update({
+          where: { id: session.id },
+          data: { isValid: false },
+        });
+        this.logger.warn(
+          `Session ${session.id} ended: a superseded token was used`,
+        );
+        throw new UnauthorizedException(
+          "Session invalidated due to token reuse",
+        );
+      }
+      newToken = this.signSessionToken(session.user, session, newestIat);
+    } else if (
+      tokenIat !== undefined &&
+      (nowSeconds - tokenIat) / 60 > this.config.jwt.rotationMinutes
+    ) {
+      const rotated = this.signSessionToken(session.user, session);
+      const { count } = await this.prisma.session.updateMany({
+        where: { id: session.id, isValid: true, lastTokenIat: newestIat },
+        data: { lastTokenIat: this.issuedAt(rotated) },
       });
-      newIat = this.issuedAt(newToken);
+      if (count === 1) newToken = rotated;
+    } else if (
+      tokenIat !== undefined &&
+      (newestIat === null || tokenIat > newestIat)
+    ) {
+      // A session from before reuse detection, or one an older release
+      // moved backwards, starts tracking with the token it presents. The
+      // condition keeps a concurrent rotation's newer value.
+      await this.prisma.session.updateMany({
+        where: {
+          id: session.id,
+          OR: [{ lastTokenIat: null }, { lastTokenIat: { lt: tokenIat } }],
+        },
+        data: { lastTokenIat: tokenIat },
+      });
     }
 
     // Rolling session expiry + update last active
@@ -467,10 +502,6 @@ export class AuthService {
         where: { id: session.id },
         data: {
           lastActiveAt: new Date(),
-          // Only ever moves forward; a session from before reuse detection
-          // starts tracking with the token it presents.
-          lastTokenIat:
-            newIat ?? Math.max(session.lastTokenIat ?? 0, payload.iat ?? 0),
           expiresAt: newExpiry,
           ...(ipAddress && { ipAddress }),
           ...(userAgent && { userAgent }),
@@ -508,7 +539,8 @@ export class AuthService {
 
     return {
       id: user.id,
-      email: user.email,
+      // Null for an account moved off an address it never proved.
+      email: isReleasedEmail(user.email) ? null : user.email,
       username: user.username,
       displayName: user.name,
       avatarUrl: user.avatarUrl,
@@ -578,9 +610,50 @@ export class AuthService {
     return this.jwtService.sign(payload);
   }
 
+  /**
+   * A token for the session, issued now or, to re-send the session's newest
+   * token, at that token's issue time.
+   */
+  private signSessionToken(
+    user: Pick<User, "id" | "email" | "roles">,
+    session: { id: string; tokenFamily: string },
+    issuedAt?: number,
+  ): string {
+    const claims = {
+      sub: user.id,
+      email: user.email,
+      roles: user.roles,
+      sessionId: session.id,
+      tokenFamily: session.tokenFamily,
+    };
+    return issuedAt === undefined
+      ? this.generateJwt(claims)
+      : this.jwtService.sign({ ...claims, iat: issuedAt });
+  }
+
   private issuedAt(token: string): number {
     const { iat } = this.jwtService.decode<JwtPayload>(token);
     if (iat === undefined) throw new Error("Signed token has no iat");
     return iat;
   }
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === "P2002"
+  );
+}
+
+/**
+ * Whether a provider's statement that it verified an address proves the
+ * person owns it. Only Google's is trusted: Discord's `verified` flag has
+ * been abused to claim addresses, and LinkedIn's is treated the same way.
+ */
+function provesEmailOwnership(profile: OAuthUserData): boolean {
+  return (
+    profile.provider === "google" &&
+    profile.emailVerified &&
+    profile.email !== null
+  );
 }

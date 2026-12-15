@@ -195,9 +195,17 @@ the callback variable to the one for that environment:
 | Discord  | `https://api.loreum.app/v1/auth/discord/callback`  | `http://localhost:3021/v1/auth/discord/callback`  |
 | LinkedIn | `https://api.loreum.app/v1/auth/linkedin/callback` | `http://localhost:3021/v1/auth/linkedin/callback` |
 
-A provider account that is not linked yet signs in by email only when the
-provider has verified the email; otherwise the sign-in is refused. Users
-link more providers from their account page.
+A provider account that is not linked yet never joins an existing
+account: it creates a new account when the provider verified its email and
+no account holds that address, and is refused otherwise. Users link more
+providers from their account page while signed in. Only Google's
+verification proves that someone owns an address; Discord's has been abused
+to claim other people's addresses. When an account created through Discord
+or LinkedIn holds an address, a Google sign-in that verified the address
+gets its own account with it, and the API moves the other account to a
+`<id>@released.invalid` placeholder address and logs a warning. That
+account keeps signing in with its own provider, receives no email, and is
+created in Stripe without an address.
 
 ### Discord
 
@@ -292,7 +300,7 @@ note and needs a maintenance window.
      `METRICS_TOKEN`. Each slot's API serves metrics on its own loopback
      port, which the deploy script sets (see "Monitoring").
      `ALERT_EMAIL_TO` is no longer required with `SMTP_HOST`; keep it until
-     step 5. Optionally set `SENTRY_DSN` in `api.env` and
+     step 6. Optionally set `SENTRY_DSN` in `api.env` and
      `NEXT_PUBLIC_SENTRY_DSN` in `web.env` (read at build time), and the
      Discord or LinkedIn sign-in variables (see "Sign-in providers"). Leave
      `BILLING_ENABLED` off.
@@ -315,21 +323,44 @@ note and needs a maintenance window.
      - `20261221000000_removed_sign_in_methods` adds a table.
      - `20261222000000_operator_alert_settings` adds two columns to `users`
        with constant defaults and rewrites nothing.
+     - `20261224000000_accounts_one_per_provider_check` stops the deploy if
+       a user has two accounts of one provider, which no release creates on
+       purpose. If it fails, its migration file says what to do.
+     - `20261224000100_accounts_user_provider_unique` builds a unique index
+       on `accounts` concurrently; if it fails, follow the note in its
+       migration file.
+     - `20261224000200_user_email_verified` adds a column to `users` and
+       marks every account with a linked Google account as holding a
+       proven address. An account that 0.11.2 creates after the migration
+       runs is not marked; its user signs in with the linked Google account
+       either way.
 
      The API's queue workers now run only in the live slot, and
      `GET /v1/health` adds `queueWorkers`.
 
-  4. After the cutover, session tokens stop working 60 seconds after they
-     are rotated, and using one later ends its session. A browser holding a
-     current cookie is unaffected; one whose last rotation response never
-     arrived is signed out once. A sign-in that is at the provider during
-     the cutover comes back without the new state cookie and fails once;
-     signing in again works.
-  5. Have an admin turn on operator alerts in account settings, then remove
+  4. After the cutover, a session token stops working 60 seconds after it
+     is rotated, and using it later ends its session. Each sign-in now gets
+     its own session; 0.11 gave a second sign-in from the same IP address
+     and browser version the existing session, so a private window and a
+     normal one, or two computers behind one router, may share one. When
+     both of those browsers are used after the cutover, the one holding the
+     older token ends the shared session and both are signed out once.
+     Signing in again gives each its own session. A browser whose last
+     rotation response from 0.11 never arrived is signed out once too.
+     Everyone else stays signed in. A sign-in that is
+     at the provider during the cutover comes back without the new state
+     cookie and fails once; signing in again works.
+  5. While 0.11.2 still serves requests during the cutover, or after a
+     rollback to 0.11.x, removed sign-in methods are not locked out: 0.11
+     ignores removals, and a Google sign-in there joins whichever account
+     holds its email, including one created through Discord or LinkedIn.
+     Don't describe removal as a lockout to users until 0.12.0 serves every
+     request and no rollback is planned.
+  6. Have an admin turn on operator alerts in account settings, then remove
      `ALERT_EMAIL_TO` from `api.env` and restart the live API
      (`pm2 restart loreum-api-blue --update-env`).
-  6. Set up "Monitoring" and then "Backups".
-  7. Billing stays off until you set it up as "Billing with Stripe"
+  7. Set up "Monitoring" and then "Backups".
+  8. Billing stays off until you set it up as "Billing with Stripe"
      describes.
 - **0.11.2:** One expand-only migration and no maintenance window.
   `20261223000000_oauth_client_last_authorize` adds a nullable column to

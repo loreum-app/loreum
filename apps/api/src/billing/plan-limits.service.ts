@@ -11,6 +11,7 @@ import { EventEmitter2 } from "@nestjs/event-emitter";
 import type { Plan, Subscription } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
 import { Clock } from "../common/clock";
+import { isReleasedEmail } from "../auth/released-email";
 import { AppConfig } from "../config/app.config";
 import type { OutgoingMessage } from "../mail/outbound-mail";
 import { PrismaService } from "../prisma/prisma.service";
@@ -352,7 +353,9 @@ export class PlanLimitsService implements OnApplicationBootstrap {
       where: { id: userId },
       select: { email: true },
     });
-    if (!user) return;
+    // An account moved off an address it never proved has no mailbox; the
+    // account page still shows the notice.
+    if (!user || isReleasedEmail(user.email)) return;
     const worlds = (count: number) =>
       count === 1 ? "1 world" : `${count} worlds`;
     const deadline = notice.readOnlyAfter.toLocaleDateString("en-US", {

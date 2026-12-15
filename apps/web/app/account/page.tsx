@@ -161,7 +161,7 @@ export default function AccountPage() {
                   {name}
                 </p>
                 <p className="truncate text-sm text-muted-foreground">
-                  {user.email}
+                  {user.email ?? "No email address"}
                 </p>
               </div>
             </div>

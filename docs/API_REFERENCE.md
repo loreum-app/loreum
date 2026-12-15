@@ -156,9 +156,9 @@ Starts linking a provider account to the signed-in user (cookie auth).
 
 #### `GET /auth/:provider/callback` - Built
 
-The provider's redirect back to the API. The state must match the signed `oauth_state_<provider>` cookie set when the flow started.
+The provider's redirect back to the API. The state must match the signed `oauth_state_<provider>` cookie set when the flow started, and the flow must have started at most 10 minutes earlier.
 
-- **Sign-in:** a linked provider account signs in its user. An unlinked one signs in by email only when the provider verified the email: it joins the account with that email or creates one. Sets `auth_token` and `csrf_token` and redirects to `return_to` or `/projects`. A refusal redirects to `/auth/signin?error=<code>&provider=<provider>`, where the code is `email_missing`, `email_unverified`, `method_removed` (the user removed this provider account; only linking it while signed in brings it back), `provider_already_linked`, or `oauth_failed`.
+- **Sign-in:** a linked provider account signs in its user with a new session. An unlinked one never joins an existing account; it creates a new account when the provider verified its email and no account holds that address. Only a Google-verified address counts as proven: when an account created through another provider holds the address without proof, a Google sign-in that verified it gets a new account with the address, and the other account is moved to a placeholder address and keeps signing in with its own provider. Sets `auth_token` and `csrf_token` and redirects to `return_to` or `/projects`. A refusal redirects to `/auth/signin?error=<code>&provider=<provider>`, where the code is `email_missing`, `email_unverified`, `email_in_use` (an account already holds the address; sign in to it and link this provider), `method_removed` (the user removed this provider account; only linking it while signed in brings it back), or `oauth_failed`.
 - **Link:** redirects to `/account?linked=<provider>`, or to `/account?link_error=<code>&provider=<provider>` with `identity_taken`, `provider_already_linked`, `session_changed`, or `oauth_failed`.
 
 #### `GET /auth/sign-in-methods` - Built
@@ -169,7 +169,7 @@ The provider accounts the user can sign in with.
 
 #### `DELETE /auth/sign-in-methods/:id` - Built
 
-Removes a sign-in method and signs out the user's other sessions. The provider account then no longer signs in by email; only linking it while signed in brings it back. 409 when it is the user's last method; 404 when it is not theirs.
+Removes a sign-in method and signs out the user's other sessions. The provider account then no longer signs in; only linking it while signed in brings it back. API keys and AI connections are not revoked. 409 unless another linked method remains whose provider is configured; 404 when it is not theirs.
 
 **Response:** `{ "signedOutSessions": number }`
 
@@ -177,7 +177,7 @@ Removes a sign-in method and signs out the user's other sessions. The provider a
 
 Get current authenticated user.
 
-**Response:** User object with profile, preferences, accounts.
+**Response:** User object with profile, preferences, accounts. `email` is null for an account that was moved off an address it never proved.
 
 #### `GET /auth/sessions` - Built
 
