@@ -56,7 +56,7 @@ CSRF_SECRET=
 # MCP / OAuth: the exact public origins clients use (HTTPS in production)
 PUBLIC_API_URL=https://api.loreum.app
 WEB_URL=https://loreum.app
-# Plans and Stripe; see "Billing with Stripe" below. The five STRIPE_*
+# Plans and Stripe; see "Billing with Stripe" below. The six STRIPE_*
 # settings are all or nothing, and BILLING_ENABLED=true needs them.
 BILLING_ENABLED=false
 STRIPE_SECRET_KEY=
@@ -64,6 +64,7 @@ STRIPE_WEBHOOK_SECRET=
 STRIPE_PRICE_PRO_MONTHLY=
 STRIPE_PRICE_PRO_YEARLY=
 STRIPE_PRICE_STORAGE_ADDON=
+STRIPE_PRICE_STORAGE_ADDON_YEARLY=
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 DISCORD_CLIENT_ID=
@@ -761,22 +762,25 @@ Stripe in test mode first, then repeat in live mode with live keys.
 
 1. **Products and prices.** Create a product "Loreum Pro" with two recurring
    prices in USD, $8 a month and $80 a year, and a product "Extra storage"
-   with one recurring price of $2 a month, billed per unit (one unit is one
-   10 GB block). Set every price's tax behavior to **exclusive**. Put the
-   price ids in `STRIPE_PRICE_PRO_MONTHLY`, `STRIPE_PRICE_PRO_YEARLY`, and
-   `STRIPE_PRICE_STORAGE_ADDON`. Team is not sold yet.
+   with two recurring prices billed per unit (one unit is one 10 GB block),
+   $2 a month and $20 a year. A subscription's items must share one billing
+   interval, so each Pro interval has its own add-on price. Set every
+   price's tax behavior to **exclusive**. Put the price ids in
+   `STRIPE_PRICE_PRO_MONTHLY`, `STRIPE_PRICE_PRO_YEARLY`,
+   `STRIPE_PRICE_STORAGE_ADDON` (monthly; the name predates the yearly
+   price), and `STRIPE_PRICE_STORAGE_ADDON_YEARLY`. Team is not sold yet.
 2. **Stripe Tax.** Turn on Stripe Tax, set the origin address and the
    products' tax code (software as a service), and add a registration for
    each place Loreum must collect tax. Checkout collects a billing address
    and adds tax where a registration applies.
 3. **Customer portal** (Settings > Billing > Customer portal). Allow
    updating payment methods and viewing invoices. Allow cancelling
-   subscriptions **at the end of the billing period**. Allow switching plans
-   between the two Pro prices. Set the default return URL to
-   `https://loreum.app/account`. Storage blocks are changed on the account
-   page, not in the portal, because the portal can't add an item to a
-   subscription; the add-on is a monthly price, so yearly plans can't take
-   it.
+   subscriptions **at the end of the billing period**. Leave **switching
+   plans off**, and set the default return URL to
+   `https://loreum.app/account`. Owners switch between monthly and yearly
+   and change storage blocks on the account page: Loreum moves the add-on
+   to the new interval's price in the same update, which the portal can't
+   do, and the portal can't add an item to a subscription.
 4. **Failed payments** (Settings > Billing > Subscriptions and emails). Turn
    on Stripe's emails for failed payments, set the retry schedule, and
    choose to cancel the subscription when retries run out. A past-due

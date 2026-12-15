@@ -59,7 +59,7 @@ const tiers: Tier[] = [
       "Everything in Free, plus:",
       "Unlimited projects",
       "10 GB of image storage",
-      "More storage at $2 a month per 10 GB",
+      "More storage at $2 a month or $20 a year per 10 GB",
       "30 days of change history, and always your last 1,000 changes",
     ],
   },
@@ -77,7 +77,7 @@ const tiers: Tier[] = [
       "Invite editors, viewers, and commenters",
       "Role-based permissions",
       "25 GB of image storage per seat, shared by the team",
-      "More storage at $2 a month per 10 GB",
+      "More storage at $2 a month or $20 a year per 10 GB",
       "60 days of change history, and always your last 5,000 changes",
     ],
   },
@@ -121,8 +121,8 @@ const comparison: ComparisonRow[] = [
   {
     feature: "Storage add-ons",
     free: false,
-    pro: "$2/month per 10 GB",
-    team: "$2/month per 10 GB",
+    pro: "$2/month or $20/year per 10 GB",
+    team: "$2/month or $20/year per 10 GB",
   },
   {
     feature: "Change history and undo",
@@ -147,7 +147,7 @@ const faqs = [
   },
   {
     q: "What happens when I run out of image storage?",
-    a: "Uploads stop until you free up space or add storage. Pro and Team accounts can add storage at $2 a month per 10 GB block; on Free, upgrading to Pro gives you 10 GB. Images you remove stop counting once they are no longer used anywhere, including your change history.",
+    a: "Uploads stop until you free up space or add storage. Pro and Team accounts can add storage at $2 a month or $20 a year per 10 GB block; on Free, upgrading to Pro gives you 10 GB. Images you remove stop counting once they are no longer used anywhere, including your change history.",
   },
   {
     q: "What is change history?",

@@ -77,7 +77,7 @@ export function BillingPanel({
                   to check.
                 </p>
               )}
-              <PlanDescription billing={billing} />
+              <PlanDescription billing={billing} onChange={onChange} />
               <ImageStorageMeter usage={billing.imageStorage} />
               {billing.subscription && billing.limits.addonBlockBytes && (
                 <StorageAddon
@@ -120,7 +120,13 @@ export function BillingPanel({
   );
 }
 
-function PlanDescription({ billing }: { billing: BillingSummary }) {
+function PlanDescription({
+  billing,
+  onChange,
+}: {
+  billing: BillingSummary;
+  onChange: (billing: BillingSummary) => void;
+}) {
   const text = "mt-2 text-sm leading-relaxed text-muted-foreground";
   if (!billing.billingEnabled) {
     return (
@@ -163,7 +169,72 @@ function PlanDescription({ billing }: { billing: BillingSummary }) {
             : `Renews on ${periodEnd}.`}
         </p>
       )}
+      {subscription.billingInterval && (
+        <IntervalSwitch
+          interval={subscription.billingInterval}
+          onChange={onChange}
+        />
+      )}
     </>
+  );
+}
+
+/**
+ * Switches Pro between monthly and yearly. Loreum does it rather than the
+ * billing portal so storage blocks move to the new interval's price too.
+ */
+function IntervalSwitch({
+  interval,
+  onChange,
+}: {
+  interval: "month" | "year";
+  onChange: (billing: BillingSummary) => void;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const target = interval === "year" ? "month" : "year";
+
+  const change = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      onChange(
+        await api<BillingSummary>("/billing/interval", {
+          method: "PUT",
+          body: JSON.stringify({ interval: target }),
+        }),
+      );
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Couldn't change your billing period.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="mt-3 text-sm">
+      <Button variant="outline" size="sm" disabled={saving} onClick={change}>
+        {saving
+          ? "Switching..."
+          : target === "year"
+            ? "Switch to yearly billing"
+            : "Switch to monthly billing"}
+      </Button>
+      <p className="mt-1 text-xs text-muted-foreground">
+        A new {target === "year" ? "yearly" : "monthly"} period starts at once,
+        charged now with credit for the time left on this one. Extra storage
+        keeps its blocks.
+      </p>
+      {error && (
+        <p role="alert" className="mt-1 text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -218,15 +289,6 @@ function StorageAddon({
   const [error, setError] = useState<string | null>(null);
   const block = formatBytes(blockBytes);
 
-  if (yearly) {
-    return (
-      <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
-        Extra storage is billed monthly, so it can&apos;t be added to a yearly
-        plan yet.
-      </p>
-    );
-  }
-
   const save = async () => {
     setSaving(true);
     setError(null);
@@ -252,7 +314,8 @@ function StorageAddon({
         <label htmlFor="storage-blocks" className="font-medium">
           Extra storage
           <span className="block text-xs font-normal text-muted-foreground">
-            {block} blocks at $2 a month each, plus tax
+            {block} blocks at {yearly ? "$20 a year" : "$2 a month"} each, plus
+            tax
           </span>
         </label>
         <div className="flex items-center gap-2">
@@ -280,8 +343,9 @@ function StorageAddon({
       </div>
       {wanted > blocks && (
         <p className="mt-2 text-xs text-muted-foreground">
-          The added blocks are charged now for the rest of this month, and the
-          storage is yours once the payment goes through.
+          The added blocks are charged now for the rest of this{" "}
+          {yearly ? "year" : "month"}, and the storage is yours once the payment
+          goes through.
         </p>
       )}
       {error && (

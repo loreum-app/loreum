@@ -101,8 +101,8 @@ describe("Pricing page", () => {
     ).toEqual([
       "Storage add-ons",
       "Not included",
-      "$2/month per 10 GB",
-      "$2/month per 10 GB",
+      "$2/month or $20/year per 10 GB",
+      "$2/month or $20/year per 10 GB",
     ]);
   });
 

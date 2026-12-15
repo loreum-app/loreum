@@ -75,7 +75,7 @@ describe("BillingPanel", () => {
     ).toBeEnabled();
   });
 
-  it("says when a cancelled plan ends", () => {
+  it("says when a cancelled yearly plan ends and prices its storage yearly", () => {
     render(
       <BillingPanel
         billing={summary({
@@ -98,10 +98,31 @@ describe("BillingPanel", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(
-        "Extra storage is billed monthly, so it can't be added to a yearly plan yet.",
-      ),
+      screen.getByText(/10 GB blocks at \$20 a year each/),
     ).toBeInTheDocument();
+  });
+
+  it("switches a monthly plan to yearly billing", async () => {
+    const onChange = vi.fn();
+    render(
+      <BillingPanel
+        billing={summary({})}
+        onChange={onChange}
+        checkoutReturned={false}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Switch to yearly billing" }),
+    );
+
+    await waitFor(() => expect(onChange).toHaveBeenCalled());
+    expect(apiCalls).toEqual([
+      [
+        "/billing/interval",
+        { method: "PUT", body: JSON.stringify({ interval: "year" }) },
+      ],
+    ]);
   });
 
   it("saves the world the owner keeps editing while over the limit", async () => {
