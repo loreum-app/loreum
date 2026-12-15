@@ -252,9 +252,9 @@ model Project {
   creditUrl  String?
 
   /// Created while billing was off (BILLING_ENABLED unset), so it never
-  /// counts toward a plan's world limit and never becomes read-only. The
-  /// billing migration set it on every world that existed then; new worlds
-  /// get it only while billing is off (see ProjectsService.create).
+  /// counts toward a plan's world limit and never becomes read-only. Set on
+  /// every world that exists when billing first starts (see BillingStart),
+  /// and on worlds created while billing is off (see ProjectsService.create).
   grandfathered Boolean   @default(false)
   /// Set when the owner's plan stopped covering this world (see
   /// PlanLimitsService); every write to the world is refused while it is set.
@@ -1486,6 +1486,16 @@ model Subscription {
 
   @@unique([externalCustomerId])
   @@map("subscriptions")
+}
+
+/// When billing first started (the first API start with BILLING_ENABLED=true).
+/// One row, written once; every world that existed then was grandfathered
+/// (see PlanLimitsService.recordBillingStart). A CHECK keeps id at 1.
+model BillingStart {
+  id        Int      @id @default(1)
+  startedAt DateTime @default(now())
+
+  @@map("billing_start")
 }
 
 /// Stripe webhook events already applied, so a redelivered event is skipped.

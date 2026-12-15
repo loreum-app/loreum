@@ -302,7 +302,13 @@ note and needs a maintenance window.
      - `20261220000000_billing` marks every existing world as
        grandfathered: it never counts toward a plan's world limit. Worlds
        created while `BILLING_ENABLED` is off are grandfathered too, so
-       turning billing on is the moment the limit starts.
+       turning billing on is the moment the limit starts. It waits at most
+       5 seconds for its table locks; if a long transaction holds one, the
+       deploy fails and can be run again.
+     - `20261224100000_billing_start` adds the table where the API records
+       when billing first started. Worlds the old slot creates during the
+       deploy are not marked as grandfathered, and the API marks them when
+       billing starts.
      - `20261220000100_subscription_customer_index` builds a unique index
        on `subscriptions` concurrently; if it fails, follow the note in its
        migration file.
@@ -1273,12 +1279,14 @@ Stripe in test mode first, then repeat in live mode with live keys.
    `invoice.payment_failed`. Put its signing secret in
    `STRIPE_WEBHOOK_SECRET`.
 6. **Keys.** Put the secret key (or a restricted key with write access to
-   Customers, Checkout Sessions, Customer portal, and Subscriptions) in
-   `STRIPE_SECRET_KEY`. The API refuses webhook events whose mode differs
+   Customers, Checkout Sessions, Customer portal, Subscriptions, and
+   Refunds, and read access to Invoices) in `STRIPE_SECRET_KEY`. The API refuses webhook events whose mode differs
    from the key's.
 7. Set `BILLING_ENABLED=true` and restart the live slot's API
-   (`pm2 restart loreum-api-<slot> --update-env`). Every world that exists
-   at that moment stays editable on every plan.
+   (`pm2 restart loreum-api-<slot> --update-env`). On its first start with
+   billing on, the API records the moment in `billing_start` and marks
+   every world that exists then as grandfathered, so those worlds stay
+   editable on every plan. Later starts leave worlds as they are.
 
 To test locally, install the Stripe CLI and forward events to the API; the
 command prints the `whsec_` secret to use as `STRIPE_WEBHOOK_SECRET`:
@@ -1290,6 +1298,11 @@ stripe trigger customer.subscription.updated
 
 Checkout in test mode takes the card `4242 4242 4242 4242`; the card
 `4000 0000 0000 0341` attaches and then fails, which tests past-due accounts.
+
+Starting a checkout expires the account's other open checkouts. If two
+checkouts still both complete, the webhook keeps the subscription the
+account already has, refunds the second one's payment, cancels it, and logs
+a warning naming both.
 
 When an account drops to a plan with fewer worlds than it has made since
 billing started, its owner is emailed and has 30 days to choose the world

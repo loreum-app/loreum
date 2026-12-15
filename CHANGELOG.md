@@ -13,6 +13,7 @@
 - Extra image storage can be added to Pro, monthly or yearly.
 - The account page shows your plan and storage and lets you manage billing.
 - Worlds made before billing opens stay editable on every plan.
+- Finishing two checkouts at once charges you once: the second is refunded and canceled.
 
 ### Templates
 

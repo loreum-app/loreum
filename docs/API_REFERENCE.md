@@ -1327,7 +1327,7 @@ A valid API key or OAuth access token is counted on its own, so many users behin
 | Project export  | 2          | 5              | 10         |
 | Metrics scrape  | 2          | 10             | 30         |
 
-Each window starts at a client's first request in it and resets when it ends. If Redis is unavailable, the API allows requests instead of refusing them.
+Each window starts at a client's first request in it and resets when it ends. If Redis is unavailable, the API allows requests instead of refusing them. The Stripe webhook (`POST /billing/webhook`) is not limited: its signature authenticates every delivery, and Stripe sends events in bursts.
 
 Scheduled backups of your own projects are fine. A well-behaved job:
 

@@ -333,6 +333,96 @@ describe("Plan world limits (integration)", () => {
     );
   });
 
+  it("lets a Free account without a subscription row create exactly one world from parallel requests", async () => {
+    const statuses = await Promise.all([
+      ...["A", "B", "C"].map(async (name) => {
+        const res = await api("post", "/projects").send({ name });
+        return res.status;
+      }),
+      ...["D", "E"].map(async (name) => {
+        const res = await api("post", "/templates/fantasy-novel/worlds").send({
+          name,
+        });
+        return res.status;
+      }),
+    ]);
+
+    expect([...statuses].sort((a, b) => a - b)).toEqual([
+      201, 403, 403, 403, 403,
+    ]);
+    expect(await prisma.project.count()).toBe(1);
+    expect(await prisma.subscription.count()).toBe(0);
+  });
+
+  it("gives the notice to an account without a subscription row that has more counted worlds than Free allows", async () => {
+    // Two worlds the limit missed, as a race before the limit was checked
+    // under the account's lock could leave them.
+    const a = await prisma.project.create({
+      data: { name: "A", slug: "a", ownerId: userId },
+    });
+    const b = await prisma.project.create({
+      data: { name: "B", slug: "b", ownerId: userId },
+    });
+
+    expect(await planLimits.reconcileAll()).toBe(1);
+
+    expect(await overLimit()).toEqual({
+      since: "2027-01-01T12:00:00.000Z",
+      readOnlyAfter: "2027-01-31T12:00:00.000Z",
+      maxProjects: 1,
+      keptProjectId: null,
+      worlds: expect.arrayContaining([
+        { id: a.id, name: "A", slug: "a", readOnly: false },
+        { id: b.id, name: "B", slug: "b", readOnly: false },
+      ]),
+    });
+    expect(emails.map((email) => [email.kind, email.to])).toEqual([
+      ["PLAN_LIMIT_NOTICE", ["owner@example.test"]],
+    ]);
+  });
+
+  it("leaves an account without a subscription row and within Free alone", async () => {
+    await createWorld("Only");
+    await grandfatheredWorld("Old");
+
+    expect(await planLimits.reconcileAll()).toBe(0);
+
+    expect(await overLimit()).toBeNull();
+    expect(await prisma.subscription.count()).toBe(0);
+  });
+
+  describe("when billing first starts", () => {
+    it("grandfathers every world that exists, including ones the previous release made with the column's default", async () => {
+      // Inserted the way a release that predates the grandfathered column
+      // inserts a world during the deploy: without setting it.
+      await prisma.project.create({
+        data: { name: "Deploy window", slug: "deploy-window", ownerId: userId },
+      });
+
+      await planLimits.recordBillingStart();
+
+      expect(
+        await prisma.project.findMany({
+          select: { name: true, grandfathered: true },
+        }),
+      ).toEqual([{ name: "Deploy window", grandfathered: true }]);
+      expect(await prisma.billingStart.count()).toBe(1);
+    });
+
+    it("leaves worlds created after billing started counted when the API starts again", async () => {
+      await planLimits.recordBillingStart();
+      await createWorld("After launch");
+
+      await planLimits.recordBillingStart();
+
+      expect(
+        await prisma.project.findMany({
+          select: { name: true, grandfathered: true },
+        }),
+      ).toEqual([{ name: "After launch", grandfathered: false }]);
+    });
+  });
+
   it("counts a world created from a template against the world limit", async () => {
     await grandfatheredWorld("Old");
 

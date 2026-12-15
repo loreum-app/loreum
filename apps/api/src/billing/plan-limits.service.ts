@@ -1,9 +1,11 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
+  OnApplicationBootstrap,
 } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import type { Plan, Subscription } from "../../generated/prisma/client";
@@ -50,7 +52,7 @@ export interface OverLimitNotice {
  * Inert while billing is off.
  */
 @Injectable()
-export class PlanLimitsService {
+export class PlanLimitsService implements OnApplicationBootstrap {
   private readonly logger = new Logger(PlanLimitsService.name);
 
   constructor(
@@ -59,6 +61,68 @@ export class PlanLimitsService {
     private clock: Clock,
     private events: EventEmitter2,
   ) {}
+
+  async onApplicationBootstrap(): Promise<void> {
+    if (this.config.billing.enabled) await this.recordBillingStart();
+  }
+
+  /**
+   * Records the moment billing first starts and grandfathers every world
+   * that exists then. Does nothing once billing has started before.
+   *
+   * Every API process with billing on runs this before it serves requests,
+   * so the first one to insert the row knows that no process has yet created
+   * a world with billing on: every world that exists was made while billing
+   * was off, whatever its flag says. That covers worlds a release without
+   * the grandfathered column created during the billing migration's deploy
+   * window, which got the column's default of false. A second process that
+   * starts at the same moment waits for the first one's insert and then
+   * finds the row.
+   */
+  async recordBillingStart(): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const started = await tx.$queryRaw<{ id: number }[]>`
+        INSERT INTO "billing_start" ("id", "startedAt")
+        VALUES (1, CURRENT_TIMESTAMP)
+        ON CONFLICT ("id") DO NOTHING
+        RETURNING "id"
+      `;
+      if (started.length === 0) return;
+      const { count } = await tx.project.updateMany({
+        where: { grandfathered: false },
+        data: { grandfathered: true },
+      });
+      this.logger.log(
+        `Billing started; marked ${count} more world${count === 1 ? "" : "s"} made while it was off as grandfathered`,
+      );
+    });
+  }
+
+  /**
+   * Refuses a new world past the owner's plan limit. Call inside the
+   * transaction that creates the world: it takes the account's billing lock
+   * and counts under it, so concurrent creates are checked one after another
+   * and cannot pass the limit together. Grandfathered worlds never count.
+   * Does nothing while billing is off.
+   */
+  async assertRoomForWorld(tx: Tx, userId: string): Promise<void> {
+    if (!this.config.billing.enabled) return;
+    await lockAccount(tx, userId);
+    const subscription = await tx.subscription.findUnique({
+      where: { userId },
+      select: { plan: true, status: true },
+    });
+    const limit = worldLimit(subscription);
+    if (limit === null) return;
+    const count = await tx.project.count({
+      where: { ownerId: userId, grandfathered: false },
+    });
+    if (count >= limit) {
+      throw new ForbiddenException(
+        `Your plan allows ${limit} project${limit === 1 ? "" : "s"}. Upgrade to create more.`,
+      );
+    }
+  }
 
   /** Brings one account's notice and read-only worlds up to date. */
   async reconcile(userId: string): Promise<void> {
@@ -72,12 +136,14 @@ export class PlanLimitsService {
 
   /**
    * Reconciles every account that may be over its limit: those on a plan
-   * with a world limit and those with an open notice. Run hourly by the
-   * plan-limits maintenance job. Returns how many accounts it checked.
+   * with a world limit, those with an open notice, and accounts without a
+   * subscription row (on Free) that own more counted worlds than Free
+   * allows. Run hourly by the plan-limits maintenance job. Returns how many
+   * accounts it checked.
    */
   async reconcileAll(): Promise<number> {
     if (!this.config.billing.enabled) return 0;
-    const accounts = await this.prisma.subscription.findMany({
+    const subscribed = await this.prisma.subscription.findMany({
       where: {
         OR: [
           { overLimitSince: { not: null } },
@@ -87,7 +153,23 @@ export class PlanLimitsService {
       },
       select: { userId: true },
     });
-    for (const { userId } of accounts) {
+    const freeLimit = PLAN_LIMITS.FREE.maxProjects;
+    const unsubscribed =
+      freeLimit === null
+        ? []
+        : await this.prisma.project.groupBy({
+            by: ["ownerId"],
+            where: {
+              grandfathered: false,
+              owner: { subscription: { is: null } },
+            },
+            having: { ownerId: { _count: { gt: freeLimit } } },
+          });
+    const accounts = [
+      ...subscribed.map(({ userId }) => userId),
+      ...unsubscribed.map(({ ownerId }) => ownerId),
+    ];
+    for (const userId of accounts) {
       try {
         await this.reconcile(userId);
       } catch (error) {
@@ -177,13 +259,11 @@ export class PlanLimitsService {
     now: Date,
   ): Promise<OpenedNotice | null> {
     await lockAccount(tx, userId);
+    // No subscription row means an account that never started a checkout,
+    // which is on Free.
     const subscription = await tx.subscription.findUnique({
       where: { userId },
     });
-    // No subscription row means an account that never started a checkout:
-    // it has been on Free since billing started, and creating a world checks
-    // the limit, so it cannot be over it.
-    if (!subscription) return null;
     const limit = worldLimit(subscription);
     const worlds = await tx.project.findMany({
       where: { ownerId: userId, grandfathered: false },
@@ -195,8 +275,9 @@ export class PlanLimitsService {
 
     if (limit === null || worlds.length <= limit) {
       if (
-        subscription.overLimitSince !== null ||
-        subscription.keptProjectId !== null
+        subscription &&
+        (subscription.overLimitSince !== null ||
+          subscription.keptProjectId !== null)
       ) {
         await tx.subscription.update({
           where: { userId },
@@ -214,13 +295,20 @@ export class PlanLimitsService {
       return null;
     }
 
-    if (subscription.overLimitSince === null) {
+    if (subscription?.overLimitSince == null) {
       const readOnlyAfter = new Date(
         now.getTime() + OVER_LIMIT_NOTICE_DAYS * DAY_MS,
       );
-      await tx.subscription.update({
+      await tx.subscription.upsert({
         where: { userId },
-        data: { overLimitSince: now, readOnlyAfter },
+        create: {
+          userId,
+          plan: "FREE",
+          status: "ACTIVE",
+          overLimitSince: now,
+          readOnlyAfter,
+        },
+        update: { overLimitSince: now, readOnlyAfter },
       });
       return { since: now, readOnlyAfter, worlds: worlds.length, limit };
     }
@@ -308,8 +396,12 @@ export function grantedPlan(
   return subscription.status === "CANCELED" ? "FREE" : subscription.plan;
 }
 
-function worldLimit(subscription: Pick<Subscription, "plan" | "status">) {
-  return PLAN_LIMITS[grantedPlan(subscription)].maxProjects;
+/** The plan's world limit; an account with no subscription row is on Free. */
+function worldLimit(
+  subscription: Pick<Subscription, "plan" | "status"> | null,
+) {
+  return PLAN_LIMITS[subscription ? grantedPlan(subscription) : "FREE"]
+    .maxProjects;
 }
 
 function plansWithWorldLimit(): Plan[] {

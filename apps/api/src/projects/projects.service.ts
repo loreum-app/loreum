@@ -2,7 +2,6 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
-  ForbiddenException,
 } from "@nestjs/common";
 import { cutoffLabel, prepareCutoff } from "./story-cutoff";
 import { PrismaService } from "../prisma/prisma.service";
@@ -129,22 +128,10 @@ export class ProjectsService {
   ) {}
 
   async create(userId: string, dto: CreateProjectDto, audit?: AuditContext) {
-    const { maxProjects } = await this.entitlements.limits(userId);
-    if (maxProjects !== null) {
-      // Worlds made before billing started never count (see grandfathered).
-      const count = await this.prisma.project.count({
-        where: { ownerId: userId, grandfathered: false },
-      });
-      if (count >= maxProjects) {
-        throw new ForbiddenException(
-          `Your plan allows ${maxProjects} project${maxProjects === 1 ? "" : "s"}. Upgrade to create more.`,
-        );
-      }
-    }
-
     const slug = await generateUniqueProjectSlug(this.prisma, dto.name);
 
     return this.auditLedger.transact(audit, async (tx, ledger) => {
+      await this.planLimits.assertRoomForWorld(tx, userId);
       const created = await tx.project.create({
         data: {
           name: dto.name,

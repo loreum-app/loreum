@@ -98,37 +98,48 @@ export class BillingService {
     };
   }
 
-  /** Starts a hosted Checkout for Pro; resolves to the URL to send the user to. */
+  /**
+   * Starts a hosted Checkout for Pro; resolves to the URL to send the user
+   * to. The account's other open checkouts are expired first, under the
+   * account's lock, so the account has one open checkout at a time and
+   * cannot pay for Pro twice from two tabs. A checkout completed in the
+   * moment before it could be expired still makes a second subscription,
+   * which the webhook cancels and refunds (see applySubscription).
+   */
   async startCheckout(
     userId: string,
     interval: BillingInterval,
   ): Promise<{ url: string }> {
     const { stripe, settings } = this.client();
-    const customer = await this.customerFor(userId, stripe);
-    const session = await this.call("start a checkout", () =>
-      stripe.checkout.sessions.create({
-        mode: "subscription",
-        customer,
-        client_reference_id: userId,
-        line_items: [
-          {
-            price:
-              interval === "year"
-                ? settings.proYearlyPrice
-                : settings.proMonthlyPrice,
-            quantity: 1,
-          },
-        ],
-        // Prices are tax exclusive; Stripe Tax adds tax for the address
-        // the customer gives, which Checkout saves to the customer.
-        automatic_tax: { enabled: true },
-        billing_address_collection: "required",
-        customer_update: { address: "auto", name: "auto" },
-        subscription_data: { metadata: { userId } },
-        success_url: `${this.config.webUrl}/account?checkout=success#plan`,
-        cancel_url: `${this.config.webUrl}/pricing`,
-      }),
-    );
+    const session = await this.prisma.$transaction(async (tx) => {
+      await lockAccount(tx, userId);
+      const customer = await this.customerFor(tx, userId, stripe);
+      await this.expireOpenCheckouts(stripe, customer);
+      return this.call("start a checkout", () =>
+        stripe.checkout.sessions.create({
+          mode: "subscription",
+          customer,
+          client_reference_id: userId,
+          line_items: [
+            {
+              price:
+                interval === "year"
+                  ? settings.proYearlyPrice
+                  : settings.proMonthlyPrice,
+              quantity: 1,
+            },
+          ],
+          // Prices are tax exclusive; Stripe Tax adds tax for the address
+          // the customer gives, which Checkout saves to the customer.
+          automatic_tax: { enabled: true },
+          billing_address_collection: "required",
+          customer_update: { address: "auto", name: "auto" },
+          subscription_data: { metadata: { userId } },
+          success_url: `${this.config.webUrl}/account?checkout=success#plan`,
+          cancel_url: `${this.config.webUrl}/pricing`,
+        }),
+      );
+    }, STRIPE_TRANSACTION_OPTIONS);
     if (!session.url) {
       throw new BadGatewayException("Stripe did not return a checkout page.");
     }
@@ -287,7 +298,7 @@ export class BillingService {
           HttpStatus.PAYMENT_REQUIRED,
         );
       }
-      await this.applySubscription(tx, updated, settings, userId);
+      await this.applySubscription(tx, stripe, updated, settings, userId);
     }, STRIPE_TRANSACTION_OPTIONS);
     return this.summary(userId);
   }
@@ -337,6 +348,7 @@ export class BillingService {
       );
       return this.applySubscription(
         tx,
+        stripe,
         subscription,
         settings,
         checkoutUserIdOf(event),
@@ -354,11 +366,13 @@ export class BillingService {
    *
    * An account keeps one subscription. A different subscription that has
    * ended (an earlier one, reported late) is ignored. A second live one,
-   * which two checkouts finished at once could create, is logged for the
-   * operator to refund, and the account keeps its first.
+   * which two checkouts finished at once could create, is refunded and
+   * canceled in Stripe while the account keeps the one it has, as long as
+   * Stripe confirms that one is still live (see cancelDuplicate).
    */
   private async applySubscription(
     tx: Tx,
+    stripe: Stripe,
     subscription: Stripe.Subscription,
     settings: StripeSettings,
     checkoutUserId: string | null,
@@ -400,10 +414,16 @@ export class BillingService {
     ) {
       if (state.status === "CANCELED") return userId;
       if (existing.status !== "CANCELED") {
-        this.logger.error(
-          `Account ${userId} has two live Stripe subscriptions, ${existing.externalSubscriptionId} and ${subscription.id}; it keeps the first. Refund and cancel the second in Stripe.`,
+        // The row can trail Stripe: when its subscription has ended and
+        // that event is still on its way, this one replaces it.
+        const keptId = existing.externalSubscriptionId;
+        const kept = await this.call("read a subscription", () =>
+          stripe.subscriptions.retrieve(keptId),
         );
-        return userId;
+        if (subscriptionState(kept, settings).status !== "CANCELED") {
+          await this.cancelDuplicate(stripe, subscription, userId, keptId);
+          return userId;
+        }
       }
     }
 
@@ -427,48 +447,160 @@ export class BillingService {
   }
 
   /**
+   * Refunds what a second live subscription was paid and cancels it at
+   * once, without proration, since the refund returns the whole payment.
+   * The refund comes first: when the cancel fails, the webhook delivery
+   * fails, Stripe delivers it again, and the subscription is still live, so
+   * both steps run again. A payment refunded before is skipped, so
+   * redeliveries and late events never refund twice. Once the cancel
+   * succeeds, every later event about the subscription finds it ended and
+   * ignores it.
+   */
+  private async cancelDuplicate(
+    stripe: Stripe,
+    duplicate: Stripe.Subscription,
+    userId: string,
+    keptId: string,
+  ) {
+    const invoiceId = duplicate.latest_invoice
+      ? idOf(duplicate.latest_invoice)
+      : null;
+    if (invoiceId) {
+      const payments = await this.call("read a duplicate payment", () =>
+        stripe.invoicePayments.list({
+          invoice: invoiceId,
+          status: "paid",
+          limit: 100,
+        }),
+      );
+      for (const { payment } of payments.data) {
+        await this.refundDuplicatePayment(stripe, payment, duplicate.id);
+      }
+    }
+    await this.call("cancel a duplicate subscription", () =>
+      stripe.subscriptions.cancel(duplicate.id, { prorate: false }),
+    );
+    this.logger.warn(
+      `Account ${userId} started a second subscription ${duplicate.id} while ${keptId} was live; refunded and canceled it`,
+    );
+  }
+
+  private async refundDuplicatePayment(
+    stripe: Stripe,
+    payment: Stripe.InvoicePayment.Payment,
+    subscriptionId: string,
+  ) {
+    const target =
+      payment.type === "payment_intent" && payment.payment_intent
+        ? { payment_intent: idOf(payment.payment_intent) }
+        : payment.type === "charge" && payment.charge
+          ? { charge: idOf(payment.charge) }
+          : null;
+    if (!target) {
+      // A payment recorded outside Stripe's own processing (a payment
+      // record) has nothing Stripe can refund.
+      this.logger.error(
+        `Duplicate subscription ${subscriptionId} has a ${payment.type} payment that must be refunded by hand`,
+      );
+      return;
+    }
+    const paymentId = target.payment_intent ?? target.charge;
+    await this.call("refund a duplicate payment", async () => {
+      try {
+        await stripe.refunds.create(
+          {
+            ...target,
+            reason: "duplicate",
+            metadata: { duplicateSubscription: subscriptionId },
+          },
+          { idempotencyKey: `loreum-duplicate-refund-${paymentId}` },
+        );
+      } catch (error) {
+        // Stripe's idempotency key lasts 24 hours; after that a payment
+        // refunded before is refused with this code.
+        if (
+          error instanceof Stripe.errors.StripeError &&
+          error.code === "charge_already_refunded"
+        ) {
+          return;
+        }
+        throw error;
+      }
+    });
+  }
+
+  /**
    * The account's Stripe customer, created on its first checkout and kept
    * on its Subscription row. Refuses an account that already pays, which
-   * changes its plan in the portal instead.
+   * changes its plan in the portal instead. Call holding the account's lock.
    */
-  private async customerFor(userId: string, stripe: Stripe): Promise<string> {
-    return this.prisma.$transaction(async (tx) => {
-      await lockAccount(tx, userId);
-      const row = await tx.subscription.findUnique({ where: { userId } });
-      if (row && row.externalSubscriptionId && grantedPlan(row) !== "FREE") {
-        throw new ConflictException(
-          "You already have a paid plan. Change it with Manage billing on your account page.",
-        );
-      }
-      if (row?.externalCustomerId) return row.externalCustomerId;
-      const user = await tx.user.findUniqueOrThrow({
-        where: { id: userId },
-        select: { email: true, name: true },
-      });
-      const customer = await this.call("set up your billing account", () =>
-        stripe.customers.create(
-          {
-            email: user.email,
-            ...(user.name && { name: user.name }),
-            metadata: { userId },
-          },
-          // A retry within Stripe's 24 hours returns the same customer.
-          { idempotencyKey: `loreum-customer-${userId}` },
-        ),
+  private async customerFor(
+    tx: Tx,
+    userId: string,
+    stripe: Stripe,
+  ): Promise<string> {
+    const row = await tx.subscription.findUnique({ where: { userId } });
+    if (row && row.externalSubscriptionId && grantedPlan(row) !== "FREE") {
+      throw new ConflictException(
+        "You already have a paid plan. Change it with Manage billing on your account page.",
       );
-      await tx.subscription.upsert({
-        where: { userId },
-        create: {
-          userId,
-          plan: "FREE",
-          status: "ACTIVE",
-          externalProvider: "stripe",
-          externalCustomerId: customer.id,
+    }
+    if (row?.externalCustomerId) return row.externalCustomerId;
+    const user = await tx.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { email: true, name: true },
+    });
+    const customer = await this.call("set up your billing account", () =>
+      stripe.customers.create(
+        {
+          email: user.email,
+          ...(user.name && { name: user.name }),
+          metadata: { userId },
         },
-        update: { externalProvider: "stripe", externalCustomerId: customer.id },
+        // A retry within Stripe's 24 hours returns the same customer.
+        { idempotencyKey: `loreum-customer-${userId}` },
+      ),
+    );
+    await tx.subscription.upsert({
+      where: { userId },
+      create: {
+        userId,
+        plan: "FREE",
+        status: "ACTIVE",
+        externalProvider: "stripe",
+        externalCustomerId: customer.id,
+      },
+      update: { externalProvider: "stripe", externalCustomerId: customer.id },
+    });
+    return customer.id;
+  }
+
+  /**
+   * Expires the customer's open Checkout sessions. One the customer
+   * completes while this runs can no longer be expired; Stripe refuses
+   * that with an invalid-request error, which is left to the webhook's
+   * handling of a second subscription.
+   */
+  private async expireOpenCheckouts(stripe: Stripe, customer: string) {
+    // Each checkout expires the ones before it, so at most one is open;
+    // a page of 100 covers any made outside Loreum as well.
+    const open = await this.call("start a checkout", () =>
+      stripe.checkout.sessions.list({ customer, status: "open", limit: 100 }),
+    );
+    for (const session of open.data) {
+      await this.call("start a checkout", async () => {
+        try {
+          await stripe.checkout.sessions.expire(session.id);
+        } catch (error) {
+          if (!(error instanceof Stripe.errors.StripeInvalidRequestError)) {
+            throw error;
+          }
+          this.logger.warn(
+            `Checkout session ${session.id} could not be expired (${error.code ?? error.type}); it was probably completed`,
+          );
+        }
       });
-      return customer.id;
-    }, STRIPE_TRANSACTION_OPTIONS);
+    }
   }
 
   private client(): { stripe: Stripe; settings: StripeSettings } {
@@ -497,6 +629,10 @@ export class BillingService {
       );
     }
   }
+}
+
+function idOf(value: string | { id: string }): string {
+  return typeof value === "string" ? value : value.id;
 }
 
 function intervalOf(
