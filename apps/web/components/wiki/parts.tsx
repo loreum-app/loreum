@@ -11,10 +11,10 @@ import type {
 import {
   formatFieldValue,
   httpUrl,
+  isBlockField,
   isEmptyFieldValue,
   orderFieldsBySection,
   retiredFieldKeys,
-  statFraction,
 } from "@/lib/field-values";
 import { EntityLink } from "./entity-link";
 import { cn } from "@/lib/utils";
@@ -278,6 +278,8 @@ export interface InfoboxRow {
   label: string;
   value: React.ReactNode;
   section?: string;
+  /** Long text, shown under its label across the infobox with line breaks. */
+  block?: boolean;
 }
 
 function formatValue(
@@ -314,23 +316,7 @@ function formatValue(
     );
   }
   if (typeof value === "object" && !Array.isArray(value)) return null;
-  const text = formatFieldValue(definition, value);
-  const fraction = definition ? statFraction(definition, value) : null;
-  if (fraction === null) return text;
-  return (
-    <>
-      {text}
-      <span
-        aria-hidden
-        className="mt-1 block h-1 w-full max-w-24 overflow-hidden rounded-full bg-muted"
-      >
-        <span
-          className="block h-full rounded-full bg-signal"
-          style={{ width: `${fraction * 100}%` }}
-        />
-      </span>
-    </>
-  );
+  return formatFieldValue(definition, value);
 }
 
 /**
@@ -357,6 +343,7 @@ export function customFieldRows(
       label: definition.label,
       value,
       ...(definition.section && { section: definition.section }),
+      ...(isBlockField(definition) && { block: true }),
     });
   }
   // With sections in play, retired values get their own group, so they

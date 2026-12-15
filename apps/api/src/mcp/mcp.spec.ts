@@ -449,6 +449,53 @@ describe("MCP endpoint (integration)", () => {
       ]);
     });
 
+    it("reads a signed number field's values back with their sign", async () => {
+      const type = await rw.run<{ id: string }>("create_entity_type", {
+        name: "Duelists",
+        fieldSchema: [
+          {
+            key: "initiative",
+            label: "Initiative",
+            type: "number",
+            signed: true,
+          },
+          { key: "parry", label: "Parry", type: "number", signed: true },
+        ],
+      });
+      expect(type.ok, type.text).toBe(true);
+      const duelist = await rw.run("create_entity", {
+        type: "ITEM",
+        name: "Vess",
+        item: {
+          itemTypeId: type.data.id,
+          fields: { initiative: 0, parry: -2 },
+        },
+      });
+      expect(duelist.ok, duelist.text).toBe(true);
+
+      const read = await ro.run<{ fieldValues: unknown[] }>("get_entity", {
+        entitySlug: "vess",
+      });
+
+      expect(read.ok, read.text).toBe(true);
+      expect(read.data.fieldValues).toEqual([
+        {
+          key: "initiative",
+          label: "Initiative",
+          type: "number",
+          value: 0,
+          display: "+0",
+        },
+        {
+          key: "parry",
+          label: "Parry",
+          type: "number",
+          value: -2,
+          display: "-2",
+        },
+      ]);
+    });
+
     it("refuses an item value outside a number field's range", async () => {
       const type = await rw.run<{ id: string }>("create_entity_type", {
         name: "Starships",

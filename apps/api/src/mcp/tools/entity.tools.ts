@@ -78,7 +78,13 @@ export const fieldDefinitionSchema = z.object({
     .boolean()
     .optional()
     .describe(
-      'Number fields only: show the value as a fifth edition ability score with its modifier, e.g. "16 (+3)". Only the score is stored; never store the modifier in another field.',
+      'Number fields only: show the value as a fifth edition ability score with its modifier, e.g. "16 (+3)". Only the score is stored; never store the modifier in another field. Not combined with signed.',
+    ),
+  signed: z
+    .boolean()
+    .optional()
+    .describe(
+      'Number fields only: show the value with its sign, as for a bonus, e.g. "+3", "+0", "-1". Store the plain number. Not combined with abilityModifier.',
     ),
   section: z
     .string()
@@ -619,7 +625,7 @@ export function registerEntityTools(
       "update_entity_field_schema",
       {
         description:
-          "Create or replace the custom field schema for a built-in entity type (CHARACTER, LOCATION, or ORGANIZATION). Each field definition has: key, label, type (text/textarea/number/boolean/select/multi_select/date/url/entity_ref), and optional options (for select/multi_select), required, description, section, kind, and for number fields unit, min, max, step, and abilityModifier. A url field's values must be http or https addresses. Send kinds to replace the type's kinds first (a kind entities or fields still use can't be removed).",
+          "Create or replace the custom field schema for a built-in entity type (CHARACTER, LOCATION, or ORGANIZATION). Each field definition has: key, label, type (text/textarea/number/boolean/select/multi_select/date/url/entity_ref), and optional options (for select/multi_select), required, description, section, kind, and for number fields unit, min, max, step, abilityModifier (an ability score shown with its modifier), and signed (a bonus shown with its sign; not both). A url field's values must be http or https addresses. Send kinds to replace the type's kinds first (a kind entities or fields still use can't be removed).",
         input: z.object({
           entityType: z
             .enum(CONFIGURABLE_ENTITY_TYPES)

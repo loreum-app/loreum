@@ -44,6 +44,12 @@ export interface FieldDefinition {
    */
   abilityModifier?: boolean;
   /**
+   * Number fields only: show the value with its sign, as for a bonus: "+3",
+   * "+0", "-1". Not combined with abilityModifier, which shows a score
+   * unsigned with its signed modifier.
+   */
+  signed?: boolean;
+  /**
    * Named group the field is shown under, e.g. "Offense". Sections appear in
    * the order their first field appears; fields without one come first.
    */

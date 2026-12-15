@@ -307,8 +307,10 @@ export default async function EntityArticlePage({ params }: Props) {
 
   // The infobox spans the full height beside the header and article on wide
   // screens, as on Wikipedia; on phones it sits between the header and text.
+  // The article row takes any height the infobox adds, so the header row
+  // keeps its own height and the article starts right under it.
   return (
-    <div className="grid gap-x-8 md:grid-cols-[minmax(0,1fr)_16rem] xl:grid-cols-[minmax(0,1fr)_18rem]">
+    <div className="grid gap-x-8 md:grid-cols-[minmax(0,1fr)_16rem] md:grid-rows-[auto_1fr] xl:grid-cols-[minmax(0,1fr)_18rem]">
       <div className="order-1 min-w-0 md:order-none md:col-start-1 md:row-start-1">
         <WikiPageHeader
           trail={[
@@ -599,7 +601,7 @@ export default async function EntityArticlePage({ params }: Props) {
           relationships.length === 0 &&
           appearances.length === 0 &&
           events.length === 0 && (
-            <p className="py-10 text-muted-foreground">
+            <p className="pb-10 text-muted-foreground">
               There&apos;s nothing more about {entity.name} in this wiki yet.
             </p>
           )}
@@ -615,15 +617,9 @@ export default async function EntityArticlePage({ params }: Props) {
           imageCrop={entity.imageCrop}
           name={entity.name}
         />
-        <div className="p-4">
-          <p className="font-display font-semibold tracking-[-0.02em]">
-            {entity.name}
-          </p>
-          <p className="eyebrow mt-0.5 text-muted-foreground">
-            {typeLabel(entity)}
-            {entity.kind && ` · ${entity.kind}`}
-          </p>
-        </div>
+        <p className="p-4 font-display font-semibold tracking-[-0.02em]">
+          {entity.name}
+        </p>
         {infoboxGroups.map((group, index) => (
           <div key={group.section ?? `group-${index}`} className="border-t">
             {group.section && (
@@ -632,15 +628,24 @@ export default async function EntityArticlePage({ params }: Props) {
               </p>
             )}
             <dl className="divide-y text-sm">
-              {group.rows.map((row) => (
-                <div
-                  key={row.label}
-                  className="grid grid-cols-[6.5rem_1fr] gap-3 px-4 py-2"
-                >
-                  <dt className="text-muted-foreground">{row.label}</dt>
-                  <dd className="min-w-0 break-words">{row.value}</dd>
-                </div>
-              ))}
+              {group.rows.map((row) =>
+                row.block ? (
+                  <div key={row.label} className="px-4 py-2">
+                    <dt className="text-muted-foreground">{row.label}</dt>
+                    <dd className="mt-1 whitespace-pre-line break-words">
+                      {row.value}
+                    </dd>
+                  </div>
+                ) : (
+                  <div
+                    key={row.label}
+                    className="grid grid-cols-[6.5rem_1fr] gap-3 px-4 py-2"
+                  >
+                    <dt className="text-muted-foreground">{row.label}</dt>
+                    <dd className="min-w-0 break-words">{row.value}</dd>
+                  </div>
+                ),
+              )}
             </dl>
           </div>
         ))}

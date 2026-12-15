@@ -171,6 +171,36 @@ describe("EntityFieldSchemaDialog ability scores", () => {
       ]),
     );
   });
+
+  it("saves a bonus shown with its sign, turning off the ability score option", async () => {
+    serveSchema([
+      {
+        key: "initiative_bonus",
+        label: "Initiative bonus",
+        type: "number",
+        abilityModifier: true,
+      },
+    ]);
+    await renderDialog();
+
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: "Bonus: show its sign, as in +3 or -1",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(savedSchema()).toEqual([
+        {
+          key: "initiative_bonus",
+          label: "Initiative bonus",
+          type: "number",
+          signed: true,
+        },
+      ]),
+    );
+  });
 });
 
 describe("closing EntityFieldSchemaDialog", () => {

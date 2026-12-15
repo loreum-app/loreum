@@ -135,6 +135,63 @@ describe("Custom type fields (integration)", () => {
       expect(await prisma.itemType.count()).toBe(0);
     });
 
+    it("rejects a signed display on a field that is not a number", async () => {
+      const res = await call("post", "/entity-types", {
+        name: "Starships",
+        fieldSchema: [
+          { key: "hull", label: "Hull", type: "text", signed: true },
+        ],
+      }).expect(400);
+
+      expect(res.body.message).toBe(
+        'Field "hull" is a text field; signed only apply to number fields.',
+      );
+      expect(await prisma.itemType.count()).toBe(0);
+    });
+
+    it("rejects a number field that is both signed and an ability score", async () => {
+      const res = await call("post", "/entity-types", {
+        name: "Heroes",
+        fieldSchema: [
+          {
+            key: "might",
+            label: "Might",
+            type: "number",
+            abilityModifier: true,
+            signed: true,
+          },
+        ],
+      }).expect(400);
+
+      expect(res.body.message).toBe(
+        'Field "might" can\'t be both signed and an ability score; an ability score already shows its modifier with a sign.',
+      );
+      expect(await prisma.itemType.count()).toBe(0);
+    });
+
+    it("saves a signed number field", async () => {
+      const res = await call("post", "/entity-types", {
+        name: "Duelists",
+        fieldSchema: [
+          {
+            key: "initiative",
+            label: "Initiative",
+            type: "number",
+            signed: true,
+          },
+        ],
+      }).expect(201);
+
+      expect(res.body.fieldSchema).toEqual([
+        {
+          key: "initiative",
+          label: "Initiative",
+          type: "number",
+          signed: true,
+        },
+      ]);
+    });
+
     it("rejects a minimum greater than the maximum", async () => {
       const res = await call("post", "/entity-types", {
         name: "Starships",

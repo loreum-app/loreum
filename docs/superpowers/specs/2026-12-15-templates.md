@@ -74,11 +74,13 @@ existing schema tools.
 ## Ability modifiers
 
 Fields do not compute values. Storing a score and its modifier separately
-would let them disagree, so number fields get one display option,
+would let them disagree, so number fields get a display option,
 `abilityModifier`, that shows the 5e modifier, (score − 10) ÷ 2 rounded down,
-after the value: "16 (+3)". Nothing extra is stored; the GM can turn it on for
-any number field. Skill and save bonuses stay with the player, who knows their
-proficiencies.
+after the value: "16 (+3)". A second option, `signed`, shows a bonus with its
+sign: "+3", "+0", "-1"; the template sets it on the initiative, proficiency,
+and spell attack bonuses. A field can't have both. Nothing extra is stored; the
+GM can turn either on for any number field. Skill and save bonuses stay with
+the player, who knows their proficiencies.
 
 ## 5e campaign fields
 

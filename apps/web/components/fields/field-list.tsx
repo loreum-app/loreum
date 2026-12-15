@@ -6,10 +6,10 @@ import {
   formatFieldValue,
   groupFieldsBySection,
   httpUrl,
+  isBlockField,
   isEmptyFieldValue,
   readFieldValue,
   retiredFieldKeys,
-  statFraction,
   type FieldValues,
 } from "@/lib/field-values";
 import { FieldInput } from "./field-input";
@@ -18,6 +18,8 @@ import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 import { useCustomTypes } from "@/lib/custom-types-context";
 
 const rowClass = "flex items-baseline justify-between gap-4 px-4 py-2.5";
+// Long text reads as a paragraph under its label, with its line breaks kept.
+const blockRowClass = "px-4 py-2.5";
 const headingClass = "eyebrow border-t px-4 pb-1 pt-3 text-muted-foreground";
 
 /** One stored value as a person reads it. */
@@ -62,28 +64,9 @@ export function FieldValue({
   return <>{formatFieldValue(field, value)}</>;
 }
 
-/** A thin bar showing where a number sits in its field's range. */
-function StatBar({ fraction, label }: { fraction: number; label: string }) {
-  return (
-    <div
-      role="meter"
-      aria-label={label}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.round(fraction * 100)}
-      className="mt-1.5 ml-auto h-1 w-24 overflow-hidden rounded-full bg-muted"
-    >
-      <div
-        className="h-full rounded-full bg-signal"
-        style={{ width: `${fraction * 100}%` }}
-      />
-    </div>
-  );
-}
-
 /**
  * Custom field values grouped into the schema's sections: label/value rows to
- * read (numbers with a range get a stat bar), or typed inputs while editing.
+ * read (long text as a block under its label), or typed inputs while editing.
  * Values whose field has left the schema stay visible under their key.
  */
 export function FieldList({
@@ -220,9 +203,19 @@ export function FieldList({
         <div key={group.name ?? ""}>
           {heading(group.name)}
           <dl className="divide-y text-sm">
-            {group.fields.map((field) => {
-              const fraction = statFraction(field, stored[field.key]);
-              return (
+            {group.fields.map((field) =>
+              isBlockField(field) ? (
+                <div key={field.key} className={blockRowClass}>
+                  <dt className="text-muted-foreground">{field.label}</dt>
+                  <dd className="mt-1 whitespace-pre-line break-words">
+                    <FieldValue
+                      field={field}
+                      value={stored[field.key]}
+                      entities={entities}
+                    />
+                  </dd>
+                </div>
+              ) : (
                 <div key={field.key} className={rowClass}>
                   <dt className="text-muted-foreground">{field.label}</dt>
                   <dd className="min-w-0 text-right font-medium tabular-nums">
@@ -231,16 +224,10 @@ export function FieldList({
                       value={stored[field.key]}
                       entities={entities}
                     />
-                    {fraction !== null && (
-                      <StatBar
-                        fraction={fraction}
-                        label={`${field.label}: ${formatFieldValue(field, stored[field.key])}, on a scale of ${field.min} to ${field.max}`}
-                      />
-                    )}
                   </dd>
                 </div>
-              );
-            })}
+              ),
+            )}
           </dl>
         </div>
       ))}
