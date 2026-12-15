@@ -24,7 +24,8 @@ import { BillingService, MAX_STORAGE_ADDON_BLOCKS } from "./billing.service";
 import { PlanLimitsService } from "./plan-limits.service";
 import type { BillingInterval } from "./stripe-subscription";
 
-class StartCheckoutDto {
+/** A billing interval, for checkout and for switching. */
+class IntervalDto {
   @IsIn(["month", "year"])
   interval!: BillingInterval;
 }
@@ -70,7 +71,7 @@ export class BillingController {
   @UseGuards(JwtAuthGuard)
   @ApiCookieAuth("auth_token")
   @ApiOperation({ summary: "Start a Stripe Checkout for Pro" })
-  checkout(@User() user: AuthUser, @Body() dto: StartCheckoutDto) {
+  checkout(@User() user: AuthUser, @Body() dto: IntervalDto) {
     return this.billing.startCheckout(user.id, dto.interval);
   }
 
@@ -88,6 +89,16 @@ export class BillingController {
   @ApiOperation({ summary: "Set the number of 10 GB storage add-on blocks" })
   storageAddon(@User() user: AuthUser, @Body() dto: StorageAddonDto) {
     return this.billing.setStorageAddon(user.id, dto.blocks);
+  }
+
+  @Put("interval")
+  @UseGuards(JwtAuthGuard)
+  @ApiCookieAuth("auth_token")
+  @ApiOperation({
+    summary: "Switch Pro between monthly and yearly billing",
+  })
+  interval(@User() user: AuthUser, @Body() dto: IntervalDto) {
+    return this.billing.changeInterval(user.id, dto.interval);
   }
 
   @Put("kept-world")

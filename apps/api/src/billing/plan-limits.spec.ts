@@ -35,6 +35,7 @@ const STRIPE_ENV = {
   STRIPE_PRICE_PRO_MONTHLY: "price_pro_month",
   STRIPE_PRICE_PRO_YEARLY: "price_pro_year",
   STRIPE_PRICE_STORAGE_ADDON: "price_storage",
+  STRIPE_PRICE_STORAGE_ADDON_YEARLY: "price_storage_year",
 };
 const DAY_MS = 24 * 60 * 60 * 1000;
 const LAUNCH = new Date("2027-01-01T12:00:00.000Z");

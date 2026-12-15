@@ -9,8 +9,13 @@ export interface StripeSettings {
   webhookSecret: string;
   proMonthlyPrice: string;
   proYearlyPrice: string;
-  /** Monthly price of one storage add-on block; quantity is the block count. */
-  storageAddonPrice: string;
+  /**
+   * Prices of one storage add-on block on a monthly and on a yearly plan;
+   * quantity is the block count. A subscription's items share one billing
+   * interval, so each plan interval has its own add-on price.
+   */
+  storageAddonMonthlyPrice: string;
+  storageAddonYearlyPrice: string;
   /** Whether the key is a live-mode key; webhook events must match it. */
   livemode: boolean;
 }
@@ -186,14 +191,17 @@ export class AppConfig {
       webhookSecret: get("STRIPE_WEBHOOK_SECRET"),
       proMonthlyPrice: get("STRIPE_PRICE_PRO_MONTHLY"),
       proYearlyPrice: get("STRIPE_PRICE_PRO_YEARLY"),
-      storageAddonPrice: get("STRIPE_PRICE_STORAGE_ADDON"),
+      // The monthly add-on keeps the name it had before yearly add-ons.
+      storageAddonMonthlyPrice: get("STRIPE_PRICE_STORAGE_ADDON"),
+      storageAddonYearlyPrice: get("STRIPE_PRICE_STORAGE_ADDON_YEARLY"),
     };
     const names: Record<keyof typeof values, string> = {
       secretKey: "STRIPE_SECRET_KEY",
       webhookSecret: "STRIPE_WEBHOOK_SECRET",
       proMonthlyPrice: "STRIPE_PRICE_PRO_MONTHLY",
       proYearlyPrice: "STRIPE_PRICE_PRO_YEARLY",
-      storageAddonPrice: "STRIPE_PRICE_STORAGE_ADDON",
+      storageAddonMonthlyPrice: "STRIPE_PRICE_STORAGE_ADDON",
+      storageAddonYearlyPrice: "STRIPE_PRICE_STORAGE_ADDON_YEARLY",
     };
     const keys = Object.keys(values) as (keyof typeof values)[];
     const missing = keys.filter((key) => values[key] === null);
@@ -222,7 +230,8 @@ export class AppConfig {
     expectPrefix("webhookSecret", ["whsec_"]);
     expectPrefix("proMonthlyPrice", ["price_"]);
     expectPrefix("proYearlyPrice", ["price_"]);
-    expectPrefix("storageAddonPrice", ["price_"]);
+    expectPrefix("storageAddonMonthlyPrice", ["price_"]);
+    expectPrefix("storageAddonYearlyPrice", ["price_"]);
     return {
       ...settings,
       livemode: /^(sk|rk)_live_/.test(settings.secretKey),

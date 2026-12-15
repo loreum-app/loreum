@@ -139,6 +139,7 @@ describe("AppConfig.stripe", () => {
     STRIPE_PRICE_PRO_MONTHLY: "price_month",
     STRIPE_PRICE_PRO_YEARLY: "price_year",
     STRIPE_PRICE_STORAGE_ADDON: "price_addon",
+    STRIPE_PRICE_STORAGE_ADDON_YEARLY: "price_addon_year",
   };
 
   it("is off when no Stripe setting is given and billing is off", () => {
@@ -151,7 +152,8 @@ describe("AppConfig.stripe", () => {
       webhookSecret: "whsec_abc",
       proMonthlyPrice: "price_month",
       proYearlyPrice: "price_year",
-      storageAddonPrice: "price_addon",
+      storageAddonMonthlyPrice: "price_addon",
+      storageAddonYearlyPrice: "price_addon_year",
       livemode: false,
     });
     expect(
@@ -162,7 +164,7 @@ describe("AppConfig.stripe", () => {
 
   it("refuses to enable billing without Stripe", () => {
     expect(() => configWith({ BILLING_ENABLED: "true" }).stripe).toThrow(
-      "BILLING_ENABLED=true needs the Stripe settings: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_MONTHLY, STRIPE_PRICE_PRO_YEARLY, STRIPE_PRICE_STORAGE_ADDON.",
+      "BILLING_ENABLED=true needs the Stripe settings: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_MONTHLY, STRIPE_PRICE_PRO_YEARLY, STRIPE_PRICE_STORAGE_ADDON, STRIPE_PRICE_STORAGE_ADDON_YEARLY.",
     );
   });
 

@@ -29,6 +29,7 @@ const STRIPE_ENV = {
   STRIPE_PRICE_PRO_MONTHLY: "price_pro_month",
   STRIPE_PRICE_PRO_YEARLY: "price_pro_year",
   STRIPE_PRICE_STORAGE_ADDON: "price_storage",
+  STRIPE_PRICE_STORAGE_ADDON_YEARLY: "price_storage_year",
 };
 // 2027-01-15T00:00:00Z
 const PERIOD_END = 1_799_971_200;
@@ -39,6 +40,8 @@ interface FakeSubscription {
   status: Stripe.Subscription["status"];
   price: string;
   storageBlocks?: number;
+  /** The add-on's price; the monthly one unless set. */
+  storagePrice?: string;
   cancelAtPeriodEnd?: boolean;
   userId?: string;
   pendingUpdate?: boolean;
@@ -67,7 +70,13 @@ function stripeSubscription(fake: FakeSubscription): Stripe.Subscription {
       data: [
         item(`si_${fake.id}_plan`, fake.price, 1),
         ...(fake.storageBlocks
-          ? [item(`si_${fake.id}_storage`, "price_storage", fake.storageBlocks)]
+          ? [
+              item(
+                `si_${fake.id}_storage`,
+                fake.storagePrice ?? "price_storage",
+                fake.storageBlocks,
+              ),
+            ]
           : []),
       ],
     },
@@ -508,8 +517,16 @@ describe("Stripe billing (integration)", () => {
           params: Stripe.SubscriptionUpdateParams,
         ) => {
           const fake = stripeSide.get(id)!;
-          const [item] = params.items!;
-          fake.storageBlocks = item!.deleted ? 0 : item!.quantity!;
+          for (const item of params.items!) {
+            if (item.id === `si_${id}_plan`) {
+              fake.price = item.price!;
+            } else if (item.deleted) {
+              fake.storageBlocks = 0;
+            } else {
+              fake.storageBlocks = item.quantity!;
+              fake.storagePrice = item.price!;
+            }
+          }
           return stripeSubscription(fake);
         }) as unknown as typeof stripe.subscriptions.update);
     }
@@ -567,12 +584,12 @@ describe("Stripe billing (integration)", () => {
       const res = await putBlocks(1).expect(402);
 
       expect(res.body.message).toBe(
-        "Your payment didn't go through, so your storage is unchanged. Update your payment method under Manage billing and try again.",
+        "Your payment didn't go through, so nothing changed. Update your payment method under Manage billing and try again.",
       );
       expect((await billingSummary()).imageStorage.limitBytes).toBe(10 * GB);
     });
 
-    it("is not offered on a yearly plan, whose items can't take a monthly price", async () => {
+    it("adds storage to a yearly plan at the yearly add-on price", async () => {
       stripeSide.set("sub_1", {
         id: "sub_1",
         customer: "cus_writer",
@@ -581,17 +598,67 @@ describe("Stripe billing (integration)", () => {
         userId,
       });
       await subscriptionEvent("customer.subscription.created").expect(200);
+      const update = stripeAppliesUpdates();
 
-      const res = await putBlocks(1).expect(409);
+      const res = await putBlocks(1).expect(200);
 
-      expect(res.body.message).toBe(
-        "Storage add-ons are billed monthly, so they can't be added to a yearly plan yet.",
-      );
+      expect(update).toHaveBeenCalledWith("sub_1", {
+        items: [{ price: "price_storage_year", quantity: 1 }],
+        proration_behavior: "always_invoice",
+        payment_behavior: "pending_if_incomplete",
+      });
+      expect([
+        res.body.subscription.billingInterval,
+        res.body.subscription.addonBlocks,
+        res.body.imageStorage.limitBytes,
+      ]).toEqual(["year", 1, 20 * GB]);
+    });
+
+    it("moves the add-on to the yearly price, keeping its blocks, when the plan switches to yearly", async () => {
+      await completeCheckout();
+      stripeSide.get("sub_1")!.storageBlocks = 3;
+      await subscriptionEvent("customer.subscription.updated");
+      const update = stripeAppliesUpdates();
+
+      const res = await request(app.getHttpServer())
+        .put("/v1/billing/interval")
+        .set("Cookie", cookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ interval: "year" })
+        .expect(200);
+
+      expect(update).toHaveBeenCalledWith("sub_1", {
+        items: [
+          { id: "si_sub_1_plan", price: "price_pro_year" },
+          { id: "si_sub_1_storage", price: "price_storage_year", quantity: 3 },
+        ],
+        proration_behavior: "always_invoice",
+        payment_behavior: "pending_if_incomplete",
+      });
+      expect([
+        res.body.subscription.billingInterval,
+        res.body.subscription.addonBlocks,
+        res.body.imageStorage.limitBytes,
+      ]).toEqual(["year", 3, 40 * GB]);
+    });
+
+    it("changes nothing when the plan is already billed at the chosen interval", async () => {
+      await completeCheckout();
+      const update = stripeAppliesUpdates();
+
+      await request(app.getHttpServer())
+        .put("/v1/billing/interval")
+        .set("Cookie", cookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ interval: "month" })
+        .expect(200);
+
+      expect(update).not.toHaveBeenCalled();
     });
 
     it("is not offered on Free", async () => {
       const res = await putBlocks(1).expect(409);
-      expect(res.body.message).toBe("Storage add-ons need a Pro plan.");
+      expect(res.body.message).toBe("This needs a Pro plan.");
     });
   });
 });

@@ -54,17 +54,9 @@ export function subscriptionStatus(
  */
 export function subscriptionState(
   subscription: Stripe.Subscription,
-  prices: Pick<
-    StripeSettings,
-    "proMonthlyPrice" | "proYearlyPrice" | "storageAddonPrice"
-  >,
+  prices: SellingPrices,
 ): SubscriptionState {
-  const items = subscription.items.data;
-  const proItem = items.find(
-    (item) =>
-      item.price.id === prices.proMonthlyPrice ||
-      item.price.id === prices.proYearlyPrice,
-  );
+  const { proItem, addonItem } = subscriptionItems(subscription, prices);
   if (!proItem) {
     return {
       plan: "FREE",
@@ -75,9 +67,6 @@ export function subscriptionState(
       addonBlocks: 0,
     };
   }
-  const addon = items.find(
-    (item) => item.price.id === prices.storageAddonPrice,
-  );
   return {
     plan: "PRO",
     status: subscriptionStatus(subscription.status),
@@ -88,8 +77,47 @@ export function subscriptionState(
     // depending on the API version that made the change.
     cancelAtPeriodEnd:
       subscription.cancel_at_period_end || subscription.cancel_at !== null,
-    addonBlocks: addon?.quantity ?? 0,
+    addonBlocks: addonItem?.quantity ?? 0,
   };
+}
+
+/** The prices Loreum sells, from StripeSettings. */
+export type SellingPrices = Pick<
+  StripeSettings,
+  | "proMonthlyPrice"
+  | "proYearlyPrice"
+  | "storageAddonMonthlyPrice"
+  | "storageAddonYearlyPrice"
+>;
+
+/** A subscription's Pro item and storage add-on item, either interval. */
+export function subscriptionItems(
+  subscription: Stripe.Subscription,
+  prices: SellingPrices,
+): {
+  proItem: Stripe.SubscriptionItem | undefined;
+  addonItem: Stripe.SubscriptionItem | undefined;
+} {
+  const items = subscription.items.data;
+  return {
+    proItem: items.find(
+      (item) =>
+        item.price.id === prices.proMonthlyPrice ||
+        item.price.id === prices.proYearlyPrice,
+    ),
+    addonItem: items.find(
+      (item) =>
+        item.price.id === prices.storageAddonMonthlyPrice ||
+        item.price.id === prices.storageAddonYearlyPrice,
+    ),
+  };
+}
+
+/** The Pro and add-on prices billed every `interval`. */
+export function pricesFor(interval: BillingInterval, prices: SellingPrices) {
+  return interval === "year"
+    ? { pro: prices.proYearlyPrice, addon: prices.storageAddonYearlyPrice }
+    : { pro: prices.proMonthlyPrice, addon: prices.storageAddonMonthlyPrice };
 }
 
 /**

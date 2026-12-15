@@ -22,8 +22,10 @@ import {
 import {
   BillingInterval,
   checkoutUserIdOf,
+  pricesFor,
   STRIPE_CLIENT,
   subscriptionIdOf,
+  subscriptionItems,
   subscriptionState,
 } from "./stripe-subscription";
 
@@ -135,8 +137,9 @@ export class BillingService {
 
   /**
    * Opens Stripe's customer portal, where the owner updates their card,
-   * sees invoices, switches between monthly and yearly, and cancels (at the
-   * end of the period, as the portal is configured; see docs/DEPLOYMENT.md).
+   * sees invoices, and cancels (at the end of the period, as the portal is
+   * configured; see docs/DEPLOYMENT.md). Switching between monthly and
+   * yearly is changeInterval's, not the portal's.
    */
   async openPortal(userId: string): Promise<{ url: string }> {
     const { stripe } = this.client();
@@ -160,16 +163,13 @@ export class BillingService {
   }
 
   /**
-   * Sets how many storage add-on blocks a Pro subscription has. The number
-   * is absolute, so sending it twice changes nothing the second time. More
-   * blocks are invoiced at once, prorated, and take effect only once paid;
-   * fewer are credited against the next invoice.
-   *
-   * The add-on is a monthly price and a subscription's items share one
-   * billing interval, so a yearly plan cannot carry it.
+   * Sets how many storage add-on blocks a Pro subscription has, at the
+   * add-on price of the plan's interval. The number is absolute, so sending
+   * it twice changes nothing the second time. More blocks are invoiced at
+   * once, prorated, and take effect only once paid; fewer are credited
+   * against the next invoice.
    */
   async setStorageAddon(userId: string, blocks: number) {
-    const { stripe, settings } = this.client();
     if (
       !Number.isInteger(blocks) ||
       blocks < 0 ||
@@ -179,16 +179,91 @@ export class BillingService {
         `Choose from 0 to ${MAX_STORAGE_ADDON_BLOCKS} storage blocks.`,
       );
     }
+    return this.changeSubscription(
+      userId,
+      "change your storage",
+      ({ proItem, addonItem }, settings) => {
+        const have = addonItem?.quantity ?? 0;
+        if (blocks === have) return null;
+        const price = pricesFor(intervalOf(proItem, settings), settings).addon;
+        const items: Stripe.SubscriptionUpdateParams.Item[] =
+          blocks === 0
+            ? [{ id: addonItem!.id, deleted: true }]
+            : addonItem
+              ? [{ id: addonItem.id, price, quantity: blocks }]
+              : [{ price, quantity: blocks }];
+        return blocks > have
+          ? {
+              items,
+              proration_behavior: "always_invoice",
+              // The change waits for the payment and is dropped if it
+              // fails, so unpaid storage is never granted.
+              payment_behavior: "pending_if_incomplete",
+            }
+          : { items, proration_behavior: "create_prorations" };
+      },
+    );
+  }
+
+  /**
+   * Switches Pro between monthly and yearly billing. The storage add-on
+   * moves to the new interval's price in the same update, keeping its
+   * blocks: a subscription's items must share one interval, so Stripe
+   * would refuse the plan's price changing alone. For that reason the
+   * customer portal does not offer the switch (see docs/DEPLOYMENT.md).
+   * Stripe starts a new billing period at the switch and invoices it at
+   * once, crediting the unused time; the switch waits for that payment.
+   */
+  async changeInterval(userId: string, interval: BillingInterval) {
+    return this.changeSubscription(
+      userId,
+      "change your billing period",
+      ({ proItem, addonItem }, settings) => {
+        if (intervalOf(proItem, settings) === interval) return null;
+        const prices = pricesFor(interval, settings);
+        return {
+          items: [
+            { id: proItem.id, price: prices.pro },
+            ...(addonItem
+              ? [
+                  {
+                    id: addonItem.id,
+                    price: prices.addon,
+                    quantity: addonItem.quantity ?? 0,
+                  },
+                ]
+              : []),
+          ],
+          proration_behavior: "always_invoice",
+          payment_behavior: "pending_if_incomplete",
+        };
+      },
+    );
+  }
+
+  /**
+   * Changes the account's Pro subscription in Stripe and applies the
+   * result. `plan` reads the subscription as Stripe has it now, under the
+   * subscription's lock, and returns the update, or null when there is
+   * nothing to change. Resolves to the account's billing summary.
+   */
+  private async changeSubscription(
+    userId: string,
+    action: string,
+    plan: (
+      items: {
+        proItem: Stripe.SubscriptionItem;
+        addonItem: Stripe.SubscriptionItem | undefined;
+      },
+      settings: StripeSettings,
+    ) => Stripe.SubscriptionUpdateParams | null,
+  ) {
+    const { stripe, settings } = this.client();
     const row = await this.prisma.subscription.findUnique({
       where: { userId },
     });
     if (!row?.externalSubscriptionId || grantedPlan(row) !== "PRO") {
-      throw new ConflictException("Storage add-ons need a Pro plan.");
-    }
-    if (row.billingInterval === "year") {
-      throw new ConflictException(
-        "Storage add-ons are billed monthly, so they can't be added to a yearly plan yet.",
-      );
+      throw new ConflictException("This needs a Pro plan.");
     }
     const subscriptionId = row.externalSubscriptionId;
 
@@ -197,34 +272,18 @@ export class BillingService {
       const current = await this.call("read your subscription", () =>
         stripe.subscriptions.retrieve(subscriptionId),
       );
-      const addon = current.items.data.find(
-        (item) => item.price.id === settings.storageAddonPrice,
-      );
-      const have = addon?.quantity ?? 0;
-      if (blocks === have) return;
-      const items: Stripe.SubscriptionUpdateParams.Item[] =
-        blocks === 0
-          ? [{ id: addon!.id, deleted: true }]
-          : addon
-            ? [{ id: addon.id, quantity: blocks }]
-            : [{ price: settings.storageAddonPrice, quantity: blocks }];
-      const updated = await this.call("change your storage", () =>
-        stripe.subscriptions.update(
-          subscriptionId,
-          blocks > have
-            ? {
-                items,
-                proration_behavior: "always_invoice",
-                // The change waits for the payment and is dropped if it
-                // fails, so unpaid storage is never granted.
-                payment_behavior: "pending_if_incomplete",
-              }
-            : { items, proration_behavior: "create_prorations" },
-        ),
+      const { proItem, addonItem } = subscriptionItems(current, settings);
+      if (!proItem) {
+        throw new ConflictException("This needs a Pro plan.");
+      }
+      const params = plan({ proItem, addonItem }, settings);
+      if (params === null) return;
+      const updated = await this.call(action, () =>
+        stripe.subscriptions.update(subscriptionId, params),
       );
       if (updated.pending_update) {
         throw new HttpException(
-          "Your payment didn't go through, so your storage is unchanged. Update your payment method under Manage billing and try again.",
+          `Your payment didn't go through, so nothing changed. Update your payment method under Manage billing and try again.`,
           HttpStatus.PAYMENT_REQUIRED,
         );
       }
@@ -438,6 +497,13 @@ export class BillingService {
       );
     }
   }
+}
+
+function intervalOf(
+  proItem: Stripe.SubscriptionItem,
+  settings: StripeSettings,
+): BillingInterval {
+  return proItem.price.id === settings.proYearlyPrice ? "year" : "month";
 }
 
 /**
