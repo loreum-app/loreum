@@ -4,6 +4,17 @@ import { SignalDot } from "@/components/signal-panel";
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.11.2",
+    date: "December 2026",
+    title: "Security fixes",
+    highlights: [
+      "Fixes from a full security audit, including slowdowns that crafted text could cause",
+      "API keys can no longer delete a world",
+      "Lore articles and scene manuscripts are limited to 100,000 characters",
+      "Updated libraries with security fixes",
+    ],
+  },
+  {
     version: "0.11.1",
     date: "December 2026",
     title: "Reliable wiki pages and relationship maps, and new prices",
