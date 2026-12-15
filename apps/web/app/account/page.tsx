@@ -178,7 +178,7 @@ export default function AccountPage() {
 
           {/* Reads the link result from the URL, which needs a Suspense boundary. */}
           <Suspense fallback={null}>
-            <SignInMethodsPanel />
+            <SignInMethodsPanel onRemoved={() => void loadSessions()} />
           </Suspense>
 
           <SignalPanel label="Plan">

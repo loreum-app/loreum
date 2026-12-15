@@ -43,7 +43,8 @@ export class AuthService {
    * email: it then joins the account with that email, or creates a new
    * account. Otherwise the sign-in is refused, so an unverified address can
    * neither take over an account nor claim the address for a new one that
-   * its real owner would later be signed in to.
+   * its real owner would later be signed in to. A provider account its user
+   * removed is refused too, so removing a compromised account locks it out.
    */
   async handleOAuthLogin(
     profile: OAuthUserData,
@@ -79,6 +80,17 @@ export class AuthService {
   ): Promise<User | OAuthSignInRefusal> {
     const linked = await this.findIdentity(profile);
     if (linked) return linked.user;
+
+    const removed = await this.prisma.removedSignInMethod.findUnique({
+      where: {
+        provider_providerAccountId: {
+          provider: profile.provider,
+          providerAccountId: profile.providerId,
+        },
+      },
+      select: { id: true },
+    });
+    if (removed) return "method_removed";
 
     if (!profile.email) return "email_missing";
     if (!profile.emailVerified) return "email_unverified";
@@ -151,7 +163,8 @@ export class AuthService {
 
   /**
    * Links a provider account to a signed-in user, whatever its email: the
-   * user proved control of both by signing in to each.
+   * user proved control of both by signing in to each. This is the only way
+   * a removed provider account comes back, and it clears the removal.
    */
   async linkIdentity(
     userId: string,
@@ -171,13 +184,21 @@ export class AuthService {
       return { kind: "refused", reason: "provider_already_linked" };
     }
     try {
-      await this.prisma.account.create({
-        data: {
-          userId,
-          provider: profile.provider,
-          providerAccountId: profile.providerId,
-        },
-      });
+      await this.prisma.$transaction([
+        this.prisma.account.create({
+          data: {
+            userId,
+            provider: profile.provider,
+            providerAccountId: profile.providerId,
+          },
+        }),
+        this.prisma.removedSignInMethod.deleteMany({
+          where: {
+            provider: profile.provider,
+            providerAccountId: profile.providerId,
+          },
+        }),
+      ]);
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -213,15 +234,26 @@ export class AuthService {
   }
 
   /**
-   * Removes a sign-in method. The user's row is locked first so two removals
-   * at once cannot both see another method left and remove the last one.
+   * Removes a sign-in method and locks it out: the provider account is
+   * recorded as removed, so it no longer signs in by email, and every other
+   * session of the user is signed out. Sessions are not tied to the provider
+   * account that started them, and someone removing a method may be locking
+   * out whoever holds it, so all of them go except the one making the
+   * request. Returns how many sessions were signed out.
+   *
+   * The user's row is locked first so two removals at once cannot both see
+   * another method left and remove the last one.
    */
-  async unlinkSignInMethod(userId: string, identityId: string): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
+  async unlinkSignInMethod(
+    userId: string,
+    identityId: string,
+    currentSessionId: string,
+  ): Promise<{ signedOutSessions: number }> {
+    return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "users" WHERE "id" = ${userId} FOR UPDATE`;
       const identity = await tx.account.findFirst({
         where: { id: identityId, userId },
-        select: { id: true },
+        select: { id: true, provider: true, providerAccountId: true },
       });
       if (!identity) throw new NotFoundException("Sign-in method not found");
       const remaining = await tx.account.count({ where: { userId } });
@@ -231,6 +263,25 @@ export class AuthService {
         );
       }
       await tx.account.delete({ where: { id: identity.id } });
+      await tx.removedSignInMethod.upsert({
+        where: {
+          provider_providerAccountId: {
+            provider: identity.provider,
+            providerAccountId: identity.providerAccountId,
+          },
+        },
+        create: {
+          userId,
+          provider: identity.provider,
+          providerAccountId: identity.providerAccountId,
+        },
+        update: { userId, removedAt: new Date() },
+      });
+      const signedOut = await tx.session.updateMany({
+        where: { userId, isValid: true, id: { not: currentSessionId } },
+        data: { isValid: false },
+      });
+      return { signedOutSessions: signedOut.count };
     });
   }
 

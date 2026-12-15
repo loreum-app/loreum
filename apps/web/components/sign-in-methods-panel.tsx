@@ -2,7 +2,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import type { OAuthProvider, SignInMethod } from "@loreum/types";
+import type {
+  OAuthProvider,
+  RemoveSignInMethodResponse,
+  SignInMethod,
+} from "@loreum/types";
 import { Button, buttonVariants } from "@loreum/ui/button";
 import { api, ApiError } from "@/lib/api";
 import { linkUrl } from "@/lib/auth-urls";
@@ -64,14 +68,16 @@ function linkResultMessage(
 
 /**
  * The provider accounts the user can sign in with: link another, or remove
- * one while at least one other remains.
+ * one while at least one other remains. Removing one signs out the user's
+ * other sessions; `onRemoved` lets the page refresh its list of them.
  */
-export function SignInMethodsPanel() {
+export function SignInMethodsPanel({ onRemoved }: { onRemoved?: () => void }) {
   const searchParams = useSearchParams();
   const { providers } = useSignInProviders();
   const [methods, setMethods] = useState<SignInMethod[] | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [removedNote, setRemovedNote] = useState<string | null>(null);
 
   const load = useCallback(
     () => api<SignInMethod[]>("/auth/sign-in-methods").then(setMethods),
@@ -85,8 +91,19 @@ export function SignInMethodsPanel() {
   const remove = async (method: SignInMethod) => {
     setRemoving(method.id);
     setError(null);
+    setRemovedNote(null);
     try {
-      await api(`/auth/sign-in-methods/${method.id}`, { method: "DELETE" });
+      const { signedOutSessions } = await api<RemoveSignInMethodResponse>(
+        `/auth/sign-in-methods/${method.id}`,
+        { method: "DELETE" },
+      );
+      const name = PROVIDER_NAMES[method.provider];
+      setRemovedNote(
+        signedOutSessions > 0
+          ? `${name} is removed, and your other devices are signed out.`
+          : `${name} is removed.`,
+      );
+      onRemoved?.();
       await load();
     } catch (err: unknown) {
       setError(
@@ -116,6 +133,14 @@ export function SignInMethodsPanel() {
           )}
         >
           {linkResult.text}
+        </p>
+      )}
+      {removedNote && (
+        <p
+          role="status"
+          className="border-b px-6 py-3 text-sm text-muted-foreground"
+        >
+          {removedNote}
         </p>
       )}
       {error && (

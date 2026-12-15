@@ -144,7 +144,7 @@ Starts linking a provider account to the signed-in user (cookie auth).
 
 The provider's redirect back to the API. The state must match the signed `oauth_state_<provider>` cookie set when the flow started.
 
-- **Sign-in:** a linked provider account signs in its user. An unlinked one signs in by email only when the provider verified the email: it joins the account with that email or creates one. Sets `auth_token` and `csrf_token` and redirects to `return_to` or `/projects`. A refusal redirects to `/auth/signin?error=<code>&provider=<provider>`, where the code is `email_missing`, `email_unverified`, `provider_already_linked`, or `oauth_failed`.
+- **Sign-in:** a linked provider account signs in its user. An unlinked one signs in by email only when the provider verified the email: it joins the account with that email or creates one. Sets `auth_token` and `csrf_token` and redirects to `return_to` or `/projects`. A refusal redirects to `/auth/signin?error=<code>&provider=<provider>`, where the code is `email_missing`, `email_unverified`, `method_removed` (the user removed this provider account; only linking it while signed in brings it back), `provider_already_linked`, or `oauth_failed`.
 - **Link:** redirects to `/account?linked=<provider>`, or to `/account?link_error=<code>&provider=<provider>` with `identity_taken`, `provider_already_linked`, `session_changed`, or `oauth_failed`.
 
 #### `GET /auth/sign-in-methods` - Built
@@ -155,9 +155,9 @@ The provider accounts the user can sign in with.
 
 #### `DELETE /auth/sign-in-methods/:id` - Built
 
-Removes a sign-in method. 409 when it is the user's last one; 404 when it is not theirs.
+Removes a sign-in method and signs out the user's other sessions. The provider account then no longer signs in by email; only linking it while signed in brings it back. 409 when it is the user's last method; 404 when it is not theirs.
 
-**Response:** 204 No Content
+**Response:** `{ "signedOutSessions": number }`
 
 #### `GET /auth/me` - Built
 

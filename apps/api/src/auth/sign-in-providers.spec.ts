@@ -443,8 +443,10 @@ describe("Sign-in providers (integration)", () => {
       ]);
     });
 
-    it("removes a sign-in method when another remains", async () => {
-      const auth = await createAuthenticatedUser(prisma, module);
+    it("removes a sign-in method and signs out the user's other sessions", async () => {
+      const auth = await createAuthenticatedUser(prisma, module, {
+        email: "eowyn@rohan.example",
+      });
       await prisma.account.create({
         data: {
           userId: auth.user.id,
@@ -459,16 +461,117 @@ describe("Sign-in providers (integration)", () => {
           providerAccountId: "discord-6",
         },
       });
+      const otherDevice = await prisma.session.create({
+        data: {
+          userId: auth.user.id,
+          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        },
+      });
 
+      const res = await request(app.getHttpServer())
+        .delete(`/v1/auth/sign-in-methods/${discord.id}`)
+        .set("Cookie", auth.cookie)
+        .set("x-csrf-token", auth.csrfToken)
+        .expect(200);
+
+      expect(res.body).toEqual({ signedOutSessions: 1 });
+      expect(await identitiesOf(auth.user.id)).toEqual([
+        { provider: "google", providerAccountId: "google-5" },
+      ]);
+      const sessions = await prisma.session.findMany({
+        where: { userId: auth.user.id },
+        select: { id: true, isValid: true },
+        orderBy: { createdAt: "asc" },
+      });
+      expect(sessions).toEqual([
+        { id: auth.session.id, isValid: true },
+        { id: otherDevice.id, isValid: false },
+      ]);
+    });
+
+    it("refuses sign-in with a removed provider account even when its verified email matches", async () => {
+      const auth = await createAuthenticatedUser(prisma, module, {
+        email: "eowyn@rohan.example",
+      });
+      await prisma.account.create({
+        data: {
+          userId: auth.user.id,
+          provider: "google",
+          providerAccountId: "google-7",
+        },
+      });
+      const discord = await prisma.account.create({
+        data: {
+          userId: auth.user.id,
+          provider: "discord",
+          providerAccountId: "discord-8",
+        },
+      });
       await request(app.getHttpServer())
         .delete(`/v1/auth/sign-in-methods/${discord.id}`)
         .set("Cookie", auth.cookie)
         .set("x-csrf-token", auth.csrfToken)
-        .expect(204);
+        .expect(200);
+      mockDiscord({
+        id: "discord-8",
+        username: "eowyn",
+        email: "eowyn@rohan.example",
+        verified: true,
+      });
 
+      const res = await runFlow("discord");
+
+      expect(res.headers.location).toBe(
+        `${WEB_URL}/auth/signin?error=method_removed&provider=discord`,
+      );
+      expect(cookiesFrom(res)["auth_token"]).toBeUndefined();
       expect(await identitiesOf(auth.user.id)).toEqual([
-        { provider: "google", providerAccountId: "google-5" },
+        { provider: "google", providerAccountId: "google-7" },
       ]);
+    });
+
+    it("lets a removed provider account be linked again while signed in, after which it signs in", async () => {
+      const auth = await createAuthenticatedUser(prisma, module, {
+        email: "eowyn@rohan.example",
+      });
+      await prisma.account.create({
+        data: {
+          userId: auth.user.id,
+          provider: "google",
+          providerAccountId: "google-8",
+        },
+      });
+      const discord = await prisma.account.create({
+        data: {
+          userId: auth.user.id,
+          provider: "discord",
+          providerAccountId: "discord-9",
+        },
+      });
+      await request(app.getHttpServer())
+        .delete(`/v1/auth/sign-in-methods/${discord.id}`)
+        .set("Cookie", auth.cookie)
+        .set("x-csrf-token", auth.csrfToken)
+        .expect(200);
+      const profile = {
+        id: "discord-9",
+        username: "eowyn",
+        email: "eowyn@rohan.example",
+        verified: true,
+      };
+
+      mockDiscord(profile);
+      const link = await runFlow("discord", auth.cookie);
+      expect(link.headers.location).toBe(`${WEB_URL}/account?linked=discord`);
+
+      mockDiscord(profile);
+      const signIn = await runFlow("discord");
+      expect(signIn.headers.location).toBe(`${WEB_URL}/projects`);
+      expect(await identitiesOf(auth.user.id)).toEqual([
+        { provider: "discord", providerAccountId: "discord-9" },
+        { provider: "google", providerAccountId: "google-8" },
+      ]);
+      expect(await prisma.removedSignInMethod.count()).toBe(0);
     });
 
     it("does not remove another user's sign-in method", async () => {

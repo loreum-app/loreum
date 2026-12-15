@@ -30,7 +30,11 @@ import { User } from "../decorators/user.decorator";
 import { AuthUser } from "../types/jwt.types";
 import { OAuthFlowRequest } from "../oauth/cookie-state-store";
 import { enabledOAuthProviders, OAuthProvider } from "../oauth/providers";
-import type { AuthProvidersResponse, SignInMethod } from "@loreum/types";
+import type {
+  AuthProvidersResponse,
+  RemoveSignInMethodResponse,
+  SignInMethod,
+} from "@loreum/types";
 import { AppConfig } from "../../config/app.config";
 
 @ApiTags("Auth")
@@ -202,11 +206,14 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @ApiCookieAuth("auth_token")
   @ApiOperation({
-    summary: "Remove a sign-in method; refused (409) for the last one",
+    summary:
+      "Remove a sign-in method and sign out the user's other sessions; refused (409) for the last one",
   })
-  @HttpCode(HttpStatus.NO_CONTENT)
-  async removeSignInMethod(@User() user: AuthUser, @Param("id") id: string) {
-    await this.authService.unlinkSignInMethod(user.id, id);
+  removeSignInMethod(
+    @User() user: AuthUser,
+    @Param("id") id: string,
+  ): Promise<RemoveSignInMethodResponse> {
+    return this.authService.unlinkSignInMethod(user.id, id, user.sessionId);
   }
 
   // ---------------------------------------------------------------------------

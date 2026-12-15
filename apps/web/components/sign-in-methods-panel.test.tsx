@@ -36,7 +36,7 @@ function serve(methods: SignInMethod[][]) {
     if (path === "/auth/sign-in-methods") {
       return methods[Math.min(call++, methods.length - 1)];
     }
-    if (init?.method === "DELETE") return undefined;
+    if (init?.method === "DELETE") return { signedOutSessions: 2 };
     throw new Error(`Unexpected request ${path}`);
   });
 }
@@ -80,10 +80,11 @@ describe("SignInMethodsPanel", () => {
     ).toBeInTheDocument();
   });
 
-  it("removes a sign-in method when another remains", async () => {
+  it("removes a sign-in method when another remains and says other devices were signed out", async () => {
     serve([[google, discord], [google]]);
+    const onRemoved = vi.fn();
 
-    render(<SignInMethodsPanel />);
+    render(<SignInMethodsPanel onRemoved={onRemoved} />);
     fireEvent.click(
       await screen.findByRole("button", { name: "Remove Discord" }),
     );
@@ -105,6 +106,10 @@ describe("SignInMethodsPanel", () => {
     expect(
       screen.getByRole("button", { name: "Remove Google" }),
     ).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Discord is removed, and your other devices are signed out.",
+    );
+    expect(onRemoved).toHaveBeenCalledTimes(1);
   });
 
   it("explains a link refused because the account belongs to someone else", async () => {

@@ -50,6 +50,8 @@ export type OAuthLoginResult =
 export type OAuthSignInRefusal =
   | "email_missing"
   | "email_unverified"
+  /** The user removed this provider account; only linking brings it back. */
+  | "method_removed"
   /** The matching account already has a different account at this provider. */
   | "provider_already_linked";
 
