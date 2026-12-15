@@ -881,7 +881,8 @@ changes and a switch needs no Caddy reload.
 | Path or port                            | Use                                                                                |
 | --------------------------------------- | ---------------------------------------------------------------------------------- |
 | `/opt/loreum-blue`, `/opt/loreum-green` | Slot checkouts                                                                     |
-| `/opt/loreum`                           | Link to the live slot, updated at each switch                                      |
+| `/opt/loreum`                           | Link to `/opt/loreum-shared/current`                                               |
+| `/opt/loreum-shared/current`            | Link to the live slot, updated at each switch                                      |
 | `/opt/loreum-shared/env/`               | `compose.env`, `api.env`, `web.env`; each slot's `.env` files link here            |
 | `/opt/loreum-shared/live-slot`          | Slot whose queue workers run: `blue`, `green`, or `none` (before the first switch) |
 | `/opt/loreum-shared/traffic-slot`       | Slot Caddy sends traffic to                                                        |
@@ -899,23 +900,29 @@ failure with the live slot still serving:
    files, deletes the old build, installs, and builds every package.
 2. Runs `prisma migrate deploy`. The live release keeps working, because
    migrations are expand-only (see "Database migrations" in CLAUDE.md).
-3. Starts the idle slot under PM2 and checks it directly: `/v1/health`
-   must report `healthy` within two minutes, each path in `SMOKE_PATHS` must
-   answer 2xx or 3xx, and its queue workers must be paused.
+3. Starts the idle slot under PM2 and checks it directly: `/v1/ready` must
+   answer 200 (Postgres, Redis, and queue workers as intended) within two
+   minutes, each path in `SMOKE_PATHS` must answer 2xx or 3xx, and its queue
+   workers must be paused.
 4. Writes the slot to `live-slot`. Both APIs read it, so the new slot's
    queue workers start and the old slot's pause; the script waits until the
    new slot reports its workers running.
 5. Replaces `traffic-slot` with the slot's name. New requests go to the new
    slot at once, and requests in flight finish on the old one. The script
    then checks that both proxy ports answer from the new slot (Caddy adds a
-   `Loreum-Slot` response header) and updates `/opt/loreum`. If the check
-   fails, the script gives the previous slot its traffic and workers back.
+   `Loreum-Slot` response header). If the check fails, the script gives the
+   previous slot its traffic and workers back. It then logs the switch and
+   updates the `current` link; if the link can't be written, the script
+   finishes the remaining steps and exits with an error naming the command
+   that fixes it.
 6. Waits up to ten minutes for the old slot's workers to finish their
    active jobs and pause, saves the PM2 process list, and prunes the pnpm
    store. The old slot keeps serving HTTP on its own ports.
 
 `loreum-deploy rollback` checks the other slot, starting it first if it is
 stopped, and switches to it the same way; running it again rolls forward.
+If that slot's workers are still finishing a job from before the last
+switch, traffic moves at once and its workers start when the job ends.
 `loreum-deploy status` prints the live slot, each slot's version, PM2 state,
 and worker state, and which slot each proxy port reaches. `stop-idle` stops
 the idle slot to free its memory. `switch <slot>` moves to a running slot,
@@ -933,8 +940,23 @@ in-place restart. Once its workers pause, the old release takes no more
 jobs; pausing waits for the jobs it is running. Each API registers the
 repeatable job schedulers at startup under fixed ids, replacing the
 existing ones, so two slots never schedule a job twice; the schedule in Redis is the one
-from the last API started. Without `LOREUM_SLOT` (development, tests) the
-workers always run, as they do when `live-slot` is missing.
+from the last API started. Only the live slot's API raises the failed-jobs
+alert. Without `LOREUM_SLOT` (development, tests) the workers always run.
+
+If `live-slot` is missing, both slots' workers pause and each API logs an
+error, because running them would let both slots take jobs. To recover,
+write the name of the slot that `traffic-slot` names; its workers start
+within two seconds:
+
+```sh
+cat /opt/loreum-shared/traffic-slot > /opt/loreum-shared/live-slot
+```
+
+**Stopping a slot.** PM2 stops an API with SIGINT. The API stops accepting
+connections, finishes its open requests (including MCP tool calls) and
+running queue jobs, then closes its database and Redis connections. PM2
+kills it after 60 seconds (`kill_timeout` in `ecosystem.config.cjs`); a job
+cut off that way is retried.
 
 **Caches.** Each slot has its own `.next` build and data cache. The API asks
 `WEB_URL` (through Cloudflare and Caddy) to refresh wiki pages, which reaches
@@ -972,7 +994,7 @@ name never creates new, empty volumes:
 | ---------------------- | ---------------------------- | -------------------------------------------------------- |
 | `LOREUM_BASE`          | `/opt`                       | Parent of the `loreum-blue` and `loreum-green` checkouts |
 | `LOREUM_SHARED`        | `/opt/loreum-shared`         | Shared env files and state                               |
-| `LOREUM_CURRENT_LINK`  | `/opt/loreum`                | Link to the live slot                                    |
+| `LOREUM_CURRENT_LINK`  | `/opt/loreum-shared/current` | Link to the live slot                                    |
 | `PM2_HOME`             | `/opt/pm2`                   | PM2's state directory                                    |
 | `PROXY_START_CMD`      | `sudo systemctl start caddy` | Starts Caddy for `switch --cutover`                      |
 | `SMOKE_PATHS`          | `/`                          | Space-separated web paths checked before a switch        |
@@ -1002,7 +1024,10 @@ Compose Postgres running.
 
 A one-time change from the single `/opt/loreum` checkout, done once v0.12.0
 is tagged. Traffic stops for the few seconds of step 6. Run as the user
-that owns `/opt/loreum` and PM2, with `export PM2_HOME=/opt/pm2`.
+that owns `/opt/loreum` and PM2, with `export PM2_HOME=/opt/pm2`. `/opt`
+belongs to root, so step 2 creates the new directories with `sudo` and
+gives them to that user, and step 8 changes `/opt/loreum` with `sudo`. After
+that, the deploy script writes only inside those directories.
 
 1. Install Caddy from its apt repository
    (<https://caddyserver.com/docs/install#debian-ubuntu-raspbian>). The
@@ -1015,10 +1040,12 @@ that owns `/opt/loreum` and PM2, with `export PM2_HOME=/opt/pm2`.
    git -C /opt/loreum show v0.12.0:ops/deploy/Caddyfile | sudo tee /etc/caddy/Caddyfile >/dev/null
    ```
 
-2. Move the env files to the shared directory and link them back, so the
-   running processes and every slot read the same files:
+2. Create the shared and slot directories, then move the env files to the
+   shared directory and link them back, so the running processes and every
+   slot read the same files:
 
    ```sh
+   sudo install -d -o "$USER" -g "$(id -gn)" /opt/loreum-shared /opt/loreum-blue /opt/loreum-green
    mkdir -p /opt/loreum-shared/env
    chmod 700 /opt/loreum-shared/env   # /opt/loreum-shared stays readable: Caddy reads traffic-slot
    mv /opt/loreum/.env /opt/loreum-shared/env/compose.env
@@ -1075,8 +1102,8 @@ that owns `/opt/loreum` and PM2, with `export PM2_HOME=/opt/pm2`.
 
    ```sh
    pm2 delete loreum-api loreum-web && pm2 save
-   mv /opt/loreum /opt/loreum-0.11.2
-   ln -s /opt/loreum-blue /opt/loreum
+   sudo mv /opt/loreum /opt/loreum-0.11.2
+   sudo ln -s /opt/loreum-shared/current /opt/loreum
    sudo ln -s /opt/loreum/ops/deploy/loreum-deploy /usr/local/bin/loreum-deploy
    loreum-deploy status
    ```
@@ -1095,8 +1122,10 @@ encrypts it and a tarball of the env files with
 [age](https://age-encryption.org/), writes a `MANIFEST` naming the backup
 and each file's SHA-256, signs it with an SSH key (`ssh-keygen -Y sign`),
 and uploads the files with rclone to `BACKUP_REMOTE/<YYYY-MM-DDTHHMMSSZ>/`
-in a separate R2 bucket. After a successful upload it deletes backups
-outside the retention: the newest backup of each of the 7 newest days, 4
+in a separate R2 bucket, `MANIFEST.sig` last. A backup without
+`MANIFEST.sig` is incomplete: its upload failed, and listing, retention, and
+restore ignore it. After a successful upload the run deletes incomplete
+backups and the backups outside the retention: the newest backup of each of the 7 newest days, 4
 newest ISO weeks, and 12 newest months that have one. A backup name dated
 after the run means someone else wrote to the bucket; the run then prunes
 nothing and fails. It pings Healthchecks.io at the start, on success, and
@@ -1318,21 +1347,29 @@ own.
    (`apps/web/app/roadmap/page.tsx`): mark shipped items done and add items
    for shipped work it does not list.
 3. Wait for CI, and squash-merge the PR.
-4. On the server, deploy the merge commit (see "Blue/green deploys"); follow
-   the release's upgrade note, and add `--maintenance` when it asks for a
+4. Tag the merge commit and push the tag. The deploy and the upgrade notes
+   name the release by its tag, so it must exist first:
+
+   ```sh
+   git fetch origin
+   git tag -a vX.Y.Z origin/main -m "vX.Y.Z"
+   git push origin vX.Y.Z
+   ```
+
+   A pushed tag is never moved: if the deploy fails and needs a code change,
+   that change ships as the next patch release.
+
+5. On the server, deploy the tag (see "Blue/green deploys"); follow the
+   release's upgrade note, and add `--maintenance` when it asks for a
    maintenance window:
 
    ```sh
-   loreum-deploy deploy <merge commit hash>
+   loreum-deploy deploy vX.Y.Z
    ```
 
-5. Tag it, push the tag, and publish the release:
+6. Publish the release:
 
 ```sh
-git fetch origin
-git tag -a vX.Y.Z origin/main -m "vX.Y.Z"
-git push origin vX.Y.Z
-
 # The CHANGELOG section for X.Y.Z, without its heading
 awk -v v='X.Y.Z' 'index($0, "## [" v "]") == 1 {f=1; next} f && /^## / {exit} f' CHANGELOG.md \
   | sed -e '/./,$!d' > release-notes.md
