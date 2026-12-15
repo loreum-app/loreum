@@ -5,6 +5,7 @@
 ### Fixes
 
 - Public wiki pages no longer fail when many people read at once.
+- The relationship map of a large world shows every portrait instead of having some refused.
 
 ## [0.11.0] - 2026-12-15
 

@@ -41,6 +41,7 @@ import {
   ringSpin,
   type NodeArtFont,
 } from "./node-art";
+import { createPortraitQueue, MAP_PORTRAIT_LIMITS } from "./portrait-queue";
 import {
   createIconScratch,
   projectIcon,
@@ -103,6 +104,10 @@ interface FocusFrame {
 }
 
 const NODE_TEXTURE_SIZE = 160;
+
+// One queue for the page, so every map mounted in it shares the API's image
+// limits, and a map mounted again reuses the portraits already loaded.
+const portraitQueue = createPortraitQueue(loadPortrait, MAP_PORTRAIT_LIMITS);
 // Sprites ease toward their target; below this they are hidden outright.
 const HIDDEN_OPACITY = 0.005;
 
@@ -206,9 +211,10 @@ export function NodeSprites(props: NodeSpritesProps) {
     };
   });
 
-  const requestPortrait = useRef((url: string) => {
+  // Portraits of the most connected nodes, drawn largest, load first.
+  const requestPortrait = useRef((url: string, degree: number) => {
     if (portraits.current.has(url)) return;
-    const loading = loadPortrait(url);
+    const loading = portraitQueue.request(url, degree);
     portraits.current.set(url, loading);
     void loading.then((image) => {
       loadedPortraits.current.set(url, image);
@@ -242,7 +248,9 @@ export function NodeSprites(props: NodeSpritesProps) {
             entity.imageCrop?.x !== node.entity.imageCrop?.x ||
             entity.imageCrop?.y !== node.entity.imageCrop?.y;
           node.entity = entity;
-          if (entity.imageUrl) requestPortrait.current(entity.imageUrl);
+          if (entity.imageUrl) {
+            requestPortrait.current(entity.imageUrl, model.degree.get(id) ?? 0);
+          }
           if (artChanged) draw.current(node);
         }
         node.base = nodeBaseSize(model.degree.get(id) ?? 0);
@@ -288,7 +296,9 @@ export function NodeSprites(props: NodeSpritesProps) {
           font: latest.current.displayFont,
         },
       };
-      if (entity.imageUrl) requestPortrait.current(entity.imageUrl);
+      if (entity.imageUrl) {
+        requestPortrait.current(entity.imageUrl, model.degree.get(id) ?? 0);
+      }
       owned.current.set(id, node);
       runtime.nodes.set(id, node);
     }
