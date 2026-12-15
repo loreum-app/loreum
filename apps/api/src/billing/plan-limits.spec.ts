@@ -333,6 +333,65 @@ describe("Plan world limits (integration)", () => {
     );
   });
 
+  it("counts a world created from a template against the world limit", async () => {
+    await grandfatheredWorld("Old");
+
+    await api("post", "/templates/fantasy-novel/worlds")
+      .send({ name: "From a template" })
+      .expect(201);
+    const res = await api("post", "/projects").send({ name: "Another" });
+
+    expect(res.status).toBe(403);
+    expect(res.body.message).toBe(
+      "Your plan allows 1 project. Upgrade to create more.",
+    );
+    expect(
+      await prisma.project.findMany({
+        select: { name: true, grandfathered: true },
+        orderBy: { name: "asc" },
+      }),
+    ).toEqual([
+      { name: "From a template", grandfathered: false },
+      { name: "Old", grandfathered: true },
+    ]);
+  });
+
+  it("refuses a template world past the world limit and creates nothing", async () => {
+    await createWorld("New");
+
+    const res = await api("post", "/templates/fantasy-novel/worlds").send({
+      name: "One too many",
+    });
+
+    expect(res.status).toBe(403);
+    expect(res.body.message).toBe(
+      "Your plan allows 1 project. Upgrade to create more.",
+    );
+    expect(await prisma.project.findMany({ select: { name: true } })).toEqual([
+      { name: "New" },
+    ]);
+  });
+
+  it("keeps a template world made while billing is off outside the limit", async () => {
+    delete process.env.BILLING_ENABLED;
+    await api("post", "/templates/fantasy-novel/worlds")
+      .send({ name: "Before launch" })
+      .expect(201);
+    process.env.BILLING_ENABLED = "true";
+
+    await createWorld("After launch");
+
+    expect(
+      await prisma.project.findMany({
+        select: { name: true, grandfathered: true },
+        orderBy: { name: "asc" },
+      }),
+    ).toEqual([
+      { name: "After launch", grandfathered: false },
+      { name: "Before launch", grandfathered: true },
+    ]);
+  });
+
   it("refuses the choice of a grandfathered world, which is always editable", async () => {
     const { old } = await proOwnerWithFourWorlds();
     await stripeSays("canceled");
