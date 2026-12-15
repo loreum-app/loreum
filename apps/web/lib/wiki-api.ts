@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import { unstable_cache } from "next/cache";
 import { headers } from "next/headers";
+import type { WikiOverview } from "@loreum/types";
 import { API_URL } from "./api";
 
 // Page paths are in their own module so client components can use them
@@ -43,16 +44,20 @@ function serverApiUrl(): string {
   return process.env.API_INTERNAL_URL || API_URL;
 }
 
-/** Longer than any slug or handle the API gives out. */
-const MAX_SEGMENT_LENGTH = 200;
-/** Room for a long article's reference lookup. */
-const MAX_PATH_LENGTH = 8192;
+/**
+ * The longest path sent to the API. Node, which runs the API, refuses a
+ * request whose request line and headers pass 16 KB, so a longer path could
+ * never be answered; this leaves room for the headers. No slug the API gives
+ * out comes near it. Reference lookups are split to fit (see
+ * components/wiki/rich-text.tsx).
+ */
+export const MAX_API_PATH_LENGTH = 12_000;
 
 /**
  * An answer older than this is read again even when the cache still holds
  * it: Next serves a stale answer while refreshing it in the background, and
- * keeps serving it when that refresh fails, such as for a record deleted
- * while the revalidation request from the API was lost.
+ * keeps serving it when that refresh fails, such as while the API is
+ * unreachable.
  */
 const MAX_ANSWER_AGE_MS = 2 * WIKI_REVALIDATE_SECONDS * 1000;
 
@@ -77,11 +82,14 @@ const WORLD_COLLECTIONS = new Set([
 const WORLD_RECORDS = new Set(["entities", "lore", "plotlines", "works"]);
 
 /**
- * How a path may be cached. "record": cache the answer only when it names
- * `key` in `field`, so a former slug, another name, or another spelling of
- * the address is read but never stored. "collection": cache an answer.
- * "none": never cache, because the visitor chooses the address, such as the
- * entity list's filters.
+ * How a path may be cached.
+ * - "record": cache the answer only when it names `key` in `field`, so a
+ *   former slug, another name, or another spelling of the address is read
+ *   but never stored.
+ * - "collection": cache the answer.
+ * - "entity-filter": the entity list filtered by type; cache it only when
+ *   the query is the one the world's own type navigation uses.
+ * - "none": never cache; the visitor composes the address.
  *
  * Reference lookups are cached: their targets are written in the world's
  * records, which only cached, existing pages render, so a visitor cannot
@@ -90,6 +98,7 @@ const WORLD_RECORDS = new Set(["entities", "lore", "plotlines", "works"]);
 type CachePolicy =
   | { kind: "record"; field: "slug" | "handle"; key: string }
   | { kind: "collection" }
+  | { kind: "entity-filter"; world: string; query: string }
   | { kind: "none" };
 
 function cachePolicy(path: string): CachePolicy {
@@ -122,6 +131,13 @@ function cachePolicy(path: string): CachePolicy {
     return { kind: "collection" };
   }
   if (
+    segments.length === 3 &&
+    query !== undefined &&
+    collection === "entities"
+  ) {
+    return { kind: "entity-filter", world: world!, query };
+  }
+  if (
     segments.length === 4 &&
     query === undefined &&
     WORLD_RECORDS.has(collection!)
@@ -140,26 +156,38 @@ function cachePolicy(path: string): CachePolicy {
   return { kind: "none" };
 }
 
-function withinLimits(path: string): boolean {
-  if (path.length > MAX_PATH_LENGTH) return false;
-  const pathname = path.split("?", 1)[0]!;
-  return pathname
-    .split("/")
-    .every((segment) => segment.length <= MAX_SEGMENT_LENGTH);
+/**
+ * Whether an entity list query is one the world's type navigation links to,
+ * written as the list page writes it: type, then itemType for a custom type.
+ */
+async function isKnownEntityFilter(
+  world: string,
+  query: string,
+): Promise<boolean> {
+  const overview = await wikiGet<WikiOverview>(`/worlds/${world}`);
+  return (overview?.types ?? []).some((nav) => {
+    const known = new URLSearchParams({ type: nav.type });
+    if (nav.itemTypeSlug) known.set("itemType", nav.itemTypeSlug);
+    return known.toString() === query;
+  });
 }
 
 /** A wiki API answer: the body, or not found. */
 type WikiAnswer = { found: true; body: unknown } | { found: false };
 
-/** A cached answer and when it was read, in epoch milliseconds. */
-interface StoredAnswer {
-  body: unknown;
-  readAt: number;
-}
+/**
+ * What the cache stores for a path, with when it was read in epoch
+ * milliseconds: the answer, or "gone" when a background refresh of stored
+ * content found it missing.
+ */
+type StoredAnswer =
+  | { kind: "answer"; body: unknown; readAt: number }
+  | { kind: "gone"; readAt: number };
 
 /**
- * Thrown inside the cached read to return an answer without storing it:
- * Next's data cache stores what the read returns and nothing when it throws.
+ * Thrown from the cached read when a first read finds nothing to store:
+ * Next stores what the read returns, and stores nothing when it throws.
+ * wikiGet catches it, so nothing is logged.
  */
 class UncachedAnswer extends Error {
   constructor(readonly answer: WikiAnswer) {
@@ -169,8 +197,8 @@ class UncachedAnswer extends Error {
 
 /**
  * Server-side read of the public wiki API, made while rendering a visitor's
- * request. Returns null on 404, and for an address longer than any real
- * one, so pages can call notFound(); any other failure throws, so the error
+ * request. Returns null on 404, and for an address too long for the API, so
+ * pages can call notFound(); any other failure throws, so the error
  * boundary renders instead of an empty page that looks like a world with no
  * content.
  *
@@ -187,23 +215,36 @@ class UncachedAnswer extends Error {
  * page of real content.
  */
 export async function wikiGet<T>(path: string): Promise<T | null> {
-  if (!withinLimits(path)) return null;
+  const address = path.endsWith("?") ? path.slice(0, -1) : path;
+  if (address.length > MAX_API_PATH_LENGTH) return null;
   const visitor = await visitorAddress();
-  const policy = cachePolicy(path);
-  if (policy.kind === "none") {
-    return bodyOf<T>(await fetchWikiAnswer(path, visitor));
+  const policy = cachePolicy(address);
+  if (
+    policy.kind === "none" ||
+    (policy.kind === "entity-filter" &&
+      !(await isKnownEntityFilter(policy.world, policy.query)))
+  ) {
+    return bodyOf<T>(await fetchWikiAnswer(address, visitor));
   }
 
-  const worldSlug = worldSlugOf(path);
+  // The cached read runs in the foreground when nothing is stored, before
+  // `read()` settles, and in the background to refresh a stale entry, after
+  // it settled. A first read that finds nothing to store throws, so nothing
+  // is stored. A refresh stores whatever it finds, "gone" for not found, in
+  // place of the entry it replaces, so the cache does not grow; throwing
+  // there would make Next log an error and keep serving the old entry.
+  let settled = false;
+  const worldSlug = worldSlugOf(address);
   const read = unstable_cache(
     async (): Promise<StoredAnswer> => {
-      const answer = await fetchWikiAnswer(path, visitor);
-      if (!answer.found || !isCanonical(answer.body, policy)) {
-        throw new UncachedAnswer(answer);
+      const answer = await fetchWikiAnswer(address, visitor);
+      if (answer.found && (settled || isCanonical(answer.body, policy))) {
+        return { kind: "answer", body: answer.body, readAt: Date.now() };
       }
-      return { body: answer.body, readAt: Date.now() };
+      if (settled) return { kind: "gone", readAt: Date.now() };
+      throw new UncachedAnswer(answer);
     },
-    ["wiki-api", path],
+    ["wiki-api", address],
     {
       revalidate: WIKI_REVALIDATE_SECONDS,
       tags: worldSlug ? [worldCacheTag(worldSlug)] : [],
@@ -215,11 +256,13 @@ export async function wikiGet<T>(path: string): Promise<T | null> {
   } catch (error) {
     if (error instanceof UncachedAnswer) return bodyOf<T>(error.answer);
     throw error;
+  } finally {
+    settled = true;
   }
   if (Date.now() - stored.readAt > MAX_ANSWER_AGE_MS) {
-    return bodyOf<T>(await fetchWikiAnswer(path, visitor));
+    return bodyOf<T>(await fetchWikiAnswer(address, visitor));
   }
-  return stored.body as T;
+  return stored.kind === "answer" ? (stored.body as T) : null;
 }
 
 function isCanonical(body: unknown, policy: CachePolicy): boolean {
