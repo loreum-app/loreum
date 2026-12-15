@@ -22,13 +22,13 @@ function entry(overrides: Partial<HistoryEntry>): HistoryEntry {
     beforeData: null,
     afterData: null,
     record: { kind: "character", name: "Brother Ostin" },
-    summary: "Changed Status from Alive to Deceased",
+    summary: "Changed status from Alive to Deceased",
     changes: [
       {
         kind: "value",
         field: "status",
         label: "Status",
-        summary: "Changed Status from Alive to Deceased",
+        summary: "Changed status from Alive to Deceased",
         before: "Alive",
         after: "Deceased",
       },
@@ -44,7 +44,7 @@ describe("HistoryEntryItem", () => {
     );
 
     expect(
-      screen.getByText("Changed Status from Alive to Deceased"),
+      screen.getByText("Changed status from Alive to Deceased"),
     ).toBeInTheDocument();
     expect(container).toHaveTextContent("Character: Brother Ostin");
     expect(container).toHaveTextContent("You");
@@ -64,13 +64,13 @@ describe("HistoryEntryItem", () => {
     render(
       <HistoryEntryItem
         entry={entry({
-          summary: "Changed Status and Species",
+          summary: "Changed status and species",
           changes: [
             {
               kind: "value",
               field: "status",
               label: "Status",
-              summary: "Changed Status from Alive to Deceased",
+              summary: "Changed status from Alive to Deceased",
               before: "Alive",
               after: "Deceased",
             },
@@ -78,7 +78,7 @@ describe("HistoryEntryItem", () => {
               kind: "value",
               field: "species",
               label: "Species",
-              summary: "Changed Species from Human to Synth",
+              summary: "Changed species from Human to Synth",
               before: "Human",
               after: "Synth",
             },
@@ -91,8 +91,8 @@ describe("HistoryEntryItem", () => {
     expect(
       screen.getAllByRole("listitem").map((item) => item.textContent),
     ).toEqual([
-      "Changed Status from Alive to Deceased",
-      "Changed Species from Human to Synth",
+      "Changed status from Alive to Deceased",
+      "Changed species from Human to Synth",
     ]);
   });
 
@@ -100,13 +100,13 @@ describe("HistoryEntryItem", () => {
     render(
       <HistoryEntryItem
         entry={entry({
-          summary: "Edited Description",
+          summary: "Edited description",
           changes: [
             {
               kind: "text",
               field: "description",
               label: "Description",
-              summary: "Edited Description",
+              summary: "Edited description",
               before: "An archivist of the choir.",
               after: "A heretic of the choir.",
             },
@@ -176,7 +176,7 @@ describe("HistoryEntryItem", () => {
     );
 
     expect(
-      screen.getByText("Changed Status from Alive to Deceased"),
+      screen.getByText("Changed status from Alive to Deceased"),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });

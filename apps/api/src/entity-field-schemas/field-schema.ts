@@ -575,7 +575,7 @@ function displayValue(
 
 /**
  * The fifth edition ability modifier of a number field shown as an ability
- * score. The web app's formatFieldValue uses the same rule.
+ * score. formatFieldValue in @loreum/references uses the same rule.
  */
 function modifierOf(
   field: FieldDefinition | undefined,
@@ -586,7 +586,7 @@ function modifierOf(
   return Math.floor((value - 10) / 2);
 }
 
-/** A number with its sign: "+3", "+0", "-1". The web app's formatter matches. */
+/** A number with its sign: "+3", "+0", "-1", as formatFieldValue in @loreum/references writes it. */
 function signed(n: number): string {
   return n < 0 ? String(n) : `+${n}`;
 }
