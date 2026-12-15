@@ -14,7 +14,7 @@ import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { Textarea } from "@loreum/ui/textarea";
 import { api, ApiError } from "@/lib/api";
-import { formatBillingDate, formatPlanEndDate, planName } from "@/lib/billing";
+import { formatBillingDate, planName } from "@/lib/billing";
 import { SignalPanel } from "@/components/signal-panel";
 
 const NOTE_MAX = 500;
@@ -31,7 +31,7 @@ function planLabel(plan: Pick<AdminComplimentaryPlan, "plan" | "seats">) {
 }
 
 function endsLabel(endsAt: string | null) {
-  return endsAt ? `Until ${formatPlanEndDate(endsAt)}` : "No end date";
+  return endsAt ? `Until ${formatBillingDate(endsAt)}` : "No end date";
 }
 
 /** The account's plan and where it comes from, as one line. */
@@ -39,7 +39,7 @@ function accountPlanLine(detail: AdminAccountPlan): string {
   const { account, complimentary } = detail;
   if (account.planSource === "complimentary" && complimentary) {
     const ends = complimentary.endsAt
-      ? `until ${formatPlanEndDate(complimentary.endsAt)}`
+      ? `until ${formatBillingDate(complimentary.endsAt)}`
       : "no end date";
     return `${planLabel(complimentary)} (complimentary, ${ends})`;
   }
@@ -332,8 +332,14 @@ function AccountPlanPanel({
   };
 
   return (
-    <SignalPanel label={detail.account.username} meta={detail.account.email}>
+    // The panel's eyebrow is uppercase, so the username and email, which
+    // must show their real case, go in the body.
+    <SignalPanel label="Account">
       <div className="space-y-2 px-6 py-4 text-sm">
+        <p>
+          <span className="font-medium">{detail.account.username}</span>{" "}
+          <span className="text-muted-foreground">{detail.account.email}</span>
+        </p>
         <p>
           <span className="text-muted-foreground">Plan: </span>
           {accountPlanLine(detail)}
