@@ -366,6 +366,15 @@ function describeValue(value: unknown): string {
   return `a ${typeof value}`;
 }
 
+function isHttpUrl(value: string): boolean {
+  try {
+    const { protocol } = new URL(value);
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 function checkValue(field: FieldDefinition, value: unknown): string | null {
   switch (field.type) {
     case "number":
@@ -403,6 +412,12 @@ function checkValue(field: FieldDefinition, value: unknown): string | null {
       return typeof value === "string" && value.length > 0
         ? null
         : `must be an entity id, got ${describeValue(value)}`;
+    case "url":
+      // The public wiki renders the value as a link, so javascript: and
+      // data: URLs must never be stored.
+      return typeof value === "string" && isHttpUrl(value)
+        ? null
+        : "must be a web address starting with http:// or https://";
     default:
       return typeof value === "string"
         ? null

@@ -4,6 +4,7 @@ import {
   changedFieldValues,
   formatFieldValue,
   groupFieldsBySection,
+  httpUrl,
   missingRequiredFields,
   readFieldValue,
   retiredFieldKeys,
@@ -173,5 +174,22 @@ describe("missingRequiredFields", () => {
     ];
 
     expect(missingRequiredFields(schema, { ammo: 0 })).toEqual(["Hull"]);
+  });
+});
+
+describe("httpUrl", () => {
+  it("returns an http or https address unchanged", () => {
+    expect(httpUrl("https://mira.example/about")).toBe(
+      "https://mira.example/about",
+    );
+    expect(httpUrl("http://localhost:3000/x")).toBe("http://localhost:3000/x");
+  });
+
+  it("returns null for script, data, and relative values stored before URLs were checked", () => {
+    expect(httpUrl("javascript:alert(1)")).toBeNull();
+    expect(httpUrl(" JavaScript:alert(1)")).toBeNull();
+    expect(httpUrl("data:text/html,<b>x</b>")).toBeNull();
+    expect(httpUrl("mira.example")).toBeNull();
+    expect(httpUrl(42)).toBeNull();
   });
 });

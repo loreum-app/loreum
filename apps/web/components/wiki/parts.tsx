@@ -10,6 +10,7 @@ import type {
 } from "@loreum/types";
 import {
   formatFieldValue,
+  httpUrl,
   isEmptyFieldValue,
   orderFieldsBySection,
   retiredFieldKeys,
@@ -299,15 +300,16 @@ function formatValue(
       </EntityLink>
     );
   }
-  if (definition?.type === "url" && typeof value === "string") {
+  const href = definition?.type === "url" ? httpUrl(value) : null;
+  if (href) {
     return (
       <a
-        href={value}
+        href={href}
         target="_blank"
         rel="noopener noreferrer"
         className="underline decoration-signal/70 underline-offset-2"
       >
-        {value.replace(/^https?:\/\//, "")}
+        {href.replace(/^https?:\/\//, "")}
       </a>
     );
   }

@@ -124,6 +124,22 @@ export function missingRequiredFields(
 }
 
 /**
+ * The value as a link target when it is an absolute http or https URL, else
+ * null. The API checks URL fields on write, but values stored before that
+ * check may hold any text, such as a javascript: URL, and must not become a
+ * link.
+ */
+export function httpUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    const { protocol } = new URL(value);
+    return protocol === "http:" || protocol === "https:" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * A value as plain text: numbers with their unit, booleans as Yes or No, lists
  * joined with commas. Entity references are shown by the caller, which knows
  * the entity names.

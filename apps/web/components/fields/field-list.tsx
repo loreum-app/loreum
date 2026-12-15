@@ -5,6 +5,7 @@ import type { FieldDefinition } from "@loreum/types";
 import {
   formatFieldValue,
   groupFieldsBySection,
+  httpUrl,
   isEmptyFieldValue,
   readFieldValue,
   retiredFieldKeys,
@@ -45,15 +46,16 @@ export function FieldValue({
     return <>{entities ? value : "..."}</>;
   }
   const { value: read, legacy } = readFieldValue(field, value);
-  if (field.type === "url" && !legacy && typeof read === "string") {
+  const href = field.type === "url" && !legacy ? httpUrl(read) : null;
+  if (href) {
     return (
       <a
-        href={read}
+        href={href}
         target="_blank"
         rel="noopener noreferrer"
         className="break-all underline underline-offset-2 hover:text-foreground"
       >
-        {read.replace(/^https?:\/\//, "")}
+        {href.replace(/^https?:\/\//, "")}
       </a>
     );
   }
