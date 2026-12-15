@@ -32,7 +32,6 @@ beforeEach(() => {
   pending = {
     provider: "google",
     email: "eowyn@rohan.example",
-    existingProviders: ["discord"],
   };
   Object.defineProperty(window, "location", {
     value: { ...window.location, assign },
@@ -41,17 +40,20 @@ beforeEach(() => {
 });
 
 describe("ConfirmSignupPage", () => {
-  it("asks whether to create a new account, naming the provider of the account that has the address", async () => {
+  it("asks whether to create a new account without naming how the existing account signs in", async () => {
     render(<ConfirmSignupPage />);
 
     expect(
       await screen.findByRole("heading", {
-        name: "An account created with Discord already uses this email",
+        name: "A Loreum account already uses this email",
       }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Do you still want to create a new account with Google/),
-    ).toBeInTheDocument();
+      screen.getByText(/Do you still want to create a new account with Google/)
+        .textContent,
+    ).toBe(
+      "Do you still want to create a new account with Google for eowyn@rohan.example? It will be separate from the account you already have.",
+    );
   });
 
   it("creates the account on confirmation and opens the page the API names", async () => {
@@ -69,7 +71,7 @@ describe("ConfirmSignupPage", () => {
     ]);
   });
 
-  it("cancels without creating anything and suggests the existing account's provider", async () => {
+  it("cancels without creating anything or suggesting a provider", async () => {
     render(<ConfirmSignupPage />);
     await screen.findByText(/Do you still want/);
 
@@ -77,7 +79,7 @@ describe("ConfirmSignupPage", () => {
 
     await waitFor(() =>
       expect(replace).toHaveBeenCalledWith(
-        "/auth/signin?error=signup_cancelled&provider=discord",
+        "/auth/signin?error=signup_cancelled",
       ),
     );
     expect(apiCalls).toEqual([

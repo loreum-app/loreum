@@ -18,11 +18,7 @@ import {
   OAuthLoginResult,
   OAuthSignInRefusal,
 } from "../types/jwt.types";
-import {
-  isOAuthProvider,
-  OAUTH_PROVIDERS,
-  trustsEmailVerification,
-} from "../oauth/providers";
+import { isOAuthProvider, trustsEmailVerification } from "../oauth/providers";
 import { EmailVerificationService } from "./email-verification.service";
 import { generateUniqueUsername } from "../../common/utils/slug";
 
@@ -112,15 +108,16 @@ export class AuthService {
     return result;
   }
 
-  /** The providers of the accounts whose address is `email`, any case. */
-  async providersOfAccountsWithEmail(email: string): Promise<OAuthProvider[]> {
-    const rows = await this.prisma.$queryRaw<{ provider: string }[]>`
-      SELECT DISTINCT a."provider" FROM "accounts" a
-      JOIN "users" u ON u."id" = a."userId"
-      WHERE lower(u."email") = lower(${email})
+  /** Whether an account that signs in with a provider gives `email`, in any case. */
+  private async accountExistsWithEmail(email: string): Promise<boolean> {
+    const rows = await this.prisma.$queryRaw<{ exists: boolean }[]>`
+      SELECT EXISTS (
+        SELECT 1 FROM "accounts" a
+        JOIN "users" u ON u."id" = a."userId"
+        WHERE lower(u."email") = lower(${email})
+      ) AS "exists"
     `;
-    const found = new Set(rows.map((row) => row.provider));
-    return OAUTH_PROVIDERS.filter((provider) => found.has(provider));
+    return rows[0]?.exists === true;
   }
 
   private async resolveSignIn(
@@ -138,7 +135,7 @@ export class AuthService {
     if (!profile.email) return "email_missing";
     if (
       !confirmedNewAccount &&
-      (await this.providersOfAccountsWithEmail(profile.email)).length > 0
+      (await this.accountExistsWithEmail(profile.email))
     ) {
       return { kind: "confirm-signup", email: profile.email };
     }

@@ -200,13 +200,7 @@ export class AuthController {
   async pendingSignup(@Req() req: Request): Promise<PendingSignupResponse> {
     const signup = this.readPendingSignup(req);
     if (!signup || (await this.nonceUsed(signup))) throw signupExpired();
-    return {
-      provider: signup.provider,
-      email: signup.email,
-      existingProviders: await this.authService.providersOfAccountsWithEmail(
-        signup.email,
-      ),
-    };
+    return { provider: signup.provider, email: signup.email };
   }
 
   @Post("pending-signup")

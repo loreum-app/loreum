@@ -14,13 +14,6 @@ export const PROVIDER_NAMES: Record<OAuthProvider, string> = {
   linkedin: "LinkedIn",
 };
 
-/** "Discord", "Discord or LinkedIn", "Discord, Google, or LinkedIn". */
-export function providerList(providers: OAuthProvider[]): string {
-  const names = providers.map((provider) => PROVIDER_NAMES[provider]);
-  if (names.length <= 2) return names.join(" or ");
-  return `${names.slice(0, -1).join(", ")}, or ${names.at(-1)}`;
-}
-
 /** A provider named in a URL the API redirected to, or null if unknown. */
 export function providerFromParam(value: string | null): OAuthProvider | null {
   return value && Object.hasOwn(PROVIDER_NAMES, value)
@@ -68,6 +61,13 @@ export function useSignInProviders(): {
   return { providers, failed };
 }
 
+/**
+ * The user declined to create a new account for an address another account
+ * uses. It is not a failure, and the note names no provider, so the sign-in
+ * page reveals nothing about the existing account.
+ */
+const SIGNUP_CANCELLED = "signup_cancelled";
+
 /** Explains a refused or failed sign-in the API redirected back with. */
 export function signInErrorMessage(
   error: string,
@@ -77,10 +77,6 @@ export function signInErrorMessage(
   switch (error) {
     case "email_missing":
       return `Your ${name} account has no email address. Add one in ${name} and try again, or continue another way.`;
-    case "signup_cancelled":
-      return provider
-        ? `No new account was created. Continue with ${name} to use the account you already have.`
-        : "No new account was created. Sign in the way you did before to use the account you already have.";
     default:
       return `Signing in with ${name} didn't finish. Try again.`;
   }
@@ -102,10 +98,16 @@ export function SignInOptions({
   const { providers, failed } = useSignInProviders();
   return (
     <div className="space-y-3">
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {signInErrorMessage(error, providerFromParam(errorProvider))}
+      {error === SIGNUP_CANCELLED ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          No new account was created. Sign in the way you usually do.
         </p>
+      ) : (
+        error && (
+          <p role="alert" className="text-sm text-destructive">
+            {signInErrorMessage(error, providerFromParam(errorProvider))}
+          </p>
+        )
       )}
       {failed && (
         <p role="alert" className="text-sm text-destructive">

@@ -174,7 +174,7 @@ A new account's address is verified when Google verified it. Any other new accou
 
 The sign-in waiting in the `pending_signup` cookie. 404 with `error: "signup_expired"` when there is none, it is older than 10 minutes, or it was confirmed or cancelled.
 
-**Response:** `{ "provider": "google", "email": string, "existingProviders": ["discord"] }`, where `existingProviders` are the providers of the accounts that give the address.
+**Response:** `{ "provider": "google", "email": string }`. It does not say how the accounts that already give the address sign in.
 
 #### `POST /auth/pending-signup` - Built
 

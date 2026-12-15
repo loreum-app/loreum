@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
-import { providerList, SignInOptions } from "./sign-in-providers";
+import { SignInOptions } from "./sign-in-providers";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
@@ -40,29 +40,20 @@ describe("SignInOptions", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("tells a user who cancelled a new account how to reach the one they have", async () => {
+  it("notes that a cancelled new account was not created, as information and without naming a provider", async () => {
     mockedApi.mockResolvedValue({ providers: ["google", "discord"] });
 
     render(
       <SignInOptions
         returnTo={null}
         error="signup_cancelled"
-        errorProvider="discord"
+        errorProvider={null}
       />,
     );
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "No new account was created. Continue with Discord to use the account you already have.",
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "No new account was created. Sign in the way you usually do.",
     );
-  });
-});
-
-describe("providerList", () => {
-  it("names one, two, or more providers in prose", () => {
-    expect(providerList(["discord"])).toBe("Discord");
-    expect(providerList(["discord", "linkedin"])).toBe("Discord or LinkedIn");
-    expect(providerList(["google", "discord", "linkedin"])).toBe(
-      "Google, Discord, or LinkedIn",
-    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
