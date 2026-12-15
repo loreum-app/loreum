@@ -9,6 +9,7 @@ import {
 } from "class-validator";
 import { Type } from "class-transformer";
 import { ApiPropertyOptional } from "@nestjs/swagger";
+import { PROSE_MAX } from "../../common/prose-limits";
 import { CATEGORY_NAME_MAX } from "./lore-category.dto";
 import { INFOBOX_LIMITS, LoreInfoboxFieldDto } from "./lore-infobox-field.dto";
 import type { UpdateLoreArticleRequest } from "@loreum/types";
@@ -20,10 +21,11 @@ export class UpdateLoreArticleDto implements UpdateLoreArticleRequest {
   @MinLength(1)
   title?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ maxLength: PROSE_MAX })
   @IsOptional()
   @IsString()
   @MinLength(1)
+  @MaxLength(PROSE_MAX)
   content?: string;
 
   @ApiPropertyOptional({

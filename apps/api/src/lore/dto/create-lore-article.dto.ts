@@ -9,6 +9,7 @@ import {
 } from "class-validator";
 import { Type } from "class-transformer";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { PROSE_MAX } from "../../common/prose-limits";
 import { CATEGORY_NAME_MAX } from "./lore-category.dto";
 import { INFOBOX_LIMITS, LoreInfoboxFieldDto } from "./lore-infobox-field.dto";
 import type { CreateLoreArticleRequest } from "@loreum/types";
@@ -21,9 +22,13 @@ export class CreateLoreArticleDto implements CreateLoreArticleRequest {
   @IsReferenceSafeName()
   title!: string;
 
-  @ApiProperty({ example: "The One Ring was forged by..." })
+  @ApiProperty({
+    example: "The One Ring was forged by...",
+    maxLength: PROSE_MAX,
+  })
   @IsString()
   @MinLength(1)
+  @MaxLength(PROSE_MAX)
   content!: string;
 
   @ApiPropertyOptional({

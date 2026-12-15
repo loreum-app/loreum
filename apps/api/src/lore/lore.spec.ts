@@ -115,6 +115,47 @@ describe("Lore (integration)", () => {
     expect(res.body.content).toBe("v2 revised");
   });
 
+  it("refuses an article body over 100,000 characters", async () => {
+    const res = await request(app.getHttpServer())
+      .post(base())
+      .set("Cookie", authCookie)
+      .set("x-csrf-token", csrfToken)
+      .send({ title: "Too Long", content: "a".repeat(100_001) })
+      .expect(400);
+
+    expect(res.body.message).toEqual([
+      "content must be shorter than or equal to 100000 characters",
+    ]);
+  });
+
+  it("serves an article stored over the limit and accepts a shorter body", async () => {
+    const created = await request(app.getHttpServer())
+      .post(base())
+      .set("Cookie", authCookie)
+      .set("x-csrf-token", csrfToken)
+      .send({ title: "Old Epic", content: "short" })
+      .expect(201);
+    const longBody = "a".repeat(150_000);
+    await prisma.loreArticle.update({
+      where: { id: created.body.id },
+      data: { content: longBody },
+    });
+
+    const read = await request(app.getHttpServer())
+      .get(`${base()}/old-epic`)
+      .set("Cookie", authCookie)
+      .expect(200);
+    expect(read.body.content).toBe(longBody);
+
+    const saved = await request(app.getHttpServer())
+      .patch(`${base()}/old-epic`)
+      .set("Cookie", authCookie)
+      .set("x-csrf-token", csrfToken)
+      .send({ content: "Trimmed to size." })
+      .expect(200);
+    expect(saved.body.content).toBe("Trimmed to size.");
+  });
+
   it("deletes a lore article", async () => {
     await request(app.getHttpServer())
       .post(base())

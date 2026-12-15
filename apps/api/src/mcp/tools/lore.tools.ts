@@ -3,6 +3,7 @@ import { BadRequestException } from "@nestjs/common";
 import { LoreService } from "../../lore/lore.service";
 import { LoreCategoriesService } from "../../lore/lore-categories.service";
 import { CATEGORY_NAME_MAX } from "../../lore/dto/lore-category.dto";
+import { PROSE_MAX } from "../../common/prose-limits";
 import { INFOBOX_LIMITS } from "../../lore/dto/lore-infobox-field.dto";
 import { CreateLoreArticleDto } from "../../lore/dto/create-lore-article.dto";
 import { UpdateLoreArticleDto } from "../../lore/dto/update-lore-article.dto";
@@ -210,7 +211,13 @@ export function registerLoreTools(
       references: "LoreArticle",
       input: z.object({
         title: referenceSafeName("title", 200),
-        content: z.string().min(1).describe("Article body in markdown"),
+        content: z
+          .string()
+          .min(1)
+          .max(PROSE_MAX)
+          .describe(
+            `Article body in markdown, at most ${PROSE_MAX} characters`,
+          ),
         category: z
           .string()
           .max(CATEGORY_NAME_MAX)
@@ -260,7 +267,7 @@ export function registerLoreTools(
       input: z.object({
         articleSlug: slugArg("lore article"),
         title: z.string().min(1).max(200).optional(),
-        content: z.string().min(1).optional(),
+        content: z.string().min(1).max(PROSE_MAX).optional(),
         category: z
           .string()
           .max(CATEGORY_NAME_MAX)
