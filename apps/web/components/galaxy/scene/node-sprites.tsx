@@ -41,6 +41,8 @@ import {
   ringSpin,
   type NodeArtFont,
 } from "./node-art";
+import { createPortraitQueue, MAP_PORTRAIT_LIMITS } from "./portrait-queue";
+import { usePortraitRequests } from "./use-portrait-requests";
 import {
   createIconScratch,
   projectIcon,
@@ -103,6 +105,11 @@ interface FocusFrame {
 }
 
 const NODE_TEXTURE_SIZE = 160;
+
+// One queue for the page, so every map mounted in it shares the API's image
+// limits, and a map mounted again reuses the portraits already loaded and
+// retries those that failed.
+const portraitQueue = createPortraitQueue(loadPortrait, MAP_PORTRAIT_LIMITS);
 // Sprites ease toward their target; below this they are hidden outright.
 const HIDDEN_OPACITY = 0.005;
 
@@ -131,8 +138,8 @@ export function NodeSprites(props: NodeSpritesProps) {
   });
 
   const owned = useRef(new Map<string, OwnedNode>());
-  const portraits = useRef(new Map<string, Promise<HTMLImageElement | null>>());
-  const loadedPortraits = useRef(new Map<string, HTMLImageElement | null>());
+  const portraits = usePortraitRequests(portraitQueue);
+
   const focusFrame = useRef<FocusFrame | null>(null);
   const scratch = useRef<NodeOpacityInput>({
     started: false,
@@ -151,7 +158,7 @@ export function NodeSprites(props: NodeSpritesProps) {
   const acquireArt = useRef((entity: GalaxyEntity): NodeArt => {
     const { scene: theme, displayFont: family } = latest.current;
     const url = entity.imageUrl;
-    const portrait = url ? (loadedPortraits.current.get(url) ?? null) : null;
+    const portrait = url ? portraits.loaded(url) : null;
     const font = artFont(theme, family);
     const look = {
       name: entity.name,
@@ -206,18 +213,16 @@ export function NodeSprites(props: NodeSpritesProps) {
     };
   });
 
-  const requestPortrait = useRef((url: string) => {
-    if (portraits.current.has(url)) return;
-    const loading = loadPortrait(url);
-    portraits.current.set(url, loading);
-    void loading.then((image) => {
-      loadedPortraits.current.set(url, image);
-      if (!image) return;
-      for (const node of owned.current.values()) {
-        if (node.entity.imageUrl === url) draw.current(node);
-      }
-    });
+  // Redraws the nodes showing a portrait once it loads.
+  const redrawPortrait = useRef((url: string) => {
+    for (const node of owned.current.values()) {
+      if (node.entity.imageUrl === url) draw.current(node);
+    }
   });
+  useEffect(
+    () => portraits.listen((url) => redrawPortrait.current(url)),
+    [portraits],
+  );
 
   // Adds sprites for entities entering the visible set and disposes those leaving it.
   useEffect(() => {
@@ -242,7 +247,9 @@ export function NodeSprites(props: NodeSpritesProps) {
             entity.imageCrop?.x !== node.entity.imageCrop?.x ||
             entity.imageCrop?.y !== node.entity.imageCrop?.y;
           node.entity = entity;
-          if (entity.imageUrl) requestPortrait.current(entity.imageUrl);
+          if (entity.imageUrl) {
+            portraits.request(entity.imageUrl, model.degree.get(id) ?? 0);
+          }
           if (artChanged) draw.current(node);
         }
         node.base = nodeBaseSize(model.degree.get(id) ?? 0);
@@ -288,13 +295,15 @@ export function NodeSprites(props: NodeSpritesProps) {
           font: latest.current.displayFont,
         },
       };
-      if (entity.imageUrl) requestPortrait.current(entity.imageUrl);
+      if (entity.imageUrl) {
+        portraits.request(entity.imageUrl, model.degree.get(id) ?? 0);
+      }
       owned.current.set(id, node);
       runtime.nodes.set(id, node);
     }
     // A new focus frame is needed when entities or their homes change.
     focusFrame.current = null;
-  }, [model, home, visibleIds, runtime]);
+  }, [model, home, visibleIds, runtime, portraits]);
 
   // Redraws every node when the theme or the display font changes.
   useEffect(() => {

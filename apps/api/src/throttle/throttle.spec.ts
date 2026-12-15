@@ -283,4 +283,91 @@ describe("Rate limiting (integration)", () => {
       expect(real.status).toBe(200);
     }
   });
+
+  describe("server-side callers on loopback", () => {
+    let worldPath: string;
+
+    beforeAll(async () => {
+      const world = await prisma.project.create({
+        data: {
+          name: "Open World",
+          slug: "open-limit-world",
+          ownerId: userId,
+          visibility: "PUBLIC",
+        },
+      });
+      worldPath = `/v1/worlds/${world.slug}`;
+    });
+
+    function burstWith(
+      count: number,
+      headers: Record<string, string>,
+      path = "/v1/health",
+    ) {
+      return Promise.all(
+        Array.from({ length: count }, () =>
+          request(app.getHttpServer()).get(path).set(headers),
+        ),
+      ).then((responses) => responses.map((res) => res.status));
+    }
+
+    it("refuses a visitor whose forwarded reads of one wiki page pass their own limit, and serves another visitor", async () => {
+      // The test client connects from loopback, as the web app's server does.
+      const hammering = await burstWith(
+        40,
+        { "X-Forwarded-For": "198.51.100.10" },
+        worldPath,
+      );
+      const other = await request(app.getHttpServer())
+        .get(worldPath)
+        .set("X-Forwarded-For", "198.51.100.11");
+
+      // 10 a second; a window boundary during the burst can allow 10 more.
+      expect(hammering.filter((s) => s === 200).length).toBeLessThanOrEqual(20);
+      expect(hammering.filter((s) => s !== 200 && s !== 429)).toEqual([]);
+      expect(other.status).toBe(200);
+    });
+
+    it("limits the web server's own address when it forwards no visitor", async () => {
+      const statuses = await burstWith(40, {});
+
+      expect(statuses.filter((s) => s === 200).length).toBeLessThanOrEqual(20);
+    });
+  });
+});
+
+describe("Rate limiting behind an untrusted peer (integration)", () => {
+  let app: INestApplication;
+  const throttleSetting = process.env.THROTTLE_DISABLED;
+  const trustSetting = process.env.TRUST_PROXY;
+
+  beforeAll(async () => {
+    // Only a documentation address is trusted, so the test client's
+    // loopback connection is an ordinary client.
+    process.env.TRUST_PROXY = "192.0.2.1";
+    ({ app } = await createTestApp());
+    process.env.THROTTLE_DISABLED = "false";
+  });
+
+  afterAll(async () => {
+    process.env.THROTTLE_DISABLED = throttleSetting;
+    process.env.TRUST_PROXY = trustSetting;
+    await app.close();
+  });
+
+  it("ignores the visitor address an untrusted peer forwards", async () => {
+    // Were the addresses believed, each request would have its own bucket.
+    const statuses = await Promise.all(
+      Array.from({ length: 40 }, (_, i) =>
+        request(app.getHttpServer())
+          .get("/v1/health")
+          .set("X-Forwarded-For", `198.51.100.${100 + i}`)
+          .then((res) => res.status),
+      ),
+    );
+
+    // 10 a second from the one peer; a window boundary can allow 10 more.
+    expect(statuses.filter((s) => s === 200).length).toBeLessThanOrEqual(20);
+    expect(statuses.filter((s) => s !== 200 && s !== 429)).toEqual([]);
+  });
 });

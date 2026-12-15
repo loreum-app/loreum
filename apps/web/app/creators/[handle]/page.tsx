@@ -11,10 +11,12 @@ import { wikiGet } from "@/lib/wiki-api";
 import { PageHeader } from "@/components/page-header";
 import { ProfileAvatar } from "@/components/world-byline";
 
-/** Profiles render on first visit and are then served from cache, like the wiki. */
-export function generateStaticParams() {
-  return [];
-}
+/**
+ * Rendered for each request, because the wiki's API reads are made for the
+ * visitor and count against their own rate limit (see wikiGet). The data
+ * itself is cached and shared between visitors.
+ */
+export const dynamic = "force-dynamic";
 
 type Params = { params: Promise<{ handle: string }> };
 

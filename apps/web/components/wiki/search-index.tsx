@@ -1,6 +1,6 @@
 "use client";
 
-import { plotlinePath, scenePath, workPath } from "@/lib/wiki-api";
+import { plotlinePath, scenePath, workPath } from "@/lib/wiki-paths";
 import { createContext, useCallback, useContext, useRef } from "react";
 import type { WikiSearchEntry } from "@loreum/types";
 

@@ -10,11 +10,6 @@ import { EntityThumb } from "@/components/wiki/entity-image";
 import { WikiPageHeader, WikiSection } from "@/components/wiki/parts";
 import { decodeRouteParams } from "@/lib/route-params";
 
-/** Rendered on first visit and then served from cache (see WIKI_REVALIDATE_SECONDS). */
-export function generateStaticParams() {
-  return [];
-}
-
 type Props = { params: Promise<{ slug: string; plotlineSlug: string }> };
 
 async function load(slug: string, plotlineSlug: string) {

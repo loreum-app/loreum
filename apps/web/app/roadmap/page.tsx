@@ -381,7 +381,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Free and Pro plans",
         description:
-          "Pro at $3 a month: unlimited projects, 10 GB of image storage, and 30 days of history. Storage add-ons in 10 GB blocks.",
+          "Pro at $8 a month or $80 a year: unlimited projects, 10 GB of image storage, and 30 days of history. More storage at $2 a month per 10 GB.",
         status: "planned",
       },
       {
@@ -410,7 +410,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Team plan",
         description:
-          "$6 per seat a month, with 25 GB of image storage per seat and 60 days of history",
+          "$12 per seat a month or $120 per seat a year, with 25 GB of image storage per seat and 60 days of history",
         status: "planned",
       },
       {

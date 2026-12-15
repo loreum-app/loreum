@@ -5,6 +5,12 @@ import { API_URL } from "@/lib/api";
 import { headingId, RichText } from "./rich-text";
 import { SearchIndexProvider } from "./search-index";
 
+// Rendered for a visitor's request, with Next's data cache passed through.
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
+vi.mock("next/cache", () => ({
+  unstable_cache: (read: () => Promise<unknown>) => read,
+}));
+
 const target = (overrides: Partial<ReferenceTarget>): ReferenceTarget => ({
   model: "Entity",
   id: "e1",
@@ -88,6 +94,76 @@ describe("RichText", () => {
       "title",
       'Nothing in this world is named "Nobody" yet.',
     );
+  });
+
+  it("links every reference of an article with 200 long non-Latin names", async () => {
+    // 60 Cyrillic letters each: about 360 characters once percent-encoded,
+    // 200 of them far past what one request line can carry.
+    const names = Array.from(
+      { length: 200 },
+      (_, i) => `${"Звёздный разрушитель ".repeat(3).trim()} ${i}`,
+    );
+    const lookups: string[][] = [];
+    const fetchMock = vi.fn(async (url: string) => {
+      const targets = new URL(url).searchParams.getAll("target");
+      lookups.push(targets);
+      return Response.json(
+        Object.fromEntries(
+          targets.map((name) => [
+            name,
+            {
+              status: "resolved",
+              target: target({ name, slug: `ship-${name.split(" ").pop()}` }),
+            },
+          ]),
+        ),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await renderRichText(names.map((name) => `[[${name}]]`).join(" "));
+
+    expect(
+      screen.getAllByRole("link").map((link) => link.getAttribute("href")),
+    ).toEqual(names.map((_, i) => `/worlds/star-wars/entities/ship-${i}`));
+    expect(lookups.flat().sort()).toEqual([...names].sort());
+    for (const [url] of fetchMock.mock.calls) {
+      expect(url.slice(API_URL.length).length).toBeLessThanOrEqual(12_000);
+    }
+  });
+
+  it("resolves 450 short references in lookups of at most 200 targets, asking for each once", async () => {
+    const names = Array.from({ length: 450 }, (_, i) => `Ship ${i}`);
+    const lookups: string[][] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const targets = new URL(url).searchParams.getAll("target");
+        lookups.push(targets);
+        return Response.json(
+          Object.fromEntries(
+            targets.map((name) => [
+              name,
+              {
+                status: "resolved",
+                target: target({
+                  name,
+                  slug: name.toLowerCase().replace(" ", "-"),
+                }),
+              },
+            ]),
+          ),
+        );
+      }),
+    );
+
+    await renderRichText(names.map((name) => `[[${name}]]`).join(" "));
+
+    expect(lookups.map((targets) => targets.length)).toEqual([200, 200, 50]);
+    expect(lookups.flat()).toEqual(names);
+    expect(
+      screen.getAllByRole("link").map((link) => link.getAttribute("href")),
+    ).toEqual(names.map((_, i) => `/worlds/star-wars/entities/ship-${i}`));
   });
 
   it("skips the resolve call when the text has no references", async () => {

@@ -20,7 +20,7 @@ import {
 } from "@/components/references/reference-markdown";
 import { imageSrc } from "@/lib/images";
 import { cn } from "@/lib/utils";
-import { wikiGet, worldPath } from "@/lib/wiki-api";
+import { MAX_API_PATH_LENGTH, wikiGet, worldPath } from "@/lib/wiki-api";
 import {
   REF_HREF,
   remarkReferences,
@@ -72,21 +72,44 @@ export function wikiHrefForTarget(
   }
 }
 
-/** What the world's written [[...]] targets refer to, cached like the page. */
+/** The most targets the API resolves in one request. */
+const MAX_TARGETS_PER_LOOKUP = 200;
+
+/**
+ * What the world's written [[...]] targets refer to, cached like the page.
+ * The targets are sent in as many requests as needed to keep each within
+ * the API's limits on targets and path length. A target too long to send
+ * on its own, longer than any name, stays unresolved.
+ */
 async function resolveTargets(
   worldSlug: string,
   targets: string[],
 ): Promise<ReferenceResolutions> {
-  const unique = [...new Set(targets)];
-  if (unique.length === 0) return {};
-  const query = unique
-    .map((target) => `target=${encodeURIComponent(target)}`)
-    .join("&");
-  return (
-    (await wikiGet<ReferenceResolutions>(
-      `/worlds/${worldSlug}/references/resolve?${query}`,
-    )) ?? {}
+  const prefix = `/worlds/${worldSlug}/references/resolve?`;
+  const batches: string[][] = [];
+  let batch: string[] = [];
+  let length = prefix.length;
+  for (const target of new Set(targets)) {
+    const param = `target=${encodeURIComponent(target)}`;
+    if (prefix.length + param.length > MAX_API_PATH_LENGTH) continue;
+    if (
+      batch.length === MAX_TARGETS_PER_LOOKUP ||
+      (batch.length > 0 && length + 1 + param.length > MAX_API_PATH_LENGTH)
+    ) {
+      batches.push(batch);
+      batch = [];
+      length = prefix.length;
+    }
+    length += (batch.length > 0 ? 1 : 0) + param.length;
+    batch.push(param);
+  }
+  if (batch.length > 0) batches.push(batch);
+  const answers = await Promise.all(
+    batches.map((params) =>
+      wikiGet<ReferenceResolutions>(`${prefix}${params.join("&")}`),
+    ),
   );
+  return Object.assign({}, ...answers.map((answer) => answer ?? {}));
 }
 
 /**

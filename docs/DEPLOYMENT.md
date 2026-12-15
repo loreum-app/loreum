@@ -128,12 +128,21 @@ NEXT_PUBLIC_API_URL=
 NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=
 # Optional; must equal the API's WIKI_REVALIDATE_SECRET
 WIKI_REVALIDATE_SECRET=
+# Optional. The API's address on this machine, used by server-side
+# rendering; NEXT_PUBLIC_API_URL when unset. Production: the API's port.
+API_INTERNAL_URL=http://127.0.0.1:3021/v1
 ```
 
+The web app reads `API_INTERNAL_URL` when it starts (`next start` loads
+`.env`); it is not built into the bundle, so changing it needs a restart,
+not a rebuild. `NEXT_PUBLIC_API_URL` is built
+in, so changing it needs a rebuild.
+
 Without `WIKI_REVALIDATE_SECRET`, public wiki pages show a change up to a
-minute after it is saved. With it set in both apps, the next visit after a
-change shows it. A failed refresh request is logged as a warning by the API
-and the page refreshes on the one-minute schedule instead.
+minute after it is saved, and never more than two minutes after. With it set
+in both apps, the next visit after a change shows it. A failed refresh
+request is logged as a warning by the API and the page refreshes on that
+schedule instead. Creator profiles always refresh on that schedule.
 
 ## Build & Deploy
 
@@ -157,6 +166,13 @@ pnpm --filter api db:backfill-name-slugs --apply
 pnpm --filter api start
 pnpm --filter web start
 ```
+
+`pnpm --filter web start` (or `npm run start` in `apps/web`) listens on
+`127.0.0.1:3020` only. The web app trusts `CF-Connecting-IP` to name the
+visitor, so nothing but the tunnel or a reverse proxy on the same host may
+reach it; point the tunnel at `http://localhost:3020` or
+`http://127.0.0.1:3020`. Don't start it with a bare `next start`, which
+listens on every interface.
 
 ### Backfills
 
@@ -183,6 +199,35 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
+
+- **0.11.1:** No migrations and no maintenance window. Wiki pages are now
+  rendered for each request from cached API data, so the first page views
+  after the restart are slower while the cache fills. While the API is
+  down, wiki pages keep showing cached data for up to two minutes and then
+  show the error page; before, they kept serving the last rendered page.
+  The web app must start listening on loopback in the same restart that
+  starts its new code, which trusts `CF-Connecting-IP`, so the PM2 process
+  is replaced rather than restarted.
+  1. In `apps/web/.env`, set `API_INTERNAL_URL` to the API's own address,
+     `http://127.0.0.1:<API_PORT>/v1` (production: `http://127.0.0.1:3021/v1`).
+  2. Build both apps as usual while the old release runs.
+  3. Restart the API: `PM2_HOME=/opt/pm2 pm2 restart loreum-api`.
+  4. Replace the web process, which ran `bash -c "npx next start -p 3020"`
+     on every interface, with one that runs the package's start script:
+
+     ```sh
+     export PM2_HOME=/opt/pm2
+     pm2 delete loreum-web
+     pm2 start bash --name loreum-web --cwd /opt/loreum/apps/web -- -c "npm run start"
+     pm2 save
+     ```
+
+  5. Check that `ss -ltn | grep 3020` shows `127.0.0.1:3020` and no
+     `*:3020`, and that https://loreum.app loads through the tunnel (it
+     targets `http://localhost:3020`). Open a few wiki pages, then confirm
+     the web log (`pm2 logs loreum-web`) has no "Public wiki API returned
+     429" and the API's failed-request log shows no `ip=` of the server's
+     own public address.
 
 - **0.11.0:** Needs a maintenance window. The two join-table
   migrations add a column, fill it, make it NOT NULL, and change foreign
@@ -795,6 +840,31 @@ rebuilds the set from the database, which picks up changes the set missed,
 such as writes made while Redis was down. Deleting a project removes its
 credentials from the set at once. The set only
 chooses the bucket; the route's auth check still verifies every token.
+
+**Requests from the web app's server.** The web app renders wiki pages on
+the server for each request and reaches the API at `API_INTERNAL_URL` over
+loopback, so those requests do not leave through the public hostname and
+come back through Cloudflare as the server's public IP. Every read is made
+for the visitor whose request is being rendered: the web app forwards the
+visitor's address in `X-Forwarded-For`, which the API believes from a
+loopback peer (`TRUST_PROXY` includes `loopback`), so the read counts
+against the visitor's own limit. The address is the request's
+`CF-Connecting-IP`, which Cloudflare sets; the web app never passes on a
+client's own forwarding headers. A request with no valid `CF-Connecting-IP`
+names no visitor and counts against the server's loopback address. That
+header can be trusted only while the web app is reachable through the
+tunnel alone, so bind it to `127.0.0.1`.
+
+Answers about content that exists are cached by path and shared by every
+visitor for a minute, or until the world changes, so only the visitor who
+finds an answer missing or stale causes an API read. Not-found and failed
+answers, answers reached through a former or other slug, and addresses a
+visitor composes, such as an entity list filter for a type the world
+doesn't have, are read for that visitor and never stored, so the cache
+holds at most one entry per page of real content. Addresses longer than
+the API's server accepts are answered as not found without a read. An answer is never shown more than two minutes after it was
+read, even if the cache still holds it. The web app reads nothing outside a
+visitor's request.
 
 **Metrics.** Set `METRICS_TOKEN` to turn on `GET /v1/metrics`, which
 Prometheus can scrape with `authorization: { credentials: <token> }`.
