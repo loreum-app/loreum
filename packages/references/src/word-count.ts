@@ -28,9 +28,12 @@ export function countWords(markdown: string | null | undefined): number {
     .join("");
   const prose = visible
     // Keep a link's text and an image's alt text, drop the destination.
-    .replace(/\]\([^)\s]*(?:\s+"[^"]*")?\)/g, "]")
+    // Destinations stop at "]" and tags at "<" so that each match attempt
+    // ends at the next one; without that, text full of "](" or "<" took
+    // time quadratic in its length on every scene save.
+    .replace(/\]\([^)\s\]]*(?:\s+"[^"]*")?\)/g, "]")
     // Bare URLs and HTML tags are markup, not prose.
-    .replace(/<[^>\n]+>/g, " ")
+    .replace(/<[^<>\n]+>/g, " ")
     .replace(/\bhttps?:\/\/\S+/g, " ")
     .replace(SPACELESS_SCRIPT, " $& ");
   return prose.match(WORD)?.length ?? 0;

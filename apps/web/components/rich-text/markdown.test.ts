@@ -141,6 +141,12 @@ describe("saving after an edit", () => {
 });
 
 describe("writing new content", () => {
+  it("writes bold text with a long run of inner spaces quickly", () => {
+    const start = performance.now();
+    write([paragraph(text(`a${" ".repeat(50_000)}b `, "bold"), text("c"))]);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
   it("writes each kind of block and mark as Markdown", () => {
     expect(
       write([

@@ -8,6 +8,11 @@ export function extractBearerToken(
 ): string | null {
   const value = Array.isArray(header) ? header[0] : header;
   if (!value) return null;
-  const match = /^\s*bearer\s+(.+?)\s*$/i.exec(value);
-  return match?.[1] ?? null;
+  // Trimmed first: /(.+?)\s*$/ was quadratic in a run of inner whitespace,
+  // and this runs on every unauthenticated request that sends the header.
+  const credential = value.trim();
+  const scheme = /^bearer\s+/i.exec(credential);
+  return scheme && scheme[0].length < credential.length
+    ? credential.slice(scheme[0].length)
+    : null;
 }

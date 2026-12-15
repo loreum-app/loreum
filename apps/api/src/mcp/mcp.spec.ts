@@ -1016,6 +1016,41 @@ describe("MCP endpoint (integration)", () => {
       expect(pages.join("")).toBe(whole);
     });
 
+    it("appends to a manuscript with a long run of inner spaces quickly", async () => {
+      const work = await rw.run<{ slug: string }>("create_work", {
+        title: "Wide Margins",
+      });
+      const chapter = await rw.run<{ id: string }>("create_chapter", {
+        workSlug: work.data.slug,
+        title: "Gap",
+      });
+      const scene = await rw.run<{ id: string }>("create_scene", {
+        chapterId: chapter.data.id,
+        title: "Pause",
+      });
+      const stored = `Before${" ".repeat(90_000)}after.  \n`;
+      await rw.run("write_scene_manuscript", {
+        sceneId: scene.data.id,
+        content: stored,
+      });
+
+      const start = performance.now();
+      const appended = await rw.run("write_scene_manuscript", {
+        sceneId: scene.data.id,
+        content: "\n  More.",
+        mode: "append",
+      });
+      const elapsed = performance.now() - start;
+
+      expect(appended.ok, appended.text).toBe(true);
+      expect(elapsed).toBeLessThan(2000);
+      const saved = await prisma.scene.findUniqueOrThrow({
+        where: { id: scene.data.id },
+        select: { content: true },
+      });
+      expect(saved.content).toBe(`Before${" ".repeat(90_000)}after.\n\nMore.`);
+    }, 60_000);
+
     it("reorders chapters and moves scenes through MCP", async () => {
       const work = await rw.run<{ slug: string }>("create_work", {
         title: "Order Book",

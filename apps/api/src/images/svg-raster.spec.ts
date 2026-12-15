@@ -526,4 +526,31 @@ describe("rasterizeSvg", () => {
       "This SVG could not be read. It needs a width and height, or a viewBox.",
     );
   });
+
+  it.each([
+    ["letters", "a".repeat(100_000)],
+    ["unclosed functions", "a(".repeat(50_000)],
+  ])(
+    "checks a transform of many %s quickly",
+    async (_label, transform) => {
+      const start = performance.now();
+      await rasterizeSvg(
+        svg(`<g transform="${transform}"><rect width="8" height="8"/></g>`),
+      ).catch(() => undefined);
+      expect(performance.now() - start).toBeLessThan(2000);
+    },
+    60_000,
+  );
+
+  it("refuses a blur under a transform list whose scale it reads past a skew", async () => {
+    await expect(
+      rasterizeSvg(
+        svg(
+          '<filter id="f"><feGaussianBlur stdDeviation="1"/></filter><g transform="skewX(10),scale(3)"><rect width="1" height="1" filter="url(#f)"/></g>',
+        ),
+      ),
+    ).rejects.toThrow(
+      "This SVG blurs content that it also enlarges, which uploads do not support.",
+    );
+  });
 });

@@ -1560,7 +1560,7 @@ export class StoryboardService {
       });
       const content =
         write.mode === "append" && stored.content
-          ? `${stored.content.replace(/\s+$/, "")}\n\n${write.content.replace(/^\s+/, "")}`
+          ? `${stored.content.trimEnd()}\n\n${write.content.trimStart()}`
           : write.content;
       await tx.scene.update({
         where: { id },

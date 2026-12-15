@@ -38,4 +38,24 @@ describe("countWords", () => {
     assert.equal(countWords("潮が満ちる"), 5);
     assert.equal(countWords("Mara said 你好."), 4);
   });
+
+  it("does not count a link title, an image's destination, or an HTML tag", () => {
+    assert.equal(countWords('A [map](/map.png "Old chart") here.'), 3);
+    assert.equal(countWords("![Saltmere harbour](/img/harbour.png)"), 2);
+    assert.equal(countWords("She <em>ran</em> home."), 3);
+    assert.equal(countWords("if 3 <4 and 5> 2"), 3);
+  });
+
+  // The API counts the words on every scene save.
+  for (const [label, text] of [
+    ["link openings", "](".repeat(50_000)],
+    ["tag openings", "<".repeat(100_000)],
+    ["titled link openings", '](a "'.repeat(30_000)],
+  ] as const) {
+    it(`finishes quickly on text of many ${label}`, () => {
+      const start = performance.now();
+      countWords(text);
+      assert.ok(performance.now() - start < 200);
+    });
+  }
 });

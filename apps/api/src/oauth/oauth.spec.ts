@@ -14,6 +14,7 @@ import { TestMcpClient } from "../test/mcp-client";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "../projects/projects.service";
 import { isCimdClientId, isPrivateAddress } from "./cimd.service";
+import { OAuthService } from "./oauth.service";
 
 const ISSUER = "http://localhost:3021";
 const CALLBACK = "https://claude.ai/api/mcp/auth_callback";
@@ -348,6 +349,26 @@ describe("MCP OAuth authorization server (integration)", () => {
       expect(new URL(res.headers.location!).searchParams.get("error")).toBe(
         "invalid_target",
       );
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+
+  describe("resource parameter", () => {
+    it("names the project of an MCP URL with trailing slashes", () => {
+      const oauth = module.get(OAuthService);
+      expect(
+        oauth.projectSlugFromResource(`${ISSUER}/v1/mcp/${projectSlug}//`),
+      ).toBe(projectSlug);
+    });
+
+    // The parameter comes from unauthenticated authorize and token requests.
+    it("refuses a resource of many inner slashes quickly", () => {
+      const oauth = module.get(OAuthService);
+      const resource = `${ISSUER}/v1/mcp/${"/".repeat(100_000)}x`;
+      const start = performance.now();
+      expect(oauth.projectSlugFromResource(resource)).toBeNull();
+      expect(performance.now() - start).toBeLessThan(200);
     });
   });
 
