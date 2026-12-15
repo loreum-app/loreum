@@ -139,6 +139,27 @@ describe("VerifyEmailPage", () => {
     expect(apiCalls.filter(([method]) => method !== "GET")).toEqual([]);
   });
 
+  it("heads the address form with changing the address, and the code form with the code", async () => {
+    render(<VerifyEmailPage />);
+    await screen.findByText("frodo@shire.example");
+
+    fireEvent.click(screen.getByRole("button", { name: "Change address" }));
+
+    expect(
+      screen.getByRole("heading", { name: "Change your email address" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("We'll send a new code to the address you enter."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("frodo@shire.example")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(
+      screen.getByRole("heading", { name: "Check your email for a code" }),
+    ).toBeInTheDocument();
+  });
+
   it("sends a verified account to its worlds", async () => {
     user = { emailVerified: true };
 

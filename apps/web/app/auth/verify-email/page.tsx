@@ -122,9 +122,13 @@ export default function VerifyEmailPage() {
   return (
     <AuthShell
       eyebrow="Verify your email"
-      title="Check your email for a code"
+      title={
+        changing ? "Change your email address" : "Check your email for a code"
+      }
       description={
-        status ? (
+        changing ? (
+          "We'll send a new code to the address you enter."
+        ) : status ? (
           <>
             We sent a 6-digit code to <strong>{status.email}</strong>. Enter it
             to start using Loreum.
