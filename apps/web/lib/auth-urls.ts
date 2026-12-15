@@ -15,8 +15,3 @@ export function signInUrl(
       : null;
   return `${API_URL}/auth/${provider}${safe ? `?return_to=${encodeURIComponent(safe)}` : ""}`;
 }
-
-/** Starts linking a `provider` account to the signed-in user. */
-export function linkUrl(provider: OAuthProvider): string {
-  return `${API_URL}/auth/${provider}/link`;
-}

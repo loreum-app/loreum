@@ -15,10 +15,11 @@ async function main() {
   // ============================================================================
 
   const user = await prisma.user.upsert({
-    where: { email: "demo@loreum.app" },
+    where: { username: "demo" },
     update: {},
     create: {
       email: "demo@loreum.app",
+      emailVerified: true,
       name: "Demo User",
       username: "demo",
       profile: { create: {} },

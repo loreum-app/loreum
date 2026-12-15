@@ -70,7 +70,13 @@ export class OperatorRecipients {
 
   private async optedInAdmins(): Promise<string[]> {
     const admins = await this.prisma.user.findMany({
-      where: { operatorAlertsEnabled: true, roles: { has: "ADMIN" } },
+      // An admin's sign-in address counts only once it is verified; an
+      // admin who has not verified can't change the setting anyway.
+      where: {
+        operatorAlertsEnabled: true,
+        roles: { has: "ADMIN" },
+        emailVerified: true,
+      },
       select: { email: true, operatorAlertEmail: true },
       orderBy: { createdAt: "asc" },
     });

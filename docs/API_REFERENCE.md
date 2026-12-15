@@ -150,34 +150,44 @@ Sign-in providers this server has configured, in display order.
 
 Starts a sign-in with `google`, `discord`, or `linkedin` (404 when that provider is not configured). Optional `?return_to=/path` is where the browser goes after signing in.
 
-#### `GET /auth/:provider/link` - Built
-
-Starts linking a provider account to the signed-in user (cookie auth).
-
 #### `GET /auth/:provider/callback` - Built
 
 The provider's redirect back to the API. The state must match the signed `oauth_state_<provider>` cookie set when the flow started, and the flow must have started at most 10 minutes earlier.
 
-- **Sign-in:** a linked provider account signs in its user with a new session. An unlinked one never joins an existing account; it creates a new account when the provider verified its email and no account holds that address. Only a Google-verified address counts as proven: when an account created through another provider holds the address without proof, a Google sign-in that verified it gets a new account with the address, and the other account is moved to a placeholder address and keeps signing in with its own provider. Sets `auth_token` and `csrf_token` and redirects to `return_to` or `/projects`. A refusal redirects to `/auth/signin?error=<code>&provider=<provider>`, where the code is `email_missing`, `email_unverified`, `email_in_use` (an account already holds the address; sign in to it and link this provider), `method_removed` (the user removed this provider account; only linking it while signed in brings it back), or `oauth_failed`.
-- **Link:** redirects to `/account?linked=<provider>`, or to `/account?link_error=<code>&provider=<provider>` with `identity_taken`, `provider_already_linked`, `session_changed`, or `oauth_failed`.
+Each provider account is its own Loreum account; nothing is linked or joined by email. A provider account seen before signs in its account with a new session. A new one creates an account and signs in to it. When other accounts already give the same address, the API creates nothing: it sets the `pending_signup` cookie (HttpOnly, SameSite=Strict, 10 minutes) and redirects to `/auth/confirm-signup`. Signing in sets `auth_token` and `csrf_token` and redirects to `return_to` or `/projects`. A refusal redirects to `/auth/signin?error=<code>&provider=<provider>`, where the code is `email_missing` or `oauth_failed`.
 
-#### `GET /auth/sign-in-methods` - Built
+A new account's address is verified when Google verified it. Any other new account is emailed a 6-digit code and must enter it (see the email verification routes below).
 
-The provider accounts the user can sign in with.
+#### `GET /auth/pending-signup` - Built
 
-**Response:** `[{ "id": string, "provider": "google" | "discord" | "linkedin", "linkedAt": ISO date }]`
+The sign-in waiting in the `pending_signup` cookie. 404 with `error: "signup_expired"` when there is none, it is older than 10 minutes, or it was confirmed or cancelled.
 
-#### `DELETE /auth/sign-in-methods/:id` - Built
+**Response:** `{ "provider": "google", "email": string, "existingProviders": ["discord"] }`, where `existingProviders` are the providers of the accounts that give the address.
 
-Removes a sign-in method and signs out the user's other sessions. The provider account then no longer signs in; only linking it while signed in brings it back. API keys and AI connections are not revoked. 409 unless another linked method remains whose provider is configured; 404 when it is not theirs.
+#### `POST /auth/pending-signup` - Built
 
-**Response:** `{ "signedOutSessions": number }`
+Creates the account, signs in to it, and clears the cookie. Works once; 404 as above, and 409 when the provider account already has an account.
+
+**Response:** `{ "redirectTo": "/projects" }`
+
+#### `DELETE /auth/pending-signup` - Built
+
+Cancels the sign-in and clears the cookie; nothing is created.
+
+**Response:** 204 No Content
+
+#### Email verification - Built
+
+Until an account verifies its address, every route answers it `403` with `error: "email_unverified"`, except `GET /auth/me`, these routes, and `POST /auth/logout`. Routes where signing in is optional treat it as signed out. API keys and MCP credentials of a world whose owner has not verified get `403`.
+
+- `GET /auth/email-verification`: `{ "email": string, "verified": boolean, "codeSentAt": ISO date | null }`.
+- `POST /auth/email-verification/code`: emails a new code to the account's address (204). `429` with `error: "code_rate_limited"` and `retryAfterSeconds` within a minute of the last code to that address or after 5 codes in an hour; `409` once verified.
+- `POST /auth/email-verification/verify` with `{ "code": "042917" }`: 204 when the code is right. `400` with `error: "code_wrong"`, or `"code_expired"` when the code is older than 15 minutes, was sent to another address, or had 5 wrong tries.
+- `PUT /auth/email-verification/email` with `{ "email": string }`: changes the address of an unverified account and emails a code to it (204); `409` once verified.
 
 #### `GET /auth/me` - Built
 
-Get current authenticated user.
-
-**Response:** User object with profile, preferences, accounts. `email` is null for an account that was moved off an address it never proved.
+The signed-in user: `id`, `email`, `emailVerified`, `signInProvider`, `username`, `displayName`, `avatarUrl`, and `roles`.
 
 #### `GET /auth/sessions` - Built
 

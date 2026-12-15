@@ -89,6 +89,12 @@ export class ApiKeysService {
    * Validate a raw API key string. Returns the key record with project info
    * if valid, or null if the token isn't an API key.
    */
+  /**
+   * The key behind a raw API key, with its project and whether the
+   * project's owner proved their address. Callers refuse a key whose owner
+   * has not (an owner can't create keys before verifying, so only an
+   * account whose address became unproven has one).
+   */
   async validate(rawKey: string) {
     if (!rawKey.startsWith(KEY_PREFIX)) {
       throw new UnauthorizedException("Invalid API key");
@@ -98,7 +104,13 @@ export class ApiKeysService {
       where: { keyHash: hashKey(rawKey) },
       include: {
         project: {
-          select: { id: true, slug: true, ownerId: true, visibility: true },
+          select: {
+            id: true,
+            slug: true,
+            ownerId: true,
+            visibility: true,
+            owner: { select: { emailVerified: true } },
+          },
         },
       },
     });

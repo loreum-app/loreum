@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
   Logger,
   UnauthorizedException,
@@ -155,6 +156,7 @@ export class McpCredentials {
         projectId: key.project.id,
         projectSlug: key.project.slug,
         ownerId: key.project.ownerId,
+        ownerEmailVerified: key.project.owner.emailVerified,
         projectVisibility: key.project.visibility,
         permissions: key.permissions,
         scopes: scopesForPermission(key.permissions),
@@ -194,6 +196,12 @@ export class McpAuthGuard implements CanActivate {
     }
 
     const { token, ctx } = result;
+    if (!ctx.ownerEmailVerified) {
+      // 403, not 401: a new token would not help until the owner verifies.
+      throw new ForbiddenException(
+        "The account that owns this world has not verified its email address",
+      );
+    }
     req.auth = {
       token,
       clientId: ctx.clientId,

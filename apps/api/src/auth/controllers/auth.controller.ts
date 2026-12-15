@@ -1,7 +1,10 @@
 import {
+  Body,
   Controller,
   Get,
+  NotFoundException,
   Post,
+  Put,
   Delete,
   Param,
   Req,
@@ -11,14 +14,15 @@ import {
   HttpStatus,
 } from "@nestjs/common";
 import { ApiTags, ApiOperation, ApiCookieAuth } from "@nestjs/swagger";
-import { Response } from "express";
+import * as crypto from "crypto";
+import { Request, Response } from "express";
 import { AuthService } from "../services/auth.service";
+import { EmailVerificationService } from "../services/email-verification.service";
 import { CookieService } from "../services/cookie.service";
 import { JwtAuthGuard } from "../guards/jwt-auth.guard";
 import {
   OAuthCallbackGuard,
   OAuthCallbackOutcome,
-  OAuthLinkGuard,
   OAuthSignInGuard,
   RETURN_TO_COOKIE,
 } from "../guards/oauth.guards";
@@ -27,32 +31,46 @@ import {
   postLoginRedirect,
 } from "../../common/utils/return-to";
 import { User } from "../decorators/user.decorator";
-import { AuthUser } from "../types/jwt.types";
-import { OAuthFlowRequest } from "../oauth/cookie-state-store";
+import { AllowUnverifiedEmail } from "../decorators/allow-unverified-email.decorator";
+import { AuthUser, OAuthUserData } from "../types/jwt.types";
 import { enabledOAuthProviders, OAuthProvider } from "../oauth/providers";
+import {
+  decodePendingSignup,
+  encodePendingSignup,
+  PENDING_SIGNUP_COOKIE,
+  PENDING_SIGNUP_TTL_MS,
+  PendingSignup,
+} from "../oauth/pending-signup";
+import {
+  ChangeEmailDto,
+  VerifyEmailCodeDto,
+} from "../dto/email-verification.dto";
 import type {
   AuthProvidersResponse,
-  RemoveSignInMethodResponse,
-  SignInMethod,
+  ConfirmSignupResponse,
+  EmailVerificationStatus,
+  PendingSignupResponse,
 } from "@loreum/types";
 import { AppConfig } from "../../config/app.config";
+import { SharedRedis } from "../../redis/shared-redis";
 
 @ApiTags("Auth")
 @Controller("auth")
 export class AuthController {
   constructor(
     private authService: AuthService,
+    private emailVerification: EmailVerificationService,
     private cookieService: CookieService,
     private config: AppConfig,
+    private redis: SharedRedis,
   ) {}
 
   // ---------------------------------------------------------------------------
   // Sign-in providers
   //
-  // Each provider has three routes: /auth/<provider> starts a sign-in,
-  // /auth/<provider>/link starts linking it to the signed-in user, and
-  // /auth/<provider>/callback finishes either. The callback is the single
-  // redirect URL registered with the provider.
+  // Each provider has two routes: /auth/<provider> starts a sign-in, and
+  // /auth/<provider>/callback, the redirect URL registered with the
+  // provider, finishes it.
   // ---------------------------------------------------------------------------
 
   @Get("providers")
@@ -68,18 +86,10 @@ export class AuthController {
     // Passport redirects to the provider
   }
 
-  @Get("google/link")
-  @UseGuards(JwtAuthGuard, OAuthLinkGuard("google"))
-  @ApiCookieAuth("auth_token")
-  @ApiOperation({ summary: "Link a Google account to the signed-in user" })
-  googleLink() {
-    // Passport redirects to the provider
-  }
-
   @Get("google/callback")
   @UseGuards(OAuthCallbackGuard("google"))
   @ApiOperation({ summary: "Google OAuth callback" })
-  googleCallback(@Req() req: OAuthFlowRequest, @Res() res: Response) {
+  googleCallback(@Req() req: Request, @Res() res: Response) {
     return this.finishOAuth("google", req, res);
   }
 
@@ -90,18 +100,10 @@ export class AuthController {
     // Passport redirects to the provider
   }
 
-  @Get("discord/link")
-  @UseGuards(JwtAuthGuard, OAuthLinkGuard("discord"))
-  @ApiCookieAuth("auth_token")
-  @ApiOperation({ summary: "Link a Discord account to the signed-in user" })
-  discordLink() {
-    // Passport redirects to the provider
-  }
-
   @Get("discord/callback")
   @UseGuards(OAuthCallbackGuard("discord"))
   @ApiOperation({ summary: "Discord OAuth callback" })
-  discordCallback(@Req() req: OAuthFlowRequest, @Res() res: Response) {
+  discordCallback(@Req() req: Request, @Res() res: Response) {
     return this.finishOAuth("discord", req, res);
   }
 
@@ -114,76 +116,61 @@ export class AuthController {
     // Passport redirects to the provider
   }
 
-  @Get("linkedin/link")
-  @UseGuards(JwtAuthGuard, OAuthLinkGuard("linkedin"))
-  @ApiCookieAuth("auth_token")
-  @ApiOperation({ summary: "Link a LinkedIn account to the signed-in user" })
-  linkedinLink() {
-    // Passport redirects to the provider
-  }
-
   @Get("linkedin/callback")
   @UseGuards(OAuthCallbackGuard("linkedin"))
   @ApiOperation({ summary: "LinkedIn OpenID Connect callback" })
-  linkedinCallback(@Req() req: OAuthFlowRequest, @Res() res: Response) {
+  linkedinCallback(@Req() req: Request, @Res() res: Response) {
     return this.finishOAuth("linkedin", req, res);
   }
 
   /**
-   * Signs the user in, or links the provider account, then sends the browser
-   * back to the web app. Refusals and failures go to the sign-in or account
-   * page with an `error` or `link_error` code the page explains.
+   * Signs the user in, then sends the browser back to the web app. A first
+   * sign-in whose address other accounts give goes to the confirmation page
+   * instead, with the provider account in a signed cookie (PendingSignup).
+   * Refusals and failures go to the sign-in page with an `error` code the
+   * page explains.
    */
   private async finishOAuth(
     provider: OAuthProvider,
-    req: OAuthFlowRequest,
+    req: Request,
     res: Response,
   ): Promise<void> {
     const outcome = req.user as OAuthCallbackOutcome;
     const returnTo: unknown = req.cookies?.[RETURN_TO_COOKIE];
     res.clearCookie(RETURN_TO_COOKIE, { ...this.config.cookies, maxAge: 0 });
-    const sessionUserId = await this.authService.userIdForSessionToken(
-      req.cookies?.["auth_token"],
-    );
 
-    // A cancelled or failed flow may never reach the state check that says
-    // whether it was a link, so a signed-in browser is sent to its account.
-    const intent = req.oauthIntent;
-    const linking = intent ? intent.kind === "link" : sessionUserId !== null;
-
-    if (linking) {
-      let error: string | null = null;
-      if (!outcome.ok || intent?.kind !== "link") {
-        error = "oauth_failed";
-      } else if (sessionUserId !== intent.userId) {
-        // Signed out, or signed in as someone else, while at the provider.
-        error = "session_changed";
-      } else {
-        const result = await this.authService.linkIdentity(
-          intent.userId,
-          outcome.profile,
-        );
-        if (result.kind === "refused") error = result.reason;
-      }
-      const query = error
-        ? new URLSearchParams({ link_error: error, provider })
-        : new URLSearchParams({ linked: provider });
-      res.redirect(`${this.config.webUrl}/account?${query}`);
-      return;
-    }
-
-    const result = outcome.ok
-      ? await this.authService.handleOAuthLogin(
-          outcome.profile,
-          req.ip,
-          req.headers["user-agent"],
-        )
-      : ({ kind: "refused", reason: "oauth_failed" } as const);
-
-    if (result.kind === "refused") {
-      const query = new URLSearchParams({ error: result.reason, provider });
+    const refuse = (reason: string) => {
+      const query = new URLSearchParams({ error: reason, provider });
       if (isSafeReturnTo(returnTo)) query.set("return_to", returnTo);
       res.redirect(`${this.config.webUrl}/auth/signin?${query}`);
+    };
+    if (!outcome.ok) return refuse("oauth_failed");
+    const { profile } = outcome;
+    const result = await this.authService.handleOAuthLogin(
+      profile,
+      req.ip,
+      req.headers["user-agent"],
+    );
+
+    if (result.kind === "refused") return refuse(result.reason);
+    if (result.kind === "confirm-signup") {
+      const signup: PendingSignup = {
+        nonce: crypto.randomBytes(32).toString("base64url"),
+        provider: profile.provider,
+        providerId: profile.providerId,
+        email: result.email,
+        emailVerified: profile.emailVerified,
+        name: profile.name ?? null,
+        avatarUrl: profile.avatarUrl ?? null,
+        returnTo: isSafeReturnTo(returnTo) ? returnTo : null,
+        issuedAt: Date.now(),
+      };
+      res.cookie(
+        PENDING_SIGNUP_COOKIE,
+        encodePendingSignup(signup, this.config.jwt.secret),
+        this.pendingSignupCookieOptions(PENDING_SIGNUP_TTL_MS),
+      );
+      res.redirect(`${this.config.webUrl}/auth/confirm-signup`);
       return;
     }
 
@@ -194,26 +181,173 @@ export class AuthController {
     res.redirect(postLoginRedirect(this.config.webUrl, returnTo));
   }
 
-  @Get("sign-in-methods")
-  @UseGuards(JwtAuthGuard)
-  @ApiCookieAuth("auth_token")
-  @ApiOperation({ summary: "Provider accounts the user can sign in with" })
-  signInMethods(@User() user: AuthUser): Promise<SignInMethod[]> {
-    return this.authService.listSignInMethods(user.id);
+  // ---------------------------------------------------------------------------
+  // Confirming a new account whose address other accounts give
+  //
+  // The pending signup cookie is the only proof that this browser finished
+  // the provider's sign-in, so it is HttpOnly and SameSite=Strict: another
+  // site can neither read it nor send it with a request it makes. It works
+  // for 10 minutes and once: confirming or cancelling records its nonce in
+  // Redis. While Redis is down the nonce is not recorded; a second
+  // confirmation still creates nothing, because the provider account then
+  // has an account (AuthService.confirmSignup).
+  // ---------------------------------------------------------------------------
+
+  @Get("pending-signup")
+  @ApiOperation({
+    summary: "The sign-in waiting for the user to confirm a new account",
+  })
+  async pendingSignup(@Req() req: Request): Promise<PendingSignupResponse> {
+    const signup = this.readPendingSignup(req);
+    if (!signup || (await this.nonceUsed(signup))) throw signupExpired();
+    return {
+      provider: signup.provider,
+      email: signup.email,
+      existingProviders: await this.authService.providersOfAccountsWithEmail(
+        signup.email,
+      ),
+    };
   }
 
-  @Delete("sign-in-methods/:id")
+  @Post("pending-signup")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Create the new account and sign in to it" })
+  async confirmPendingSignup(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<ConfirmSignupResponse> {
+    const signup = this.readPendingSignup(req);
+    res.clearCookie(PENDING_SIGNUP_COOKIE, this.pendingSignupCookieOptions(0));
+    if (!signup || !(await this.useNonce(signup))) throw signupExpired();
+    const profile: OAuthUserData = {
+      provider: signup.provider,
+      providerId: signup.providerId,
+      email: signup.email,
+      emailVerified: signup.emailVerified,
+      ...(signup.name !== null && { name: signup.name }),
+      ...(signup.avatarUrl !== null && { avatarUrl: signup.avatarUrl }),
+    };
+    const result = await this.authService.confirmSignup(
+      profile,
+      req.ip,
+      req.headers["user-agent"],
+    );
+    this.cookieService.setCookie(res, result.token);
+    this.cookieService.setCsrfCookie(res, result.user.sessionId);
+    return { redirectTo: signup.returnTo ?? "/projects" };
+  }
+
+  @Delete("pending-signup")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: "Cancel the pending sign-in; nothing is created" })
+  async cancelPendingSignup(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<void> {
+    const signup = this.readPendingSignup(req);
+    res.clearCookie(PENDING_SIGNUP_COOKIE, this.pendingSignupCookieOptions(0));
+    if (signup) await this.useNonce(signup);
+  }
+
+  private readPendingSignup(req: Request): PendingSignup | null {
+    return decodePendingSignup(
+      req.cookies?.[PENDING_SIGNUP_COOKIE],
+      this.config.jwt.secret,
+    );
+  }
+
+  private pendingSignupCookieOptions(maxAge: number) {
+    return { ...this.config.cookies, sameSite: "strict" as const, maxAge };
+  }
+
+  private nonceKey(signup: PendingSignup): string {
+    return `pending-signup:${signup.nonce}`;
+  }
+
+  private async nonceUsed(signup: PendingSignup): Promise<boolean> {
+    if (!this.redis.ready) return false;
+    try {
+      return (await this.redis.exists(this.nonceKey(signup))) === 1;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Records the nonce; false when it was already recorded. */
+  private async useNonce(signup: PendingSignup): Promise<boolean> {
+    if (!this.redis.ready) return true;
+    try {
+      const set = await this.redis.set(
+        this.nonceKey(signup),
+        "1",
+        "PX",
+        PENDING_SIGNUP_TTL_MS,
+        "NX",
+      );
+      return set === "OK";
+    } catch {
+      return true;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Email verification. An account that has not proved its address can use
+  // these routes, /auth/me, and /auth/logout, and nothing else
+  // (EmailVerifiedInterceptor).
+  // ---------------------------------------------------------------------------
+
+  @Get("email-verification")
   @UseGuards(JwtAuthGuard)
+  @AllowUnverifiedEmail()
   @ApiCookieAuth("auth_token")
+  @ApiOperation({ summary: "The account's address and whether it is verified" })
+  emailVerificationStatus(
+    @User() user: AuthUser,
+  ): Promise<EmailVerificationStatus> {
+    return this.emailVerification.status(user.id);
+  }
+
+  @Post("email-verification/code")
+  @UseGuards(JwtAuthGuard)
+  @AllowUnverifiedEmail()
+  @ApiCookieAuth("auth_token")
+  @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
     summary:
-      "Remove a sign-in method and sign out the user's other sessions; refused (409) for the last one",
+      "Email a new code to the account's address (429 while it must wait)",
   })
-  removeSignInMethod(
+  async sendEmailCode(@User() user: AuthUser): Promise<void> {
+    await this.emailVerification.sendCode(user.id);
+  }
+
+  @Post("email-verification/verify")
+  @UseGuards(JwtAuthGuard)
+  @AllowUnverifiedEmail()
+  @ApiCookieAuth("auth_token")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: "Verify the account's address with the emailed code",
+  })
+  async verifyEmailCode(
     @User() user: AuthUser,
-    @Param("id") id: string,
-  ): Promise<RemoveSignInMethodResponse> {
-    return this.authService.unlinkSignInMethod(user.id, id, user.sessionId);
+    @Body() body: VerifyEmailCodeDto,
+  ): Promise<void> {
+    await this.emailVerification.verify(user.id, body.code);
+  }
+
+  @Put("email-verification/email")
+  @UseGuards(JwtAuthGuard)
+  @AllowUnverifiedEmail()
+  @ApiCookieAuth("auth_token")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: "Change an unverified address and email a code to the new one",
+  })
+  async changeEmail(
+    @User() user: AuthUser,
+    @Body() body: ChangeEmailDto,
+  ): Promise<void> {
+    await this.emailVerification.changeEmail(user.id, body.email);
   }
 
   // ---------------------------------------------------------------------------
@@ -222,6 +356,7 @@ export class AuthController {
 
   @Get("me")
   @UseGuards(JwtAuthGuard)
+  @AllowUnverifiedEmail()
   @ApiCookieAuth("auth_token")
   @ApiOperation({ summary: "Get current authenticated user" })
   async me(@User() user: AuthUser) {
@@ -262,6 +397,7 @@ export class AuthController {
 
   @Post("logout")
   @UseGuards(JwtAuthGuard)
+  @AllowUnverifiedEmail()
   @ApiCookieAuth("auth_token")
   @ApiOperation({ summary: "Logout current session" })
   @HttpCode(HttpStatus.NO_CONTENT)
@@ -272,4 +408,12 @@ export class AuthController {
     await this.authService.invalidateSession(user.sessionId);
     this.cookieService.clearCookie(res);
   }
+}
+
+function signupExpired(): NotFoundException {
+  return new NotFoundException({
+    statusCode: 404,
+    error: "signup_expired",
+    message: "This sign-in has expired. Sign in again.",
+  });
 }

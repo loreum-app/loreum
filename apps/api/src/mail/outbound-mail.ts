@@ -6,9 +6,12 @@ import { MetricsService } from "../observability/metrics.service";
 
 /**
  * OPS_ALERT goes to the operator; PLAN_LIMIT_NOTICE tells an account owner
- * that their plan no longer covers all their worlds (PlanLimitsService).
+ * that their plan no longer covers all their worlds (PlanLimitsService);
+ * EMAIL_VERIFICATION_CODE carries the code an account enters to prove its
+ * address (EmailVerificationService).
  */
-export type OutboundEmailKind = "OPS_ALERT" | "PLAN_LIMIT_NOTICE";
+export type OutboundEmailKind =
+  "OPS_ALERT" | "PLAN_LIMIT_NOTICE" | "EMAIL_VERIFICATION_CODE";
 
 export interface OutgoingMessage {
   kind: OutboundEmailKind;

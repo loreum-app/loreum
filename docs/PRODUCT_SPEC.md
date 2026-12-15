@@ -31,8 +31,9 @@ Loreum is a worldbuilding and story planning platform for writers, game designer
 | Feature                                  | Status  | Tier |
 | ---------------------------------------- | ------- | ---- |
 | Google OAuth                             | Built   | Free |
-| Discord OAuth                            | Planned | Free |
-| LinkedIn OAuth                           | Planned | Free |
+| Discord OAuth                            | Built   | Free |
+| LinkedIn OAuth                           | Built   | Free |
+| Email verification by emailed code       | Built   | Free |
 | GitHub OAuth                             | Planned | Free |
 | User profiles (avatar, bio, public page) | Partial | Free |
 | Account settings (theme, notifications)  | Partial | Free |

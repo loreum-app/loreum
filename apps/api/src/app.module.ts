@@ -1,6 +1,6 @@
 import { Module } from "@nestjs/common";
 import { EventEmitterModule } from "@nestjs/event-emitter";
-import { APP_GUARD } from "@nestjs/core";
+import { APP_GUARD, APP_INTERCEPTOR } from "@nestjs/core";
 import { AppConfigModule } from "./config/config.module";
 import { PrismaModule } from "./prisma/prisma.module";
 import { AuthModule } from "./auth/auth.module";
@@ -35,6 +35,7 @@ import { ImagesModule } from "./images/images.module";
 import { GalaxyModule } from "./galaxy/galaxy.module";
 import { WikiRevalidationModule } from "./wiki-revalidation/wiki-revalidation.module";
 import { AppController } from "./app.controller";
+import { EmailVerifiedInterceptor } from "./auth/guards/email-verified.interceptor";
 
 @Module({
   imports: [
@@ -80,6 +81,9 @@ import { AppController } from "./app.controller";
     GalaxyModule,
   ],
   controllers: [AppController],
-  providers: [{ provide: APP_GUARD, useClass: AppThrottlerGuard }],
+  providers: [
+    { provide: APP_GUARD, useClass: AppThrottlerGuard },
+    { provide: APP_INTERCEPTOR, useClass: EmailVerifiedInterceptor },
+  ],
 })
 export class AppModule {}

@@ -14,6 +14,13 @@ export const PROVIDER_NAMES: Record<OAuthProvider, string> = {
   linkedin: "LinkedIn",
 };
 
+/** "Discord", "Discord or LinkedIn", "Discord, Google, or LinkedIn". */
+export function providerList(providers: OAuthProvider[]): string {
+  const names = providers.map((provider) => PROVIDER_NAMES[provider]);
+  if (names.length <= 2) return names.join(" or ");
+  return `${names.slice(0, -1).join(", ")}, or ${names.at(-1)}`;
+}
+
 /** A provider named in a URL the API redirected to, or null if unknown. */
 export function providerFromParam(value: string | null): OAuthProvider | null {
   return value && Object.hasOwn(PROVIDER_NAMES, value)
@@ -70,12 +77,10 @@ export function signInErrorMessage(
   switch (error) {
     case "email_missing":
       return `Your ${name} account has no email address. Add one in ${name} and try again, or continue another way.`;
-    case "email_unverified":
-      return `${name} hasn't verified your email address. Verify it in ${name} and try again, or continue another way. If you already have a Loreum account, sign in the way you did before and link ${name} from your account page.`;
-    case "method_removed":
-      return `This ${name} account was removed from its Loreum account. Sign in another way, then link it again from your account page.`;
-    case "email_in_use":
-      return `A Loreum account already uses this email address. Sign in the way you usually do, then link ${name} from your account page.`;
+    case "signup_cancelled":
+      return provider
+        ? `No new account was created. Continue with ${name} to use the account you already have.`
+        : "No new account was created. Sign in the way you did before to use the account you already have.";
     default:
       return `Signing in with ${name} didn't finish. Try again.`;
   }

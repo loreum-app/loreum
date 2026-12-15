@@ -71,7 +71,7 @@ GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GOOGLE_CALLBACK_URL=https://api.loreum.app/v1/auth/google/callback
 # Optional. Discord and LinkedIn sign-in, each on when its three variables
-# are set. See "Sign-in providers" below.
+# are set and USER_EMAIL_ENABLED is true. See "Sign-in providers" below.
 DISCORD_CLIENT_ID=
 DISCORD_CLIENT_SECRET=
 DISCORD_CALLBACK_URL=https://api.loreum.app/v1/auth/discord/callback
@@ -138,6 +138,10 @@ SMTP_PORT=465
 SMTP_USER=api_token
 SMTP_PASSWORD=
 MAIL_FROM=Loreum alerts <alerts@loreum.app>
+# Optional. "true" once SMTP delivers to any user's address, which Discord
+# and LinkedIn sign-in need for their verification codes. With it, the API
+# refuses to start in production without SMTP_HOST. Off by default.
+USER_EMAIL_ENABLED=true
 # Optional, and deprecated. Comma-separated addresses that receive operator
 # alerts while no admin has turned them on (see "Operator alerts" below).
 # Remove it once an admin has; a later release stops reading it.
@@ -181,13 +185,14 @@ schedule instead. Creator profiles always refresh on that schedule.
 ## Sign-in providers
 
 Google sign-in is required. Discord and LinkedIn are optional: each one is
-on when its client ID, client secret, and callback URL are all set, and the
-sign-in page shows its button only then. The API refuses to start when only
-some of a provider's three variables are set.
+on when its client ID, client secret, and callback URL are all set and
+`USER_EMAIL_ENABLED` is `true`, and the sign-in page shows its button only
+then. The API refuses to start when only some of a provider's three
+variables are set.
 
-Each provider sends the browser back to one callback URL on the API, for
-both signing in and linking. Register both URLs with the provider, and set
-the callback variable to the one for that environment:
+Each provider sends the browser back to one callback URL on the API.
+Register both URLs with the provider, and set the callback variable to the
+one for that environment:
 
 | Provider | Production                                         | Local development                                 |
 | -------- | -------------------------------------------------- | ------------------------------------------------- |
@@ -195,17 +200,27 @@ the callback variable to the one for that environment:
 | Discord  | `https://api.loreum.app/v1/auth/discord/callback`  | `http://localhost:3021/v1/auth/discord/callback`  |
 | LinkedIn | `https://api.loreum.app/v1/auth/linkedin/callback` | `http://localhost:3021/v1/auth/linkedin/callback` |
 
-A provider account that is not linked yet never joins an existing
-account: it creates a new account when the provider verified its email and
-no account holds that address, and is refused otherwise. Users link more
-providers from their account page while signed in. Only Google's
-verification proves that someone owns an address; Discord's has been abused
-to claim other people's addresses. When an account created through Discord
-or LinkedIn holds an address, a Google sign-in that verified the address
-gets its own account with it, and the API moves the other account to a
-`<id>@released.invalid` placeholder address and logs a warning. That
-account keeps signing in with its own provider, receives no email, and is
-created in Stripe without an address.
+Each provider account is its own Loreum account, and nothing is linked or
+joined by email. A provider account's first sign-in creates an account. When
+other accounts already give the same address, the web app asks first ("An
+account created with Discord already uses this email. Do you still want to
+create a new account with Google?"), and the API creates nothing until the
+user confirms; cancelling returns to the sign-in page. Several accounts can
+therefore share an address.
+
+An address counts as verified when Google verified it. Discord's
+verification has been abused to claim other people's addresses, so Discord
+and LinkedIn accounts, and Google accounts whose address Google did not
+verify, are emailed a 6-digit code. Until the account enters it, the API
+refuses it everything except reading itself, the verification routes, and
+signing out, including API keys, the MCP endpoint, and OAuth consent. A code
+expires after 15 minutes or 5 wrong tries; an account can have one code sent
+a minute to the same address and 5 an hour. `outbound_emails` records each
+code email's subject, which does not contain the code.
+
+The admin storage script (`admin:storage`) takes an email or a username.
+When several accounts give the email, it lists their usernames and changes
+nothing.
 
 ### Discord
 
@@ -302,14 +317,15 @@ note and needs a maintenance window.
      `ALERT_EMAIL_TO` is no longer required with `SMTP_HOST`; keep it until
      step 6. Optionally set `SENTRY_DSN` in `api.env` and
      `NEXT_PUBLIC_SENTRY_DSN` in `web.env` (read at build time), and the
-     Discord or LinkedIn sign-in variables (see "Sign-in providers"). Leave
-     `BILLING_ENABLED` off.
+     Discord or LinkedIn sign-in variables with `USER_EMAIL_ENABLED=true`
+     (see "Sign-in providers"). Leave `BILLING_ENABLED` off.
   3. Continue "Moving to blue/green" from step 4. The deploy installs the
      new packages (`@sentry/node` and `stripe` in the API, `@sentry/nextjs`
      in the web app) and applies these migrations, in this order.
      `20261220000000_billing`, `20261222000000_operator_alert_settings`,
-     `20261224000200_user_email_verified`, and
-     `20261224000300_session_previous_token_iat` each wait at most 5
+     `20261224000200_user_email_verified`,
+     `20261224000300_session_previous_token_iat`, and
+     `20261224000400_email_verification` each wait at most 5
      seconds for their table locks, because 0.11.2 keeps querying those
      tables. If a long transaction holds one, the migration fails with
      nothing changed; run
@@ -322,7 +338,8 @@ note and needs a maintenance window.
      - `20261220000100_subscription_customer_index` builds a unique index
        on `subscriptions` concurrently; if it fails, follow the note in its
        migration file.
-     - `20261221000000_removed_sign_in_methods` adds a table.
+     - `20261221000000_removed_sign_in_methods` adds a table that 0.12.0
+       does not use; a later release drops it.
      - `20261222000000_operator_alert_settings` adds two columns to `users`
        with constant defaults and rewrites nothing.
      - `20261224000000_accounts_one_per_provider_check` stops the deploy if
@@ -332,12 +349,17 @@ note and needs a maintenance window.
        on `accounts` concurrently; if it fails, follow the note in its
        migration file.
      - `20261224000200_user_email_verified` adds a column to `users` and
-       marks every account with a linked Google account as holding a
-       proven address. An account that 0.11.2 creates after the migration
-       runs is not marked; its user signs in with the linked Google account
-       either way.
+       marks every account with a Google sign-in as verified, so no
+       existing user is asked for a code.
      - `20261224000300_session_previous_token_iat` adds a nullable column
        to `sessions`.
+     - `20261224000400_email_verification` drops the unique index on
+       `users.email`, since several accounts can now give one address,
+       adds the `email_verifications` table for emailed codes, and marks
+       again the Google accounts that 0.11.2 created since
+       `20261224000200`. An account 0.11.2 creates after that is marked at
+       its next Google sign-in; until then 0.12.0 shows it the code page,
+       where it can verify by code or sign out and sign in with Google.
      - `20261224100000_billing_start` adds the table where the API records
        when billing first started. Worlds the old slot creates during the
        deploy are not marked as grandfathered, and the API marks them when
@@ -361,11 +383,10 @@ note and needs a maintenance window.
      at the provider during the cutover comes back without the new state
      cookie and fails once; signing in again works.
   5. While 0.11.2 still serves requests during the cutover, or after a
-     rollback to 0.11.x, removed sign-in methods are not locked out: 0.11
-     ignores removals, and a Google sign-in there joins whichever account
-     holds its email, including one created through Discord or LinkedIn.
-     Don't describe removal as a lockout to users until 0.12.0 serves every
-     request and no rollback is planned.
+     rollback to 0.11.x, a Google sign-in there joins the first account
+     that gives its email, which can be one created through Discord or
+     LinkedIn in 0.12.0, and 0.11 does not check addresses. Plan no
+     rollback to 0.11 once Discord or LinkedIn sign-in is on.
   6. Have an admin turn on operator alerts in account settings, then remove
      `ALERT_EMAIL_TO` from `api.env`. The live API keeps the old value until
      its slot next starts, which does no harm: it sends to that address only
@@ -375,6 +396,10 @@ note and needs a maintenance window.
   7. Set up "Monitoring" and then "Backups".
   8. Billing stays off until you set it up as "Billing with Stripe"
      describes.
+  9. Linking and removing sign-in methods were dropped before release.
+     `removed_sign_in_methods` and the unique index on
+     `accounts ("userId", "provider")` stay until a later contract
+     release.
 - **0.11.2:** One expand-only migration and no maintenance window.
   `20261223000000_oauth_client_last_authorize` adds a nullable column to
   `oauth_clients`. Dynamic OAuth client registration gets its own rate

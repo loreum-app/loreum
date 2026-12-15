@@ -88,7 +88,7 @@ export async function createTestApp(options?: {
 export async function createAuthenticatedUser(
   prisma: PrismaService,
   module: TestingModule,
-  overrides?: { email?: string; name?: string },
+  overrides?: { email?: string; name?: string; emailVerified?: boolean },
 ) {
   const jwtService = module.get(JwtService);
 
@@ -99,6 +99,7 @@ export async function createAuthenticatedUser(
   const user = await prisma.user.create({
     data: {
       email,
+      emailVerified: overrides?.emailVerified ?? true,
       name,
       username:
         email.split("@")[0] + "-" + Math.random().toString(36).slice(2, 6),

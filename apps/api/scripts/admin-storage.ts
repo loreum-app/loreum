@@ -3,8 +3,11 @@
  * plan's allowance on any plan and whether billing is on or off. Admin only;
  * there is no UI for it. Writes to the database in DATABASE_URL.
  *
- *   pnpm --filter api admin:storage <email> <size>   e.g. 5GB, 750MB
- *   pnpm --filter api admin:storage <email> clear    back to the plan's allowance
+ *   pnpm --filter api admin:storage <email|username> <size>   e.g. 5GB, 750MB
+ *   pnpm --filter api admin:storage <email|username> clear    back to the plan's allowance
+ *
+ * Several accounts can give the same email; the script then lists their
+ * usernames, and one of those picks the account.
  */
 import "dotenv/config";
 import { createPgAdapter } from "../src/prisma/pg-adapter";
@@ -13,10 +16,10 @@ import { parseStorageSize } from "../src/billing/storage-size";
 import { formatBytes } from "../src/billing/entitlements.service";
 
 async function main() {
-  const [email, sizeArg] = process.argv.slice(2);
-  if (!email || !sizeArg) {
+  const [who, sizeArg] = process.argv.slice(2);
+  if (!who || !sizeArg) {
     throw new Error(
-      "Usage: pnpm --filter api admin:storage <email> <size|clear>, e.g. 5GB",
+      "Usage: pnpm --filter api admin:storage <email|username> <size|clear>, e.g. 5GB",
     );
   }
   const override =
@@ -31,11 +34,19 @@ async function main() {
     adapter: createPgAdapter({ connectionString: process.env.DATABASE_URL }),
   });
   try {
-    const user = await prisma.user.findUnique({
-      where: { email },
-      select: { id: true },
+    const users = await prisma.user.findMany({
+      where: who.includes("@")
+        ? { email: { equals: who, mode: "insensitive" } }
+        : { username: who },
+      select: { id: true, username: true },
     });
-    if (!user) throw new Error(`No account uses the email ${email}.`);
+    if (users.length === 0) throw new Error(`No account matches ${who}.`);
+    if (users.length > 1) {
+      throw new Error(
+        `${users.length} accounts use ${who}: ${users.map((u) => u.username).join(", ")}. Pass one of these usernames instead.`,
+      );
+    }
+    const user = users[0]!;
     await prisma.user.update({
       where: { id: user.id },
       data: {
@@ -44,8 +55,8 @@ async function main() {
     });
     console.log(
       override === null
-        ? `${email} now has the image storage of their plan.`
-        : `${email} now has ${formatBytes(override)} of image storage (${override} bytes).`,
+        ? `${user.username} now has the image storage of their plan.`
+        : `${user.username} now has ${formatBytes(override)} of image storage (${override} bytes).`,
     );
   } finally {
     await prisma.$disconnect();

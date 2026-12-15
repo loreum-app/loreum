@@ -2,7 +2,6 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
-  NotFoundException,
   Logger,
   UnauthorizedException,
 } from "@nestjs/common";
@@ -10,19 +9,22 @@ import { JwtService } from "@nestjs/jwt";
 import * as crypto from "crypto";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AppConfig } from "../../config/app.config";
-import type { SignInMethod } from "@loreum/types";
+import type { OAuthProvider } from "@loreum/types";
 import { Prisma, User } from "../../../generated/prisma/client";
 import {
   JwtPayload,
   AuthUser,
   OAuthUserData,
   OAuthLoginResult,
-  OAuthLinkResult,
   OAuthSignInRefusal,
 } from "../types/jwt.types";
-import { enabledOAuthProviders, isOAuthProvider } from "../oauth/providers";
+import {
+  isOAuthProvider,
+  OAUTH_PROVIDERS,
+  trustsEmailVerification,
+} from "../oauth/providers";
+import { EmailVerificationService } from "./email-verification.service";
 import { generateUniqueUsername } from "../../common/utils/slug";
-import { isReleasedEmail, releasedEmailFor } from "../released-email";
 
 /**
  * How long after a rotation the token it replaced still works, in seconds,
@@ -39,6 +41,7 @@ export class AuthService {
     private prisma: PrismaService,
     private jwtService: JwtService,
     private config: AppConfig,
+    private emailVerification: EmailVerificationService,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -46,23 +49,27 @@ export class AuthService {
   // ---------------------------------------------------------------------------
 
   /**
-   * Signs in with a provider account. A linked account signs in its user.
-   * An unlinked one never joins an existing account, whatever its email:
-   * providers differ in how far their "verified" flag can be trusted, and
-   * linking happens only in the signed-in link flow (linkIdentity). It
-   * creates a new account when its email is free, and is refused when an
-   * account already holds the address. The one exception is an address
-   * whose holder never proved it: see resolveSignInUser. A provider account
-   * its user removed is refused too, so removing a compromised account
-   * locks it out.
+   * Signs in with a provider account. Each provider account is its own
+   * Loreum account: a provider account seen before signs in its account,
+   * and one never seen creates a new account, whatever its email. Nothing
+   * is ever linked or joined by email. When other accounts give the same
+   * address, the user first confirms that they want a new account
+   * (`confirm-signup`, see PendingSignup); `confirmedNewAccount` is set once
+   * they have.
+   *
+   * A new account's address counts as verified only when Google verified
+   * it. Any other new account is sent a code (EmailVerificationService) and
+   * can do nothing else until it enters it.
    */
   async handleOAuthLogin(
     profile: OAuthUserData,
     ipAddress?: string,
     userAgent?: string,
+    confirmedNewAccount = false,
   ): Promise<OAuthLoginResult> {
-    const user = await this.resolveSignInUser(profile);
+    const user = await this.resolveSignIn(profile, confirmedNewAccount);
     if (typeof user === "string") return { kind: "refused", reason: user };
+    if ("kind" in user) return user;
 
     const session = await this.createSession(user.id, ipAddress, userAgent);
     const token = this.signSessionToken(user, session);
@@ -76,6 +83,7 @@ export class AuthService {
       user: {
         id: user.id,
         email: user.email,
+        emailVerified: user.emailVerified,
         roles: user.roles,
         sessionId: session.id,
       },
@@ -84,245 +92,137 @@ export class AuthService {
   }
 
   /**
-   * Only an address Google has verified proves ownership (see
-   * provesEmailOwnership). An account created from any other provider holds
-   * its address without proof, so someone could create one with another
-   * person's address before that person signs up. When the person then
-   * signs in with Google, they get a new account with their address, and
-   * the unproven account is moved to a placeholder address
-   * (releasedEmailFor): it keeps signing in with its own provider and is
-   * not joined to theirs.
+   * Creates the account of a pending signup the user confirmed. Refused
+   * when the provider account has an account by now: the confirmation was
+   * already used, or the user signed up in another tab.
    */
-  private async resolveSignInUser(
+  async confirmSignup(
     profile: OAuthUserData,
-  ): Promise<User | OAuthSignInRefusal> {
-    const linked = await this.findIdentity(profile);
-    if (linked) return linked.user;
+    ipAddress?: string,
+    userAgent?: string,
+  ): Promise<OAuthLoginResult & { kind: "signed-in" }> {
+    if (await this.findIdentity(profile)) throw alreadyCreated();
+    const result = await this.handleOAuthLogin(
+      profile,
+      ipAddress,
+      userAgent,
+      true,
+    );
+    if (result.kind !== "signed-in") throw alreadyCreated();
+    return result;
+  }
 
-    const removed = await this.prisma.removedSignInMethod.findUnique({
-      where: {
-        provider_providerAccountId: {
-          provider: profile.provider,
-          providerAccountId: profile.providerId,
-        },
-      },
-      select: { id: true },
-    });
-    if (removed) return "method_removed";
+  /** The providers of the accounts whose address is `email`, any case. */
+  async providersOfAccountsWithEmail(email: string): Promise<OAuthProvider[]> {
+    const rows = await this.prisma.$queryRaw<{ provider: string }[]>`
+      SELECT DISTINCT a."provider" FROM "accounts" a
+      JOIN "users" u ON u."id" = a."userId"
+      WHERE lower(u."email") = lower(${email})
+    `;
+    const found = new Set(rows.map((row) => row.provider));
+    return OAUTH_PROVIDERS.filter((provider) => found.has(provider));
+  }
+
+  private async resolveSignIn(
+    profile: OAuthUserData,
+    confirmedNewAccount: boolean,
+  ): Promise<
+    User | { kind: "confirm-signup"; email: string } | OAuthSignInRefusal
+  > {
+    const linked = await this.findIdentity(profile);
+    if (linked) {
+      if (confirmedNewAccount) return linked.user;
+      return this.markVerifiedByProvider(linked.user, profile);
+    }
 
     if (!profile.email) return "email_missing";
-    if (!profile.emailVerified) return "email_unverified";
-
-    const proven = provesEmailOwnership(profile);
-    const holder = await this.findUserByEmail(profile.email);
-    if (holder && (holder.emailVerified || !proven)) return "email_in_use";
+    if (
+      !confirmedNewAccount &&
+      (await this.providersOfAccountsWithEmail(profile.email)).length > 0
+    ) {
+      return { kind: "confirm-signup", email: profile.email };
+    }
 
     const username = await generateUniqueUsername(
       this.prisma,
       profile.name || profile.email.split("@")[0] || "user",
     );
-    const email = profile.email;
+    let user: User;
     try {
-      const user = await this.prisma.$transaction(async (tx) => {
-        if (holder) {
-          // Conditional, so an account that proved or changed the address
-          // meanwhile keeps it, and this sign-in is refused.
-          const released = await tx.user.updateMany({
-            where: { id: holder.id, email: holder.email, emailVerified: false },
-            data: { email: releasedEmailFor(holder.id) },
-          });
-          if (released.count === 0) return null;
-        }
-        return tx.user.create({
-          data: {
-            email,
-            emailVerified: proven,
-            name: profile.name,
-            username,
-            avatarUrl: profile.avatarUrl,
-            profile: { create: {} },
-            preferences: { create: {} },
-            accounts: {
-              create: {
-                provider: profile.provider,
-                providerAccountId: profile.providerId,
-              },
+      user = await this.prisma.user.create({
+        data: {
+          email: profile.email,
+          emailVerified: verifiedByProvider(profile),
+          name: profile.name,
+          username,
+          avatarUrl: profile.avatarUrl,
+          profile: { create: {} },
+          preferences: { create: {} },
+          accounts: {
+            create: {
+              provider: profile.provider,
+              providerAccountId: profile.providerId,
             },
           },
-        });
+        },
       });
-      if (!user) return "email_in_use";
-      if (holder) {
-        this.logger.warn(
-          `Moved ${holder.username} off an email address it never proved: ` +
-            `${user.username} signed up with ${profile.provider}, which verified it`,
-        );
-      }
-      this.logger.log(
-        `New user created: ${user.username} via ${profile.provider}`,
-      );
-      return user;
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
       // Two first sign-ins with the same provider account at once (a double
-      // click): the loser finds the account the winner just created.
+      // click): the loser finds the account the winner just created. A
+      // confirmation that loses is refused by confirmSignup's caller.
       const created = await this.findIdentity(profile);
-      if (created) return created.user;
-      // Another account took or proved the address meanwhile.
-      return "email_in_use";
+      if (!created || confirmedNewAccount) throw alreadyCreated();
+      return created.user;
     }
+    this.logger.log(
+      `New user created: ${user.username} via ${profile.provider}`,
+    );
+    if (!user.emailVerified) {
+      // The account can ask for another code from the page it lands on, so
+      // a failure here is logged, not fatal.
+      await this.emailVerification
+        .sendCode(user.id)
+        .catch((error: unknown) =>
+          this.logger.error(
+            `Could not send ${user.username} a verification code: ${(error as Error).message}`,
+          ),
+        );
+    }
+    return user;
   }
 
   /**
-   * Links a provider account to a signed-in user, whatever its email: the
-   * user proved control of both by signing in to each. This is the only way
-   * a provider account joins an existing user, and the only way a removed
-   * one comes back; it clears the removal. Linking a Google account that
-   * verified the user's own address marks the address as proven.
+   * Marks an account's address verified when Google says it verified that
+   * address. Covers accounts that 0.11.2 created during the 0.12.0 cutover
+   * without the mark.
    */
-  async linkIdentity(
-    userId: string,
+  private async markVerifiedByProvider(
+    user: User,
     profile: OAuthUserData,
-  ): Promise<OAuthLinkResult> {
-    const existing = await this.findIdentity(profile);
-    if (existing) {
-      return existing.userId === userId
-        ? { kind: "linked" }
-        : { kind: "refused", reason: "identity_taken" };
+  ): Promise<User> {
+    if (
+      user.emailVerified ||
+      !verifiedByProvider(profile) ||
+      profile.email?.toLowerCase() !== user.email.toLowerCase()
+    ) {
+      return user;
     }
-    const sameProvider = await this.prisma.account.findFirst({
-      where: { userId, provider: profile.provider },
-      select: { id: true },
+    return this.prisma.user.update({
+      where: { id: user.id },
+      data: { emailVerified: true },
     });
-    if (sameProvider) {
-      return { kind: "refused", reason: "provider_already_linked" };
-    }
-    const steps: Prisma.PrismaPromise<unknown>[] = [
-      this.prisma.account.create({
-        data: {
-          userId,
-          provider: profile.provider,
-          providerAccountId: profile.providerId,
-        },
-      }),
-      this.prisma.removedSignInMethod.deleteMany({
-        where: {
-          provider: profile.provider,
-          providerAccountId: profile.providerId,
-        },
-      }),
-    ];
-    if (provesEmailOwnership(profile)) {
-      steps.push(
-        this.prisma.user.updateMany({
-          where: {
-            id: userId,
-            emailVerified: false,
-            email: { equals: profile.email!, mode: "insensitive" },
-          },
-          data: { emailVerified: true },
-        }),
-      );
-    }
-    try {
-      await this.prisma.$transaction(steps);
-    } catch (error) {
-      // Another flow got there first: it linked this provider account, to
-      // this user or another, or linked a different account of the same
-      // provider to this user (one account per provider for each user).
-      if (isUniqueViolation(error)) {
-        const winner = await this.findIdentity(profile);
-        if (!winner) {
-          return { kind: "refused", reason: "provider_already_linked" };
-        }
-        return winner.userId === userId
-          ? { kind: "linked" }
-          : { kind: "refused", reason: "identity_taken" };
-      }
-      throw error;
-    }
-    return { kind: "linked" };
   }
 
-  async listSignInMethods(userId: string): Promise<SignInMethod[]> {
-    const identities = await this.prisma.account.findMany({
+  async signInProvider(userId: string): Promise<OAuthProvider | null> {
+    const account = await this.prisma.account.findFirst({
       where: { userId },
       orderBy: { createdAt: "asc" },
-      select: { id: true, provider: true, createdAt: true },
+      select: { provider: true },
     });
-    return identities.flatMap((identity) =>
-      isOAuthProvider(identity.provider)
-        ? [
-            {
-              id: identity.id,
-              provider: identity.provider,
-              linkedAt: identity.createdAt.toISOString(),
-            },
-          ]
-        : [],
-    );
-  }
-
-  /**
-   * Removes a sign-in method and locks it out: the provider account is
-   * recorded as removed, so it no longer signs in or creates an account,
-   * and every other session of the user is signed out. Sessions are not tied to the provider
-   * account that started them, and someone removing a method may be locking
-   * out whoever holds it, so all of them go except the one making the
-   * request. API keys and AI connections are not tied to a provider either
-   * and stay. Returns how many sessions were signed out.
-   *
-   * At least one other method must remain whose provider this server has
-   * configured: a method for a provider that is switched off cannot sign
-   * in, so it does not count. The user's row is locked first so two
-   * removals at once cannot both see another method left and remove the
-   * last one.
-   */
-  async unlinkSignInMethod(
-    userId: string,
-    identityId: string,
-    currentSessionId: string,
-  ): Promise<{ signedOutSessions: number }> {
-    return this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT "id" FROM "users" WHERE "id" = ${userId} FOR UPDATE`;
-      const identity = await tx.account.findFirst({
-        where: { id: identityId, userId },
-        select: { id: true, provider: true, providerAccountId: true },
-      });
-      if (!identity) throw new NotFoundException("Sign-in method not found");
-      const otherWorkingMethods = await tx.account.count({
-        where: {
-          userId,
-          id: { not: identity.id },
-          provider: { in: enabledOAuthProviders(this.config) },
-        },
-      });
-      if (otherWorkingMethods === 0) {
-        throw new ConflictException(
-          "You can't remove your only way to sign in. Link another one first.",
-        );
-      }
-      await tx.account.delete({ where: { id: identity.id } });
-      await tx.removedSignInMethod.upsert({
-        where: {
-          provider_providerAccountId: {
-            provider: identity.provider,
-            providerAccountId: identity.providerAccountId,
-          },
-        },
-        create: {
-          userId,
-          provider: identity.provider,
-          providerAccountId: identity.providerAccountId,
-        },
-        update: { userId, removedAt: new Date() },
-      });
-      const signedOut = await tx.session.updateMany({
-        where: { userId, isValid: true, id: { not: currentSessionId } },
-        data: { isValid: false },
-      });
-      return { signedOutSessions: signedOut.count };
-    });
+    return account && isOAuthProvider(account.provider)
+      ? account.provider
+      : null;
   }
 
   /**
@@ -366,21 +266,6 @@ export class AuthService {
       },
       include: { user: true },
     });
-  }
-
-  /**
-   * Email addresses are compared without case: providers differ in how they
-   * write them. An exact match wins over one that differs only in case.
-   */
-  private async findUserByEmail(email: string): Promise<User | null> {
-    const rows = await this.prisma.$queryRaw<{ id: string }[]>`
-      SELECT "id" FROM "users"
-      WHERE lower("email") = lower(${email})
-      ORDER BY ("email" = ${email}) DESC
-      LIMIT 1
-    `;
-    const id = rows[0]?.id;
-    return id ? this.prisma.user.findUnique({ where: { id } }) : null;
   }
 
   // ---------------------------------------------------------------------------
@@ -526,6 +411,7 @@ export class AuthService {
       user: {
         id: session.user.id,
         email: session.user.email,
+        emailVerified: session.user.emailVerified,
         roles: session.user.roles,
         sessionId: session.id,
       },
@@ -543,13 +429,15 @@ export class AuthService {
         name: true,
         avatarUrl: true,
         roles: true,
+        emailVerified: true,
       },
     });
 
     return {
       id: user.id,
-      // Null for an account moved off an address it never proved.
-      email: isReleasedEmail(user.email) ? null : user.email,
+      email: user.email,
+      emailVerified: user.emailVerified,
+      signInProvider: await this.signInProvider(user.id),
       username: user.username,
       displayName: user.name,
       avatarUrl: user.avatarUrl,
@@ -654,15 +542,17 @@ function isUniqueViolation(error: unknown): boolean {
   );
 }
 
-/**
- * Whether a provider's statement that it verified an address proves the
- * person owns it. Only Google's is trusted: Discord's `verified` flag has
- * been abused to claim addresses, and LinkedIn's is treated the same way.
- */
-function provesEmailOwnership(profile: OAuthUserData): boolean {
+/** Whether the provider's verification of the profile's address is trusted. */
+function verifiedByProvider(profile: OAuthUserData): boolean {
   return (
-    profile.provider === "google" &&
+    trustsEmailVerification(profile.provider) &&
     profile.emailVerified &&
     profile.email !== null
+  );
+}
+
+function alreadyCreated(): ConflictException {
+  return new ConflictException(
+    "This account was already created. Sign in to use it.",
   );
 }

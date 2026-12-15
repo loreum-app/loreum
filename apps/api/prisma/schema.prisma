@@ -21,11 +21,13 @@ enum Role {
 
 model User {
   id            String  @id @default(cuid())
-  email         String  @unique
-  /// Google verified the address when this account was created with it or
-  /// linked a Google account with it. Other providers' verification is not
-  /// trusted, so an account without this can be moved off its address when
-  /// someone signs up with Google and proves it (AuthService).
+  /// Not unique: each provider account is its own Loreum account, and two
+  /// accounts may give the same address (AuthService.resolveSignIn).
+  email         String
+  /// The account proved it receives mail at `email`: Google verified the
+  /// address, or the user entered the code Loreum emailed to it
+  /// (EmailVerificationService). Until then the API refuses the account
+  /// everything but verifying, changing the address, and signing out.
   emailVerified Boolean @default(false)
   name          String?
   username      String  @unique
@@ -49,6 +51,7 @@ model User {
 
   accounts             Account[]
   removedSignInMethods RemovedSignInMethod[]
+  emailVerification    EmailVerification?
   sessions             Session[]
 
   profile     UserProfile?
@@ -87,9 +90,8 @@ model Account {
   @@map("accounts")
 }
 
-/// A provider account its user removed as a sign-in method. It no longer
-/// signs in by matching its email; only the signed-in link flow attaches it
-/// again, which deletes this row.
+/// No longer written or read: 0.12.0 dropped linking and removing sign-in
+/// methods before release. A later release drops the table.
 model RemovedSignInMethod {
   id                String   @id @default(cuid())
   /// The user who removed it.
@@ -103,6 +105,27 @@ model RemovedSignInMethod {
   @@unique([provider, providerAccountId])
   @@index([userId])
   @@map("removed_sign_in_methods")
+}
+
+/// The emailed code an account enters to prove its address. One row per
+/// account, replaced by each new code. Only an HMAC of the code is stored.
+model EmailVerification {
+  userId          String   @id
+  /// The address the code was sent to; changing the address voids the code.
+  email           String
+  codeHash        String
+  expiresAt       DateTime
+  /// Wrong codes entered; at the limit the code stops working.
+  attempts        Int      @default(0)
+  /// When the last code was sent, for the wait between sends.
+  sentAt          DateTime
+  /// Codes sent since windowStartedAt, for the hourly limit.
+  sendsInWindow   Int      @default(1)
+  windowStartedAt DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("email_verifications")
 }
 
 model Session {
@@ -1600,7 +1623,8 @@ model ContentReference {
 model OutboundEmail {
   id                String    @id @default(cuid())
   /// OPS_ALERT for alerts to the operator; PLAN_LIMIT_NOTICE for an owner
-  /// whose plan no longer covers all their worlds.
+  /// whose plan no longer covers all their worlds; EMAIL_VERIFICATION_CODE
+  /// for an account's address code.
   kind              String
   /// The period a recurring email covers; at most one is sent per kind and
   /// period. Null for operator alerts.

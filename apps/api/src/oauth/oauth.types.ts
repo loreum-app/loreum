@@ -28,6 +28,11 @@ export interface McpAuthContext {
   projectId: string;
   projectSlug: string;
   ownerId: string;
+  /**
+   * The owner proved their address. McpAuthGuard refuses the credential
+   * when they have not.
+   */
+  ownerEmailVerified: boolean;
   /** Drives citation URLs: public/unlisted worlds link to the wiki. */
   projectVisibility: "PRIVATE" | "PUBLIC" | "UNLISTED";
   permissions: ApiKeyPermission;
