@@ -4,6 +4,20 @@ import { SignalDot } from "@/components/signal-panel";
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.10.0",
+    date: "December 2026",
+    title: "Dates, names, and ages that follow the story, and backups",
+    highlights: [
+      "Date events on both sides of year 0 and before the timeline's start, and see each character's name and age at every event and scene",
+      "Give characters, locations, and organizations kinds such as Droid, each with its own fields",
+      "Set several locations, plotlines, and POV characters on a scene, and add characters the scene's text mentions to its cast",
+      "Tie lore articles to timeline events and eras",
+      "Show the public wiki's story only up to a date you choose, and zoom the relationship map to a range of years",
+      "Upload SVG images, and upload several images at once from AI clients",
+      "Back up a whole world through the API, then fetch only what changed",
+    ],
+  },
+  {
     version: "0.9.1",
     date: "December 2026",
     title: "New hero art",

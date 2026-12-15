@@ -289,6 +289,14 @@ const phases: RoadmapPhase[] = [
           "Characters have a gender that suggests relationship labels, and each world can turn on pronouns.",
         status: "done",
       },
+    ],
+  },
+  {
+    version: "v0.10",
+    name: "Deeper worlds and backups",
+    description:
+      "Dates, names, and ages that follow the story, richer scenes, a spoiler-free public wiki, and backups through the API.",
+    items: [
       {
         title: "Dates and names that change over time",
         description:
@@ -340,7 +348,7 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "v0.10",
+    version: "v0.11",
     name: "Pro and billing",
     description:
       "Paid plans for more worlds, storage, and history, and more sign-in options.",
@@ -375,7 +383,7 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "v0.11",
+    version: "v0.12",
     name: "Collaboration",
     description: "The Team plan: shared worlds with collaborators.",
     items: [
@@ -398,7 +406,7 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "v0.12",
+    version: "v0.13",
     name: "Game design",
     description: "Tools for RPG designers and game masters.",
     items: [
@@ -428,7 +436,7 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "v0.13",
+    version: "v0.14",
     name: "AI and advanced",
     description: "AI-powered features for Pro.",
     items: [
@@ -475,7 +483,7 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "v0.14",
+    version: "v0.15",
     name: "Platform",
     description: "Desktop support, webhooks, and an ecosystem.",
     items: [
