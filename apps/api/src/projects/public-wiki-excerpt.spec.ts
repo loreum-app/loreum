@@ -34,6 +34,32 @@ describe("excerpt", () => {
     );
   });
 
+  it("shows a link's text when its URL holds parentheses", () => {
+    expect(
+      excerpt(
+        "Born on [Tatooine](https://starwars.fandom.com/wiki/Tatooine_(planet)) in the Outer Rim.",
+      ),
+    ).toBe("Born on Tatooine in the Outer Rim.");
+  });
+
+  it("drops an image whose path holds parentheses", () => {
+    expect(excerpt("![Map](/img/map_(v2).png) The coast road.")).toBe(
+      "The coast road.",
+    );
+  });
+
+  it("previews the prose after a long code block", () => {
+    expect(
+      excerpt(`\`\`\`\n${"x".repeat(10_000)}\n\`\`\`\n\nThe tide rose.`),
+    ).toBe("The tide rose.");
+  });
+
+  it("leaves out a code block that is never closed", () => {
+    expect(
+      excerpt(`The tide rose.\n\n\`\`\`\n${"x".repeat(10_000)}\n\`\`\``),
+    ).toBe("The tide rose.");
+  });
+
   it("cuts long prose at the limit with an ellipsis", () => {
     expect(excerpt("word ".repeat(10), 12)).toBe("word word w…");
   });
@@ -56,7 +82,10 @@ describe("excerpt", () => {
     ["opening brackets", "[".repeat(100_000)],
     ["image openings", "![".repeat(50_000)],
     ["link text without a destination", "[a](".repeat(50_000)],
-    ["unclosed code fences", "```a".repeat(50_000)],
+    ["code fences", "```a".repeat(50_000)],
+    ["code fences and one left open", "```a".repeat(50_001)],
+    ["nested parentheses in a destination", `[a](${"(".repeat(100_000)}`],
+    ["links with unbalanced destinations", "[a](b(c(".repeat(30_000)],
   ])("finishes quickly on a body of many %s", (_label, body) => {
     expect(timed(() => excerpt(body))).toBeLessThan(200);
   });

@@ -229,27 +229,46 @@ const entityArticleSelect = {
 } as const;
 
 /**
- * How much of a body excerpt() reads. The preview keeps under 200 characters,
- * so 8 KB leaves room for code blocks and long image links before the prose
- * while keeping the work per row small whatever the body's size.
+ * How much of a body excerpt() reads once code blocks are removed. The
+ * preview keeps under 200 characters, so 8 KB leaves room for long image
+ * links before the prose while keeping the work per row small whatever the
+ * body's size.
  */
 const EXCERPT_SOURCE_MAX = 8_000;
+
+/** A link or image destination with at most one level of parentheses. */
+const DESTINATION = String.raw`\((?:[^()]|\([^()]*\))*\)`;
+const MARKDOWN_IMAGE = new RegExp(String.raw`!\[[^[\]]*\]${DESTINATION}`, "g");
+const MARKDOWN_LINK = new RegExp(String.raw`\[([^[\]]*)\]${DESTINATION}`, "g");
+
+/**
+ * Drops a code block that is still open once paired fences are gone, as
+ * Markdown runs such a block to the end of the document.
+ */
+function withoutUnclosedFence(text: string): string {
+  const open = text.indexOf("```");
+  return open === -1 ? text : text.slice(0, open);
+}
 
 /**
  * Plain-text preview of a markdown body, for list rows and search.
  *
  * The public wiki calls this for anonymous requests, so every pattern must
- * run in linear time. Link and image text excludes "[" and destinations
- * exclude "(", which stops each match attempt at the next bracket; with
+ * run in linear time. Link and image text excludes "[", and a destination
+ * holds at most one level of parentheses, as in .../Tatooine_(planet), so
+ * each match attempt stops at the next bracket or unbalanced "("; with
  * `[^\]]*` a body of many "[" without "]" took seconds.
  */
 export function excerpt(markdown: string | null | undefined, max = 180) {
   if (!markdown) return null;
-  const text = markdown
+  // Code blocks go before the cut, so a long block at the start does not
+  // fill the preview. The lazy fence pattern is linear: after each match the
+  // search resumes past the closing fence, and only the last fence can be
+  // left open.
+  const text = withoutUnclosedFence(markdown.replace(/```[\s\S]*?```/g, " "))
     .slice(0, EXCERPT_SOURCE_MAX)
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/!\[[^[\]]*\]\([^()]*\)/g, " ")
-    .replace(/\[([^[\]]*)\]\([^()]*\)/g, "$1")
+    .replace(MARKDOWN_IMAGE, " ")
+    .replace(MARKDOWN_LINK, "$1")
     .replace(/^#{1,6}\s+/gm, "")
     .replace(/[*_`>~|]/g, "")
     .replace(/\s+/g, " ")
