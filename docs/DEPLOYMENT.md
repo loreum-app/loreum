@@ -24,7 +24,27 @@ POSTGRES_USER=
 POSTGRES_PASSWORD=
 POSTGRES_DB=loreum
 REDIS_PASSWORD=
+# Required while OpenSearch's security plugin is on (the default; see
+# OPENSEARCH_DISABLE_SECURITY). It becomes the initial password of the
+# admin user, and the container's health check logs in with it.
+OPENSEARCH_ADMIN_PASSWORD=
+# Optional. "true" turns the security plugin off: plain HTTP, no login.
+# Only for local development.
+OPENSEARCH_DISABLE_SECURITY=false
 ```
+
+OpenSearch 2.12 and later refuse to start with the security plugin on and
+no initial admin password. The password needs at least 8 characters,
+including an uppercase letter, a lowercase letter, a digit, and a special
+character, and OpenSearch's strength check must rate it strong, which
+rules out dictionary words and simple patterns. A long random value passes,
+for example `printf 'Os-%s!7Q' "$(openssl rand -hex 16)"`. OpenSearch reads
+it only when it first sets up its security index, so changing it later
+does not change the admin password. The production server has it set.
+
+Compose publishes Postgres, Redis, and OpenSearch on `127.0.0.1` only. The
+API runs on the same host and connects through localhost; use an SSH
+tunnel to reach them from another machine.
 
 ### API (`apps/api/.env`)
 
@@ -160,13 +180,14 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 ### Upgrade notes by release
 
 `prisma migrate deploy` applies every migration listed here. The other steps
-are manual.
+are manual. Migrations follow expand, migrate, contract (see "Database
+migrations" in CLAUDE.md); a release whose migrations can't says so in its
+note and needs a maintenance window.
 
-- **0.10.1:** Needs a maintenance window. The two join-table migrations
-  add a column, fill it, make it NOT NULL, and change foreign keys in one
-  release, which the previous release's API cannot run against, so the API
-  must be stopped while they run (an exception to "Database migrations").
-  Do these in order.
+- **Unreleased:** Needs a maintenance window. The two join-table
+  migrations add a column, fill it, make it NOT NULL, and change foreign
+  keys in one release, which the previous release's API cannot run against,
+  so the API must be stopped while they run. Do these in order.
   1. Run `pnpm install`: the API adds `nodemailer`.
   2. Set up email in Cloudflare and the API settings (see "Email" below).
      Production never set `RESEND_API_KEY`, so there is no Resend setting to
@@ -206,7 +227,16 @@ are manual.
        and `attempts` (1 for existing rows) to `outbound_emails`.
      - `20261218000300_outbound_email_key_index` builds the unique index on
        `idempotencyKey` with `CREATE INDEX CONCURRENTLY`.
-  6. Run the SMTP login check from "Email" below, then start both apps.
+  6. While the API is stopped, run `docker compose up -d`, which recreates
+     Postgres, Redis, and OpenSearch to publish their ports on `127.0.0.1`
+     only, and confirm with `docker ps` that `loreum-opensearch` is
+     healthy. Its health check now uses HTTPS and the
+     admin login while the security plugin is on. A server that never set
+     `OPENSEARCH_ADMIN_PASSWORD` must add it to the root `.env` first (see
+     "Root (Docker Compose)") and run
+     `docker compose up -d --no-deps loreum-opensearch`; until then
+     OpenSearch restarts in a loop. Production already has it set.
+  7. Run the SMTP login check from "Email" below, then start both apps.
 
   **Email.** In the Cloudflare dashboard, onboard the sending domain under
   Email Service > Email Sending, so its DNS records are added, and wait
