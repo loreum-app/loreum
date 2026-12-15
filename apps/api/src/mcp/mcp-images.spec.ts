@@ -739,6 +739,46 @@ describe("MCP image and gallery tools (integration)", () => {
       );
     });
 
+    it("refuses a JSON-RPC batch without running any of its calls", async () => {
+      const call = (id: number) => ({
+        jsonrpc: "2.0",
+        id,
+        method: "tools/call",
+        params: {
+          name: "world",
+          arguments: { project: { description: `Batch ${id}` } },
+        },
+      });
+
+      const description = async () =>
+        (
+          await prisma.project.findUniqueOrThrow({
+            where: { slug: projectSlug },
+            select: { description: true },
+          })
+        ).description;
+      const before = await description();
+
+      const res = await request(app.getHttpServer())
+        .post(`/v1/mcp/${projectSlug}`)
+        .set("Accept", "application/json, text/event-stream")
+        .set("Content-Type", "application/json")
+        .set("Authorization", `Bearer ${readWriteKey}`)
+        .send(JSON.stringify([call(1), call(2)]));
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({
+        jsonrpc: "2.0",
+        id: null,
+        error: {
+          code: -32600,
+          message:
+            "Batch requests are not supported. Send one JSON-RPC message per request.",
+        },
+      });
+      expect(await description()).toBe(before);
+    });
+
     it("checks a valid key once per request, not again in the guard", async () => {
       const validate = vi.spyOn(module.get(ApiKeysService), "validate");
 
