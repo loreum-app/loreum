@@ -246,6 +246,9 @@ importers:
       ioredis:
         specifier: ^6.0.0
         version: 6.0.0
+      nodemailer:
+        specifier: ^10.6.7
+        version: 10.6.7
       passport:
         specifier: ^0.7.0
         version: 0.7.0
@@ -7794,6 +7797,13 @@ packages:
       }
     engines: { node: ">=18" }
 
+  nodemailer@10.6.7:
+    resolution:
+      {
+        integrity: sha512-oM3qCUHeOdWD7Y88IymeI/zl33dbg585hKl49e1inGhb5Z9fSOGSdrXXTCkbw6389t6Dhwf369nyF1z2tGnvLQ==,
+      }
+    engines: { node: ">=20.0.0" }
+
   npm-run-path@4.0.1:
     resolution:
       {
@@ -14423,6 +14433,8 @@ snapshots:
     optional: true
 
   node-releases@2.0.54: {}
+
+  nodemailer@10.6.7: {}
 
   npm-run-path@4.0.1:
     dependencies:

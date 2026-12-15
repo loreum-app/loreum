@@ -11,7 +11,7 @@ How to deploy Loreum to production.
 | Cache/Queue | Redis 7       | Session cache, BullMQ job queue |
 | Storage     | Cloudflare R2 | Images, file uploads            |
 | CDN         | Cloudflare    | Static assets, tunnel/proxy     |
-| Email       | Resend        | Transactional email             |
+| Email       | Cloudflare    | Email Service, over SMTP        |
 | Payments    | Stripe        | Subscriptions, checkout         |
 | DNS         | Cloudflare    | loreum.app                      |
 
@@ -24,7 +24,27 @@ POSTGRES_USER=
 POSTGRES_PASSWORD=
 POSTGRES_DB=loreum
 REDIS_PASSWORD=
+# Required while OpenSearch's security plugin is on (the default; see
+# OPENSEARCH_DISABLE_SECURITY). It becomes the initial password of the
+# admin user, and the container's health check logs in with it.
+OPENSEARCH_ADMIN_PASSWORD=
+# Optional. "true" turns the security plugin off: plain HTTP, no login.
+# Only for local development.
+OPENSEARCH_DISABLE_SECURITY=false
 ```
+
+OpenSearch 2.12 and later refuse to start with the security plugin on and
+no initial admin password. The password needs at least 8 characters,
+including an uppercase letter, a lowercase letter, a digit, and a special
+character, and OpenSearch's strength check must rate it strong, which
+rules out dictionary words and simple patterns. A long random value passes,
+for example `printf 'Os-%s!7Q' "$(openssl rand -hex 16)"`. OpenSearch reads
+it only when it first sets up its security index, so changing it later
+does not change the admin password. The production server has it set.
+
+Compose publishes Postgres, Redis, and OpenSearch on `127.0.0.1` only. The
+API runs on the same host and connects through localhost; use an SSH
+tunnel to reach them from another machine.
 
 ### API (`apps/api/.env`)
 
@@ -45,7 +65,6 @@ R2_ACCESS_KEY_ID=
 R2_SECRET_ACCESS_KEY=
 R2_BUCKET=
 R2_ENDPOINT=
-RESEND_API_KEY=
 STRIPE_SECRET_KEY=
 STRIPE_WEBHOOK_SECRET=
 # Optional, positive integers. Postgres connections per API process, and how
@@ -78,13 +97,22 @@ CLOUDFLARE_API_TOKEN=
 METRICS_TOKEN=
 # Optional. Slack- or Discord-compatible URL that receives abuse alerts.
 ALERT_WEBHOOK_URL=
-# Optional. Email through Resend's API (https://resend.com). Without
-# RESEND_API_KEY the API logs each email instead of sending it. With the key,
-# MAIL_FROM (on a domain verified in Resend) and ALERT_EMAIL_TO (the
+# Optional. Email over SMTP. Without SMTP_HOST the API logs each email
+# instead of sending it. With it, MAIL_FROM and ALERT_EMAIL_TO (the
 # comma-separated addresses that receive operator alerts) are required, and
-# the API refuses to start without them.
-RESEND_API_KEY=
-MAIL_FROM=Loreum alerts <alerts@example.com>
+# the API refuses to start without them. SMTP_PORT defaults to 465, which
+# uses implicit TLS; on any other port the server must offer STARTTLS.
+# SMTP_USER and SMTP_PASSWORD are set together, or both left empty for a
+# server that takes no login. Changing provider means changing these
+# settings only. For Cloudflare Email Service, MAIL_FROM must be on a domain
+# onboarded to Email Sending, and SMTP_PASSWORD is a Cloudflare API token
+# with the "Email Sending: Edit" permission; SMTP_USER is the literal string
+# api_token.
+SMTP_HOST=smtp.mx.cloudflare.net
+SMTP_PORT=465
+SMTP_USER=api_token
+SMTP_PASSWORD=
+MAIL_FROM=Loreum alerts <alerts@loreum.app>
 ALERT_EMAIL_TO=ops@example.com
 ```
 
@@ -152,7 +180,244 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 ### Upgrade notes by release
 
 `prisma migrate deploy` applies every migration listed here. The other steps
-are manual.
+are manual. Migrations follow expand, migrate, contract (see "Database
+migrations" in CLAUDE.md); a release whose migrations can't says so in its
+note and needs a maintenance window.
+
+- **0.11.0:** Needs a maintenance window. The two join-table
+  migrations add a column, fill it, make it NOT NULL, and change foreign
+  keys in one release, which the previous release's API cannot run against,
+  so the API must be stopped while they run. Do these in order.
+  1. Run `pnpm install`: the API adds `nodemailer`.
+  2. Set up email in Cloudflare and the API settings (see "Email" below).
+     Production never set `RESEND_API_KEY`, so there is no Resend setting to
+     move; delete it from `apps/api/.env` if it is there, since the API no
+     longer reads it.
+  3. Run the cross-world link check below on the production database and
+     confirm it returns no rows. The join-table migrations refuse to run
+     while any exist.
+  4. Build, then stop the API (including the MCP endpoint). After the
+     migrations, an API still running the old release fails to create
+     links, chapters, scenes, plot points, and gallery images until it is
+     restarted.
+     Alert emails still queued from the old release carry no key; the new
+     API sends them as before, one row per try, without the check that
+     stops a second send.
+  5. Move Postgres's data into its named volume. Until now Compose mounted
+     the named volume at `/var/lib/postgresql/data`, but the postgres 18
+     image stores its data in `/var/lib/postgresql/18/docker` and declares
+     `/var/lib/postgresql` as its volume, so the database is in an anonymous
+     volume and the named one is empty. Do this on production and on every
+     existing development setup, with the API stopped. Never run
+     `docker compose down` (or `up -V`, or a volume prune) before this step
+     is done: it would orphan the database. From the directory with
+     `docker-compose.yml` and the root `.env`:
+
+     ```sh
+     set -a; . ./.env; set +a
+     PG=loreum-postgres${CONTAINER_SUFFIX}
+     # a. Back up, and note the database's size and a row count.
+     docker exec "$PG" pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB" > before-volume-move.dump
+     docker exec "$PG" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc \
+       "SELECT pg_database_size(current_database()), (SELECT count(*) FROM ledger_entries)"
+     # b. Find the anonymous volume (mounted at /var/lib/postgresql) and the
+     #    named one (mounted at /var/lib/postgresql/data).
+     docker inspect "$PG" --format '{{range .Mounts}}{{.Name}} {{.Destination}}{{"\n"}}{{end}}'
+     OLD=<name shown for /var/lib/postgresql>
+     NEW=<name shown for /var/lib/postgresql/data>
+     # c. Stop the container and copy, keeping ownership and permissions.
+     #    It copies only into an empty named volume, and stops on any
+     #    layout it doesn't expect.
+     docker stop "$PG"
+     docker run --rm -v "$OLD":/from:ro -v "$NEW":/to alpine sh -c '
+       if [ -f /from/18/docker/PG_VERSION ] && [ -z "$(ls -A /to)" ]; then
+         cp -a /from/. /to/ && echo copied
+       elif [ -f /to/18/docker/PG_VERSION ] && [ ! -f /from/18/docker/PG_VERSION ]; then
+         echo "already in the named volume, nothing to copy"
+       else
+         echo "unexpected layout: nothing copied"; exit 1
+       fi'
+     ```
+
+     On Linux, which production runs, the database is in the anonymous
+     volume and step c copies it. Docker Desktop resolves the nested mount
+     differently and has kept development databases in the named volume
+     already, at `18/docker`; there step c copies nothing.
+
+     With this release's `docker-compose.yml` in place, run
+     `docker compose up -d`. It recreates Postgres with the named volume at
+     `/var/lib/postgresql`, and Redis and OpenSearch with their ports
+     published on `127.0.0.1` only. Run the size and count query from step a
+     again: both figures must match. Keep the old volume until they do, and
+     restore from `before-volume-move.dump` if they don't; once they match,
+     `docker volume rm "$OLD"` frees it. Confirm with `docker ps` that
+     `loreum-opensearch` is healthy. Its health check now uses HTTPS and
+     the admin login while the security plugin is on. A server that never set
+     `OPENSEARCH_ADMIN_PASSWORD` must add it to the root `.env` first (see
+     "Root (Docker Compose)") and run
+     `docker compose up -d --no-deps loreum-opensearch`; until then
+     OpenSearch restarts in a loop. Production already has it set.
+
+  6. `prisma migrate deploy` applies these migrations, in this order. Each
+     join-table migration checks for rows that join two worlds before it
+     changes anything and stops with an error naming the check below if
+     there are any; the rest of each runs in one transaction. If one
+     stopped, fix or delete the rows the check lists, run
+     `pnpm --filter api exec prisma migrate resolve --rolled-back <migration name>`,
+     and migrate again.
+     - `20261218000000_join_table_project_scope` adds `projectId` to
+       `entity_tags`, `lore_article_tags`, `timeline_event_entities`, and
+       `lore_article_entities`, fills it from the article, event, or entity
+       each row belongs to, and makes both foreign keys of those tables, and
+       the source and target keys of `relationships`, include `projectId`.
+       It also adds reverse-lookup indexes to those tables and to
+       `plot_point_entities` and `scene_characters`.
+     - `20261218000100_story_and_gallery_project_scope` adds `projectId` to
+       `chapters`, `scenes`, and `plot_points`, filled from the work,
+       chapter, or plotline, and to `scene_characters`, `scene_settings`,
+       `scene_arcs`, `plot_point_entities`, and `entity_images`, filled from
+       the scene, plot point, or entity. Every foreign key of those tables
+       that leads to a record of the world includes `projectId`, as do the
+       entity key of `entity_former_slugs` and the source keys of
+       `content_references`. A gallery image must be an image uploaded to
+       the entity's world.
+     - `20261218000200_outbound_email_tries` adds nullable `idempotencyKey`
+       and `attempts` (1 for existing rows) to `outbound_emails`.
+     - `20261218000300_outbound_email_key_index` builds the unique index on
+       `idempotencyKey` with `CREATE INDEX CONCURRENTLY`.
+     - `20261218000400_ledger_created_at_index` builds an index on
+       `ledger_entries("createdAt")` with `CREATE INDEX CONCURRENTLY`, for
+       the admin dashboard. If the build fails, run
+       `DROP INDEX CONCURRENTLY "ledger_entries_createdAt_idx";`, then
+       `prisma migrate resolve --rolled-back 20261218000400_ledger_created_at_index`,
+       and migrate again.
+  7. Run the SMTP login check from "Email" below, then start both apps.
+
+  **Email.** In the Cloudflare dashboard, onboard the sending domain under
+  Email Service > Email Sending, so its DNS records are added, and wait
+  until the domain shows as verified. Create an API token (My Profile > API
+  Tokens > Create Custom Token) with the account permission "Email Sending:
+  Edit". In `apps/api/.env`, set `SMTP_HOST=smtp.mx.cloudflare.net`,
+  `SMTP_PORT=465`, `SMTP_USER=api_token`, `SMTP_PASSWORD` to the token,
+  `MAIL_FROM` to an address on the onboarded domain, and `ALERT_EMAIL_TO`.
+  This command connects with those settings and logs in without sending
+  anything; it prints `SMTP login OK`, or the error and reply codes:
+
+  ```sh
+  cd apps/api && node --env-file=.env -e '
+    require("nodemailer").createTransport({
+      host: process.env.SMTP_HOST, port: 465, secure: true,
+      auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD },
+    }).verify().then(() => console.log("SMTP login OK"),
+      (e) => { console.error(e.code, e.responseCode); process.exit(1); })'
+  ```
+
+  After the next alert, its row in `outbound_emails` shows `SENT`, or
+  `FAILED` with the SMTP reply code.
+
+  **Cross-world link check.** Each row is a link between records of two
+  worlds: a tag on an entity or article; an entity on an event, article,
+  scene, or plot point; a scene's location or plotline; a gallery image from
+  another world or from an account; a relationship whose end is in another
+  world than the relationship; an old address or a reference row whose
+  record is in another world. Run it with `psql "$DATABASE_URL"` before
+  migrating. Loreum never writes such rows, so a row here comes from an
+  older bug or a manual edit, and the author should decide whether to
+  recreate the link inside one world before you delete it.
+
+  ```sql
+  WITH scene_world AS (
+         SELECT s.id, w."projectId" FROM scenes s
+           JOIN chapters c ON c.id = s."chapterId"
+           JOIN works w ON w.id = c."workId"),
+       point_world AS (
+         SELECT p.id, pl."projectId" FROM plot_points p
+           JOIN plotlines pl ON pl.id = p."plotlineId")
+  SELECT 'entity_tags' AS link, l."entityId" AS owner_id, l."tagId" AS linked_id,
+         e."projectId" AS owner_world, t."projectId" AS linked_world
+    FROM entity_tags l
+    JOIN entities e ON e.id = l."entityId"
+    JOIN tags t ON t.id = l."tagId"
+   WHERE e."projectId" <> t."projectId"
+  UNION ALL
+  SELECT 'lore_article_tags', l."loreArticleId", l."tagId", a."projectId", t."projectId"
+    FROM lore_article_tags l
+    JOIN lore_articles a ON a.id = l."loreArticleId"
+    JOIN tags t ON t.id = l."tagId"
+   WHERE a."projectId" <> t."projectId"
+  UNION ALL
+  SELECT 'timeline_event_entities', l."timelineEventId", l."entityId", ev."projectId", e."projectId"
+    FROM timeline_event_entities l
+    JOIN timeline_events ev ON ev.id = l."timelineEventId"
+    JOIN entities e ON e.id = l."entityId"
+   WHERE ev."projectId" <> e."projectId"
+  UNION ALL
+  SELECT 'lore_article_entities', l."loreArticleId", l."entityId", a."projectId", e."projectId"
+    FROM lore_article_entities l
+    JOIN lore_articles a ON a.id = l."loreArticleId"
+    JOIN entities e ON e.id = l."entityId"
+   WHERE a."projectId" <> e."projectId"
+  UNION ALL
+  SELECT 'relationships', r.id, s.id || ' -> ' || t.id, r."projectId",
+         s."projectId" || ' -> ' || t."projectId"
+    FROM relationships r
+    JOIN entities s ON s.id = r."sourceEntityId"
+    JOIN entities t ON t.id = r."targetEntityId"
+   WHERE s."projectId" <> r."projectId" OR t."projectId" <> r."projectId"
+  UNION ALL
+  SELECT 'scene_characters', l."sceneId", l."entityId", s."projectId", e."projectId"
+    FROM scene_characters l
+    JOIN scene_world s ON s.id = l."sceneId"
+    JOIN entities e ON e.id = l."entityId"
+   WHERE s."projectId" <> e."projectId"
+  UNION ALL
+  SELECT 'scene_settings', l."sceneId", l."entityId", s."projectId", e."projectId"
+    FROM scene_settings l
+    JOIN scene_world s ON s.id = l."sceneId"
+    JOIN entities e ON e.id = l."entityId"
+   WHERE s."projectId" <> e."projectId"
+  UNION ALL
+  SELECT 'scene_arcs', l."sceneId", l."plotlineId", s."projectId", pl."projectId"
+    FROM scene_arcs l
+    JOIN scene_world s ON s.id = l."sceneId"
+    JOIN plotlines pl ON pl.id = l."plotlineId"
+   WHERE s."projectId" <> pl."projectId"
+  UNION ALL
+  SELECT 'plot_point_entities', l."plotPointId", l."entityId", p."projectId", e."projectId"
+    FROM plot_point_entities l
+    JOIN point_world p ON p.id = l."plotPointId"
+    JOIN entities e ON e.id = l."entityId"
+   WHERE p."projectId" <> e."projectId"
+  UNION ALL
+  SELECT 'entity_images', l."entityId", l."imageId", e."projectId",
+         coalesce(i."projectId", 'account ' || i."accountOwnerId")
+    FROM entity_images l
+    JOIN entities e ON e.id = l."entityId"
+    JOIN images i ON i.id = l."imageId"
+   WHERE i."projectId" IS DISTINCT FROM e."projectId"
+  UNION ALL
+  SELECT 'entity_former_slugs', f.slug, f."entityId", f."projectId", e."projectId"
+    FROM entity_former_slugs f
+    JOIN entities e ON e.id = f."entityId"
+   WHERE f."projectId" <> e."projectId"
+  UNION ALL
+  SELECT 'content_references', r.id, r."sourceModel" || ' ' || r."sourceId", r."projectId",
+         coalesce(e."projectId", a."projectId", ev."projectId", pl."projectId",
+                  p."projectId", w."projectId", cw."projectId", s."projectId")
+    FROM content_references r
+    LEFT JOIN entities e ON e.id = r."entityId"
+    LEFT JOIN lore_articles a ON a.id = r."loreArticleId"
+    LEFT JOIN timeline_events ev ON ev.id = r."timelineEventId"
+    LEFT JOIN plotlines pl ON pl.id = r."plotlineId"
+    LEFT JOIN point_world p ON p.id = r."plotPointId"
+    LEFT JOIN works w ON w.id = r."workId"
+    LEFT JOIN chapters c ON c.id = r."chapterId"
+    LEFT JOIN works cw ON cw.id = c."workId"
+    LEFT JOIN scene_world s ON s.id = r."sceneId"
+   WHERE coalesce(e."projectId", a."projectId", ev."projectId", pl."projectId",
+                  p."projectId", w."projectId", cw."projectId", s."projectId")
+         <> r."projectId";
+  ```
 
 - **0.10.0:** Do these in order.
   1. Run `pnpm install`: the API adds `@aws-sdk/s3-request-presigner`,
@@ -565,19 +830,26 @@ again is a new alert even within the hour. Limits are
 `ABUSE_EXPORTS_PER_DAY`.
 
 **Email.** Operator alerts are the first email the API sends. It sends
-through Resend's API, as plain text, and records every attempt in the
-`outbound_emails` table (kind, recipient count, subject, outcome) without
-its body. An abuse alert is queued: the request that crossed a limit only
-adds a `send-email` job to the `notifications` queue, and the queue's worker,
-which runs inside each API process, sends it. A failed send is tried again 5
+over SMTP (Cloudflare Email Service in production), as plain text, and
+records every email in the `outbound_emails` table (kind, recipient count,
+subject, outcome, tries) without its body. An abuse alert is queued: the
+request that crossed a limit only adds a `send-email` job to the
+`notifications` queue, and the queue's worker, which runs inside each API
+process, sends it. The job carries a random key, the same on every try, and
+every try updates that key's row, marked `SENDING` before the message goes
+to the server, so a try after a recorded send does not send again. An alert can still arrive twice when the server accepted it
+but its reply was lost, or when the row could not be updated after the
+send. A failed send is tried again 5
 minutes, 20 minutes, 1 hour, 2 hours, and 4 hours after the first try; a job
 that fails every try stays in the queue's failed set for 30 days (up to 10,000 per queue; an alert goes out when a queue holds 1,000), its last error is
 logged, and `loreum_queue_failed_jobs` in `/v1/metrics` counts it. The Redis
 outage alert cannot use a queue kept in Redis, so the API process sends it
-directly, in the background, with a 10-second timeout. At most 24 alert
+directly, in the background. Each step of a send has its own 10-second
+limit: connecting, the server's greeting, and each wait for the server's
+reply, so a slow server can stretch a send past 10 seconds in total. At most 24 alert
 emails go out per UTC day across all processes; alerts past that are
 recorded as held back and listed in a digest, sent hourly once the day's
-limit allows. Without `RESEND_API_KEY` each email is written to the log
+limit allows. Without `SMTP_HOST` each email is written to the log
 instead.
 
 ## Cloudflare edge caching of images

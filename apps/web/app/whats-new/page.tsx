@@ -4,6 +4,15 @@ import { SignalDot } from "@/components/signal-panel";
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.11.0",
+    date: "December 2026",
+    title: "Links that stay in their world, and an admin dashboard",
+    highlights: [
+      "Every link between records, such as tags, scene casts, and gallery images, is checked by the database to stay inside its world",
+      "Site admins have a dashboard of sign-ups and usage",
+    ],
+  },
+  {
     version: "0.10.0",
     date: "December 2026",
     title: "Dates, names, and ages that follow the story, and backups",

@@ -2,6 +2,7 @@ import { ConflictException } from "@nestjs/common";
 import { Prisma } from "../../generated/prisma/client";
 import { slugify } from "../common/utils/slug";
 import { PLAIN_PROJECT_SETTINGS } from "../projects/plain-settings";
+import { WORLD_COPY_MODELS } from "../prisma/world-copy";
 
 /**
  * Row-level snapshots of the records the audit ledger tracks, and the
@@ -202,6 +203,9 @@ const TABLE_KEY: Record<Table, string[]> = {
   plotPoint: ["id"],
   plotPointEntity: ["plotPointId", "entityId"],
 };
+
+/** Tables whose rows hold a copy of their world's projectId. */
+const WORLD_COPY_TABLES = new Set<Table>(WORLD_COPY_MODELS);
 
 /** [column, referenced table, referenced key column] for every foreign key. */
 const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
@@ -445,7 +449,12 @@ function plain<T>(value: T): T {
 }
 
 async function rowsWhere(tx: Tx, table: Table, where: object): Promise<Row[]> {
-  return plain(await db(tx, table).findMany({ where }));
+  // Snapshots hold whole rows, including the world copy that PrismaService
+  // omits from query results.
+  const omit = WORLD_COPY_TABLES.has(table)
+    ? { omit: { projectId: false } }
+    : {};
+  return plain(await db(tx, table).findMany({ where, ...omit }));
 }
 
 /** The key column of a table with a single-column key. */
@@ -1453,13 +1462,33 @@ function withNameSlugs(table: Table, row: Row): Row {
   return { ...row, slug: slugify(String(row.name)) };
 }
 
-async function insertRows(tx: Tx, rows: TableRows): Promise<void> {
+/**
+ * Gives a row from an entry recorded before its table had a projectId (see
+ * WORLD_COPY_MODELS) the world it was recorded in. A ledger entry only ever
+ * holds rows of its own world, and the foreign keys refuse the insert if a
+ * linked record is in another one.
+ */
+function withProjectId(table: Table, row: Row, projectId: string): Row {
+  if (!WORLD_COPY_TABLES.has(table) || row.projectId != null) return row;
+  return { ...row, projectId };
+}
+
+async function insertRows(
+  tx: Tx,
+  projectId: string,
+  rows: TableRows,
+): Promise<void> {
   for (const table of INSERT_ORDER) {
     const list = rows[table];
     if (!list?.length) continue;
     try {
       await db(tx, table).createMany({
-        data: list.map((r) => writable(table, withNameSlugs(table, r))),
+        data: list.map((r) =>
+          writable(
+            table,
+            withProjectId(table, withNameSlugs(table, r), projectId),
+          ),
+        ),
       });
     } catch (err) {
       if (
@@ -1738,7 +1767,7 @@ export async function restoreDeleted(
   await assertDependencies(tx, toWrite, snapshot.labels);
   await assertNoCycles(tx, toWrite, snapshot.pointers);
   await assertNamesAvailable(tx, toWrite);
-  await insertRows(tx, toWrite);
+  await insertRows(tx, projectId, toWrite);
 
   // A pointer is put back only where the field still holds what the delete
   // left in it, so rows deleted since, or given another value by the author,
@@ -1810,7 +1839,7 @@ export async function restoreUpdated(
     const scope = sets[table];
     if (scope) {
       await db(tx, table).deleteMany({ where: scope });
-      await insertRows(tx, { [table]: rows });
+      await insertRows(tx, projectId, { [table]: rows });
       continue;
     }
 
@@ -1840,7 +1869,7 @@ export async function restoreUpdated(
             `This change can't be undone: the ${NOUN[main][0]} no longer exists.`,
           );
         }
-        await insertRows(tx, { [table]: [row] });
+        await insertRows(tx, projectId, { [table]: [row] });
       }
     }
   }

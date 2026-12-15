@@ -629,7 +629,7 @@ async function main() {
       { entityId: endor.id, tagId: tagMap["battle"]! },
       { entityId: deathStar.id, tagId: tagMap["imperial"]! },
       { entityId: falcon.id, tagId: tagMap["smuggler"]! },
-    ],
+    ].map((link) => ({ ...link, projectId: p })),
     skipDuplicates: true,
   });
 
@@ -1019,7 +1019,7 @@ async function main() {
         entityId: palpatine.id,
         role: "victim",
       },
-    ],
+    ].map((link) => ({ ...link, projectId: p })),
     skipDuplicates: true,
   });
 
@@ -1257,6 +1257,7 @@ Overconfidence. The Emperor's entire strategy depends on fear — and when the D
   // Chapters & Scenes for A New Hope
   const anhCh1 = await prisma.chapter.create({
     data: {
+      projectId: p,
       workId: aNewHope.id,
       title: "Tatooine",
       sequenceNumber: 1,
@@ -1267,6 +1268,7 @@ Overconfidence. The Emperor's entire strategy depends on fear — and when the D
 
   const anhCh2 = await prisma.chapter.create({
     data: {
+      projectId: p,
       workId: aNewHope.id,
       title: "Mos Eisley & The Falcon",
       sequenceNumber: 2,
@@ -1276,6 +1278,7 @@ Overconfidence. The Emperor's entire strategy depends on fear — and when the D
 
   const anhCh3 = await prisma.chapter.create({
     data: {
+      projectId: p,
       workId: aNewHope.id,
       title: "The Death Star",
       sequenceNumber: 3,
@@ -1285,6 +1288,7 @@ Overconfidence. The Emperor's entire strategy depends on fear — and when the D
 
   const anhCh4 = await prisma.chapter.create({
     data: {
+      projectId: p,
       workId: aNewHope.id,
       title: "Battle of Yavin",
       sequenceNumber: 4,
@@ -1343,7 +1347,7 @@ Overconfidence. The Emperor's entire strategy depends on fear — and when the D
         description:
           'Luke flies into the Death Star trench. Vader is on his tail. Han returns at the last moment. "Use the Force, Luke." He fires. The Death Star explodes.',
       },
-    ],
+    ].map((scene) => ({ ...scene, projectId: p })),
   });
 
   // Add POV characters to scenes via SceneCharacter join table
@@ -1375,7 +1379,7 @@ Overconfidence. The Emperor's entire strategy depends on fear — and when the D
         entityId: luke.id,
         isPov: true,
       },
-    ],
+    ].map((link) => ({ ...link, projectId: p })),
   });
 
   console.log("\nSeed complete!");

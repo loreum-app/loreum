@@ -553,6 +553,65 @@ describe("Entities (integration)", () => {
       expect(res.body).toHaveProperty("entityTags");
     });
 
+    it("lists the events and lore an entity appears in, with only the link's own ids", async () => {
+      const send = (path: string, body: object) =>
+        request(app.getHttpServer())
+          .post(`/v1/projects/${projectSlug}/${path}`)
+          .set("Cookie", authCookie)
+          .set("x-csrf-token", csrfToken)
+          .send(body)
+          .expect(201);
+      const boromir = await send("entities", {
+        type: "CHARACTER",
+        name: "Boromir",
+      });
+      const event = await send("timeline", {
+        name: "Breaking of the Fellowship",
+        date: "TA 3019-02-26",
+        sortOrder: 1,
+        significance: "major",
+        entitySlugs: ["boromir"],
+      });
+      const article = await send("lore", {
+        title: "The Horn of Gondor",
+        content: "Blown at Amon Hen.",
+        category: "artifacts",
+        entitySlugs: ["boromir"],
+      });
+
+      const res = await request(app.getHttpServer())
+        .get(`${base()}/boromir`)
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .expect(200);
+
+      expect(res.body.timelineEventEntities).toEqual([
+        {
+          timelineEventId: event.body.id,
+          entityId: boromir.body.id,
+          role: null,
+          timelineEvent: {
+            id: event.body.id,
+            name: "Breaking of the Fellowship",
+            date: "TA 3019-02-26",
+            significance: "major",
+          },
+        },
+      ]);
+      expect(res.body.loreArticleEntities).toEqual([
+        {
+          loreArticleId: article.body.id,
+          entityId: boromir.body.id,
+          loreArticle: {
+            id: article.body.id,
+            title: "The Horn of Gondor",
+            slug: "the-horn-of-gondor",
+            category: "artifacts",
+          },
+        },
+      ]);
+    });
+
     it("returns 404 for non-existent entity", async () => {
       await request(app.getHttpServer())
         .get(`${base()}/nope`)

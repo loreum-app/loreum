@@ -48,7 +48,12 @@ describe("A job on the retry ladder is tried again for four hours before it is g
       name: "send-email",
     } as unknown as MinimalJob;
     expect(
-      ladderBackoff(2, LADDER_BACKOFF, new Error("Resend answered 500"), job),
+      ladderBackoff(
+        2,
+        LADDER_BACKOFF,
+        new Error("SMTP server answered 421 (ECONNECTION)"),
+        job,
+      ),
     ).toBe(13 * MINUTE);
   });
 

@@ -305,4 +305,140 @@ describe("Storyboard (integration)", () => {
       expect(res.body.title).toBe("Inciting Incident");
     });
   });
+
+  // -------------------------------------------------------------------------
+  // Response shape
+  // -------------------------------------------------------------------------
+
+  describe("Response shape", () => {
+    /** Paths of the objects in a JSON body that have a projectId. */
+    function withProjectId(value: unknown, path = "$"): string[] {
+      if (Array.isArray(value)) {
+        return value.flatMap((item, i) => withProjectId(item, `${path}[${i}]`));
+      }
+      if (value === null || typeof value !== "object") return [];
+      const own = "projectId" in value ? [path] : [];
+      return [
+        ...own,
+        ...Object.entries(value).flatMap(([key, child]) =>
+          withProjectId(child, `${path}.${key}`),
+        ),
+      ];
+    }
+
+    it("leaves the world id out of chapters, scenes, plot points, and their links", async () => {
+      const send = async (
+        method: "post" | "patch",
+        path: string,
+        body: object,
+      ) =>
+        (
+          await request(app.getHttpServer())
+            [method](`/v1/projects/${projectSlug}${path}`)
+            .set("Cookie", authCookie)
+            .set("x-csrf-token", csrfToken)
+            .send(body)
+        ).body;
+      const get = async (path: string) =>
+        (
+          await request(app.getHttpServer())
+            .get(`/v1/projects/${projectSlug}${path}`)
+            .set("Cookie", authCookie)
+            .set("x-csrf-token", csrfToken)
+            .expect(200)
+        ).body;
+      await send("post", "/entities", { type: "CHARACTER", name: "Ilsa" });
+      await send("post", "/entities", { type: "LOCATION", name: "Harbor" });
+      await send("post", "/entities", { type: "LOCATION", name: "Reef" });
+      await send("post", "/storyboard/plotlines", { name: "Rebellion" });
+      await send("post", "/storyboard/plotlines", { name: "Exile" });
+      await send("post", "/storyboard/works", {
+        title: "Saltway",
+        chronologicalOrder: 1,
+        releaseOrder: 1,
+      });
+      const chapter = await send("post", "/storyboard/works/saltway/chapters", {
+        title: "Low Tide",
+        sequenceNumber: 1,
+      });
+      const scene = await send("post", "/storyboard/scenes", {
+        chapterId: chapter.id,
+        sequenceNumber: 1,
+        characterSlugs: ["ilsa"],
+        locationSlugs: ["harbor", "reef"],
+        plotlineSlugs: ["rebellion", "exile"],
+      });
+      const point = await send(
+        "post",
+        "/storyboard/plotlines/rebellion/points",
+        {
+          title: "Trench run",
+          entitySlugs: ["ilsa"],
+          sceneId: scene.id,
+        },
+      );
+      const image = await prisma.image.create({
+        data: {
+          projectId: (
+            await prisma.project.findUniqueOrThrow({
+              where: { slug: projectSlug },
+            })
+          ).id,
+          storageKey: "story/ilsa.png",
+          contentType: "image/png",
+          byteSize: 1,
+          width: 1,
+          height: 1,
+        },
+      });
+      const gallery = await send("post", "/entities/ilsa/images", {
+        imageId: image.id,
+      });
+
+      const bodies = {
+        overview: await get("/storyboard"),
+        works: await get("/storyboard/works"),
+        work: await get("/storyboard/works/saltway"),
+        plotline: await get("/storyboard/plotlines/rebellion"),
+        chapterScenes: await get(`/storyboard/scenes?chapterId=${chapter.id}`),
+        workScenes: await get(`/storyboard/scenes?workId=${chapter.workId}`),
+        scene: await get(`/storyboard/scenes/${scene.id}`),
+        createdScene: scene,
+        createdChapter: chapter,
+        createdPoint: point,
+        updatedScene: await send("patch", `/storyboard/scenes/${scene.id}`, {
+          addCharacterSlugs: ["ilsa"],
+        }),
+        gallery,
+        galleryList: await get("/entities/ilsa/images"),
+        entity: await get("/entities/ilsa"),
+        harbor: await get("/entities/harbor"),
+      };
+      expect(
+        Object.fromEntries(
+          Object.entries(bodies).map(([name, body]) => [
+            name,
+            withProjectId(body),
+          ]),
+        ),
+      ).toEqual({
+        // Works, plotlines, and entities had a projectId before links did.
+        overview: ["$.plotlines[0]", "$.plotlines[1]", "$.works[0]"],
+        works: ["$[0]"],
+        work: ["$"],
+        plotline: ["$"],
+        chapterScenes: [],
+        workScenes: [],
+        scene: [],
+        createdScene: [],
+        createdChapter: [],
+        createdPoint: [],
+        updatedScene: [],
+        gallery: [],
+        galleryList: [],
+        entity: ["$"],
+        harbor: ["$"],
+      });
+    });
+  });
 });

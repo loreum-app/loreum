@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "crypto";
 import { INestApplication } from "@nestjs/common";
+import nodemailer from "nodemailer";
 import request from "supertest";
 import {
   afterAll,
@@ -18,7 +19,9 @@ const ENV_KEYS = [
   "METRICS_TOKEN",
   "ALERT_WEBHOOK_URL",
   "ALERT_EMAIL_TO",
-  "RESEND_API_KEY",
+  "SMTP_HOST",
+  "SMTP_USER",
+  "SMTP_PASSWORD",
   "MAIL_FROM",
   "ABUSE_THROTTLED_PER_5_MIN",
   "ABUSE_IMAGE_GIB_PER_HOUR",
@@ -152,21 +155,20 @@ describe("Observability (integration)", () => {
         THROTTLE_DISABLED: "false",
         ABUSE_THROTTLED_PER_5_MIN: "1",
         ALERT_EMAIL_TO: "ops@example.test",
-        RESEND_API_KEY: "re_test_key",
+        SMTP_HOST: "smtp.mx.cloudflare.net",
+        SMTP_USER: "api_token",
+        SMTP_PASSWORD: "cf-test-token",
         MAIL_FROM: "Loreum <alerts@example.test>",
       });
-      // Resend, answering after three seconds.
-      const sentToResend: unknown[] = [];
-      vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-        if (String(input) !== "https://api.resend.com/emails") {
-          throw new Error(`unexpected request to ${String(input)}`);
-        }
-        sentToResend.push(JSON.parse(String(init?.body)));
-        await new Promise((resolve) => setTimeout(resolve, 3000));
-        return new Response(JSON.stringify({ id: "email-1" }), {
-          status: 200,
-        });
-      });
+      // The SMTP server, answering after three seconds.
+      const sentOverSmtp: unknown[] = [];
+      vi.spyOn(nodemailer, "createTransport").mockReturnValue({
+        sendMail: async (mail: unknown) => {
+          sentOverSmtp.push(mail);
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+          return { messageId: "<m1@example.test>", rejected: [] };
+        },
+      } as unknown as ReturnType<typeof nodemailer.createTransport>);
       const client = `198.51.100.${Math.floor(Math.random() * 250) + 1}`;
       const timings: { status: number; ms: number }[] = [];
 
@@ -185,10 +187,10 @@ describe("Observability (integration)", () => {
       const refused = timings.filter((t) => t.status === 429);
       expect(refused.length).toBeGreaterThan(0);
       expect(refused.every((t) => t.ms < 1000)).toBe(true);
-      await vi.waitFor(() => expect(sentToResend).toHaveLength(1), {
+      await vi.waitFor(() => expect(sentOverSmtp).toHaveLength(1), {
         timeout: 10_000,
       });
-      expect(sentToResend).toEqual([
+      expect(sentOverSmtp).toEqual([
         {
           from: "Loreum <alerts@example.test>",
           to: ["ops@example.test"],

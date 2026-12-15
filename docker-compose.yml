@@ -1,3 +1,5 @@
+# Ports are published on 127.0.0.1 only: the API runs on the same host and
+# connects through localhost, and nothing else should reach these services.
 services:
   loreum-postgres:
     image: postgres:18-alpine
@@ -7,9 +9,12 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
     ports:
-      - "${DB_PORT}:5432"
+      - "127.0.0.1:${DB_PORT}:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # The postgres 18 image keeps its data in /var/lib/postgresql/18/docker
+      # and declares /var/lib/postgresql as its volume; a mount below that
+      # leaves the data in an anonymous volume.
+      - postgres_data:/var/lib/postgresql
     networks:
       - loreum-network
     healthcheck:
@@ -23,7 +28,7 @@ services:
     image: redis:7-alpine
     container_name: loreum-redis${CONTAINER_SUFFIX:-}
     ports:
-      - "${REDIS_PORT}:6379"
+      - "127.0.0.1:${REDIS_PORT}:6379"
     volumes:
       - redis_data:/data
     networks:
@@ -45,16 +50,19 @@ services:
       OPENSEARCH_INITIAL_ADMIN_PASSWORD: ${OPENSEARCH_ADMIN_PASSWORD:-}
       OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
     ports:
-      - "${OPENSEARCH_PORT:-19200}:9200"
+      - "127.0.0.1:${OPENSEARCH_PORT:-19200}:9200"
     volumes:
       - opensearch_data:/usr/share/opensearch/data
     networks:
       - loreum-network
+    # With the security plugin on (the default), the node serves HTTPS with
+    # its own certificate and asks for the admin login. $$ leaves the
+    # variables for the container's shell to read.
     healthcheck:
       test:
         [
           "CMD-SHELL",
-          "curl -sf http://localhost:9200/_cluster/health || exit 1",
+          'if [ "$$DISABLE_SECURITY_PLUGIN" = "true" ]; then curl -sf http://localhost:9200/_cluster/health; else curl -sfk -u "admin:$$OPENSEARCH_INITIAL_ADMIN_PASSWORD" https://localhost:9200/_cluster/health; fi || exit 1',
         ]
       interval: 15s
       timeout: 10s

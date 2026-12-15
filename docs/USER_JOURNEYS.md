@@ -133,7 +133,7 @@ Detailed user flows through Loreum. These inform the data model, API surface, an
 1.  Project owner goes to Project Settings > Team
 2.  Clicks "Invite Member" → enters email address
 3.  Selects role: Editor, Viewer, or Commenter
-4.  Invitation sent via email (Resend) with a link
+4.  Invitation sent by email with a link
 5.  Invitee clicks link → signs in (or signs up) → added to project
 6.  Invitee sees the project in their project list with a "Shared" badge
 

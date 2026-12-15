@@ -1,5 +1,5 @@
 import { Injectable, Logger } from "@nestjs/common";
-import { z } from "zod";
+import nodemailer from "nodemailer";
 import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
 
@@ -14,9 +14,10 @@ export interface OutgoingMessage {
   /** Plain text only: nothing to escape and nothing for a mail client to load. */
   text: string;
   /**
-   * Sent as Resend's Idempotency-Key: Resend sends one email for any number
-   * of requests with the same key, so a retry after a send that timed out
-   * cannot send it twice. The queue passes its job id.
+   * Names one email across tries: every try with the same key updates one
+   * outbound_emails row, and a try after a recorded send does not send
+   * again. The queue listener sets a random one when it queues the email,
+   * and the job's data carries it to every try.
    */
   idempotencyKey?: string;
 }
@@ -34,26 +35,41 @@ export type SendOutcome =
  * the cap allows, which is the next UTC day at the latest.
  */
 export const OPS_ALERT_DAILY_CAP = 24;
-const SEND_TIMEOUT_MS = 10_000;
+/** Limit on each SMTP step: connecting, the greeting, and every reply. */
+const SMTP_TIMEOUT_MS = 10_000;
 /** The most held-back alerts one digest lists; the rest follow in the next. */
 const DIGEST_LIMIT = 50;
 
-/** Resend's answer to a send: the email's id on success. */
-const ResendSent = z.object({ id: z.string().min(1) });
-/** Resend's error body. Only `name` is kept: a fixed code such as rate_limit_exceeded. Its message can quote addresses. */
-const ResendError = z.object({ name: z.string().regex(/^[a-z_]{1,64}$/) });
+type SmtpSettings = NonNullable<AppConfig["mail"]["smtp"]>;
+
+/** An outbound_emails row a try of a keyed email updates. */
+interface RecordedTry {
+  id: string;
+  status: string;
+  attempts: number;
+}
 
 /**
- * Sends email through Resend's API and records each attempt in
- * outbound_emails without its body. The design follows perpetual-docketing's
- * OutboundMail. A refused or failed send is an outcome, not an exception: the
- * queue job that sends an alert throws on FAILED so the retry ladder tries
- * again, and the direct path (an alert about Redis itself) only logs it. A
- * database failure while recording is logged, and the outcome still
- * returned, so an email that went is not sent again.
+ * Sends email over SMTP (SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD) and
+ * records each email in outbound_emails without its body. The design follows
+ * perpetual-docketing's OutboundMail. A refused or failed send is an outcome,
+ * not an exception: the queue job that sends an alert throws on FAILED so the
+ * retry ladder tries again, and the direct path (an alert about Redis itself)
+ * only logs it.
  *
- * Without RESEND_API_KEY nothing is sent: the email is logged (LOGGED), which
- * is how development and tests run.
+ * A queued email carries an idempotency key. Its first try writes a SENDING
+ * row before contacting the SMTP server, and the outcome replaces it. A later
+ * try of the same job reads that row: after SENT it does not send again;
+ * after FAILED it sends again; after SENDING, the previous try stopped
+ * before recording its outcome, so it sends again. Duplicates remain
+ * possible in two cases: the server accepted the message but its reply was
+ * lost (a timeout after the message was sent is recorded as FAILED), or the
+ * server accepted it and the update to SENT failed or the process stopped
+ * before it. While the database is down, sends are not recorded and every
+ * try sends.
+ *
+ * Without SMTP_HOST nothing is sent: the email is logged (LOGGED), which is
+ * how development and tests run.
  *
  * The daily cap is counted before sending, so alerts sent at the same moment
  * can pass it by a few.
@@ -61,6 +77,8 @@ const ResendError = z.object({ name: z.string().regex(/^[a-z_]{1,64}$/) });
 @Injectable()
 export class OutboundMail {
   private readonly logger = new Logger(OutboundMail.name);
+
+  private transport?: ReturnType<typeof smtpTransport>;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -71,6 +89,9 @@ export class OutboundMail {
     if (message.to.length === 0) {
       throw new Error(`no recipients for a ${message.kind} email`);
     }
+    const earlier = await this.earlierTry(message);
+    if (earlier?.status === "SENT") return { status: "ALREADY_SENT" };
+    if (earlier?.status === "OVER_BUDGET") return { status: "OVER_BUDGET" };
     if (
       message.periodKey !== null &&
       (await this.alreadySent(message.kind, message.periodKey))
@@ -78,18 +99,30 @@ export class OutboundMail {
       return { status: "ALREADY_SENT" };
     }
     if (message.kind === "OPS_ALERT" && (await this.opsAlertCapReached())) {
-      await this.record(message, { status: "OVER_BUDGET" });
+      await this.record(message, { status: "OVER_BUDGET" }, earlier);
       return { status: "OVER_BUDGET" };
     }
-    const apiKey = this.config.mail.apiKey;
-    if (apiKey === null) {
+    const smtp = this.config.mail.smtp;
+    if (smtp === null) {
       this.logger.log(
-        `would send ${message.kind} "${message.subject}" to ${message.to.length} recipient(s); RESEND_API_KEY is not set`,
+        `would send ${message.kind} "${message.subject}" to ${message.to.length} recipient(s); SMTP_HOST is not set`,
       );
       return { status: "LOGGED" };
     }
-    const outcome = await this.post(message, apiKey);
-    await this.record(message, outcome);
+    if (earlier?.status === "SENDING") {
+      this.logger.warn(
+        `a ${message.kind} email's previous try did not record its outcome; sending it again`,
+      );
+    }
+    const claimed = await this.claim(message, earlier);
+    if (claimed === "TAKEN") {
+      return {
+        status: "FAILED",
+        error: "another try of this email is under way",
+      };
+    }
+    const outcome = await this.deliver(message, smtp);
+    await this.record(message, outcome, claimed);
     if (outcome.status === "FAILED") {
       this.logger.warn(`${message.kind} email not sent: ${outcome.error}`);
     }
@@ -163,92 +196,192 @@ export class OutboundMail {
     }
   }
 
-  private async post(
+  /** The row an earlier try of a keyed email wrote, if any. */
+  private async earlierTry(
     message: OutgoingMessage,
-    apiKey: string,
-  ): Promise<SendOutcome> {
-    const { baseUrl, from } = this.config.mail;
-    let response: Response;
+  ): Promise<RecordedTry | null> {
+    if (!message.idempotencyKey) return null;
     try {
-      response = await fetch(`${baseUrl}/emails`, {
-        method: "POST",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-          // Resend refuses a request without a User-Agent.
-          "User-Agent": "loreum-api",
-          ...(message.idempotencyKey && {
-            "Idempotency-Key": message.idempotencyKey,
-          }),
-        },
-        body: JSON.stringify({
-          from,
-          to: message.to,
-          subject: message.subject,
-          text: message.text,
-        }),
-        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+      return await this.prisma.outboundEmail.findUnique({
+        where: { idempotencyKey: message.idempotencyKey },
+        select: { id: true, status: true, attempts: true },
       });
     } catch (error) {
-      return {
-        status: "FAILED",
-        error: `Resend could not be reached (${errorName(error)}${networkCode(error)})`,
-      };
+      this.logger.warn(
+        `could not read earlier tries of a ${message.kind} email (${errorName(error)}); sending without the check`,
+      );
+      return null;
     }
-    const body: unknown = await response.json().catch(() => null);
-    const sent = ResendSent.safeParse(body);
-    if (response.ok && sent.success) {
-      return { status: "SENT", providerMessageId: sent.data.id };
-    }
-    const refused = ResendError.safeParse(body);
-    const name = refused.success ? ` (${refused.data.name})` : "";
-    return {
-      status: "FAILED",
-      error: `Resend answered ${response.status}${name}`,
-    };
   }
 
+  /**
+   * Marks a keyed email SENDING before it goes to the server. TAKEN when
+   * another try claimed it since `earlier` was read; null for an email
+   * without a key, or when the database failed, so the outcome is recorded
+   * as a new row.
+   */
+  private async claim(
+    message: OutgoingMessage,
+    earlier: RecordedTry | null,
+  ): Promise<RecordedTry | "TAKEN" | null> {
+    const key = message.idempotencyKey;
+    if (!key) return null;
+    try {
+      if (earlier === null) {
+        return await this.prisma.outboundEmail.create({
+          data: {
+            ...this.columns(message),
+            status: "SENDING",
+            idempotencyKey: key,
+            attempts: 1,
+          },
+          select: { id: true, status: true, attempts: true },
+        });
+      }
+      // Conditional on the try count read, so of two tries that read the
+      // same row only one sends.
+      const { count } = await this.prisma.outboundEmail.updateMany({
+        where: { id: earlier.id, attempts: earlier.attempts },
+        data: {
+          status: "SENDING",
+          attempts: earlier.attempts + 1,
+          error: null,
+        },
+      });
+      return count === 1
+        ? { ...earlier, status: "SENDING", attempts: earlier.attempts + 1 }
+        : "TAKEN";
+    } catch (error) {
+      if (isUniqueViolation(error)) return "TAKEN";
+      this.logger.warn(
+        `could not record a ${message.kind} email before sending it (${errorName(error)}); sending without a record`,
+      );
+      return null;
+    }
+  }
+
+  private async deliver(
+    message: OutgoingMessage,
+    smtp: SmtpSettings,
+  ): Promise<SendOutcome> {
+    this.transport ??= smtpTransport(smtp);
+    try {
+      const info = await this.transport.sendMail({
+        from: this.config.mail.from,
+        to: [...message.to],
+        subject: message.subject,
+        text: message.text,
+      });
+      if (info.rejected.length > 0) {
+        this.logger.warn(
+          `the SMTP server refused ${info.rejected.length} of ${message.to.length} recipient(s) of a ${message.kind} email`,
+        );
+      }
+      return { status: "SENT", providerMessageId: info.messageId };
+    } catch (error) {
+      return { status: "FAILED", error: smtpError(error) };
+    }
+  }
+
+  /**
+   * Records an outcome: on the claimed row of a keyed email, or as a new row.
+   * A database failure is logged and not thrown, so an email that went out
+   * is still reported as sent.
+   */
   private async record(
     message: OutgoingMessage,
     outcome: SendOutcome,
+    row: RecordedTry | null,
   ): Promise<void> {
     if (outcome.status === "LOGGED" || outcome.status === "ALREADY_SENT") {
       return;
     }
+    const result = {
+      status: outcome.status,
+      providerMessageId:
+        outcome.status === "SENT" ? outcome.providerMessageId : null,
+      error: outcome.status === "FAILED" ? outcome.error : null,
+    };
     try {
-      await this.prisma.outboundEmail.create({
-        data: {
-          kind: message.kind,
-          periodKey: message.periodKey,
-          recipientCount: message.to.length,
-          subject: message.subject,
-          status: outcome.status,
-          providerMessageId:
-            outcome.status === "SENT" ? outcome.providerMessageId : null,
-          error: outcome.status === "FAILED" ? outcome.error : null,
-        },
-      });
+      if (row) {
+        await this.prisma.outboundEmail.update({
+          where: { id: row.id },
+          data: result,
+        });
+      } else {
+        await this.prisma.outboundEmail.create({
+          data: {
+            ...this.columns(message),
+            ...result,
+            idempotencyKey: message.idempotencyKey ?? null,
+          },
+        });
+      }
     } catch (error) {
       this.logger.warn(
         `could not record a ${message.kind} email that was ${outcome.status} (${errorName(error)})`,
       );
     }
   }
+
+  private columns(message: OutgoingMessage) {
+    return {
+      kind: message.kind,
+      periodKey: message.periodKey,
+      recipientCount: message.to.length,
+      subject: message.subject,
+    };
+  }
+}
+
+/**
+ * Port 465 is implicit TLS. Any other port must upgrade with STARTTLS before
+ * logging in, so the password never crosses the network in clear text.
+ */
+function smtpTransport(smtp: SmtpSettings) {
+  return nodemailer.createTransport({
+    host: smtp.host,
+    port: smtp.port,
+    secure: smtp.port === 465,
+    requireTLS: smtp.port !== 465,
+    ...(smtp.auth && { auth: smtp.auth }),
+    connectionTimeout: SMTP_TIMEOUT_MS,
+    greetingTimeout: SMTP_TIMEOUT_MS,
+    socketTimeout: SMTP_TIMEOUT_MS,
+  });
+}
+
+/**
+ * A failed send as its SMTP reply code and nodemailer's error code, such as
+ * "SMTP server answered 535 (EAUTH)". The server's reply text is left out:
+ * it can quote addresses.
+ */
+function smtpError(error: unknown): string {
+  const code: unknown =
+    typeof error === "object" && error !== null
+      ? Reflect.get(error, "code")
+      : undefined;
+  const reply: unknown =
+    typeof error === "object" && error !== null
+      ? Reflect.get(error, "responseCode")
+      : undefined;
+  const name =
+    typeof code === "string" && /^E[A-Z0-9_]{1,31}$/.test(code)
+      ? code
+      : errorName(error);
+  return typeof reply === "number"
+    ? `SMTP server answered ${reply} (${name})`
+    : `SMTP send failed (${name})`;
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    Reflect.get(error, "code") === "P2002"
+  );
 }
 
 function errorName(error: unknown): string {
   return error instanceof Error ? error.name : "unknown error";
-}
-
-/** The system error code behind a failed fetch, such as ECONNREFUSED, as ", CODE"; empty when there is none. */
-function networkCode(error: unknown): string {
-  const cause: unknown = error instanceof Error ? error.cause : undefined;
-  const code: unknown =
-    typeof cause === "object" && cause !== null
-      ? Reflect.get(cause, "code")
-      : undefined;
-  return typeof code === "string" && /^[A-Z][A-Z0-9_]*$/.test(code)
-    ? `, ${code}`
-    : "";
 }

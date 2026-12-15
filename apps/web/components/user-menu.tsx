@@ -11,7 +11,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@loreum/ui/dropdown-menu";
-import { FolderOpen, LogOut, User } from "lucide-react";
+import { ChartColumn, FolderOpen, LogOut, User } from "lucide-react";
 
 export function UserMenu() {
   const { user, loading, logout } = useAuth();
@@ -72,6 +72,14 @@ export function UserMenu() {
             Account
           </DropdownMenuItem>
         </Link>
+        {user.roles.includes("ADMIN") && (
+          <Link href="/admin">
+            <DropdownMenuItem>
+              <ChartColumn className="mr-1 h-4 w-4" />
+              Admin
+            </DropdownMenuItem>
+          </Link>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={logout}>
           <LogOut className="mr-1 h-4 w-4" />

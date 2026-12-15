@@ -736,7 +736,11 @@ export class EntitiesService {
       const tagIds = await resolveTagNames(tx, ledger, projectId, dto.tags);
       if (tagIds.length) {
         await tx.entityTag.createMany({
-          data: tagIds.map((tagId) => ({ entityId: entity.id, tagId })),
+          data: tagIds.map((tagId) => ({
+            projectId,
+            entityId: entity.id,
+            tagId,
+          })),
           skipDuplicates: true,
         });
       }
@@ -1187,7 +1191,11 @@ export class EntitiesService {
       await tx.entityTag.deleteMany({ where: { entityId: entity.id } });
       if (tagIds.length) {
         await tx.entityTag.createMany({
-          data: tagIds.map((tagId) => ({ entityId: entity.id, tagId })),
+          data: tagIds.map((tagId) => ({
+            projectId,
+            entityId: entity.id,
+            tagId,
+          })),
           skipDuplicates: true,
         });
       }

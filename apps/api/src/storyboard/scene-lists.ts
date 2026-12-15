@@ -79,6 +79,7 @@ export function assertDistinct(field: string, slugs: string[]): void {
 /** Makes `ids` the scene's locations: the first is the main one. */
 export async function writeSceneLocations(
   tx: Tx,
+  projectId: string,
   sceneId: string,
   ids: string[],
 ): Promise<void> {
@@ -89,9 +90,12 @@ export async function writeSceneLocations(
   await tx.sceneSetting.deleteMany({ where: { sceneId } });
   if (ids.length > 1) {
     await tx.sceneSetting.createMany({
-      data: ids
-        .slice(1)
-        .map((entityId, position) => ({ sceneId, entityId, position })),
+      data: ids.slice(1).map((entityId, position) => ({
+        projectId,
+        sceneId,
+        entityId,
+        position,
+      })),
     });
   }
 }
@@ -99,6 +103,7 @@ export async function writeSceneLocations(
 /** Makes `ids` the scene's plotlines: the first is the main one. */
 export async function writeScenePlotlines(
   tx: Tx,
+  projectId: string,
   sceneId: string,
   ids: string[],
 ): Promise<void> {
@@ -109,9 +114,12 @@ export async function writeScenePlotlines(
   await tx.sceneArc.deleteMany({ where: { sceneId } });
   if (ids.length > 1) {
     await tx.sceneArc.createMany({
-      data: ids
-        .slice(1)
-        .map((plotlineId, position) => ({ sceneId, plotlineId, position })),
+      data: ids.slice(1).map((plotlineId, position) => ({
+        projectId,
+        sceneId,
+        plotlineId,
+        position,
+      })),
     });
   }
 }
@@ -140,6 +148,7 @@ export async function dropFromOthers(
 /** Makes `ids` the scene's POV characters, keeping the rest of the cast. */
 export async function writeScenePovs(
   tx: Tx,
+  projectId: string,
   sceneId: string,
   ids: string[],
 ): Promise<void> {
@@ -147,7 +156,7 @@ export async function writeScenePovs(
   for (const entityId of ids) {
     await tx.sceneCharacter.upsert({
       where: { sceneId_entityId: { sceneId, entityId } },
-      create: { sceneId, entityId, isPov: true },
+      create: { projectId, sceneId, entityId, isPov: true },
       update: { isPov: true },
     });
   }

@@ -157,7 +157,7 @@ Design system spec: [2026-11-30-landing-page-redesign.md](superpowers/specs/2026
 - [ ] Stripe integration (checkout, webhooks, subscriptions)
 - [ ] Free/Pro tier gating
 - [ ] Additional OAuth providers (Discord, GitHub)
-- [ ] Email notifications via Resend
+- [ ] Email notifications to users
 
 ### Phase 3 - Collaboration
 

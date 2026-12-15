@@ -10,7 +10,7 @@ export const LADDER_BACKOFF = "ladder";
  * When each try of a laddered job starts, measured from the first try's start: tried again 5 minutes, 20 minutes,
  * 1 hour, 2 hours and 4 hours after it, then given up on. A job given up on stays in BullMQ's failed set, which is
  * the dead-letter queue: it is logged and counted in /v1/metrics. Long enough to outlast an outage of an outside
- * service (Resend, Cloudflare) of a few hours. Ported from perpetual-docketing.
+ * service (the SMTP server, Cloudflare) of a few hours. Ported from perpetual-docketing.
  */
 export const LADDER_TRY_STARTS_MS: readonly number[] = [
   0,
