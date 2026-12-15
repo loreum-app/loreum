@@ -97,6 +97,8 @@ interface FieldRowState {
   minText: string;
   maxText: string;
   stepText: string;
+  /** Number fields: shown as an ability score with its modifier. */
+  abilityModifier: boolean;
   /** A built-in type name or a custom type id; "" for any entity. */
   entityTypeId: string;
   /** The kind the field belongs to; "" for every entity of the type. */
@@ -161,6 +163,7 @@ function editedValues(rows: FieldRowState[]): string {
       row.minText,
       row.maxText,
       row.stepText,
+      row.abilityModifier,
       row.entityTypeId,
       row.kind,
     ]),
@@ -183,6 +186,7 @@ function toRow(field: FieldDefinition, rowId: number): FieldRowState {
     minText: field.min !== undefined ? String(field.min) : "",
     maxText: field.max !== undefined ? String(field.max) : "",
     stepText: field.step !== undefined ? String(field.step) : "",
+    abilityModifier: field.abilityModifier ?? false,
     entityTypeId: field.entityTypeId ?? "",
     kind: field.kind ?? "",
   };
@@ -210,6 +214,7 @@ function toDefinition(row: FieldRowState): FieldDefinition {
     if (typeof min === "number") field.min = min;
     if (typeof max === "number") field.max = max;
     if (typeof step === "number") field.step = step;
+    if (row.abilityModifier) field.abilityModifier = true;
   }
   if (row.type === "entity_ref" && row.entityTypeId) {
     field.entityTypeId = row.entityTypeId;
@@ -376,6 +381,7 @@ function SchemaEditor({
         minText: "",
         maxText: "",
         stepText: "",
+        abilityModifier: false,
         entityTypeId: "",
         kind: "",
       },
@@ -795,6 +801,19 @@ function FieldRow({
           <p className="col-span-full text-xs text-muted-foreground">
             With both a minimum and a maximum, the value is also shown as a bar.
           </p>
+          <label
+            htmlFor={id("ability-modifier")}
+            className="col-span-full flex items-center gap-2 text-sm"
+          >
+            <input
+              id={id("ability-modifier")}
+              type="checkbox"
+              className="h-4 w-4 accent-primary"
+              checked={row.abilityModifier}
+              onChange={(e) => onChange({ abilityModifier: e.target.checked })}
+            />
+            Ability score: show its modifier, as in 16 (+3)
+          </label>
         </div>
       )}
 

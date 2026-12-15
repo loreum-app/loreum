@@ -22,6 +22,7 @@ import { EntitiesModule } from "./entities/entities.module";
 import { EntityFieldSchemasModule } from "./entity-field-schemas/entity-field-schemas.module";
 import { BuiltInTypesModule } from "./built-in-types/built-in-types.module";
 import { TagsModule } from "./tags/tags.module";
+import { TemplatesModule } from "./templates/templates.module";
 import { RelationshipsModule } from "./relationships/relationships.module";
 import { TimelineModule } from "./timeline/timeline.module";
 import { LoreModule } from "./lore/lore.module";
@@ -65,6 +66,7 @@ import { AppController } from "./app.controller";
     EntityFieldSchemasModule,
     BuiltInTypesModule,
     TagsModule,
+    TemplatesModule,
     RelationshipsModule,
     TimelineModule,
     LoreModule,

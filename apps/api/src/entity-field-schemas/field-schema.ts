@@ -45,7 +45,13 @@ export const MAX_KINDS = 50;
 export const KIND_MAX_LENGTH = 60;
 
 /** Options that only make sense on a number field. */
-const NUMBER_OPTIONS = ["unit", "min", "max", "step"] as const;
+const NUMBER_OPTIONS = [
+  "unit",
+  "min",
+  "max",
+  "step",
+  "abilityModifier",
+] as const;
 
 const FINITE = { allowNaN: false, allowInfinity: false } as const;
 
@@ -137,6 +143,15 @@ export class FieldDefinitionDto implements FieldDefinition {
   @IsNumber(FINITE)
   @IsPositive()
   step?: number;
+
+  @ApiPropertyOptional({
+    description:
+      "Number fields only: show the value as a fifth edition ability score, with its modifier, (value - 10) / 2 rounded down, after it",
+    example: true,
+  })
+  @IsOptional()
+  @IsBoolean()
+  abilityModifier?: boolean;
 
   @ApiPropertyOptional({
     description: "Section the field is grouped under",
@@ -511,6 +526,8 @@ export interface DescribedField {
   unit?: string;
   min?: number;
   max?: number;
+  /** The ability modifier of a number shown as an ability score. */
+  modifier?: number;
   /** For an entity_ref value that resolves to an entity in the project. */
   entity?: FieldEntityRef;
   /** True for a stored value whose field was removed from the schema. */
@@ -526,10 +543,31 @@ function displayValue(
   if (Array.isArray(value)) return value.map(String).join(", ");
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (value !== null && typeof value === "object") return JSON.stringify(value);
-  const text = String(value);
+  const modifier = modifierOf(field, value);
+  const text =
+    modifier === undefined
+      ? String(value)
+      : `${String(value)} (${signed(modifier)})`;
   return field?.type === "number" && field.unit
     ? `${text} ${field.unit}`
     : text;
+}
+
+/**
+ * The fifth edition ability modifier of a number field shown as an ability
+ * score. The web app's formatFieldValue uses the same rule.
+ */
+function modifierOf(
+  field: FieldDefinition | undefined,
+  value: unknown,
+): number | undefined {
+  if (field?.type !== "number" || !field.abilityModifier) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  return Math.floor((value - 10) / 2);
+}
+
+function signed(n: number): string {
+  return n < 0 ? String(n) : `+${n}`;
 }
 
 function isEmptyValue(value: unknown): boolean {
@@ -575,6 +613,7 @@ export function describeFields(
       field.type === "entity_ref" && typeof value === "string"
         ? entities.get(value)
         : undefined;
+    const modifier = modifierOf(field, value);
     described.push({
       key: field.key,
       label: field.label,
@@ -585,6 +624,7 @@ export function describeFields(
       ...(field.unit && { unit: field.unit }),
       ...(field.min !== undefined && { min: field.min }),
       ...(field.max !== undefined && { max: field.max }),
+      ...(modifier !== undefined && { modifier }),
       ...(entity && { entity }),
     });
   }

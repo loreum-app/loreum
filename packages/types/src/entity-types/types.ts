@@ -38,6 +38,12 @@ export interface FieldDefinition {
   /** Number fields only: the input increment. A hint; values are not rounded. */
   step?: number;
   /**
+   * Number fields only: show the value as a fifth edition ability score, with
+   * its modifier, (value - 10) / 2 rounded down, after it: "16 (+3)". Only
+   * the score is stored.
+   */
+  abilityModifier?: boolean;
+  /**
    * Named group the field is shown under, e.g. "Offense". Sections appear in
    * the order their first field appears; fields without one come first.
    */

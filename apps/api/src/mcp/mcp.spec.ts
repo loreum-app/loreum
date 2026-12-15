@@ -34,6 +34,7 @@ const READ_TOOLS = [
   "get_built_in_types",
   "get_entity_type_deletion_impact",
   "list_tags",
+  "get_world_templates",
   "list_entities",
   "get_entity",
   "list_relationships",
@@ -259,6 +260,37 @@ describe("MCP endpoint (integration)", () => {
   // ---------------------------------------------------------------------------
   // Custom entity types
   // ---------------------------------------------------------------------------
+
+  describe("world templates", () => {
+    it("describes one template's types and the relationship labels it asks for", async () => {
+      const res = await ro.run<
+        {
+          key: string;
+          customTypes: { name: string }[];
+          relationships: { label: string; targetLabel: string }[];
+        }[]
+      >("get_world_templates", { key: "5e-campaign" });
+
+      expect(
+        res.data.map((t) => ({
+          key: t.key,
+          types: t.customTypes.map((c) => c.name),
+          relationships: t.relationships.map((r) => [r.label, r.targetLabel]),
+        })),
+      ).toEqual([
+        {
+          key: "5e-campaign",
+          types: ["Spells", "Equipment", "Creatures", "Quests", "Sessions"],
+          relationships: [
+            ["Carries", "Carried by"],
+            ["Knows", "Known by"],
+            ["Has prepared", "Prepared by"],
+            ["Companion of", "Companion"],
+          ],
+        },
+      ]);
+    });
+  });
 
   describe("entity type tools", () => {
     it("creates, renames, and deletes an empty custom type", async () => {
