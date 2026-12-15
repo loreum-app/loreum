@@ -81,7 +81,7 @@ describe("CreateProjectDialog", () => {
     renderDialog();
 
     expect(
-      await screen.findByText("Failed to create project"),
+      await screen.findByText("Couldn't create the world."),
     ).toBeInTheDocument();
   });
 
@@ -165,7 +165,7 @@ describe("CreateProjectDialog", () => {
     const { onCreated } = renderDialog();
 
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(CREATED));
-    expect(screen.queryByText("Failed to create project")).toBeNull();
+    expect(screen.queryByText("Couldn't create the world.")).toBeNull();
     expect(screen.getByLabelText("Name")).toHaveValue("");
   });
 
@@ -194,7 +194,7 @@ describe("CreateProjectDialog", () => {
       );
     }
     render(<Page />);
-    const form = screen.getByRole("dialog", { name: "New project" });
+    const form = screen.getByRole("dialog", { name: "New world" });
     fireEvent.click(within(form).getByRole("radio", { name: /^Fantasy/ }));
 
     fireEvent.keyDown(form, { key: "Escape" });
@@ -206,7 +206,7 @@ describe("CreateProjectDialog", () => {
     });
 
     expect(
-      within(screen.getByRole("dialog", { name: "New project" }))
+      within(screen.getByRole("dialog", { name: "New world" }))
         .getByRole("radio", { name: /^Fantasy/ })
         .getAttribute("aria-checked"),
     ).toBe("true");
@@ -276,6 +276,37 @@ describe("CreateProjectDialog with templates", () => {
     expect(
       screen.getByText("This work includes material from the SRD 5.2.1."),
     ).toBeInTheDocument();
+  });
+
+  it("shows each URL in an attribution as a short link and keeps the wording", () => {
+    render(
+      <CreateProjectDialog
+        open
+        onOpenChange={() => {}}
+        onCreated={vi.fn()}
+        templates={[
+          {
+            ...CAMPAIGN,
+            attribution:
+              "Includes the SRD, available at https://www.dndbeyond.com/srd. Licensed under CC BY, available at https://creativecommons.org/licenses/by/4.0/legalcode.",
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("radio", { name: "5e campaign" }));
+
+    const srd = screen.getByRole("link", { name: "dndbeyond.com/srd" });
+    expect(srd.getAttribute("href")).toBe("https://www.dndbeyond.com/srd");
+    const licence = screen.getByRole("link", {
+      name: "creativecommons.org/licenses/by/4.0/legalcode",
+    });
+    expect(licence.getAttribute("href")).toBe(
+      "https://creativecommons.org/licenses/by/4.0/legalcode",
+    );
+    expect(srd.parentElement?.textContent).toBe(
+      "Includes the SRD, available at dndbeyond.com/srd. Licensed under CC BY, available at creativecommons.org/licenses/by/4.0/legalcode.",
+    );
   });
 
   it("creates the world from the template, then each first entry, one per line", async () => {
