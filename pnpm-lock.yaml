@@ -276,6 +276,9 @@ importers:
       sharp:
         specifier: 0.35.4
         version: 0.35.4(@types/node@26.4.1)
+      stripe:
+        specifier: 23.3.0
+        version: 23.3.0(@types/node@26.4.1)
       zod:
         specifier: ^4.5.4
         version: 4.5.4
@@ -9107,6 +9110,18 @@ packages:
       }
     engines: { node: ">=8" }
 
+  stripe@23.3.0:
+    resolution:
+      {
+        integrity: sha512-bRi5Ow6G0/d+S+lOhlLnpMUqg5j0ZmW/64/GO+Y37VuJghaRctpF0ypnUcC9WKlFczzyFOgZImZsEfR6PPXG6w==,
+      }
+    engines: { node: ">=20" }
+    peerDependencies:
+      "@types/node": ">=20"
+    peerDependenciesMeta:
+      "@types/node":
+        optional: true
+
   strtok3@10.3.5:
     resolution:
       {
@@ -15294,6 +15309,10 @@ snapshots:
   strip-indent@3.0.0:
     dependencies:
       min-indent: 1.0.1
+
+  stripe@23.3.0(@types/node@26.4.1):
+    optionalDependencies:
+      "@types/node": 26.4.1
 
   strtok3@10.3.5:
     dependencies:

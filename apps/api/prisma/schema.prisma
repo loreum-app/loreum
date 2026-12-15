@@ -226,10 +226,21 @@ model Project {
   creditName String?
   creditUrl  String?
 
+  /// Created while billing was off (BILLING_ENABLED unset), so it never
+  /// counts toward a plan's world limit and never becomes read-only. The
+  /// billing migration set it on every world that existed then; new worlds
+  /// get it only while billing is off (see ProjectsService.create).
+  grandfathered Boolean   @default(false)
+  /// Set when the owner's plan stopped covering this world (see
+  /// PlanLimitsService); every write to the world is refused while it is set.
+  readOnlySince DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  owner  User           @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  /// The account whose over-limit notice chose this world to stay editable.
+  keptBy Subscription[] @relation("KeptProject")
 
   // World
   entities       Entity[]
@@ -1395,7 +1406,7 @@ model OAuthRefreshToken {
 }
 
 // ============================================================================
-// BILLING (inert until BILLING_ENABLED=true; no payment provider wired yet)
+// BILLING (inert until BILLING_ENABLED=true; Stripe is the payment provider)
 // ============================================================================
 
 enum Plan {
@@ -1426,12 +1437,37 @@ model Subscription {
   /// Extra image storage bought in add-on blocks (PLAN_LIMITS.addonBlockBytes).
   /// Counts on paid plans only.
   addonStorageBytes      BigInt             @default(0)
+  /// The subscription ends at currentPeriodEnd instead of renewing.
+  cancelAtPeriodEnd      Boolean            @default(false)
+  /// "month" or "year" for a paid plan; null on Free.
+  billingInterval        String?
+  /// When the account was told it has more worlds than its plan allows.
+  /// Null while it is within the limit.
+  overLimitSince         DateTime?
+  /// When the worlds past the limit become read-only: overLimitSince plus
+  /// the notice period. Kept after it passes, until the account is within
+  /// the limit again.
+  readOnlyAfter          DateTime?
+  /// The world the owner chose to keep editing while over the limit.
+  keptProjectId          String?
   createdAt              DateTime           @default(now())
   updatedAt              DateTime           @updatedAt
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  keptProject Project? @relation("KeptProject", fields: [keptProjectId], references: [id], onDelete: SetNull)
 
+  @@unique([externalCustomerId])
   @@map("subscriptions")
+}
+
+/// Stripe webhook events already applied, so a redelivered event is skipped.
+model StripeEvent {
+  /// Stripe's event id (evt_...).
+  id        String   @id
+  type      String
+  createdAt DateTime @default(now())
+
+  @@map("stripe_events")
 }
 
 // ============================================================================
@@ -1515,7 +1551,8 @@ model ContentReference {
 /// Every email the API tried to send, without its body (see OutboundMail).
 model OutboundEmail {
   id                String    @id @default(cuid())
-  /// OPS_ALERT for alerts to the operator.
+  /// OPS_ALERT for alerts to the operator; PLAN_LIMIT_NOTICE for an owner
+  /// whose plan no longer covers all their worlds.
   kind              String
   /// The period a recurring email covers; at most one is sent per kind and
   /// period. Null for operator alerts.

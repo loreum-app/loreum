@@ -3,6 +3,18 @@ import { ConfigService } from "@nestjs/config";
 import { isProxyTrustEntry } from "../common/client-ip";
 import { R2Settings, r2SettingsFromEnv } from "../images/image-storage";
 
+/** Stripe credentials and the prices Loreum sells (see AppConfig.stripe). */
+export interface StripeSettings {
+  secretKey: string;
+  webhookSecret: string;
+  proMonthlyPrice: string;
+  proYearlyPrice: string;
+  /** Monthly price of one storage add-on block; quantity is the block count. */
+  storageAddonPrice: string;
+  /** Whether the key is a live-mode key; webhook events must match it. */
+  livemode: boolean;
+}
+
 @Injectable()
 export class AppConfig {
   constructor(private configService: ConfigService) {}
@@ -157,6 +169,63 @@ export class AppConfig {
   get billing() {
     return {
       enabled: this.configService.get("BILLING_ENABLED") === "true",
+    };
+  }
+
+  /**
+   * Stripe settings (see BillingService), or null when none is set. They
+   * are all or nothing, and BILLING_ENABLED=true requires them, since no one
+   * could pay otherwise. Read at startup, so a missing or malformed value
+   * stops the API with the variable's name instead of failing a checkout.
+   */
+  get stripe(): StripeSettings | null {
+    const get = (name: string) =>
+      this.configService.get<string>(name)?.trim() || null;
+    const values = {
+      secretKey: get("STRIPE_SECRET_KEY"),
+      webhookSecret: get("STRIPE_WEBHOOK_SECRET"),
+      proMonthlyPrice: get("STRIPE_PRICE_PRO_MONTHLY"),
+      proYearlyPrice: get("STRIPE_PRICE_PRO_YEARLY"),
+      storageAddonPrice: get("STRIPE_PRICE_STORAGE_ADDON"),
+    };
+    const names: Record<keyof typeof values, string> = {
+      secretKey: "STRIPE_SECRET_KEY",
+      webhookSecret: "STRIPE_WEBHOOK_SECRET",
+      proMonthlyPrice: "STRIPE_PRICE_PRO_MONTHLY",
+      proYearlyPrice: "STRIPE_PRICE_PRO_YEARLY",
+      storageAddonPrice: "STRIPE_PRICE_STORAGE_ADDON",
+    };
+    const keys = Object.keys(values) as (keyof typeof values)[];
+    const missing = keys.filter((key) => values[key] === null);
+    if (missing.length === keys.length) {
+      if (this.billing.enabled) {
+        throw new Error(
+          `BILLING_ENABLED=true needs the Stripe settings: ${keys.map((key) => names[key]).join(", ")}.`,
+        );
+      }
+      return null;
+    }
+    if (missing.length > 0) {
+      throw new Error(
+        `Stripe settings must be set together; missing ${missing.map((key) => names[key]).join(", ")}.`,
+      );
+    }
+    const settings = values as Record<keyof typeof values, string>;
+    const expectPrefix = (key: keyof typeof values, prefixes: string[]) => {
+      if (!prefixes.some((prefix) => settings[key].startsWith(prefix))) {
+        throw new Error(
+          `${names[key]} must start with ${prefixes.join(" or ")}.`,
+        );
+      }
+    };
+    expectPrefix("secretKey", ["sk_", "rk_"]);
+    expectPrefix("webhookSecret", ["whsec_"]);
+    expectPrefix("proMonthlyPrice", ["price_"]);
+    expectPrefix("proYearlyPrice", ["price_"]);
+    expectPrefix("storageAddonPrice", ["price_"]);
+    return {
+      ...settings,
+      livemode: /^(sk|rk)_live_/.test(settings.secretKey),
     };
   }
 

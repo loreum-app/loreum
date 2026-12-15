@@ -13,6 +13,10 @@ import { AppConfig } from "../config/app.config";
 import { corsOptionsDelegate } from "../common/cors";
 import { MCP_PATH, mcpJsonBody } from "../mcp/mcp-body-parser";
 import { McpCredentials } from "../mcp/mcp-auth.guard";
+import {
+  STRIPE_WEBHOOK_PATH,
+  stripeWebhookBody,
+} from "../billing/stripe-webhook-body";
 import { installClientIp } from "../common/client-ip";
 import { PrismaExceptionFilter } from "../common/filters/prisma-exception.filter";
 import { assertTestDatabase } from "./db-guard";
@@ -51,6 +55,7 @@ export async function createTestApp(options?: {
   app.use(cookieParser());
   // Authenticated MCP requests can carry base64 images; see mcp-body-parser.ts.
   app.use(MCP_PATH, mcpJsonBody(app.get(McpCredentials)));
+  app.use(STRIPE_WEBHOOK_PATH, stripeWebhookBody());
   app.enableCors(corsOptionsDelegate(app.get(AppConfig)));
   app.useGlobalFilters(new PrismaExceptionFilter());
   app.useGlobalPipes(

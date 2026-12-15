@@ -131,3 +131,56 @@ describe("AppConfig.mail", () => {
     expect(() => configWith(env).mail).toThrow(error);
   });
 });
+
+describe("AppConfig.stripe", () => {
+  const stripeEnv = {
+    STRIPE_SECRET_KEY: "sk_test_abc",
+    STRIPE_WEBHOOK_SECRET: "whsec_abc",
+    STRIPE_PRICE_PRO_MONTHLY: "price_month",
+    STRIPE_PRICE_PRO_YEARLY: "price_year",
+    STRIPE_PRICE_STORAGE_ADDON: "price_addon",
+  };
+
+  it("is off when no Stripe setting is given and billing is off", () => {
+    expect(configWith({}).stripe).toBeNull();
+  });
+
+  it("reads every setting and tells test keys from live ones", () => {
+    expect(configWith(stripeEnv).stripe).toEqual({
+      secretKey: "sk_test_abc",
+      webhookSecret: "whsec_abc",
+      proMonthlyPrice: "price_month",
+      proYearlyPrice: "price_year",
+      storageAddonPrice: "price_addon",
+      livemode: false,
+    });
+    expect(
+      configWith({ ...stripeEnv, STRIPE_SECRET_KEY: "rk_live_abc" }).stripe
+        ?.livemode,
+    ).toBe(true);
+  });
+
+  it("refuses to enable billing without Stripe", () => {
+    expect(() => configWith({ BILLING_ENABLED: "true" }).stripe).toThrow(
+      "BILLING_ENABLED=true needs the Stripe settings: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_MONTHLY, STRIPE_PRICE_PRO_YEARLY, STRIPE_PRICE_STORAGE_ADDON.",
+    );
+  });
+
+  it("names the settings missing from a partial setup", () => {
+    const { STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_YEARLY, ...partial } =
+      stripeEnv;
+    void STRIPE_WEBHOOK_SECRET;
+    void STRIPE_PRICE_PRO_YEARLY;
+    expect(() => configWith(partial).stripe).toThrow(
+      "Stripe settings must be set together; missing STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_YEARLY.",
+    );
+  });
+
+  it("refuses a price given as a product id", () => {
+    expect(
+      () =>
+        configWith({ ...stripeEnv, STRIPE_PRICE_PRO_MONTHLY: "prod_123" })
+          .stripe,
+    ).toThrow("STRIPE_PRICE_PRO_MONTHLY must start with price_.");
+  });
+});
