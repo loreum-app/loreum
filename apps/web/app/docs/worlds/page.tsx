@@ -146,11 +146,9 @@ export default function WorldsDocsPage() {
       </P>
       <P>
         Fields can describe game stats. A number field can have a unit such as
-        rounds or MJ, a minimum and maximum, and a step. When both a minimum and
-        a maximum are set, the value is also shown as a bar. Give fields a
-        section such as Offense, Defense, or Logistics to show them as a stat
-        block. Fields marked as required are asked for when you create a new
-        entry.
+        rounds or MJ, a minimum and maximum, and a step. Give fields a section
+        such as Offense, Defense, or Logistics to show them as a stat block.
+        Fields marked as required are asked for when you create a new entry.
       </P>
 
       <H2 id="custom-fields">Custom fields</H2>
@@ -180,6 +178,17 @@ export default function WorldsDocsPage() {
         A number field can be shown as an ability score: the app then shows its
         fifth edition modifier after the value, as in 16 (+3). Only the score is
         stored.
+      </P>
+      <P>
+        Each field is shown in the summary or on the sheet; choose with{" "}
+        <Ui>Show in</Ui>. Summary fields are listed beside the page&apos;s text,
+        in the workspace and in the wiki&apos;s infobox. Sheet fields are laid
+        out in the main column by section, with ability scores as score boxes,
+        short values as a grid, and long text at full width. In the workspace
+        the sheet lists every field, so a new character&apos;s sheet is ready to
+        fill in; the wiki shows only the filled ones. The 5e campaign template
+        keeps a character&apos;s Adventurer details in the summary and puts the
+        rest of the character sheet on the sheet.
       </P>
       <Callout title="Choose keys carefully">
         A field&apos;s key is how its values are stored on each entity. Changing

@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import type { FieldDefinition } from "@loreum/types";
+import type { FieldDefinition, FieldPlacement } from "@loreum/types";
 import {
+  fieldsPlacedIn,
   formatFieldValue,
   groupFieldsBySection,
   httpUrl,
@@ -10,9 +11,12 @@ import {
   isEmptyFieldValue,
   readFieldValue,
   retiredFieldKeys,
+  sheetCellKind,
   type FieldValues,
 } from "@/lib/field-values";
+import { cn } from "@/lib/utils";
 import { FieldInput } from "./field-input";
+import { FieldSheet } from "./field-sheet";
 import { useEntityOptions, type EntityOption } from "./use-entity-options";
 import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 import { useCustomTypes } from "@/lib/custom-types-context";
@@ -65,9 +69,12 @@ export function FieldValue({
 }
 
 /**
- * Custom field values grouped into the schema's sections: label/value rows to
- * read (long text as a block under its label), or typed inputs while editing.
- * Values whose field has left the schema stay visible under their key.
+ * Custom field values grouped into the schema's sections, or typed inputs
+ * while editing. It shows the schema's fields of one placement. The summary
+ * reads as label/value rows (long text as a block under its label) with only
+ * filled fields, and keeps values whose field has left the schema visible
+ * under their key. The sheet reads as a FieldSheet with every field, empty
+ * ones as a dash, and its inputs fill the width of the main column.
  */
 export function FieldList({
   projectSlug,
@@ -79,8 +86,10 @@ export function FieldList({
   title,
   emptyText,
   idPrefix = "field",
+  placement = "summary",
 }: {
   projectSlug: string;
+  /** The whole schema; only the fields of `placement` are shown. */
   schema: FieldDefinition[];
   /** Values as saved, shown when not editing. */
   stored: FieldValues;
@@ -90,15 +99,18 @@ export function FieldList({
   onValuesChange: (values: FieldValues) => void;
   /** Heading above unsectioned fields; sections carry their own names. */
   title?: string;
-  /** Shown when nothing is filled in; nothing renders when omitted. */
+  /** Summary only: shown when nothing is filled in; nothing renders when omitted. */
   emptyText?: string;
   idPrefix?: string;
+  placement?: FieldPlacement;
 }) {
+  const shown = fieldsPlacedIn(schema, placement);
+  const sheet = placement === "sheet";
   const {
     entities,
     error: entitiesError,
     add: addEntity,
-  } = useEntityOptions(projectSlug, schema);
+  } = useEntityOptions(projectSlug, shown);
   const { openCreate, dialog: createDialog } = usePickerCreate(projectSlug);
 
   // The create row of a reference picker makes an entity of the field's
@@ -123,8 +135,9 @@ export function FieldList({
   };
   const { types } = useCustomTypes();
   const customTypeIds = new Set((types ?? []).map((t) => t.id));
-  const groups = groupFieldsBySection(schema);
-  const retired = retiredFieldKeys(schema, stored);
+  const groups = groupFieldsBySection(shown);
+  // Retired values are listed once, with the summary.
+  const retired = sheet ? [] : retiredFieldKeys(schema, stored);
 
   const heading = (name: string | null) =>
     name ? (
@@ -150,30 +163,58 @@ export function FieldList({
   );
 
   if (editing) {
-    if (schema.length === 0 && !retiredRows) return null;
+    if (shown.length === 0 && !retiredRows) return null;
     return (
-      <div>
+      <div className={sheet ? "@container" : undefined}>
         {entitiesError && (
-          <p role="alert" className="px-4 pt-3 text-sm text-destructive">
+          <p
+            role="alert"
+            className={cn(
+              "pt-3 text-sm text-destructive",
+              sheet ? undefined : "px-4",
+            )}
+          >
             {entitiesError}
           </p>
         )}
         {groups.map((group) => (
           <div key={group.name ?? ""}>
-            {heading(group.name)}
-            <div className="space-y-3 p-4 pt-2">
+            {sheet
+              ? group.name && (
+                  <h3 className="eyebrow pt-2 text-muted-foreground">
+                    {group.name}
+                  </h3>
+                )
+              : heading(group.name)}
+            <div
+              className={
+                sheet
+                  ? "grid gap-3 pb-4 pt-2 @lg:grid-cols-2 @3xl:grid-cols-3"
+                  : "space-y-3 p-4 pt-2"
+              }
+            >
               {group.fields.map((field) => (
-                <FieldInput
+                <div
                   key={field.key}
-                  field={field}
-                  value={values[field.key]}
-                  entities={entities}
-                  onCreateEntity={createReferenced}
-                  idPrefix={idPrefix}
-                  onChange={(v) =>
-                    onValuesChange({ ...values, [field.key]: v })
-                  }
-                />
+                  className={cn(
+                    "min-w-0",
+                    sheet &&
+                      (sheetCellKind(field) === "block" ||
+                        sheetCellKind(field) === "wide") &&
+                      "col-span-full",
+                  )}
+                >
+                  <FieldInput
+                    field={field}
+                    value={values[field.key]}
+                    entities={entities}
+                    onCreateEntity={createReferenced}
+                    idPrefix={idPrefix}
+                    onChange={(v) =>
+                      onValuesChange({ ...values, [field.key]: v })
+                    }
+                  />
+                </div>
               ))}
             </div>
           </div>
@@ -181,6 +222,32 @@ export function FieldList({
         {retiredRows}
         {createDialog}
       </div>
+    );
+  }
+
+  if (sheet) {
+    if (shown.length === 0) return null;
+    return (
+      <>
+        {entitiesError && (
+          <p role="alert" className="pb-3 text-sm text-destructive">
+            {entitiesError}
+          </p>
+        )}
+        <FieldSheet
+          schema={shown}
+          values={stored}
+          renderValue={(field) =>
+            isEmptyFieldValue(stored[field.key]) ? null : (
+              <FieldValue
+                field={field}
+                value={stored[field.key]}
+                entities={entities}
+              />
+            )
+          }
+        />
+      </>
     );
   }
 

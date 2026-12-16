@@ -5,12 +5,14 @@ import type { FieldDefinition } from "@loreum/types";
 import { api, ApiError } from "@/lib/api";
 import {
   changedFieldValues,
+  fieldsPlacedIn,
   retiredFieldKeys,
   type FieldValues,
 } from "@/lib/field-values";
 import { Button } from "@loreum/ui/button";
 import { AddFieldButton } from "@/components/fields/add-field-button";
 import { FieldList } from "@/components/fields/field-list";
+import { SheetSection } from "@/components/workspace/sheet-section";
 import {
   SectionEditButton,
   SectionForm,
@@ -33,13 +35,27 @@ interface CustomFieldsSectionProps {
   draftKey: string;
   /** Receives only the fields the user changed, emptied ones as null. */
   onSave: (changes: FieldValues) => Promise<void>;
+  /** Heading of the sheet in the main column, e.g. "Character sheet". */
+  sheetTitle: string;
+  /**
+   * Lays out the page with the two parts: `summary` for the rail and
+   * `sheet` for the main column, null when the type has no sheet fields.
+   */
+  children: (parts: CustomFieldParts) => React.ReactNode;
+}
+
+export interface CustomFieldParts {
+  summary: React.ReactNode;
+  sheet: React.ReactNode;
 }
 
 /**
  * The project's custom fields for a built-in entity type, loaded from its
- * schema and shown grouped by section, as its own section of the rail. It
- * ends with a button that adds fields to the type, so the first custom field
- * can be created from any record.
+ * schema and shown grouped by section. Summary fields form their own section
+ * of the rail, which ends with a button that adds fields to the type, so the
+ * first custom field can be created from any record. Sheet fields form a
+ * sheet in the main column. Both parts are edited and saved as one section,
+ * so the page receives them through `children` to place them.
  */
 export function CustomFieldsSection({
   projectSlug,
@@ -50,6 +66,8 @@ export function CustomFieldsSection({
   onKindChange,
   draftKey,
   onSave,
+  sheetTitle,
+  children,
 }: CustomFieldsSectionProps) {
   const [fullSchema, setFullSchema] = useState<FieldDefinition[] | null>(null);
   const [kinds, setKinds] = useState<string[]>([]);
@@ -114,28 +132,31 @@ export function CustomFieldsSection({
   }, [projectSlug, entityType, attempt]);
 
   if (loadError) {
-    return (
-      <div>
-        <p className="eyebrow border-t px-4 pb-1 pt-3 text-muted-foreground">
-          Custom fields
-        </p>
-        <div className="flex items-center justify-between gap-3 px-4 pb-4 pt-2 text-sm">
-          <span role="alert" className="text-destructive">
-            {loadError}
-          </span>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setAttempt((n) => n + 1)}
-          >
-            Retry
-          </Button>
+    return children({
+      sheet: null,
+      summary: (
+        <div>
+          <p className="eyebrow border-t px-4 pb-1 pt-3 text-muted-foreground">
+            Custom fields
+          </p>
+          <div className="flex items-center justify-between gap-3 px-4 pb-4 pt-2 text-sm">
+            <span role="alert" className="text-destructive">
+              {loadError}
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setAttempt((n) => n + 1)}
+            >
+              Retry
+            </Button>
+          </div>
         </div>
-      </div>
-    );
+      ),
+    });
   }
 
-  if (!schema) return null;
+  if (!schema) return children({ summary: null, sheet: null });
 
   // A read-only world refuses writes, so the kind shows as text there.
   const kindRow = readOnly ? (
@@ -190,17 +211,37 @@ export function CustomFieldsSection({
     />
   );
 
-  if (
-    schema.length === 0 &&
-    retiredFieldKeys(fullSchema ?? [], shownValues).length === 0
-  ) {
-    return (
-      <div className="border-t pt-2">
-        {kindRow}
-        {kindAlert}
-        {addFieldButton}
-      </div>
-    );
+  // The rail lists summary fields, and retired values whatever their field's
+  // placement was.
+  const hasSummary =
+    fieldsPlacedIn(schema, "summary").length > 0 ||
+    retiredFieldKeys(fullSchema ?? [], shownValues).length > 0;
+
+  const sheet = (
+    <SheetSection
+      title={sheetTitle}
+      section={section}
+      projectSlug={projectSlug}
+      schema={schema}
+      stored={shownValues}
+      values={section.values}
+      onValuesChange={section.setValues}
+      idPrefix="custom-field"
+      ownsForm={!hasSummary}
+    />
+  );
+
+  if (!hasSummary) {
+    return children({
+      sheet,
+      summary: (
+        <div className="border-t pt-2">
+          {kindRow}
+          {kindAlert}
+          {!section.editing && addFieldButton}
+        </div>
+      ),
+    });
   }
 
   const list = (
@@ -216,24 +257,27 @@ export function CustomFieldsSection({
     />
   );
 
-  return (
-    <div className="border-t">
-      <div className="flex min-h-10 items-center justify-between gap-3 pl-4 pr-2 pt-1">
-        <p className="eyebrow text-muted-foreground">Custom fields</p>
-        <SectionEditButton section={section} label="custom fields" />
+  return children({
+    sheet,
+    summary: (
+      <div className="border-t">
+        <div className="flex min-h-10 items-center justify-between gap-3 pl-4 pr-2 pt-1">
+          <p className="eyebrow text-muted-foreground">Custom fields</p>
+          <SectionEditButton section={section} label="custom fields" />
+        </div>
+        {kindRow}
+        {kindAlert}
+        {section.editing ? (
+          <SectionForm section={section} footerClassName="-mt-1 px-4 pb-4">
+            {list}
+          </SectionForm>
+        ) : (
+          <>
+            {list}
+            {addFieldButton}
+          </>
+        )}
       </div>
-      {kindRow}
-      {kindAlert}
-      {section.editing ? (
-        <SectionForm section={section} footerClassName="-mt-1 px-4 pb-4">
-          {list}
-        </SectionForm>
-      ) : (
-        <>
-          {list}
-          {addFieldButton}
-        </>
-      )}
-    </div>
-  );
+    ),
+  });
 }

@@ -220,168 +220,172 @@ export default function CharacterDetailPage() {
     sectionDraftKey(project.id, entity.id, section);
 
   return (
-    <EntityRecord
-      gallery={
-        <GallerySection
-          projectSlug={params.slug}
-          entitySlug={entity.slug}
-          entityName={entity.name}
-          icon={Users}
-          iconColor={iconColor}
-          gallery={entity.gallery}
-          onChange={(gallery) => {
-            setEntity((current) => current && { ...current, gallery });
-            setHistoryKey((k) => k + 1);
-          }}
-        />
-      }
-      header={
-        <EntityHeader
-          projectSlug={params.slug}
-          kind="Character"
-          name={entity.name}
-          summary={entity.summary}
-          draftKey={draftKey("header")}
-          onSave={patch}
-          onDelete={handleDelete}
-          names={
-            <NamesSection
+    <CustomFieldsSection
+      projectSlug={params.slug}
+      entityType="CHARACTER"
+      entityTypeLabel="Characters"
+      customFields={entity.character?.customFields ?? {}}
+      kind={entity.kind}
+      onKindChange={(kind) => patch({ kind })}
+      draftKey={draftKey("custom-fields")}
+      onSave={(customFields: FieldValues) => saveCharacter({ customFields })}
+      sheetTitle="Character sheet"
+    >
+      {(customFieldParts) => (
+        <EntityRecord
+          gallery={
+            <GallerySection
               projectSlug={params.slug}
-              names={entity.names}
-              formerSlugs={entity.formerSlugs}
-              draftKey={draftKey("names")}
-              onSave={(names) => patch({ names })}
+              entitySlug={entity.slug}
+              entityName={entity.name}
+              icon={Users}
+              iconColor={iconColor}
+              gallery={entity.gallery}
+              onChange={(gallery) => {
+                setEntity((current) => current && { ...current, gallery });
+                setHistoryKey((k) => k + 1);
+              }}
             />
           }
-          tags={
-            <TagsSection
+          header={
+            <EntityHeader
               projectSlug={params.slug}
-              tags={entity.entityTags.map((t) => t.tag)}
-              draftKey={draftKey("tags")}
-              onSave={(tags) => patch({ tags })}
-              className="mt-3"
-            />
-          }
-        />
-      }
-      rail={
-        <>
-          <StatusSection
-            projectSlug={params.slug}
-            statuses={entity.statuses}
-            oldStatus={optionLabel(
-              CHARACTER_STATUS_OPTIONS,
-              entity.character?.status,
-            )}
-            draftKey={draftKey("statuses")}
-            onSave={(statuses) => patch({ statuses })}
-          />
-          <GenderSection
-            entity={entity}
-            usePronouns={project.usePronouns}
-            draftKey={draftKey("gender")}
-            onSave={patch}
-            reload={reload}
-          />
-          <FactsPanel
-            label="Dossier"
-            fields={CHARACTER_FIELDS}
-            values={{
-              species: entity.character?.species,
-              age: entity.character?.age,
-              role: entity.character?.role,
-            }}
-            draftKey={draftKey("facts")}
-            onSave={saveCharacter}
-          >
-            <CustomFieldsSection
-              projectSlug={params.slug}
-              entityType="CHARACTER"
-              entityTypeLabel="Characters"
-              customFields={entity.character?.customFields ?? {}}
-              kind={entity.kind}
-              onKindChange={(kind) => patch({ kind })}
-              draftKey={draftKey("custom-fields")}
-              onSave={(customFields: FieldValues) =>
-                saveCharacter({ customFields })
+              kind="Character"
+              name={entity.name}
+              summary={entity.summary}
+              draftKey={draftKey("header")}
+              onSave={patch}
+              onDelete={handleDelete}
+              names={
+                <NamesSection
+                  projectSlug={params.slug}
+                  names={entity.names}
+                  formerSlugs={entity.formerSlugs}
+                  draftKey={draftKey("names")}
+                  onSave={(names) => patch({ names })}
+                />
+              }
+              tags={
+                <TagsSection
+                  projectSlug={params.slug}
+                  tags={entity.entityTags.map((t) => t.tag)}
+                  draftKey={draftKey("tags")}
+                  onSave={(tags) => patch({ tags })}
+                  className="mt-3"
+                />
               }
             />
-          </FactsPanel>
-        </>
-      }
-    >
-      <RichTextSection
-        title="Description"
-        value={entity.description}
-        draftKey={draftKey("description")}
-        onSave={(description) => patch({ description })}
-        placeholder="Detailed description..."
-      />
-      <RichTextSection
-        title="Backstory"
-        value={entity.backstory}
-        draftKey={draftKey("backstory")}
-        onSave={(backstory) => patch({ backstory })}
-        placeholder="Character backstory..."
-      />
-      <RichTextSection
-        title="Voice notes"
-        value={entity.character?.voiceNotes ?? null}
-        draftKey={draftKey("voice-notes")}
-        onSave={(voiceNotes) => saveCharacter({ voiceNotes })}
-        rows={4}
-        placeholder="Speech patterns, verbal tics, vocabulary level..."
-        privateNote="Private. Used by your AI, never shown on the public wiki."
-      />
+          }
+          rail={
+            <>
+              <StatusSection
+                projectSlug={params.slug}
+                statuses={entity.statuses}
+                oldStatus={optionLabel(
+                  CHARACTER_STATUS_OPTIONS,
+                  entity.character?.status,
+                )}
+                draftKey={draftKey("statuses")}
+                onSave={(statuses) => patch({ statuses })}
+              />
+              <GenderSection
+                entity={entity}
+                usePronouns={project.usePronouns}
+                draftKey={draftKey("gender")}
+                onSave={patch}
+                reload={reload}
+              />
+              <FactsPanel
+                label="Dossier"
+                fields={CHARACTER_FIELDS}
+                values={{
+                  species: entity.character?.species,
+                  age: entity.character?.age,
+                  role: entity.character?.role,
+                }}
+                draftKey={draftKey("facts")}
+                onSave={saveCharacter}
+              >
+                {customFieldParts.summary}
+              </FactsPanel>
+            </>
+          }
+        >
+          <RichTextSection
+            title="Description"
+            value={entity.description}
+            draftKey={draftKey("description")}
+            onSave={(description) => patch({ description })}
+            placeholder="Detailed description..."
+          />
+          {customFieldParts.sheet}
+          <RichTextSection
+            title="Backstory"
+            value={entity.backstory}
+            draftKey={draftKey("backstory")}
+            onSave={(backstory) => patch({ backstory })}
+            placeholder="Character backstory..."
+          />
+          <RichTextSection
+            title="Voice notes"
+            value={entity.character?.voiceNotes ?? null}
+            draftKey={draftKey("voice-notes")}
+            onSave={(voiceNotes) => saveCharacter({ voiceNotes })}
+            rows={4}
+            placeholder="Speech patterns, verbal tics, vocabulary level..."
+            privateNote="Private. Used by your AI, never shown on the public wiki."
+          />
 
-      <RelationshipsSection
-        entityName={entity.name}
-        sourceRelationships={entity.sourceRelationships}
-        targetRelationships={entity.targetRelationships}
-        projectSlug={params.slug}
-        onChanged={() => setReloadKey((k) => k + 1)}
-      />
-      <TimelineSection
-        events={entity.timelineEventEntities}
-        projectSlug={params.slug}
-      />
-      <LoreSection
-        articles={entity.loreArticleEntities}
-        projectSlug={params.slug}
-      />
+          <RelationshipsSection
+            entityName={entity.name}
+            sourceRelationships={entity.sourceRelationships}
+            targetRelationships={entity.targetRelationships}
+            projectSlug={params.slug}
+            onChanged={() => setReloadKey((k) => k + 1)}
+          />
+          <TimelineSection
+            events={entity.timelineEventEntities}
+            projectSlug={params.slug}
+          />
+          <LoreSection
+            articles={entity.loreArticleEntities}
+            projectSlug={params.slug}
+          />
 
-      <RichTextSection
-        title="Secrets"
-        value={entity.secrets}
-        draftKey={draftKey("secrets")}
-        onSave={(secrets) => patch({ secrets })}
-        rows={4}
-        placeholder="Hidden information..."
-        privateNote="Private. Never shown on the public wiki."
-      />
-      <RichTextSection
-        title="Notes"
-        value={entity.notes}
-        draftKey={draftKey("notes")}
-        onSave={(notes) => patch({ notes })}
-        rows={4}
-        placeholder="Personal notes..."
-      />
+          <RichTextSection
+            title="Secrets"
+            value={entity.secrets}
+            draftKey={draftKey("secrets")}
+            onSave={(secrets) => patch({ secrets })}
+            rows={4}
+            placeholder="Hidden information..."
+            privateNote="Private. Never shown on the public wiki."
+          />
+          <RichTextSection
+            title="Notes"
+            value={entity.notes}
+            draftKey={draftKey("notes")}
+            onSave={(notes) => patch({ notes })}
+            rows={4}
+            placeholder="Personal notes..."
+          />
 
-      <LinkedFromSection
-        projectSlug={params.slug}
-        targetModel="Entity"
-        targetId={entity.id}
-        reloadKey={historyKey}
-      />
+          <LinkedFromSection
+            projectSlug={params.slug}
+            targetModel="Entity"
+            targetId={entity.id}
+            reloadKey={historyKey}
+          />
 
-      <HistorySection
-        projectSlug={params.slug}
-        targetModel="Entity"
-        targetId={entity.id}
-        reloadKey={historyKey}
-        onUndone={() => setReloadKey((k) => k + 1)}
-      />
-    </EntityRecord>
+          <HistorySection
+            projectSlug={params.slug}
+            targetModel="Entity"
+            targetId={entity.id}
+            reloadKey={historyKey}
+            onUndone={() => setReloadKey((k) => k + 1)}
+          />
+        </EntityRecord>
+      )}
+    </CustomFieldsSection>
   );
 }

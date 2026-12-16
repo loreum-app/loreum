@@ -1,4 +1,4 @@
-import type { FieldDefinition } from "@loreum/types";
+import type { FieldDefinition, FieldPlacement } from "@loreum/types";
 import { isEmptyFieldValue } from "@loreum/references";
 
 export {
@@ -71,6 +71,61 @@ export function httpUrl(value: unknown): string | null {
  */
 export function isBlockField(field: Pick<FieldDefinition, "type">): boolean {
   return field.type === "textarea";
+}
+
+/** Where a record's page shows the field; the summary unless it says sheet. */
+export function fieldPlacement(
+  field: Pick<FieldDefinition, "placement">,
+): FieldPlacement {
+  return field.placement === "sheet" ? "sheet" : "summary";
+}
+
+/** The schema's fields shown in one placement, in schema order. */
+export function fieldsPlacedIn(
+  schema: FieldDefinition[],
+  placement: FieldPlacement,
+): FieldDefinition[] {
+  return schema.filter((f) => fieldPlacement(f) === placement);
+}
+
+/**
+ * How a sheet lays a field out, by its type and display options: an ability
+ * score as a score box with its modifier, long text as a block across the
+ * sheet, a list of options as a cell two columns wide, and anything else as
+ * a cell of the grid.
+ */
+export type SheetCellKind = "score" | "block" | "wide" | "cell";
+
+export function sheetCellKind(
+  field: Pick<FieldDefinition, "type" | "abilityModifier">,
+): SheetCellKind {
+  if (field.type === "number" && field.abilityModifier) return "score";
+  if (isBlockField(field)) return "block";
+  if (field.type === "multi_select") return "wide";
+  return "cell";
+}
+
+/** One section of a sheet: its score boxes, then its cells, then its blocks. */
+export interface SheetSection {
+  /** Null for fields that belong to no section. */
+  name: string | null;
+  scores: FieldDefinition[];
+  /** Cells and wide cells, in schema order. */
+  cells: FieldDefinition[];
+  blocks: FieldDefinition[];
+}
+
+/** Fields grouped as groupFieldsBySection does, each group split by layout. */
+export function sheetSections(schema: FieldDefinition[]): SheetSection[] {
+  return groupFieldsBySection(schema).map(({ name, fields }) => ({
+    name,
+    scores: fields.filter((f) => sheetCellKind(f) === "score"),
+    cells: fields.filter((f) => {
+      const kind = sheetCellKind(f);
+      return kind === "cell" || kind === "wide";
+    }),
+    blocks: fields.filter((f) => sheetCellKind(f) === "block"),
+  }));
 }
 
 export interface FieldSection {

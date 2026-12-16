@@ -9,6 +9,7 @@ import type {
   WikiTypeNav,
 } from "@loreum/types";
 import {
+  fieldsPlacedIn,
   formatFieldValue,
   httpUrl,
   isBlockField,
@@ -16,6 +17,7 @@ import {
   orderFieldsBySection,
   retiredFieldKeys,
 } from "@/lib/field-values";
+import { FieldSheet } from "@/components/fields/field-sheet";
 import { EntityLink } from "./entity-link";
 import { cn } from "@/lib/utils";
 import { SignalDot } from "@/components/signal-panel";
@@ -320,10 +322,10 @@ function formatValue(
 }
 
 /**
- * Custom field rows in display order (unsectioned fields, then each section),
- * then any stored values whose field has since left the schema, still shown
- * under their key. Numbers carry their unit, entity references link to the
- * entity.
+ * Summary field rows in display order (unsectioned fields, then each
+ * section), then any stored values whose field has since left the schema,
+ * still shown under their key. Numbers carry their unit, entity references
+ * link to the entity. Sheet fields are left out; CustomFieldSheet shows them.
  */
 export function customFieldRows(
   schema: FieldDefinition[],
@@ -332,7 +334,9 @@ export function customFieldRows(
 ): InfoboxRow[] {
   if (!values) return [];
   const rows: InfoboxRow[] = [];
-  for (const definition of orderFieldsBySection(schema)) {
+  for (const definition of orderFieldsBySection(
+    fieldsPlacedIn(schema, "summary"),
+  )) {
     const value = formatValue(
       definition,
       values[definition.key],
@@ -359,4 +363,40 @@ export function customFieldRows(
     });
   }
   return rows;
+}
+
+/**
+ * The sheet fields that have a value, in schema order. Readers see no empty
+ * fields, so an article whose sheet fields are all empty shows no sheet.
+ */
+export function filledSheetFields(
+  schema: FieldDefinition[],
+  values: Record<string, unknown> | null | undefined,
+  fieldEntities: WikiEntityArticle["fieldEntities"] = [],
+): FieldDefinition[] {
+  if (!values) return [];
+  return fieldsPlacedIn(schema, "sheet").filter(
+    (field) => formatValue(field, values[field.key], fieldEntities) !== null,
+  );
+}
+
+/** The filled sheet fields from filledSheetFields, laid out as a sheet. */
+export function CustomFieldSheet({
+  fields,
+  values,
+  fieldEntities = [],
+}: {
+  fields: FieldDefinition[];
+  values: Record<string, unknown>;
+  fieldEntities?: WikiEntityArticle["fieldEntities"];
+}) {
+  return (
+    <FieldSheet
+      schema={fields}
+      values={values}
+      renderValue={(field) =>
+        formatValue(field, values[field.key], fieldEntities)
+      }
+    />
+  );
 }

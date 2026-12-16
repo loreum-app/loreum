@@ -44,7 +44,7 @@ async function renderDialog() {
       />
     </CustomTypesValueProvider>,
   );
-  await screen.findByRole("textbox", { name: "Name" });
+  await screen.findAllByRole("textbox", { name: "Name" });
 }
 
 /** The field schema the dialog sent with its PUT. */
@@ -143,6 +143,45 @@ describe("EntityFieldSchemaDialog", () => {
           description: "Measured at full charge",
           section: "Defense",
         },
+      ]),
+    );
+  });
+});
+
+/** Opens a select and picks one of its options. */
+async function choose(trigger: HTMLElement, option: string) {
+  fireEvent.click(trigger);
+  await waitFor(() => expect(trigger).toHaveAttribute("aria-expanded", "true"));
+  const listbox = document.getElementById(
+    trigger.getAttribute("aria-controls")!,
+  )!;
+  const item = within(listbox).getByRole("option", { name: option });
+  fireEvent.pointerDown(item);
+  fireEvent.click(item);
+  await waitFor(() => expect(trigger).toHaveTextContent(option));
+}
+
+describe("EntityFieldSchemaDialog placement", () => {
+  it("moves a field to the sheet and another back to the summary, storing only the sheet", async () => {
+    serveSchema([
+      { key: "rank", label: "Rank", type: "text" },
+      { key: "might", label: "Might", type: "number", placement: "sheet" },
+    ]);
+    await renderDialog();
+    const [rankShowIn, mightShowIn] = screen.getAllByRole("combobox", {
+      name: "Show in",
+    });
+    expect(rankShowIn).toHaveTextContent("Summary");
+    expect(mightShowIn).toHaveTextContent("Sheet");
+
+    await choose(rankShowIn!, "Sheet");
+    await choose(mightShowIn!, "Summary");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(savedSchema()).toEqual([
+        { key: "rank", label: "Rank", type: "text", placement: "sheet" },
+        { key: "might", label: "Might", type: "number" },
       ]),
     );
   });
