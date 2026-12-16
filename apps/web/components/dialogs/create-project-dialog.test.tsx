@@ -376,7 +376,10 @@ describe("CreateProjectDialog with templates", () => {
     renderWithTemplates();
     chooseCampaignAndName();
 
-    enterName("Who is in the party?", "Tamsin Reed");
+    const party = screen.getByLabelText("Who is in the party?");
+    fireEvent.change(party, { target: { value: "Tamsin Reed" } });
+    // false: the handler cancelled Enter's default, the form submission.
+    expect(fireEvent.keyDown(party, { key: "Enter" })).toBe(false);
 
     expect(
       screen.getByRole("button", { name: "Remove Tamsin Reed" }),
