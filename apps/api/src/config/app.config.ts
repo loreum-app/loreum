@@ -524,7 +524,8 @@ export class AppConfig {
        * USER_EMAIL_ENABLED: the operator set up mail to any user's address,
        * which accounts created through Discord or LinkedIn need for their
        * verification code. Those providers are off without it. Outside
-       * production, SMTP_HOST may stay unset and the code is logged.
+       * production SMTP_HOST may stay unset, but OutboundMail then logs only
+       * the subject, so trying those sign-ups locally needs real SMTP.
        */
       userEmailEnabled: userEmail === "true",
     };
