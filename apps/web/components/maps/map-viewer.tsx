@@ -113,7 +113,7 @@ export function MapViewer({
   const panel = (
     <aside
       aria-label="Map details"
-      className="flex max-h-72 flex-col gap-5 overflow-y-auto border-t bg-card p-4 text-sm md:max-h-none md:w-80 md:border-t-0 md:border-l"
+      className="flex h-72 shrink-0 flex-col gap-5 overflow-y-auto border-t bg-card p-4 text-sm md:h-auto md:w-80 md:border-t-0 md:border-l"
     >
       {editing && (
         <section aria-label="Place a location" className="space-y-2">

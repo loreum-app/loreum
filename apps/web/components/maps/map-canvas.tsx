@@ -359,9 +359,10 @@ export function MapCanvas({
                     data-pin={pin.name}
                     aria-pressed={selected}
                     aria-label={`${pin.name}${group ? `, ${group.travelers.length} here` : ""}`}
+                    // The marker's tip is the pinned point; the name sits
+                    // beside the marker's head, so nothing covers the place.
                     className={cn(
-                      "absolute flex -translate-x-1/2 -translate-y-1/2 items-center gap-1.5 rounded-full border bg-background/90 py-0.5 pr-2 pl-1 text-xs whitespace-nowrap shadow-sm",
-                      selected && "ring-2 ring-primary",
+                      "group absolute bottom-0 -left-2.5 flex items-start gap-1 whitespace-nowrap",
                       editing && "cursor-move",
                     )}
                     onPointerDown={(event) => {
@@ -383,25 +384,41 @@ export function MapCanvas({
                     }}
                     onClick={() => onSelectPin(pin.entityId)}
                   >
-                    <span
+                    <svg
                       aria-hidden
+                      viewBox="0 0 20 26"
                       className={cn(
-                        "size-2.5 rounded-full",
-                        active ? "bg-signal" : "bg-primary",
+                        "h-6.5 w-5 shrink-0 stroke-background stroke-[1.5] drop-shadow-sm",
+                        active ? "fill-signal" : "fill-primary",
                       )}
-                    />
-                    <span className="font-medium">{pin.name}</span>
+                    >
+                      <path d="M10 1C5 1 1 4.9 1 9.8 1 16 10 25 10 25s9-9 9-15.2C19 4.9 15 1 10 1z" />
+                      <circle
+                        cx="10"
+                        cy="9.8"
+                        r="3.2"
+                        className="fill-background stroke-none"
+                      />
+                    </svg>
+                    <span
+                      className={cn(
+                        "-mt-0.5 rounded-md border border-border/70 bg-background/95 px-2 py-0.5 text-sm font-semibold text-foreground shadow-md",
+                        selected && "ring-2 ring-primary",
+                      )}
+                    >
+                      {pin.name}
+                    </span>
                   </button>
                   {group && (
                     <ul
                       aria-label={`At ${pin.name}`}
-                      className="absolute top-3 left-0 flex -translate-x-1/2 flex-col items-center gap-0.5 pt-1"
+                      className="absolute top-1 left-0 flex -translate-x-1/2 flex-col items-center gap-0.5"
                     >
                       {group.travelers.slice(0, 4).map(({ traveler, dead }) => (
                         <li
                           key={traveler.id}
                           className={cn(
-                            "rounded-sm bg-card/90 px-1.5 text-[11px] leading-4 whitespace-nowrap shadow-sm",
+                            "rounded-sm border border-border/60 bg-background/95 px-1.5 text-xs leading-5 font-medium whitespace-nowrap text-foreground shadow-sm",
                             dead && "text-muted-foreground line-through",
                           )}
                         >
@@ -409,7 +426,7 @@ export function MapCanvas({
                         </li>
                       ))}
                       {group.travelers.length > 4 && (
-                        <li className="rounded-sm bg-card/90 px-1.5 text-[11px] leading-4 text-muted-foreground">
+                        <li className="rounded-sm border border-border/60 bg-background/95 px-1.5 text-xs leading-5 text-muted-foreground shadow-sm">
                           +{group.travelers.length - 4} more
                         </li>
                       )}

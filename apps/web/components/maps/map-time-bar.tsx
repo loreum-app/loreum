@@ -130,10 +130,12 @@ export function MapTimeBar({
           <StepForward />
         </Button>
       </div>
-      <div className="w-32 shrink-0">
+      {/* One line each, so the bar keeps its height while the date changes;
+          a taller bar would shrink the map and make it refit at every step. */}
+      <div className="w-40 shrink-0">
         {range ? (
           <>
-            <p className="font-display text-xl leading-none font-semibold tabular-nums">
+            <p className="truncate font-display text-xl leading-none font-semibold whitespace-nowrap tabular-nums">
               {formatEraBound(at, calendar)}
             </p>
             <p className="mt-1 truncate text-xs text-muted-foreground">
