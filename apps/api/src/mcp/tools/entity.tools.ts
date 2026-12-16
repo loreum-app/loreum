@@ -1,7 +1,10 @@
 import { z } from "zod";
 import { EntitiesService } from "../../entities/entities.service";
 import { EntityFieldSchemasService } from "../../entity-field-schemas/entity-field-schemas.service";
-import { FIELD_TYPES } from "../../entity-field-schemas/field-schema";
+import {
+  FIELD_PLACEMENTS,
+  FIELD_TYPES,
+} from "../../entity-field-schemas/field-schema";
 import { WORLD_TEMPLATES } from "../../templates/world-templates";
 import { CreateEntityDto } from "../../entities/dto/create-entity.dto";
 import { UpdateEntityDto } from "../../entities/dto/update-entity.dto";
@@ -93,6 +96,12 @@ export const fieldDefinitionSchema = z.object({
     .optional()
     .describe(
       'Section the field is grouped under, e.g. "Offense" or "Defense". Sections show in the order their first field appears.',
+    ),
+  placement: z
+    .enum(FIELD_PLACEMENTS)
+    .optional()
+    .describe(
+      'Where an entity\'s page shows the field: "summary" (the default) in the infobox beside the article, for a few identifying facts, or "sheet" in the main column, laid out as a character sheet with ability scores as score boxes. Use "sheet" for stat blocks and other long sets of numbers.',
     ),
   kind: z
     .string()
@@ -625,7 +634,7 @@ export function registerEntityTools(
       "update_entity_field_schema",
       {
         description:
-          "Create or replace the custom field schema for a built-in entity type (CHARACTER, LOCATION, or ORGANIZATION). Each field definition has: key, label, type (text/textarea/number/boolean/select/multi_select/date/url/entity_ref), and optional options (for select/multi_select), required, description, section, kind, and for number fields unit, min, max, step, abilityModifier (an ability score shown with its modifier), and signed (a bonus shown with its sign; not both). A url field's values must be http or https addresses. Send kinds to replace the type's kinds first (a kind entities or fields still use can't be removed).",
+          "Create or replace the custom field schema for a built-in entity type (CHARACTER, LOCATION, or ORGANIZATION). Each field definition has: key, label, type (text/textarea/number/boolean/select/multi_select/date/url/entity_ref), and optional options (for select/multi_select), required, description, section, placement (summary or sheet), kind, and for number fields unit, min, max, step, abilityModifier (an ability score shown with its modifier), and signed (a bonus shown with its sign; not both). A url field's values must be http or https addresses. Send kinds to replace the type's kinds first (a kind entities or fields still use can't be removed).",
         input: z.object({
           entityType: z
             .enum(CONFIGURABLE_ENTITY_TYPES)

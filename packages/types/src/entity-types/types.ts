@@ -10,6 +10,12 @@ export type FieldType =
   | "entity_ref";
 
 /**
+ * Where a record's page shows a field: in the summary beside the article (the
+ * workspace rail and the wiki infobox) or on the sheet in the main column.
+ */
+export type FieldPlacement = "summary" | "sheet";
+
+/**
  * One field in a custom field schema. Values are stored as JSON keyed by
  * `key`: numbers as numbers, booleans as booleans, multi_select as a list of
  * option strings, entity_ref as the referenced entity's id, everything else as
@@ -54,6 +60,8 @@ export interface FieldDefinition {
    * the order their first field appears; fields without one come first.
    */
   section?: string;
+  /** Where the field is shown; the summary when absent. */
+  placement?: FieldPlacement;
   /**
    * The kind the field belongs to (one of the type's kinds). Only entities of
    * that kind have the field; a field without a kind applies to every entity

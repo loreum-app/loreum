@@ -6,6 +6,8 @@ import {
   describeFields,
   UpsertFieldSchemaDto,
 } from "../entity-field-schemas/field-schema";
+import type { TemplateField } from "@loreum/types";
+import { FIFTH_EDITION_CAMPAIGN } from "./fifth-edition-campaign";
 import { WORLD_TEMPLATES } from "./world-templates";
 import { resolveFields } from "./templates.service";
 
@@ -70,6 +72,61 @@ describe.each(WORLD_TEMPLATES.map((t) => [t.key, t] as const))(
     });
   },
 );
+
+/** Each section of a list of fields once, with where its fields are shown. */
+function sectionPlacements(fields: TemplateField[]) {
+  const pairs = fields.map(
+    (f) => `${f.section ?? "(none)"}: ${f.placement ?? "summary"}`,
+  );
+  return [...new Set(pairs)];
+}
+
+describe("the 5e campaign template's sheets", () => {
+  it("shows a character's adventurer details in the summary and the rest of its sheet in the main column", () => {
+    expect(
+      sectionPlacements(FIFTH_EDITION_CAMPAIGN.builtInTypes.CHARACTER!.fields),
+    ).toEqual([
+      "Adventurer: summary",
+      "Ability scores: sheet",
+      "Combat: sheet",
+      "Proficiencies: sheet",
+      "Condition: sheet",
+      "Spellcasting: sheet",
+      "Wealth: sheet",
+      "Features: sheet",
+    ]);
+  });
+
+  it("shows a creature's details in the summary and its stat block, scores, traits, and actions on the sheet", () => {
+    const creatures = FIFTH_EDITION_CAMPAIGN.customTypes.find(
+      (t) => t.key === "creatures",
+    )!;
+    expect(sectionPlacements(creatures.fields)).toEqual([
+      "Stat block: sheet",
+      "Ability scores: sheet",
+      "Details: summary",
+      "Traits and actions: sheet",
+    ]);
+  });
+
+  it("leaves every other type's fields in the summary", () => {
+    const others = WORLD_TEMPLATES.flatMap((template) => [
+      ...Object.entries(template.builtInTypes)
+        .filter(
+          ([type]) =>
+            !(template === FIFTH_EDITION_CAMPAIGN && type === "CHARACTER"),
+        )
+        .flatMap(([, builtIn]) => builtIn.fields),
+      ...template.customTypes
+        .filter(
+          (t) =>
+            !(template === FIFTH_EDITION_CAMPAIGN && t.key === "creatures"),
+        )
+        .flatMap((t) => t.fields),
+    ]);
+    expect(others.filter((f) => f.placement !== undefined)).toEqual([]);
+  });
+});
 
 describe("resolveFields", () => {
   it("refuses a reference to a custom type the template has not created yet", () => {
