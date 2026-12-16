@@ -1,9 +1,11 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import type { MapPin, MapSummary } from "@loreum/types";
+import { MAX_ROUTE_WAYPOINTS } from "@loreum/references";
+import type { MapPin, MapPoint, MapRoute, MapSummary } from "@loreum/types";
 import type { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import {
@@ -82,6 +84,108 @@ function assertOnImage(placement: { x: number; y: number }): void {
       );
     }
   }
+}
+
+/** The longest route name. */
+export const MAX_ROUTE_NAME_LENGTH = 100;
+
+/** A route to draw between two pinned locations, by their slugs. */
+export interface RouteDrawing {
+  fromSlug: string;
+  toSlug: string;
+  /** The points between the pins, in order from the fromSlug pin. */
+  waypoints: MapPoint[];
+  name?: string | null;
+}
+
+/** Changes to a route; waypoints run from its fromEntityId pin. */
+export interface RouteChange {
+  waypoints?: MapPoint[];
+  name?: string | null;
+}
+
+/** A waypoint as stored in a route's JSON column. */
+type StoredPoint = { x: number; y: number };
+
+/** Waypoints as stored: only x and y, checked to be on the image. */
+function routeWaypoints(waypoints: readonly MapPoint[]): StoredPoint[] {
+  if (!Array.isArray(waypoints) || waypoints.length > MAX_ROUTE_WAYPOINTS) {
+    throw new BadRequestException(
+      `A route has at most ${MAX_ROUTE_WAYPOINTS} waypoints.`,
+    );
+  }
+  return waypoints.map((point) => {
+    for (const value of [point?.x, point?.y]) {
+      if (
+        typeof value !== "number" ||
+        !Number.isFinite(value) ||
+        value < 0 ||
+        value > 1
+      ) {
+        throw new BadRequestException(
+          "A waypoint's x and y are fractions of the image, from 0 to 1.",
+        );
+      }
+    }
+    return { x: point.x, y: point.y };
+  });
+}
+
+/** A route's name as stored: trimmed, and null when empty. */
+function routeName(name: string | null | undefined): string | null {
+  const trimmed = name?.trim() ?? "";
+  if (trimmed.length > MAX_ROUTE_NAME_LENGTH) {
+    throw new BadRequestException(
+      `A route's name is at most ${MAX_ROUTE_NAME_LENGTH} characters.`,
+    );
+  }
+  return trimmed || null;
+}
+
+function storedWaypoints(routeId: string, value: unknown): MapPoint[] {
+  if (
+    !Array.isArray(value) ||
+    !value.every(
+      (point: unknown) =>
+        typeof point === "object" &&
+        point !== null &&
+        typeof (point as MapPoint).x === "number" &&
+        typeof (point as MapPoint).y === "number",
+    )
+  ) {
+    throw new Error(`Map route ${routeId} has malformed waypoints`);
+  }
+  return value.map((point: MapPoint) => ({ x: point.x, y: point.y }));
+}
+
+/** The routes of a map, by the names of their ends. */
+export async function routesOf(db: Tx, mapId: string): Promise<MapRoute[]> {
+  const rows = await db.mapRoute.findMany({
+    where: { mapId },
+    select: {
+      id: true,
+      fromEntityId: true,
+      toEntityId: true,
+      name: true,
+      waypoints: true,
+      from: { select: { entity: { select: { name: true } } } },
+      to: { select: { entity: { select: { name: true } } } },
+    },
+  });
+  return rows
+    .sort(
+      (a, b) =>
+        a.from.entity.name.localeCompare(b.from.entity.name) ||
+        a.to.entity.name.localeCompare(b.to.entity.name) ||
+        a.id.localeCompare(b.id),
+    )
+    .map((row) => ({
+      id: row.id,
+      fromEntityId: row.fromEntityId,
+      toEntityId: row.toEntityId,
+      name: row.name,
+      waypoints: storedWaypoints(row.id, row.waypoints),
+    }));
 }
 
 /**
@@ -250,7 +354,7 @@ export class MapsService {
           update: { x: placement.x, y: placement.y },
         });
       }
-      await this.recordPinChange(ledger, projectId, map.id, before);
+      await this.recordMapChange(ledger, projectId, map.id, before);
       return {
         pins: await pinsOf(tx, map.id),
         historyEntryId: ledger.entryIdFor("Map", map.id) ?? null,
@@ -258,7 +362,10 @@ export class MapsService {
     });
   }
 
-  /** Removes locations' pins from a map, as one update of the map. */
+  /**
+   * Removes locations' pins from a map, as one update of the map. The
+   * routes that end at a removed pin go with it.
+   */
   async removePins(
     projectId: string,
     mapSlug: string,
@@ -277,7 +384,7 @@ export class MapsService {
           throw new NotFoundException(`"${slug}" has no pin on this map.`);
         }
       }
-      await this.recordPinChange(ledger, projectId, map.id, before);
+      await this.recordMapChange(ledger, projectId, map.id, before);
       return {
         pins: await pinsOf(tx, map.id),
         historyEntryId: ledger.entryIdFor("Map", map.id) ?? null,
@@ -285,7 +392,213 @@ export class MapsService {
     });
   }
 
-  private async recordPinChange(
+  /**
+   * Draws a route between two pinned locations as one update of the map.
+   * A pair of places has at most one route, whichever way it was drawn.
+   * Returns the map's routes.
+   */
+  async createRoute(
+    projectId: string,
+    mapSlug: string,
+    drawing: RouteDrawing,
+    audit?: AuditContext,
+  ) {
+    const waypoints = routeWaypoints(drawing.waypoints);
+    const name = routeName(drawing.name);
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const map = await this.findBySlug(projectId, mapSlug, tx);
+      const before = await ledger.capture(projectId, "Map", map.id, "update");
+      await this.drawRoute(tx, projectId, map.id, drawing, waypoints, name);
+      await this.recordMapChange(ledger, projectId, map.id, before);
+      return {
+        routes: await routesOf(tx, map.id),
+        historyEntryId: ledger.entryIdFor("Map", map.id) ?? null,
+      };
+    });
+  }
+
+  /**
+   * Draws routes, replacing the waypoints and name of a route the pair
+   * already has, as one update of the map. Returns the map's routes.
+   */
+  async setRoutes(
+    projectId: string,
+    mapSlug: string,
+    drawings: RouteDrawing[],
+    audit?: AuditContext,
+  ) {
+    if (drawings.length === 0) {
+      throw new BadRequestException("Name at least one route to draw.");
+    }
+    const checked = drawings.map((drawing) => ({
+      drawing,
+      waypoints: routeWaypoints(drawing.waypoints),
+      name: routeName(drawing.name),
+    }));
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const map = await this.findBySlug(projectId, mapSlug, tx);
+      const before = await ledger.capture(projectId, "Map", map.id, "update");
+      const seen = new Set<string>();
+      for (const { drawing, waypoints, name } of checked) {
+        const key = [drawing.fromSlug, drawing.toSlug].sort().join("\n");
+        if (seen.has(key)) {
+          throw new BadRequestException(
+            `The route between "${drawing.fromSlug}" and "${drawing.toSlug}" is listed twice; a pair of places has one route per map.`,
+          );
+        }
+        seen.add(key);
+        await this.drawRoute(tx, projectId, map.id, drawing, waypoints, name, {
+          replace: true,
+        });
+      }
+      await this.recordMapChange(ledger, projectId, map.id, before);
+      return {
+        routes: await routesOf(tx, map.id),
+        historyEntryId: ledger.entryIdFor("Map", map.id) ?? null,
+      };
+    });
+  }
+
+  /** Reshapes or renames a route as one update of the map. */
+  async updateRoute(
+    projectId: string,
+    mapSlug: string,
+    routeId: string,
+    change: RouteChange,
+    audit?: AuditContext,
+  ) {
+    const data: { waypoints?: StoredPoint[]; name?: string | null } = {};
+    if (change.waypoints !== undefined) {
+      data.waypoints = routeWaypoints(change.waypoints);
+    }
+    if (change.name !== undefined) data.name = routeName(change.name);
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const map = await this.findBySlug(projectId, mapSlug, tx);
+      const before = await ledger.capture(projectId, "Map", map.id, "update");
+      const updated = await tx.mapRoute.updateMany({
+        where: { id: routeId, mapId: map.id },
+        data,
+      });
+      if (updated.count === 0) {
+        throw new NotFoundException("This map has no such route.");
+      }
+      await this.recordMapChange(ledger, projectId, map.id, before);
+      return {
+        routes: await routesOf(tx, map.id),
+        historyEntryId: ledger.entryIdFor("Map", map.id) ?? null,
+      };
+    });
+  }
+
+  /** Removes routes from a map as one update of the map; the pins stay. */
+  async deleteRoutes(
+    projectId: string,
+    mapSlug: string,
+    routeIds: string[],
+    audit?: AuditContext,
+  ) {
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const map = await this.findBySlug(projectId, mapSlug, tx);
+      const before = await ledger.capture(projectId, "Map", map.id, "update");
+      for (const routeId of new Set(routeIds)) {
+        const removed = await tx.mapRoute.deleteMany({
+          where: { id: routeId, mapId: map.id },
+        });
+        if (removed.count === 0) {
+          throw new NotFoundException(`This map has no route "${routeId}".`);
+        }
+      }
+      await this.recordMapChange(ledger, projectId, map.id, before);
+      return {
+        routes: await routesOf(tx, map.id),
+        historyEntryId: ledger.entryIdFor("Map", map.id) ?? null,
+      };
+    });
+  }
+
+  /**
+   * Writes one route between two pinned locations, its ends stored in id
+   * order with the waypoints turned around to match. Refuses a pair that
+   * already has a route unless `replace` is set.
+   */
+  private async drawRoute(
+    tx: Tx,
+    projectId: string,
+    mapId: string,
+    drawing: RouteDrawing,
+    waypoints: StoredPoint[],
+    name: string | null,
+    options: { replace?: boolean } = {},
+  ): Promise<void> {
+    const fromId = await this.pinnedLocation(
+      tx,
+      projectId,
+      mapId,
+      drawing.fromSlug,
+    );
+    const toId = await this.pinnedLocation(
+      tx,
+      projectId,
+      mapId,
+      drawing.toSlug,
+    );
+    if (fromId === toId) {
+      throw new BadRequestException("A route joins two different places.");
+    }
+    const ends =
+      fromId < toId
+        ? { fromEntityId: fromId, toEntityId: toId, waypoints }
+        : {
+            fromEntityId: toId,
+            toEntityId: fromId,
+            waypoints: [...waypoints].reverse(),
+          };
+    const existing = await tx.mapRoute.findUnique({
+      where: {
+        mapId_fromEntityId_toEntityId: {
+          mapId,
+          fromEntityId: ends.fromEntityId,
+          toEntityId: ends.toEntityId,
+        },
+      },
+      select: { id: true },
+    });
+    if (existing && !options.replace) {
+      throw new ConflictException(
+        `"${drawing.fromSlug}" and "${drawing.toSlug}" already have a route on this map; change that one instead.`,
+      );
+    }
+    if (existing) {
+      await tx.mapRoute.update({
+        where: { id: existing.id },
+        data: { waypoints: ends.waypoints, name },
+      });
+    } else {
+      await tx.mapRoute.create({ data: { mapId, ...ends, name } });
+    }
+  }
+
+  /** The id of a location pinned on the map, by its slug. */
+  private async pinnedLocation(
+    tx: Tx,
+    projectId: string,
+    mapId: string,
+    slug: string,
+  ): Promise<string> {
+    const entityId = await resolveLocationSlug(tx, projectId, slug);
+    const pin = await tx.mapPlacement.findUnique({
+      where: { mapId_entityId: { mapId, entityId } },
+      select: { entityId: true },
+    });
+    if (!pin) {
+      throw new BadRequestException(
+        `"${slug}" has no pin on this map; a route runs between pins.`,
+      );
+    }
+    return entityId;
+  }
+
+  private async recordMapChange(
     ledger: LedgerWriter,
     projectId: string,
     mapId: string,

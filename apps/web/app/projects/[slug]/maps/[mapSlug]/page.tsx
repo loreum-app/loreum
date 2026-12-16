@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Pencil, Trash2, Undo2 } from "lucide-react";
-import type { Entity, MapPin, MapView } from "@loreum/types";
+import type { Entity, MapView } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { LoadFailure } from "@/components/load-failure";
@@ -27,9 +27,10 @@ function failureMessage(error: unknown): string {
 
 /**
  * One map in the workspace: the map with its story over time, and, while
- * Edit pins is on, placing, moving, and removing pins. Each pin change is
- * one history entry; Undo (or Ctrl+Z) undoes the latest of this visit's
- * changes through the history.
+ * Edit pins is on, placing, moving, and removing pins and drawing,
+ * reshaping, renaming, and deleting routes. Each change is one history
+ * entry; Undo (or Ctrl+Z) undoes the latest of this visit's changes through
+ * the history.
  */
 export default function MapPage() {
   const { slug, mapSlug } = useRouteParams<{ slug: string; mapSlug: string }>();
@@ -69,13 +70,13 @@ export default function MapPage() {
     void reload();
   }, [reload]);
 
-  /** Sends one pin change, remembers its history entry, and reloads. */
-  const changePins = useCallback(
+  /** Sends one pin or route change, remembers its history entry, and reloads. */
+  const changeMap = useCallback(
     async (path: string, init: RequestInit, failure: string) => {
       if (busy.current) return;
       busy.current = true;
       try {
-        const { historyEntryId } = await apiWithHistoryEntry<MapPin[]>(
+        const { historyEntryId } = await apiWithHistoryEntry<unknown>(
           path,
           init,
         );
@@ -163,21 +164,50 @@ export default function MapPage() {
     `${base}/pins/${encodeURIComponent(locationSlug)}`;
   const placeAt =
     (failure: string) => (locationSlug: string, x: number, y: number) =>
-      void changePins(
+      void changeMap(
         pinPath(locationSlug),
         { method: "PUT", body: JSON.stringify({ x, y }) },
         failure,
       );
+  const routePath = (routeId: string) =>
+    `${base}/routes/${encodeURIComponent(routeId)}`;
   const editing: MapEditing | undefined = editingPins
     ? {
         locations,
         onPlace: placeAt("Couldn't place the location."),
         onMove: placeAt("Couldn't move the pin."),
         onRemove: (locationSlug) =>
-          void changePins(
+          void changeMap(
             pinPath(locationSlug),
             { method: "DELETE" },
             "Couldn't remove the pin.",
+          ),
+        onDrawRoute: (fromSlug, toSlug, waypoints) =>
+          void changeMap(
+            `${base}/routes`,
+            {
+              method: "POST",
+              body: JSON.stringify({ fromSlug, toSlug, waypoints }),
+            },
+            "Couldn't draw the route.",
+          ),
+        onReshapeRoute: (routeId, waypoints) =>
+          void changeMap(
+            routePath(routeId),
+            { method: "PATCH", body: JSON.stringify({ waypoints }) },
+            "Couldn't change the route.",
+          ),
+        onRenameRoute: (routeId, name) =>
+          void changeMap(
+            routePath(routeId),
+            { method: "PATCH", body: JSON.stringify({ name }) },
+            "Couldn't rename the route.",
+          ),
+        onDeleteRoute: (routeId) =>
+          void changeMap(
+            routePath(routeId),
+            { method: "DELETE" },
+            "Couldn't delete the route.",
           ),
       }
     : undefined;
@@ -269,7 +299,7 @@ export default function MapPage() {
         open={deleting}
         onOpenChange={setDeleting}
         title={`Delete "${view.map.name}"?`}
-        description="The map and its pins are removed; the locations stay. You can restore it from History."
+        description="The map, its pins, and its routes are removed; the locations stay. You can restore it from History."
         confirmLabel="Delete map"
         onConfirm={async () => {
           await api(base, { method: "DELETE" });

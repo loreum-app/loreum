@@ -240,7 +240,7 @@ const SECTIONS: Section[] = [
         where: { projectId, ...where },
         orderBy: byId,
         take: ROW_BATCH,
-        include: { placements: AS_STORED },
+        include: { placements: AS_STORED, routes: true },
       }),
   },
 ];
@@ -315,6 +315,7 @@ const ROW_HOLDER: Record<Table, { section: string; column: string } | null> = {
   itemType: null,
   map: { section: "maps", column: "id" },
   mapPlacement: { section: "maps", column: "mapId" },
+  mapRoute: { section: "maps", column: "mapId" },
   image: null,
 };
 

@@ -1,13 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
-import { MapPin as MapPinIcon, Trash2, X } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { MapPin as MapPinIcon, Route, Trash2, X } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 import { Checkbox } from "@loreum/ui/checkbox";
 import { Combobox } from "@loreum/ui/combobox";
+import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
-import type { EntityType, MapPlace, MapView } from "@loreum/types";
+import type {
+  EntityType,
+  MapPlace,
+  MapPoint,
+  MapRoute,
+  MapView,
+} from "@loreum/types";
 import {
   buildMapModel,
   eventsNear,
@@ -18,7 +25,7 @@ import {
   storyAt,
 } from "@/lib/maps/model";
 import { formatEraBound } from "@/lib/timeline-dates";
-import { MapCanvas } from "./map-canvas";
+import { MapCanvas, type RouteDraft } from "./map-canvas";
 import { MapTimeBar } from "./map-time-bar";
 
 /** Colors of followed travelers' paths, in the order they are followed. */
@@ -37,6 +44,16 @@ export interface MapEditing {
   onPlace: (slug: string, x: number, y: number) => void;
   onMove: (slug: string, x: number, y: number) => void;
   onRemove: (slug: string) => void;
+  /** Waypoints run from the fromSlug pin. */
+  onDrawRoute: (
+    fromSlug: string,
+    toSlug: string,
+    waypoints: MapPoint[],
+  ) => void;
+  /** Waypoints run from the route's fromEntityId pin. */
+  onReshapeRoute: (routeId: string, waypoints: MapPoint[]) => void;
+  onRenameRoute: (routeId: string, name: string) => void;
+  onDeleteRoute: (routeId: string) => void;
 }
 
 export interface MapViewerProps {
@@ -66,6 +83,8 @@ export function MapViewer({
   const [chosenFollowed, setFollowed] = useState<string[]>([]);
   const [showDead, setShowDead] = useState(false);
   const [chosenPlacing, setPlacing] = useState<MapPlace | null>(null);
+  const [chosenRouteId, setSelectedRouteId] = useState<string | null>(null);
+  const [chosenDrawing, setDrawing] = useState<RouteDraft | null>(null);
 
   // A reload after an edit can remove a followed traveler or the selected
   // pin, and placing ends with editing.
@@ -73,6 +92,48 @@ export function MapViewer({
   const selectedPinId =
     chosenPinId && model.pinsById.has(chosenPinId) ? chosenPinId : null;
   const placing = editing ? chosenPlacing : null;
+  const drawing = editing ? chosenDrawing : null;
+  const selectedRoute =
+    chosenRouteId !== null
+      ? (model.routesById.get(chosenRouteId) ?? null)
+      : null;
+
+  const selectPin = (id: string | null) => {
+    setSelectedPinId(id);
+    if (id) setSelectedRouteId(null);
+  };
+  const selectRoute = (id: string | null) => {
+    setSelectedRouteId(id);
+    if (id) setSelectedPinId(null);
+  };
+
+  // While a route is being drawn, Escape stops drawing and Backspace takes
+  // back the last waypoint.
+  useEffect(() => {
+    if (!drawing) return;
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest("input, textarea, [contenteditable]")
+      ) {
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setDrawing(null);
+      } else if (event.key === "Backspace") {
+        event.preventDefault();
+        setDrawing((draft) =>
+          draft && draft.waypoints.length > 0
+            ? { ...draft, waypoints: draft.waypoints.slice(0, -1) }
+            : draft,
+        );
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drawing]);
 
   const tolerance = model.steps.small;
   const groups = groupsAt(model, at, showDead);
@@ -82,6 +143,10 @@ export function MapViewer({
     ...events.map((e) => e.locationId),
     ...scenes.map((s) => s.locationId),
   ]);
+  const routeEnds = (route: MapRoute) => ({
+    from: model.pinsById.get(route.fromEntityId) ?? null,
+    to: model.pinsById.get(route.toEntityId) ?? null,
+  });
   const paths = followed.map((id, index) => ({
     color: PATH_COLORS[index % PATH_COLORS.length]!,
     legs: pathLegs(model, id, at),
@@ -158,6 +223,66 @@ export function MapViewer({
         </section>
       )}
 
+      {editing && (
+        <section aria-label="Draw a route" className="space-y-2">
+          <h2 className="text-sm font-semibold">Routes</h2>
+          {drawing ? (
+            <div className="flex items-start justify-between gap-2 rounded-md border border-dashed p-2">
+              <p>
+                {drawing.from ? (
+                  <>
+                    From{" "}
+                    <span className="font-medium">{drawing.from.name}</span>:
+                    click the map to add points, then click the pin where the
+                    route ends. Backspace takes back a point.
+                  </>
+                ) : (
+                  "Click the pin where the route starts."
+                )}
+              </p>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Stop drawing"
+                onClick={() => setDrawing(null)}
+              >
+                <X />
+              </Button>
+            </div>
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={view.pins.length < 2}
+              onClick={() => {
+                setPlacing(null);
+                selectRoute(null);
+                selectPin(null);
+                setDrawing({ from: null, waypoints: [] });
+              }}
+            >
+              <Route />
+              Draw route
+            </Button>
+          )}
+          <p className="text-xs text-muted-foreground">
+            Travel between two places follows the route drawn between them.
+          </p>
+        </section>
+      )}
+
+      {selectedRoute && (
+        <RoutePanel
+          // A rename or an undo gives the name field the route's new name.
+          key={`${selectedRoute.id}:${selectedRoute.name ?? ""}`}
+          route={selectedRoute}
+          ends={routeEnds(selectedRoute)}
+          placeLink={placeLink}
+          editing={editing}
+          onClose={() => setSelectedRouteId(null)}
+        />
+      )}
+
       {selectedPin && (
         <section aria-label={selectedPin.name} className="space-y-2">
           <div className="flex items-start justify-between gap-2">
@@ -169,7 +294,7 @@ export function MapViewer({
               variant="ghost"
               size="icon"
               aria-label="Close"
-              onClick={() => setSelectedPinId(null)}
+              onClick={() => selectPin(null)}
             >
               <X />
             </Button>
@@ -210,7 +335,7 @@ export function MapViewer({
               size="sm"
               onClick={() => {
                 editing.onRemove(selectedPin.slug);
-                setSelectedPinId(null);
+                selectPin(null);
               }}
             >
               <Trash2 />
@@ -231,14 +356,14 @@ export function MapViewer({
               when: time(event.start),
               name: event.name,
               place: model.pinsById.get(event.locationId)?.name,
-              onSelect: () => setSelectedPinId(event.locationId),
+              onSelect: () => selectPin(event.locationId),
             })),
             ...scenes.map((scene) => ({
               key: scene.id,
               when: time(scene.at),
               name: `${scene.title} (${scene.work.title})`,
               place: model.pinsById.get(scene.locationId)?.name,
-              onSelect: () => setSelectedPinId(scene.locationId),
+              onSelect: () => selectPin(scene.locationId),
             })),
           ]}
           empty="No events or scenes on this map near this time."
@@ -352,10 +477,13 @@ export function MapViewer({
             name={view.map.name}
             pins={view.pins}
             groups={groups}
+            routes={view.routes}
             paths={paths}
             activePlaceIds={activePlaceIds}
             selectedPinId={selectedPinId}
-            onSelectPin={setSelectedPinId}
+            onSelectPin={selectPin}
+            selectedRouteId={selectedRoute?.id ?? null}
+            onSelectRoute={selectRoute}
             editing={
               editing && {
                 placing,
@@ -364,6 +492,13 @@ export function MapViewer({
                   editing.onPlace(slug, x, y);
                 },
                 onMove: editing.onMove,
+                drawing,
+                onDraw: setDrawing,
+                onFinishDraw: (from, to, waypoints) => {
+                  setDrawing(null);
+                  editing.onDrawRoute(from.slug, to.slug, waypoints);
+                },
+                onReshape: editing.onReshapeRoute,
               }
             }
           />
@@ -380,6 +515,88 @@ export function MapViewer({
         onAt={setAt}
       />
     </div>
+  );
+}
+
+/** The selected route: its name and ends, and while editing, its controls. */
+function RoutePanel({
+  route,
+  ends,
+  placeLink,
+  editing,
+  onClose,
+}: {
+  route: MapRoute;
+  ends: {
+    from: { slug: string; name: string } | null;
+    to: { slug: string; name: string } | null;
+  };
+  placeLink: (slug: string, name: string) => ReactNode;
+  editing?: MapEditing;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState(route.name ?? "");
+  const rename = () => {
+    if (editing && name.trim() !== (route.name ?? "")) {
+      editing.onRenameRoute(route.id, name.trim());
+    }
+  };
+  return (
+    <section aria-label={route.name ?? "Route"} className="space-y-2">
+      <div className="flex items-start justify-between gap-2">
+        <h2 className="flex items-center gap-1.5 text-sm font-semibold">
+          <Route className="size-4 text-primary" aria-hidden />
+          {route.name ?? "Route"}
+        </h2>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Close"
+          onClick={onClose}
+        >
+          <X />
+        </Button>
+      </div>
+      <p>
+        Between {ends.from ? placeLink(ends.from.slug, ends.from.name) : "?"}{" "}
+        and {ends.to ? placeLink(ends.to.slug, ends.to.name) : "?"}
+      </p>
+      {editing && (
+        <>
+          <div className="space-y-1">
+            <Label htmlFor="map-route-name" className="text-xs">
+              Name
+            </Label>
+            <Input
+              id="map-route-name"
+              value={name}
+              maxLength={100}
+              placeholder="Such as The Ember Road"
+              onChange={(event) => setName(event.target.value)}
+              onBlur={rename}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") rename();
+              }}
+            />
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Drag a point to move it, click the line to add one, and double-click
+            a point to remove it.
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              editing.onDeleteRoute(route.id);
+              onClose();
+            }}
+          >
+            <Trash2 />
+            Delete route
+          </Button>
+        </>
+      )}
+    </section>
   );
 }
 

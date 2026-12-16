@@ -618,7 +618,7 @@ A map image with location entities pinned on it (`map_placements`). A map can sh
 | `updatedAt`  | DateTime      |                                                                       |
 
 **Unique:** `[projectId, slug]`, `[projectId, id]`
-**Relations:** MapPlacement[]
+**Relations:** MapPlacement[], MapRoute[]
 
 ### MapPlacement `map_placements` - Built
 
@@ -635,6 +635,25 @@ A location pinned on a map. Pins are part of their map in the history: placing, 
 **Primary key:** `[mapId, entityId]`
 
 **Design rationale:** A join table rather than `locations.mapId/x/y`, so one location can be pinned on several maps. Positions are fractions of the image, so a replaced image of the same area keeps its pins. `locations.mapId`, `x`, and `y` were never written and are dropped in a later release.
+
+### MapRoute `map_routes` - Built
+
+A route drawn on a map between two pinned locations, such as a road or a sea lane. Travel paths between the two places follow it in either direction. Routes are part of their map in the history, like pins.
+
+| Field          | Type          | Notes                                                                   |
+| -------------- | ------------- | ----------------------------------------------------------------------- |
+| `id`           | String (cuid) | PK                                                                      |
+| `mapId`        | String        | FK -> Map (cascade)                                                     |
+| `fromEntityId` | String        | With `mapId`, FK -> MapPlacement (cascade): the pin at one end          |
+| `toEntityId`   | String        | With `mapId`, FK -> MapPlacement (cascade); a CHECK keeps `from` < `to` |
+| `name`         | String?       | Such as "The Ember Road"                                                |
+| `waypoints`    | Json          | `[{ x, y }]` between the two pins, in order from the `from` pin; 0 to 1 |
+| `createdAt`    | DateTime      |                                                                         |
+| `updatedAt`    | DateTime      |                                                                         |
+
+**Unique:** `[mapId, fromEntityId, toEntityId]`
+
+**Design rationale:** The ends refer to pins, so removing a pin, or deleting its location or its map, removes the routes that end there. The ends are stored in id order, so the unique key allows one route per pair of places whichever way it was drawn; a route drawn the other way has its waypoints reversed when it is stored. The pins themselves are the ends, so moving a pin moves the end of its routes.
 
 ---
 

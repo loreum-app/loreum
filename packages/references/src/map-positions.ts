@@ -166,3 +166,71 @@ export function travelPath(
   }
   return path;
 }
+
+/** The most waypoints a route on a map can have. */
+export const MAX_ROUTE_WAYPOINTS = 500;
+
+/** A point on a map image, as fractions of its width and height. */
+export interface MapPointLike {
+  x: number;
+  y: number;
+}
+
+/**
+ * A route drawn between two pinned places. Its waypoints run from the
+ * `fromEntityId` pin to the `toEntityId` pin, ends not included.
+ */
+export interface MapRouteShape {
+  id: string;
+  fromEntityId: string;
+  toEntityId: string;
+  waypoints: readonly MapPointLike[];
+}
+
+/** Routes by their pair of ends, whichever way they were drawn. */
+export type RoutesByEnds<R extends MapRouteShape = MapRouteShape> = ReadonlyMap<
+  string,
+  R
+>;
+
+function endsKey(a: string, b: string): string {
+  return a < b ? `${a}\n${b}` : `${b}\n${a}`;
+}
+
+export function routesByEnds<R extends MapRouteShape>(
+  routes: readonly R[],
+): RoutesByEnds<R> {
+  return new Map(
+    routes.map((route) => [
+      endsKey(route.fromEntityId, route.toEntityId),
+      route,
+    ]),
+  );
+}
+
+/** A leg of a travel path between two pinned places, as drawn on the map. */
+export interface TravelLeg<R extends MapRouteShape = MapRouteShape> {
+  /** From the departure pin to the arrival pin, both included. */
+  points: MapPointLike[];
+  /** The route the leg follows, or null for a straight line. */
+  route: R | null;
+}
+
+/**
+ * The line a traveler takes from one pinned place to another: along the
+ * route between them when the author drew one, reversed when traveling
+ * from the route's `to` end, and otherwise straight.
+ */
+export function travelLeg<R extends MapRouteShape>(
+  from: MapPointLike & { entityId: string },
+  to: MapPointLike & { entityId: string },
+  routes: RoutesByEnds<R>,
+): TravelLeg<R> {
+  const start = { x: from.x, y: from.y };
+  const end = { x: to.x, y: to.y };
+  const route = routes.get(endsKey(from.entityId, to.entityId)) ?? null;
+  if (!route) return { points: [start, end], route: null };
+  const between = route.waypoints.map((point) => ({ x: point.x, y: point.y }));
+  if (route.fromEntityId !== from.entityId) between.reverse();
+  return { points: [start, ...between, end], route };
+}

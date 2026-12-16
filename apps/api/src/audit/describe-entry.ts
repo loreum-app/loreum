@@ -333,6 +333,13 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
       summary: "Changed the map image",
     },
     pins: list("Pins", "pin", "pins"),
+    routes: list("Routes", "route", "routes"),
+    routeShapes: {
+      type: "other",
+      label: "Route shape",
+      summary: "Reshaped a route",
+      hiddenWith: ["routes"],
+    },
     // Copied from the image; the image change already reports them.
     width: hidden,
     height: hidden,

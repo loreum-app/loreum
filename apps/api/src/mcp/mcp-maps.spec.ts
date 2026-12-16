@@ -284,4 +284,125 @@ describe("MCP maps tools (integration)", () => {
       },
     ]);
   });
+
+  it("draws a route that travel paths follow, and reads it back", async () => {
+    await createGalaxyMap();
+    const [exile, duel] = (
+      await call<{ results: { create_events: { id: string }[] } }>("timeline", {
+        create_events: [
+          {
+            name: "Exile",
+            date: "19 BBY",
+            dateValue: -19,
+            locationSlug: "tatooine",
+            entitySlugs: ["obi-wan"],
+          },
+          {
+            name: "Duel on the Death Star",
+            date: "0",
+            dateValue: 0,
+            locationSlug: "death-star",
+            entitySlugs: ["obi-wan"],
+          },
+        ],
+      })
+    ).results.create_events;
+
+    const drawn = await call<{ results: { set_routes: unknown[][] } }>("maps", {
+      set_routes: [
+        {
+          mapSlug: "the-galaxy",
+          routes: [
+            {
+              fromSlug: "tatooine",
+              toSlug: "death-star",
+              waypoints: [
+                { x: 0.3, y: 0.7 },
+                { x: 0.4, y: 0.6 },
+              ],
+              name: "Hyperspace lane",
+            },
+          ],
+        },
+      ],
+    });
+    const [route] = drawn.results.set_routes[0] as { id: string }[];
+
+    const read = await call<Record<string, unknown>>("get_map", {
+      mapSlug: "the-galaxy",
+      entitySlug: "obi-wan",
+    });
+
+    // Waypoints are listed from the from end, which may be either place.
+    const fromTatooine = [
+      { x: 0.3, y: 0.7 },
+      { x: 0.4, y: 0.6 },
+    ];
+    const routes = read.routes as {
+      fromSlug: string;
+      waypoints: unknown[];
+    }[];
+    expect(routes).toEqual([
+      expect.objectContaining({ id: route!.id, name: "Hyperspace lane" }),
+    ]);
+    expect(routes[0]!.waypoints).toEqual(
+      routes[0]!.fromSlug === "tatooine"
+        ? fromTatooine
+        : [...fromTatooine].reverse(),
+    );
+    expect(read.travel).toEqual({
+      entity: "Obi-Wan",
+      path: [
+        {
+          at: -19,
+          location: "Tatooine",
+          locationSlug: "tatooine",
+          onThisMap: true,
+          because: { kind: "event", id: exile!.id, name: "Exile" },
+        },
+        {
+          at: 0,
+          location: "Death Star",
+          locationSlug: "death-star",
+          onThisMap: true,
+          because: {
+            kind: "event",
+            id: duel!.id,
+            name: "Duel on the Death Star",
+          },
+          byRoute: { id: route!.id, name: "Hyperspace lane" },
+        },
+      ],
+    });
+  });
+
+  it("removes a route with the delete tool and keeps its pins", async () => {
+    await createGalaxyMap();
+    const drawn = await call<{ results: { set_routes: { id: string }[][] } }>(
+      "maps",
+      {
+        set_routes: [
+          {
+            mapSlug: "the-galaxy",
+            routes: [
+              { fromSlug: "tatooine", toSlug: "death-star", waypoints: [] },
+            ],
+          },
+        ],
+      },
+    );
+
+    await call("delete", {
+      items: [
+        {
+          kind: "map_route",
+          slug: "the-galaxy",
+          id: drawn.results.set_routes[0]![0]!.id,
+        },
+      ],
+    });
+
+    expect(await prisma.mapRoute.count()).toBe(0);
+    expect(await prisma.mapPlacement.count()).toBe(2);
+  });
 });

@@ -334,6 +334,333 @@ describe("Maps (integration)", () => {
     });
   });
 
+  describe("routes", () => {
+    let galaxy: { id: string; slug: string };
+    let ids: Record<string, string>;
+
+    beforeEach(async () => {
+      galaxy = await createMap("The Galaxy");
+      for (const [location, x, y] of [
+        ["tatooine", 0.2, 0.7],
+        ["yavin-4", 0.8, 0.3],
+        ["hoth", 0.9, 0.1],
+      ] as const) {
+        await call("put", `/maps/${galaxy.slug}/pins/${location}`, {
+          x,
+          y,
+        }).expect(200);
+      }
+      const rows = await prisma.entity.findMany({
+        select: { id: true, slug: true },
+      });
+      ids = Object.fromEntries(rows.map((row) => [row.slug, row.id]));
+    });
+
+    /** The map's routes as [from, to, name, waypoints from `from`] by slug. */
+    async function routesOf(mapSlug: string, from: string, to: string) {
+      const res = await call("get", `/maps/${mapSlug}`).expect(200);
+      return (
+        res.body.routes as {
+          fromEntityId: string;
+          toEntityId: string;
+          name: string | null;
+          waypoints: { x: number; y: number }[];
+        }[]
+      ).map((route) => {
+        // Stored ends are in id order; read them in the order asked for.
+        const forwards = route.fromEntityId === ids[from];
+        return [
+          from,
+          to,
+          route.name,
+          forwards ? route.waypoints : [...route.waypoints].reverse(),
+        ];
+      });
+    }
+
+    function drawEmberRoad(extra: object = {}) {
+      return call("post", `/maps/${galaxy.slug}/routes`, {
+        fromSlug: "tatooine",
+        toSlug: "yavin-4",
+        waypoints: [
+          { x: 0.4, y: 0.8 },
+          { x: 0.6, y: 0.5 },
+        ],
+        name: "The Ember Road",
+        ...extra,
+      });
+    }
+
+    it("draws a route between two pins and shows it in the map view", async () => {
+      const res = await drawEmberRoad().expect(201);
+
+      expect(res.headers[HISTORY_HEADER]).toEqual(expect.any(String));
+      const forwards = ids.tatooine! < ids["yavin-4"]!;
+      const waypoints = [
+        { x: 0.4, y: 0.8 },
+        { x: 0.6, y: 0.5 },
+      ];
+      expect(res.body).toEqual([
+        {
+          id: expect.any(String),
+          fromEntityId: forwards ? ids.tatooine : ids["yavin-4"],
+          toEntityId: forwards ? ids["yavin-4"] : ids.tatooine,
+          name: "The Ember Road",
+          waypoints: forwards ? waypoints : [...waypoints].reverse(),
+        },
+      ]);
+      const view = await call("get", `/maps/${galaxy.slug}`).expect(200);
+      expect(view.body.routes).toEqual(res.body);
+    });
+
+    it("refuses a route to a location without a pin on this map", async () => {
+      await call("post", "/entities", {
+        type: "LOCATION",
+        name: "Dagobah",
+      }).expect(201);
+
+      const res = await call("post", `/maps/${galaxy.slug}/routes`, {
+        fromSlug: "tatooine",
+        toSlug: "dagobah",
+        waypoints: [],
+      }).expect(400);
+
+      expect(res.body.message).toBe(
+        '"dagobah" has no pin on this map; a route runs between pins.',
+      );
+      expect(await prisma.mapRoute.count()).toBe(0);
+    });
+
+    it("refuses a second route between the same places drawn the other way", async () => {
+      await drawEmberRoad().expect(201);
+
+      const res = await call("post", `/maps/${galaxy.slug}/routes`, {
+        fromSlug: "yavin-4",
+        toSlug: "tatooine",
+        waypoints: [{ x: 0.5, y: 0.5 }],
+      }).expect(409);
+
+      expect(res.body.message).toBe(
+        '"yavin-4" and "tatooine" already have a route on this map; change that one instead.',
+      );
+      expect(await routesOf(galaxy.slug, "tatooine", "yavin-4")).toEqual([
+        [
+          "tatooine",
+          "yavin-4",
+          "The Ember Road",
+          [
+            { x: 0.4, y: 0.8 },
+            { x: 0.6, y: 0.5 },
+          ],
+        ],
+      ]);
+    });
+
+    it("refuses a waypoint off the image and too many waypoints", async () => {
+      await drawEmberRoad({ waypoints: [{ x: 0.5, y: 1.5 }] }).expect(400);
+      await drawEmberRoad({
+        waypoints: Array.from({ length: 501 }, () => ({ x: 0.5, y: 0.5 })),
+      }).expect(400);
+
+      expect(await prisma.mapRoute.count()).toBe(0);
+    });
+
+    it("refuses a route from a place to itself", async () => {
+      const res = await call("post", `/maps/${galaxy.slug}/routes`, {
+        fromSlug: "hoth",
+        toSlug: "hoth",
+        waypoints: [],
+      }).expect(400);
+
+      expect(res.body.message).toBe("A route joins two different places.");
+    });
+
+    it("puts a reshaped and renamed route back when the change is undone", async () => {
+      const drawn = await drawEmberRoad().expect(201);
+      const route = drawn.body[0] as {
+        id: string;
+        waypoints: { x: number; y: number }[];
+      };
+
+      const changed = await call(
+        "patch",
+        `/maps/${galaxy.slug}/routes/${route.id}`,
+        { waypoints: [{ x: 0.5, y: 0.2 }], name: "" },
+      ).expect(200);
+      expect(changed.body[0]).toMatchObject({
+        name: null,
+        waypoints: [{ x: 0.5, y: 0.2 }],
+      });
+
+      await undo(changed.headers[HISTORY_HEADER]!).expect(200);
+
+      expect(await routesOf(galaxy.slug, "tatooine", "yavin-4")).toEqual([
+        [
+          "tatooine",
+          "yavin-4",
+          "The Ember Road",
+          [
+            { x: 0.4, y: 0.8 },
+            { x: 0.6, y: 0.5 },
+          ],
+        ],
+      ]);
+    });
+
+    it("removes a route and brings it back when the removal is undone", async () => {
+      const drawn = await drawEmberRoad().expect(201);
+
+      const removed = await call(
+        "delete",
+        `/maps/${galaxy.slug}/routes/${drawn.body[0].id}`,
+      ).expect(200);
+      expect(removed.body).toEqual([]);
+      expect(await pinsOf(galaxy.slug)).toHaveLength(3);
+
+      await undo(removed.headers[HISTORY_HEADER]!).expect(200);
+
+      expect(await routesOf(galaxy.slug, "tatooine", "yavin-4")).toHaveLength(
+        1,
+      );
+    });
+
+    it("keeps a map's routes when a pin move is undone", async () => {
+      await drawEmberRoad().expect(201);
+      const moved = await call("put", `/maps/${galaxy.slug}/pins/tatooine`, {
+        x: 0.1,
+        y: 0.9,
+      }).expect(200);
+
+      await undo(moved.headers[HISTORY_HEADER]!).expect(200);
+
+      expect(await pinsOf(galaxy.slug)).toEqual([
+        ["hoth", 0.9, 0.1],
+        ["tatooine", 0.2, 0.7],
+        ["yavin-4", 0.8, 0.3],
+      ]);
+      expect(await routesOf(galaxy.slug, "tatooine", "yavin-4")).toEqual([
+        [
+          "tatooine",
+          "yavin-4",
+          "The Ember Road",
+          [
+            { x: 0.4, y: 0.8 },
+            { x: 0.6, y: 0.5 },
+          ],
+        ],
+      ]);
+    });
+
+    it("removes a pin's routes with the pin and restores both on undo", async () => {
+      await drawEmberRoad().expect(201);
+
+      const removed = await call(
+        "delete",
+        `/maps/${galaxy.slug}/pins/yavin-4`,
+      ).expect(200);
+      expect(await routesOf(galaxy.slug, "tatooine", "yavin-4")).toEqual([]);
+
+      await undo(removed.headers[HISTORY_HEADER]!).expect(200);
+
+      expect(await routesOf(galaxy.slug, "tatooine", "yavin-4")).toEqual([
+        [
+          "tatooine",
+          "yavin-4",
+          "The Ember Road",
+          [
+            { x: 0.4, y: 0.8 },
+            { x: 0.6, y: 0.5 },
+          ],
+        ],
+      ]);
+    });
+
+    it("removes a deleted location's routes and restores them when the delete is undone", async () => {
+      await drawEmberRoad().expect(201);
+      await call("delete", "/entities/yavin-4").expect(204);
+      expect(await prisma.mapRoute.count()).toBe(0);
+
+      const entries = await call(
+        "get",
+        `/history?targetModel=Entity&targetId=${ids["yavin-4"]}`,
+      ).expect(200);
+      await undo(entries.body.entries[0].id).expect(200);
+
+      expect(await routesOf(galaxy.slug, "tatooine", "yavin-4")).toEqual([
+        [
+          "tatooine",
+          "yavin-4",
+          "The Ember Road",
+          [
+            { x: 0.4, y: 0.8 },
+            { x: 0.6, y: 0.5 },
+          ],
+        ],
+      ]);
+    });
+
+    it("restores a deleted map with its routes when the delete is undone", async () => {
+      await drawEmberRoad().expect(201);
+      const deleted = await call("delete", `/maps/${galaxy.slug}`).expect(204);
+
+      await undo(deleted.headers[HISTORY_HEADER]!).expect(200);
+
+      expect(await routesOf(galaxy.slug, "tatooine", "yavin-4")).toHaveLength(
+        1,
+      );
+    });
+
+    it("refuses to restore a deleted location's route whose other pin was removed since", async () => {
+      await drawEmberRoad().expect(201);
+      await call("delete", "/entities/yavin-4").expect(204);
+      await call("delete", `/maps/${galaxy.slug}/pins/tatooine`).expect(200);
+      const entries = await call(
+        "get",
+        `/history?targetModel=Entity&targetId=${ids["yavin-4"]}`,
+      ).expect(200);
+
+      const res = await undo(entries.body.entries[0].id).expect(409);
+
+      expect(res.body.message).toBe(
+        "This change can't be undone: a route ends at a pin that was removed since. Place the pin again first.",
+      );
+      expect(await prisma.entity.count({ where: { slug: "yavin-4" } })).toBe(0);
+    });
+
+    it("describes drawing and reshaping a route in the map's history", async () => {
+      const drawn = await drawEmberRoad().expect(201);
+      await call("patch", `/maps/${galaxy.slug}/routes/${drawn.body[0].id}`, {
+        waypoints: [{ x: 0.5, y: 0.5 }],
+      }).expect(200);
+
+      const res = await call(
+        "get",
+        `/history?targetModel=Map&targetId=${galaxy.id}`,
+      ).expect(200);
+
+      const [reshaped, added] = res.body.entries as { changes: unknown[] }[];
+      expect(reshaped!.changes).toEqual([
+        expect.objectContaining({
+          kind: "other",
+          field: "routeShapes",
+          summary: "Reshaped a route",
+        }),
+      ]);
+      const ends =
+        ids.tatooine! < ids["yavin-4"]!
+          ? "Tatooine to Yavin 4"
+          : "Yavin 4 to Tatooine";
+      expect(added!.changes).toEqual([
+        expect.objectContaining({
+          kind: "list",
+          field: "routes",
+          added: [`The Ember Road (${ends})`],
+          removed: [],
+        }),
+      ]);
+    });
+  });
+
   describe("where events are set", () => {
     it("sets, changes, and clears an event's location", async () => {
       const created = await call("post", "/timeline", {
@@ -637,6 +964,36 @@ describe("Maps (integration)", () => {
       await wiki("/maps/echo-base").expect(404);
       const overview = await wiki("").expect(200);
       expect(overview.body.counts.maps).toBe(1);
+    });
+
+    it("leaves out routes to places the cutoff hides", async () => {
+      for (const [fromSlug, toSlug] of [
+        ["tatooine", "yavin-4"],
+        ["yavin-4", "hoth"],
+      ]) {
+        await call("post", `/maps/${galaxy.slug}/routes`, {
+          fromSlug,
+          toSlug,
+          waypoints: [{ x: 0.5, y: 0.5 }],
+          name: `${fromSlug} road`,
+        }).expect(201);
+      }
+      await call("patch", "", { visibility: "PUBLIC" }).expect(200);
+      await call("put", "/timeline-config", {
+        publicUntil: { dateValue: 1 },
+      }).expect(200);
+
+      const res = await wiki(`/maps/${galaxy.slug}`).expect(200);
+
+      expect(res.body.routes).toEqual([
+        {
+          id: expect.any(String),
+          fromEntityId: expect.any(String),
+          toEntityId: expect.any(String),
+          name: "tatooine road",
+          waypoints: [{ x: 0.5, y: 0.5 }],
+        },
+      ]);
     });
 
     it("shows every map and pin of a public world without a cutoff", async () => {

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { ConflictException } from "@nestjs/common";
 import { Prisma } from "../../generated/prisma/client";
 import { slugify } from "../common/utils/slug";
@@ -68,6 +69,7 @@ export type Table =
   | "itemType"
   | "map"
   | "mapPlacement"
+  | "mapRoute"
   | "era"
   | "entity"
   | "character"
@@ -147,6 +149,7 @@ const INSERT_ORDER: Table[] = [
   "item",
   "map",
   "mapPlacement",
+  "mapRoute",
   "relationship",
   "entityTag",
   "entityImage",
@@ -179,6 +182,7 @@ const TABLE_KEY: Record<Table, string[]> = {
   itemType: ["id"],
   map: ["id"],
   mapPlacement: ["mapId", "entityId"],
+  mapRoute: ["id"],
   era: ["id"],
   entity: ["id"],
   character: ["entityId"],
@@ -253,6 +257,14 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
   mapPlacement: [
     ["mapId", "map", "id"],
     ["entityId", "entity", "id"],
+  ],
+  // These name the ends for labels and check the places exist. The pins the
+  // ends refer to (map_placements) are checked by the database; see
+  // insertRows.
+  mapRoute: [
+    ["mapId", "map", "id"],
+    ["fromEntityId", "entity", "id"],
+    ["toEntityId", "entity", "id"],
   ],
   timelineEvent: [
     ["eraId", "era", "id"],
@@ -333,6 +345,7 @@ const NOUN: Record<Table, [string, string]> = {
   itemType: ["entity type", "entity types"],
   map: ["map", "maps"],
   mapPlacement: ["map pin", "map pins"],
+  mapRoute: ["map route", "map routes"],
   era: ["era", "eras"],
   entity: ["entity", "entities"],
   character: ["character", "characters"],
@@ -438,7 +451,10 @@ function ownedSets(
         sceneArc: { sceneId: targetId },
       };
     case "Map":
-      return { mapPlacement: { mapId: targetId } };
+      return {
+        mapPlacement: { mapId: targetId },
+        mapRoute: { mapId: targetId },
+      };
     default:
       return {};
   }
@@ -618,6 +634,7 @@ async function captureOwnRows(
     case "Map":
       return single("map", { id }, async () => ({
         mapPlacement: await rowsWhere(tx, "mapPlacement", { mapId: id }),
+        mapRoute: await rowsWhere(tx, "mapRoute", { mapId: id }),
       }));
     case "StyleGuide":
       return single("styleGuide", { projectId: id });
@@ -799,6 +816,10 @@ async function captureDependents(
         sceneCharacter: await rowsWhere(tx, "sceneCharacter", { entityId: id }),
         sceneSetting: await rowsWhere(tx, "sceneSetting", { entityId: id }),
         mapPlacement: await rowsWhere(tx, "mapPlacement", { entityId: id }),
+        // Routes end at pins, so a location's pins take its routes with them.
+        mapRoute: await rowsWhere(tx, "mapRoute", {
+          OR: [{ fromEntityId: id }, { toEntityId: id }],
+        }),
         // The entity's old addresses go with it, and an undone delete
         // brings them back (see restorableFormerSlugs).
         entityFormerSlug: await rowsWhere(tx, "entityFormerSlug", {
@@ -1099,6 +1120,8 @@ function setView(
       return ["other plotlines", labelOf(snapshot, row.plotlineId)];
     case "mapPlacement":
       return ["pins", pinEntryView(snapshot, row)];
+    case "mapRoute":
+      return ["routes", routeEntryView(snapshot, row)];
     case "sceneCharacter":
       return [
         "characters",
@@ -1138,6 +1161,17 @@ function pinEntryView(snapshot: RecordSnapshot, row: Row): string {
   if (row.x === undefined) return "";
   const percent = (value: unknown) => `${Math.round(Number(value) * 100)}%`;
   return `${labelOf(snapshot, row.entityId)} at ${percent(row.x)}, ${percent(row.y)}`;
+}
+
+/**
+ * One route for the history view, e.g. `The Ember Road (Coruscant to
+ * Tatooine)`. Its shape is reported separately (see routeShapes in viewOf),
+ * so reshaping a route reads as a change of shape, not a new route.
+ */
+function routeEntryView(snapshot: RecordSnapshot, row: Row): string {
+  if (row.fromEntityId === undefined) return "";
+  const ends = `${labelOf(snapshot, row.fromEntityId)} to ${labelOf(snapshot, row.toEntityId)}`;
+  return row.name ? `${String(row.name)} (${ends})` : ends;
 }
 
 /**
@@ -1245,6 +1279,22 @@ export function viewOf(snapshot: RecordSnapshot | null): Row | null {
   }
 
   for (const [key, values] of lists) view[key] = [...values].sort();
+
+  // A digest of each route's waypoints, so the history can tell a reshaped
+  // route from an unchanged one without storing or listing coordinates.
+  if (snapshot.model === "Map" && snapshot.rows.mapRoute) {
+    view.routeShapes = Object.fromEntries(
+      [...snapshot.rows.mapRoute]
+        .sort((a, b) => String(a.id).localeCompare(String(b.id)))
+        .map((row) => [
+          String(row.id),
+          createHash("sha256")
+            .update(JSON.stringify(row.waypoints))
+            .digest("base64url")
+            .slice(0, 16),
+        ]),
+    );
+  }
 
   // A relationship's period reads as one phrase, like an other name's, in
   // place of its bound columns and the names of its events.
@@ -1538,6 +1588,17 @@ async function insertRows(
       ) {
         throw new ConflictException(
           `This change can't be undone: another ${NOUN[table][0]} now uses the same name or slug. Rename it first.`,
+        );
+      }
+      // A route's ends are checked by the database, against pins
+      // (map_placements), which assertDependencies can't name.
+      if (
+        table === "mapRoute" &&
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === "P2003"
+      ) {
+        throw new ConflictException(
+          "This change can't be undone: a route ends at a pin that was removed since. Place the pin again first.",
         );
       }
       throw err;
@@ -1859,6 +1920,15 @@ async function relinkDetached(
   }
 }
 
+/**
+ * Owned sets whose rows other rows refer to with ON DELETE CASCADE: a map's
+ * routes end at its pins. Reversing an UPDATE keeps the rows of these sets
+ * that the earlier state also has and writes them back in place, because
+ * deleting and re-inserting them would delete their dependents too, such as
+ * the routes of a map when only a pin was moved.
+ */
+const RESTORED_IN_PLACE = new Set<Table>(["mapPlacement"]);
+
 /** Reverses an UPDATE: writes the earlier rows back over the current ones. */
 export async function restoreUpdated(
   tx: Tx,
@@ -1878,10 +1948,24 @@ export async function restoreUpdated(
     if (!rows) continue;
 
     const scope = sets[table];
-    if (scope) {
+    if (scope && !RESTORED_IN_PLACE.has(table)) {
       await db(tx, table).deleteMany({ where: scope });
       await insertRows(tx, projectId, { [table]: rows });
       continue;
+    }
+    if (scope) {
+      // Only rows the earlier state lacks are deleted; the rest are written
+      // back below.
+      await db(tx, table).deleteMany({
+        where: rows.length
+          ? {
+              AND: [
+                scope,
+                { NOT: { OR: rows.map((row) => keyWhere(table, row)) } },
+              ],
+            }
+          : scope,
+      });
     }
 
     for (const row of rows) {

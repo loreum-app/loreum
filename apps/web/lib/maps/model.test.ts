@@ -6,7 +6,9 @@ import {
   pathLegs,
   placeOf,
   scenesNear,
+  routeLine,
   storyAt,
+  waypointInsertIndex,
 } from "./model";
 import { mapFixture } from "./test-fixtures";
 
@@ -63,6 +65,31 @@ describe("pathLegs", () => {
       pathLegs(model, "luke", 10).map((leg) => [leg.from.name, leg.to.name]),
     ).toEqual([["Tatooine", "Yavin 4"]]);
   });
+
+  it("goes straight between places without a route", () => {
+    expect(pathLegs(model, "luke", 2).map((leg) => leg.points)).toEqual([
+      [
+        { x: 0.2, y: 0.8 },
+        { x: 0.8, y: 0.2 },
+      ],
+    ]);
+  });
+
+  it("follows a route backwards from its to end", () => {
+    // The Dune Run is drawn from the Death Star to Tatooine; Obi-Wan
+    // travels it from Tatooine.
+    expect(pathLegs(model, "obi-wan", 0)).toEqual([
+      expect.objectContaining({
+        points: [
+          { x: 0.2, y: 0.8 },
+          { x: 0.3, y: 0.75 },
+          { x: 0.4, y: 0.6 },
+          { x: 0.5, y: 0.5 },
+        ],
+        route: expect.objectContaining({ id: "route-dune-run" }),
+      }),
+    ]);
+  });
 });
 
 describe("events and scenes near a time", () => {
@@ -89,5 +116,27 @@ describe("events and scenes near a time", () => {
         item.kind === "event" ? item.event.name : item.scene.title,
       ),
     ).toEqual(["Battle of Yavin", "The throne room"]);
+  });
+});
+
+describe("route lines", () => {
+  const route = model.routesById.get("route-dune-run")!;
+
+  it("runs from the from pin through the waypoints to the to pin", () => {
+    expect(routeLine(model, route)).toEqual([
+      { x: 0.5, y: 0.5 },
+      { x: 0.4, y: 0.6 },
+      { x: 0.3, y: 0.75 },
+      { x: 0.2, y: 0.8 },
+    ]);
+  });
+
+  it("puts a clicked point between the waypoints of the nearest segment", () => {
+    const line = routeLine(model, route)!;
+    const size = { width: 2000, height: 1000 };
+
+    expect(waypointInsertIndex(line, { x: 0.45, y: 0.55 }, size)).toBe(0);
+    expect(waypointInsertIndex(line, { x: 0.35, y: 0.68 }, size)).toBe(1);
+    expect(waypointInsertIndex(line, { x: 0.25, y: 0.78 }, size)).toBe(2);
   });
 });

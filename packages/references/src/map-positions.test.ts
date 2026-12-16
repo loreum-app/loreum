@@ -4,6 +4,8 @@ import {
   countVisits,
   lifeForMap,
   positionsAt,
+  routesByEnds,
+  travelLeg,
   travelPath,
   type MapLife,
   type MapVisit,
@@ -178,5 +180,63 @@ describe("lives for maps", () => {
       ]),
       { deaths: [{ at: 0, until: null }] },
     );
+  });
+});
+
+describe("travel legs on a map", () => {
+  const tatooine = { entityId: "tatooine", x: 0.1, y: 0.8 };
+  const mosEisley = { entityId: "mos-eisley", x: 0.3, y: 0.6 };
+  const anchorhead = { entityId: "anchorhead", x: 0.5, y: 0.9 };
+  const desertRoad = {
+    id: "desert-road",
+    fromEntityId: "mos-eisley",
+    toEntityId: "tatooine",
+    waypoints: [
+      { x: 0.25, y: 0.62 },
+      { x: 0.15, y: 0.7 },
+    ],
+  };
+  const routes = routesByEnds([desertRoad]);
+
+  it("follows a route from its from end to its to end", () => {
+    assert.deepEqual(travelLeg(mosEisley, tatooine, routes), {
+      points: [
+        { x: 0.3, y: 0.6 },
+        { x: 0.25, y: 0.62 },
+        { x: 0.15, y: 0.7 },
+        { x: 0.1, y: 0.8 },
+      ],
+      route: desertRoad,
+    });
+  });
+
+  it("follows a route backwards when traveling from its to end", () => {
+    assert.deepEqual(travelLeg(tatooine, mosEisley, routes), {
+      points: [
+        { x: 0.1, y: 0.8 },
+        { x: 0.15, y: 0.7 },
+        { x: 0.25, y: 0.62 },
+        { x: 0.3, y: 0.6 },
+      ],
+      route: desertRoad,
+    });
+  });
+
+  it("leaves the route's own waypoints in their order after a backwards leg", () => {
+    travelLeg(tatooine, mosEisley, routes);
+    assert.deepEqual(desertRoad.waypoints, [
+      { x: 0.25, y: 0.62 },
+      { x: 0.15, y: 0.7 },
+    ]);
+  });
+
+  it("goes straight between places without a route", () => {
+    assert.deepEqual(travelLeg(mosEisley, anchorhead, routes), {
+      points: [
+        { x: 0.3, y: 0.6 },
+        { x: 0.5, y: 0.9 },
+      ],
+      route: null,
+    });
   });
 });

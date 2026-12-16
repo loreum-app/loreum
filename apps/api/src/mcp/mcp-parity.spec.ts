@@ -90,6 +90,11 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
     "maps.place_pins",
   "DELETE projects/:projectSlug/maps/:mapSlug/pins/:locationSlug":
     "delete.map_pin",
+  "POST projects/:projectSlug/maps/:mapSlug/routes": "maps.set_routes",
+  "PATCH projects/:projectSlug/maps/:mapSlug/routes/:routeId":
+    "maps.set_routes",
+  "DELETE projects/:projectSlug/maps/:mapSlug/routes/:routeId":
+    "delete.map_route",
   "PUT projects/:projectSlug/style-guide": "world.style_guide",
   "POST projects/:projectSlug/tags": "tags.create",
   "PATCH projects/:projectSlug/tags/:name": "tags.update",

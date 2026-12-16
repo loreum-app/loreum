@@ -1209,6 +1209,7 @@ model Map {
   /// Deprecated pins of the Location extension; see MapPlacement.
   locations  Location[]
   placements MapPlacement[]
+  routes     MapRoute[]
   // NoAction like galleries: an image row is deleted only once nothing uses it.
   image      Image?         @relation(fields: [projectId, imageId], references: [projectId, id], onDelete: NoAction)
   location   Entity?        @relation("MapLocation", fields: [locationId], references: [id], onDelete: SetNull)
@@ -1236,9 +1237,41 @@ model MapPlacement {
   map    Map    @relation(fields: [projectId, mapId], references: [projectId, id], onDelete: Cascade)
   entity Entity @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
 
+  routesFrom MapRoute[] @relation("MapRouteFrom")
+  routesTo   MapRoute[] @relation("MapRouteTo")
+
   @@id([mapId, entityId])
   @@index([entityId])
   @@map("map_placements")
+}
+
+/// A route the author drew on a map between two pinned locations, which
+/// travel paths between them follow. Part of the map's state, like pins:
+/// route changes are recorded as UPDATEs of the map in the audit ledger.
+/// Each end refers to its pin, so removing a pin (or deleting its location
+/// or the map) removes the routes that end there. One route per pair of
+/// places: the ends are stored in id order (fromEntityId < toEntityId), and
+/// waypoints run from the from end to the to end.
+model MapRoute {
+  id           String  @id @default(cuid())
+  mapId        String
+  fromEntityId String
+  toEntityId   String
+  name         String?
+  /// The points between the two pins, in order from the from end:
+  /// [{ "x": 0.4, "y": 0.6 }, ...], fractions of the image like pins.
+  waypoints    Json
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  map  Map          @relation(fields: [mapId], references: [id], onDelete: Cascade)
+  from MapPlacement @relation("MapRouteFrom", fields: [mapId, fromEntityId], references: [mapId, entityId], onDelete: Cascade)
+  to   MapPlacement @relation("MapRouteTo", fields: [mapId, toEntityId], references: [mapId, entityId], onDelete: Cascade)
+
+  @@unique([mapId, fromEntityId, toEntityId])
+  @@index([mapId, toEntityId])
+  @@map("map_routes")
 }
 
 // ============================================================================

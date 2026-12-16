@@ -6,6 +6,8 @@ import { MapViewer, type MapEditing } from "./map-viewer";
 // jsdom has no layout; the map frame and image are given a size so the
 // canvas fits the 2000 x 1000 image into an 800 x 400 frame.
 beforeEach(() => {
+  // jsdom has no pointer capture.
+  HTMLElement.prototype.setPointerCapture = vi.fn();
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
     x: 0,
     y: 0,
@@ -32,6 +34,30 @@ function renderViewer(editing?: MapEditing) {
       editing={editing}
     />,
   );
+}
+
+function editingHandlers(): MapEditing {
+  return {
+    locations: [
+      { id: "tatooine", name: "Tatooine", slug: "tatooine" },
+      { id: "dagobah", name: "Dagobah", slug: "dagobah" },
+    ],
+    onPlace: vi.fn(),
+    onMove: vi.fn(),
+    onRemove: vi.fn(),
+    onDrawRoute: vi.fn(),
+    onReshapeRoute: vi.fn(),
+    onRenameRoute: vi.fn(),
+    onDeleteRoute: vi.fn(),
+  };
+}
+
+/** A press and release at one point of the frame: a click on the map. */
+function clickMap(clientX: number, clientY: number) {
+  const frame = screen.getByTestId("map-frame");
+  const at = { button: 0, pointerId: 1, clientX, clientY };
+  fireEvent.pointerDown(frame, at);
+  fireEvent.pointerUp(frame, at);
 }
 
 const whoIsWhere = () =>
@@ -89,15 +115,7 @@ describe("MapViewer", () => {
   });
 
   it("offers unplaced locations and removes the selected pin while editing", () => {
-    const editing: MapEditing = {
-      locations: [
-        { id: "tatooine", name: "Tatooine", slug: "tatooine" },
-        { id: "dagobah", name: "Dagobah", slug: "dagobah" },
-      ],
-      onPlace: vi.fn(),
-      onMove: vi.fn(),
-      onRemove: vi.fn(),
-    };
+    const editing = editingHandlers();
     renderViewer(editing);
 
     fireEvent.click(screen.getByRole("button", { name: "Tatooine, 2 here" }));
@@ -107,5 +125,132 @@ describe("MapViewer", () => {
     expect(
       screen.getByRole("region", { name: "Place a location" }),
     ).toBeTruthy();
+  });
+
+  it("draws routes under the pins when nobody is followed", () => {
+    const { container } = renderViewer();
+
+    expect(
+      container
+        .querySelector('[data-route="route-dune-run"] polyline')
+        ?.getAttribute("points"),
+    ).toBe("1000,500 800,600 600,750 400,800");
+  });
+
+  it("draws a followed traveler's path along the route between two places", () => {
+    const { container } = renderViewer();
+    fireEvent.click(whoIsWhere().getByLabelText("Show Obi-Wan's path"));
+
+    // Steps of 0.5 from 19 BBY: 38 steps reach 0 ABY, when Obi-Wan has
+    // gone from Tatooine to the Death Star along the Dune Run, backwards.
+    const forward = screen.getByRole("button", { name: "Step forward" });
+    for (let step = 0; step < 38; step++) fireEvent.click(forward);
+
+    const legs = [...container.querySelectorAll("[data-path-leg]")];
+    expect(legs.map((leg) => leg.getAttribute("points"))).toEqual([
+      "400,800 600,750 800,600 1000,500",
+    ]);
+  });
+
+  it("draws a route from a start pin through clicked points to an end pin", () => {
+    const editing = editingHandlers();
+    renderViewer(editing);
+
+    fireEvent.click(screen.getByRole("button", { name: "Draw route" }));
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: "Tatooine, 2 here" }),
+      { button: 0, pointerId: 1 },
+    );
+    // The 2000 x 1000 image is measured as 800 x 400 on screen.
+    clickMap(400, 100);
+    clickMap(600, 200);
+    clickMap(700, 300);
+    fireEvent.keyDown(window, { key: "Backspace" });
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Yavin 4" }), {
+      button: 0,
+      pointerId: 1,
+    });
+
+    expect(editing.onDrawRoute).toHaveBeenCalledWith("tatooine", "yavin", [
+      { x: 0.5, y: 0.25 },
+      { x: 0.75, y: 0.5 },
+    ]);
+    expect(editing.onMove).not.toHaveBeenCalled();
+  });
+
+  it("stops drawing a route on Escape without saving it", () => {
+    const editing = editingHandlers();
+    renderViewer(editing);
+
+    fireEvent.click(screen.getByRole("button", { name: "Draw route" }));
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: "Tatooine, 2 here" }),
+      { button: 0, pointerId: 1 },
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    expect(screen.getByRole("button", { name: "Draw route" })).toBeTruthy();
+    expect(screen.queryByTestId("route-draft")).toBeNull();
+    expect(editing.onDrawRoute).not.toHaveBeenCalled();
+  });
+
+  it("shows a selected route's name and places", () => {
+    renderViewer();
+
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: "Route The Dune Run" }),
+      { button: 0, pointerId: 1 },
+    );
+
+    const panel = within(screen.getByRole("region", { name: "The Dune Run" }));
+    expect(
+      panel.getByRole("link", { name: "Death Star" }).getAttribute("href"),
+    ).toBe("/e/death-star");
+    expect(panel.getByRole("link", { name: "Tatooine" })).toBeTruthy();
+    expect(panel.queryByRole("button", { name: "Delete route" })).toBeNull();
+  });
+
+  it("moves a selected route's waypoint by dragging it while editing", () => {
+    const editing = editingHandlers();
+    renderViewer(editing);
+
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: "Route The Dune Run" }),
+      { button: 0, pointerId: 1 },
+    );
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Waypoint 1" }), {
+      button: 0,
+      pointerId: 1,
+      clientX: 320,
+      clientY: 240,
+    });
+    const frame = screen.getByTestId("map-frame");
+    fireEvent.pointerMove(frame, { pointerId: 1, clientX: 360, clientY: 200 });
+    fireEvent.pointerUp(frame, { pointerId: 1, clientX: 360, clientY: 200 });
+
+    expect(editing.onReshapeRoute).toHaveBeenCalledWith("route-dune-run", [
+      { x: 0.45, y: 0.5 },
+      { x: 0.3, y: 0.75 },
+    ]);
+  });
+
+  it("renames and deletes a selected route while editing", () => {
+    const editing = editingHandlers();
+    renderViewer(editing);
+
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: "Route The Dune Run" }),
+      { button: 0, pointerId: 1 },
+    );
+    const name = screen.getByLabelText("Name");
+    fireEvent.change(name, { target: { value: "The Spice Road" } });
+    fireEvent.keyDown(name, { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Delete route" }));
+
+    expect(editing.onRenameRoute).toHaveBeenCalledWith(
+      "route-dune-run",
+      "The Spice Road",
+    );
+    expect(editing.onDeleteRoute).toHaveBeenCalledWith("route-dune-run");
   });
 });

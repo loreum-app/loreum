@@ -2,12 +2,15 @@ import { NotFoundException } from "@nestjs/common";
 import { z } from "zod";
 import {
   countVisits,
+  MAX_ROUTE_WAYPOINTS,
   positionsAt,
+  routesByEnds,
+  travelLeg,
   travelPath,
   type MapLife,
 } from "@loreum/references";
 import type { MapView } from "@loreum/types";
-import { MapsService } from "../../maps/maps.service";
+import { MAX_ROUTE_NAME_LENGTH, MapsService } from "../../maps/maps.service";
 import { MapViewService } from "../../maps/map-view.service";
 import { ProjectsService } from "../../projects/projects.service";
 import { McpAuthContext } from "../../oauth/oauth.types";
@@ -70,9 +73,20 @@ function readMap(
   const source = sourceNames(view);
   const travelers = new Map(view.travelers.map((t) => [t.id, t]));
 
+  const pinsById = new Map(view.pins.map((pin) => [pin.entityId, pin]));
+  const routes = routesByEnds(view.routes);
   const result: Record<string, unknown> = {
     map: view.map,
     pins: view.pins,
+    routes: view.routes.map((route) => ({
+      id: route.id,
+      name: route.name,
+      from: pinsById.get(route.fromEntityId)?.name ?? null,
+      fromSlug: pinsById.get(route.fromEntityId)?.slug ?? null,
+      to: pinsById.get(route.toEntityId)?.name ?? null,
+      toSlug: pinsById.get(route.toEntityId)?.slug ?? null,
+      waypoints: route.waypoints,
+    })),
     eventCount: view.events.length,
     sceneCount: view.scenes.length,
   };
@@ -119,16 +133,27 @@ function readMap(
         `"${options.entitySlug}" takes part in no event or scene that has a location.`,
       );
     }
+    const path = travelPath(
+      counted.get(traveler.id) ?? [],
+      Number.POSITIVE_INFINITY,
+    );
     result.travel = {
       entity: traveler.name,
-      path: travelPath(
-        counted.get(traveler.id) ?? [],
-        Number.POSITIVE_INFINITY,
-      ).map((visit) => ({
-        at: visit.at,
-        ...place(visit.locationId),
-        because: source(visit.source),
-      })),
+      path: path.map((visit, index) => {
+        // The route the map draws from the previous stop, when both stops
+        // are pinned here and the author drew one between them.
+        const from = pinsById.get(path[index - 1]?.locationId ?? "");
+        const to = pinsById.get(visit.locationId);
+        const leg = from && to ? travelLeg(from, to, routes) : null;
+        return {
+          at: visit.at,
+          ...place(visit.locationId),
+          because: source(visit.source),
+          ...(leg?.route
+            ? { byRoute: { id: leg.route.id, name: leg.route.name } }
+            : {}),
+        };
+      }),
     };
   }
   return result;
@@ -159,7 +184,7 @@ export function registerMapTools(
     "get_map",
     {
       title: "Get map",
-      description: `One map with its pins (locations placed on the image; x and y are fractions of the image from its top-left corner, and maps lists other maps that show the pinned place). Pass at for where entities are at that point in the story and the events and scenes then: an entity is at the location of the latest event it took part in, or scene it appeared in, that has a location and starts at or before at; events and scenes after its death don't move it (dead: true). Pass entitySlug for the places that entity went, in order. ${POSITION_NOTE}`,
+      description: `One map with its pins (locations placed on the image; x and y are fractions of the image from its top-left corner, and maps lists other maps that show the pinned place) and routes (lines drawn between two pins, through waypoints listed from the from pin; travel between those places follows them). Pass at for where entities are at that point in the story and the events and scenes then: an entity is at the location of the latest event it took part in, or scene it appeared in, that has a location and starts at or before at; events and scenes after its death don't move it (dead: true). Pass entitySlug for the places that entity went, in order, with byRoute on a stop reached along a route. ${POSITION_NOTE}`,
       access: "read",
       input: z.object({
         mapSlug: slugArg("map"),
@@ -264,10 +289,75 @@ export function registerMapTools(
   );
 
   reg.operation(
+    "set_map_routes",
+    {
+      description: `Draw routes on a map between two pinned locations, such as a road or a sea lane; travel paths between those places follow the route either way. A pair of places has at most one route per map, so drawing one for a pair that has a route replaces its waypoints and name. Returns the map's routes.`,
+      input: z.object({
+        mapSlug: slugArg("map"),
+        routes: z
+          .array(
+            z.object({
+              fromSlug: slugArg("location").describe(
+                "The location pinned at the route's start",
+              ),
+              toSlug: slugArg("location").describe(
+                "The location pinned at the route's end",
+              ),
+              waypoints: z
+                .array(z.object({ x: coordinate("x"), y: coordinate("y") }))
+                .max(MAX_ROUTE_WAYPOINTS)
+                .describe(
+                  "The points the route passes through between the two pins, in order from fromSlug; empty for a straight line",
+                ),
+              name: z
+                .string()
+                .max(MAX_ROUTE_NAME_LENGTH)
+                .nullable()
+                .optional()
+                .describe("A name such as The Ember Road"),
+            }),
+          )
+          .min(1)
+          .max(100),
+      }),
+    },
+    async ({ mapSlug, routes }) => {
+      const result = await deps.maps.setRoutes(
+        ctx.projectId,
+        mapSlug,
+        routes,
+        auditContextFromMcp(ctx),
+      );
+      return result.routes;
+    },
+  );
+
+  reg.operation(
+    "remove_map_route",
+    {
+      description:
+        "Take a route off a map; its pins stay. routeId comes from get_map.",
+      input: z.object({
+        mapSlug: slugArg("map"),
+        routeId: z.string().min(1).max(64),
+      }),
+    },
+    async ({ mapSlug, routeId }) => {
+      await deps.maps.deleteRoutes(
+        ctx.projectId,
+        mapSlug,
+        [routeId],
+        auditContextFromMcp(ctx),
+      );
+      return textResult(`Removed route "${routeId}" from map "${mapSlug}".`);
+    },
+  );
+
+  reg.operation(
     "delete_map",
     {
       description:
-        "Delete a map and its pins; the locations stay. undo_change restores the map with its pins.",
+        "Delete a map with its pins and routes; the locations stay. undo_change restores the map with its pins and routes.",
       input: z.object({ mapSlug: slugArg("map") }),
     },
     async ({ mapSlug }) => {
@@ -279,7 +369,8 @@ export function registerMapTools(
   reg.operation(
     "remove_map_pin",
     {
-      description: "Take a location's pin off a map; the location stays.",
+      description:
+        "Take a location's pin off a map, with the routes that end there; the location stays.",
       input: z.object({
         mapSlug: slugArg("map"),
         locationSlug: slugArg("location"),

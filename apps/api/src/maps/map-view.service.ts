@@ -25,7 +25,7 @@ import {
   zeroSide,
 } from "../timeline/era-calendar";
 import { mapRangeUpTo } from "../galaxy/galaxy.service";
-import { mapSummary, mapSummarySelect, pinsOf } from "./maps.service";
+import { mapSummary, mapSummarySelect, pinsOf, routesOf } from "./maps.service";
 
 /**
  * Who reads the view. The workspace and MCP see everything; the public wiki
@@ -112,11 +112,12 @@ export class MapViewService {
     }
 
     // One snapshot, so a visit never names an event or scene the view lacks.
-    const [pins, eventRows, sceneRows, eraRows] =
+    const [pins, routes, eventRows, sceneRows, eraRows] =
       await this.prisma.$transaction(
         async (tx) =>
           Promise.all([
             pinsOf(tx, map.id),
+            routesOf(tx, map.id),
             tx.timelineEvent.findMany({
               where: { projectId, locationId: { not: null } },
               orderBy: [
@@ -346,6 +347,11 @@ export class MapViewService {
       eras,
       // A pin's other maps show the pinned place, so they are shown with it.
       pins: pins.filter((pin) => shownEntity(pin.entityId)),
+      // A route is shown only when both places it joins are.
+      routes: routes.filter(
+        (route) =>
+          shownEntity(route.fromEntityId) && shownEntity(route.toEntityId),
+      ),
       events,
       scenes,
       visits,

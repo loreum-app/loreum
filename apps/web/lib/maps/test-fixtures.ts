@@ -4,7 +4,8 @@ import type { MapView } from "@loreum/types";
  * A small custom-calendar galaxy: Tatooine, Yavin 4, and the Death Star are
  * pinned; Dagobah is not. Luke goes Tatooine (-19) → Yavin 4 (0) → Dagobah
  * (3); Obi-Wan goes Tatooine (-19) → Death Star (0), dies there, and appears
- * on Dagobah (3) after his death. Han is in a scene on Yavin 4 at 0.
+ * on Dagobah (3) after his death. Han is in a scene on Yavin 4 at 0. The
+ * Dune Run is a route drawn from the Death Star to Tatooine.
  */
 export function mapFixture(): MapView {
   const place = (id: string, name: string) => ({ id, name, slug: id });
@@ -77,6 +78,18 @@ export function mapFixture(): MapView {
       pin("death-star", "Death Star", 0.5, 0.5),
       pin("tatooine", "Tatooine", 0.2, 0.8),
       pin("yavin", "Yavin 4", 0.8, 0.2),
+    ],
+    routes: [
+      {
+        id: "route-dune-run",
+        fromEntityId: "death-star",
+        toEntityId: "tatooine",
+        name: "The Dune Run",
+        waypoints: [
+          { x: 0.4, y: 0.6 },
+          { x: 0.3, y: 0.75 },
+        ],
+      },
     ],
     events: [
       event("e-birth", "Twins born", -19, "tatooine", ["luke", "obi-wan"]),

@@ -1,14 +1,19 @@
 import {
   countVisits,
   positionsAt,
+  routesByEnds,
+  travelLeg,
   travelPath,
   type CountedVisits,
   type MapLife,
+  type RoutesByEnds,
 } from "@loreum/references";
 import type {
   MapEvent,
   MapPin,
   MapPlace,
+  MapPoint,
+  MapRoute,
   MapScene,
   MapTraveler,
   MapView,
@@ -30,6 +35,8 @@ export interface MapModel {
   /** Where the slider opens. */
   openingAt: number;
   pinsById: ReadonlyMap<string, MapPin>;
+  routesById: ReadonlyMap<string, MapRoute>;
+  routesByEnds: RoutesByEnds<MapRoute>;
   placesById: ReadonlyMap<string, MapPlace>;
   travelersById: ReadonlyMap<string, MapTraveler>;
   lives: ReadonlyMap<string, MapLife>;
@@ -53,6 +60,8 @@ export function buildMapModel(view: MapView): MapModel {
     steps: range ? sliderSteps(range) : { small: 1, large: 5 },
     openingAt: range?.start ?? 0,
     pinsById: new Map(view.pins.map((pin) => [pin.entityId, pin])),
+    routesById: new Map(view.routes.map((route) => [route.id, route])),
+    routesByEnds: routesByEnds(view.routes),
     placesById: new Map(view.locations.map((place) => [place.id, place])),
     travelersById: new Map(view.travelers.map((t) => [t.id, t])),
     lives,
@@ -117,24 +126,47 @@ export function placeOf(
   };
 }
 
+/** One leg of a traveler's path as the map draws it. */
+export interface PathLeg {
+  from: MapPin;
+  to: MapPin;
+  /** From `from` to `to`, along the route between them when there is one. */
+  points: MapPoint[];
+  route: MapRoute | null;
+}
+
 /**
  * The legs of a traveler's path up to `at` that this map can draw: each
- * from one pinned place to the next. A stop at a place off the map breaks
- * the path there.
+ * from one pinned place to the next, following the route drawn between
+ * them (see travelLeg in @loreum/references). A stop at a place off the
+ * map breaks the path there.
  */
 export function pathLegs(
   model: MapModel,
   travelerId: string,
   at: number,
-): { from: MapPin; to: MapPin }[] {
+): PathLeg[] {
   const path = travelPath(model.counted.get(travelerId) ?? [], at);
-  const legs: { from: MapPin; to: MapPin }[] = [];
+  const legs: PathLeg[] = [];
   for (let index = 1; index < path.length; index++) {
     const from = model.pinsById.get(path[index - 1]!.locationId);
     const to = model.pinsById.get(path[index]!.locationId);
-    if (from && to) legs.push({ from, to });
+    if (from && to) {
+      legs.push({ from, to, ...travelLeg(from, to, model.routesByEnds) });
+    }
   }
   return legs;
+}
+
+/**
+ * A route's whole line, from its `fromEntityId` pin through its waypoints
+ * to its `toEntityId` pin; null when either end has no pin here.
+ */
+export function routeLine(model: MapModel, route: MapRoute): MapPoint[] | null {
+  const from = model.pinsById.get(route.fromEntityId);
+  const to = model.pinsById.get(route.toEntityId);
+  if (!from || !to) return null;
+  return [{ x: from.x, y: from.y }, ...route.waypoints, { x: to.x, y: to.y }];
 }
 
 /** Events at pinned places whose span comes within `tolerance` of `at`. */
@@ -180,4 +212,47 @@ export function storyAt(
       .filter((scene) => scene.locationId === locationId)
       .map((scene) => ({ kind: "scene" as const, at: scene.at, scene })),
   ].sort((a, b) => a.at - b.at);
+}
+
+/**
+ * Where a point clicked on a route's line goes among its waypoints: after
+ * the waypoint (or the from pin) that starts the segment nearest to it.
+ * `line` is the route's whole line (see routeLine); distances are measured
+ * in image pixels so a wide image doesn't skew them.
+ */
+export function waypointInsertIndex(
+  line: readonly MapPoint[],
+  point: MapPoint,
+  size: { width: number; height: number },
+): number {
+  const px = (p: MapPoint) => ({ x: p.x * size.width, y: p.y * size.height });
+  const target = px(point);
+  let best = 0;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (let index = 0; index + 1 < line.length; index++) {
+    const a = px(line[index]!);
+    const b = px(line[index + 1]!);
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const length = dx * dx + dy * dy;
+    const t =
+      length === 0
+        ? 0
+        : Math.min(
+            1,
+            Math.max(
+              0,
+              ((target.x - a.x) * dx + (target.y - a.y) * dy) / length,
+            ),
+          );
+    const distance = Math.hypot(
+      target.x - (a.x + t * dx),
+      target.y - (a.y + t * dy),
+    );
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = index;
+    }
+  }
+  return best;
 }

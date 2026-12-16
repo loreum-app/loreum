@@ -38,6 +38,26 @@ export interface MapPin {
   maps: { slug: string; name: string }[];
 }
 
+/** A point on a map image, as fractions of its width and height like a pin. */
+export interface MapPoint {
+  x: number;
+  y: number;
+}
+
+/**
+ * A route the author drew between two pinned locations. Travel paths between
+ * the two places follow it, in either direction. The ends are the pins
+ * themselves; `waypoints` are the points between them, in order from the
+ * `fromEntityId` pin to the `toEntityId` pin.
+ */
+export interface MapRoute {
+  id: string;
+  fromEntityId: string;
+  toEntityId: string;
+  name: string | null;
+  waypoints: MapPoint[];
+}
+
 /**
  * A visit: an entity at a location from a timeline position on, because it
  * took part in an event set there or appeared in a scene set there (see
@@ -100,6 +120,8 @@ export interface MapView {
   eras: GalaxyEra[];
   /** By name. */
   pins: MapPin[];
+  /** Routes between pins, by the names of their ends. */
+  routes: MapRoute[];
   /** In timeline order. */
   events: MapEvent[];
   /** In timeline order. */
@@ -129,4 +151,25 @@ export interface UpdateMapRequest {
 export interface PlacePinRequest {
   x: number;
   y: number;
+}
+
+/**
+ * Draws a route between two pinned locations. Waypoints run from the
+ * `fromSlug` pin to the `toSlug` pin.
+ */
+export interface CreateMapRouteRequest {
+  fromSlug: string;
+  toSlug: string;
+  waypoints: MapPoint[];
+  name?: string | null;
+}
+
+/**
+ * Reshapes or renames a route. Waypoints run from the route's
+ * `fromEntityId` pin to its `toEntityId` pin, as the map view gives them.
+ */
+export interface UpdateMapRouteRequest {
+  waypoints?: MapPoint[];
+  /** null clears the name. */
+  name?: string | null;
 }

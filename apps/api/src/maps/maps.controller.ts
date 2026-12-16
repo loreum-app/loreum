@@ -14,7 +14,7 @@ import {
 } from "@nestjs/common";
 import { ApiCookieAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { Response } from "express";
-import type { MapPin, MapSummary, MapView } from "@loreum/types";
+import type { MapPin, MapRoute, MapSummary, MapView } from "@loreum/types";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
@@ -23,6 +23,7 @@ import { setHistoryEntryHeader } from "../audit/history-entry-header";
 import { ProjectsService } from "../projects/projects.service";
 import { CreateMapDto } from "./dto/create-map.dto";
 import { PlacePinDto } from "./dto/place-pin.dto";
+import { CreateMapRouteDto, UpdateMapRouteDto } from "./dto/map-route.dto";
 import { UpdateMapDto } from "./dto/update-map.dto";
 import { MapViewService } from "./map-view.service";
 import { MapsService } from "./maps.service";
@@ -159,5 +160,70 @@ export class MapsController {
     );
     setHistoryEntryHeader(res, historyEntryId);
     return pins;
+  }
+
+  @Post(":mapSlug/routes")
+  @ApiOperation({
+    summary:
+      "Draw a route between two pinned locations; travel paths between them follow it",
+  })
+  async createRoute(
+    @Param("projectSlug") projectSlug: string,
+    @Param("mapSlug") mapSlug: string,
+    @User() user: AuthUser,
+    @Body() dto: CreateMapRouteDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<MapRoute[]> {
+    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { routes, historyEntryId } = await this.mapsService.createRoute(
+      project.id,
+      mapSlug,
+      dto,
+      auditContextFromUser(user),
+    );
+    setHistoryEntryHeader(res, historyEntryId);
+    return routes;
+  }
+
+  @Patch(":mapSlug/routes/:routeId")
+  @ApiOperation({ summary: "Reshape or rename a route" })
+  async updateRoute(
+    @Param("projectSlug") projectSlug: string,
+    @Param("mapSlug") mapSlug: string,
+    @Param("routeId") routeId: string,
+    @User() user: AuthUser,
+    @Body() dto: UpdateMapRouteDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<MapRoute[]> {
+    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { routes, historyEntryId } = await this.mapsService.updateRoute(
+      project.id,
+      mapSlug,
+      routeId,
+      dto,
+      auditContextFromUser(user),
+    );
+    setHistoryEntryHeader(res, historyEntryId);
+    return routes;
+  }
+
+  @Delete(":mapSlug/routes/:routeId")
+  @ApiOperation({ summary: "Remove a route from a map; its pins stay" })
+  async removeRoute(
+    @Param("projectSlug") projectSlug: string,
+    @Param("mapSlug") mapSlug: string,
+    @Param("routeId") routeId: string,
+    @User() user: AuthUser,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<MapRoute[]> {
+    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { routes, historyEntryId } = await this.mapsService.deleteRoutes(
+      project.id,
+      mapSlug,
+      [routeId],
+      auditContextFromUser(user),
+    );
+    setHistoryEntryHeader(res, historyEntryId);
+    return routes;
   }
 }

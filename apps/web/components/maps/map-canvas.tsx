@@ -10,9 +10,9 @@ import {
 } from "react";
 import { Minus, Plus, Maximize } from "lucide-react";
 import { Button } from "@loreum/ui/button";
-import type { MapPin } from "@loreum/types";
+import type { MapPin, MapPoint, MapRoute } from "@loreum/types";
 import { imageSrc } from "@/lib/images";
-import type { PlaceGroup } from "@/lib/maps/model";
+import { waypointInsertIndex, type PlaceGroup } from "@/lib/maps/model";
 import { cn } from "@/lib/utils";
 
 /** A pan and zoom: image pixels are drawn at `scale`, offset by x and y. */
@@ -27,6 +27,28 @@ const MAX_SCALE = 8;
 const ZOOM_STEP = 1.4;
 /** Pointer travel, in screen pixels, below which a press is a click. */
 const CLICK_SLOP = 4;
+/** Two presses on one route handle this close together remove it. */
+const DOUBLE_PRESS_MS = 400;
+
+/** A route being drawn: the pin it starts at, and the waypoints so far. */
+export interface RouteDraft {
+  from: MapPin | null;
+  waypoints: MapPoint[];
+}
+
+/** Something being dragged, with where it is now on the image. */
+type Drag =
+  | { kind: "pin"; slug: string; x: number; y: number }
+  | { kind: "waypoint"; routeId: string; index: number; x: number; y: number };
+
+/** Points as an SVG polyline's points, in image pixels. */
+function svgPoints(
+  points: readonly MapPoint[],
+  width: number,
+  height: number,
+): string {
+  return points.map((p) => `${p.x * width},${p.y * height}`).join(" ");
+}
 
 export interface MapCanvasProps {
   imageId: string | null;
@@ -36,17 +58,33 @@ export interface MapCanvasProps {
   name: string;
   pins: MapPin[];
   groups: PlaceGroup[];
+  /** Routes between pins, drawn under the pins and paths. */
+  routes: MapRoute[];
   /** Legs of followed travelers' paths, each with its color. */
-  paths: { color: string; legs: { from: MapPin; to: MapPin }[] }[];
+  paths: { color: string; legs: { points: MapPoint[] }[] }[];
   /** Places with an event or scene near the slider's time. */
   activePlaceIds: ReadonlySet<string>;
   selectedPinId: string | null;
   onSelectPin: (entityId: string | null) => void;
-  /** While set, pins can be dragged, and a click on the map places this location. */
+  selectedRouteId: string | null;
+  onSelectRoute: (routeId: string | null) => void;
+  /**
+   * While set, pins can be dragged, a click on the map places this location,
+   * and the selected route's waypoints can be dragged, added, and removed.
+   */
   editing?: {
     placing: { slug: string; name: string } | null;
     onPlace: (slug: string, x: number, y: number) => void;
     onMove: (slug: string, x: number, y: number) => void;
+    /**
+     * While set, clicks draw a route: a pin starts it, clicks on the map
+     * add waypoints, and another pin ends it.
+     */
+    drawing: RouteDraft | null;
+    onDraw: (draft: RouteDraft) => void;
+    onFinishDraw: (from: MapPin, to: MapPin, waypoints: MapPoint[]) => void;
+    /** A route's new waypoints, in order from its fromEntityId pin. */
+    onReshape: (routeId: string, waypoints: MapPoint[]) => void;
   };
 }
 
@@ -55,9 +93,10 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 /**
- * The map image with its pins, who is at each pin, and followed travelers'
- * paths. The image pans by dragging and zooms with the wheel, the buttons,
- * or a pinch; pins and markers keep their screen size at every zoom.
+ * The map image with its pins, who is at each pin, the routes between pins,
+ * and followed travelers' paths. The image pans by dragging and zooms with
+ * the wheel, the buttons, or a pinch; pins, markers, route lines, and route
+ * handles keep their screen size at every zoom.
  */
 export function MapCanvas({
   imageId,
@@ -66,22 +105,26 @@ export function MapCanvas({
   name,
   pins,
   groups,
+  routes,
   paths,
   activePlaceIds,
   selectedPinId,
   onSelectPin,
+  selectedRouteId,
+  onSelectRoute,
   editing,
 }: MapCanvasProps) {
   const frame = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState<Viewport | null>(null);
   const [fitScale, setFitScale] = useState(1);
-  // A pin being dragged, with where it is now on the image.
-  const [dragging, setDragging] = useState<{
-    slug: string;
-    x: number;
-    y: number;
-  } | null>(null);
+  const [dragging, setDragging] = useState<Drag | null>(null);
+  // Where the pointer is while a route is being drawn, for its last segment.
+  const [hover, setHover] = useState<MapPoint | null>(null);
+  const drawing = editing?.drawing ?? null;
+  // The last press on a route handle. Presses are counted here because the
+  // frame captures the pointer, so the handle itself gets no dblclick.
+  const lastHandlePress = useRef<{ key: string; time: number } | null>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const gesture = useRef<{
     startX: number;
@@ -196,6 +239,9 @@ export function MapCanvas({
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (drawing?.from && pointers.current.size === 0) {
+      setHover(toImage(event.clientX, event.clientY));
+    }
     const last = pointers.current.get(event.pointerId);
     if (!last || !gesture.current) return;
     const dx = event.clientX - last.x;
@@ -239,19 +285,103 @@ export function MapCanvas({
     if (pointers.current.size > 0) return;
     gesture.current = null;
     if (dragging) {
-      if (g?.moved) editing?.onMove(dragging.slug, dragging.x, dragging.y);
+      if (g?.moved) finishDrag(dragging);
       setDragging(null);
       return;
     }
     if (g && !g.moved) {
-      if (editing?.placing) {
-        const at = toImage(event.clientX, event.clientY);
+      const at = toImage(event.clientX, event.clientY);
+      if (drawing) {
+        if (drawing.from && at) {
+          editing?.onDraw({
+            from: drawing.from,
+            waypoints: [...drawing.waypoints, at],
+          });
+        }
+      } else if (editing?.placing) {
         if (at) editing.onPlace(editing.placing.slug, at.x, at.y);
       } else {
         onSelectPin(null);
+        onSelectRoute(null);
       }
     }
   };
+
+  const finishDrag = (drag: Drag) => {
+    if (drag.kind === "pin") {
+      editing?.onMove(drag.slug, drag.x, drag.y);
+      return;
+    }
+    const route = routes.find((r) => r.id === drag.routeId);
+    if (!route) return;
+    editing?.onReshape(
+      route.id,
+      route.waypoints.map((point, index) =>
+        index === drag.index ? { x: drag.x, y: drag.y } : point,
+      ),
+    );
+  };
+
+  /** Starts dragging from a pointer press on a pin or a route handle. */
+  const startDrag = (
+    event: ReactPointerEvent<HTMLElement>,
+    drag: Drag,
+  ): void => {
+    frame.current?.setPointerCapture(event.pointerId);
+    pointers.current.set(event.pointerId, {
+      x: event.clientX,
+      y: event.clientY,
+    });
+    gesture.current = {
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+      pinch: null,
+    };
+    setDragging(drag);
+  };
+
+  /** A press on a pin while a route is being drawn starts or ends it. */
+  const drawFromPin = (pin: MapPin) => {
+    if (!drawing || !editing) return;
+    if (!drawing.from) {
+      editing.onDraw({ from: pin, waypoints: [] });
+    } else if (drawing.from.entityId !== pin.entityId) {
+      editing.onFinishDraw(drawing.from, pin, drawing.waypoints);
+    }
+  };
+
+  // Where each pin is drawn, following a pin being dragged.
+  const pinPoint = (pin: MapPin): MapPoint =>
+    dragging?.kind === "pin" && dragging.slug === pin.slug
+      ? { x: dragging.x, y: dragging.y }
+      : { x: pin.x, y: pin.y };
+  const pinsById = new Map(pins.map((pin) => [pin.entityId, pin]));
+  const routeLines = routes.flatMap((route) => {
+    const from = pinsById.get(route.fromEntityId);
+    const to = pinsById.get(route.toEntityId);
+    if (!from || !to) return [];
+    const waypoints = route.waypoints.map((point, index) =>
+      dragging?.kind === "waypoint" &&
+      dragging.routeId === route.id &&
+      dragging.index === index
+        ? { x: dragging.x, y: dragging.y }
+        : point,
+    );
+    return [
+      {
+        route,
+        waypoints,
+        line: [pinPoint(from), ...waypoints, pinPoint(to)],
+      },
+    ];
+  });
+  const selectedLine = routeLines.find(
+    (line) => line.route.id === selectedRouteId,
+  );
+  const draftLine = drawing?.from
+    ? [pinPoint(drawing.from), ...drawing.waypoints, ...(hover ? [hover] : [])]
+    : null;
 
   const groupsByPin = new Map(
     groups.map((group) => [group.pin.entityId, group]),
@@ -274,7 +404,7 @@ export function MapCanvas({
         data-testid="map-frame"
         className={cn(
           "absolute inset-0 touch-none select-none",
-          editing?.placing ? "cursor-crosshair" : "cursor-grab",
+          editing?.placing || drawing ? "cursor-crosshair" : "cursor-grab",
         )}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -301,11 +431,10 @@ export function MapCanvas({
               />
             )}
             <svg
-              aria-hidden
               className="pointer-events-none absolute inset-0 size-full overflow-visible"
               viewBox={`0 0 ${width} ${height}`}
             >
-              <defs>
+              <defs aria-hidden>
                 {paths.map((path, index) => (
                   <marker
                     key={index}
@@ -321,17 +450,93 @@ export function MapCanvas({
                   </marker>
                 ))}
               </defs>
+              {routeLines.map(({ route, line }) => {
+                const selected = route.id === selectedRouteId;
+                const points = svgPoints(line, width, height);
+                return (
+                  <g key={route.id} data-route={route.id}>
+                    <polyline
+                      aria-hidden
+                      points={points}
+                      fill="none"
+                      className="stroke-background/80"
+                      strokeWidth={selected ? 6 : 4.5}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    <polyline
+                      aria-hidden
+                      points={points}
+                      fill="none"
+                      className={
+                        selected ? "stroke-primary" : "stroke-foreground/55"
+                      }
+                      strokeWidth={selected ? 3 : 2}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    {/* A wide invisible line that takes clicks on the route. */}
+                    <polyline
+                      role="button"
+                      aria-label={`Route ${route.name ?? "between two places"}`}
+                      points={points}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth={14}
+                      vectorEffect="non-scaling-stroke"
+                      style={{
+                        pointerEvents: drawing ? "none" : "stroke",
+                        cursor: "pointer",
+                      }}
+                      onPointerDown={(event) => {
+                        if (event.button !== 0) return;
+                        event.stopPropagation();
+                        if (editing && selected) {
+                          const at = toImage(event.clientX, event.clientY);
+                          if (!at) return;
+                          const index = waypointInsertIndex(line, at, {
+                            width,
+                            height,
+                          });
+                          const waypoints = [...route.waypoints];
+                          waypoints.splice(index, 0, at);
+                          editing.onReshape(route.id, waypoints);
+                          return;
+                        }
+                        onSelectRoute(route.id);
+                      }}
+                    />
+                  </g>
+                );
+              })}
+              {draftLine && (
+                <polyline
+                  aria-hidden
+                  data-testid="route-draft"
+                  points={svgPoints(draftLine, width, height)}
+                  fill="none"
+                  className="stroke-primary"
+                  strokeWidth={2.5}
+                  strokeDasharray="4 3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
               {paths.map((path, index) =>
                 path.legs.map((leg, legIndex) => (
-                  <line
+                  <polyline
+                    aria-hidden
                     key={`${index}-${legIndex}`}
-                    x1={leg.from.x * width}
-                    y1={leg.from.y * height}
-                    x2={leg.to.x * width}
-                    y2={leg.to.y * height}
+                    data-path-leg={index}
+                    points={svgPoints(leg.points, width, height)}
+                    fill="none"
                     stroke={path.color}
                     strokeWidth={2.5}
                     strokeDasharray="6 4"
+                    strokeLinejoin="round"
                     vectorEffect="non-scaling-stroke"
                     markerEnd={`url(#map-arrow-${index})`}
                   />
@@ -339,7 +544,7 @@ export function MapCanvas({
               )}
             </svg>
             {pins.map((pin) => {
-              const moving = dragging?.slug === pin.slug ? dragging : null;
+              const at = pinPoint(pin);
               const group = groupsByPin.get(pin.entityId);
               const selected = pin.entityId === selectedPinId;
               const active = activePlaceIds.has(pin.entityId);
@@ -348,8 +553,8 @@ export function MapCanvas({
                   key={pin.entityId}
                   className="absolute"
                   style={{
-                    left: `${(moving?.x ?? pin.x) * 100}%`,
-                    top: `${(moving?.y ?? pin.y) * 100}%`,
+                    left: `${at.x * 100}%`,
+                    top: `${at.y * 100}%`,
                     transform: `scale(${1 / scale})`,
                     transformOrigin: "0 0",
                   }}
@@ -363,26 +568,26 @@ export function MapCanvas({
                     // beside the marker's head, so nothing covers the place.
                     className={cn(
                       "group absolute bottom-0 -left-2.5 flex items-start gap-1 whitespace-nowrap",
-                      editing && "cursor-move",
+                      editing && (drawing ? "cursor-pointer" : "cursor-move"),
                     )}
                     onPointerDown={(event) => {
                       event.stopPropagation();
+                      if (drawing) {
+                        if (event.button === 0) drawFromPin(pin);
+                        return;
+                      }
                       onSelectPin(pin.entityId);
                       if (!editing || event.button !== 0) return;
-                      frame.current?.setPointerCapture(event.pointerId);
-                      pointers.current.set(event.pointerId, {
-                        x: event.clientX,
-                        y: event.clientY,
+                      startDrag(event, {
+                        kind: "pin",
+                        slug: pin.slug,
+                        x: pin.x,
+                        y: pin.y,
                       });
-                      gesture.current = {
-                        startX: event.clientX,
-                        startY: event.clientY,
-                        moved: false,
-                        pinch: null,
-                      };
-                      setDragging({ slug: pin.slug, x: pin.x, y: pin.y });
                     }}
-                    onClick={() => onSelectPin(pin.entityId)}
+                    onClick={() => {
+                      if (!drawing) onSelectPin(pin.entityId);
+                    }}
                   >
                     <svg
                       aria-hidden
@@ -435,6 +640,57 @@ export function MapCanvas({
                 </div>
               );
             })}
+            {editing &&
+              !drawing &&
+              selectedLine?.waypoints.map((point, index) => (
+                <div
+                  key={index}
+                  className="absolute"
+                  style={{
+                    left: `${point.x * 100}%`,
+                    top: `${point.y * 100}%`,
+                    transform: `scale(${1 / scale})`,
+                    transformOrigin: "0 0",
+                  }}
+                >
+                  <button
+                    type="button"
+                    aria-label={`Waypoint ${index + 1}`}
+                    title="Drag to move; double-click to remove"
+                    className="absolute -top-2 -left-2 size-4 cursor-move rounded-full border-2 border-primary bg-background shadow-sm"
+                    onPointerDown={(event) => {
+                      event.stopPropagation();
+                      if (event.button !== 0) return;
+                      const key = `${selectedLine.route.id}:${index}`;
+                      const last = lastHandlePress.current;
+                      if (
+                        last?.key === key &&
+                        event.timeStamp - last.time < DOUBLE_PRESS_MS
+                      ) {
+                        lastHandlePress.current = null;
+                        editing.onReshape(
+                          selectedLine.route.id,
+                          selectedLine.route.waypoints.filter(
+                            (_, other) => other !== index,
+                          ),
+                        );
+                        return;
+                      }
+                      lastHandlePress.current = {
+                        key,
+                        time: event.timeStamp,
+                      };
+                      startDrag(event, {
+                        kind: "waypoint",
+                        routeId: selectedLine.route.id,
+                        index,
+                        x: point.x,
+                        y: point.y,
+                      });
+                    }}
+                  />
+                </div>
+              ))}
           </div>
         )}
       </div>
