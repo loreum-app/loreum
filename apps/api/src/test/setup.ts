@@ -36,6 +36,19 @@ process.env.BILLING_ENABLED = "false";
 process.env.USER_EMAIL_ENABLED = "true";
 process.env.THROTTLE_DISABLED = "true";
 process.env.OAUTH_CIMD_ALLOW_INSECURE = "true";
+// A developer's .env may hold real SMTP settings for trying sign-ups locally.
+// ConfigModule loads .env but never overrides a variable that is already set,
+// so blanking these keeps tests from sending real mail to fake addresses.
+for (const name of [
+  "SMTP_HOST",
+  "SMTP_PORT",
+  "SMTP_USER",
+  "SMTP_PASSWORD",
+  "MAIL_FROM",
+  "ALERT_EMAIL_TO",
+]) {
+  process.env[name] = "";
+}
 
 // Fails any test, or a file's afterAll hooks, that sends a query on a
 // connection still running another.
