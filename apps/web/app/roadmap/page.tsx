@@ -429,6 +429,12 @@ const phases: RoadmapPhase[] = [
         status: "planned",
       },
       {
+        title: "Quick play controls",
+        description:
+          "Adjust hit points, spell slots, and coins on a character sheet during a session, shaped by what game masters and players ask for",
+        status: "planned",
+      },
+      {
         title: "Comments and session notes",
         description:
           "Discuss any page, and keep notes for each game session linked to the timeline",
