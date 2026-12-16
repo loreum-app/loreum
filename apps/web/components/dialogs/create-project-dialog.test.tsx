@@ -225,13 +225,13 @@ const CAMPAIGN: WorldTemplateSummary = {
       type: "CHARACTER",
       kind: "Player character",
       prompt: "Who is in the party?",
-      placeholder: "One name per line",
+      placeholder: "Type a name, then press Enter",
     },
     {
       type: "LOCATION",
       kind: "Town",
       prompt: "Where does the adventure start?",
-      placeholder: "One place per line",
+      placeholder: "Type a place, then press Enter",
     },
   ],
 };
@@ -309,16 +309,29 @@ describe("CreateProjectDialog with templates", () => {
     );
   });
 
-  it("creates the world from the template, then each first entry, one per line", async () => {
+  /** Types into a first-entry box and presses Enter. */
+  function enterName(label: string, text: string) {
+    const box = screen.getByLabelText(label);
+    fireEvent.change(box, { target: { value: text } });
+    fireEvent.keyDown(box, { key: "Enter" });
+  }
+
+  function entityCalls() {
+    return mockedApi.mock.calls
+      .filter(([path]) => path === "/projects/second-world/entities")
+      .map(([, init]) => JSON.parse(String(init?.body)));
+  }
+
+  it("creates the world from the template, then each name entered, skipping repeats", async () => {
     mockedApi.mockImplementation(async (path) =>
       path === "/templates/5e-campaign/worlds" ? CREATED : {},
     );
     const { onCreated } = renderWithTemplates();
     chooseCampaignAndName();
 
-    fireEvent.change(screen.getByLabelText("Who is in the party?"), {
-      target: { value: "Tamsin Reed\n\n  Brother Ash \nTamsin Reed" },
-    });
+    enterName("Who is in the party?", "Tamsin Reed");
+    enterName("Who is in the party?", "  Brother Ash ");
+    enterName("Who is in the party?", "tamsin reed");
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
 
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(CREATED));
@@ -359,6 +372,78 @@ describe("CreateProjectDialog with templates", () => {
     ]);
   });
 
+  it("shows each entered name as a chip and keeps Enter from creating the world", () => {
+    renderWithTemplates();
+    chooseCampaignAndName();
+
+    enterName("Who is in the party?", "Tamsin Reed");
+
+    expect(
+      screen.getByRole("button", { name: "Remove Tamsin Reed" }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Who is in the party?")).toHaveValue("");
+    expect(mockedApi).not.toHaveBeenCalled();
+  });
+
+  it("splits a pasted list and names separated by commas into separate entries", async () => {
+    mockedApi.mockImplementation(async (path) =>
+      path === "/templates/5e-campaign/worlds" ? CREATED : {},
+    );
+    renderWithTemplates();
+    chooseCampaignAndName();
+    const party = screen.getByLabelText("Who is in the party?");
+
+    fireEvent.paste(party, {
+      clipboardData: { getData: () => "Tamsin Reed\nBrother Ash\n" },
+    });
+    fireEvent.change(party, { target: { value: "Mira Vale," } });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+
+    await waitFor(() => expect(entityCalls()).toHaveLength(3));
+    expect(entityCalls().map((body) => body.name)).toEqual([
+      "Tamsin Reed",
+      "Brother Ash",
+      "Mira Vale",
+    ]);
+  });
+
+  it("creates a name that was typed but not yet entered", async () => {
+    mockedApi.mockImplementation(async (path) =>
+      path === "/templates/5e-campaign/worlds" ? CREATED : {},
+    );
+    renderWithTemplates();
+    chooseCampaignAndName();
+
+    fireEvent.change(screen.getByLabelText("Where does the adventure start?"), {
+      target: { value: "Phandalin" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+
+    await waitFor(() =>
+      expect(entityCalls()).toEqual([
+        { type: "LOCATION", name: "Phandalin", kind: "Town" },
+      ]),
+    );
+  });
+
+  it("leaves out a name whose chip was removed", async () => {
+    mockedApi.mockImplementation(async (path) =>
+      path === "/templates/5e-campaign/worlds" ? CREATED : {},
+    );
+    const { onCreated } = renderWithTemplates();
+    chooseCampaignAndName();
+    enterName("Who is in the party?", "Tamsin Reed");
+    enterName("Who is in the party?", "Brother Ash");
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove Tamsin Reed" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(CREATED));
+    expect(entityCalls()).toEqual([
+      { type: "CHARACTER", name: "Brother Ash", kind: "Player character" },
+    ]);
+  });
+
   it("goes back to the details without losing them", () => {
     renderWithTemplates();
     chooseCampaignAndName();
@@ -379,9 +464,8 @@ describe("CreateProjectDialog with templates", () => {
     });
     const { onCreated } = renderWithTemplates();
     chooseCampaignAndName();
-    fireEvent.change(screen.getByLabelText("Where does the adventure start?"), {
-      target: { value: "Bad|Name\nPhandalin" },
-    });
+    enterName("Where does the adventure start?", "Bad|Name");
+    enterName("Where does the adventure start?", "Phandalin");
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
 
     expect(

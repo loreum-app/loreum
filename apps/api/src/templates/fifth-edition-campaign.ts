@@ -774,19 +774,19 @@ export const FIFTH_EDITION_CAMPAIGN: WorldTemplate = {
       type: "CHARACTER",
       kind: "Player character",
       prompt: "Who is in the party?",
-      placeholder: "One name per line",
+      placeholder: "Type a name, then press Enter",
     },
     {
       type: "LOCATION",
       kind: "Town",
       prompt: "Where does the adventure start?",
-      placeholder: "One place per line",
+      placeholder: "Type a place, then press Enter",
     },
     {
       type: "ORGANIZATION",
       kind: "Faction",
       prompt: "Which factions are at play?",
-      placeholder: "One faction per line",
+      placeholder: "Type a faction, then press Enter",
     },
   ],
 };

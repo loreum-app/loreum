@@ -34,8 +34,8 @@ export default function WorldsDocsPage() {
       <P>
         When you create a world you can start from a template, which sets up
         custom types, custom fields, kinds, tags, and the calendar for a genre.
-        A template can then ask for the first characters and places, one name
-        per line, before the world opens. The setup is one entry in{" "}
+        A template can then ask for the first characters and places before the
+        world opens; type each name and press Enter. The setup is one entry in{" "}
         <DocLink href="/docs/change-history">History</DocLink>, so you can undo
         it, and everything it adds is ordinary data you can rename, extend, or
         delete.

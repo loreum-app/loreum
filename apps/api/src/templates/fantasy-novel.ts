@@ -58,13 +58,13 @@ export const FANTASY_NOVEL: WorldTemplate = {
     {
       type: "CHARACTER",
       prompt: "Who are your main characters?",
-      placeholder: "One name per line",
+      placeholder: "Type a name, then press Enter",
     },
     {
       type: "LOCATION",
       kind: "Kingdom",
       prompt: "Where does the story take place?",
-      placeholder: "One place per line",
+      placeholder: "Type a place, then press Enter",
     },
   ],
 };

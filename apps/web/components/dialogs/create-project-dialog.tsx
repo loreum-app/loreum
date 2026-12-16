@@ -28,6 +28,12 @@ import {
 } from "@/components/visibility-select";
 import { ThemePicker } from "@/components/theme-picker";
 import { rememberProjectThemes } from "@/lib/themes/runtime";
+import {
+  allNames,
+  EMPTY_NAME_LIST,
+  NameListInput,
+  type NameList,
+} from "@/components/name-list-input";
 
 interface CreateProjectDialogProps {
   open: boolean;
@@ -35,18 +41,6 @@ interface CreateProjectDialogProps {
   onCreated: (project: Project) => void;
   /** Templates to offer; without any, the dialog creates a blank world. */
   templates?: WorldTemplateSummary[];
-}
-
-/** The names typed for a first-entity prompt: one per line, without repeats. */
-function namesIn(text: string): string[] {
-  return [
-    ...new Set(
-      text
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean),
-    ),
-  ];
 }
 
 /**
@@ -62,7 +56,7 @@ export function CreateProjectDialog({
 }: CreateProjectDialogProps) {
   const [templateKey, setTemplateKey] = useState<string | null>(null);
   const [step, setStep] = useState<"details" | "first-entities">("details");
-  const [firstNames, setFirstNames] = useState<string[]>([]);
+  const [firstNames, setFirstNames] = useState<NameList[]>([]);
   // A world that was created while some first entities could not be.
   const [createdWithProblems, setCreatedWithProblems] =
     useState<Project | null>(null);
@@ -89,7 +83,7 @@ export function CreateProjectDialog({
   };
   const dirty =
     templateKey !== null ||
-    firstNames.some((text) => text.trim() !== "") ||
+    firstNames.some((list) => allNames(list).length > 0) ||
     name !== "" ||
     description !== "" ||
     visibility !== "PRIVATE" ||
@@ -143,7 +137,7 @@ export function CreateProjectDialog({
 
     const problems: string[] = [];
     for (const [index, first] of firstEntities.entries()) {
-      for (const entityName of namesIn(firstNames[index] ?? "")) {
+      for (const entityName of allNames(firstNames[index] ?? EMPTY_NAME_LIST)) {
         try {
           await api<Entity>(`/projects/${project.slug}/entities`, {
             method: "POST",
@@ -195,18 +189,17 @@ export function CreateProjectDialog({
                     <Label htmlFor={`first-entities-${index}`}>
                       {first.prompt}
                     </Label>
-                    <Textarea
+                    <NameListInput
                       id={`first-entities-${index}`}
-                      value={firstNames[index] ?? ""}
-                      onChange={(e) =>
+                      value={firstNames[index] ?? EMPTY_NAME_LIST}
+                      onChange={(list) =>
                         setFirstNames((prev) => {
                           const next = [...prev];
-                          next[index] = e.target.value;
+                          next[index] = list;
                           return next;
                         })
                       }
                       placeholder={first.placeholder}
-                      rows={3}
                       disabled={createdWithProblems !== null}
                     />
                   </div>
