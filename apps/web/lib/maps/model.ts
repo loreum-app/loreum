@@ -123,6 +123,8 @@ export function groupsAt(
 /** A traveler on the way on a journey, where the map draws it. */
 export interface TravelerOnTheWay {
   traveler: MapTraveler;
+  /** The journey's timeline event. */
+  eventId: string;
   point: MapPoint;
   to: MapPin;
   dead: boolean;
@@ -156,12 +158,139 @@ export function onTheWayAt(
     );
     moving.push({
       traveler,
+      eventId: journey.eventId,
       point: pointAlong(leg.points, journey.progress, size),
       to,
       dead: position.dead,
     });
   }
   return moving.sort((a, b) => a.traveler.name.localeCompare(b.traveler.name));
+}
+
+/** The travelers on the way to one pinned place. */
+export interface OnTheWayGroup {
+  to: MapPin;
+  travelers: { traveler: MapTraveler; dead: boolean }[];
+}
+
+/**
+ * Who is on the way at `at` to each pinned place, by place name: the
+ * travelers groupsAt leaves out because they are on the road. The dead are
+ * left out unless `includeDead` is set.
+ */
+export function onTheWayGroups(
+  model: MapModel,
+  at: number,
+  includeDead: boolean,
+): OnTheWayGroup[] {
+  const byPlace = new Map<string, OnTheWayGroup>();
+  for (const position of positionsAt(model.counted, model.lives, at)) {
+    if (!position.journey || (position.dead && !includeDead)) continue;
+    const to = model.pinsById.get(position.journey.toLocationId);
+    const traveler = model.travelersById.get(position.entityId);
+    if (!to || !traveler) continue;
+    const group = byPlace.get(to.entityId) ?? { to, travelers: [] };
+    group.travelers.push({ traveler, dead: position.dead });
+    byPlace.set(to.entityId, group);
+  }
+  return [...byPlace.values()]
+    .map((group) => ({
+      ...group,
+      travelers: group.travelers.sort((a, b) =>
+        a.traveler.name.localeCompare(b.traveler.name),
+      ),
+    }))
+    .sort((a, b) => a.to.name.localeCompare(b.to.name));
+}
+
+/** Travelers drawn as one marker on the road. */
+export interface MoverGroup {
+  /** Stable while the group travels: its journey and where it is. */
+  key: string;
+  point: MapPoint;
+  travelers: { traveler: MapTraveler; dead: boolean }[];
+}
+
+/**
+ * Travelers on the way grouped into one marker each where they share a
+ * journey and a point, so their names don't stack on top of each other.
+ * Points are compared to a ten-thousandth of the image, so travelers on one
+ * journey group together and one who died on the way stays apart. Keeps the
+ * order of `movers`.
+ */
+export function groupMovers(movers: readonly TravelerOnTheWay[]): MoverGroup[] {
+  const groups = new Map<string, MoverGroup>();
+  for (const mover of movers) {
+    const key = `${mover.eventId}@${mover.point.x.toFixed(4)},${mover.point.y.toFixed(4)}`;
+    const group = groups.get(key) ?? { key, point: mover.point, travelers: [] };
+    group.travelers.push({ traveler: mover.traveler, dead: mover.dead });
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+/** The travelers the map shows; null shows everyone. */
+export type Focus = ReadonlySet<string> | null;
+
+/** Groups with only the travelers in focus, leaving out groups left empty. */
+export function inFocus<
+  Group extends { travelers: { traveler: MapTraveler }[] },
+>(groups: readonly Group[], focus: Focus): Group[] {
+  if (!focus) return [...groups];
+  return groups.flatMap((group) => {
+    const travelers = group.travelers.filter(({ traveler }) =>
+      focus.has(traveler.id),
+    );
+    return travelers.length > 0 ? [{ ...group, travelers }] : [];
+  });
+}
+
+/** Whether an event, such as a journey, includes someone in focus. */
+export function eventInFocus(event: MapEvent, focus: Focus): boolean {
+  return !focus || event.entityIds.some((id) => focus.has(id));
+}
+
+/** Which routes the map draws, and which of those it dims. */
+export interface ShownRoutes {
+  routes: MapRoute[];
+  dimmedIds: ReadonlySet<string>;
+}
+
+/**
+ * The roads when `roads` is set and the journeys' routes when `journeys` is
+ * set. With a focus, a journey's route shows only when the journey includes
+ * someone in focus, and roads that nobody in focus travels along at any
+ * time are dimmed.
+ */
+export function shownRoutes(
+  model: MapModel,
+  show: { roads: boolean; journeys: boolean },
+  focus: Focus,
+): ShownRoutes {
+  const travelled = new Set<string>();
+  if (focus) {
+    for (const id of focus) {
+      for (const leg of pathLegs(model, id, Number.POSITIVE_INFINITY)) {
+        if (leg.route) travelled.add(leg.route.id);
+      }
+    }
+  }
+  const routes: MapRoute[] = [];
+  const dimmedIds = new Set<string>();
+  for (const route of model.view.routes) {
+    if (route.eventId === null) {
+      if (!show.roads) continue;
+      routes.push(route);
+      if (focus && !travelled.has(route.id)) dimmedIds.add(route.id);
+    } else {
+      const event = model.eventsById.get(route.eventId);
+      if (!show.journeys || (focus && !(event && eventInFocus(event, focus)))) {
+        continue;
+      }
+      routes.push(route);
+    }
+  }
+  return { routes, dimmedIds };
 }
 
 /** Where a traveler is at `at`, pinned on this map or not; null before any visit. */

@@ -54,13 +54,15 @@ export interface Tracing {
   complete?: boolean;
 }
 
-/** A traveler drawn part way along a journey. */
+/** Travelers drawn together part way along a journey. */
 export interface MovingMarker {
-  id: string;
-  name: string;
+  key: string;
   point: MapPoint;
-  dead: boolean;
+  travelers: { id: string; name: string; dead: boolean }[];
 }
+
+/** How many names a list under a pin or on the road shows before "+N more". */
+const LISTED_NAMES = 4;
 
 /** Something being dragged, with where it is now on the image. */
 type Drag =
@@ -86,12 +88,18 @@ export interface MapCanvasProps {
   groups: PlaceGroup[];
   /** Routes between pins, drawn under the pins and paths. */
   routes: MapRoute[];
+  /** Routes drawn faintly, such as roads nobody in focus travels. */
+  dimmedRouteIds?: ReadonlySet<string>;
   /** Legs of followed travelers' paths, each with its color. */
   paths: { color: string; legs: { points: MapPoint[] }[] }[];
   /** Places with an event or scene near the slider's time. */
   activePlaceIds: ReadonlySet<string>;
   /** Travelers on the way on journeys, drawn where they are on the road. */
   movers?: MovingMarker[];
+  /** Draws the names beside pins; pins stay either way. */
+  showPlaceNames?: boolean;
+  /** Lists who is at each pin and on the road. */
+  showPeopleNames?: boolean;
   /** While set, clicks trace a line instead of selecting or editing. */
   tracing?: Tracing | null;
   selectedPinId: string | null;
@@ -139,9 +147,12 @@ export function MapCanvas({
   pins,
   groups,
   routes,
+  dimmedRouteIds,
   paths,
   activePlaceIds,
   movers = [],
+  showPlaceNames = true,
+  showPeopleNames = true,
   tracing = null,
   selectedPinId,
   onSelectPin,
@@ -506,9 +517,15 @@ export function MapCanvas({
               </defs>
               {routeLines.map(({ route, line }) => {
                 const selected = route.id === selectedRouteId;
+                const dimmed = !selected && dimmedRouteIds?.has(route.id);
                 const points = svgPoints(line, width, height);
                 return (
-                  <g key={route.id} data-route={route.id}>
+                  <g
+                    key={route.id}
+                    data-route={route.id}
+                    data-dimmed={dimmed ? "" : undefined}
+                    opacity={dimmed ? 0.3 : undefined}
+                  >
                     <polyline
                       aria-hidden
                       points={points}
@@ -707,35 +724,39 @@ export function MapCanvas({
                           className="fill-background stroke-none"
                         />
                       </svg>
-                      <span
-                        className={cn(
-                          "-mt-0.5 rounded-md border border-border/70 bg-background/95 px-2 py-0.5 text-sm font-semibold text-foreground shadow-md",
-                          selected && "ring-2 ring-primary",
-                        )}
-                      >
-                        {pin.name}
-                      </span>
+                      {(showPlaceNames || selected) && (
+                        <span
+                          className={cn(
+                            "-mt-0.5 rounded-md border border-border/70 bg-background/95 px-2 py-0.5 text-sm font-semibold text-foreground shadow-md",
+                            selected && "ring-2 ring-primary",
+                          )}
+                        >
+                          {pin.name}
+                        </span>
+                      )}
                     </button>
                   )}
-                  {group && (
+                  {group && showPeopleNames && (
                     <ul
                       aria-label={`At ${pin.name}`}
                       className="absolute top-1 left-0 flex -translate-x-1/2 flex-col items-center gap-0.5"
                     >
-                      {group.travelers.slice(0, 4).map(({ traveler, dead }) => (
-                        <li
-                          key={traveler.id}
-                          className={cn(
-                            "rounded-sm border border-border/60 bg-background/95 px-1.5 text-xs leading-5 font-medium whitespace-nowrap text-foreground shadow-sm",
-                            dead && "text-muted-foreground line-through",
-                          )}
-                        >
-                          {traveler.name}
-                        </li>
-                      ))}
-                      {group.travelers.length > 4 && (
+                      {group.travelers
+                        .slice(0, LISTED_NAMES)
+                        .map(({ traveler, dead }) => (
+                          <li
+                            key={traveler.id}
+                            className={cn(
+                              "rounded-sm border border-border/60 bg-background/95 px-1.5 text-xs leading-5 font-medium whitespace-nowrap text-foreground shadow-sm",
+                              dead && "text-muted-foreground line-through",
+                            )}
+                          >
+                            {traveler.name}
+                          </li>
+                        ))}
+                      {group.travelers.length > LISTED_NAMES && (
                         <li className="rounded-sm border border-border/60 bg-background/95 px-1.5 text-xs leading-5 text-muted-foreground shadow-sm">
-                          +{group.travelers.length - 4} more
+                          +{group.travelers.length - LISTED_NAMES} more
                         </li>
                       )}
                     </ul>
@@ -745,7 +766,8 @@ export function MapCanvas({
             })}
             {movers.map((mover) => (
               <div
-                key={mover.id}
+                key={mover.key}
+                data-mover={mover.travelers.map((t) => t.name).join(", ")}
                 className="pointer-events-none absolute"
                 style={{
                   left: `${mover.point.x * 100}%`,
@@ -754,15 +776,36 @@ export function MapCanvas({
                   transformOrigin: "0 0",
                 }}
               >
+                {/* A dot on the road, with the names above and beside it so
+                    they leave the road point uncovered. */}
                 <span
-                  data-moving={mover.name}
-                  className={cn(
-                    "absolute -top-2.5 left-0 -translate-x-1/2 rounded-full border border-primary/60 bg-background/95 px-1.5 text-xs leading-5 font-medium whitespace-nowrap text-foreground shadow-sm",
-                    mover.dead && "text-muted-foreground line-through",
-                  )}
-                >
-                  {mover.name}
-                </span>
+                  aria-hidden
+                  className="absolute -top-1.5 -left-1.5 size-3 rounded-full border-2 border-background bg-primary shadow-sm"
+                />
+                {showPeopleNames && (
+                  <ul
+                    aria-label={`On the way: ${mover.travelers.map((t) => t.name).join(", ")}`}
+                    className="absolute bottom-1.5 left-1.5 flex flex-col items-start gap-0.5"
+                  >
+                    {mover.travelers.slice(0, LISTED_NAMES).map((traveler) => (
+                      <li
+                        key={traveler.id}
+                        data-moving={traveler.name}
+                        className={cn(
+                          "rounded-full border border-primary/60 bg-background/95 px-1.5 text-xs leading-5 font-medium whitespace-nowrap text-foreground shadow-sm",
+                          traveler.dead && "text-muted-foreground line-through",
+                        )}
+                      >
+                        {traveler.name}
+                      </li>
+                    ))}
+                    {mover.travelers.length > LISTED_NAMES && (
+                      <li className="rounded-full border border-primary/60 bg-background/95 px-1.5 text-xs leading-5 whitespace-nowrap text-muted-foreground shadow-sm">
+                        +{mover.travelers.length - LISTED_NAMES} more
+                      </li>
+                    )}
+                  </ul>
+                )}
               </div>
             ))}
             {editing &&

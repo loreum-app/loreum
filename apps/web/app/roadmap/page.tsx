@@ -376,13 +376,13 @@ const phases: RoadmapPhase[] = [
       {
         title: "Maps",
         description:
-          "Upload a map, pin your locations, and scrub a time slider to see where events happen and where characters are.",
+          "Upload a map, pin your locations, and scrub a time slider to see where events happen and where characters are, showing only the people you choose.",
         status: "in-progress",
       },
       {
         title: "Routes and journeys",
         description:
-          "Draw roads between places, and record a party's journey: travelers move along the way as the time changes.",
+          "Draw roads between places, and record a party's journey with an event for its arrival: travelers move along the way as the time changes.",
         status: "in-progress",
       },
       {

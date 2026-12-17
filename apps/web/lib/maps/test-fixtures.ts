@@ -143,3 +143,65 @@ export function mapFixture(): MapView {
     ],
   };
 }
+
+/**
+ * The galaxy with Han and Chewbacca, both on Yavin 4 from 0 ABY, travelling
+ * together to Tatooine from 1 ABY to 3 ABY along the journey's own route,
+ * which goes up to the top of the map and down the west edge.
+ */
+export function journeyFixture(): MapView {
+  const view = mapFixture();
+  view.travelers.push({
+    id: "chewie",
+    slug: "chewie",
+    name: "Chewbacca",
+    type: "CHARACTER",
+    deaths: [],
+  });
+  view.scenes[0]!.entityIds.push("chewie");
+  view.visits.push({
+    entityId: "chewie",
+    locationId: "yavin",
+    at: 0,
+    source: { kind: "scene", id: "s-throne" },
+    journey: null,
+  });
+  view.events.push({
+    id: "e-run",
+    name: "The Kessel detour",
+    start: 1,
+    end: 3,
+    significance: "minor",
+    eraId: null,
+    locationId: "tatooine",
+    fromLocationId: "yavin",
+    entityIds: ["han", "chewie"],
+  });
+  for (const entityId of ["han", "chewie"]) {
+    view.visits.push(
+      {
+        entityId,
+        locationId: "yavin",
+        at: 1,
+        source: { kind: "event", id: "e-run" },
+        journey: { toLocationId: "tatooine", arrives: 3 },
+      },
+      {
+        entityId,
+        locationId: "tatooine",
+        at: 3,
+        source: { kind: "event", id: "e-run" },
+        journey: null,
+      },
+    );
+  }
+  view.routes.push({
+    id: "route-run",
+    fromEntityId: "tatooine",
+    toEntityId: "yavin",
+    name: null,
+    waypoints: [{ x: 0.2, y: 0.2 }],
+    eventId: "e-run",
+  });
+  return view;
+}
