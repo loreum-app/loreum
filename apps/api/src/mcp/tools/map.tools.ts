@@ -272,7 +272,7 @@ export function registerMapTools(
     async ({ mapSlug, at, within, entitySlug }) => {
       const project = await deps.projects.findBySlug(
         await deps.projects.currentSlug(ctx.projectId),
-        ctx.ownerId,
+        ctx.userId,
       );
       const view = await deps.mapViews.build(project, mapSlug, "workspace");
       return readMap(view, { at, within: within ?? 0, entitySlug });
