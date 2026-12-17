@@ -1,4 +1,34 @@
+"use client";
+
+import { useSyncExternalStore } from "react";
 import type { ProjectTheme } from "@loreum/types";
+
+/**
+ * Renders an inline script that runs only from the server-rendered HTML.
+ *
+ * React never runs a script it creates in the browser, and warns about one in
+ * development. When a layout mounts by client navigation, ProjectThemeScope
+ * and NoProjectThemeScope apply the theme instead, so the browser render
+ * marks the element as a data block. Server rendering and hydration both use
+ * the server snapshot, so the hydrated markup matches what the server sent.
+ */
+function FirstPaintScript({ code }: { code: string }) {
+  const createdInBrowser = useSyncExternalStore(
+    subscribeToNothing,
+    () => true,
+    () => false,
+  );
+  return (
+    <script
+      type={createdInBrowser ? "application/json" : undefined}
+      dangerouslySetInnerHTML={{ __html: code }}
+    />
+  );
+}
+
+function subscribeToNothing(): () => void {
+  return () => {};
+}
 
 /**
  * Applies a world's theme while the server-rendered HTML is parsed, before the
@@ -12,11 +42,7 @@ export function ProjectThemeScript({
   theme: ProjectTheme;
 }) {
   const call = `window.__loreumTheme&&window.__loreumTheme.applyProjectTheme(${JSON.stringify(theme)},${JSON.stringify(slug)})`;
-  return (
-    <script
-      dangerouslySetInnerHTML={{ __html: call.replace(/</g, "\\u003c") }}
-    />
-  );
+  return <FirstPaintScript code={call.replace(/</g, "\\u003c")} />;
 }
 
 /**
@@ -27,11 +53,6 @@ export function ProjectThemeScript({
  */
 export function ClearProjectThemeScript() {
   return (
-    <script
-      dangerouslySetInnerHTML={{
-        __html:
-          "window.__loreumTheme&&window.__loreumTheme.clearProjectTheme()",
-      }}
-    />
+    <FirstPaintScript code="window.__loreumTheme&&window.__loreumTheme.clearProjectTheme()" />
   );
 }
